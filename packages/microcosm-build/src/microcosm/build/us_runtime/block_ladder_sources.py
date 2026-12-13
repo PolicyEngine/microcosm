@@ -45,64 +45,22 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from microcosm.calibrate.geography_constants import (
+    US_STATE_FIPS_TO_NAME,
+    US_STATE_FIPS_TO_POSTAL,
+)
+
 if TYPE_CHECKING:
     from microcosm.build.us_runtime.geography_ladder import UsBlockLadder
 
 #: The 50 states plus DC: (state FIPS, USPS abbreviation, P.L. 94-171
 #: directory name). Puerto Rico and the island territories are outside the
-#: US artifact's state spine.
-US_STATES: tuple[tuple[str, str, str], ...] = (
-    ("01", "AL", "Alabama"),
-    ("02", "AK", "Alaska"),
-    ("04", "AZ", "Arizona"),
-    ("05", "AR", "Arkansas"),
-    ("06", "CA", "California"),
-    ("08", "CO", "Colorado"),
-    ("09", "CT", "Connecticut"),
-    ("10", "DE", "Delaware"),
-    ("11", "DC", "District_of_Columbia"),
-    ("12", "FL", "Florida"),
-    ("13", "GA", "Georgia"),
-    ("15", "HI", "Hawaii"),
-    ("16", "ID", "Idaho"),
-    ("17", "IL", "Illinois"),
-    ("18", "IN", "Indiana"),
-    ("19", "IA", "Iowa"),
-    ("20", "KS", "Kansas"),
-    ("21", "KY", "Kentucky"),
-    ("22", "LA", "Louisiana"),
-    ("23", "ME", "Maine"),
-    ("24", "MD", "Maryland"),
-    ("25", "MA", "Massachusetts"),
-    ("26", "MI", "Michigan"),
-    ("27", "MN", "Minnesota"),
-    ("28", "MS", "Mississippi"),
-    ("29", "MO", "Missouri"),
-    ("30", "MT", "Montana"),
-    ("31", "NE", "Nebraska"),
-    ("32", "NV", "Nevada"),
-    ("33", "NH", "New_Hampshire"),
-    ("34", "NJ", "New_Jersey"),
-    ("35", "NM", "New_Mexico"),
-    ("36", "NY", "New_York"),
-    ("37", "NC", "North_Carolina"),
-    ("38", "ND", "North_Dakota"),
-    ("39", "OH", "Ohio"),
-    ("40", "OK", "Oklahoma"),
-    ("41", "OR", "Oregon"),
-    ("42", "PA", "Pennsylvania"),
-    ("44", "RI", "Rhode_Island"),
-    ("45", "SC", "South_Carolina"),
-    ("46", "SD", "South_Dakota"),
-    ("47", "TN", "Tennessee"),
-    ("48", "TX", "Texas"),
-    ("49", "UT", "Utah"),
-    ("50", "VT", "Vermont"),
-    ("51", "VA", "Virginia"),
-    ("53", "WA", "Washington"),
-    ("54", "WV", "West_Virginia"),
-    ("55", "WI", "Wisconsin"),
-    ("56", "WY", "Wyoming"),
+#: US artifact's state spine. The directory name is the state's Census name
+#: with underscores for spaces ("District_of_Columbia"); the codes and names
+#: come from ``microcosm.calibrate.geography_constants``.
+US_STATES: tuple[tuple[str, str, str], ...] = tuple(
+    (state_fips, postal, US_STATE_FIPS_TO_NAME[state_fips].replace(" ", "_"))
+    for state_fips, postal in US_STATE_FIPS_TO_POSTAL.items()
 )
 
 _PL_GEO_SUMMARY_LEVEL_FIELD = 2
@@ -617,6 +575,7 @@ def assemble_us_block_ladder(
     cbsa_by_county: Mapping[str, int],
     metadata: Mapping[str, Any],
     cbsa_county_by_block: Mapping[int, str] | None = None,
+    tract_to_puma: Mapping[int, int] | None = None,
 ) -> dict[str, np.ndarray]:
     """Join the parsed sources into the ladder artifact's NPZ payload.
 
@@ -632,6 +591,11 @@ def assemble_us_block_ladder(
     Every delineated county-equivalent in a built state must be reached by at
     least one populated block; one that is not means the delineation and the
     blocks disagree on county-equivalents, and the join refuses.
+
+    With ``tract_to_puma`` (additive to schema 1) every populated block carries its
+    2020 PUMA: 2020 blocks nest in 2020 tracts and 2020 tracts in 2020 PUMAs,
+    so the PUMA is the block's tract's PUMA. A populated block whose tract
+    the relationship file omits is a source defect.
     """
 
     blocks = np.asarray(sorted(block_population), dtype=np.int64)
@@ -679,7 +643,7 @@ def assemble_us_block_ladder(
     cbsa = np.asarray(
         [cbsa_by_county.get(county, 0) for county in county_codes], dtype=np.int32
     )[county_index]
-    return {
+    payload = {
         "block_geoid": blocks,
         "population": population,
         "congressional_district_geoid": cd,
@@ -689,6 +653,21 @@ def assemble_us_block_ladder(
         "cbsa_code": cbsa,
         "metadata_json": np.asarray(json.dumps(dict(metadata), sort_keys=True)),
     }
+    if tract_to_puma is not None:
+        missing_puma = [
+            block for block in blocks.tolist() if block // 10**4 not in tract_to_puma
+        ]
+        if missing_puma:
+            examples = [f"{block:015d}" for block in missing_puma[:5]]
+            raise ValueError(
+                f"{len(missing_puma)} populated block(s) have a tract absent "
+                f"from the tract-to-PUMA relationship file; examples: {examples}."
+            )
+        payload["puma"] = np.asarray(
+            [tract_to_puma[block // 10**4] for block in blocks.tolist()],
+            dtype=np.int64,
+        )
+    return payload
 
 
 def _cbsa_county_equivalents(

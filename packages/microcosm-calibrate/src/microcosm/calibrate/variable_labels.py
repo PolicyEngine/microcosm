@@ -51,6 +51,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "wages_and_salaries_projection": "Wages and salaries projection",
         },
         "census_acs": {
+            "educational_attainment": "Educational attainment",
             "resident_population": "Resident population",
         },
         "census_pep": {
@@ -73,6 +74,14 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
         "cms_medicare": {
             "cms_medicare": "Medicare",
             "part_b_premium_income": "Part B premium income",
+        },
+        "ed_fsa": {
+            "federal_student_loan_balance": "Federal student loan balance",
+            "federal_student_loan_borrowers": "Federal student loan borrowers",
+            "loan_balance_excluding_parent_plus": (
+                "Federal student loan balance excluding Parent PLUS"
+            ),
+            "parent_plus_loan_balance": "Parent PLUS loan balance",
         },
         "federal_reserve_z1": {
             "federal_reserve.z1.households_nonprofits_net_worth": (
@@ -123,6 +132,8 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "partnership_and_s_corp_net_income_less_loss": (
                 "Partnership and S corporation net income (less loss)"
             ),
+            "partnership_income": "Partnership income",
+            "partnership_losses": "Partnership losses",
             "qualified_dividends": "Qualified dividends",
             "qualified_business_income_deduction": (
                 "Qualified business income deduction"
@@ -133,6 +144,8 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "rent_and_royalty_net_income_less_loss": (
                 "Rent and royalty net income (less loss)"
             ),
+            "s_corp_income": "S corporation income",
+            "s_corp_losses": "S corporation losses",
             "salt_deduction": "SALT deduction",
             "tax_exempt_interest_income": "Tax-exempt interest income",
             "taxable_income": "Taxable income",

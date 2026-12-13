@@ -51,9 +51,25 @@ The heavy dependencies (`scikit-learn`, `quantile-forest`) live here, never in
 `microcosm-frame`: an analyst doing imputation installs this shard; an analyst
 doing only calibration never pulls them.
 
-`scikit-learn` is unpinned on the upper side (`>=1.5`): the shard's test suite
-passes on both 1.8 and 1.9, so it coexists in one environment with a
-`scikit-learn>=1.9` consumer. This requires `quantile-forest>=1.4.2`, the first
-release that tracks the sklearn-1.9 tree ABI
-(zillow/quantile-forest#152, #153); older `quantile-forest` fails to import
-under sklearn 1.9.
+`scikit-learn` needs 1.9 or later (`>=1.9`) and has no upper bound; the
+workspace lock holds 1.9.1. 1.9 bins the inputs of the sign classifier (the
+`HistGradientBoostingClassifier` that decides whether an imputed value is
+zero, positive or negative) at new edges (scikit-learn PR 29641), and some
+tree splits moved, so 1.8 imputes other values for the same seed
+(microcosm#1893).
+
+`quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
+which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one
+after another instead of in one array padded to the widest leaf, or to
+`max_samples_leaf` when one is set (zillow/quantile-forest#201), so a forest's leaf store holds one entry for each
+training row a leaf keeps, with no padding. `microcosm.fit.qrf` builds the library's own
+`RandomForestQuantileRegressor` and uses only its public interface. Its
+`predict` calls pass `interpolation="linear"`: 1.5's default,
+`"averaged_inverted_cdf"`, gives other values than the linear interpolation
+1.4 used by default (microcosm#1691). A new minor release can change the imputed
+values, so moving to one is a method change to review.
+
+The recorded QRF output digests and parity pins hold the values these two
+locked versions compute on macOS arm64. A lock change to either library fails
+the tests that compare the recorded versions with `uv.lock`, until the digests
+and pins are recorded again.

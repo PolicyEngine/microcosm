@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import pytest
 
+from microcosm.build.us_runtime.sipp_december_person_rows import (
+    read_sipp_december_person_rows,
+)
 from microcosm.build.us_runtime.sipp_financial_assets import (
+    SIPP_2023_FINANCIAL_ASSET_DONOR_DOWNLOAD_REVISION,
     SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_ID_PARTS,
     SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_TYPE,
     SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION,
@@ -17,10 +25,13 @@ from microcosm.build.us_runtime.sipp_financial_assets import (
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_ALLOCATION_COLUMNS,
     SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS,
+    SIPP_RESIDENCE_COLUMN,
+    SIPP_SNAP_RECEIPT_COLUMN,
     _target_balanced_cap,
+    build_sipp_2023_financial_asset_donor,
     fetch_sipp_2023_financial_asset_donor,
     impute_us_sipp_financial_assets,
-    load_sipp_2023_financial_asset_donor,
+    recipient_household_snap_reported,
 )
 
 
@@ -40,6 +51,7 @@ def _raw_sipp() -> pd.DataFrame:
                     "SSUID": ssuid,
                     "PNUM": pnum,
                     "MONTHCODE": month,
+                    "ERESIDENCEID": 1.0,
                     "WPFINWGT": 100.0 + position,
                     "TAGE": age,
                     "ESEX": sex,
@@ -53,6 +65,8 @@ def _raw_sipp() -> pd.DataFrame:
                     "TINC_STMF": 2.0 + position,
                     "TINC_BOND": 3.0 + position,
                     "TINC_RENT": 4.0 + position,
+                    # Only the four-year-old in household 001 received SNAP.
+                    "RSNAP_YRYN": 1.0 if (ssuid, pnum) == ("001", 102) else 2.0,
                 }
             )
             for job_number in range(1, 8):
@@ -88,6 +102,7 @@ def _sipp_donor(n: int = 300) -> pd.DataFrame:
     donor["count_under_18"] = rng.integers(0, 4, n)
     donor["count_under_6"] = rng.integers(0, 2, n)
     donor["household_size"] = rng.integers(1, 6, n)
+    donor["snap_reported"] = rng.integers(0, 2, n).astype(float)
     donor["employment_income"] = rng.gamma(1.5, 10_000.0, n)
     donor["social_security"] = rng.gamma(0.8, 4_000.0, n)
     donor["retirement_income"] = rng.gamma(0.8, 5_000.0, n)
@@ -119,6 +134,8 @@ def _recipient(n_households: int = 50) -> pd.DataFrame:
             rows.append(
                 {
                     "person_household_id": household_id,
+                    "person_spm_unit_id": household_id,
+                    "SPM_SNAPSUB": 1_200.0 if household_id % 3 == 0 else 0.0,
                     "A_LINENO": line_number,
                     "age": float(
                         rng.integers(25, 85)
@@ -144,6 +161,7 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
     assert SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION == (
         "21280dca5995e978d706740a8a4b9b7860cfd7b6"
     )
+    assert SIPP_2023_FINANCIAL_ASSET_DONOR_DOWNLOAD_REVISION == "1.115.5"
     assert SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256 == (
         "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2"
     )
@@ -153,7 +171,7 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
     )
     assert SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_TYPE == "model"
     assert SIPP_2023_FINANCIAL_ASSET_DONOR_URL.endswith(
-        f"/{SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION}/pu2023.csv"
+        f"/resolve/{SIPP_2023_FINANCIAL_ASSET_DONOR_DOWNLOAD_REVISION}/pu2023.csv"
     )
     assert SIPP_FINANCIAL_ASSET_MODEL_PREDICTORS == (
         "employment_income",
@@ -169,7 +187,12 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
         "count_under_18",
         "count_under_6",
         "household_size",
+        "snap_reported",
     )
+    assert SIPP_SNAP_RECEIPT_COLUMN == "RSNAP_YRYN"
+    assert SIPP_SNAP_RECEIPT_COLUMN in SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS
+    assert SIPP_RESIDENCE_COLUMN == "ERESIDENCEID"
+    assert SIPP_RESIDENCE_COLUMN in SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS
     assert SIPP_FINANCIAL_ASSET_TARGET_SOURCE_COLUMNS == {
         "bank_account_assets": "TVAL_BANK",
         "stock_assets": "TVAL_STMF",
@@ -177,13 +200,39 @@ def test_pinned_sipp_source_and_final_archived_predictor_contract() -> None:
     }
 
 
-def test_loader_filters_december_and_matches_archived_transforms(tmp_path) -> None:
+def test_donor_snap_flag_keys_on_the_december_residence(tmp_path) -> None:
+    # A sample unit that split: both people keep SSUID 001, but in December
+    # they live at two residences, and only the one at residence 2 received
+    # SNAP. The flag is a December-household attribute, so it must not cross
+    # residences (2023 SIPP Users' Guide, section 3.5.2).
+    raw = _raw_sipp()
+    december_household_001 = raw["SSUID"].eq("001") & raw["MONTHCODE"].eq(12)
+    raw.loc[december_household_001 & raw["PNUM"].eq(101), "ERESIDENCEID"] = 1.0
+    raw.loc[december_household_001 & raw["PNUM"].eq(102), "ERESIDENCEID"] = 2.0
+    path = tmp_path / "pu2023.csv"
+    raw.to_csv(path, sep="|", index=False)
+    donor = build_sipp_2023_financial_asset_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+        ),
+        max_train_samples=None,
+    )
+
+    assert donor.loc[donor["age"].eq(4), "snap_reported"].iloc[0] == 1.0
+    assert donor.loc[donor["age"].eq(42), "snap_reported"].iloc[0] == 0.0
+
+
+def test_donor_keeps_december_rows_and_matches_archived_transforms(tmp_path) -> None:
     raw = _raw_sipp()
     path = tmp_path / "pu2023.csv"
     raw.to_csv(path, sep="|", index=False)
-    donor = load_sipp_2023_financial_asset_donor(
-        path,
-        chunksize=3,
+    donor = build_sipp_2023_financial_asset_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+            chunksize=3,
+        ),
         max_train_samples=None,
     )
 
@@ -199,6 +248,10 @@ def test_loader_filters_december_and_matches_archived_transforms(tmp_path) -> No
     assert age_42["count_under_18"] == 1.0
     assert age_42["count_under_6"] == 1.0
     assert age_42["household_size"] == 2.0
+    # Receipt is a household flag: the parent of the covered child carries it.
+    assert age_42["snap_reported"] == 1.0
+    assert donor.loc[donor["age"].eq(4), "snap_reported"].iloc[0] == 1.0
+    assert (donor.loc[donor["age"].isin([67, 17]), "snap_reported"] == 0.0).all()
     assert not bool(age_42["bank_account_assets_is_observed"])
     assert bool(age_42["stock_assets_is_observed"])
     assert bool(
@@ -246,8 +299,127 @@ def test_fetch_declares_pinned_hugging_face_contract(monkeypatch, tmp_path) -> N
         SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_ID_PARTS
     )
     assert calls["repo_type"] == SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_TYPE
-    assert calls["revision"] == SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION
+    assert calls["revision"] == SIPP_2023_FINANCIAL_ASSET_DONOR_DOWNLOAD_REVISION
     assert calls["filename"] == "pu2023.csv"
+
+
+def _plant_recorded_snapshot(cache_dir, payload: bytes):
+    repository_id = "".join(SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_ID_PARTS)
+    snapshot = (
+        cache_dir / f"{SIPP_2023_FINANCIAL_ASSET_DONOR_REPOSITORY_TYPE}s--"
+        f"{repository_id.replace('/', '--')}"
+        / "snapshots"
+        / SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION
+        / "pu2023.csv"
+    )
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_bytes(payload)
+    return snapshot
+
+
+def test_fetch_reuses_recorded_revision_snapshot_without_download(
+    monkeypatch, tmp_path
+) -> None:
+    import huggingface_hub
+
+    payload = b"recorded-snapshot-fixture"
+    cache_dir = tmp_path / "cache"
+    snapshot = _plant_recorded_snapshot(cache_dir, payload)
+
+    def unexpected_download(**_kwargs):
+        raise AssertionError("a verified recorded snapshot must not be downloaded")
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", unexpected_download)
+    resolved = fetch_sipp_2023_financial_asset_donor(
+        cache_dir=cache_dir,
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        expected_size_bytes=len(payload),
+    )
+
+    assert resolved == snapshot
+
+
+def test_fetch_downloads_when_recorded_snapshot_fails_verification(
+    monkeypatch, tmp_path
+) -> None:
+    import huggingface_hub
+
+    payload = b"remote-fixture"
+    cache_dir = tmp_path / "cache"
+    _plant_recorded_snapshot(cache_dir, b"stale-fixture!")
+    downloaded = tmp_path / "downloaded-pu2023.csv"
+    downloaded.write_bytes(payload)
+    calls: dict[str, object] = {}
+
+    def fake_hf_hub_download(**kwargs):
+        calls.update(kwargs)
+        return str(downloaded)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_hf_hub_download)
+    resolved = fetch_sipp_2023_financial_asset_donor(
+        cache_dir=cache_dir,
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        expected_size_bytes=len(payload),
+    )
+
+    assert resolved == downloaded
+    assert calls["revision"] == SIPP_2023_FINANCIAL_ASSET_DONOR_DOWNLOAD_REVISION
+
+
+def test_fetch_default_paths_reuse_recorded_snapshot_without_download(
+    monkeypatch, tmp_path
+) -> None:
+    import huggingface_hub
+    from huggingface_hub import constants
+
+    payload = b"default-cache-fixture"
+    home = tmp_path / "home"
+    hub_cache = tmp_path / "hub"
+    snapshot = _plant_recorded_snapshot(hub_cache, payload)
+
+    def unexpected_download(**_kwargs):
+        raise AssertionError("a verified recorded snapshot must not be downloaded")
+
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(hub_cache))
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", unexpected_download)
+    resolved = fetch_sipp_2023_financial_asset_donor(
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        expected_size_bytes=len(payload),
+    )
+
+    assert resolved == snapshot
+
+
+def test_fetch_downloads_when_hub_cache_records_the_file_as_missing(
+    monkeypatch, tmp_path
+) -> None:
+    import huggingface_hub
+
+    payload = b"remote-fixture"
+    cache_dir = tmp_path / "cache"
+    snapshot = _plant_recorded_snapshot(cache_dir, payload)
+    missing_marker = (
+        snapshot.parents[2]
+        / ".no_exist"
+        / SIPP_2023_FINANCIAL_ASSET_DONOR_REVISION
+        / "pu2023.csv"
+    )
+    missing_marker.parent.mkdir(parents=True)
+    missing_marker.touch()
+    downloaded = tmp_path / "downloaded-pu2023.csv"
+    downloaded.write_bytes(payload)
+
+    monkeypatch.setattr(
+        huggingface_hub, "hf_hub_download", lambda **_kwargs: str(downloaded)
+    )
+    resolved = fetch_sipp_2023_financial_asset_donor(
+        cache_dir=cache_dir,
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        expected_size_bytes=len(payload),
+    )
+
+    assert resolved == downloaded
 
 
 def test_target_balanced_cap_pins_archived_sampling_seed() -> None:
@@ -284,3 +456,43 @@ def test_sipp_imputation_is_deterministic_and_head_carried() -> None:
         np.testing.assert_array_equal(first[column], second[column])
         assert (first.loc[~head, column] == 0.0).all()
     assert first.loc[head, "bank_account_assets"].sum() > 0.0
+
+
+def test_recipient_snap_flag_is_any_reporting_spm_unit_in_the_household() -> None:
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 1, 1, 2, 2, 3],
+            "person_spm_unit_id": [10, 10, 11, 20, 20, 30],
+            # Household 1 holds a reporting unit (11) and a non-reporting one;
+            # household 3's subsidy is unparseable, which reads as no receipt.
+            "SPM_SNAPSUB": [0.0, 0.0, 900.0, 0.0, np.nan, "n/a"],
+        }
+    )
+
+    flags = recipient_household_snap_reported(person)
+
+    np.testing.assert_array_equal(flags, [1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+
+
+def test_recipient_snap_flag_requires_the_reported_subsidy() -> None:
+    person = pd.DataFrame(
+        {"person_household_id": [1], "person_spm_unit_id": [10], "age": [40.0]}
+    )
+
+    with pytest.raises(ValueError, match="SPM_SNAPSUB"):
+        recipient_household_snap_reported(person)
+
+
+def test_reported_snap_receipt_moves_the_asset_draw() -> None:
+    donor = _sipp_donor(n=600)
+    receipt = donor["snap_reported"].eq(1.0)
+    donor["bank_account_assets"] = np.where(receipt, 0.0, 6_000.0)
+    person = _recipient(n_households=60)
+
+    drawn = impute_us_sipp_financial_assets(person, donor, seed=23, n_estimators=20)
+
+    head = person["A_LINENO"].eq(1).to_numpy()
+    reports = recipient_household_snap_reported(person).astype(bool)
+    head_bank = drawn["bank_account_assets"].to_numpy()
+    assert np.median(head_bank[head & reports]) == 0.0
+    assert np.median(head_bank[head & ~reports]) == 6_000.0

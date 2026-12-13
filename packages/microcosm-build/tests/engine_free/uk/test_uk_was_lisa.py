@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from collections.abc import Mapping
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,13 +13,27 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
-from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from microcosm.build.uk_runtime.hmrc_isa_statistics import (
+    HMRCISAStatisticsError,
+    load_hmrc_isa_statistics,
+)
+from microcosm.build.uk_runtime.household_income import (
+    UK_HBAI_NET_INCOME_PREDICTOR,
+    UK_HBAI_NET_INCOME_VARIABLE,
+)
+from microcosm.build.uk_runtime.national_frame import (
+    uk_national_frame,
+    uk_time_period,
+)
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
 from microcosm.build.uk_runtime.was_lisa import (
     BALANCE_COLUMN,
     HOUSEHOLD_BALANCE_COLUMN,
+    HOUSEHOLD_PREDICTORS,
     OWNERSHIP_COLUMN,
+    PERSON_ENGINE_PREDICTORS,
     RULE_IMPOSSIBLE_HOLDER,
+    UK_WAS_LISA_ENGINE_PREDICTORS,
     UK_WAS_LISA_MASS_CONSERVATION_REASON,
     UK_WAS_LISA_OUTPUT_COLUMNS,
     UK_WAS_LISA_STAGE_NAME,
@@ -35,7 +50,18 @@ from microcosm.build.uk_runtime.was_lisa import (
     impute_lifetime_isa_ownership,
     recipient_predictors,
 )
-from microcosm.build.uk_runtime.was_wealth import UK_WAS_ENGINE_PREDICTOR_ENTITIES
+from microcosm.build.uk_runtime.was_wealth import (
+    UK_WAS_ENGINE_PREDICTOR_ENTITIES,
+    UK_WAS_ENGINE_PREDICTORS,
+)
+from microcosm.build.uk_runtime.was_wealth import (
+    recipient_predictors as was_household_predictors,
+)
+from test_support.microcosm_build.uk_isa_statistics import (
+    ISA_FACTS_VERIFY_OPERATION,
+    LISA_ANCHOR_OPERATION,
+    synthetic_isa_statistics_payload,
+)
 from test_support.paths import paths_for
 from tools.graph_uk_spine_fixture import _was_donor, _was_person_donor
 
@@ -66,7 +92,7 @@ CLEAN = {
     "sentinel_codes": [-9, -8, -7, -6],
     "sentinel_recode_columns": ["employment_income"],
     "household_predictors": [
-        "household_net_income",
+        "hbai_household_net_income",
         "num_adults",
         "num_children",
         "gross_financial_wealth",
@@ -91,7 +117,7 @@ OWNERSHIP = {
     "age_group_lower_bounds": [0, 25, 35, 45, 55],
     "log1p_predictors": [
         "employment_income",
-        "household_net_income",
+        "hbai_household_net_income",
         "gross_financial_wealth",
         "cash_isa",
         "stocks_and_shares_isa",
@@ -113,7 +139,7 @@ BALANCE = {
         "age_band",
         "is_female",
         "employment_income",
-        "household_net_income",
+        "hbai_household_net_income",
         "gross_financial_wealth",
         "savings",
         "cash_isa",
@@ -139,7 +165,7 @@ class _FakeEngine:
         return SimpleNamespace(entity=UK_WAS_ENGINE_PREDICTOR_ENTITIES[name])
 
     def materialize(self, frame, variables, period):
-        assert period == "2023"
+        assert period == uk_time_period(frame)
         tables = {
             entity: frame.table(entity) for entity in ("person", "benunit", "household")
         }
@@ -211,7 +237,7 @@ def _donor():
     return clean_was_lisa_donor(_was_person_donor(), _was_donor(), columns=_columns())
 
 
-def _recipient_frame(households: int = 64):
+def _recipient_frame(households: int = 64, time_period: str = "2024"):
     """FRS-like recipients in the synthetic donor's ranges (the fixture's scale)."""
 
     persons: list[dict[str, object]] = []
@@ -266,7 +292,12 @@ def _recipient_frame(households: int = 64):
                 "num_bedrooms": 1 + household % 4,
                 "council_tax": 1_000.0 + 10.0 * household,
                 "council_tax_rebate": 0.0,
-                "household_net_income": 20_000.0 + 1_000.0 * (household % 60),
+                # The paid bill council_tax_localise keeps, which the WAS
+                # predictors read (microcosm#931).
+                "council_tax_frs_bill": 1_000.0 + 10.0 * household,
+                UK_HBAI_NET_INCOME_VARIABLE: 20_000.0 + 1_000.0 * (household % 60),
+                # The engine's other net income, which the stage never reads.
+                "household_net_income": 1_000_000.0 + household,
                 "is_renting": bool(household % 4 == 0),
                 "tenure_type": tenures[household % 4],
                 "gross_financial_wealth": wealth,
@@ -279,7 +310,7 @@ def _recipient_frame(households: int = 64):
         person=pd.DataFrame(persons),
         benunit=pd.DataFrame(benunits),
         household=pd.DataFrame(homes),
-        time_period="2023",
+        time_period=time_period,
     )
 
 
@@ -379,9 +410,16 @@ def test_clean_refuses_an_undeclared_column() -> None:
 
 
 def test_declaration_drift_is_refused() -> None:
+    # The engine's household_net_income in place of the HBAI income.
     with pytest.raises(WASLISAError, match="household_predictors drifted"):
         WASLISAColumns.from_parameters(
-            {**CLEAN, "household_predictors": ["household_net_income"]}
+            {
+                **CLEAN,
+                "household_predictors": [
+                    "household_net_income",
+                    *CLEAN["household_predictors"][1:],
+                ],
+            }
         )
     with pytest.raises(WASLISAError, match="weighted_ridge_logistic"):
         OwnershipModelSpec.from_parameters(
@@ -513,13 +551,64 @@ def test_cap_scales_a_household_over_its_financial_wealth_pro_rata() -> None:
 # --------------------------------------------------------------------------
 
 
+def _statistics(lifetime_accounts: float = 0.0):
+    """Synthetic ISA facts whose 2024-25 Lifetime ISA accounts are as given.
+
+    The synthetic payload carries 1,100 Lifetime ISA accounts at scale 1; a
+    target of zero leaves the drawn holders as they are.
+    """
+
+    return load_hmrc_isa_statistics(
+        payload=synthetic_isa_statistics_payload(
+            scale=max(lifetime_accounts, 1e-9) / 1_100.0
+        ),
+        verify_feed_identity=False,
+    )
+
+
 def _transform() -> UKWASLISAStageTransform:
     return UKWASLISAStageTransform(
         stage=_committed_stage(),
         engine=_FakeEngine(),
         donor_household=_was_donor(),
         donor_person=_was_person_donor(),
+        statistics=_statistics(),
     )
+
+
+def test_the_support_clip_receipt_gives_the_frames_clone_count() -> None:
+    """Every geographic clone's balances are clipped, so the clip receipt
+    gives the frame's clone count from two clones up, and the support-clip
+    check allows that multiple of its row allowances (microcosm#931)."""
+
+    from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+
+    def clip(frame) -> dict:
+        transform = _transform()
+        transform(frame)
+        return transform.checkpoint_metadata()["evidence"]["support_clip"]
+
+    one = clip(_recipient_frame())
+    assert set(one) == {"columns"}
+    cloned = clip(clone_first_frame(_recipient_frame(), 3))
+    assert cloned["clone_count"] == 3
+    assert (
+        cloned["columns"][BALANCE_COLUMN]["rows_considered"]
+        == 3 * one["columns"][BALANCE_COLUMN]["rows_considered"]
+    )
+    allowances = {
+        "columns": [BALANCE_COLUMN],
+        "max_clipped_low_rows_by_column": {BALANCE_COLUMN: 0},
+        "max_clipped_high_rows_by_column": {BALANCE_COLUMN: 0},
+    }
+    gate = uk_stage_health_gate(
+        evidence={"stage": UK_WAS_LISA_STAGE_NAME, "support_clip": cloned},
+        stage=UK_WAS_LISA_STAGE_NAME,
+        check="support_clip",
+        parameters=allowances,
+    )
+    assert gate.passed, gate.failures
+    assert gate.details["clone_count"] == 3
 
 
 def test_stage_writes_the_declared_outputs_with_receipts() -> None:
@@ -566,7 +655,10 @@ def test_stage_writes_the_declared_outputs_with_receipts() -> None:
         "realised",
         "financial_wealth_coherence",
         "population",
+        "anchored_holders_after_cap",
     }
+    # A zero target leaves the drawn holders as they are (microcosm#1415).
+    assert evidence["ownership_model"]["anchor"]["logit_shift"] == 0.0
     assert evidence["support_clip"]["columns"][BALANCE_COLUMN]["clipped_high_rows"] == 0
     assert (
         evidence["financial_wealth_coherence"]["households_over_financial_wealth"] >= 0
@@ -589,6 +681,75 @@ def test_stage_writes_the_declared_outputs_with_receipts() -> None:
     assert {record.weight_kind for record in transform.fit_weight_records} == {
         "explicit"
     }
+
+
+def _counted_holders(frame) -> float:
+    person = frame.table("person")
+    weights = (
+        pd.Series(
+            np.asarray(frame.weights_for("household").values, dtype=float),
+            index=frame.table("household")["household_id"].to_numpy(),
+        )
+        .reindex(person["person_household_id"].to_numpy())
+        .to_numpy(dtype=float)
+    )
+    ages = person["age"].to_numpy(dtype=float)
+    counted = person[OWNERSHIP_COLUMN].to_numpy(bool) & (ages >= 18) & (ages <= 47)
+    return float(weights[counted].sum())
+
+
+def test_the_declared_anchor_adds_holders_up_to_hmrc_payers() -> None:
+    frame = _recipient_frame(households=400)
+    drawn = _transform()(frame)
+    before = _counted_holders(drawn)
+    target = 1.5 * before
+    statistics = _statistics(target)
+    transform = UKWASLISAStageTransform(
+        stage=_committed_stage(),
+        engine=_FakeEngine(),
+        donor_household=_was_donor(),
+        donor_person=_was_person_donor(),
+        statistics=statistics,
+    )
+
+    result = transform(frame)
+
+    person = result.table("person")
+    anchored = person[OWNERSHIP_COLUMN].to_numpy(bool)
+    assert not (
+        drawn.table("person")[OWNERSHIP_COLUMN].to_numpy(bool) & ~anchored
+    ).any()
+    np.testing.assert_array_equal(anchored, person[BALANCE_COLUMN].to_numpy() > 0)
+    evidence = transform.checkpoint_metadata()["evidence"]
+    achieved = evidence["anchored_holders_after_cap"]
+    assert achieved == pytest.approx(_counted_holders(result))
+    anchor = evidence["ownership_model"]["anchor"]
+    assert anchor["target_holders"] == pytest.approx(target)
+    # The cap clears holders exactly where the anchor predicted it would.
+    assert achieved == pytest.approx(anchor["holders_after"])
+    assert target <= achieved <= target + 5.0
+    assert anchor["logit_shift"] > 0
+    assert anchor["removed_holders"] == 0
+    gate = uk_stage_health_gate(
+        evidence=evidence,
+        stage=UK_WAS_LISA_STAGE_NAME,
+        check="was_lisa_anchor",
+        parameters={"maximum_relative_deviation": 5.0 / target},
+    )
+    assert gate.passed, gate.failures
+
+
+def test_the_anchor_maps_hmrc_facts_to_the_build_year_only() -> None:
+    transform = UKWASLISAStageTransform(
+        stage=_committed_stage(),
+        engine=_FakeEngine(),
+        donor_household=_was_donor(),
+        donor_person=_was_person_donor(),
+        statistics=_statistics(),
+    )
+
+    with pytest.raises(HMRCISAStatisticsError, match="build period 2024"):
+        transform(_recipient_frame(time_period="2023"))
 
 
 def test_stage_is_deterministic() -> None:
@@ -623,6 +784,13 @@ def test_committed_declaration_carries_the_tested_parameters() -> None:
     assert by_kind["impute_lifetime_isa_ownership"] == OWNERSHIP
     assert by_kind["impute_lifetime_isa_balance"] == {**BALANCE, "n_estimators": 100}
     assert by_kind["cap_lifetime_isa_to_financial_wealth"] == CAP
+    # microcosm#1415: the anchor to HMRC's payers and its facts check.
+    assert by_kind["anchor_lifetime_isa_ownership"] == {
+        key: value for key, value in LISA_ANCHOR_OPERATION.items() if key != "kind"
+    }
+    assert by_kind["verify_vendored_fact_resource"] == {
+        key: value for key, value in ISA_FACTS_VERIFY_OPERATION.items() if key != "kind"
+    }
     assert by_kind["aggregate_person_to_household"] == {
         "method": "sum",
         "aggregates": {HOUSEHOLD_BALANCE_COLUMN: BALANCE_COLUMN},
@@ -640,6 +808,96 @@ def test_committed_declaration_carries_the_tested_parameters() -> None:
         for artifact in was_wealth.artifacts
         if artifact["role"] == "was_qrf_donor"
     )
+
+
+def _declared_names(value: object):
+    """Every string a declaration holds, keys included."""
+
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield str(key)
+            yield from _declared_names(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _declared_names(item)
+
+
+def test_household_income_is_the_was_wealth_predictor() -> None:
+    """The stage reads household net income as ``was_wealth`` does.
+
+    The donor's is the WAS household tab's ``DVTotinc_bhcR8`` and the
+    recipient's the engine's closest concept, its HBAI net income before the
+    reset to zero, both under the name ``household_income`` gives that income
+    (the LCFS and ETB services stages give it the same name); the engine's
+    ``household_net_income`` is never read (microcosm#931). The declared
+    engine reads are what the stage materializes, and the realised profile's
+    income tertiles carry the same name.
+    """
+
+    assert HOUSEHOLD_PREDICTORS[0] == UK_HBAI_NET_INCOME_PREDICTOR
+    assert UK_WAS_LISA_ENGINE_PREDICTORS == tuple(
+        dict.fromkeys((*UK_WAS_ENGINE_PREDICTORS, *PERSON_ENGINE_PREDICTORS))
+    )
+    assert UK_HBAI_NET_INCOME_VARIABLE in UK_WAS_LISA_ENGINE_PREDICTORS
+    committed = load_country_spec("uk").sources.stage_map()[UK_WAS_LISA_STAGE_NAME]
+    by_kind = {
+        operation.kind: dict(operation.parameters) for operation in committed.operations
+    }
+    engine_reads = by_kind["materialize_rules_engine_predictors"]["predictors"]
+    assert tuple(engine_reads) == UK_WAS_LISA_ENGINE_PREDICTORS
+    logged = by_kind["impute_lifetime_isa_ownership"]["log1p_predictors"]
+    assert UK_HBAI_NET_INCOME_PREDICTOR in logged
+    assert (
+        UK_HBAI_NET_INCOME_PREDICTOR
+        in by_kind["impute_lifetime_isa_balance"]["predictors"]
+    )
+    declared = {
+        name
+        for operation in committed.operations
+        for name in _declared_names(operation.parameters)
+    }
+    assert "household_net_income" not in declared
+
+    # The recipient's income is the WAS stage's predictor, the engine's HBAI
+    # income; the frame's household_net_income decoy is never read.
+    frame = _recipient_frame()
+    recipient = recipient_predictors(
+        frame, _FakeEngine(), age_band_edges=CLEAN["age_band_edges"]
+    )
+    household = frame.table("household")
+    was = pd.Series(
+        was_household_predictors(frame, _FakeEngine())[
+            UK_HBAI_NET_INCOME_PREDICTOR
+        ].to_numpy(dtype=float),
+        index=household["household_id"].to_numpy(),
+    )
+    np.testing.assert_array_equal(
+        recipient[UK_HBAI_NET_INCOME_PREDICTOR].to_numpy(dtype=float),
+        was.reindex(recipient["person_household_id"].to_numpy()).to_numpy(),
+    )
+    np.testing.assert_array_equal(
+        was.to_numpy(),
+        household[UK_HBAI_NET_INCOME_VARIABLE].to_numpy(dtype=float),
+    )
+    assert "household_net_income" not in recipient
+
+    # The donor's is DVTotinc_bhcR8, through the WAS household cleaning.
+    donor = _donor().person
+    raw = _was_donor().set_index("CASER8")["DVTotinc_bhcR8"]
+    np.testing.assert_array_equal(
+        donor[UK_HBAI_NET_INCOME_PREDICTOR].to_numpy(dtype=float),
+        raw.reindex(donor["household_key"].to_numpy()).to_numpy(dtype=float),
+    )
+
+    # The realised profile's income tertiles carry the predictor's name.
+    transform = _transform()
+    transform(frame)
+    realised = transform.checkpoint_metadata()["evidence"]["realised"]
+    for side in ("recipient", "donor"):
+        assert f"by_{UK_HBAI_NET_INCOME_PREDICTOR}_tertile" in realised[side]
+        assert "by_household_net_income_tertile" not in realised[side]
 
 
 def _bounds_tool():
@@ -674,7 +932,13 @@ def test_committed_support_bounds_match_the_stage_pins() -> None:
     )
     payload = json.loads(resource.read_text(encoding="utf-8"))
     stage = load_country_spec("uk").sources.stage_map()[UK_WAS_LISA_STAGE_NAME]
-    pins = {artifact["role"]: artifact["sha256"] for artifact in stage.artifacts}
+    # The microdata tabs are pinned by digest; the vendored ISA facts are a
+    # packaged resource (microcosm#1415).
+    pins = {
+        artifact["role"]: artifact["sha256"]
+        for artifact in stage.artifacts
+        if "sha256" in artifact
+    }
 
     assert set(payload["bounds"]) == set(UK_WAS_LISA_SUPPORT_CLIP_COLUMNS)
     assert payload["source"]["household_tab_sha256"] == pins["was_qrf_donor"]

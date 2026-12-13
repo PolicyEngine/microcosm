@@ -73,6 +73,7 @@ EXPECTED_FULL_CHECKPOINT_TOP_LEVEL = EXPECTED_CHECKPOINT_TOP_LEVEL | {
 
 EXPECTED_CHECKPOINT_POOL_CODE = frozenset(
     {
+        "acs_bedroom_contract",
         "acs_pums_earnings_universe_contract",
         "acs_transfer_max_targets_per_fit",
         "acs_transfer_n_estimators",
@@ -103,16 +104,23 @@ EXPECTED_PROGRAM_IDS = (
     "chip",
     "basic_health_program",
     "medicare",
+    "medicare_part_d",
     "ssi",
     "dc_ptc",
     "head_start",
     "early_head_start",
     "housing_assistance",
     "wic",
+    "csfp",
+    "school_meals",
     "aca",
+    "aca_unsubsidized",
     "ca_premium_subsidy",
     "co_premium_assistance",
     "nm_premium_assistance",
+    "nm_puente_health",
+    "ri_rimap",
+    "ak_permanent_fund_dividend",
 )
 
 EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
@@ -135,6 +143,7 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "rate_unsourced",
     ),
     "medicare": ("measured", ("measured_map",), "out_of_scope"),
+    "medicare_part_d": ("engine", ("engine_default",), "rate_unsourced"),
     "ssi": (
         "modeled",
         ("probability_seed", "delivery_gate"),
@@ -149,18 +158,26 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "out_of_scope",
     ),
     "wic": ("modeled", ("probability_seed",), "out_of_scope"),
+    "csfp": ("engine", ("engine_default",), "rate_unsourced"),
+    "school_meals": ("engine", ("engine_default",), "rate_unsourced"),
     "aca": (
         "modeled",
         (
             "measured_map",
             "assignment",
+            "assignment",
             "count_calibration",
-            "count_calibration",
+            "assignment",
             "assignment",
             "assignment",
             "count_calibration",
         ),
         "out_of_scope",
+    ),
+    "aca_unsubsidized": (
+        "modeled",
+        ("assignment", "count_calibration"),
+        "count_calibrated",
     ),
     "ca_premium_subsidy": ("engine", ("engine_default",), "rate_unsourced"),
     "co_premium_assistance": (
@@ -169,6 +186,21 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "rate_unsourced",
     ),
     "nm_premium_assistance": (
+        "engine",
+        ("engine_default",),
+        "rate_unsourced",
+    ),
+    "nm_puente_health": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
+    ),
+    "ri_rimap": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
+    ),
+    "ak_permanent_fund_dividend": (
         "engine",
         ("engine_default",),
         "rate_unsourced",
@@ -291,7 +323,6 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
     "blake2b_stable_draws": (
         "source_aca_assignment",
         "source_count_calibration",
-        "source_joint_count_calibration",
         "snap_take_up_assignment",
         "pregnancy_assignment",
         "wic_claim_assignment",
@@ -348,24 +379,116 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": "9d4a9672a0f03039b1fe874b9fe21ed575be0d29f14afc396d03cdf5c809bdd2",
-    "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": "3db095ce2d1ef89028d3862f0edc827d704f099c5b3323f9b115642a3c27e007",
-    "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
-    "graph_nodes": "40cd51ffdfe2e9d9d08d48c08e8ded9de1e4b134783bab05c4abc6ad5c72ca1e",
+    "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
+    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+    "full_checkpoint": 'a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2',
+    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
+    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
-    "late_families": "d91f9ff0eb52f43e7b6eed3d5c58c37abe1620c3a11021da15dae9c10e16d382",
-    "late_resource_semantics": "cc34ba11288d01145fc2dc1a669df3f7c4ef2019d73afb02dd8eeee852b16d20",
-    "late_schedule": "e59c019d3d454eac99ac0ac209b6c5b6faaf9bdfcaeee18c36a25be19bf7da2f",
+    "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
+    "late_resource_semantics": 'c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e',
+    "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": "fdf23da429f8c501e198a2f5b719763d523a41565c2153fdf17b0344f21bcd7c",
+    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
+    # #1258: puf_support's source bytes carry the S-corp leaf from the
+    # source-year rows (no zero alias); the primary chain order is unchanged.
+    # #1239: puf_support's source bytes and the primary chain order gain the
+    # passive partnership/S-corp leaf after s_corp_income.
     # #1178: puf_support's source bytes attest CPS Social Security preservation.
-    # RNG rules and the ordered QRF targets are unchanged.
-    "seed_map": "7d03cc07e973165f38781d5932d5fe6d16ca0b1e4dc854e7841460737fd043fb",
-    "seed_protocol": "37da8f68444677850a97bdf958b7f62b426a60da570b80a002eeba8af4861f68",
-    "source_manifest": "f4f8bfeb79268a4043a843b47cec1d1c0e58e9f5dd6bc23417ada95446dd7b8e",
-    "take_up": "9522ce40f7dea569312dd7a7beb474e5a5afadd2f1e10cb5876534c3ef623d35",
-    "tail": "ac92829c88a1a4fb6460d61190918d5d99c6c377fc8dd8f62f02b332d09bf59c",
+    # RNG rules and the ordered QRF targets are unchanged. microcosm#104 moves
+    # both again: the protocol attests microcosm.calibrate.solve. microcosm#1124
+    # moves both once more: solve gains the opt-in retain_best_objective, off
+    # by default, so no US solve, RNG rule or QRF target changes. microcosm#1301
+    # moves both again: calibrate gains budget_search_bracket, whose default
+    # keeps the US bracket, and the budget search, which the US solve does
+    # not run, changes its probes, so again no US solve changes. #454: the
+    # meps_esi_premiums stage joins the attested sources and the source
+    # manifest. #1376: the puma_county_vintage draw module joins the seed
+    # protocol's attested kernel modules. #1380: the ACS transfer's
+    # self-employment component step changes acs_transfer's attested bytes.
+    # microcosm#1251 (#1239) moves the seed map and protocol again: puf_support
+    # gains the passive partnership/S-corp leaf, so the PUF QRF targets change.
+    # microcosm#1259's recipient-share bound in puf_support moves both again.
+    # microcosm#1261 moves both again: the PUF donor carries partnership and
+    # S-corp line-32 shares as separate leaves.
+    # The hierarchy value ranks move both again: medicaid_take_up, an
+    # attested kernel module, gives a substituted enrollment spec's value no
+    # rank. No draw, RNG rule or QRF target changes. microcosm#1585 moves both
+    # again: the US keyed draws call stochastic_assignment's
+    # stable_identity_uniforms, and that module joins the attested kernel
+    # modules; no draw changes. #1585's public solve_constraint_system and
+    # calibrate's shared option checks move both again; no US solve changes.
+    # Its TANF ledger fix moves the protocol again: the site's recorded salt
+    # becomes the takes_up_tanf_if_eligible its draw always used.
+    # microcosm#1096 moves both again: solve's opt-in softmax mass
+    # parametrization projects exactly onto the capped simplex; the default
+    # projection parametrization is unchanged.
+    # microcosm#1387 moves both again: the ACS transfer's opt-in SEMP-covered
+    # partnership step changes acs_transfer's attested bytes. Off its flag no
+    # draw, RNG rule or QRF target changes.
+    # microcosm#1543's fit input checks (the microimpute bug-parity audit)
+    # move both again; no valid input's draw changes. microcosm#1617's refusal
+    # of a weightless class in the balanced gate's weights moves both again;
+    # no fit reached it, and no draw changes.
+    # microcosm#1641 moves both again: it rewords docstrings and a comment in
+    # solve and the delivery gate's docstring in ssi_take_up, which now names
+    # the builder's arms by flag; no draw, RNG rule, QRF target or solve changes.
+    # The in-place QRF leaf array in microcosm.fit.qrf moves both again: the
+    # forests' leaf arrays are byte-identical, and no draw changes.
+    # The ACS transfer fitting and drawing one QRF target at a time, and
+    # freeing each target's forests before the next, moves both again:
+    # acs_transfer's attested bytes change; no draw, RNG rule or QRF target does.
+    # The QRF draw's default thread count, joblib.cpu_count() in place of
+    # os.cpu_count() in microcosm.fit.qrf, moves both again; no draw changes.
+    # calibrate's return_frame option in solve moves both again; the default
+    # is unchanged, and no draw changes.
+    # microcosm#1686's shared SIPP person-file read moves both again: the five
+    # SIPP donor tables are byte-identical, and no draw changes.
+    # The SIPP 2023 donor download tag and the financial-asset cache lookup
+    # move both again: the donor bytes are unchanged, and no draw changes.
+    # Importing torch inside the solve functions that use it, and the QRF chain
+    # handing each worker a record of its caller's lock-file check, move both
+    # again: solve's and puf_qrf_chain's attested bytes change; no draw does.
+    # #931's keyed tie order, keyed label uniform, binomial share band and
+    # strata keyword in stochastic_assignment, an attested kernel module,
+    # move both again; stable_identity_uniforms, the one function the US
+    # keyed draws call, is unchanged, so no draw changes.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # microcosm#1720 moves both again: the ACS local lane's weeks and
+    # deferrals pass makes the donor's weeks-unemployed and
+    # retirement-contribution post-processing two shared functions, which the
+    # PUF-half stages call with the same clip, rounding and zero rules; no
+    # draw changes.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest move both
+    # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
+    # does.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    # Counting a head's own children within person_household_id, not PH_SEQ,
+    # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
+    # and so do their draws for households whose PH_SEQ repeats.
+    "seed_map": 'cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6',
+    "seed_protocol": '5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5',
+    "source_manifest": 'd1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb',
+    "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
+    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -420,36 +543,36 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 48,
+    "early_targets": 50,
     "itemization_batches": 5,
-    "itemization_targets": 37,
+    "itemization_targets": 39,
     "late_groups": 19,
-    "late_targets": 70,
+    "late_targets": 71,
     "ownership_rows": 18,
     "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
     "primary_targets": 65,
     "producer_authored_outputs": 92,
-    "producer_compiled_outputs": 227,
-    "producer_inputs": 2_744,
+    "producer_compiled_outputs": 228,
+    "producer_inputs": 2767,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 334,
-    "seed_owner_bindings": 112,
+    "resolved_references": 351,
+    "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
-    "seed_sites": 53,
+    "seed_sites": 52,
     "seed_streams": 14,
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 934,
-    "take_up_pipeline_steps": 28,
-    "take_up_programs": 17,
+    "tail_control_fields": 939,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 176,
+    "typed_columns": 182,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -483,10 +606,11 @@ def _without_operational_bindings(value: object) -> object:
     """Strip execution-profile subtrees before semantic inventory digesting.
 
     ``worker_execution`` is the primary-QRF worker's execution binding: its
-    semantic identity hashes the interpreter binary, ABI, ``pyvenv.cfg``,
-    the installed distributions' RECORD files, and the resolved fit
-    controls (CPU count included), and its audit aliases spell the
-    interpreter path. All of that authenticates an environment for replay
+    semantic identity hashes the interpreter binary, ABI, ``pyvenv.cfg`` and
+    the installed distributions' RECORD files, its audit aliases spell the
+    interpreter path, and its audit thread controls record the fit-job and
+    prediction-worker counts (the CPU count included). All of that
+    authenticates or describes an environment for replay
     and legitimately differs between macOS and the Linux CI runners; none
     of it is spec evidence. Inventory digests are therefore computed over
     the receipt with the whole subtree removed, as they were before the
@@ -726,7 +850,7 @@ def build_inventory_coverage(
         "early_gap_fill_plan_exact",
         clauses={
             "early family count differs": len(early) == 13,
-            "early target count differs": early_targets == 48,
+            "early target count differs": early_targets == 50,
             "early family content digest differs": sha256_json(early)
             == EXPECTED_HASHES["early_families"],
             "compiled gap-fill plan differs": _json_equal(
@@ -743,7 +867,7 @@ def build_inventory_coverage(
         },
         expected={
             "families": 13,
-            "targets": 48,
+            "targets": 50,
             "sha256": EXPECTED_HASHES["early_families"],
         },
     )
@@ -884,7 +1008,7 @@ def build_inventory_coverage(
         "late_split_ledger_exact",
         clauses={
             "late group count differs": len(late) == 19,
-            "late target count differs": late_targets == 70,
+            "late target count differs": late_targets == 71,
             "late family digest differs": sha256_json(late)
             == EXPECTED_HASHES["late_families"],
             "legacy late schedule differs": _json_equal(
@@ -900,7 +1024,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": 19,
-            "targets": 70,
+            "targets": 71,
             "sha256": EXPECTED_HASHES["late_families"],
         },
     )
@@ -915,8 +1039,8 @@ def build_inventory_coverage(
                 f"late/person/puf_tax_itemization__batch_{index}"
                 for index in range(1, 6)
             ],
-            "itemization batch sizes differ": itemization_sizes == [8, 8, 8, 8, 5],
-            "itemization target count differs": sum(itemization_sizes) == 37,
+            "itemization batch sizes differ": itemization_sizes == [8, 8, 8, 8, 7],
+            "itemization target count differs": sum(itemization_sizes) == 39,
             "legacy late schedule differs": _json_equal(
                 late_schedule, expected_late_schedule
             ),
@@ -927,7 +1051,7 @@ def build_inventory_coverage(
             "ids": [row["id"] for row in itemization],
             "batch_sizes": itemization_sizes,
         },
-        expected={"batches": 5, "targets": 37, "batch_sizes": [8, 8, 8, 8, 5]},
+        expected={"batches": 5, "targets": 39, "batch_sizes": [8, 8, 8, 8, 7]},
     )
 
     source_node_by_id = {str(row["id"]): row for row in source_nodes}
@@ -1014,7 +1138,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2744,
+            "input row count differs": input_count == 2767,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1022,7 +1146,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2744, "relation": "source rows preserved exactly"},
+        expected={"rows": 2767, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1040,7 +1164,7 @@ def build_inventory_coverage(
             "compiled outputs differ from typed closure": outputs_exact,
             "authored output count differs": authored_output_count == 92,
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 227,
+            == 228,
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1056,7 +1180,7 @@ def build_inventory_coverage(
         },
         expected={
             "authored_rows": 92,
-            "compiled_rows": 227,
+            "compiled_rows": 228,
             "relation": "typed closure exact",
         },
     )
@@ -1201,7 +1325,7 @@ def build_inventory_coverage(
             "stages": len(_array(sources["stages"], "source stages")),
             "sha256": sha256_json(source_manifest),
         },
-        expected={"stages": 37, "sha256": EXPECTED_HASHES["source_manifest"]},
+        expected={"stages": 38, "sha256": EXPECTED_HASHES["source_manifest"]},
     )
     pipeline = _mapping(spine["pipeline_contract"], "spine pipeline contract")
     operator_order = tuple(
@@ -1257,7 +1381,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 17,
+            "legacy program count differs": len(legacy_programs) == 24,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1280,7 +1404,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 28,
+            == 37,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),
@@ -1292,7 +1416,7 @@ def build_inventory_coverage(
             "by_program": {key: list(value) for key, value in step_map.items()},
         },
         expected={
-            "steps": 28,
+            "steps": 32,
             "by_program": {
                 key: list(value[1])
                 for key, value in EXPECTED_TAKE_UP_MECHANISMS.items()
@@ -1413,7 +1537,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 934,
+            "tail terminal field count differs": tail_count == 939,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1441,7 +1565,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 934, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(
@@ -1742,7 +1866,7 @@ def build_inventory_coverage(
         "seed_protocol_header_streams_exact",
         clauses={
             "seed protocol id differs": compiled.seed_stream_map.protocol_id
-            == "legacy-v1",
+            == "legacy-v1.1",
             "seed implementation id differs": compiled.seed_stream_map.implementation_id
             == protocol.implementation_id,
             "seed implementation digest differs": compiled.seed_stream_map.implementation_sha256
@@ -1758,7 +1882,7 @@ def build_inventory_coverage(
             "implementation_sha256": protocol.implementation_sha256,
         },
         expected={
-            "protocol": "legacy-v1",
+            "protocol": "legacy-v1.1",
             "streams": list(EXPECTED_SEED_STREAMS),
             "implementation_sha256": EXPECTED_HASHES["seed_protocol"],
         },
@@ -1780,7 +1904,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 53,
+            "seed site count differs": len(protocol_sites) == 52,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1788,7 +1912,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 53, "relation": "all site fields preserved exactly"},
+        expected={"sites": 52, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -1803,7 +1927,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 112,
+            == 111,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -1813,7 +1937,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 112, "coverage": "all 53 sites"},
+        expected={"bindings": 111, "coverage": "all 52 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -1857,7 +1981,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 53,
+            "seed group cardinality differs": len(grouped_ids) == 52,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -1867,7 +1991,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 53,
+            "sites": 52,
             "partition": "disjoint and exhaustive",
         },
     )

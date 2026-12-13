@@ -8,7 +8,8 @@ import pickle
 import socket
 import stat
 import time
-from collections.abc import Callable, Iterable, Mapping
+import weakref
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime
@@ -41,7 +42,7 @@ from .decl import (
     Ownership,
     StructuralDelta,
 )
-from .errors import NodeRejectedError
+from .errors import KernelIdentityChangedError, NodeRejectedError
 from .expansion import materialized_expand_coordinates
 from .kernel import (
     ArtifactValue,
@@ -347,12 +348,220 @@ def _freeze_series(series: pd.Series) -> None:
         pass
 
 
-def _freeze_frame(table: pd.DataFrame) -> pd.DataFrame:
+# Kernel inputs (amendment 31). A kernel's tables and strata are new pandas
+# objects over read-only views of the memory they are projected from: the
+# population's own for a node that reads every row, and the single copy
+# ``.loc`` makes of the selected rows otherwise. Nothing else is copied. The
+# same two rules hold for every column type and layout: pandas copies a column
+# before writing into it, so a pandas write lands only in the kernel's own
+# table, where the before/after context digest sees it; and an item write into
+# an array a column hands out, into its ``.base``, or after
+# ``setflags(write=True)`` raises. ``np.<ufunc>.at`` writes even into a
+# read-only array, so such a write reaches the population's memory; the digest
+# then rejects the node before its result is applied or stored.
+
+_MASKED_ARRAY_TYPES = (
+    pd.arrays.BooleanArray,
+    pd.arrays.FloatingArray,
+    pd.arrays.IntegerArray,
+)
+
+
+class _ReadOnlyMemory:
+    """Memory another array owns, offered to NumPy as read-only.
+
+    ``ndarray.view()`` keeps the array it views as its ``base``. For a kernel
+    input that base is the population's own writable array, often the whole
+    block holding every column of one dtype, so a kernel could write through
+    ``view.base`` into columns it never declared, or make the view writable
+    again with ``setflags(write=True)``. An array NumPy builds from this
+    object's array interface has this object as its ``base`` instead. It
+    exposes no array, so NumPy refuses both.
+    """
+
+    __slots__ = ("__array_interface__", "_owner")
+
+    def __init__(self, owner: np.ndarray) -> None:
+        interface = dict(owner.__array_interface__)
+        interface["data"] = (interface["data"][0], True)
+        self.__array_interface__ = interface
+        self._owner = owner  # keeps the memory alive
+
+
+class _StridedMemoryError(Exception):
+    """Raised for memory that is not one contiguous run.
+
+    The deep copy kernels got before #1679 held each dtype's columns in one
+    contiguous block, and BLAS products such as ``np.dot`` can round
+    differently when an operand's layout or alignment changes. A table with
+    a strided column is therefore deep-copied as before, and viewed.
+    """
+
+
+def _read_only_view(values: np.ndarray) -> np.ndarray:
+    """An array over the memory of ``values`` that cannot be written or unlocked.
+
+    Raises :class:`_StridedMemoryError` for a strided ``values``.
+    """
+
+    if not values.flags.c_contiguous:
+        raise _StridedMemoryError
+    return np.asarray(_ReadOnlyMemory(values))
+
+
+def _read_only_masked(values: pd.api.extensions.ExtensionArray) -> object:
+    """A nullable array over read-only views of its values and its mask.
+
+    pandas has no public access to these buffers that does not convert a
+    column with missing values, so they are read here, and only viewed.
+    """
+
+    return type(values)(_read_only_view(values._data), _read_only_view(values._mask))
+
+
+def _read_only_values(series: pd.Series) -> object | None:
+    """A new array object over read-only views of the column's own memory.
+
+    Returns ``None`` for storage with no known view, which the caller copies.
+    """
+
+    values = series.array
+    if isinstance(series.dtype, np.dtype) and isinstance(
+        values, pd.arrays.NumpyExtensionArray
+    ):
+        return _read_only_view(np.asarray(values))
+    if isinstance(values, _MASKED_ARRAY_TYPES):
+        return _read_only_masked(values)
+    if isinstance(values, pd.Categorical):
+        # The categories are copied: the population's would be reachable, and
+        # writable, through ``.cat.categories``, and there are few of them.
+        dtype = pd.CategoricalDtype(
+            values.categories.copy(deep=True), ordered=values.ordered
+        )
+        return pd.Categorical.from_codes(
+            _read_only_view(values.codes), dtype=dtype, validate=False
+        )
+    if isinstance(values, pd.arrays.StringArray):
+        # The public constructor validates by writing into the array it is
+        # given, which a read-only view refuses; these values are valid.
+        return values._from_backing_data(_read_only_view(np.asarray(values)))
+    if isinstance(values, pd.arrays.ArrowExtensionArray):
+        # pyarrow buffers are immutable, and copy() wraps the same buffers in
+        # a new array object, so an item write rebinds only that object.
+        return values.copy()
+    return None
+
+
+def _read_only_index(index: pd.Index) -> pd.Index:
+    """A new index object over read-only views of the memory of ``index``."""
+
+    if isinstance(index, pd.RangeIndex):
+        # A view of a RangeIndex shares the cache that holds its values once
+        # materialized, and np.asarray(index) returns that cached array
+        # writable, so a write into it would change the population's index.
+        return pd.RangeIndex(index.start, index.stop, index.step, name=index.name)
+    if (
+        not isinstance(index, pd.MultiIndex)
+        and isinstance(index.dtype, np.dtype)
+        and index.dtype.kind in "biufO"
+    ):
+        return pd.Index(
+            _read_only_view(np.asarray(index)),
+            dtype=index.dtype,
+            name=index.name,
+            copy=False,
+        )
+    return index.copy(deep=True)
+
+
+def _frozen_copy(table: pd.DataFrame) -> pd.DataFrame:
+    """A deep copy with its buffers marked read-only, as kernels got before."""
+
     frozen = table.copy(deep=True)
     for column in frozen.columns:
         _freeze_series(frozen[column])
     _set_read_only(frozen.index.to_numpy(copy=False))
     return frozen
+
+
+def _read_only_series(series: pd.Series, index: pd.Index) -> pd.Series:
+    values = _read_only_values(series)
+    if values is None:
+        copied = pd.Series(
+            series.array.copy(), index=index, name=series.name, copy=False
+        )
+        _freeze_series(copied)
+        return copied
+    return pd.Series(
+        values, index=index, name=series.name, dtype=values.dtype, copy=False
+    )
+
+
+def _keep_until_freed(_held: object) -> None:
+    """``weakref.finalize`` callback; holding its argument was the purpose."""
+
+
+def _copied_before_written(built: pd.DataFrame | pd.Series):
+    """A shallow copy of ``built`` that pandas copies before writing into.
+
+    pandas writes in place into memory no other live object shares, which
+    over read-only views raises. The copy shares its memory with ``built``,
+    which is kept alive until the copy is freed, so pandas copies a column
+    first and the write lands in the kernel's own table, as a write into the
+    deep copy kernels got before did.
+    """
+
+    shared = built.copy(deep=False)
+    weakref.finalize(shared, _keep_until_freed, built)
+    return shared
+
+
+def _views_of(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    index = _read_only_index(table.index)
+    projected = pd.DataFrame(
+        {column: _read_only_series(table[column], index) for column in columns},
+        index=index,
+        copy=False,
+    )
+    projected.columns = table.columns[table.columns.get_indexer(columns)]
+    return projected
+
+
+def _read_only_table(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """``table[columns]`` over read-only views of the memory of ``table``.
+
+    A table with a strided column is viewed through the deep copy kernels got
+    before, whose blocks keep that copy's layout and alignment, so a write
+    has the same outcome whatever the population's layout.
+    """
+
+    if type(table) is not pd.DataFrame:
+        # A pandas subclass keeps its type and metadata only through its own
+        # methods, so it is copied as before.
+        return _frozen_copy(table.loc[:, columns])
+    try:
+        projected = _views_of(table, columns)
+    except _StridedMemoryError:
+        contiguous = table.loc[:, columns].copy(deep=True)
+        contiguous.index = contiguous.index.copy(deep=True)
+        projected = _views_of(contiguous, columns)
+    return _copied_before_written(projected.__finalize__(table))
+
+
+def _read_only_strata(strata: pd.Series) -> pd.Series:
+    """The strata over read-only views, through a deep copy if strided."""
+
+    if type(strata) is not pd.Series:
+        copied = strata.copy()
+        _freeze_series(copied)
+        return copied
+    try:
+        viewed = _read_only_series(strata, _read_only_index(strata.index))
+    except _StridedMemoryError:
+        contiguous = strata.copy(deep=True)
+        contiguous.index = contiguous.index.copy(deep=True)
+        viewed = _read_only_series(contiguous, _read_only_index(contiguous.index))
+    return _copied_before_written(viewed.__finalize__(strata))
 
 
 def _detached_record(record):
@@ -554,6 +763,19 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     _update_array(digest, series.index.to_numpy(copy=False))
 
 
+def _update_bool_bytes(digest: hashlib._Hash, series: pd.Series) -> None:
+    """Add a NumPy bool column's stored bytes, which its value stream loses.
+
+    ``_update_series`` boxes each value, so every non-zero byte reads as
+    ``True``. A kernel input shares the population's memory (amendment 31),
+    and ``np.add.at`` through a ``uint8`` view of it can store a 2 that the
+    value stream would not see.
+    """
+
+    if series.dtype == np.bool_:
+        digest.update(np.ascontiguousarray(series.to_numpy()).view(np.uint8).tobytes())
+
+
 def _context_digest(context: KernelContext) -> bytes:
     digest = hashlib.sha256(b"microcosm-graph/kernel-context/1\0")
     for entity in sorted(context.tables):
@@ -562,12 +784,14 @@ def _context_digest(context: KernelContext) -> bytes:
         for column in table.columns:
             digest.update(str(column).encode("utf-8") + b"\0")
             _update_series(digest, table[column])
+            _update_bool_bytes(digest, table[column])
     for entity in sorted(context.weights):
         weights = context.weights[entity]
         digest.update(entity.encode("utf-8") + b"\0")
         digest.update(weights.kind.value.encode("ascii") + b"\0")
         _update_array(digest, weights.values)
     _update_series(digest, context.strata)
+    _update_bool_bytes(digest, context.strata)
     for name, value in sorted(context.artifacts.items()):
         digest.update(
             canonical_json(
@@ -768,7 +992,10 @@ def _project_context(
         else:
             mask = np.ones(len(table), dtype=np.bool_)
         entity_masks[entity] = mask
-        tables[entity] = _freeze_frame(table.loc[mask, columns])
+        # Every row: views of the population's own memory. A row mask: views
+        # of the one copy of the selected rows that ``.loc`` makes.
+        selected = table if mask.all() else table.loc[mask, columns]
+        tables[entity] = _read_only_table(selected, columns)
 
     weights: dict[str, Weights] = {}
     for entity in sorted(projected_entities):
@@ -789,8 +1016,8 @@ def _project_context(
         frame.schema.person_entity,
         np.ones(frame.n(frame.schema.person_entity), dtype=np.bool_),
     )
-    strata = frame.strata.loc[person_mask].copy()
-    _freeze_series(strata)
+    strata_source = frame.strata if person_mask.all() else frame.strata.loc[person_mask]
+    strata = _read_only_strata(strata_source)
     # The projection above orders each table by declaration, not by the
     # version's own layout, so a consumer rebuilding the version's tables
     # needs that layout separately -- restricted to what it was given, so it
@@ -1637,15 +1864,44 @@ def _apply_result(
         raise NodeRejected(f"Node {node.id!r} patch rejected: {error}") from error
 
 
-def _series_for_column(frame: Frame, entity: str, column: str) -> pd.Series:
-    table = frame.table(entity)
-    id_column = frame.schema.entity_id_column(entity)
+def _series_for_column(table: pd.DataFrame, column: str, ids: pd.Index) -> pd.Series:
     return pd.Series(
         table[column].array.copy(),
-        index=pd.Index(table[id_column].to_numpy(copy=True), name=id_column),
+        index=ids,
         name=column,
         dtype=table[column].dtype,
     )
+
+
+def _version_series(
+    frame: Frame,
+) -> Iterator[tuple[tuple[str, str], tuple[pd.Series, str]]]:
+    """Yield the columns a structural version stores, one copy at a time.
+
+    They come sorted by entity and then by column, the order of the node's
+    record. Each column is copied only when it is reached. Each entity's ids
+    are copied once and shared by its columns: the store only reads them, so
+    sharing them changes no stored byte. Holding every copy at once, each
+    with its own ids, would cost about twice the frame at every structural
+    write. Every dtype token is taken first, so an unsupported dtype is
+    still refused before anything is written.
+    """
+
+    tokens = {
+        entity: {
+            column: _dtype_token(frame.table(entity)[column])
+            for column in frame.table(entity).columns
+        }
+        for entity in frame.entities
+    }
+    for entity in sorted(tokens):
+        table = frame.table(entity)
+        id_column = frame.schema.entity_id_column(entity)
+        ids = pd.Index(table[id_column].to_numpy(copy=True), name=id_column)
+        for column, token in sorted(tokens[entity].items()):
+            # The copy is never bound to a name here, so once the write lets
+            # it go nothing holds it.
+            yield (entity, column), (_series_for_column(table, column, ids), token)
 
 
 def _write_node(
@@ -1662,20 +1918,21 @@ def _write_node(
     verify_existing: bool,
     typed_artifacts: Mapping[str, object] | None = None,
 ) -> tuple[dict[tuple[str, str], str], dict[str, object]]:
-    columns: dict[tuple[str, str], tuple[pd.Series, str]] = {}
+    written: Iterable[tuple[tuple[str, str], tuple[pd.Series, str]]]
     if node.structural is StructuralDelta.NONE:
         declared = {(owned.entity, owned.column): owned for owned in node.outputs}
+        columns: dict[tuple[str, str], tuple[pd.Series, str]] = {}
         for coordinate, series in result.columns.items():
             columns[coordinate] = (series, declared[coordinate].dtype)
+        written = sorted(columns.items())
     else:
-        for entity in population.frame.entities:
-            for column in population.frame.table(entity).columns:
-                series = _series_for_column(population.frame, entity, column)
-                columns[(entity, column)] = (series, _dtype_token(series))
+        # A structural version stores every column it carries, so they are
+        # copied and written one at a time rather than all held at once.
+        written = _version_series(population.frame)
 
     column_entries: list[dict[str, str]] = []
     manifest_artifacts: dict[tuple[str, str], str] = {}
-    for (entity, column), (series, token) in sorted(columns.items()):
+    for (entity, column), (series, token) in written:
         output_key = artifact_key(key, entity, column)
         store.put_column(
             output_key,
@@ -1687,6 +1944,8 @@ def _write_node(
         )
         column_entries.append({"entity": entity, "column": column, "key": output_key})
         manifest_artifacts[(entity, column)] = output_key
+        # A structural column's copy goes before the next one is made.
+        del series
 
     stored_frame_key: str | None = None
     if node.structural is not StructuralDelta.NONE:
@@ -2024,9 +2283,14 @@ def _load_cached_result(
         except KeyError as error:
             raise StoreCorrupt("Cached node column entry is malformed.") from error
         coordinate = (entity, column)
-        if coordinate in stored_columns:
+        if coordinate in manifest_artifacts:
             raise StoreCorrupt(f"Cached node repeats column {entity}.{column}.")
-        stored_columns[coordinate] = store.load_column(output_key)
+        if node.structural is StructuralDelta.NONE:
+            stored_columns[coordinate] = store.load_column(output_key)
+        else:
+            # A structural version comes back whole from its frame below, so
+            # each of its columns is only checked here and none is kept.
+            store.load_column(output_key)
         manifest_artifacts[coordinate] = output_key
 
     result_columns: dict[tuple[str, str], pd.Series] = {}
@@ -2502,6 +2766,61 @@ def _preflight_expand_declarations(compiled: CompiledGraph) -> None:
             ) from error
 
 
+def _retained_versions(
+    compiled: CompiledGraph, retain_populations: Collection[str] | None
+) -> frozenset[str] | None:
+    """Check ``run_graph``'s ``retain_populations`` before the run does any work.
+
+    ``None`` keeps every version, as before. A bare string is refused rather
+    than read as a collection of one-letter names, and so is a name that is
+    not a population version of this graph.
+    """
+
+    if retain_populations is None:
+        return None
+    if isinstance(retain_populations, str | bytes) or not isinstance(
+        retain_populations, Collection
+    ):
+        raise TypeError("retain_populations must be a collection of version names.")
+    names = tuple(retain_populations)
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError("retain_populations must name each version as a string.")
+    unknown = sorted(set(names) - set(compiled.versions.values()))
+    if unknown:
+        raise ValueError(
+            f"retain_populations names {unknown!r}, which are not population "
+            "versions of this graph."
+        )
+    return frozenset(names)
+
+
+def _population_releases(
+    compiled: CompiledGraph, retained: frozenset[str]
+) -> dict[str, tuple[str, ...]]:
+    """Map each node to the versions it is the last to use.
+
+    The node that creates a version writes it. Each ordinary member reads the
+    version as its incumbent and writes its successor, and each structural
+    node built on it reads it as its base. Nothing else in a run reads a
+    version, so once the last of these nodes has applied its result the
+    executor holds the version only for the manifest. A version that is not
+    retained can go then.
+    """
+
+    last: dict[str, str] = {}
+    for node_id in compiled.order:
+        node = compiled.graph.node(node_id)
+        last[compiled.versions[node_id]] = node_id
+        if node.structural not in (StructuralDelta.NONE, StructuralDelta.CREATE):
+            assert node.base is not None
+            last[node.base] = node_id
+    releases: dict[str, list[str]] = {}
+    for version, node_id in last.items():
+        if version not in retained:
+            releases.setdefault(node_id, []).append(version)
+    return {node_id: tuple(versions) for node_id, versions in releases.items()}
+
+
 def _evict_run_writes(store: ContentStore, written: Iterable[str]) -> list[str]:
     """Take back every object a refusing run published, and report what stayed.
 
@@ -2609,11 +2928,24 @@ def run_graph(
     kernels: KernelRegistry,
     resume: ResumePolicy = "auto",
     decisions: tuple[Decision, ...] = (),
+    retain_populations: Collection[str] | None = None,
     _population_observer: Callable[[str, Population], None] | None = None,
     _population_observer_detach: bool = True,
     _verification_epoch: Mapping[str, object] | None = None,
 ) -> RunManifest:
     """Execute a compiled graph with content-addressed reuse and receipts.
+
+    ``retain_populations`` names the population versions the caller will read
+    from the manifest. The default, ``None``, keeps every version until the
+    run ends and attaches all of them. Given a collection, the run drops each
+    version it does not name once the last node that reads that version has
+    applied its result, before that node is observed or written, so its frame
+    can be freed. It attaches only the named versions and their mass ledgers.
+    A version is read by its ordinary members and by every structural node
+    built on it, and its last reader frees it even when that reader is not
+    reached. A name that is not a version of the graph is refused before any
+    work. Each node reads the same population with or without the keyword,
+    and it enters no key, no receipt and no cache record.
 
     The private population observer exposes a detached snapshot of each node's
     admitted population, design anchors included, to an integrating verifier.
@@ -2676,6 +3008,7 @@ def run_graph(
                 kernels=kernels,
                 resume=resume,
                 decisions=decisions,
+                retain_populations=retain_populations,
                 written=written,
                 run_sources=run_sources,
                 _population_observer=_population_observer,
@@ -2695,6 +3028,7 @@ def _execute_graph(
     kernels: KernelRegistry,
     resume: ResumePolicy,
     decisions: tuple[Decision, ...],
+    retain_populations: Collection[str] | None,
     written: set[str],
     run_sources: _RunSources,
     _population_observer: Callable[[str, Population], None] | None,
@@ -2712,6 +3046,7 @@ def _execute_graph(
         raise ValueError("resume must be 'auto', 'require', or 'forbid'.")
     if type(_population_observer_detach) is not bool:
         raise TypeError("_population_observer_detach must be a bool.")
+    retained = _retained_versions(compiled, retain_populations)
     normalized_decisions: list[Decision] = []
     for decision in decisions:
         if isinstance(decision, Decision):
@@ -2742,6 +3077,11 @@ def _execute_graph(
     if resume == "require":
         _preflight_require(compiled, store, keys, implementations, kernels)
 
+    # Node id to the versions it is the last to use. Each leaves
+    # ``populations`` once that node has applied its result, so its frame can
+    # be freed. Without ``retain_populations`` none leaves, and the manifest
+    # attaches all.
+    releases = {} if retained is None else _population_releases(compiled, retained)
     populations: dict[str, Population] = {}
     # Each structural version's ``Frame`` mass log as that version was
     # admitted.  ``populations`` cannot answer this: an ordinary member
@@ -2777,6 +3117,11 @@ def _execute_graph(
                 resume=resume,
             )
             receipt_payloads[node_id] = receipts[node_id].receipt
+            # An unreached node reads nothing, but it can still be a version's
+            # last reader. That version may never have been admitted, so its
+            # absence is not an error here.
+            for version in releases.get(node_id, ()):
+                populations.pop(version, None)
             continue
 
         if node.structural is StructuralDelta.CREATE:
@@ -2900,6 +3245,18 @@ def _execute_graph(
             before = _context_digest(context)
             try:
                 result = kernel.run(context)
+            except KernelIdentityChangedError as error:
+                # The kernel reports that it is no longer the computation its
+                # key names. A verdict filed under that key would be served to
+                # every later run of the unchanged kernel, so it is never one:
+                # the run refuses and nothing for this node is stored
+                # (amendment 29), whatever the kernel's role.
+                error.add_note(
+                    f"Raised by node {node.id!r} (kernel {node.kernel!r}); the "
+                    "run refuses and stores nothing for that node (graph "
+                    "amendment 29)."
+                )
+                raise
             except Exception as error:
                 if kernel.capabilities.role is KernelRole.GATE:
                     result = _failed_gate_result(node, incumbent, error)
@@ -2926,6 +3283,11 @@ def _execute_graph(
             after = _context_digest(context)
             if before != after:
                 raise NodeRejected(f"Node {node.id!r} mutated its input context.")
+            # The context holds the selected rows a row mask copied, keeps the
+            # population's memory alive through its views, and its artifacts
+            # are decoded payloads. Nothing below reads either, so they go
+            # now, not when the next cold node replaces them.
+            del context, artifact_values
             for name in node.sources:
                 # A stat signature that still matches the one taken across this
                 # source's own read reuses that read's key; a rewrite that moves
@@ -3056,6 +3418,14 @@ def _execute_graph(
             # Captured at admission, so cold execution and a restored cache
             # hit record the same boundary: both reach this line.
             boundary_mass_logs[node.id] = updated.frame.mass_log
+        # Nothing else in this iteration reads the incumbent or
+        # ``populations``: the observer and the write take ``updated``. So the
+        # incumbent, and each version this node is the last to use, go before
+        # them. A structural node's base is then freed before its own frame
+        # is written.
+        incumbent = None
+        for version in releases.get(node_id, ()):
+            del populations[version]
 
         if _population_observer is not None:
             _population_observer(
@@ -3114,6 +3484,11 @@ def _execute_graph(
             opaque_artifacts=MappingProxyType(receipt_opaque),
         )
         receipt_payloads[node_id] = receipts[node_id].receipt
+        # A version this node made and released lives on only in ``updated``,
+        # and a restored frame or an opaque payload in ``result`` and
+        # ``opaque``. They go here, so neither a later node nor the run-end
+        # pass holds them.
+        del updated, result, opaque
 
     # Every source is re-derived in full, cache bypassed, before any caller
     # receives a manifest. This closes the two cases a stat signature cannot

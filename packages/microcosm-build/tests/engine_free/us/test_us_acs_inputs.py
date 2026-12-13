@@ -4,7 +4,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+from microcosm.build.us_runtime.acs_inputs import (
+    ACS_WEEKS_WORKED_REFERENCE,
+    map_acs_native_inputs,
+    map_acs_weeks_worked,
+)
+from microcosm.build.us_runtime.operator_boundary import (
+    assert_operator_free_source_frame,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 
@@ -82,6 +89,52 @@ def _hours_frame(**columns) -> Frame:
         {"household": before.weights_for("household")},
         before.strata,
     )
+
+
+@pytest.mark.parametrize(
+    ("relationship", "partner"),
+    [(21, False), (22, True), (23, False), (24, True), (25, False), (34, False)],
+)
+def test_acs_unmarried_partner_is_native_relshipp(
+    relationship: int, partner: bool
+) -> None:
+    # PUMS RELSHIPP 22 and 24: opposite-sex and same-sex unmarried partner of
+    # the reference person (20); 21 and 23 are spouses, 34 a roommate.
+    result = map_acs_native_inputs(_hours_frame(RELSHIPP=[20, relationship]))
+    person = result.frame.table("person")
+    column = "is_unmarried_partner_of_household_head"
+
+    assert person[column].tolist() == [False, partner]
+    assert person[column].dtype == bool
+    assert result.native_inputs[column]["source_columns"] == ["RELSHIPP"]
+    assert result.native_inputs[column]["transformation"] == "RELSHIPP in {22, 24}"
+
+
+def test_acs_native_work_experience_preserves_source_rows_and_records_provenance():
+    before = _hours_frame(
+        OCCP=[1010, np.nan], INDP=[7380, np.nan], WKWN=[13, np.nan], ESR=[1, np.nan]
+    )
+    result = map_acs_native_inputs(before)
+    person = result.frame.person
+
+    assert person["detailed_occupation_recode"].tolist() == [8, 0]
+    assert person["detailed_industry_recode"].tolist() == [13, 0]
+    assert person["major_industry_recode"].tolist() == [9, 0]
+    assert person["worked_last_year"].tolist() == [True, False]
+    assert person["worked_last_year"].dtype == bool
+    for column in ("OCCP", "INDP", "WKWN", "ESR"):
+        pd.testing.assert_series_equal(person[column], before.person[column])
+    assert result.native_inputs["detailed_industry_recode"]["source_columns"] == [
+        "INDP",
+        "AGEP",
+        "ESR",
+    ]
+    assert result.native_inputs["worked_last_year"]["missing_rows"] == 0
+
+
+def test_acs_partial_work_experience_surface_fails_closed():
+    with pytest.raises(ValueError, match="needs.*INDP.*WKWN"):
+        map_acs_native_inputs(_hours_frame(OCCP=[1010, np.nan], ESR=[1, np.nan]))
 
 
 def test_acs_usual_hours_preserve_forty_and_allocation_despite_current_unemployment():
@@ -171,6 +224,138 @@ def test_acs_usual_hours_refuse_conflicting_universe_or_invalid_allocation(colum
         map_acs_native_inputs(_hours_frame(**columns))
 
 
+# --- weeks worked (microcosm#1021, ACS local lane only) ---------------------
+
+
+def test_acs_weeks_worked_is_native_paired_and_absent_from_the_shared_mapping():
+    # The loader requires OCCP, INDP and ESR beside WKWN (microcosm#719).
+    before = _hours_frame(
+        WKHP=[40, np.nan],
+        WKL=[1, np.nan],
+        WKWN=[26, np.nan],
+        OCCP=[1010, np.nan],
+        INDP=[7380, np.nan],
+        ESR=[1, np.nan],
+    )
+    result = map_acs_weeks_worked(before)
+    weeks = result.frame.person["weeks_worked"]
+    assert weeks.iloc[0] == 26
+    assert pd.isna(weeks.iloc[1])
+    pd.testing.assert_series_equal(result.frame.person["WKWN"], before.person["WKWN"])
+    receipt = result.native_inputs["weeks_worked"]
+    assert receipt["provenance"] == "acs_2024_1yr_native"
+    assert receipt["source_columns"] == ["WKWN", "WKHP", "AGEP", "WKL"]
+    assert receipt["source_value_rows"] == 1
+    assert receipt["structural_zero_rows"] == 0
+    assert receipt["source_universe_unavailable_rows"] == 1
+    assert receipt["source_unresolved_rows"] == 0
+    assert receipt["hours_paired_rows"] == 1
+    assert receipt["observed_rows"] == 1
+    assert receipt["missing_rows"] == 1
+    assert receipt["reference"] == ACS_WEEKS_WORKED_REFERENCE
+    # The 2024 dictionary codes the 2024 ACS rows (WKWN is on page 45, with WKHP).
+    assert ACS_WEEKS_WORKED_REFERENCE == (
+        "https://www2.census.gov/programs-surveys/acs/tech_docs/pums/"
+        "data_dict/PUMS_Data_Dictionary_2024.pdf#page=45"
+    )
+    # The multispine pool shares map_acs_native_inputs; it never maps WKWN.
+    shared = map_acs_native_inputs(before)
+    assert "weeks_worked" not in shared.frame.person
+    assert "weeks_worked" not in shared.native_inputs
+
+
+@pytest.mark.parametrize("wkl", [2, 3])
+def test_acs_blank_weeks_are_zero_for_confirmed_past_year_nonworkers(wkl):
+    result = map_acs_weeks_worked(
+        _hours_frame(WKHP=[" ", np.nan], WKWN=[" ", np.nan], WKL=[wkl, np.nan])
+    )
+    assert result.frame.person["weeks_worked"].iloc[0] == 0
+    assert pd.isna(result.frame.person["weeks_worked"].iloc[1])
+    receipt = result.native_inputs["weeks_worked"]
+    assert receipt["structural_zero_rows"] == 1
+    assert receipt["source_universe_unavailable_rows"] == 1
+
+
+@pytest.mark.parametrize("wkl", [1, np.nan])
+def test_acs_eligible_or_unknown_weeks_blank_stays_unresolved(wkl):
+    result = map_acs_weeks_worked(
+        _hours_frame(WKHP=[np.nan, np.nan], WKWN=[np.nan, np.nan], WKL=[wkl, np.nan])
+    )
+    assert pd.isna(result.frame.person["weeks_worked"].iloc[0])
+    receipt = result.native_inputs["weeks_worked"]
+    assert receipt["missing_rows"] == 2
+    assert receipt["source_unresolved_rows"] == 1
+
+
+@pytest.mark.parametrize("age", [0, 12, 15])
+def test_acs_under_sixteen_weeks_are_unavailable_not_observed_nonwork(age):
+    result = map_acs_weeks_worked(
+        _hours_frame(
+            AGEP=[40, age], WKHP=[40, np.nan], WKWN=[52, np.nan], WKL=[1, np.nan]
+        )
+    )
+    assert pd.isna(result.frame.person["weeks_worked"].iloc[1])
+    receipt = result.native_inputs["weeks_worked"]
+    assert receipt["source_universe_unavailable_rows"] == 1
+    assert receipt["observed_rows"] == 1
+    assert receipt["structural_zero_rows"] == 0
+
+
+def test_acs_absent_weeks_source_does_not_become_a_structural_zero():
+    result = map_acs_weeks_worked(_hours_frame(WKHP=[40, np.nan], WKL=[1, np.nan]))
+    assert "weeks_worked" not in result.frame.person
+    assert result.native_inputs == {}
+
+
+@pytest.mark.parametrize("invalid", [0, -1, 53, 26.5, "unknown", np.inf])
+def test_acs_ftp_weeks_reject_invalid_codes_including_api_zero(invalid):
+    with pytest.raises(ValueError, match="WKWN requires blank or integer"):
+        map_acs_weeks_worked(
+            _hours_frame(WKHP=[40, np.nan], WKL=[1, np.nan], WKWN=[invalid, np.nan])
+        )
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        {"WKWN": [26, 10], "WKHP": [40, 10]},
+        {"WKWN": [26, np.nan], "WKHP": [40, np.nan], "WKL": [2, np.nan]},
+        {"WKWN": [26, np.nan], "WKHP": [40, np.nan], "WKL": [1, 2]},
+    ],
+    ids=["under-sixteen-value", "nonworker-value", "under-sixteen-wkl"],
+)
+def test_acs_weeks_refuse_conflicting_universe(columns):
+    with pytest.raises(ValueError, match="WKWN/WKL contradict"):
+        map_acs_weeks_worked(_hours_frame(**columns))
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        {"WKWN": [26, np.nan], "WKHP": [np.nan, np.nan], "WKL": [1, np.nan]},
+        {"WKWN": [np.nan, np.nan], "WKHP": [40, np.nan], "WKL": [1, np.nan]},
+    ],
+    ids=["weeks-without-hours", "hours-without-weeks"],
+)
+def test_acs_weeks_and_hours_must_be_blank_together(columns):
+    with pytest.raises(ValueError, match="must be blank together: 1 row"):
+        map_acs_weeks_worked(_hours_frame(**columns))
+
+
+def test_acs_weeks_require_the_hours_source_for_the_pairing():
+    with pytest.raises(ValueError, match="WKWN requires WKHP"):
+        map_acs_weeks_worked(_hours_frame(WKWN=[26, np.nan], WKL=[1, np.nan]))
+
+
+def test_acs_weeks_mapping_refuses_existing_output_collision():
+    with pytest.raises(ValueError, match="overwrite existing column 'weeks_worked'"):
+        map_acs_weeks_worked(
+            _hours_frame(
+                WKHP=[40, np.nan], WKWN=[26, np.nan], weeks_worked=[1.0, np.nan]
+            )
+        )
+
+
 def test_acs_income_mapping_adjusts_native_dollars_without_splitting_aggregates() -> (
     None
 ):
@@ -238,6 +423,127 @@ def test_acs_owner_property_tax_mapping_places_observed_amount_on_head() -> None
         3_000.0,
         0.0,
     ]
+
+
+def _bedrooms_frame(value: object, **columns: object) -> Frame:
+    frame = _acs_frame()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    household = tables["household"]
+    household["BDSP"] = [value]
+    for column, source in columns.items():
+        household[column] = [source]
+    household.index = pd.Index([17])
+    return Frame(
+        tables,
+        frame.schema,
+        {"household": frame.weights_for("household")},
+        frame.strata,
+    )
+
+
+@pytest.mark.parametrize(
+    ("tenure", "bedrooms"),
+    [(1, 0), (2, 2), (3, 5), (4, 8), (1, 6), (2, 7), (3, 99)],
+)
+def test_acs_bedrooms_preserve_counts_and_native_lineage(tenure, bedrooms):
+    # Integer-valued CSV floats, including allocated values and state top
+    # codes, remain native counts for every tenure (TEN 4 is rent-free).
+    frame = _bedrooms_frame(float(bedrooms), TEN=tenure, FBDSP=1)
+    before = frame.table("household").copy()
+    result = map_acs_native_inputs(frame)
+    household = result.frame.table("household")
+
+    assert household["bedrooms"].tolist() == [bedrooms]
+    assert household["bedrooms"].dtype == np.float64
+    pd.testing.assert_index_equal(household.index, before.index)
+    pd.testing.assert_frame_equal(household[before.columns], before)
+    pd.testing.assert_frame_equal(frame.table("household"), before)
+    assert result.native_inputs["bedrooms"] == {
+        "entity": "household",
+        "source_columns": ["BDSP"],
+        "transformation": "ACS BDSP bedroom count; GQ blank stays missing",
+        "provenance": "acs_2024_1yr_native",
+        "observed_rows": 1,
+        "missing_rows": 0,
+    }
+    assert "FBDSP" not in result.native_inputs
+    assert_operator_free_source_frame(
+        result.frame, label="ACS bedrooms fixture", native_inputs=result.native_inputs
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid", [-1, 0.5, 2.5, 99.5, 100, np.inf, -np.inf, "bad", "NaN", ""]
+)
+def test_acs_bedrooms_reject_invalid_nonnull_counts(invalid):
+    with pytest.raises(ValueError, match="ACS BDSP must be an integer from 0 to 99"):
+        map_acs_native_inputs(_bedrooms_frame(invalid))
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+@pytest.mark.parametrize("group_quarters", [2, 3])
+def test_acs_bedrooms_preserve_group_quarters_blanks(missing, group_quarters):
+    result = map_acs_native_inputs(
+        _bedrooms_frame(missing, TYPEHUGQ=group_quarters, TEN=np.nan)
+    )
+    bedrooms = result.frame.table("household")["bedrooms"]
+    assert bedrooms.isna().all()
+    assert bedrooms.dtype == np.float64
+    assert result.native_inputs["bedrooms"]["observed_rows"] == 0
+    assert result.native_inputs["bedrooms"]["missing_rows"] == 1
+    assert_operator_free_source_frame(
+        result.frame, label="ACS GQ fixture", native_inputs=result.native_inputs
+    )
+
+
+def test_acs_bedrooms_mapping_refuses_existing_output_collision():
+    with pytest.raises(ValueError, match="refuses to overwrite.*bedrooms"):
+        map_acs_native_inputs(_bedrooms_frame(2, bedrooms=9))
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_acs_bedrooms_absent_source_keeps_older_frame_behavior(stored):
+    frame = _acs_frame()
+    if stored:
+        frame = frame.with_columns("household", bedrooms=3.0)
+    result = map_acs_native_inputs(frame)
+    assert "bedrooms" not in result.native_inputs
+    if stored:
+        pd.testing.assert_series_equal(
+            result.frame.table("household")["bedrooms"],
+            frame.table("household")["bedrooms"],
+        )
+    else:
+        assert "bedrooms" not in result.frame.table("household")
+        assert_operator_free_source_frame(
+            result.frame,
+            label="ACS older fixture",
+            native_inputs=result.native_inputs,
+        )
+
+
+@pytest.mark.parametrize("tamper", ["raw_source", "source_columns", "row_counts"])
+def test_acs_bedrooms_boundary_refuses_invalid_lineage(tamper):
+    result = map_acs_native_inputs(_bedrooms_frame(2))
+    frame = result.frame
+    receipt = {name: dict(entry) for name, entry in result.native_inputs.items()}
+    if tamper == "raw_source":
+        tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+        tables["household"] = tables["household"].drop(columns="BDSP")
+        frame = Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+        )
+    elif tamper == "source_columns":
+        receipt["bedrooms"]["source_columns"] = ["TEN"]
+    else:
+        receipt["bedrooms"]["observed_rows"] = 0
+    with pytest.raises(ValueError, match="native_inputs.*bedrooms"):
+        assert_operator_free_source_frame(
+            frame, label="ACS bedrooms fixture", native_inputs=receipt
+        )
 
 
 def test_acs_group_quarters_blank_tenure_is_not_synthesized() -> None:
@@ -339,10 +645,6 @@ def test_acs_parent_pointers_map_to_the_declared_unknown_sentinel() -> None:
 
 
 def test_acs_parent_pointer_receipt_satisfies_the_operator_boundary() -> None:
-    from microcosm.build.us_runtime.operator_boundary import (
-        assert_operator_free_source_frame,
-    )
-
     result = map_acs_native_inputs(_acs_frame())
     assert_operator_free_source_frame(
         result.frame,

@@ -1,0 +1,32 @@
+records:
+- id: ca_support_pool_unpinned
+  kind: survey_period_ref
+  authority_ref:
+    kind: source_record
+    source: source:ca_populace_us_support_contract
+    authority: ca_support_pool_unpinned
+  compatible_with:
+  - vintage:ca_target_2022
+- id: ca_target_2022
+  kind: target_period_ref
+  authority_ref:
+    kind: dataset_run
+    pointer: /dataset_run/target_period
+  compatible_with:
+  - vintage:ca_support_pool_unpinned
+- id: ca_province_sgc_2021
+  kind: geography_vintage_ref
+  authority_ref:
+    kind: source_record
+    source: source:ca_province_assignment_contract
+    authority: ca_province_sgc_2021
+  compatible_with:
+  - vintage:ca_province_roster_2021
+- id: ca_province_roster_2021
+  kind: geography_vintage_ref
+  authority_ref:
+    kind: source_record
+    source: source:ca_province_assignment_contract
+    authority: ca_province_roster_2021
+  compatible_with:
+  - vintage:ca_province_sgc_2021

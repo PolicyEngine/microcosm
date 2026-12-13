@@ -36,11 +36,15 @@ Release gates may *fail* a certification on a held-out poverty regression;
 
 For raw survey margins, prefer an administrative source when one covers the
 same cell and concept — e.g. congressional-district income binds from
-`irs_soi.congressional_district_2022`, while ACS (the
+`irs_soi.congressional_district_2023`, while ACS (the
 `census_acs` source) supplies CD population and structure. Every US calibrated
 artifact compiles the same national + state + congressional-district target
-surface (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
-artifact record count changes L0, not target membership. The pinned
+registry (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
+artifact record count changes L0, not target membership. Each product then
+calibrates to the subset that `us/spec/target_sets.yaml` declares for its mode
+([US target sets](us-target-sets.md)). The national build's `national_state`
+mode and the local build's `state` mode are not the same set today
+(microcosm#1728). The pinned
 `census_acs.acs1_2023` family remains a reviewed `survey_derived` exclusion
 because all of its facts are state-grain, while the compiler admits ACS only at
 congressional-district geography
@@ -119,8 +123,11 @@ ACS-local release within 0.12% of Colorado's SOI returns and AGI while
 holding 24% of Colorado's SOI AGI above $1M. IRS SOI Historic Table 2
 publishes each state's returns and AGI in ten AGI classes, including
 $500k–$1M and $1M+ separately. `_soi_reference_from_fact` rescues those
-bands from the cross-period refusal and `_rebase_soi_state_agi_bands`
-binds them:
+bands from the cross-period refusal. Since microcosm#1760 they are the
+members of a declared partition of the state total,
+`historic_table_2_state_agi_bands` in `us/cross_grain_declarations.json`,
+which the one call over the SOI levels runs (`_state_agi_band_partitions`;
+[US target nesting](us-target-nesting.md), "Rows 1 to 3 in the one call"):
 
 - **Which rows.** `return_count` and `adjusted_gross_income` from the
   per-state HT2 AGI record sets (`irs_soi.<ty>.historic_table_2.state_agi.<st>`),
@@ -136,13 +143,16 @@ binds them:
   state's HT2 all-returns total
   (`irs_soi.<ty>.historic_table_2.state_broad.<st>.all.<measure>`) as the
   registry binds it: the row latest-vintage selection kept and the
-  exclusions let through, read from the compiled registry, not from the
-  facts. A band's share of the total it calibrates beside is therefore the
-  share it records. A state whose total is excluded has no control and binds
+  exclusions let through, after it took its national control in the same
+  call. It is read from the compiled registry, not from the facts. A band's
+  share of the total it calibrates beside is therefore the share it
+  records. A state whose total is excluded has no control and binds
   no bands of that measure; two bound totals for one state and measure
   raise. Congressional-district `<st>_total` rows never anchor a state.
-- **Periods.** The value lands at the control's period and ages with the
-  state total: AGI on the CBO AGI series, counts never. The bands therefore
+- **Periods.** A band takes its state total's period keys
+  (`target_nesting.members_take_parent_periods`), so the value lands at the
+  control's period and ages with the state total: AGI on the CBO AGI series,
+  counts never. The bands therefore
   stay the same share of the state total they bind beside, at every stage.
   The control may be older than the bands (TY2023 bands on the TY2022 state
   total): the newest published shares scale onto the level the state total
@@ -164,8 +174,16 @@ binds them:
 - **The floor holds at every period.** A state band below $100k, or for a
   single filing status, is refused even in its own tax year, so a same-year
   vintage can never bind raw sub-floor levels.
-- **Receipts.** Every rebased row carries `state_agi_band_share`,
-  `uprating_factor` and the control's record id.
+- **Receipts.** Every band carries the operator's keys: `cross_grain_parent`
+  (its state total), `cross_grain_control`
+  (`historic_table_2_state_agi_bands#<n>`), `cross_grain_factor` and
+  `cross_grain_value_before`. It also carries its factor as
+  `uprating_factor`, and the index keys of its state total. Where the state
+  total took a national control, those are the control's
+  (`national_control_<measure>` and its record id); otherwise the index is
+  the partition and the record id is the state total's. The key
+  `state_agi_band_share` went in microcosm#1760: a band's share is its value
+  over its parent's.
 - **Release gate.** `US_FISCAL_TARGET_COVERAGE_REQUIREMENTS` carries one
   requirement per state and measure,
   `irs_state_agi_top_tail_<st>_<measure>` (102 in all), each matching that
@@ -186,6 +204,201 @@ binds them:
   band. `experiments/940-state-agi-bands/` measures pre-calibration support
   per state and band on the #982 fix's offline outputs.
 
+### Federal Student Aid's portfolio binds the student loan balances (microcosm#1074)
+
+Federal Student Aid publishes its federal student loan portfolio quarterly.
+Chronicle stores each table as published (PolicyEngine/chronicle#310); the
+alignment across tables is Microcosm's, in
+`us_runtime/fsa_student_loan_targets.py`. The targets bind the person columns
+the SCF education-debt stage writes (microcosm#1073):
+`federal_student_loan_balance` (own loans) and
+`federal_parent_plus_loan_balance`. A person's federal balance is the sum, and a
+borrower is a person whose federal balance is positive.
+
+- **Which rows.** The borrower-based tables: by location (the 50 states and DC,
+  balance and borrowers), by age (five bands on the person's age) and by debt
+  size (nine bands on the person's federal balance, lower edge inclusive):
+  130 targets, 65 on balances and 65 on borrower counts. Each fact's
+  disposition, bound or not, is in `fsa_student_loan_target_receipt` and in a
+  release's `us_source_coverage.json` (`fsa_student_loan_target_receipt`).
+- **Diagnostic only.** Repayment plans: the SCF records only an income-driven
+  yes/no, the build has no plan column, and FSA counts plan recipients loan by
+  loan. The portfolio summary: recipient totals by loan program, which the
+  balances do not record. The loan-type table's dollar rows, Parent PLUS
+  included (below). Loan-type recipient counts: loan-level, so a person with
+  two loan types counts twice. Stafford (Combined): a subtotal.
+- **Parent PLUS.** Under
+  [34 CFR 685.220(f)](https://www.law.cornell.edu/cfr/text/34/685.220), the
+  Secretary pays off each loan that a Direct Consolidation Loan consolidates.
+  FSA's notes don't say where a consolidated Parent PLUS loan goes, and the
+  stage's draw does not read consolidation status. Since the Parent PLUS loan
+  is paid off, FSA likely files the new loan under "Consolidation"; if so, its
+  Parent PLUS row ($117.9B, 6.8% of the loan-type dollar rows) is a lower
+  bound on the stage's `federal_parent_plus_loan_balance`, which holds the
+  balances the stage classifies as Parent PLUS, consolidated or not. That is
+  an inference, not FSA's statement. Every other family pins the total, so a
+  target on either side of FSA's split (Parent PLUS, or every other loan type)
+  would still constrain the split. Both rows stay diagnostic, and the receipt
+  compares the host's Parent PLUS share with FSA's.
+- **The reference date.** The latest quarter every bound table publishes, FY2026
+  Q2 (31 March 2026) in the chronicle#347 packages: the location workbook
+  publishes only that date, so the age and debt-size tables bind at it too
+  (the loan-type table's rows at it stay in the receipt), and every family
+  describes one portfolio on one day. The facts are stocks the build carries
+  as they stand at that date, unaged at the 2024 build period
+  (`period_alignment = stock_at_source_reference_date`, factor policy 5 in
+  `target_aging`): no income-growth series describes a loan stock, and the
+  analysis reads the columns in 2026.
+- **Age at the reference date.** The materializer groups the stored, unaged
+  `age` into FSA's March 2026 bands. The stage's draw and the student-debt
+  analysis's age table read the same column with no shift, so a shift in the
+  materializer alone would set calibration and the analysis apart. Between
+  March 2024 and March 2026, FSA's largest change in a band's share, at ages
+  25 to 34, is about 1.4 points for borrowers and 2.6 for balances. A person
+  with no numeric age counts in the youngest band (`FSA_MISSING_AGE`), so the
+  age bands still partition every borrower.
+- **Not Reported, Puerto Rico and Other.** The location table has no total row.
+  Its "Not Reported" row ($52.2B, 1.95M borrowers) has no state; FSA says it
+  includes FFEL and Perkins loans whose commercial lenders need not report an
+  address. It is allocated to every
+  reported location in proportion to that location's reported balance (or
+  borrowers, for the count). Puerto Rico and "Other" (an address outside the
+  listed states and territories) are outside the host universe, the 50 states
+  and DC the CPS samples, and leave with their share. The 51 allocated state
+  levels sum to the **in-scope control**: $1,679.1B and 44.31M borrowers at the
+  chronicle#347 packages, against $1,696.3B and 44.76M in the table.
+- **One control.** FSA's tables disagree slightly: the borrower tables total
+  $1,696.3B, and the loan-type table's dollar rows $1,723.8B (only its counts
+  measure recipients). The age and debt-size bands bind as their table's share
+  of the in-scope control, `control x row / partition`, the state AGI band
+  pattern. A table's own "not reported" age row is in no partition, which
+  allocates it across the reported bands. So the state, age and debt-size
+  families each sum to the same total.
+- **Reviewed rows.** The plan refuses a location, age or debt-size table whose
+  rows at the reference quarter differ from the set FSA publishes, a missing,
+  new or repeated row included (`_require_reviewed_rows`), since each row sets
+  a share or the control.
+- **Opt-in.** `compile_us_fiscal_target_registry(student_loan_targets=True)`
+  binds the facts; the release tool sets it with `--scf-education-debt`, the
+  only builds that carry the columns. The tool refuses a
+  `--scf-education-debt` build on a feed with no `ed_fsa` facts, before the
+  compile, since it would bind no FSA target
+  (`_check_us_feed_carries_fsa_facts`). The release materializes the rows from
+  the stored person columns (`fsa_student_loan_household_values`), because the
+  pinned policyengine-us does not define them yet. The release's
+  restated-filter guard accepts the age and balance bands only on that
+  materializer. While the stage is opt-in the family stays off the one-surface
+  target-parity contract (`_without_opt_in_student_loan_targets`).
+- **The release's own fit table.** A `--scf-education-debt` build writes the
+  stage's fit table (`us_scf_education_debt_fit_table`) twice in its release
+  directory: at the staged frame's pre-calibration weights
+  (`us_scf_education_debt_fit.json`), and at the weights it ships, on the
+  frame it exports, before any post-export scoring or terminal gate
+  (`us_scf_education_debt_calibrated_fit.json`). The second reports the share
+  of households with debt, by age, race and income quintile, at the weights
+  the release ships. The release manifest lists both as `diagnostics`
+  artifacts (`us_scf_education_debt_fit` and
+  `us_scf_education_debt_calibrated_fit`), so `microcosm-publish-release-build`
+  publishes them into the build's folder, `releases/<release>/<build>/`,
+  without `--extra-file`. A build without the flag writes neither and lists
+  neither.
+- **Known limits, measured.** The receipt
+  (`experiments/1074-fsa-calibration-receipts.md`) refits the published
+  default with and without the family. The stage gives balances to reference
+  persons, spouses and co-resident adult children (a loan for a child's
+  education is the adult child's own unless only a parent could have borrowed
+  it), and Parent PLUS to the reference person. The SCF asks about the loans
+  of its primary economic unit, so the stage misses a financially independent
+  adult in someone else's household unless the family reports the loan as one
+  for a child's education; an adult who lives alone is the household's
+  reference person and draws. The host holds about half of FSA's borrowers
+  ($858.4B and 21.10M at the published weights, against $1,679.1B and
+  44.31M), and these receipts don't separate the causes of that shortfall.
+  Calibration closes it by reweighting, so the share of households with debt
+  about doubles: from 16.4% to 33.9% when the 130 targets bind with no
+  penalty, 32.4% with the record concentration penalty and 28.0% with the
+  chi-square one, against 18.2% of SCF families (receipt run
+  `20261106T142002Z-8a9d335a7`). Routing child loans to adult children moved
+  balances between people in the same households, not into new ones, so it
+  did not shrink that doubling; it did give the host young borrowers (1,262
+  borrower records under 25). The Parent PLUS share is diagnostic: 10.7% of
+  the host's balance at the published weights and 10.2% after the unpenalized
+  fit, against FSA's 6.8%, a likely lower bound (above).
+- **The pin.** microcosm#1506 moved the US pin to Chronicle `41b2fb2b`
+  (40,642 rows, sha256 `1d45a89c…`), which carries the six `packages/ed_fsa`
+  packages. Their (record set, period) pairs are in
+  `us/chronicle_feed_scope.json` (build year 2026), and the two parity
+  resources declare the FSA families reviewed exclusions that bind only with
+  `--scf-education-debt`. The fixture
+  `tests/fixtures/us_fsa_portfolio_chronicle_347_facts.jsonl.gz` holds 244 of
+  the 461 FSA rows of the feed microcosm#1506 pins (Chronicle `41b2fb2b`),
+  byte for byte, stamped `chronicle.consumer_fact.v3` like every row of that
+  feed. chronicle#347's own export at its merge commit (`acbedb5`) differs from
+  them only in its `chronicle.consumer_fact.v4` stamp. Refresh the fixture if
+  a later pin restates the facts.
+
+### ACS S1501 state attainment cells bind on an auxiliary column (microcosm#297)
+
+ACS population margins are raw survey quantities, so the doctrine above
+admits them. The compiler still admits `census_acs` only at
+congressional-district geography, with one exception:
+`_acs_attainment_reference_from_fact` binds the ACS 1-year S1501 state
+attainment record sets
+(`census_acs.acs1_<year>.s1501.state_attainment_25_plus.<st>`, Chronicle
+package `census/acs_s1501_state_2024`).
+
+- **Which rows.** The population-25-and-over detail rows, one per state and
+  class, for the 50 states and DC. The universe totals stay unbound, because
+  Census PEP binds population by state and age. The 18-to-24 universe stays
+  unbound too: the ACS counts dormitory residents in the state of their
+  college, and the CPS counts them in their parents' household. Puerto Rico
+  is outside the model. A row whose state, record kind, category, age band or
+  measure is not the reviewed one raises: the geography's state must be the
+  record set's, a row without an attainment constraint must be an explicit
+  total (`table_record_kind` `total`, group-by value `all`), and the
+  25-and-over universe binds only the seven single classes, not the 18-to-24
+  universe's merged ones. A row whose group-by value and attainment
+  constraint name different classes raises too. Each cell binds one vintage,
+  the latest not after the build period, keyed on the class the binder checks
+  (the constraint's).
+- **The column.** Each row counts persons in its age band whose auxiliary
+  `cps_educational_attainment` class is the row's
+  (`microcosm.build.us_runtime.educational_attainment`; family
+  `census_educational_attainment`, materializer `population_attainment`).
+  The fiscal-refresh build writes the column with
+  `--cps-educational-attainment`. A frame without it refuses to materialize
+  the rows.
+- **Levels.** The rows bind as levels. ACS 1-year weights are controlled to
+  the Census population estimates, so their 25-and-over totals sit close to
+  the PEP totals the release already binds. The receipt measures the gap per
+  state (`experiments/297-cps-educational-attainment-receipt.md`). If it
+  grows, rebase the rows onto the bound state population, as the AGI bands
+  are.
+- **Before they bind.** The CPS and the ACS split some college from
+  associate's degrees differently: on the published default the release
+  has fewer people with some college and more with an associate's degree
+  than S1501 in almost every state, and their sum is off by less than the
+  some-college cell alone. Binding the two cells separately would move weight
+  to settle a definition. The
+  `less_than_9th_grade` cells are also thin in small states. The receipt
+  measures both; the re-pin review decides whether to bind the seven cells
+  or merged ones.
+- **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
+  rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
+  a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
+  carries. A build without the flag skips every S1501 fact before building
+  references, in the compile and the exclusion receipt alike, so a malformed
+  S1501 row can stop only a build that opts in. Such a compile binds all 357
+  reviewed cells, or none only when the feed carries no 25-and-over state
+  S1501 record set (`require_complete_us_s1501_attainment_cells`, which takes
+  the facts). The family stays off the one-surface target-parity contract,
+  like FSA's.
+- **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
+  adds them, regenerate the parity manifest:
+  `tools/build_us_target_parity_manifest.py` already declares
+  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion, unless another
+  2024 ACS table in the feed compiles by default.
+
 ## 4. Keep the exclusion register honest
 
 `US_FISCAL_TARGET_SUPPORT_EXCLUSIONS` is keyed by `source_record_id` and its
@@ -204,6 +417,19 @@ should calibrate, add its id to `US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES`
 with a reason. `us_source_coverage.json`'s `fiscal_target_exclusion_receipt`
 lists the ids each rule dropped or allowed in a release.
 
+A fact whose package reads the wrong IRS column for its measure id is a
+different defect: every fact read from that column is wrong, at every
+geography and vintage, while the same measure read from the right column is
+fine. `US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS` is keyed by (measure id,
+`layout.source_column_id`) for these, so a package corrected to read the
+right column passes untouched; its receipt rule is
+`source_column_concept_exclusion` (microcosm#1038). Check the column against
+the IRS documentation guide before adding an entry, and list a column there
+only when it carries another concept. A column that is a component or a
+superset of the measure's concept (the district file's line 8a mortgage
+interest under `interest_paid_deduction_*`, its line 7 capital gains) needs a
+share-or-drop decision instead.
+
 ## 5. Add a reform-coverage probe
 
 Probes are **generated data**: author them in
@@ -219,6 +445,20 @@ enforces this). Probe discipline:
   and the correct probe runs at 2026 law with a negative expected sign.
 - State the measured value, the external anchor, and what a structural zero
   would mean in the `reason`.
+- **Declare list edits; never pin a list.** A probe that changes a
+  list-valued parameter (an `adds` source list, a deduction list) puts
+  `"parameter_changes": {}` and
+  `"list_edits": {"<path>": {"period": "2024-01-01.2024-12-31", "remove": ["<item>"]}}`
+  (or `"add"` to reactivate an item). The list resolves against the
+  installed PolicyEngine-US baseline when the reform is built. Resolution
+  fails loudly if a removed item is gone, an added item is already there,
+  the baseline changes inside the period, or the period starts on or before
+  the list's first breakpoint at the engine's first reform pass (the
+  constructor backdates that first value after applying reforms, so the edit
+  would leak into earlier years; QBI's income definition starts 2018-01-01). The loader refuses a whole list
+  pinned in `parameter_changes`: pinned copies silently revert later engine
+  changes. On 2026-09-28 the pinned SNAP source lists re-added TANF after
+  PolicyEngine-US 2.2.1 moved it to `unearned_spm_unit`.
 
 ## 6. Prove it end to end
 

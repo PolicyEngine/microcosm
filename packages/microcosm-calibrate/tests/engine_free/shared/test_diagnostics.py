@@ -8,20 +8,25 @@ the artifact a release directory publishes.
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from microcosm.calibrate import (
-    CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION,
+    CALIBRATION_DIAGNOSTICS_ASSEMBLY_SCHEMA_VERSION,
     TARGET_LOSS_ATTRIBUTION_WARNING_CODES,
     TARGET_LOSS_BASIS_HASH_ALGORITHM,
     CalibrationHierarchy,
+    ConstraintMatrixDroppedError,
+    DroppedConstraintMatrix,
     HierarchyCategory,
     HierarchyDimension,
     HierarchyGeography,
@@ -34,16 +39,27 @@ from microcosm.calibrate import (
     calibrate,
     calibrate_l0_refit,
     diagnostics_payload,
+    geography_constants,
     past_cap_census,
     score_targets,
+    without_constraint_matrix,
     write_calibration_diagnostics,
 )
 from microcosm.calibrate._target_loss_attribution import target_loss_basis_hash
+from microcosm.calibrate.artifacts import encode_problem
+from microcosm.calibrate.diagnostics import target_surface_payload
 from microcosm.calibrate.geography_constants import (
     UK_GEOGRAPHY_ID_TO_LABEL,
+    UK_WIDE_GEOGRAPHY_IDS,
     US_STATE_FIPS_TO_POSTAL,
     US_STATE_NUMERIC_FIPS_TO_POSTAL,
     US_STATE_POSTAL_TO_NUMERIC_FIPS,
+)
+from microcosm.calibrate.solve import zero_target_loss_census
+from microcosm.diagnostics import (
+    CalibrationDiagnosticsV8,
+    expand_calibration_diagnostics,
+    parse_calibration_diagnostics,
 )
 from test_support.paths import paths_for
 
@@ -78,6 +94,8 @@ def test_shared_geography_constant_views_are_consistent() -> None:
         "E12000008": "South East",
         "E12000009": "South West",
     }
+    assert UK_WIDE_GEOGRAPHY_IDS == {"K02000001", "K03000001", "K04000001"}
+    assert UK_WIDE_GEOGRAPHY_IDS <= set(UK_GEOGRAPHY_ID_TO_LABEL)
     assert len(US_STATE_FIPS_TO_POSTAL) == 51
     assert US_STATE_FIPS_TO_POSTAL["01"] == "AL"
     assert US_STATE_FIPS_TO_POSTAL["11"] == "DC"
@@ -87,6 +105,67 @@ def test_shared_geography_constant_views_are_consistent() -> None:
     }
     assert dict(US_STATE_POSTAL_TO_NUMERIC_FIPS) == {
         postal: int(fips) for fips, postal in US_STATE_FIPS_TO_POSTAL.items()
+    }
+
+
+def test_us_state_names_are_the_names_the_state_facts_carry() -> None:
+    # Every state label the ledger targets of the US release
+    # populace-us-2024-buildo-acs-local-766b7c7 carry, for the 50 states and
+    # DC: the Census names Chronicle's state facts use (microcosm#1335).
+    names = geography_constants.US_STATE_FIPS_TO_NAME
+    assert list(names) == list(US_STATE_FIPS_TO_POSTAL)
+    assert dict(names) == {
+        "01": "Alabama",
+        "02": "Alaska",
+        "04": "Arizona",
+        "05": "Arkansas",
+        "06": "California",
+        "08": "Colorado",
+        "09": "Connecticut",
+        "10": "Delaware",
+        "11": "District of Columbia",
+        "12": "Florida",
+        "13": "Georgia",
+        "15": "Hawaii",
+        "16": "Idaho",
+        "17": "Illinois",
+        "18": "Indiana",
+        "19": "Iowa",
+        "20": "Kansas",
+        "21": "Kentucky",
+        "22": "Louisiana",
+        "23": "Maine",
+        "24": "Maryland",
+        "25": "Massachusetts",
+        "26": "Michigan",
+        "27": "Minnesota",
+        "28": "Mississippi",
+        "29": "Missouri",
+        "30": "Montana",
+        "31": "Nebraska",
+        "32": "Nevada",
+        "33": "New Hampshire",
+        "34": "New Jersey",
+        "35": "New Mexico",
+        "36": "New York",
+        "37": "North Carolina",
+        "38": "North Dakota",
+        "39": "Ohio",
+        "40": "Oklahoma",
+        "41": "Oregon",
+        "42": "Pennsylvania",
+        "44": "Rhode Island",
+        "45": "South Carolina",
+        "46": "South Dakota",
+        "47": "Tennessee",
+        "48": "Texas",
+        "49": "Utah",
+        "50": "Vermont",
+        "51": "Virginia",
+        "53": "Washington",
+        "54": "West Virginia",
+        "55": "Wisconsin",
+        "56": "Wyoming",
     }
 
 
@@ -206,7 +285,9 @@ def test_payload_uses_compiled_target_hierarchy_without_registry(
 
     payload = diagnostics_payload(result)
 
-    assert payload["schema_version"] == CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION
+    # Producers assemble schema 8, labels on every row; the writer publishes
+    # it as schema 9 with the labels in catalogs.
+    assert payload["schema_version"] == CALIBRATION_DIAGNOSTICS_ASSEMBLY_SCHEMA_VERSION
     assert payload["targets"][0]["hierarchy"] == {
         "provider": {
             "id": "census_pep",
@@ -331,6 +412,64 @@ def test_payload_reports_unequal_weights_custom_scales_and_zero_target(
     assert income_row["target_loss_weight_share"] == 0.75
     assert sum(row["final_loss_contribution"] for row in payload["targets"]) == (
         pytest.approx(result.final_loss, rel=1e-12, abs=1e-12)
+    )
+
+
+def test_zero_targets_keep_a_positive_loss_weight_under_split_weighting(
+    feasible_frame,
+) -> None:
+    """microcosm#104: a zero-valued target stays in the loss.
+
+    Under the default scale ``max(abs(target), 1)`` a zero target is measured
+    in one unit of its basis, and a weighting that splits the loss between
+    amount and count rows (half each) still gives it a positive weight; the
+    solve's options census the zero rows so a scheme that drops them shows.
+    """
+
+    frame, truths = feasible_frame()
+    targets = TargetSet(
+        (
+            Target(
+                name="zero_population",
+                entity="household",
+                value=0.0,
+                measure="household_count",
+            ),
+            Target(
+                name="income",
+                entity="household",
+                value=truths["income"],
+                measure="income",
+            ),
+        )
+    )
+    # One count row and one amount row, each half of the loss.
+    result = score_targets(frame, targets, target_loss_weights=np.asarray([0.5, 0.5]))
+    census = result.options["target_loss_scales"]["zero_targets"]
+    assert census == {
+        "n": 1,
+        "scale_min": 1.0,
+        "scale_max": 1.0,
+        "loss_weight_min": 0.5,
+        "loss_weight_max": 0.5,
+        "zero_weighted": 0,
+    }
+    zero_row, _ = diagnostics_payload(result)["targets"]
+    assert zero_row["target_loss_scale"] == 1.0
+    assert zero_row["target_loss_weight"] > 0.0
+    # A positive estimate on the zero row is charged, not ignored.
+    assert zero_row["final_loss_contribution"] > 0.0
+
+
+def test_a_surface_without_zero_targets_reports_none() -> None:
+    assert zero_target_loss_census(np.asarray([3.0, 4.0]), np.asarray([3.0, 4.0])) == {
+        "n": 0
+    }
+    assert (
+        zero_target_loss_census(
+            np.asarray([0.0, 4.0]), np.asarray([1.0, 4.0]), np.asarray([0.0, 1.0])
+        )["zero_weighted"]
+        == 1
     )
 
 
@@ -691,7 +830,11 @@ def test_payload_can_carry_target_registry_identity(
     )
     assert outcome.status == "available"
     payload["target_surface"] = precomputed_target_surface
-    assert json.loads(output.read_text()) == payload
+    written = json.loads(output.read_text())
+    assert written["schema_version"] == 9
+    assert expand_calibration_diagnostics(
+        parse_calibration_diagnostics(written)
+    ) == CalibrationDiagnosticsV8.model_validate(payload)
 
 
 def test_registry_diagnostics_publish_uk_geography_and_all_ledger_dimensions(
@@ -910,10 +1053,9 @@ def test_payload_reports_weight_concentration(feasible_frame) -> None:
 
 
 def test_payload_accepts_l0_refit_result(feasible_frame) -> None:
-    """Regression: the default sparse build hands an L0RefitResult to the writer.
+    """The diagnostics writer accepts the builder's L0RefitResult.
 
-    ``fraction_within_10pct`` was never delegated to the refit stage, so the
-    payload raised AttributeError on the production default (L0+refit) path.
+    It reports ``fraction_within_10pct`` from the refit stage.
     """
     frame, truths = feasible_frame()
     targets = TargetSet(
@@ -1082,3 +1224,177 @@ def test_payload_census_from_a_real_solve(feasible_frame) -> None:
     assert census["final_past_cap"] == census["frozen"] + census["pushed_out"]
     assert census == past_cap_census(result)
     json.dumps(payload, allow_nan=False)
+
+
+def _sparse_targets(truths) -> TargetSet:
+    """Income on every household and renters on about a third of them, so the
+    constraint matrix stores fewer entries than it has cells."""
+    return TargetSet(
+        (
+            Target(
+                name="income",
+                entity="household",
+                value=truths["income"] * 1.2,
+                measure="income",
+            ),
+            Target(
+                name="renters",
+                entity="household",
+                value=truths["renters"] * 1.1,
+                measure="is_renter",
+            ),
+        )
+    )
+
+
+def _sparse_result(feasible_frame):
+    frame, truths = feasible_frame()
+    return calibrate(frame, _sparse_targets(truths), epochs=20, seed=0)
+
+
+def _l0_refit_result(feasible_frame):
+    frame, truths = feasible_frame()
+    return calibrate_l0_refit(
+        frame,
+        _sparse_targets(truths),
+        epochs=40,
+        seed=0,
+        l0_lambda=0.003,
+        mass="conserve",
+    )
+
+
+def _assert_sparse(matrix) -> None:
+    rows, columns = matrix.shape
+    assert 0 < matrix.nnz < rows * columns
+
+
+def _matrix_references(problem) -> list[weakref.ref]:
+    """Weak references to a constraint matrix and each array that stores it."""
+    matrix = problem.matrix
+    return [
+        weakref.ref(matrix),
+        weakref.ref(matrix.data),
+        weakref.ref(matrix.indices),
+        weakref.ref(matrix.indptr),
+    ]
+
+
+def test_dropping_the_constraint_matrix_keeps_its_shape_and_nonzero_count(
+    feasible_frame,
+) -> None:
+    """The matrix is freed; the target surface and the payload are unchanged."""
+    result = _sparse_result(feasible_frame)
+    _assert_sparse(result.problem.matrix)
+    shape = tuple(result.problem.matrix.shape)
+    nonzero_count = int(result.problem.matrix.nnz)
+    surface = target_surface_payload(result)
+    payload = diagnostics_payload(result)
+    references = _matrix_references(result.problem)
+
+    dropped = without_constraint_matrix(result)
+    del result
+    gc.collect()
+
+    assert [
+        index for index, reference in enumerate(references) if reference() is not None
+    ] == []
+    assert isinstance(dropped.problem.matrix, DroppedConstraintMatrix)
+    assert dropped.problem.matrix.shape == shape
+    assert dropped.problem.matrix.nnz == nonzero_count
+    assert (dropped.problem.n_targets, dropped.problem.n_weights) == shape
+    assert target_surface_payload(dropped) == surface
+    assert diagnostics_payload(dropped) == payload
+    # Dropping twice keeps the recorded numbers.
+    again = without_constraint_matrix(dropped)
+    assert again.problem.matrix.shape == shape
+    assert again.problem.matrix.nnz == nonzero_count
+
+
+def test_dropping_an_l0_refit_result_drops_the_selection_matrix_too(
+    feasible_frame,
+) -> None:
+    """Under L0 selection the selection's full-frame matrix is freed as well."""
+    result = _l0_refit_result(feasible_frame)
+    _assert_sparse(result.selection.problem.matrix)
+    _assert_sparse(result.refit.problem.matrix)
+    refit_shape = tuple(result.refit.problem.matrix.shape)
+    refit_nonzero_count = int(result.refit.problem.matrix.nnz)
+    selection_shape = tuple(result.selection.problem.matrix.shape)
+    selection_nonzero_count = int(result.selection.problem.matrix.nnz)
+    surface = target_surface_payload(result)
+    payload = diagnostics_payload(result)
+    references = [
+        *_matrix_references(result.selection.problem),
+        *_matrix_references(result.refit.problem),
+    ]
+
+    dropped = without_constraint_matrix(result)
+    del result
+    gc.collect()
+
+    assert [
+        index for index, reference in enumerate(references) if reference() is not None
+    ] == []
+    assert dropped.selection.problem.matrix.shape == selection_shape
+    assert dropped.selection.problem.matrix.nnz == selection_nonzero_count
+    assert dropped.refit.problem.matrix.shape == refit_shape
+    assert dropped.refit.problem.matrix.nnz == refit_nonzero_count
+    assert target_surface_payload(dropped) == surface
+    assert diagnostics_payload(dropped) == payload
+
+
+def test_a_dropped_constraint_matrix_refuses_every_use_that_needs_its_entries(
+    feasible_frame,
+) -> None:
+    """A later call that needs the matrix raises; it never sees an empty one."""
+    dropped = without_constraint_matrix(_result(feasible_frame, epochs=20))
+    matrix = dropped.problem.matrix
+    weights = np.asarray(dropped.weights, dtype=np.float64)
+
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        dropped.problem.estimates(weights)
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        matrix @ weights
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        weights @ matrix
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        matrix[0:1]
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        matrix.toarray()
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        _ = matrix.data
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        np.asarray(matrix)
+    with pytest.raises(ConstraintMatrixDroppedError, match="was dropped"):
+        len(matrix)
+    # Encoding the problem for an artifact needs every entry. SciPy reports
+    # the refusal as its own error raised from this one.
+    with pytest.raises(
+        (ConstraintMatrixDroppedError, TypeError, ValueError)
+    ) as encoding_error:
+        encode_problem(dropped.problem, entity_ids=list(range(len(weights))))
+    assert isinstance(encoding_error.value, ConstraintMatrixDroppedError) or isinstance(
+        encoding_error.value.__cause__, ConstraintMatrixDroppedError
+    )
+
+
+def test_a_dropped_matrix_keeps_the_stored_entry_count() -> None:
+    """``nnz`` is the stored-entry count the target surface records, explicit
+    zeros included, not the count of nonzero values or of cells."""
+    matrix = sparse.csr_array(
+        (np.array([1.0, 0.0, 2.0]), np.array([0, 2, 1]), np.array([0, 2, 3])),
+        shape=(2, 4),
+    )
+    assert (matrix.nnz, matrix.count_nonzero()) == (3, 2)
+
+    dropped = DroppedConstraintMatrix.of(matrix)
+
+    assert (dropped.shape, dropped.nnz) == ((2, 4), 3)
+    assert DroppedConstraintMatrix.of(dropped) is dropped
+
+
+def test_dropping_the_constraint_matrix_returns_other_objects_unchanged() -> None:
+    """A stand-in for a result holds no compiled matrix and passes through."""
+    stand_in = SimpleNamespace(diagnostics=[], problem=SimpleNamespace(targets=[]))
+    assert without_constraint_matrix(stand_in) is stand_in

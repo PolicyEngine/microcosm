@@ -1,12 +1,18 @@
 """Resolve, verify, download, and load a certified microcosm release.
 
-The normal path follows the repository's release certificate: resolve the
-registry-selected pointer, read that release's manifest at the pointer's
-immutable revision, download the manifest-selected dataset at the same
-revision, verify its SHA-256, and enforce the certified model/Core versions
-before constructing the engine dataset. Mutable root artifacts are available
-only through the explicitly unsafe ``load(..., unverified_root=True)`` escape
-hatch.
+Every registry entry names a release, and the loader reads it through the
+repository's ``releases.json``: the record names the release's current build
+(or ``build=`` pins a listed one), the loader reads
+``releases/<release>/<build>/release_manifest.json``, downloads the dataset
+that manifest names from the same folder, verifies its SHA-256, and enforces
+the certified model/Core versions before constructing the engine dataset.
+Build folders never change after publishing, so every file is read at
+``main``.
+
+A repository without ``releases.json`` is refused. The loader reads no
+``latest*.json`` pointer file: each repository's switch to ``releases.json``
+deleted them. A build published before its repository switched stays
+readable by its path at its tag, outside the loader.
 """
 
 from __future__ import annotations
@@ -20,55 +26,41 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from microcosm.data.contract import (
+    DATASET_FILE_ROLE,
     NATIONAL_DEFAULT_DATASET_ROLE,
     NON_DEFAULT_LOCAL_AREA_DATASET_ROLE,
     RELEASE_MANIFEST_SCHEMA_VERSION,
-    dataset_role_for_line,
+    RELEASE_ROLES,
 )
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY, DatasetSpec
-from microcosm.data.release import (
-    LATEST_POINTER_PATH,
-    LINE_POINTER_PATH_TEMPLATE,
-    LatestPointer,
-    latest_line_release,
-    latest_release,
-    line_pointer_path,
+from microcosm.data.release import missing_on_hub, never_cached_offline
+from microcosm.data.releases_record import (
+    RELEASES_RECORD_PATH,
+    build_folder,
+    parse_releases_record,
 )
 
 __all__ = [
+    "CertifiedRelease",
     "available",
     "available_variants",
     "resolve",
     "latest_year",
     "download",
+    "download_build_file",
+    "download_certified",
     "load",
+    "resolve_certified",
 ]
 
 _SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
-_LINE_POINTER_PATH_PATTERN = re.compile(
-    re.escape(LINE_POINTER_PATH_TEMPLATE).replace(re.escape("{line}"), r"(?P<line>.+)")
-)
 _HubDownload = Callable[..., str]
-
-
-def _line_from_pointer_path(pointer_path: str) -> str | None:
-    """Invert the shared line-pointer template and validate its line."""
-    match = _LINE_POINTER_PATH_PATTERN.fullmatch(pointer_path)
-    if match is None:
-        return None
-    line = match.group("line")
-    try:
-        rendered_path = line_pointer_path(line)
-    except ValueError:
-        return None
-    return line if rendered_path == pointer_path else None
 
 
 @dataclass(frozen=True)
@@ -79,14 +71,25 @@ class _PackageCertification:
 
 
 @dataclass(frozen=True)
-class _CertifiedRelease:
+class CertifiedRelease:
+    """A release's certified dataset: where it is and what it was built with.
+
+    ``build`` is the build that was loaded, ``artifact_path`` is inside its
+    folder, and ``artifact_revision`` is ``None``: the folder never changes,
+    so it is read at ``main``.
+    """
+
     release_id: str
     artifact_repo_id: str
     artifact_path: str
-    artifact_revision: str
+    artifact_revision: str | None
     artifact_sha256: str
     model: _PackageCertification
     core: _PackageCertification
+    build: str | None = None
+
+
+_CertifiedRelease = CertifiedRelease
 
 
 class _CertifiedPackageCompatibilityError(ValueError):
@@ -236,8 +239,9 @@ def _package_certification(
             f"{package_name}."
         )
 
-    build = _required_mapping(manifest, "build", release_id=release_id)
-    built_package = _required_mapping(build, built_field, release_id=release_id)
+    # A build-folder manifest records what the build was built with at its
+    # top level.
+    built_package = _required_mapping(manifest, built_field, release_id=release_id)
     if built_package.get("name") != package_name:
         raise ValueError(
             f"Release {release_id!r} build provenance does not name {package_name}."
@@ -265,9 +269,14 @@ def _certified_release_from_manifest(
     release_id: str,
     manifest: Mapping[str, Any],
     *,
-    expected_revision: str,
+    build: str,
+    release_role: str,
 ) -> _CertifiedRelease:
-    """Validate and select ``spec`` from one release manifest."""
+    """Validate and select ``spec`` from one build's release manifest.
+
+    The manifest is that build's, read from its folder in a release whose
+    ``releases.json`` entry gives it ``release_role``.
+    """
     schema_version = manifest.get("schema_version")
     if schema_version != RELEASE_MANIFEST_SCHEMA_VERSION:
         raise ValueError(
@@ -275,11 +284,12 @@ def _certified_release_from_manifest(
             f"{schema_version!r}; this microcosm-data reads version "
             f"{RELEASE_MANIFEST_SCHEMA_VERSION}. Upgrade microcosm-data."
         )
-    build = _required_mapping(manifest, "build", release_id=release_id)
-    if build.get("build_id") != release_id:
+    folder = build_folder(release_id, build)
+    named = (manifest.get("release"), manifest.get("build"))
+    if named != (release_id, build):
         raise ValueError(
-            f"{spec.pointer_path} points to release {release_id!r}, but its release "
-            f"manifest declares build_id {build.get('build_id')!r}."
+            f"{folder}/release_manifest.json names release {named[0]!r} and "
+            f"build {named[1]!r}, not {release_id!r} and {build!r}."
         )
 
     dataset_role = manifest.get("dataset_role", NATIONAL_DEFAULT_DATASET_ROLE)
@@ -290,17 +300,14 @@ def _certified_release_from_manifest(
         raise ValueError(
             f"Release {release_id!r} has unknown dataset_role {dataset_role!r}."
         )
-    pointer_line = _line_from_pointer_path(spec.pointer_path)
-    if pointer_line is not None:
-        # A line pointer carries one role: the manifest it names must
-        # declare it, whatever its release id says.
-        expected_role = dataset_role_for_line(pointer_line)
-        if dataset_role != expected_role:
-            raise ValueError(
-                f"Release {release_id!r} declares dataset_role {dataset_role!r}; "
-                f"{spec.pointer_path!r} follows line {pointer_line!r}, which "
-                f"publishes only {expected_role!r} releases."
-            )
+    if release_role != RELEASE_ROLES[dataset_role]:
+        # releases.json gives a release one role, so a manifest whose role
+        # differs is not this release's, whatever its names say.
+        raise ValueError(
+            f"Release {release_id!r} is listed with role {release_role!r} in "
+            f"releases.json, but build {build!r} declares dataset_role "
+            f"{dataset_role!r}."
+        )
     default_datasets = _required_mapping(
         manifest, "default_datasets", release_id=release_id
     )
@@ -312,13 +319,6 @@ def _certified_release_from_manifest(
             )
         artifact_label = "default"
     else:
-        if _line_from_pointer_path(spec.pointer_path) is None:
-            raise ValueError(
-                f"Release {release_id!r} declares dataset_role "
-                f"{NON_DEFAULT_LOCAL_AREA_DATASET_ROLE!r}; it may be selected only "
-                f"through a {LINE_POINTER_PATH_TEMPLATE!r} line pointer, not "
-                f"{spec.pointer_path!r}."
-            )
         if default_datasets != {}:
             raise ValueError(
                 f"Release {release_id!r} declares dataset_role "
@@ -328,22 +328,17 @@ def _certified_release_from_manifest(
         artifact_label = "local-area"
 
     artifacts = _required_mapping(manifest, "artifacts", release_id=release_id)
-    # One revision per pointer, by intent: the loader follows a pointer to a
-    # single immutable revision and downloads every artifact of the release
-    # from it, so every artifact must be pinned to exactly that revision.
-    # This is stricter than the publisher contract's annual-revision
-    # allowance for mixed-revision releases; a release that mixes revisions
-    # is publishable for inspection but never resolvable as a default here.
-    mismatched_revisions = {
-        str(key): candidate.get("revision") if isinstance(candidate, Mapping) else None
+    # A build folder's files are found through releases.json; nothing is
+    # tagged, so a manifest that pins a revision is not this layout's.
+    pinned = sorted(
+        str(key)
         for key, candidate in artifacts.items()
-        if not isinstance(candidate, Mapping)
-        or candidate.get("revision") != expected_revision
-    }
-    if mismatched_revisions:
+        if not isinstance(candidate, Mapping) or "revision" in candidate
+    )
+    if pinned:
         raise ValueError(
-            f"Release {release_id!r} has artifacts not pinned to expected revision "
-            f"{expected_revision!r}: {mismatched_revisions}."
+            f"Release {release_id!r} build {build!r} pins a revision on "
+            f"artifact(s) {pinned}; a build folder's files carry none."
         )
     if dataset_role == NON_DEFAULT_LOCAL_AREA_DATASET_ROLE:
         microdata_keys = [
@@ -370,10 +365,14 @@ def _certified_release_from_manifest(
             f"Release {release_id!r} {artifact_label} artifact {artifact_key!r} has kind "
             f"{artifact.get('kind')!r}, not 'microdata'."
         )
+    if artifact.get("role") != DATASET_FILE_ROLE:
+        raise ValueError(
+            f"Release {release_id!r} {artifact_label} artifact {artifact_key!r} has "
+            f"role {artifact.get('role')!r}, not {DATASET_FILE_ROLE!r}."
+        )
 
     artifact_repo_id = artifact.get("repo_id")
     artifact_path = artifact.get("path")
-    artifact_revision = artifact.get("revision")
     artifact_sha256 = artifact.get("sha256")
     if artifact_repo_id != spec.hf_repo:
         raise ValueError(
@@ -381,10 +380,11 @@ def _certified_release_from_manifest(
             f"{artifact_repo_id!r} "
             f"does not match registry repo {spec.hf_repo!r}."
         )
-    if artifact_path != spec.filename:
+    if artifact_path not in spec.dataset_filenames:
+        expected = " or ".join(repr(name) for name in spec.dataset_filenames)
         raise ValueError(
             f"Release {release_id!r} {artifact_label} artifact path {artifact_path!r} "
-            f"does not match registry filename {spec.filename!r}."
+            f"does not match registry filename {expected}."
         )
     if not isinstance(artifact_sha256, str) or not _SHA256_PATTERN.fullmatch(
         artifact_sha256
@@ -410,11 +410,12 @@ def _certified_release_from_manifest(
     return _CertifiedRelease(
         release_id=release_id,
         artifact_repo_id=artifact_repo_id,
-        artifact_path=artifact_path,
-        artifact_revision=artifact_revision,
+        artifact_path=f"{folder}/{artifact_path}",
+        artifact_revision=None,
         artifact_sha256=artifact_sha256.lower(),
         model=model,
         core=core,
+        build=build,
     )
 
 
@@ -426,60 +427,129 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _pointer_for(
-    spec: DatasetSpec, *, hub_download: _HubDownload | None = None
-) -> LatestPointer:
-    """Read the release pointer configured for ``spec``."""
-    if hub_download is None:
-        hub_download = _hub_download()
-    api = SimpleNamespace(hf_hub_download=hub_download)
-    if spec.pointer_path == LATEST_POINTER_PATH:
-        return latest_release(spec.hf_repo, api=api)
-    line = _line_from_pointer_path(spec.pointer_path)
-    if line is not None:
-        return latest_line_release(
-            spec.hf_repo,
-            line=line,
-            api=api,
+def _releases_record_bytes(spec: DatasetSpec, *, hub_download: _HubDownload) -> bytes:
+    """The repository's ``releases.json``, refused when it has none.
+
+    Every release repository lists its builds there, so a repository without
+    it is not one the loader reads. The Hub's answer that the file is absent
+    (:func:`~microcosm.data.release.missing_on_hub`), or, in offline mode, a
+    file that was never cached, is refused with that reason; any other
+    failure propagates, a server error included.
+    """
+    try:
+        record_path = hub_download(
+            repo_id=spec.hf_repo, filename=RELEASES_RECORD_PATH, repo_type="dataset"
         )
-    raise ValueError(
-        f"Unsupported release pointer path {spec.pointer_path!r} for {spec.key}; "
-        f"expected {LATEST_POINTER_PATH!r} or the "
-        f"{LINE_POINTER_PATH_TEMPLATE!r} line-pointer form."
+    except Exception as exc:
+        if never_cached_offline(exc):
+            raise ValueError(
+                f"{RELEASES_RECORD_PATH} of {spec.hf_repo} is not in the Hugging "
+                "Face cache, and the Hub cannot be asked in offline mode; read "
+                f"it once online to load {spec.release!r} offline."
+            ) from exc
+        if missing_on_hub(exc):
+            raise ValueError(
+                f"{spec.hf_repo} has no {RELEASES_RECORD_PATH}, so it lists no "
+                f"build of {spec.release!r}; the loader reads builds only "
+                f"through a repository's {RELEASES_RECORD_PATH}. Check that the "
+                f"registry entry {spec.key} names the right repository; a build "
+                "published before its repository switched to build folders is "
+                "read by its path at its tag."
+            ) from exc
+        raise
+    return Path(record_path).read_bytes()
+
+
+def _resolve_build_folder_release(
+    spec: DatasetSpec,
+    *,
+    record_bytes: bytes,
+    build: str | None,
+    hub_download: _HubDownload,
+) -> _CertifiedRelease:
+    """Select a build of ``spec.release`` from ``releases.json`` and check it.
+
+    The current build, unless ``build`` pins a listed one; a pinned build
+    that has been withdrawn loads with a warning, since a pin is a deliberate
+    choice.
+    """
+    release = spec.release
+    try:
+        record = parse_releases_record(record_bytes)
+    except ValueError as exc:
+        raise ValueError(
+            f"{RELEASES_RECORD_PATH} in {spec.hf_repo} is not a valid release "
+            f"record: {exc}."
+        ) from exc
+    entry = record.releases.get(release)
+    if entry is None:
+        raise ValueError(
+            f"{RELEASES_RECORD_PATH} in {spec.hf_repo} does not list release "
+            f"{release!r}."
+        )
+    if build is None:
+        build = entry.current
+        if build is None:
+            raise ValueError(
+                f"Release {release!r} in {spec.hf_repo} has no current build; "
+                "pass build= to load one of its listed builds."
+            )
+    elif build not in entry.builds:
+        raise ValueError(
+            f"Build {build!r} of release {release!r} is not listed in "
+            f"{RELEASES_RECORD_PATH} in {spec.hf_repo}."
+        )
+    elif entry.builds[build].withdrawn:
+        warnings.warn(
+            f"Build {build!r} of release {release!r} has been withdrawn; it is "
+            "loaded because build= pins it.",
+            UserWarning,
+            stacklevel=3,
+        )
+    manifest_path = Path(
+        hub_download(
+            repo_id=spec.hf_repo,
+            filename=f"{build_folder(release, build)}/release_manifest.json",
+            repo_type="dataset",
+        )
+    )
+    manifest = _load_manifest(manifest_path, repo_id=spec.hf_repo, release_id=release)
+    return _certified_release_from_manifest(
+        spec,
+        release,
+        manifest,
+        build=build,
+        release_role=entry.role,
     )
 
 
 def _resolve_certified_release(
-    spec: DatasetSpec, *, hub_download: _HubDownload | None = None
+    spec: DatasetSpec,
+    *,
+    hub_download: _HubDownload | None = None,
+    build: str | None = None,
 ) -> _CertifiedRelease:
-    """Resolve and validate the release pointer and its pinned manifest."""
+    """Resolve and validate the release's selected build and its manifest,
+    read through the repository's ``releases.json``."""
     if hub_download is None:
         hub_download = _hub_download()
-    pointer = _pointer_for(spec, hub_download=hub_download)
-    manifest_path = Path(
-        hub_download(
-            repo_id=spec.hf_repo,
-            filename=pointer.paths["release_manifest"],
-            repo_type="dataset",
-            revision=pointer.revision,
-        )
-    )
-    manifest = _load_manifest(
-        manifest_path,
-        repo_id=spec.hf_repo,
-        release_id=pointer.release_id,
-    )
-    return _certified_release_from_manifest(
+    return _resolve_build_folder_release(
         spec,
-        pointer.release_id,
-        manifest,
-        expected_revision=pointer.revision,
+        record_bytes=_releases_record_bytes(spec, hub_download=hub_download),
+        build=build,
+        hub_download=hub_download,
     )
 
 
-def _verified_download(spec: DatasetSpec) -> tuple[Path, _CertifiedRelease]:
-    hub_download = _hub_download()
-    certified = _resolve_certified_release(spec, hub_download=hub_download)
+def _verified_download(
+    spec: DatasetSpec,
+    *,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+) -> tuple[Path, _CertifiedRelease]:
+    if hub_download is None:
+        hub_download = _hub_download()
+    certified = _resolve_certified_release(spec, hub_download=hub_download, build=build)
     artifact_path = Path(
         hub_download(
             repo_id=certified.artifact_repo_id,
@@ -498,35 +568,145 @@ def _verified_download(spec: DatasetSpec) -> tuple[Path, _CertifiedRelease]:
     return artifact_path, certified
 
 
-def _unverified_root_download(spec: DatasetSpec) -> Path:
-    return Path(
-        _hub_download()(
-            repo_id=spec.hf_repo,
-            filename=spec.filename,
-            repo_type="dataset",
-        )
-    )
-
-
 def download(
     country: str,
     year: int | None = None,
     *,
     variant: str = DEFAULT_VARIANT,
+    build: str | None = None,
 ) -> Path:
-    """Download and SHA-verify the latest certified release artifact.
+    """Download and SHA-verify a certified release artifact.
 
-    The registry-selected mutable pointer selects a release; both its manifest
-    and dataset artifact are then fetched at the pointer's immutable revision.
-    Uses the Hugging Face cache, so repeated calls do not re-download unchanged
-    files.
+    The repository's ``releases.json`` names the release's current build (or
+    lists the ``build`` it pins), and its manifest and dataset come from that
+    build's folder. Uses the Hugging Face cache, so repeated calls do not
+    re-download unchanged files.
 
     Raises:
         ImportError: If ``huggingface_hub`` is not installed.
-        ValueError: If release metadata or the artifact digest is invalid.
+        ValueError: If the repository has no ``releases.json``, or release
+            metadata or the artifact digest is invalid.
     """
     spec = resolve(country, year, variant=variant)
-    path, _ = _verified_download(spec)
+    path, _ = _verified_download(spec, build=build)
+    return path
+
+
+def resolve_certified(
+    country: str,
+    year: int | None = None,
+    *,
+    variant: str = DEFAULT_VARIANT,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+) -> CertifiedRelease:
+    """Say which build :func:`download_certified` would download, without it.
+
+    Reads only the release record and the build's manifest, with the same
+    checks; the dataset itself is neither downloaded nor verified.
+
+    Raises:
+        ImportError: If ``huggingface_hub`` is not installed.
+        ValueError: If the repository has no ``releases.json``, or release
+            metadata is invalid.
+    """
+    spec = resolve(country, year, variant=variant)
+    return _resolve_certified_release(spec, hub_download=hub_download, build=build)
+
+
+def download_certified(
+    country: str,
+    year: int | None = None,
+    *,
+    variant: str = DEFAULT_VARIANT,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+) -> tuple[Path, CertifiedRelease]:
+    """Download and SHA-verify a certified dataset, and say which build it is.
+
+    The same resolution and checks as :func:`download`, returning with the
+    path the build's record: its release, build, artifact path and SHA-256,
+    and the model and Core versions it was built with. Unlike :func:`load`,
+    it neither enforces the installed engine's versions nor constructs a
+    dataset, so a comparison can read a build under the engine it runs (a UK
+    cut compares its candidate with the current build this way).
+
+    Raises:
+        ImportError: If ``huggingface_hub`` is not installed.
+        ValueError: If the repository has no ``releases.json``, or release
+            metadata or the artifact digest is invalid.
+    """
+    spec = resolve(country, year, variant=variant)
+    return _verified_download(spec, build=build, hub_download=hub_download)
+
+
+def download_build_file(
+    certified: CertifiedRelease,
+    key: str,
+    *,
+    hub_download: _HubDownload | None = None,
+) -> Path:
+    """Download one file a build's release manifest declares, SHA-verified.
+
+    ``key`` names an entry of the build's ``release_manifest.json``
+    ``artifacts``; the file is read from the build's own folder, which never
+    changes after publishing.
+
+    Raises:
+        ValueError: If ``certified`` names no build, the manifest declares no
+            such artifact, or its digest differs.
+    """
+    if certified.build is None:
+        raise ValueError(
+            f"The record of release {certified.release_id!r} names no build; "
+            "only a build in its own folder declares its files there."
+        )
+    if hub_download is None:
+        hub_download = _hub_download()
+    folder = build_folder(certified.release_id, certified.build)
+    manifest = _load_manifest(
+        Path(
+            hub_download(
+                repo_id=certified.artifact_repo_id,
+                filename=f"{folder}/release_manifest.json",
+                repo_type="dataset",
+            )
+        ),
+        repo_id=certified.artifact_repo_id,
+        release_id=certified.release_id,
+    )
+    artifacts = _required_mapping(
+        manifest, "artifacts", release_id=certified.release_id
+    )
+    artifact = artifacts.get(key)
+    if not isinstance(artifact, Mapping):
+        raise ValueError(
+            f"Build {certified.build!r} of release {certified.release_id!r} "
+            f"declares no artifact {key!r}."
+        )
+    name = artifact.get("path")
+    expected = artifact.get("sha256")
+    if not isinstance(name, str) or not name or "/" in name:
+        raise ValueError(
+            f"Build {certified.build!r} artifact {key!r} has no bare file name."
+        )
+    if not isinstance(expected, str) or not _SHA256_PATTERN.fullmatch(expected):
+        raise ValueError(
+            f"Build {certified.build!r} artifact {key!r} has no valid sha256."
+        )
+    path = Path(
+        hub_download(
+            repo_id=certified.artifact_repo_id,
+            filename=f"{folder}/{name}",
+            repo_type="dataset",
+        )
+    )
+    observed = _sha256(path)
+    if observed != expected.lower():
+        raise ValueError(
+            f"sha256 verification failed for build {certified.build!r} artifact "
+            f"{key!r}: expected {expected.lower()}; observed {observed}."
+        )
     return path
 
 
@@ -576,7 +756,7 @@ def load(
     year: int | None = None,
     *,
     variant: str = DEFAULT_VARIANT,
-    unverified_root: bool = False,
+    build: str | None = None,
 ):
     """Return a certified population as its engine dataset object.
 
@@ -585,27 +765,17 @@ def load(
         year: Population year; ``None`` loads the latest published year.
         variant: Dataset variant; ``"compact"`` is the default fast national
             microsimulation artifact.
-        unverified_root: Load the mutable root convenience artifact while
-            bypassing release metadata, SHA-256, and engine certification.
-            This unsafe compatibility escape hatch emits a loud warning.
+        build: Load this listed build of the release instead of its current
+            one.
 
     Raises:
         ImportError: If the country engine is not installed.
-        ValueError: If release verification or engine compatibility fails.
+        ValueError: If the repository has no ``releases.json``, or release
+            verification or engine compatibility fails.
     """
     spec = resolve(country, year, variant=variant)
     dataset_class = _dataset_class(spec)
-    if unverified_root:
-        warnings.warn(
-            "UNVERIFIED mutable-root loading bypasses latest.json, the release "
-            "manifest, artifact SHA-256, and model/Core compatibility checks. "
-            "Do not use this path for production or reproducible analysis.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        path = _unverified_root_download(spec)
-    else:
-        path, certified = _verified_download(spec)
-        _enforce_package_compatibility(certified.model, release_id=certified.release_id)
-        _enforce_package_compatibility(certified.core, release_id=certified.release_id)
+    path, certified = _verified_download(spec, build=build)
+    _enforce_package_compatibility(certified.model, release_id=certified.release_id)
+    _enforce_package_compatibility(certified.core, release_id=certified.release_id)
     return dataset_class(file_path=str(path))

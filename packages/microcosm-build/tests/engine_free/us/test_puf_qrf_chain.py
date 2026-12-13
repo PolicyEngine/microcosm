@@ -167,6 +167,11 @@ def test_primary_qrf_production_target_order_is_locked() -> None:
         *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     )
     assert PRIMARY_QRF_TARGET_ORDER == expected
+    # microcosm#1251 adds passive_partnership_s_corp_income after s_corp_income;
+    # policyengine-us 2.145.3 retires the tax-unit first/second home mortgage
+    # interest legs (policyengine-us#9605), so the chain no longer imputes them;
+    # microcosm#1068 adds taxable_public_pension_income after
+    # taxable_private_pension_income.
     assert len(PRIMARY_QRF_TARGET_ORDER) == 65
     assert "investment_interest_expense" in PRIMARY_QRF_TARGET_ORDER
     digest = hashlib.sha256(
@@ -328,7 +333,9 @@ def test_primary_qrf_legacy_object_bank_loads_without_rewrite_or_identity_failur
     assert live.table("tax_unit")[support_channel].dtype == CANONICAL_STRING_DTYPE
     for target_index in range(len((*_PERSON_OUTPUTS, *_TAX_UNIT_OUTPUTS))):
         run_primary_puf_qrf_target(checkpoint_dir, target_index)
-    _finalized, weight_kind = finalize_primary_puf_qrf_chain(live, checkpoint_dir)
+    _finalized, weight_kind = finalize_primary_puf_qrf_chain(
+        live, checkpoint_dir, tail_bound_diagnostics=[]
+    )
 
     assert weight_kind == "design"
     assert {
@@ -476,8 +483,11 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
         monolith_raw.copy(),
         person_outputs=_PERSON_OUTPUTS,
         tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        tail_bound_diagnostics=[],
     )
-    actual, weight_kind = finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+    actual, weight_kind = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
     assert weight_kind == "design"
     _assert_frames_bit_exact(actual, expected)
 
@@ -487,7 +497,7 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
     original_source_id = tax_unit.loc[first_puf_row, "tax_unit_source_id"]
     tax_unit.loc[first_puf_row, "tax_unit_source_id"] = original_source_id + 1
     with pytest.raises(ValueError, match="changed PUF recipient identity"):
-        finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+        finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
     tax_unit.loc[first_puf_row, "tax_unit_source_id"] = original_source_id
 
     # Finalization must not rewrite raw target checkpoints. A second supervisor
@@ -499,6 +509,53 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
             staged_raw[target].to_numpy().view(np.uint64),
         )
     run_primary_puf_qrf_chain(checkpoint_dir)
+
+
+def test_primary_qrf_chain_resumes_under_changed_thread_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A resume under other counts is accepted and rewrites the same files.
+
+    The fixture is too small for the counts to change the draw's chunks; the
+    byte-identity tests with real thread pools are in ``microcosm-fit``'s
+    ``test_qrf_worker_counts.py``.
+    """
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+    run_primary_puf_qrf_chain(
+        checkpoint_dir,
+        environment={
+            "POPULACE_FIT_N_JOBS": "1",
+            "POPULACE_FIT_PREDICT_WORKERS": "1",
+        },
+    )
+    later_targets = sorted((checkpoint_dir / "targets").glob("*.h5"))[1:]
+    assert later_targets
+    original_bytes = {path: path.read_bytes() for path in later_targets}
+    for path in later_targets:
+        path.unlink()
+
+    run_primary_puf_qrf_chain(
+        checkpoint_dir,
+        environment={
+            "POPULACE_FIT_N_JOBS": "2",
+            "POPULACE_FIT_PREDICT_WORKERS": "3",
+        },
+    )
+
+    assert {path: path.read_bytes() for path in later_targets} == original_bytes
 
 
 def test_resumed_earnings_chain_keeps_children_out_of_allocation(
@@ -554,7 +611,9 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
     run_primary_puf_qrf_chain(checkpoint_dir)
     assert completed_target.read_bytes() == completed_bytes
     assert pending_target.is_file()
-    resumed, weight_kind = finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+    resumed, weight_kind = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
 
     assert weight_kind == "design"
     resumed_person = resumed.table("person")
@@ -656,7 +715,9 @@ def test_primary_qrf_chain_stacked_finalization_preserves_unowned_nulls(
     for target_index in range(len((*_PERSON_OUTPUTS, *_TAX_UNIT_OUTPUTS))):
         run_primary_puf_qrf_target(checkpoint_dir, target_index)
 
-    finalized, weight_kind = finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+    finalized, weight_kind = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
 
     assert weight_kind == "design"
     person = finalized.table("person")
@@ -703,7 +764,9 @@ def test_primary_qrf_chain_legacy_doctrine_defaults_remain_loadable(
     for target_index in range(len((*_PERSON_OUTPUTS, *_TAX_UNIT_OUTPUTS))):
         run_primary_puf_qrf_target(checkpoint_dir, target_index)
 
-    finalized, _weight_kind = finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+    finalized, _weight_kind = finalize_primary_puf_qrf_chain(
+        frame, checkpoint_dir, tail_bound_diagnostics=[]
+    )
 
     person = finalized.table("person")
     native = person["person_support_clone_index"].eq(0)
@@ -768,7 +831,7 @@ def test_primary_qrf_finalization_rejects_changed_recipient_features(
         ValueError,
         match="changed the PUF recipient predictor source universe or feature values",
     ):
-        finalize_primary_puf_qrf_chain(frame, checkpoint_dir)
+        finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
 
 
 @pytest.mark.parametrize("stale_version", (1, 2, 3, 4, 5))
@@ -891,3 +954,57 @@ def test_primary_qrf_resume_rejects_a_gap(
 
     with pytest.raises(ValueError, match="non-contiguous prefix"):
         run_primary_puf_qrf_chain(checkpoint_dir)
+
+
+def test_the_target_order_is_read_from_the_chain_s_manifest(tmp_path: Path) -> None:
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+
+    assert puf_qrf_chain_module.primary_qrf_target_order(checkpoint_dir) == (
+        *_PERSON_OUTPUTS,
+        *_TAX_UNIT_OUTPUTS,
+    )
+
+
+def test_a_chain_without_a_manifest_has_no_target_order(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        puf_qrf_chain_module.primary_qrf_target_order(tmp_path / "primary_qrf")
+
+
+def test_each_target_s_profile_record_has_the_name_the_helper_gives(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    checkpoint_dir = tmp_path / "primary_qrf"
+    initialize_primary_puf_qrf_chain(
+        _expanded_frame(),
+        _donor(),
+        checkpoint_dir,
+        predictors=_PREDICTORS,
+        person_outputs=_PERSON_OUTPUTS,
+        tax_unit_outputs=_TAX_UNIT_OUTPUTS,
+        n_estimators=2,
+        seed=3,
+    )
+
+    run_primary_puf_qrf_target(checkpoint_dir, 0)
+
+    # The record goes to the stage_profile.json beside the chain's directory,
+    # the base build's checkpoint directory.
+    profile = json.loads((tmp_path / "stage_profile.json").read_text())
+    record_name = puf_qrf_chain_module.primary_qrf_target_profile_stage(
+        0, _PERSON_OUTPUTS[0]
+    )
+    assert record_name == "primary_qrf_000_taxable_interest_income"
+    assert list(profile["stages"]) == [record_name]

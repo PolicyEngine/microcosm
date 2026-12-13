@@ -14,7 +14,6 @@ from microcosm.data import (
     available_variants,
     register,
 )
-from microcosm.data.release import LATEST_POINTER_PATH
 
 
 def test_us_2024_is_registered_with_a_complete_spec() -> None:
@@ -23,7 +22,11 @@ def test_us_2024_is_registered_with_a_complete_spec() -> None:
     assert spec.year == 2024
     assert spec.variant == DEFAULT_VARIANT
     assert spec.hf_repo == "policyengine/populace-us"
+    # The root file, and the file the builds moved by the switch keep; new
+    # builds of the national release declare the new name.
     assert spec.filename == "populace_us_2024.h5"
+    assert spec.build_folder_filename == "microcosm_us_2024.h5"
+    assert spec.release == "microcosm-us-2024-national"
     assert spec.engine_module == "policyengine_us.data"
     assert spec.engine_class == "USSingleYearDataset"
     assert spec.engine_package == "policyengine-us"
@@ -43,12 +46,6 @@ def test_uk_2023_compact_is_registered_with_a_complete_spec() -> None:
     assert spec.engine_package == "policyengine-uk"
 
 
-def test_dataset_spec_default_pointer_path_matches_release_default() -> None:
-    assert (
-        DatasetSpec.__dataclass_fields__["pointer_path"].default == LATEST_POINTER_PATH
-    )
-
-
 def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
     dense_only = DatasetSpec(
         country="zz",
@@ -59,6 +56,7 @@ def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
         engine_module="policyengine_zz.data",
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
+        release="microcosm-zz-2099-dense",
     )
     monkeypatch.setattr(
         loader_module,
@@ -69,8 +67,8 @@ def test_available_lists_default_variant_keys_only_sorted(monkeypatch) -> None:
     keys = available()
     assert ("us", 2024) in keys
     assert ("uk", 2023) in keys
-    # The national line is off the default variant until promoted.
-    assert ("uk", 2025) not in keys
+    # The national line is the default variant since its promotion (#823).
+    assert ("uk", 2025) in keys
     assert ("zz", 2099) not in keys
     assert keys == sorted(keys)
 
@@ -90,6 +88,8 @@ def test_register_is_idempotent_for_the_same_spec() -> None:
         engine_module="policyengine_us.data",
         engine_class="USSingleYearDataset",
         engine_package="policyengine-us",
+        release="microcosm-us-2024-national",
+        build_folder_filename="microcosm_us_2024.h5",
     )
     # Re-registering the identical spec must not raise (re-import safety).
     assert register(same) is same
@@ -106,6 +106,7 @@ def test_register_allows_distinct_variants_for_same_country_year(monkeypatch) ->
         engine_module="policyengine_zz.data",
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
+        release="microcosm-zz-2099-national",
     )
     local = DatasetSpec(
         country="zz",
@@ -116,6 +117,7 @@ def test_register_allows_distinct_variants_for_same_country_year(monkeypatch) ->
         engine_module="policyengine_zz.data",
         engine_class="ZZSingleYearDataset",
         engine_package="policyengine-zz",
+        release="microcosm-zz-2099-local",
     )
 
     assert register(compact) is compact
@@ -134,6 +136,7 @@ def test_register_refuses_to_shadow_a_key_with_a_different_spec() -> None:
         engine_module="policyengine_us.data",
         engine_class="USSingleYearDataset",
         engine_package="policyengine-us",
+        release="microcosm-us-2024-national",
     )
     with pytest.raises(ValueError, match="already registered for"):
         register(conflicting)
@@ -146,16 +149,30 @@ def test_uk_2025_dense_is_registered_off_the_default_variant() -> None:
     assert spec.filename == "microcosm_uk_2024_25_dense.h5"
     assert spec.engine_class == "UKSingleYearDataset"
     assert spec.engine_package == "policyengine-uk"
-    assert ("uk", 2025, "national") in REGISTRY
+    # Each new dense build becomes current when it is published.
+    assert spec.release == "microcosm-uk-2024-25-dense"
+    assert ("uk", 2025, DEFAULT_VARIANT) in REGISTRY
 
 
-def test_uk_2025_national_is_registered_off_the_default_variant_until_promoted():
-    """resolve("uk") must not reach a pointer that does not exist yet: the
-    line's pointer appears on the Hub at its first promotion, and only the
-    follow-up flip to the default variant moves the default (review of
-    #966; Max's #823 ruling keys the line as a variant)."""
-    spec = REGISTRY[("uk", 2025, "national")]
-    assert spec.variant == "national" != DEFAULT_VARIANT
-    assert spec.pointer_path == "latest-national.json"
+def test_uk_2025_national_release_is_the_default_variant():
+    """The national release is the default UK 2025 load: its current build in
+    releases.json. The June 2023 release stays addressable at its year, as
+    release populace-uk-2023, whose one build the UK switch moved."""
+    spec = REGISTRY[("uk", 2025, DEFAULT_VARIANT)]
+    assert spec.release == "microcosm-uk-2024-25-national"
     assert spec.filename == "microcosm_uk_2024_25.h5"
-    assert ("uk", 2025, DEFAULT_VARIANT) not in REGISTRY
+    assert ("uk", 2025, "national") not in REGISTRY
+    june = REGISTRY[("uk", 2023, DEFAULT_VARIANT)]
+    assert june.filename == "populace_uk_2023.h5"
+    assert june.release == "populace-uk-2023"
+
+
+def test_each_registry_entry_names_its_release():
+    """The loader reads each entry's release through its repository's
+    releases.json."""
+    assert {spec.key: spec.release for spec in REGISTRY.values()} == {
+        ("us", 2024, DEFAULT_VARIANT): "microcosm-us-2024-national",
+        ("uk", 2023, DEFAULT_VARIANT): "populace-uk-2023",
+        ("uk", 2025, DEFAULT_VARIANT): "microcosm-uk-2024-25-national",
+        ("uk", 2025, "dense"): "microcosm-uk-2024-25-dense",
+    }

@@ -67,18 +67,34 @@ Usage::
     .venv/bin/python tools/sample_us_export_households.py \\
         --export <populace_us_2024.h5> --fraction 0.05 --seed 0 --out <dir>
 
-writes ``<dir>/populace_us_2024.h5`` and ``<dir>/sample_receipt.json``.
+writes ``<dir>/populace_us_2024.h5`` and ``<dir>/sample_receipt.json``. The
+subsample takes the name of the ``--export`` path as given, so an export read
+through a link (a Hugging Face cache snapshot links each file to a blob named
+by its hash) is written under the snapshot's file name; a subsample that would
+replace that link, or the file it links to, is refused.
+
+``--drop-column NAME`` (repeatable) leaves a stored column out of the
+subsample. A published export can store a column that a later export contract
+refuses, such as one that has since become formula-owned; dropping it lets the
+current post-export stages run on that export's households. The tool refuses
+a name no table stores, the household weight, and the id and membership
+columns the households are built from; the post-write check expects exactly
+the dropped columns to be absent, and the receipt lists them under
+``output.dropped_columns``.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import linecache
 import math
 import os
 import platform
 import resource
+import stat
 import subprocess
 import sys
 import time
@@ -88,11 +104,399 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import pandas as pd
+# ---------------------------------------------------------------------------
+# What this run is made of, read before the heavy imports below
+# ---------------------------------------------------------------------------
+
+#: The repository paths whose state a receipt or report records: the tools and
+#: the editable microcosm packages they import.
+WATCHED_PATHS = ("tools", "packages")
+#: Reads of a file that keeps changing while it is read, before it is
+#: recorded as unstable.
+_STABLE_READ_ATTEMPTS = 3
+#: Opening a path never blocks (a FIFO put there after the lstat) and never
+#: follows a link put there; what was opened is checked before it is read.
+_READ_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+#: What a directory that is not the top of a git repository is recorded as.
+_PLAIN_DIRECTORY = ("040000", "", "directory, not read")
+
+
+def _nested_repository(path: Path) -> tuple[str, str]:
+    """What the directory ``path`` holds, as ``(kind, detail)``:
+
+    - ``("repository", commit)`` at the top of a git repository with a
+      commit checked out (a submodule, or a clone left under a watched path);
+    - ``("directory", "")`` with no ``.git`` entry (so also a submodule that
+      is not checked out);
+    - ``("unidentified", why)`` with a ``.git`` entry git does not resolve to
+      a commit checked out at ``path``: a broken or unborn repository, a
+      ``.git`` below the top of one, or a lookup that failed.
+
+    Git's output is parsed as bytes, so no path is decoded or resolved.
+    """
+    try:
+        os.lstat(path / ".git")
+    except FileNotFoundError:
+        return ("directory", "")
+    except OSError as error:
+        return ("unidentified", f"errno {error.errno}")
+    try:
+        run = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(path),
+                "rev-parse",
+                "--show-prefix",
+                "--verify",
+                "HEAD",
+            ],
+            capture_output=True,
+        )
+    except OSError as error:
+        return ("unidentified", f"errno {error.errno}")
+    if run.returncode:
+        return ("unidentified", f"git exit {run.returncode}")
+    prefix, _, head = run.stdout.partition(b"\n")
+    if prefix:
+        return ("unidentified", "not the top of its repository")
+    try:
+        return ("repository", head.strip().decode("ascii"))
+    except UnicodeDecodeError:
+        return ("unidentified", "HEAD not ascii")
+
+
+def _spelled(root: Path, path: bytes, listings: dict) -> bytes | None:
+    """``path`` as the directory entries on disk spell it, or ``None`` when
+    a directory above it exists but cannot be listed.
+
+    On a case-insensitive file system ``tools/A.py`` opens the entry
+    ``tools/a.py``, and git may list either spelling, by what HEAD and the
+    index hold. Naming what is there makes a case-only rename a difference
+    whatever git lists or has staged. A component with no entry of its exact
+    spelling takes the entry it opens (the same device and inode; one equal
+    ignoring case first, then in byte order). An absent path is returned as
+    given. Names that differ only in Unicode normalization are different
+    names here, as they are on disk. A directory whose permissions let known
+    names be opened but not the directory be read (execute without read)
+    leaves the spelling unknown, so ``None``: the caller records the path as
+    unreadable, never as HEAD's. ``listings`` caches each directory's entries
+    for one state.
+    """
+    spelled: list[bytes] = []
+    parent = os.fsencode(root)
+    for part in path.split(b"/"):
+        if parent not in listings:
+            try:
+                listings[parent] = frozenset(os.listdir(parent))
+            except (FileNotFoundError, NotADirectoryError):
+                listings[parent] = None  # nothing is below it
+            except OSError:
+                listings[parent] = False  # there, but it cannot be listed
+        names = listings[parent]
+        if names is False:
+            return None
+        if names is not None and part not in names:
+            try:
+                target = os.lstat(os.path.join(parent, part))
+            except OSError:
+                return path  # nothing there by any spelling
+            folded = os.fsdecode(part).casefold()
+            for name in sorted(
+                names, key=lambda name: (os.fsdecode(name).casefold() != folded, name)
+            ):
+                try:
+                    info = os.lstat(os.path.join(parent, name))
+                except OSError:
+                    continue
+                if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+                    part = name
+                    break
+        spelled.append(part)
+        parent = os.path.join(parent, part)
+    return b"/".join(spelled)
+
+
+def _worktree_entry(path: Path, object_format: str) -> tuple[str, str, str] | None:
+    """A working-tree path's git mode, git object id and content (the sha256
+    of a file's bytes or a link's target), or ``None`` if nothing is there.
+
+    - A file is read in chunks, so a large one does not raise the process's
+      peak memory. If its inode, device, size, mode or modification time
+      changes while it is read (an edit, or a replacement by rename), it is
+      read again; after :data:`_STABLE_READ_ATTEMPTS` reads it is recorded as
+      ``unstable``, which never matches HEAD. A change within one timestamp
+      tick that keeps the inode and the size is not detected.
+    - A path replaced after its lstat (by a FIFO, a socket, a device or a
+      link) is never read as a file: it is opened without blocking or
+      following a link, the opened descriptor's type is checked before any
+      read, and the path is read again as what it now is.
+    - A directory is recorded as a repository (mode ``160000``, the commit
+      checked out, as a submodule is compared with HEAD), a plain directory
+      or an unidentified repository (:func:`_nested_repository`); its files
+      are not read.
+    - A FIFO, socket or device is recorded by its type and never read.
+    - A path that cannot be read is recorded by its errno, size and
+      modification time, never as matching HEAD; its bytes are not covered.
+    """
+
+    def signature(info) -> tuple:
+        return (info.st_ino, info.st_dev, info.st_size, info.st_mode, info.st_mtime_ns)
+
+    for _ in range(_STABLE_READ_ATTEMPTS):
+        try:
+            before = path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            return ("unreadable", "", f"errno {error.errno}")
+        if stat.S_ISDIR(before.st_mode):
+            kind, detail = _nested_repository(path)
+            if kind == "repository":
+                return ("160000", detail, f"repository at {detail}")
+            if kind == "directory":
+                return _PLAIN_DIRECTORY
+            return ("040000", "", f"repository unidentified: {detail}")
+        if not (stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode)):
+            return ("special", "", f"file type {stat.S_IFMT(before.st_mode):o}")
+        blob = hashlib.new(object_format)
+        plain = hashlib.sha256()
+        try:
+            if stat.S_ISLNK(before.st_mode):
+                mode, target = "120000", os.fsencode(os.readlink(path))
+                blob.update(b"blob %d\0" % len(target) + target)
+                plain.update(target)
+                opened = finished = before
+                complete = True
+            else:
+                mode = "100755" if before.st_mode & stat.S_IXUSR else "100644"
+                with open(os.open(path, _READ_FLAGS), "rb") as handle:
+                    opened = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(opened.st_mode):
+                        continue  # replaced since the lstat: read what is there
+                    blob.update(b"blob %d\0" % opened.st_size)
+                    size = 0
+                    while chunk := handle.read(1 << 20):
+                        size += len(chunk)
+                        blob.update(chunk)
+                        plain.update(chunk)
+                    finished = os.fstat(handle.fileno())
+                complete = size == opened.st_size
+            after = path.lstat()
+        except FileNotFoundError:
+            continue  # removed while read: the next attempt sees what is there
+        except OSError as error:
+            try:
+                replaced = signature(path.lstat()) != signature(before)
+            except OSError:
+                replaced = True
+            if replaced:
+                continue  # replaced while read (a link put there refuses the open)
+            return (
+                "unreadable",
+                "",
+                f"errno {error.errno} size {before.st_size} mtime {before.st_mtime_ns}",
+            )
+        if (
+            complete
+            and len({signature(i) for i in (before, opened, finished, after)}) == 1
+        ):
+            return (mode, blob.hexdigest(), plain.hexdigest())
+    return ("unstable", "", "changed while read")
+
+
+def _git_state(root: Path | None = None) -> tuple[str | None, bool | None, str | None]:
+    """The repository's state under :data:`WATCHED_PATHS`: HEAD; whether the
+    working tree there differs from HEAD's tree; and a sha256 of the
+    differences, ``None`` when there are none. ``(None, None, None)``
+    outside a git checkout or without git.
+
+    Every path in HEAD's tree, every index entry and every untracked,
+    unignored file git lists under those paths (regular files and links; git
+    lists no FIFO, socket or device it cannot track) is named as the
+    directory entries spell it (:func:`_spelled`) and compared with HEAD by
+    content: its mode and git object id, computed from the working tree here
+    (:func:`_worktree_entry`), never taken from the index's cached stat
+    data. So staging, a same-bytes rewrite, the assume-unchanged bit,
+    ``core.filemode`` and ``core.ignorecase`` change nothing, a case-only
+    rename is a difference, and a file staged while this runs is still seen:
+    one ``ls-files`` call lists the index and the untracked files together.
+    A path below a directory that cannot be listed is recorded as
+    unreadable, as its spelling cannot be checked (the digest then also
+    depends on which names git lists there). A skip-worktree entry missing
+    from the working tree (a sparse checkout) counts as unchanged, as git
+    counts it. A submodule counts as unchanged
+    when its directory is at the commit HEAD records or is not checked out
+    (no ``.git``), and as a difference when it is missing, replaced by a
+    file, at another commit or unidentified, as git counts it.
+
+    HEAD is resolved once and every read uses it. Only plumbing runs
+    (``rev-parse``, ``ls-tree``, ``ls-files``), none of which writes the
+    index, so these reads never hold the lock a concurrent ``git add``
+    needs. No diff text is hashed, so the user's git configuration cannot
+    change the digest. Every watched file is read: on this repository
+    (1,651 files, 111 MB on 2026-10-10) a read took 0.2 to 3 s.
+    """
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+
+    def git(*args: str) -> list[bytes]:
+        out = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(root), *args],
+            capture_output=True,
+            check=True,
+        ).stdout
+        return [item for item in out.split(b"\0") if item]
+
+    try:
+        head = git("rev-parse", "--verify", "-z", "HEAD")[0].strip().decode("ascii")
+        object_format = (
+            git("rev-parse", "--show-object-format")[0].strip().decode("ascii")
+        )
+        committed: dict[bytes, tuple[str, str]] = {}
+        for entry in git("ls-tree", "-r", "-z", head, "--", *WATCHED_PATHS):
+            meta, _, path = entry.partition(b"\t")
+            mode, _kind, oid = meta.split(b" ")
+            committed[path] = (mode.decode("ascii"), oid.decode("ascii"))
+        listed: set[bytes] = set()
+        skip_worktree: set[bytes] = set()
+        for entry in git(
+            "ls-files",
+            "-z",
+            "-t",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *WATCHED_PATHS,
+        ):
+            tag, path = entry[:1], entry[2:]
+            listed.add(path)
+            if tag == b"S":
+                skip_worktree.add(path)
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        IndexError,
+        UnicodeDecodeError,
+        ValueError,
+    ):
+        return None, None, None
+    # What is there, by the spelling on disk: a committed path whose entry is
+    # spelled otherwise is absent by its own spelling.
+    worktree: dict[bytes, tuple[str, str, str] | None] = {}
+    listings: dict = {}
+    for path in set(committed) | listed:
+        spelled = _spelled(root, path, listings)
+        if spelled is None:
+            worktree[path] = ("unreadable", "", "in a directory that cannot be listed")
+        elif spelled not in worktree:
+            worktree[spelled] = _worktree_entry(
+                root / os.fsdecode(spelled), object_format
+            )
+    digest = hashlib.sha256()
+    differences = 0
+    for path in sorted(set(committed) | set(worktree)):
+        expected = committed.get(path)
+        entry = worktree.get(path)
+        if entry is None:
+            if expected is None or path in skip_worktree:
+                continue  # staged then deleted, or outside a sparse checkout
+            record = b"deleted"
+        elif expected is not None and (
+            expected == entry[:2]
+            or (expected[0] == "160000" and entry == _PLAIN_DIRECTORY)
+        ):
+            continue  # HEAD's bytes and mode; a submodule not checked out
+        else:
+            record = f"{entry[0]} {entry[2]}".encode()
+        differences += 1
+        digest.update(path + b"\0" + record + b"\0")
+    if not differences:
+        return head, False, None
+    return head, True, digest.hexdigest()
+
+
+def _installed_distributions() -> dict[str, object]:
+    """The installed distributions' names and versions: a count and a sha256
+    of the sorted ``name==version`` lines. It is an inventory, so equal
+    digests mean the same names and versions, not the same installed bytes.
+    A distribution whose metadata cannot be read is listed by its location
+    (or ``unknown location``) and error type and counted under
+    ``unreadable``. Lines are encoded with ``surrogatepass``, so a name or
+    location that is not valid UTF-8 (a surrogate-escaped path) is hashed,
+    one-to-one, not raised. No ``Exception`` escapes."""
+    import importlib.metadata as metadata
+
+    try:
+        distributions = list(metadata.distributions())
+    except Exception as error:  # the inventory must never stop a run
+        try:
+            why = f"{type(error).__name__}: {error}"
+        except Exception:
+            why = type(error).__name__
+        return {"count": None, "sha256": None, "unreadable": None, "error": why}
+    lines: set[str] = set()
+    unreadable = 0
+    for dist in distributions:
+        try:
+            lines.add(f"{str(dist.metadata['Name'] or '').lower()}=={dist.version}")
+        except Exception as error:  # one bad record costs only itself
+            unreadable += 1
+            try:
+                where = str(getattr(dist, "_path", None))
+            except Exception:
+                where = "unknown location"
+            lines.add(f"!unreadable {where}: {type(error).__name__}")
+    ordered = sorted(lines)
+    return {
+        "count": len(ordered),
+        "sha256": hashlib.sha256(
+            "\n".join(ordered).encode("utf-8", "surrogatepass")
+        ).hexdigest(),
+        "unreadable": unreadable,
+    }
+
+
+def _pin_traceback_source(paths, source: bytes) -> None:
+    """Make tracebacks through ``paths`` quote ``source``, the bytes that
+    ran: linecache keeps an entry with no modification time as it is."""
+    text = importlib.util.decode_source(source)
+    lines = text.splitlines(True)
+    for path in {str(path) for path in paths}:
+        linecache.cache[path] = (len(text), None, lines, path)
+
+
+# This file's bytes and the repository state, read before the heavy imports
+# below. The bytes are the ones a loader that read this file once handed over
+# (the probe's _load_tool), or else this file read now, milliseconds after
+# Python read it to compile what runs; tracebacks from this file quote them.
+# The packages imported later come from whatever the tree holds then:
+# _tool_source_record compares.
+_SOURCE_AT_LOAD = globals().pop("__loaded_source__", None)
+if _SOURCE_AT_LOAD is None:
+    _SOURCE_AT_LOAD = Path(__file__).read_bytes()
+_pin_traceback_source((__file__, sys._getframe(0).f_code.co_filename), _SOURCE_AT_LOAD)
+_STATE_AT_LOAD = _git_state()
+_TOOL_SOURCE: dict[str, object] = {
+    "commit": _STATE_AT_LOAD[0],
+    "dirty": _STATE_AT_LOAD[1],
+    "changes_sha256": _STATE_AT_LOAD[2],
+    "sha256": hashlib.sha256(_SOURCE_AT_LOAD).hexdigest(),
+    "installed_distributions": _installed_distributions(),
+}
+
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
 #: Bump with any change to the draw, the weights or the receipt layout.
-SAMPLE_RECEIPT_SCHEMA_VERSION = 1
+SAMPLE_RECEIPT_SCHEMA_VERSION = 2
 
 US_PERSON_ENTITY = "person"
 US_GROUP_ENTITIES = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
@@ -170,6 +574,38 @@ def membership_column(entity: str) -> str:
 PERSON_MEMBERSHIP_COLUMNS = tuple(
     membership_column(entity) for entity in US_GROUP_ENTITIES
 )
+
+
+def dropped_columns_by_table(
+    names: Iterable[str],
+    stored_columns: Mapping[str, Sequence[str]],
+    export_path: Path,
+) -> dict[str, list[str]]:
+    """Each table's columns among ``names``, sorted, after refusing a name no
+    table stores, the household weight, and an id or membership column."""
+    structural = {id_column(entity) for entity in US_ENTITIES} | set(
+        PERSON_MEMBERSHIP_COLUMNS
+    )
+    dropped: dict[str, set[str]] = {}
+    for name in dict.fromkeys(names):
+        if name == HOUSEHOLD_WEIGHT_COLUMN:
+            raise ValueError(
+                f"Cannot drop {name!r}: it is the household weight, which the "
+                "subsample's drawn weights are written to."
+            )
+        if name in structural:
+            raise ValueError(
+                f"Cannot drop {name!r}: it is an id or membership column, which "
+                "the subsample's whole households are selected by."
+            )
+        tables = [entity for entity in US_ENTITIES if name in stored_columns[entity]]
+        if not tables:
+            raise ValueError(
+                f"Cannot drop {name!r}: no table of {export_path} stores it."
+            )
+        for table in tables:
+            dropped.setdefault(table, set()).add(name)
+    return {table: sorted(dropped[table]) for table in sorted(dropped)}
 
 
 # ---------------------------------------------------------------------------
@@ -844,24 +1280,29 @@ def _library_versions() -> dict[str, str | None]:
     return versions
 
 
-def _tool_commit() -> dict[str, object]:
-    root = Path(__file__).resolve().parents[1]
-    try:
-        head = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "--", "tools"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return {"commit": None, "tools_dirty": None}
-    return {"commit": head, "tools_dirty": bool(dirty)}
+def _moved(commit, changes) -> bool | None:
+    """Whether the repository state differs from the one at load; ``None``
+    when either moment has no git state."""
+    if commit is None or _TOOL_SOURCE["commit"] is None:
+        return None
+    return (commit, changes) != (_TOOL_SOURCE["commit"], _TOOL_SOURCE["changes_sha256"])
+
+
+def _tool_source_record() -> dict[str, object]:
+    """``_TOOL_SOURCE`` and the repository state when the receipt is written.
+
+    ``moved_since_load`` is true when HEAD or the differences from it under
+    :data:`WATCHED_PATHS` changed since this file loaded; the microcosm
+    packages imported in between may then come from either state.
+    """
+    commit, dirty, changes = _git_state()
+    return {
+        **_TOOL_SOURCE,
+        "commit_at_write": commit,
+        "dirty_at_write": dirty,
+        "changes_sha256_at_write": changes,
+        "moved_since_load": _moved(commit, changes),
+    }
 
 
 def _default_probes() -> tuple[Any, ...]:
@@ -915,8 +1356,13 @@ def sample_export(
     chunk_rows: int | None = None,
     dataset_filename: str | None = None,
     refuse_denied: bool = True,
+    drop_columns: Sequence[str] = (),
 ) -> dict[str, object]:
-    """Write the subsample H5 and its receipt; return the receipt."""
+    """Write the subsample H5 and its receipt; return the receipt.
+
+    The subsample is named ``dataset_filename``, or else the name of
+    ``export_path`` as given (not of a file it links to). ``drop_columns``
+    names stored columns left out of it."""
     from microcosm.frame import Frame, WeightKind, Weights
     from microcosm.frame.units import US_SCHEMA
 
@@ -924,11 +1370,14 @@ def sample_export(
     seed = validate_seed(seed)
     if not (math.isfinite(float(certainty_threshold)) and certainty_threshold >= 0):
         raise ValueError("certainty_threshold must be finite and non-negative.")
+    given_name = Path(export_path).name
     export_path = Path(export_path).resolve()
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / (dataset_filename or export_path.name)
-    if out_path == export_path:
+    out_path = out_dir / (dataset_filename or given_name)
+    # resolve() follows a link at out_path, so writing over a link to the
+    # source is refused as writing over the source is.
+    if out_path == export_path or out_path.resolve() == export_path:
         raise ValueError("The subsample would overwrite its source export.")
     clock = _PhaseClock()
     write = write_dataset or _default_write_dataset
@@ -1010,6 +1459,9 @@ def sample_export(
     household = groups["household"]
     if HOUSEHOLD_WEIGHT_COLUMN not in household.columns:
         raise ValueError(f"{export_path} stores no {HOUSEHOLD_WEIGHT_COLUMN}.")
+    dropped_columns = dropped_columns_by_table(
+        drop_columns, source_columns, export_path
+    )
     unit_counts = assert_units_nest_in_households(person)
     household_ids = household[id_column("household")].to_numpy()
     source_weights = household[HOUSEHOLD_WEIGHT_COLUMN].to_numpy(dtype=np.float64)
@@ -1079,6 +1531,8 @@ def sample_export(
             }
 
     tables = clock.run("read_selected_rows", read_selected_rows)
+    for entity, columns in dropped_columns.items():
+        tables[entity] = tables[entity].drop(columns=columns)
     if refuse_denied:
         from microcosm.build.us_runtime.h5_io import assert_h5_unchanged
 
@@ -1118,6 +1572,7 @@ def sample_export(
             source_path=export_path,
             chunk_bytes=chunk_bytes,
             chunk_rows=chunk_rows,
+            dropped_columns=dropped_columns,
         ),
     )
     output_sha256 = sha256_file(out_path)
@@ -1126,7 +1581,7 @@ def sample_export(
     receipt: dict[str, object] = {
         "schema_version": SAMPLE_RECEIPT_SCHEMA_VERSION,
         "tool": "tools/sample_us_export_households.py",
-        "tool_source": _tool_commit(),
+        "tool_source": _tool_source_record(),
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "host": {
             "platform": platform.platform(),
@@ -1199,6 +1654,7 @@ def sample_export(
             "path": str(out_path),
             "sha256": output_sha256,
             "size_bytes": out_path.stat().st_size,
+            "dropped_columns": dropped_columns,
         },
         "verification": verification,
         "timing": clock.phases,
@@ -1218,8 +1674,12 @@ def _verify_written_subsample(
     source_path: Path,
     chunk_bytes: int,
     chunk_rows: int | None = None,
+    dropped_columns: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, object]:
-    """Re-read the written subsample and check it against the selection."""
+    """Re-read the written subsample and check it against the selection.
+
+    Its stored tables must hold the source's columns except
+    ``dropped_columns``, which must be absent."""
     from microcosm.data.stored_inputs import h5_stored_tables
 
     with pd.HDFStore(str(out_path), mode="r") as store:
@@ -1272,7 +1732,13 @@ def _verify_written_subsample(
     )
     if person_households != set(draw.selected_ids.tolist()):
         failures.append("written persons do not cover exactly the selected households")
-    source_tables = h5_stored_tables(source_path)
+    dropped_columns = dropped_columns or {}
+    source_tables = {
+        table: tuple(
+            column for column in columns if column not in dropped_columns.get(table, ())
+        )
+        for table, columns in h5_stored_tables(source_path).items()
+    }
     written_tables = h5_stored_tables(out_path)
     column_differences = {
         table: {
@@ -1350,7 +1816,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--dataset-filename",
         default=None,
-        help="output H5 name (default: the source's file name)",
+        help="output H5 name (default: the name of the --export path as given, "
+        "not of a file it links to)",
+    )
+    parser.add_argument(
+        "--drop-column",
+        action="append",
+        default=[],
+        dest="drop_columns",
+        metavar="NAME",
+        help="leave this stored column out of the subsample (repeatable); the "
+        "receipt records it under output.dropped_columns",
     )
     args = parser.parse_args(argv)
     receipt = sample_export(
@@ -1366,6 +1842,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         chunk_bytes=int(args.chunk_mib) * 2**20,
         chunk_rows=args.chunk_rows,
         dataset_filename=args.dataset_filename,
+        drop_columns=tuple(args.drop_columns),
     )
     selection = receipt["selection"]
     print(

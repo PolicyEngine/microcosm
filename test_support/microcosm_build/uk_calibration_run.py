@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from datetime import UTC
 from pathlib import Path
@@ -18,9 +17,6 @@ from microcosm.build.chronicle_epoch import (
     PUBLISHED_CONSUMER_ARTIFACT_SCHEMA_VERSION,
 )
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.gate_battery import (
-    _canonical_json_bytes as canonical_json_bytes,
-)
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.staging_v2 import StagingReadBackError
 from microcosm.build.uk_runtime import calibration_run
@@ -52,13 +48,6 @@ from microcosm.frame import WeightKind
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-
-SIGNING_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-
-
-@pytest.fixture(autouse=True)
-def _signing_key(monkeypatch):
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", SIGNING_KEY)
 
 
 def _fake_cgt_projection(base_year: int = 2023, horizon_year: int = 2030):
@@ -131,6 +120,7 @@ def _frame():
         household=pd.DataFrame(
             {
                 "household_id": ids,
+                "source_household_id": ids,
                 "region": "LONDON",
                 "household_weight": [10.0, 10.0, 10.0, 10.0],
                 "household_is_spi_synthetic": [False, False, False, False],
@@ -168,20 +158,64 @@ def _uc_hierarchy() -> CalibrationHierarchy:
     )
 
 
-def _registry():
+def _uc_spend_hierarchy() -> CalibrationHierarchy:
+    return CalibrationHierarchy(
+        provider=HierarchyNode(
+            id="obr",
+            label="Office for Budget Responsibility",
+        ),
+        category=HierarchyCategory(
+            id="obr.efo_expenditure",
+            label="Economic and fiscal outlook expenditure",
+            provider_id="obr",
+        ),
+        geography=HierarchyGeography(
+            id="K03000001",
+            label="Great Britain",
+            level="country",
+        ),
+        dimensions=(),
+        target=HierarchyNode(
+            id="obr.universal_credit",
+            label="Universal Credit expenditure",
+        ),
+    )
+
+
+def _uc_households_spec(value: float = 20.0) -> TargetSpec:
+    return TargetSpec(
+        name="dwp.uc.households",
+        entity="benunit",
+        measure="dwp/uc/households",
+        value=value,
+        source="test",
+        family="dwp_universal_credit",
+        metadata={"contract_target_id": "dwp.uc.households"},
+        hierarchy=_uc_hierarchy(),
+    )
+
+
+def _uc_spend_spec(value: float = 20.0) -> TargetSpec:
+    return TargetSpec(
+        name="obr.universal_credit",
+        entity="benunit",
+        measure="obr/universal_credit",
+        value=value,
+        source="test",
+        family="obr",
+        metadata={"contract_target_id": "obr.universal_credit"},
+        hierarchy=_uc_spend_hierarchy(),
+    )
+
+
+def _registry(specs=None):
+    """The fixture register: the two Universal Credit targets the release
+    checks hold the build to, Great Britain benefit units on Universal Credit
+    and Universal Credit spend. The frame's two claiming benefit units at
+    weight ten give 20 of each, so both rows fit at the design weights."""
+
     return TargetRegistry(
-        [
-            TargetSpec(
-                name="dwp.uc.households",
-                entity="benunit",
-                measure="dwp/uc/households",
-                value=20.0,
-                source="test",
-                family="dwp_universal_credit",
-                metadata={"contract_target_id": "dwp.uc.households"},
-                hierarchy=_uc_hierarchy(),
-            )
-        ],
+        [_uc_households_spec(), _uc_spend_spec()] if specs is None else specs,
         country="uk",
     )
 

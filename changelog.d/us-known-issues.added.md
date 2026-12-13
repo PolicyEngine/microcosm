@@ -1,0 +1,1 @@
+Document in `docs/us-known-issues.md` how request order in policyengine-us 2.2.1 changes the child tax credit cap, and what that can change in national release diagnostics, take-up inputs and weights.

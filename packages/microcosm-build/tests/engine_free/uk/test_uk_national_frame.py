@@ -14,6 +14,8 @@ Frame's sorted-group-id and bidirectional-membership invariants.
 
 from __future__ import annotations
 
+import json
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -21,11 +23,14 @@ import pandas as pd
 import pytest
 
 from microcosm.build.uk_runtime.national_frame import (
+    UK_ENERGY_PRICE_BASIS,
+    UK_ENERGY_PRICE_BASIS_ATTR,
     UK_NATIONAL_SCHEMA,
     UKNationalStage,
     load_uk_national_frame,
     uk_household_weight_kind,
     uk_national_frame,
+    uk_savings_income_projection,
     uk_time_period,
     validate_uk_national_frame,
     write_uk_national_frame,
@@ -38,6 +43,11 @@ from microcosm.build.uk_runtime.spi_support import (
     replace_uk_spi_support_tables,
 )
 from microcosm.frame import CONSERVE_MASS, Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame.adapters.policyengine_uk import (
+    UK_DEFAULT_SAVINGS_INCOME_PROJECTION,
+    UK_SAVINGS_INCOME_PROJECTION,
+    UK_SAVINGS_INCOME_PROJECTION_ATTR,
+)
 
 
 def person_frame() -> pd.DataFrame:
@@ -322,6 +332,90 @@ def test_frame_writer_payload_is_stable_across_generations(
         assert old_attrs == new_attrs
 
 
+def test_the_writer_declares_the_energy_price_period_where_energy_is_stored(
+    tmp_path: Path,
+) -> None:
+    """policyengine-uk projects stored energy spending only from a declared
+    period (PolicyEngine/policyengine-uk#2571), so every H5 that stores it
+    declares the period, and one that stores none declares nothing."""
+
+    pytest.importorskip("tables")
+    h5py = pytest.importorskip("h5py")
+    household = household_frame().assign(electricity_consumption=[1.0, 2.0, 3.0])
+    with_energy = write_uk_national_frame(
+        _frame(household=household), tmp_path / "energy.h5"
+    )
+    without_energy = write_uk_national_frame(_frame(), tmp_path / "plain.h5")
+
+    with h5py.File(with_energy, mode="r") as file:
+        stored = file.attrs[UK_ENERGY_PRICE_BASIS_ATTR]
+    assert json.loads(stored) == {"period_type": "calendar_year", "period_value": 2024}
+    # The engine's own writer sorts the keys, so the bytes match its own.
+    assert stored == '{"period_type": "calendar_year", "period_value": 2024}'
+    with h5py.File(without_energy, mode="r") as file:
+        assert UK_ENERGY_PRICE_BASIS_ATTR not in file.attrs
+    # A reload and rewrite declares it again.
+    reloaded, _provenance = load_uk_national_frame(with_energy)
+    again = write_uk_national_frame(reloaded, tmp_path / "again.h5")
+    with h5py.File(again, mode="r") as file:
+        assert file.attrs[UK_ENERGY_PRICE_BASIS_ATTR] == stored
+
+
+def test_the_writer_declares_the_producers_savings_income_projection(
+    tmp_path: Path,
+) -> None:
+    """policyengine-uk 2.165.2 grows savings income by the rule an H5 declares.
+
+    Every H5 the producer writes declares the OBR rule its savings income was
+    calibrated to (microcosm#1418). A file declaring none loads as GDP per
+    head, the engine's default, and keeps that reading when written again, so
+    a reference file never gains the producer's rule.
+    """
+
+    pytest.importorskip("tables")
+    h5py = pytest.importorskip("h5py")
+    path = write_uk_national_frame(_frame(), tmp_path / "frame.h5")
+    with h5py.File(path, mode="r") as file:
+        stored = file.attrs[UK_SAVINGS_INCOME_PROJECTION_ATTR]
+    assert stored == UK_SAVINGS_INCOME_PROJECTION
+    reloaded, _provenance = load_uk_national_frame(path)
+    assert uk_savings_income_projection(reloaded) == UK_SAVINGS_INCOME_PROJECTION
+    assert UK_SAVINGS_INCOME_PROJECTION_ATTR not in reloaded.metadata
+
+    with h5py.File(path, mode="r+") as file:
+        del file.attrs[UK_SAVINGS_INCOME_PROJECTION_ATTR]
+    unmarked, _provenance = load_uk_national_frame(path)
+    assert (
+        uk_savings_income_projection(unmarked) == UK_DEFAULT_SAVINGS_INCOME_PROJECTION
+    )
+    again = write_uk_national_frame(unmarked, tmp_path / "again.h5")
+    with h5py.File(again, mode="r") as file:
+        stored = file.attrs[UK_SAVINGS_INCOME_PROJECTION_ATTR]
+    assert stored == UK_DEFAULT_SAVINGS_INCOME_PROJECTION
+
+    with h5py.File(again, mode="r+") as file:
+        file.attrs[UK_SAVINGS_INCOME_PROJECTION_ATTR] = "household_interest_income"
+    with pytest.raises(ValueError, match="savings income projection"):
+        load_uk_national_frame(again)
+
+
+def test_the_declared_energy_price_period_is_the_one_the_lcfs_gate_holds() -> None:
+    """The stage-time gate holds every LCFS spend level to one calendar year
+    (microcosm#1113); the declaration must name that year, not drift from it."""
+
+    gates = json.loads(
+        files("microcosm.build.uk").joinpath("gates.json").read_text("utf-8")
+    )["gates"]
+    (entry,) = [
+        gate for gate in gates if gate["id"] == "uk_stage_lcfs_consumption_basis"
+    ]
+    parameters = entry["parameters"]
+    assert {
+        "period_type": parameters["period_type"],
+        "period_value": parameters["period_value"],
+    } == dict(UK_ENERGY_PRICE_BASIS)
+
+
 def test_spi_replacement_output_constructs_a_frame() -> None:
     """The mid-pipeline kill-shot: stage 2's output must be frameable.
 
@@ -375,3 +469,168 @@ def test_spi_replacement_output_constructs_a_frame() -> None:
     )
     validate_uk_national_frame(frame)
     assert uk_household_weight_kind(frame) is WeightKind.IMPORTANCE
+
+
+# ---------------------------------------------------------------------------
+# The national line's release export (microcosm#931)
+# ---------------------------------------------------------------------------
+
+#: Each entity's geographic clone index, as the clone-first spine names it.
+_CLONE_INDEX_COLUMNS = {
+    "person": "person_clone_index",
+    "benunit": "benunit_clone_index",
+    "household": "household_clone_index",
+}
+
+
+def test_the_national_drop_list_is_the_clone_indices_on_the_gate_lines() -> None:
+    """The national line's release drops each entity's geographic clone index
+    beside the reviewed export exclusions (microcosm#931). The list spells the
+    clone-first spine's column names and the export takes the gate contexts'
+    release lines; a line the gates do not know is refused, by the list and
+    by the export."""
+    from microcosm.build.uk_runtime import national_frame
+    from microcosm.build.uk_runtime.geographic_clones import (
+        ladder_clone_index_column,
+    )
+
+    entities = ("person", "benunit", "household")
+    assert dict(national_frame.UK_NATIONAL_EXPORT_DROPPED_COLUMNS) == {
+        entity: (ladder_clone_index_column(entity),) for entity in entities
+    }
+    assert _CLONE_INDEX_COLUMNS == {
+        entity: ladder_clone_index_column(entity) for entity in entities
+    }
+    shared = national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS
+    # No reviewed exclusion is a clone index, so the national line adds them
+    # and only them, after the shared drops.
+    assert not set(_CLONE_INDEX_COLUMNS.values()) & {
+        column for columns in shared.values() for column in columns
+    }
+    for line in (None, "local"):
+        assert national_frame.uk_release_export_dropped_columns(line) is shared
+    assert national_frame.uk_release_export_dropped_columns() is shared
+    national = national_frame.uk_release_export_dropped_columns("national")
+    assert dict(national) == {
+        entity: (*shared.get(entity, ()), _CLONE_INDEX_COLUMNS[entity])
+        for entity in entities
+    }
+    for line in ("dense", "regional", "National", ""):
+        with pytest.raises(ValueError, match="line must be one of"):
+            national_frame.uk_release_export_dropped_columns(line)
+        with pytest.raises(ValueError, match="line must be one of"):
+            national_frame.uk_release_export_frame(_frame(), line=line)
+
+
+def test_the_national_export_leaves_the_clone_indices_and_keeps_the_areas() -> None:
+    """A national release of a one-clone geography-first spine carries no
+    geographic clone index on any entity and keeps every column the spine's
+    clone and area stages write, value for value, the three area codes under
+    the consumers' names (microcosm#931, microcosm#1114). Exported once, it
+    passes the boundary again unchanged."""
+    from microcosm.build.uk_runtime.atomic_area_conditioning import (
+        UK_SPINE_AREA_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.geographic_clones import (
+        GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
+        UK_GEOGRAPHIC_SOURCE_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.geography_ladder import (
+        UK_EXPORT_AREA_CODE_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.national_frame import uk_release_export_frame
+    from test_support.microcosm_build.uk_full_population_graph import spine_frame
+
+    frame = spine_frame(1)
+    for entity, column in _CLONE_INDEX_COLUMNS.items():
+        assert set(frame.table(entity)[column]) == {0}
+    exported = uk_release_export_frame(frame, line="national")
+    for entity, column in _CLONE_INDEX_COLUMNS.items():
+        assert column not in exported.table(entity).columns
+    household = frame.table("household")
+    released = exported.table("household")
+    kept = (
+        *UK_GEOGRAPHIC_SOURCE_COLUMNS,
+        GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
+        *UK_SPINE_AREA_COLUMNS,
+        "local_authority",
+        "brma",
+        "in_rural_fuel_duty_relief_area",
+    )
+    for column in kept:
+        export = UK_EXPORT_AREA_CODE_COLUMNS.get(column, column)
+        assert released[export].tolist() == household[column].tolist(), column
+    for ladder in UK_EXPORT_AREA_CODE_COLUMNS:
+        assert ladder not in released.columns
+    assert (
+        exported.weights_for("household").values.tolist()
+        == frame.weights_for("household").values.tolist()
+    )
+    assert exported.mass_log == frame.mass_log
+    assert uk_release_export_frame(exported, line="national") is exported
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_an_export_without_the_national_line_keeps_the_clone_indices(clones) -> None:
+    """Without a line, and on the local line, the boundary drops what it did
+    before the national line had a list of its own (microcosm#931): the
+    clone indices stay, as the dense line's lineage, and the two calls give
+    one frame. The national line's export differs from it by the three
+    clone indices alone."""
+    from microcosm.build.uk_runtime.content_identity import (
+        uk_frame_content_identity,
+    )
+    from microcosm.build.uk_runtime.national_frame import uk_release_export_frame
+    from test_support.microcosm_build.uk_full_population_graph import spine_frame
+
+    frame = spine_frame(clones)
+    plain = uk_release_export_frame(frame)
+    local = uk_release_export_frame(frame, line="local")
+    national = uk_release_export_frame(frame, line="national")
+    assert uk_frame_content_identity(plain) == uk_frame_content_identity(local)
+    for entity, column in _CLONE_INDEX_COLUMNS.items():
+        pd.testing.assert_frame_equal(plain.table(entity), local.table(entity))
+        assert column in plain.table(entity).columns
+        assert set(plain.table(entity)[column]) == set(range(clones))
+        pd.testing.assert_frame_equal(
+            plain.table(entity).drop(columns=[column]), national.table(entity)
+        )
+
+
+@pytest.mark.parametrize("line", [None, "local", "national"])
+def test_a_released_frame_with_areas_passes_the_boundary_again(
+    line, tmp_path: Path
+) -> None:
+    """The release cut's gates read the export of the candidate they load
+    (microcosm#931): a national candidate now carries the three area codes
+    under the consumers' names, so the boundary passes such a frame through
+    unchanged on any line, written and read back as the H5 holds it. A
+    household table that carries a ladder name beside its consumer name is
+    refused, as the area-code rename refuses it."""
+    pytest.importorskip("tables")
+    from microcosm.build.uk_runtime.geography_ladder import (
+        UK_EXPORT_AREA_CODE_COLUMNS,
+    )
+    from microcosm.build.uk_runtime.national_frame import uk_release_export_frame
+    from test_support.microcosm_build.uk_full_population_graph import spine_frame
+
+    released = uk_release_export_frame(spine_frame(1), line="national")
+    assert uk_release_export_frame(released, line=line) is released
+    candidate, _provenance = load_uk_national_frame(
+        write_uk_national_frame(released, tmp_path / "release.h5")
+    )
+    assert uk_release_export_frame(candidate, line=line) is candidate
+    ladder, export = next(iter(UK_EXPORT_AREA_CODE_COLUMNS.items()))
+    household = candidate.table("household").copy()
+    household[ladder] = household[export]
+    both = uk_national_frame(
+        person=candidate.table("person"),
+        benunit=candidate.table("benunit"),
+        household=household,
+        time_period=uk_time_period(candidate),
+        weight_kind=uk_household_weight_kind(candidate),
+        household_weights=candidate.weights_for("household").values,
+        mass_log=candidate.mass_log,
+    )
+    with pytest.raises(ValueError, match="already carries consumer area-code"):
+        uk_release_export_frame(both, line=line)

@@ -6,11 +6,20 @@ import os
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypedDict
 
 from .trace import sha256_file
 
 
-def file_artifact(path: str | Path) -> dict[str, object]:
+class FileArtifact(TypedDict):
+    """The measured identity of a regular file."""
+
+    filename: str
+    sha256: str
+    size_bytes: int
+
+
+def file_artifact(path: str | Path) -> FileArtifact:
     """Bind one regular file without loading its entire payload into memory."""
     source = Path(path)
     if not source.is_file():
@@ -27,7 +36,7 @@ def file_artifact(path: str | Path) -> dict[str, object]:
     return {"filename": source.name, "sha256": digest, "size_bytes": after.st_size}
 
 
-def materialize_bytes(payload: bytes, path: str | Path) -> dict[str, object]:
+def materialize_bytes(payload: bytes, path: str | Path) -> FileArtifact:
     """Write deterministic bytes atomically, including after a graph cache hit."""
     if not isinstance(payload, bytes):
         raise TypeError("Artifact payload must be immutable bytes.")
@@ -76,13 +85,16 @@ def publish_staged_bundle(
     *,
     completion_role: str = "manifest",
     expected: Mapping[str, Mapping[str, object]] | None = None,
-) -> dict[str, dict[str, object]]:
+) -> dict[str, FileArtifact]:
     """Publish a validated bundle with rollback and the completion marker last.
 
     The marker is absent while files change. Handled failures, including
     KeyboardInterrupt, restore the prior bundle before restoring its marker.
     This is a transaction over individual atomic renames, not a claim of
-    multi-file atomicity across process kill or power loss.
+    multi-file atomicity across process kill or power loss. The destinations
+    may lie in several directories (a UK national build folder's
+    ``artifacts/``, its top and its ``build/``); a directory the publication
+    created is removed again when it fails.
     """
     import shutil
 
@@ -92,10 +104,9 @@ def publish_staged_bundle(
         )
     source = {role: Path(path) for role, path in staged.items()}
     target = {role: Path(path) for role, path in destinations.items()}
-    directories = {path.parent.resolve() for path in target.values()}
-    if len(directories) != 1 or len(set(target.values())) != len(target):
-        raise ValueError("Bundle destinations must be distinct files in one directory.")
-    directory = next(iter(directories))
+    if len({path.resolve() for path in target.values()}) != len(target):
+        raise ValueError("Bundle destinations must be distinct files.")
+    directories = sorted({path.parent.resolve() for path in target.values()})
     inventory = {}
     for role in source:
         if source[role].is_symlink() or target[role].is_symlink():
@@ -113,9 +124,26 @@ def publish_staged_bundle(
                 f"Staged artifact {role!r} differs from its declared identity."
             )
         inventory[role] = record
-    created = not directory.exists()
-    directory.mkdir(parents=True, exist_ok=True)
-    backup = Path(tempfile.mkdtemp(prefix=".bundle-backup-", dir=directory.parent))
+    # Every directory the publication creates, parents included, deepest
+    # last, so a failed publication removes them deepest first.
+    created: list[Path] = []
+    for directory in directories:
+        for ancestor in (*reversed(directory.parents), directory):
+            if not ancestor.exists() and ancestor not in created:
+                created.append(ancestor)
+        directory.mkdir(parents=True, exist_ok=True)
+    # One backup directory beside each destination directory, so every
+    # rename stays inside its own directory tree.
+    backups = {
+        directory: Path(
+            tempfile.mkdtemp(prefix=".bundle-backup-", dir=directory.parent)
+        )
+        for directory in directories
+    }
+
+    def backup(role: str) -> Path:
+        return backups[target[role].parent.resolve()] / target[role].name
+
     order = tuple(role for role in staged if role != completion_role) + (
         completion_role,
     )
@@ -132,7 +160,7 @@ def publish_staged_bundle(
                     raise ValueError(
                         f"Bundle destination is not a regular file: {target[role]}."
                     )
-                target[role].replace(backup / target[role].name)
+                target[role].replace(backup(role))
                 saved.append(role)
         for role in order:
             # Recheck just before moving; publication never binds mixed bytes.
@@ -153,10 +181,12 @@ def publish_staged_bundle(
                 *[role for role in saved if role != completion_role],
                 *([completion_role] if completion_role in saved else []),
             ):
-                (backup / target[role].name).replace(target[role])
-        shutil.rmtree(backup)
-        if created and not succeeded:
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
+                backup(role).replace(target[role])
+        for kept in backups.values():
+            shutil.rmtree(kept)
+        if not succeeded:
+            for directory in reversed(created):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass

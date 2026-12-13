@@ -36,6 +36,13 @@ and build packages. It currently defines:
 - `UK_REGION_TIER`, `UK_REGION_TIER_ENUM` and `UK_LADDER_NATION_REGION_CODES` (the
   twelve-area region tier UK national references fan out over, its spine
   `region` enum names, and the ladder's nation pseudo-codes; microcosm#905)
+- `UK_WIDE_GEOGRAPHY_IDS` (the K-prefixed UK-wide aggregates among
+  `UK_GEOGRAPHY_ID_TO_LABEL`, which the nation grain of the UK target-weight
+  rules splits on; microcosm#1124)
+- `US_STATE_FIPS_TO_NAME` (each state's Census name, "District of Columbia"
+  included: the names Chronicle's state facts carry, so a target Microcosm
+  labels itself gives a state the same label as the ledger targets;
+  microcosm#1335)
 - `US_STATE_FIPS_TO_POSTAL`
 - `US_STATE_NUMERIC_FIPS_TO_POSTAL`
 - `US_STATE_POSTAL_TO_NUMERIC_FIPS`
@@ -48,9 +55,14 @@ from microcosm.calibrate.geography_constants import (
 )
 ```
 
-Do not add another state FIPS/postal mapping to a country runtime or diagnostics
-module. Extend the shared definition and its consistency test when supported
-geographies change.
+Do not add another state FIPS/postal or FIPS/name mapping to a country runtime
+or diagnostics module. Extend the shared definition and its consistency test
+when supported geographies change. The block ladder's `US_STATES` table derives
+its P.L. 94-171 directory names from `US_STATE_FIPS_TO_NAME`. A congressional
+district's label is the Census Bureau's district name, from
+`congressional_district_label` in
+`microcosm.build.us_runtime.congressional_district_vintage`; it spells the
+state with `US_STATE_FIPS_TO_NAME`.
 
 The engine's `local_authority` member names are not a constants table: the 361
 April 2023 authority names are published ONS data, held in the sha-pinned
@@ -61,3 +73,46 @@ its declared aliases are code, in
 derive an engine key through `local_authority_engine_key` rather than
 re-implementing the rule, and resolve codes through
 `resolve_local_authority_engine_keys`, which fails closed (microcosm#953).
+
+## UK spine names
+
+Three modules of `microcosm.build.uk_runtime` hold names that several stages
+and gates read. Each holds names and numbers alone, nothing that computes, so
+a reader keys on the definition without keying on a stage's module
+(microcosm#1815):
+
+- `support_channel_names`: the SPI support channel's copy-id field and
+  ordinals, the two copy kinds, the band donor stage's columns and its seating
+  forms (`SPI_INCOME_BAND_SEATINGS`).
+- `weekly_annualisation`: `WEEKS_IN_YEAR`, the factor every weekly FRS amount
+  is annualised by.
+- `float_tolerance`: `UK_FLOAT_RELATIVE_TOLERANCE`, the relative tolerance an
+  exact float identity is held to.
+
+The source household column is `SOURCE_HOUSEHOLD_ID_COLUMN` of
+`microcosm.frame.concepts`, and the geographic copy field is
+`geographic_clones.GEOGRAPHIC_COPY_ID_FIELD`. Import these; do not spell the
+value again in a stage or a gate. A module added to this list must be bound in
+the hash of each stage and gate that reads it (`graph_kernels`,
+`gate_phase_codes`, `battery_bindings.UK_GATE_REGISTRY_MODULES`); the rule's
+tests in `test_uk_graph.py` name a missing binding.
+
+## CPS code constants
+
+[`microcosm.build.cps_constants`](../packages/microcosm-build/src/microcosm/build/cps_constants.py)
+holds CPS ASEC code tables that more than one US build module reads. It
+imports only the standard library, so a module outside
+`microcosm.build.us_runtime` can read them without running that package's
+initializer. It currently defines:
+
+- `A_MARITL_STATUS` (CPS `A_MARITL` codes 1 to 7 to the ACS B12002 status
+  rows: married, widowed, divorced, separated, never married), which the
+  population-structure holdout reads; it stays importable from
+  `microcosm.build.us_runtime.population_structure_holdout`
+- `A_MARITL_SS_AREA_STATUS` (the same codes in the Social Security area
+  projections' four statuses, separated counted as married), derived from
+  `A_MARITL_STATUS` beside it, which the annual static-aging builder's
+  marital margin and composition receipts read
+
+Add another view of these codes there, derived from its canonical table,
+rather than in a consumer.

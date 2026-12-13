@@ -2,6 +2,8 @@
 
 # ruff: noqa: F403, F405
 from test_support.microcosm_build.uk_cgt_observation_period import *
+from test_support.microcosm_build.uk_engine_window import stub_scratch_engine_window
+from test_support.microcosm_build.uk_local_rowwise import COMMITTED_BINDING_NOW
 
 
 @pytest.mark.parametrize("route", ["national", "local"])
@@ -17,6 +19,7 @@ def test_dated_cgt_fit_restores_base2024_values_with_fitted_weights(
         "_policyengine_uk_module",
         lambda: SimpleNamespace(__version__="test"),
     )
+    stub_scratch_engine_window(monkeypatch)
 
     def resolver_factory(**kwargs):
         kwargs.setdefault("simulation_source", None)
@@ -66,7 +69,7 @@ def test_dated_cgt_fit_restores_base2024_values_with_fitted_weights(
         monkeypatch.setattr(
             full_measure,
             "compute_household_metrics",
-            lambda _sim, _area, *, period, household_ids: pd.DataFrame(
+            lambda _sim, _area, *, period, input_period, household_ids: pd.DataFrame(
                 {"households": np.ones(len(household_ids))}, index=household_ids
             ),
         )
@@ -92,6 +95,7 @@ def test_dated_cgt_fit_restores_base2024_values_with_fitted_weights(
             national_rows=national,
             restore=restore,
             epochs=2,
+            now=COMMITTED_BINDING_NOW,
         )
         fitted = result.frame
     assert all(spec.period == 2025 for spec in registry.specs)

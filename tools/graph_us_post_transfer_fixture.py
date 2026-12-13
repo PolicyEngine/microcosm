@@ -59,11 +59,7 @@ _DEFAULT_OUTPUT = (
     / "us_post_transfer"
 )
 _POOL_TOOL_TEST = (
-    _REPOSITORY
-    / "packages"
-    / "microcosm-build"
-    / "tests"
-    / "test_us_multispine_pool_tool.py"
+    _REPOSITORY / "test_support" / "microcosm_build" / "us_multispine_pool_tool.py"
 )
 _SAMPLE_SEED = 578
 _SOURCE_HOUSEHOLDS = 100
@@ -137,6 +133,10 @@ def _write_root_csv(
 
 
 def _pool_tool_test_helpers() -> ModuleType:
+    # The helpers live in the shared test_support package, which imports its
+    # siblings by package name, so the repository root must be importable.
+    if str(_REPOSITORY) not in sys.path:
+        sys.path.insert(0, str(_REPOSITORY))
     name = "graph_us_post_transfer_pool_tool_test_helpers"
     spec = importlib.util.spec_from_file_location(name, _POOL_TOOL_TEST)
     if spec is None or spec.loader is None:
@@ -221,7 +221,11 @@ def _post_transfer_prerequisites(frame: Frame) -> Frame:
     # Every other contract cell is a dense incumbent and therefore exercises
     # amendment-8 rewrite projection and byte preservation.
     for program in load_take_up_contract().programs:
-        if program.variable == "takes_up_eitc":
+        if (
+            program.variable == "takes_up_eitc"
+            or program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
             continue
         table = tables[program.entity]
         table[program.variable] = np.resize(
@@ -530,6 +534,8 @@ def _run_oracle(frame: Frame, engine: object) -> tuple[Frame, dict[str, object]]
         ].copy(deep=True)
         for program in load_take_up_contract().programs
         if program.variable != "takes_up_eitc"
+        and program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
     }
     seeded = seed_multispine_pool_inputs(derived.frame, engine=engine)
     for coordinate, before in before_seed.items():

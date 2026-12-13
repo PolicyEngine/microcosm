@@ -7,7 +7,6 @@ from explicitly supplied artifact-type providers. No kernel is called here.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
@@ -20,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .availability import execution_state, unavailable_artifacts
-from .canonical import canonical_json, normative
+from .canonical import canonical_json, normative, sha256
 from .decl import (
     GATE_OUTCOMES,
     CompiledGraph,
@@ -29,6 +28,7 @@ from .decl import (
     StructuralDelta,
     compile_graph,
 )
+from .execution_overlay import EXECUTION_PROTOCOL
 from .kernel import Capabilities, KernelRole
 from .keys import (
     artifact_key,
@@ -52,7 +52,6 @@ from .store import ContentStore
 
 BINDING_PROTOCOL = "microcosm.graph.run-binding.v1"
 EVIDENCE_INPUT_PROTOCOL = "microcosm.graph.execution-input.v1"
-EXECUTION_PROTOCOL = "microcosm.graph.execution-evidence.v1"
 # Native evidence files are exact copies of run manifests and graphs, which a
 # real build already holds in memory; they are bounded by bytes and nesting
 # depth only. The per-item complexity charge of the compiler-schema reader is
@@ -67,10 +66,6 @@ _MAX_BYTES = 1024 * 1024 * 1024
 _MAX_DEPTH = 64
 _SUMMARY_FIELDS = frozenset({"node", "artifact", "key", "type", "data"})
 _LOG = logging.getLogger(__name__)
-
-
-def sha256(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _plain(value: object) -> object:
@@ -369,7 +364,7 @@ def _summaries(
     Evidence capture inside a build is diagnostic: a provider that raises after
     a successful solve must not abort the build, so its error is kept beside
     the artifact binding and the summary status becomes ``provider_failed``.
-    The explicit export command runs providers strictly.
+    Callers outside a build, such as tests, run providers strictly.
     """
     summaries = []
     for node_id, receipt in run.manifest.nodes.items():
@@ -817,8 +812,8 @@ def save_graph_schema(
 
     Upstream checkpoint references that name local files are copied into the
     directory as ``upstream-<sha256>.json`` (after re-checking their digest)
-    and relinked relatively, so the schema and any later Orrery export can be
-    published or moved together with the recorded bytes.
+    and relinked relatively, so the schema can be handed to the collector or
+    moved together with the recorded bytes.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)

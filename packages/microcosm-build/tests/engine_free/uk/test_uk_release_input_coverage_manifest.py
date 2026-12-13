@@ -49,9 +49,20 @@ def test_known_gap_register_records_post_candidate_restoration_separately() -> N
     gaps = _resource("efrs_parity_known_gaps.json")
     assert gaps["known_gaps"] == {}
     # microcosm#1106: property_wealth is formula-owned in policyengine-uk, so
-    # the release leaves it for the engine to derive. It is a declared
-    # exclusion in its own section, never parity debt in known_gaps.
-    assert set(gaps["engine_derived_exclusions"]) == {"property_wealth"}
+    # the release leaves it for the engine to derive, and so is
+    # tax_free_savings_income under the additive ISA income contract
+    # (microcosm#1360), and so are the PIP categories, which policyengine-uk
+    # derives from the points the pip_points stage stores (microcosm#1095, P1),
+    # and so is the tax credit severe disability flag, which the engine
+    # derives from the disability categories (microcosm#1095, A4). Each is a
+    # declared exclusion in its own section, never parity debt in known_gaps.
+    assert set(gaps["engine_derived_exclusions"]) == {
+        "is_severely_disabled_for_benefits",
+        "pip_dl_category",
+        "pip_m_category",
+        "property_wealth",
+        "tax_free_savings_income",
+    }
     assert gaps["engine_derived_exclusions"]["property_wealth"]["reason"] == (
         "formula-owned in policyengine-uk and derived from persisted "
         "components; a persisted copy overrides the formula and is not uprated"
@@ -88,6 +99,83 @@ def test_committed_manifest_matches_regeneration() -> None:
     assert generator.build_manifest() == committed
 
 
+def test_the_private_rent_family_rewrites_the_rent_and_conserves_mass() -> None:
+    """The spine's private_rent stage reads Great Britain private renters'
+    rents off their BRMA's list (microcosm#931), so the release requires it
+    at build as a family of its own: it writes no column, rewrites the rent
+    alone and records the stage's own mass-conservation reason, at
+    importance weights."""
+    from microcosm.build.uk_runtime.spine_private_rent import (
+        PRIVATE_RENT_STAGE_NAME,
+        UK_PRIVATE_RENT_MASS_CONSERVATION_REASON,
+        UK_PRIVATE_RENT_REWRITES,
+    )
+
+    families = _resource("release_input_coverage_manifest.json")["family_coverage"]
+    family = families[PRIVATE_RENT_STAGE_NAME]
+    assert family["stage"] == PRIVATE_RENT_STAGE_NAME
+    assert family["status"] == "required_at_build"
+    assert family["outputs"] == []
+    assert family["rewrites"] == list(UK_PRIVATE_RENT_REWRITES)
+    assert family["mass_change_semantics"] == "mass_conserving"
+    assert family["required_mass_change_reason"] == (
+        UK_PRIVATE_RENT_MASS_CONSERVATION_REASON
+    )
+    assert family["output_weight_kind"] == "importance"
+    assert family["source_manifest"] == "source_stages.json"
+    shared = families["was_wealth"]["source_manifest_sha256"]
+    assert family["source_manifest_sha256"] == shared
+
+
+def test_the_council_tax_family_keeps_the_paid_bill_and_conserves_mass() -> None:
+    """The spine's council_tax_localise stage prices Great Britain council tax
+    at each household's drawn local authority just before the WAS chain
+    (microcosm#931), so the release requires it at build as a family of its
+    own: it writes the paid bill it keeps from before, rewrites the bill, the
+    rebate and the reported reduction, and records the stage's own
+    mass-conservation reason, at importance weights."""
+    from microcosm.build.uk_runtime.spine_council_tax import (
+        COUNCIL_TAX_LOCALISE_STAGE_NAME,
+        UK_COUNCIL_TAX_LOCALISE_MASS_CONSERVATION_REASON,
+        UK_COUNCIL_TAX_LOCALISE_OUTPUT_COLUMNS,
+        UK_COUNCIL_TAX_LOCALISE_REWRITES,
+    )
+
+    families = _resource("release_input_coverage_manifest.json")["family_coverage"]
+    family = families[COUNCIL_TAX_LOCALISE_STAGE_NAME]
+    assert family["stage"] == COUNCIL_TAX_LOCALISE_STAGE_NAME
+    assert family["status"] == "required_at_build"
+    assert family["outputs"] == list(UK_COUNCIL_TAX_LOCALISE_OUTPUT_COLUMNS)
+    assert family["rewrites"] == list(UK_COUNCIL_TAX_LOCALISE_REWRITES)
+    assert family["mass_change_semantics"] == "mass_conserving"
+    assert family["required_mass_change_reason"] == (
+        UK_COUNCIL_TAX_LOCALISE_MASS_CONSERVATION_REASON
+    )
+    assert family["output_weight_kind"] == "importance"
+    assert family["source_manifest"] == "source_stages.json"
+    shared = families["was_wealth"]["source_manifest_sha256"]
+    assert family["source_manifest_sha256"] == shared
+
+
+def test_the_wealth_family_carries_the_area_home_values_kept_draw() -> None:
+    """The WAS chain reads England and Wales home values off each owner's
+    constituency inside was_wealth (microcosm#931), so its family requires
+    the draw the step keeps beside them, in the stage's own order, and
+    regional_home_values' family retires with that stage."""
+    from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+    from microcosm.build.uk_runtime.was_wealth import (
+        UK_WAS_WEALTH_LOCALISED_OUTPUT_COLUMNS,
+    )
+
+    families = _resource("release_input_coverage_manifest.json")["family_coverage"]
+    assert "regional_home_values" not in families
+    family = families["was_wealth"]
+    assert family["outputs"] == list(UK_WAS_WEALTH_LOCALISED_OUTPUT_COLUMNS)
+    assert RANK_BASIS_COLUMN in family["outputs"]
+    assert family["rewrites"] == []
+    assert family["mass_change_semantics"] == "mass_conserving"
+
+
 def test_frozen_candidate_retains_its_original_engine_provenance() -> None:
     evidence = _resource("efrs_parity_known_gaps.json")["candidate_evidence"]
     assert evidence["engine"]["version"] == "2.89.0"
@@ -121,36 +209,38 @@ def test_hmrc_family_period_fields_come_from_the_bytes_their_hash_names() -> Non
     assert "canonical_source_manifest" not in family
 
 
-def test_promoted_manifest_requires_the_full_reference_surface() -> None:
-    reference = _resource("efrs_parity_reference.json")
+def test_manifest_declares_the_exclusions_and_leaves_the_rest_to_the_reference() -> (
+    None
+):
+    # microcosm#1095: the required inputs are the ones the cut's reference
+    # build carries, measured at gate time; the manifest declares only the
+    # reviewed exclusions: the engine-derived totals whose persisted
+    # components the reference carries (microcosm#1106, microcosm#1360) and
+    # the PIP categories the engine derives from the points (microcosm#1095),
+    # and the gross receipts microcosm#1550 stops writing, which the current
+    # builds still carry (María's signature of 2026-11-10), and the tax credit
+    # severe disability flag the engine derives from the disability
+    # categories (microcosm#1095, A4; María's signature of 2026-11-11).
     manifest = _resource("release_input_coverage_manifest.json")
-    assert manifest["counts"] == {
-        "required": 144,
-        "reviewed_exclusion": 1,
-        "total": 145,
+    assert manifest["counts"] == {"reviewed_exclusion": 6}
+    assert set(manifest["columns"]) == {
+        "is_severely_disabled_for_benefits",
+        "pip_dl_category",
+        "pip_m_category",
+        "property_wealth",
+        "self_employment_gross_receipts",
+        "tax_free_savings_income",
     }
-    assert set(manifest["columns"]) == set(reference["nonzero_shares"])
-    # Every reference input is required except the engine-derived total; its
-    # three persisted components stay required (microcosm#1106).
-    excluded = {
-        name: entry
-        for name, entry in manifest["columns"].items()
-        if entry != {"status": "required"}
-    }
-    assert set(excluded) == {"property_wealth"}
-    assert excluded["property_wealth"]["status"] == "reviewed_exclusion"
-    for component in (
-        "main_residence_value",
-        "other_residential_property_value",
-        "non_residential_property_value",
-    ):
-        assert manifest["columns"][component] == {"status": "required"}
+    for entry in manifest["columns"].values():
+        assert entry["status"] == "reviewed_exclusion"
+        assert entry["reason"].strip() and entry["tracking_note"].strip()
+    assert manifest["reference"]["kind"] == "current_build"
     assert manifest["restoration_evidence"] == {
         "derived_from": "efrs_parity_known_gaps.json",
         "required_columns": ["charitable_investment_gifts", "gift_aid"],
     }
     assert manifest["candidate_evidence"]["tier"] == "frs"
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 4
     assert manifest["effective_mass_coverage"] == {
         "weight_source": "household_weight",
         "minimum_nondefault_mass_share": 1e-6,
@@ -181,6 +271,7 @@ def test_hmrc_stage_is_required_while_the_208_fact_replay_remains_fenced() -> No
     assert family["spi_prior_national_household_mass_share"] == 0.5
     assert family["required_predecessor_stages"] == [
         "frs_hmrc_spine_leaves",
+        "frs_annual_income_spells",
         "spi_support_channel",
         "spi_income_band_donors",
     ]
@@ -301,6 +392,37 @@ def test_manifest_generation_rejects_engine_derived_drift_and_overlap() -> None:
         )
 
 
+def test_only_the_reviewed_inputs_the_engine_derives_since_the_reference_pass() -> None:
+    # The eFRS reference's engine (2.89.0) read the PIP categories as plain
+    # inputs; policyengine-uk 2.180.0 derives them from the points. Only the
+    # reviewed list admits them past the formula-owned check, and a name on
+    # that list that is no engine-derived exclusion is refused
+    # (microcosm#1095, P1).
+    generator = _load_generator()
+    reference = _resource("efrs_parity_reference.json")
+    owned = set(reference["engine"]["formula_owned_persisted_overrides_included"])
+    assert {"pip_dl_category", "pip_m_category"}.isdisjoint(owned)
+    assert set(generator.ENGINE_DERIVED_SINCE_REFERENCE) == {
+        "pip_dl_category",
+        "pip_m_category",
+    }
+    generator.build_manifest(
+        reference=reference,
+        known_gaps_payload=_resource("efrs_parity_known_gaps.json"),
+    )
+    original = dict(generator.ENGINE_DERIVED_SINCE_REFERENCE)
+    try:
+        generator.ENGINE_DERIVED_SINCE_REFERENCE["pip_dl_points"] = "stray"
+        with pytest.raises(ValueError, match="derives since the reference"):
+            generator.build_manifest(
+                reference=reference,
+                known_gaps_payload=_resource("efrs_parity_known_gaps.json"),
+            )
+    finally:
+        generator.ENGINE_DERIVED_SINCE_REFERENCE.clear()
+        generator.ENGINE_DERIVED_SINCE_REFERENCE.update(original)
+
+
 def test_manifest_generation_rejects_candidate_entity_mismatch() -> None:
     generator = _load_generator()
     reference = _resource("efrs_parity_reference.json")
@@ -411,9 +533,19 @@ def test_engine_derived_exclusions_require_a_signature(tmp_path) -> None:
 
     committed = load_efrs_engine_derived_exclusions()
     assert [(gap.variable, gap.approved_by) for gap in committed] == [
-        ("property_wealth", "juaristi22")
+        ("is_severely_disabled_for_benefits", "juaristi22"),
+        ("pip_dl_category", "juaristi22"),
+        ("pip_m_category", "juaristi22"),
+        ("property_wealth", "juaristi22"),
+        ("tax_free_savings_income", "juaristi22"),
     ]
-    assert committed[0].approved_on == "2026-10-11"
+    assert [gap.approved_on for gap in committed] == [
+        "2026-11-11",
+        "2026-11-09",
+        "2026-11-09",
+        "2026-10-11",
+        "2026-10-28",
+    ]
     assert all(gap.approved_by is None for gap in load_efrs_parity_known_gaps())
 
     unsigned = tmp_path / "ledger.json"
@@ -445,3 +577,21 @@ def test_engine_derived_exclusions_require_a_signature(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="ISO date"):
         load_efrs_engine_derived_exclusions(str(undated))
+
+
+def test_an_input_retired_since_the_reference_cannot_overlap_the_ledger() -> None:
+    generator = _load_generator()
+    retired = dict(generator.RETIRED_SINCE_REFERENCE_EXCLUSIONS)
+    try:
+        generator.RETIRED_SINCE_REFERENCE_EXCLUSIONS["gift_aid"] = {
+            "reason": "seeded clash",
+            "tracking_note": "seeded",
+        }
+        with pytest.raises(ValueError, match="retired since the reference"):
+            generator.build_manifest(
+                reference=_resource("efrs_parity_reference.json"),
+                known_gaps_payload=_resource("efrs_parity_known_gaps.json"),
+            )
+    finally:
+        generator.RETIRED_SINCE_REFERENCE_EXCLUSIONS.clear()
+        generator.RETIRED_SINCE_REFERENCE_EXCLUSIONS.update(retired)

@@ -78,6 +78,7 @@ __all__ = [
     "source_coverage_gate",
     "source_stage_input_coverage_gate",
     "tail_concentration_gate",
+    "single_record_concentration",
     "target_fit_gate",
     "target_profile_coverage_gate",
     "TargetCoverageRequirement",
@@ -188,6 +189,7 @@ def ledger_compile_parity_gate(
     fixture: TargetRegistry | Mapping[str, object],
     *,
     signed_differences: Iterable[Mapping[str, object]] = (),
+    unsupported: Iterable[Mapping[str, object]] = (),
     signed_difference_tolerance: float = 1e-9,
     name: str = "ledger_compile_parity",
 ) -> GateResult:
@@ -197,6 +199,12 @@ def ledger_compile_parity_gate(
     absent or calibration-different on either side. Every unsigned row gap or
     target-value difference is still reported by the shared registry parity
     comparator.
+
+    ``unsupported`` is the compile's own report of the references that did not
+    resolve at this period. A fixture row whose reference is on it is
+    ``ledger_absent``, as the signed-differences resource classifies it. Without
+    the report the same row reads as ``fixture_only``, and a signed
+    ``ledger_absent`` row fails as a changed kind.
     """
 
     actual = _ledger_compile_value_registry(
@@ -207,7 +215,10 @@ def ledger_compile_parity_gate(
     )
     signed_rows = tuple(signed_differences)
     signed_keys = _signed_difference_keys(signed_rows)
-    live_signed_report = ledger_compile_parity_signed_differences(actual, expected)
+    unsupported_rows = tuple(unsupported)
+    live_signed_report = ledger_compile_parity_signed_differences(
+        actual, expected, unsupported=unsupported_rows
+    )
     signed_failures, checked_signed = _signed_difference_check_failures(
         signed_rows,
         live_signed_report["differences"],
@@ -232,8 +243,29 @@ def ledger_compile_parity_gate(
             "signed_difference_count": len(signed_keys),
             "signed_difference_tolerance": signed_difference_tolerance,
             "signed_differences": checked_signed,
+            "unsupported_reference_count": len(unsupported_rows),
         },
     )
+
+
+#: The classifier's reason for each kind of compile-parity difference. The UK
+#: parity tool replaces it with a ruled rationale where one applies, and its
+#: receipt test replays both, so either text changing marks the receipt stale.
+PARITY_DIFFERENCE_REASONS = {
+    "ledger_absent": (
+        "Packaged Ledger reference did not resolve for this comparison period."
+    ),
+    "fixture_only": (
+        "Fixture row has no Ledger-compiled counterpart at this comparison period."
+    ),
+    "ledger_only": (
+        "Ledger-compiled row has no fixture counterpart at this comparison period."
+    ),
+    "calibration_drift": (
+        "Ledger-compiled value differs from the fixture value at this comparison "
+        "period."
+    ),
+}
 
 
 def ledger_compile_parity_signed_differences(
@@ -271,7 +303,7 @@ def ledger_compile_parity_signed_differences(
             "kind": "ledger_absent",
             "name": name,
             "period": period,
-            "reason": "Packaged Ledger reference did not resolve for this comparison period.",
+            "reason": PARITY_DIFFERENCE_REASONS["ledger_absent"],
         }
         if fixture_spec is not None:
             row["fixture_value"] = fixture_spec.value
@@ -287,10 +319,7 @@ def ledger_compile_parity_signed_differences(
                 "kind": "fixture_only",
                 "name": spec.name,
                 "period": spec.period,
-                "reason": (
-                    "Fixture row has no Ledger-compiled counterpart at this "
-                    "comparison period."
-                ),
+                "reason": PARITY_DIFFERENCE_REASONS["fixture_only"],
             }
         )
 
@@ -302,10 +331,7 @@ def ledger_compile_parity_signed_differences(
                 "ledger_value": spec.value,
                 "name": spec.name,
                 "period": spec.period,
-                "reason": (
-                    "Ledger-compiled row has no fixture counterpart at this "
-                    "comparison period."
-                ),
+                "reason": PARITY_DIFFERENCE_REASONS["ledger_only"],
             }
         )
 
@@ -321,10 +347,7 @@ def ledger_compile_parity_signed_differences(
                 "ledger_value": actual_spec.value,
                 "name": actual_spec.name,
                 "period": actual_spec.period,
-                "reason": (
-                    "Ledger-compiled value differs from the fixture value at "
-                    "this comparison period."
-                ),
+                "reason": PARITY_DIFFERENCE_REASONS["calibration_drift"],
             }
         )
 
@@ -1852,6 +1875,10 @@ def _enum_domain_names(domain: Iterable[object] | object) -> tuple[str, ...]:
 def enum_domain_gate(
     column_values: Mapping[str, Iterable[object]],
     enum_domains: Mapping[str, Iterable[object] | object],
+    *,
+    partitions: Mapping[str, Iterable[object]] | None = None,
+    partition_domains: Mapping[str, Mapping[str, Iterable[object] | object]]
+    | None = None,
 ) -> GateResult:
     """Validate exported enum inputs against their engine enum domains.
 
@@ -1865,17 +1892,28 @@ def enum_domain_gate(
         column_values: Exported enum column -> stored values.
         enum_domains: Exported enum column -> valid enum members, member
             names, or an enum class exposing ``__members__``.
+        partitions: Optional column -> one partition label per stored value,
+            in the same order (a household's nation, say).
+        partition_domains: Optional column -> partition label -> the members
+            valid for rows with that label. Each must lie inside the column's
+            enum domain. A value passes only when it is in the enum domain and
+            in its row's partition domain; a label with no declared domain
+            fails its rows.
 
     Returns:
         Pass iff every provided enum column's non-missing values are inside
-        its declared domain. Missing values are treated as invalid because a
-        present enum input column should be fully interpretable by the engine;
-        omit the column to let the engine default it.
+        its declared domain, and inside its row's partition domain where one
+        is declared. Missing values are treated as invalid because a present
+        enum input column should be fully interpretable by the engine; omit
+        the column to let the engine default it.
     """
+    partitions = partitions or {}
+    partition_domains = partition_domains or {}
     failures: list[str] = []
     invalid_counts: dict[str, int] = {}
     invalid_examples: dict[str, list[str]] = {}
     allowed_values: dict[str, list[str]] = {}
+    partition_allowed_values: dict[str, dict[str, list[str]]] = {}
     columns_checked = 0
 
     for column, values in sorted(column_values.items()):
@@ -1883,10 +1921,41 @@ def enum_domain_gate(
             continue
         allowed = set(_enum_domain_names(enum_domains[column]))
         allowed_values[column] = sorted(allowed)
+        labels: list[str] | None = None
+        by_partition: dict[str, set[str]] = {}
+        if column in partition_domains:
+            if column not in partitions:
+                raise ValueError(
+                    f"{column}: partition domains need the rows' partition labels."
+                )
+            by_partition = {
+                str(label): set(_enum_domain_names(domain))
+                for label, domain in partition_domains[column].items()
+            }
+            outside_enum = {
+                label: sorted(domain - allowed)
+                for label, domain in sorted(by_partition.items())
+                if domain - allowed
+            }
+            if outside_enum:
+                raise ValueError(
+                    f"{column}: partition domains {outside_enum} lie outside "
+                    "the enum domain."
+                )
+            partition_allowed_values[column] = {
+                label: sorted(domain) for label, domain in sorted(by_partition.items())
+            }
+            labels = [str(label) for label in partitions[column]]
+            values = list(values)
+            if len(labels) != len(values):
+                raise ValueError(
+                    f"{column}: {len(labels)} partition labels for "
+                    f"{len(values)} values."
+                )
         columns_checked += 1
         invalid: list[str] = []
         total = 0
-        for value in values:
+        for index, value in enumerate(values):
             total += 1
             if value is None or (
                 isinstance(value, (float, np.floating)) and np.isnan(value)
@@ -1896,26 +1965,33 @@ def enum_domain_gate(
             name = _enum_member_name(value)
             if name not in allowed:
                 invalid.append(name)
+                continue
+            if labels is not None and name not in by_partition.get(labels[index], ()):
+                invalid.append(f"{name}@{labels[index]}")
         if not invalid:
             continue
         examples = sorted(set(invalid))[:8]
         invalid_counts[column] = len(invalid)
         invalid_examples[column] = examples
+        domain_text = "its partition's domain" if labels is not None else "enum domain"
         failures.append(
-            f"{column}: {len(invalid)}/{total} value(s) outside enum domain; "
+            f"{column}: {len(invalid)}/{total} value(s) outside {domain_text}; "
             f"invalid examples {examples}; allowed values {sorted(allowed)[:8]}."
         )
 
+    details: dict[str, object] = {
+        "columns_checked": columns_checked,
+        "invalid_counts": invalid_counts,
+        "invalid_examples": invalid_examples,
+        "allowed_values": allowed_values,
+    }
+    if partition_allowed_values:
+        details["partition_allowed_values"] = partition_allowed_values
     return GateResult(
         name="enum_domain",
         passed=not failures,
         failures=tuple(failures),
-        details={
-            "columns_checked": columns_checked,
-            "invalid_counts": invalid_counts,
-            "invalid_examples": invalid_examples,
-            "allowed_values": allowed_values,
-        },
+        details=details,
     )
 
 
@@ -2465,53 +2541,252 @@ def support_gate(
     )
 
 
+#: The support columns of the long-form area support table, beside
+#: ``geography_level`` and ``area_code``. A gate needs only the columns of the
+#: floors it declares.
+AREA_SUPPORT_ROWS = "nonzero_households"
+AREA_SUPPORT_SOURCES = "nonzero_source_households"
+AREA_SUPPORT_ESS = "effective_sample_size"
+AREA_SUPPORT_STARTING_ESS = "starting_effective_sample_size"
+AREA_SUPPORT_COLUMNS = (
+    AREA_SUPPORT_ROWS,
+    AREA_SUPPORT_SOURCES,
+    AREA_SUPPORT_ESS,
+    AREA_SUPPORT_STARTING_ESS,
+)
+
+
+def checked_area_support_floors(
+    minimum_rows: int | None,
+    minimum_effective_sample_size: float | None,
+    minimum_distinct_sources: int | None,
+    minimum_effective_sample_size_ratio: float | None = None,
+) -> None:
+    """Refuse a floor that is not a valid declaration (``None`` is unchecked)."""
+
+    if minimum_rows is not None and (
+        isinstance(minimum_rows, bool)
+        or not isinstance(minimum_rows, int)
+        or minimum_rows < 1
+    ):
+        raise ValueError("minimum_rows must be a positive integer.")
+    if minimum_distinct_sources is not None and (
+        isinstance(minimum_distinct_sources, bool)
+        or not isinstance(minimum_distinct_sources, int)
+        or minimum_distinct_sources < 1
+    ):
+        raise ValueError("minimum_distinct_sources must be a positive integer.")
+    if minimum_effective_sample_size is not None and (
+        isinstance(minimum_effective_sample_size, bool)
+        or not math.isfinite(float(minimum_effective_sample_size))
+        or minimum_effective_sample_size <= 0
+    ):
+        raise ValueError("minimum_effective_sample_size must be positive and finite.")
+    if minimum_effective_sample_size_ratio is not None and (
+        isinstance(minimum_effective_sample_size_ratio, bool)
+        or not math.isfinite(float(minimum_effective_sample_size_ratio))
+        or not 0.0 < minimum_effective_sample_size_ratio <= 1.0
+    ):
+        raise ValueError("minimum_effective_sample_size_ratio must be in (0, 1].")
+
+
+def area_support_required_columns(
+    minimum_rows: int | None,
+    minimum_effective_sample_size: float | None,
+    minimum_distinct_sources: int | None,
+    minimum_effective_sample_size_ratio: float | None = None,
+) -> list[str]:
+    """The table columns the declared floors read."""
+
+    columns = ["geography_level", "area_code"]
+    if minimum_rows is not None:
+        columns.append(AREA_SUPPORT_ROWS)
+    if minimum_distinct_sources is not None:
+        columns.append(AREA_SUPPORT_SOURCES)
+    if (
+        minimum_effective_sample_size is not None
+        or minimum_effective_sample_size_ratio is not None
+    ):
+        columns.append(AREA_SUPPORT_ESS)
+    if minimum_effective_sample_size_ratio is not None:
+        columns.append(AREA_SUPPORT_STARTING_ESS)
+    return columns
+
+
+def area_support_shortfalls(
+    rows: float,
+    effective_sample_size: float,
+    sources: float,
+    *,
+    minimum_rows: int | None,
+    minimum_effective_sample_size: float | None,
+    minimum_distinct_sources: int | None,
+    starting_effective_sample_size: float | None = None,
+    minimum_effective_sample_size_ratio: float | None = None,
+) -> list[str]:
+    """The support floors one area misses, worded as :func:`area_support_gate` reports them.
+
+    Each shortfall states the area's measured value beside the floor: the
+    release ships per-area support figures since María's ruling of
+    2026-10-26, which dropped their withholding (microcosm#1301).
+
+    A floor that is ``None`` is not declared and not checked. The relative
+    floor (microcosm#1729) is missed when the ESS is below
+    ``minimum_effective_sample_size_ratio`` times the area's starting ESS. The
+    test multiplies, so an area whose starting ESS is zero never misses it.
+    """
+
+    shortfalls = []
+    if minimum_rows is not None and rows < minimum_rows:
+        shortfalls.append(f"rows {int(rows)} < {minimum_rows}")
+    if (
+        minimum_effective_sample_size is not None
+        and effective_sample_size < minimum_effective_sample_size
+    ):
+        shortfalls.append(
+            "ESS "
+            f"{float(effective_sample_size):.6g} < "
+            f"{float(minimum_effective_sample_size):.6g}"
+        )
+    if minimum_distinct_sources is not None and sources < minimum_distinct_sources:
+        shortfalls.append(
+            f"distinct sources {int(sources)} < {minimum_distinct_sources}"
+        )
+    if (
+        minimum_effective_sample_size_ratio is not None
+        and effective_sample_size
+        < minimum_effective_sample_size_ratio * starting_effective_sample_size
+    ):
+        shortfalls.append(
+            "ESS "
+            f"{float(effective_sample_size):.6g} < "
+            f"{float(minimum_effective_sample_size_ratio):.6g} x starting ESS "
+            f"{float(starting_effective_sample_size):.6g}"
+        )
+    return shortfalls
+
+
+def _area_shortfalls(row, floors: Mapping[str, object]) -> list[str]:
+    """One table row's shortfalls under ``floors`` (undeclared columns unread)."""
+
+    return area_support_shortfalls(
+        getattr(row, AREA_SUPPORT_ROWS, 0),
+        getattr(row, AREA_SUPPORT_ESS, 0.0),
+        getattr(row, AREA_SUPPORT_SOURCES, 0),
+        starting_effective_sample_size=getattr(row, AREA_SUPPORT_STARTING_ESS, None),
+        **floors,
+    )
+
+
+def area_support_below_floor(
+    area_support: pd.DataFrame,
+    *,
+    minimum_rows: int | None,
+    minimum_effective_sample_size: float | None,
+    minimum_distinct_sources: int | None,
+    minimum_effective_sample_size_ratio: float | None = None,
+) -> pd.Series:
+    """Whether each area of a support table misses any floor, by the gate's rule.
+
+    A reviewed exclusion does not lift the flag: an excluded area is still
+    below the floor, which is what a consumer of the area's estimates needs.
+    """
+
+    floors = {
+        "minimum_rows": minimum_rows,
+        "minimum_effective_sample_size": minimum_effective_sample_size,
+        "minimum_distinct_sources": minimum_distinct_sources,
+        "minimum_effective_sample_size_ratio": minimum_effective_sample_size_ratio,
+    }
+    missing_columns = sorted(
+        set(area_support_required_columns(**floors)) - set(area_support.columns)
+    )
+    if missing_columns:
+        raise ValueError(
+            f"area_support is missing required column(s): {missing_columns}."
+        )
+    return pd.Series(
+        [
+            bool(_area_shortfalls(row, floors))
+            for row in area_support.itertuples(index=False)
+        ],
+        index=area_support.index,
+        dtype=bool,
+    )
+
+
 def area_support_gate(
     area_support: pd.DataFrame,
     *,
     area_roster: Mapping[str, Iterable[str]],
     geography_levels: Iterable[str],
-    minimum_rows: int,
-    minimum_effective_sample_size: float,
-    minimum_distinct_sources: int,
+    minimum_rows: int | None = None,
+    minimum_effective_sample_size: float | None = None,
+    minimum_distinct_sources: int | None = None,
+    minimum_effective_sample_size_ratio: float | None = None,
     reviewed_exclusions: Mapping[str, Mapping[str, object]] | None = None,
 ) -> GateResult:
     """Require adequate positive-weight support in every declared local area.
 
     ``area_support`` is the long-form candidate receipt.  The independently
     declared ``area_roster`` is load-bearing: a missing weak area cannot make
-    the minima look better by disappearing from the evidence table.
+    the gate look better by disappearing from the evidence table.
+
+    A failure and a reviewed exclusion state the area's measured support
+    beside the floors it misses, and each geography level reports how many
+    areas were checked and sit below a floor, and its minima (María's ruling
+    of 2026-10-26 dropped the withholding of microcosm#1301).
+
+    Each floor is a country's declaration, and ``None`` leaves it unchecked
+    (microcosm#1729). The table needs only the columns of the declared
+    floors.
+
+    - ``minimum_rows``, ``minimum_effective_sample_size`` and
+      ``minimum_distinct_sources`` are absolute floors. With these three and
+      no relative floor, the result is the one this gate always gave.
+    - ``minimum_effective_sample_size_ratio`` (in ``(0, 1]``) fails an area
+      whose ESS is below that share of its
+      ``starting_effective_sample_size``: the rule microcosm#1078 adopted. A
+      gate that declares it also reports, for each level, how many areas are
+      below it and the smallest ratio.
+
+    The result reports. Whether a failure blocks a release is the caller's
+    declaration, not this function's.
     """
 
     levels = tuple(str(level) for level in geography_levels)
     if not levels or len(set(levels)) != len(levels):
         raise ValueError("geography_levels must be non-empty and unique.")
-    if (
-        isinstance(minimum_rows, bool)
-        or not isinstance(minimum_rows, int)
-        or minimum_rows < 1
-    ):
-        raise ValueError("minimum_rows must be a positive integer.")
-    if (
-        isinstance(minimum_distinct_sources, bool)
-        or not isinstance(minimum_distinct_sources, int)
-        or minimum_distinct_sources < 1
-    ):
-        raise ValueError("minimum_distinct_sources must be a positive integer.")
-    if (
-        not math.isfinite(float(minimum_effective_sample_size))
-        or minimum_effective_sample_size <= 0
-    ):
-        raise ValueError("minimum_effective_sample_size must be positive and finite.")
+    checked_area_support_floors(
+        minimum_rows,
+        minimum_effective_sample_size,
+        minimum_distinct_sources,
+        minimum_effective_sample_size_ratio,
+    )
+    ratio_floor = (
+        None
+        if minimum_effective_sample_size_ratio is None
+        else float(minimum_effective_sample_size_ratio)
+    )
+    floors = {
+        "minimum_rows": minimum_rows,
+        "minimum_effective_sample_size": (
+            None
+            if minimum_effective_sample_size is None
+            else float(minimum_effective_sample_size)
+        ),
+        "minimum_distinct_sources": minimum_distinct_sources,
+        "minimum_effective_sample_size_ratio": ratio_floor,
+    }
     if not isinstance(area_support, pd.DataFrame):
         raise TypeError("area_support must be a pandas DataFrame.")
-    required_columns = {
-        "geography_level",
-        "area_code",
-        "nonzero_households",
-        "nonzero_source_households",
-        "effective_sample_size",
-    }
-    missing_columns = sorted(required_columns - set(area_support.columns))
+    required_columns = area_support_required_columns(
+        minimum_rows,
+        minimum_effective_sample_size,
+        minimum_distinct_sources,
+        minimum_effective_sample_size_ratio,
+    )
+    missing_columns = sorted(set(required_columns) - set(area_support.columns))
     if missing_columns:
         raise ValueError(
             f"area_support is missing required column(s): {missing_columns}."
@@ -2557,12 +2832,10 @@ def area_support_gate(
             f"missing={missing_areas[:10]}, extra={extra_areas[:10]}."
         )
 
-    numeric_columns = (
-        "nonzero_households",
-        "nonzero_source_households",
-        "effective_sample_size",
-    )
-    values = rows.loc[:, list(numeric_columns)].to_numpy(dtype=np.float64)
+    numeric_columns = [
+        column for column in required_columns if column in AREA_SUPPORT_COLUMNS
+    ]
+    values = rows.loc[:, numeric_columns].to_numpy(dtype=np.float64)
     if not np.isfinite(values).all() or (values < 0).any():
         raise ValueError("area_support contains invalid support values.")
 
@@ -2570,34 +2843,30 @@ def area_support_gate(
     failures: list[str] = []
     used_exclusions: dict[str, dict[str, object]] = {}
     stale_exclusions: list[str] = []
+    below_floor = dict.fromkeys(levels, 0)
+    below_ratio = dict.fromkeys(levels, 0)
     for row in rows.sort_values(["geography_level", "area_code"]).itertuples(
         index=False
     ):
         key = f"{row.geography_level}/{row.area_code}"
-        shortfalls = []
-        if row.nonzero_households < minimum_rows:
-            shortfalls.append(f"rows {int(row.nonzero_households)} < {minimum_rows}")
-        if row.effective_sample_size < minimum_effective_sample_size:
-            shortfalls.append(
-                "ESS "
-                f"{float(row.effective_sample_size):.6g} < "
-                f"{float(minimum_effective_sample_size):.6g}"
-            )
-        if row.nonzero_source_households < minimum_distinct_sources:
-            shortfalls.append(
-                "distinct sources "
-                f"{int(row.nonzero_source_households)} < "
-                f"{minimum_distinct_sources}"
-            )
+        shortfalls = _area_shortfalls(row, floors)
+        if shortfalls:
+            below_floor[row.geography_level] += 1
+        if ratio_floor is not None and getattr(
+            row, AREA_SUPPORT_ESS
+        ) < ratio_floor * getattr(row, AREA_SUPPORT_STARTING_ESS):
+            below_ratio[row.geography_level] += 1
         record = exclusions.get(key)
         if record is not None and shortfalls:
-            used_exclusions[key] = {
-                "shortfalls": shortfalls,
-                "rows": int(row.nonzero_households),
-                "ess": float(row.effective_sample_size),
-                "sources": int(row.nonzero_source_households),
-                "record": dict(record),
-            }
+            used: dict[str, object] = {"shortfalls": shortfalls}
+            if AREA_SUPPORT_ROWS in rows.columns:
+                used["rows"] = int(getattr(row, AREA_SUPPORT_ROWS))
+            if AREA_SUPPORT_ESS in rows.columns:
+                used["ess"] = float(getattr(row, AREA_SUPPORT_ESS))
+            if AREA_SUPPORT_SOURCES in rows.columns:
+                used["sources"] = int(getattr(row, AREA_SUPPORT_SOURCES))
+            used["record"] = dict(record)
+            used_exclusions[key] = used
         elif record is not None:
             stale_exclusions.append(key)
             failures.append(
@@ -2617,26 +2886,45 @@ def area_support_gate(
     by_level: dict[str, dict[str, object]] = {}
     for level in levels:
         level_rows = rows.loc[rows["geography_level"] == level]
-        by_level[level] = {
+        summary: dict[str, object] = {
             "areas_checked": int(len(level_rows)),
-            "minimum_rows": int(level_rows["nonzero_households"].min()),
-            "minimum_effective_sample_size": float(
-                level_rows["effective_sample_size"].min()
-            ),
-            "minimum_distinct_sources": int(
-                level_rows["nonzero_source_households"].min()
-            ),
+            "areas_below_floor": below_floor[level],
         }
+        if AREA_SUPPORT_ROWS in level_rows.columns:
+            summary["minimum_rows"] = int(level_rows[AREA_SUPPORT_ROWS].min())
+        if AREA_SUPPORT_ESS in level_rows.columns:
+            summary["minimum_effective_sample_size"] = float(
+                level_rows[AREA_SUPPORT_ESS].min()
+            )
+        if AREA_SUPPORT_SOURCES in level_rows.columns:
+            summary["minimum_distinct_sources"] = int(
+                level_rows[AREA_SUPPORT_SOURCES].min()
+            )
+        if ratio_floor is not None:
+            ess = level_rows[AREA_SUPPORT_ESS].to_numpy(dtype=np.float64)
+            starting = level_rows[AREA_SUPPORT_STARTING_ESS].to_numpy(dtype=np.float64)
+            rated = starting > 0
+            # A ratio too large for a float is infinite, as plain division gives.
+            with np.errstate(over="ignore"):
+                ratios = ess[rated] / starting[rated]
+            summary["areas_below_effective_sample_size_ratio"] = below_ratio[level]
+            summary["minimum_effective_sample_size_ratio"] = (
+                float(ratios.min()) if rated.any() else None
+            )
+        by_level[level] = summary
+    # A gate that declares no relative floor reports the three absolute
+    # floors alone, as it always has.
+    declared_floors = {
+        key: value
+        for key, value in floors.items()
+        if key != "minimum_effective_sample_size_ratio" or value is not None
+    }
     return GateResult(
         name="area_support",
         passed=not failures,
         failures=tuple(failures),
         details={
-            "floors": {
-                "minimum_rows": minimum_rows,
-                "minimum_effective_sample_size": float(minimum_effective_sample_size),
-                "minimum_distinct_sources": minimum_distinct_sources,
-            },
+            "floors": declared_floors,
             "by_geography_level": by_level,
             "areas_checked": len(expected_pairs),
             "areas_failed": len(failures),
@@ -3334,3 +3622,120 @@ def tail_concentration_gate(
             "dormant_exclusions": dormant_exclusions,
         },
     )
+
+
+def single_record_concentration(
+    values: Iterable[float],
+    weights: Iterable[float],
+    *,
+    top_k: int = 100,
+) -> dict[str, float | int | None]:
+    """One column's largest single record, as a share of its weighted mass.
+
+    The measurement :func:`tail_concentration_gate` does not make. That gate
+    asks whether the ``top_k`` records together carry too much of a column, so
+    one record can carry a fifth of it and pass. In microcosm#1259's seed-0
+    rerun of the microcosm#1251 chain, one tax unit of weight 644.7 drew a
+    $218.9M Schedule E line-32 value. At initial weights it carried 21.7% of
+    the column's weighted absolute mass, while the top 100 of its 16,001
+    carriers carried 45.1%, under the gate's 0.75.
+
+    Reporting only: this returns measurements, with no verdict and no
+    threshold. After microcosm#1259's draw bound, the worst single-draw share
+    in a 12-seed sweep was still 33% for collectibles gains.
+
+    The population is the gate's: records whose value and weight are finite
+    and whose weighted absolute mass ``|value| * weight`` is positive. This
+    skips no column for being thin, so a column with at most ``top_k``
+    carriers reports a ``top_k_share`` of exactly 1.
+
+    Args:
+        values: The column's per-record values. This takes a signed column's
+            absolute mass.
+        weights: Per-record weights, aligned with ``values``.
+        top_k: How many of the largest records ``top_k_share`` covers
+            (default 100, the gate's tail).
+
+    Returns:
+        ``carriers``, the number of records with positive mass, and three
+        measurements:
+
+        * ``top_1_share``: the largest record's mass over the column's total
+          mass, which this sums in record order.
+        * ``top_1_weight``: that record's weight. Among records tied for the
+          largest mass it is the largest weight, so record order never
+          changes it.
+        * ``top_k_share``: the ``top_k`` largest records' share. This sums
+          the tail as the gate does and caps the ratio at 1. On a column
+          the gate checks whose total mass is finite, it equals
+          ``min(top_share, 1)`` for the gate's ``top_share``. The gate sums
+          its tail in the order ``np.partition`` leaves it, which numpy
+          leaves undefined and which differs across platforms, and its total
+          in record order; when the records outside the tail hold less mass
+          than one rounding step, its share can pass 1 by a rounding step or
+          two (the tests record 1.0000000000000002 and 1.0000000000000004).
+
+        The three are ``None`` when the column has no share to report: its
+        total mass is zero (no carriers) or not finite. Otherwise, exactly in
+        float64, ``0 < top_1_share <= top_k_share <= 1``, and with
+        ``top_k = 1`` the two shares are the same number. Raising ``top_k``
+        never lowers ``top_k_share`` by more than float rounding; each
+        ``top_k`` sums its own partition, so near a share of 1 it can fall by
+        a rounding step, an intended drop that keeps ``top_k_share`` the
+        gate's own number.
+
+        Scaling every weight by a power of two scales ``top_1_weight`` by it
+        and leaves both shares unchanged, exactly, as long as no product or
+        sum overflows or underflows (a property pins factors from ``2**-20``
+        to ``2**20``). Under the same condition, any other positive factor
+        can round each mass differently: it leaves both shares unchanged to
+        float rounding (a property pins 1e-9 relative for factors from 1e-3
+        to 1e3) and can move ``top_1_weight`` to another record whose mass
+        ties the largest to within rounding.
+
+    Raises:
+        ValueError: If ``top_k`` falls below 1 or the values and weights do
+            not align.
+    """
+    if top_k < 1:
+        raise ValueError(f"top_k must be at least 1, got {top_k!r}.")
+    value_vector = np.asarray(values, dtype=np.float64).reshape(-1)
+    weight_vector = np.asarray(weights, dtype=np.float64).reshape(-1)
+    if value_vector.shape[0] != weight_vector.shape[0]:
+        raise ValueError(
+            "values and weights must align, got "
+            f"{value_vector.shape[0]} values vs {weight_vector.shape[0]} weights."
+        )
+    finite = np.isfinite(value_vector) & np.isfinite(weight_vector)
+    carrier_weights = weight_vector[finite]
+    # This reports a product or a sum past the float64 range as a column with
+    # no share, never as a warning or a NaN.
+    with np.errstate(over="ignore"):
+        mass = np.abs(value_vector[finite]) * carrier_weights
+        carrying = mass > 0.0
+        mass = mass[carrying]
+        carriers = int(mass.size)
+        total = float(mass.sum())
+        if not carriers or not math.isfinite(total):
+            return {
+                "carriers": carriers,
+                "top_1_share": None,
+                "top_1_weight": None,
+                "top_k_share": None,
+            }
+        top = float(mass.max())
+        # With at most top_k carriers the tail is the whole column. Above
+        # that, this sums the tail as the gate does, in an order numpy's
+        # partition leaves undefined; that sum can pass the record-order
+        # total by a rounding step or two, hence the cap.
+        tail = (
+            total
+            if carriers <= top_k
+            else float(np.partition(mass, -top_k)[-top_k:].sum())
+        )
+    return {
+        "carriers": carriers,
+        "top_1_share": top / total,
+        "top_1_weight": float(carrier_weights[carrying][mass == top].max()),
+        "top_k_share": min(tail / total, 1.0),
+    }

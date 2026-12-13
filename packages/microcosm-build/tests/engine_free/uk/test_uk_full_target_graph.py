@@ -1,31 +1,236 @@
 """Actual full graph on synthetic target and engine-source adapters."""
 
 # ruff: noqa: F403, F405
-from microcosm.build.uk_runtime.atomic_area_support import (
-    uk_atomic_assignment_definition,
-)
-from test_support.microcosm_build.uk_atomic_support_fixtures import (
-    toy_support_payloads,
-)
 from test_support.microcosm_build.uk_full_target_graph import *
+
+#: The dense line's own population and geography nodes, retired with its
+#: sampler, expansion, identity and area draw (microcosm#931).
+_RETIRED_DENSE_NODES = (
+    "uk.full.sample",
+    "uk.full.normalize",
+    "uk.full.expand",
+    "uk.full.expand.owned",
+    "uk.full.identity",
+    "uk.full.locations",
+    "uk.full.geography_mapping",
+    "uk.full.geography_gate",
+    "uk.full.geography.assign",
+    "uk.full.geography.derive",
+    "uk.full.geography.local_authority",
+    "uk.full.geography.gate",
+)
 
 
 def test_default_scope_contains_all_levels_and_never_depends_on_k_or_k_small():
+    from microcosm.build.uk_runtime.graph import uk_spine_graph
+
     default = UKFullBuildConfig(calibration_year=2026)
-    for config in (
-        default,
-        replace(default, n_clones=1),
-        replace(
-            default, calibration=replace(default.calibration, dataset_households=20)
+    for config, clones in (
+        (default, 1),
+        (replace(default, n_clones=3), 3),
+        (
+            replace(
+                default,
+                calibration=replace(default.calibration, dataset_households=20),
+            ),
+            1,
         ),
     ):
         graph = uk_full_graph(
             config,
-            atomic_geography_definition=uk_atomic_assignment_definition(
-                toy_support_payloads(), seed=config.seed
-            ),
+            spine=uk_spine_graph(source_mode="split", geographic_clones=clones),
         ).graph
         assert graph.node("uk.full.target_selection").params["geography_levels"] is None
+
+
+def test_the_dense_line_composes_its_pool_on_the_spines_version():
+    """The dense line samples, expands, keys and places nothing of its own
+    (microcosm#931): its targets read the spine's version, the keep-all pool
+    checkpoint follows them on it with no typed edge, and the spine's
+    geography key, which geographic_identity writes, spi_copy_areas rewrites
+    on the SPI support channel's copies and high_value_home_support on its
+    own copies, reaches the pool with no dense node writing it."""
+    from microcosm.build.uk_runtime.geographic_clones import (
+        GEOGRAPHY_HOUSEHOLD_KEY_COLUMN,
+    )
+    from microcosm.build.uk_runtime.graph import uk_spine_endpoint, uk_spine_graph
+
+    spine = uk_spine_graph(source_mode="split")
+    graph = uk_full_graph(UKFullBuildConfig(calibration_year=2026), spine=spine).graph
+    endpoint = uk_spine_endpoint(spine).population
+    assert not {node.id for node in graph.nodes} & set(_RETIRED_DENSE_NODES)
+    pool = graph.node("uk.full.pool")
+    assert pool.base == endpoint
+    assert pool.artifact_inputs == ()
+    # It conserves mass, so the executor refuses a FILTER that drops a row.
+    assert pool.mass == "conserve"
+    for node_id in (
+        "uk.full.target_compilation",
+        "uk.full.target_selection",
+        "uk.full.measures",
+        "uk.full.problem",
+    ):
+        assert graph.node(node_id).population == endpoint
+    assert GEOGRAPHY_HOUSEHOLD_KEY_COLUMN in next(
+        part.columns for part in pool.inputs if part.entity == "household"
+    )
+    writers = [
+        node.id
+        for node in graph.nodes
+        for owned in node.outputs
+        if (owned.entity, owned.column) == ("household", GEOGRAPHY_HOUSEHOLD_KEY_COLUMN)
+    ]
+    assert writers == [
+        "geographic_identity",
+        "spi_copy_areas",
+        "high_value_home_support.owned",
+    ]
+
+
+def test_the_pool_checkpoint_keeps_every_person():
+    """The pool kernel keeps every row of the spine's version: its keep mask
+    is True for every person, by person id, on an invented person table
+    (microcosm#931)."""
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from microcosm.build.uk_runtime.graph_population import UKPoolCheckpointKernel
+
+    person = pd.DataFrame(
+        {"person_id": [11, 12, 21, 31], "person_household_id": [1, 1, 2, 3]}
+    )
+    result = UKPoolCheckpointKernel().run(SimpleNamespace(tables={"person": person}))
+    assert result.keep.dtype == bool and result.keep.all()
+    assert result.keep.index.tolist() == [11, 12, 21, 31]
+    assert result.keep.index.name == "person_id"
+    assert result.receipt == {"scope": "complete_pool_checkpoint"}
+
+
+def test_the_measures_take_the_spines_transferred_gate_admission():
+    """The measures, the first dense node to read the spine's version, take
+    the spine's transferred-gate admission the retired sample node held; a
+    spine without gate nodes declares none (microcosm#931)."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.graph import uk_spine_graph
+    from microcosm.build.uk_runtime.graph_evidence import add_uk_spine_gate_nodes
+
+    gated = add_uk_spine_gate_nodes(
+        uk_spine_graph(source_mode="split"),
+        spec=load_country_spec("uk"),
+        engine_identity="declaration-only",
+        release_candidate=True,
+    )
+    measures = uk_full_graph(
+        UKFullBuildConfig(calibration_year=2026), spine=gated
+    ).graph.node("uk.full.measures")
+    (admission,) = [
+        edge for edge in measures.artifact_inputs if edge.name == "spine_gate"
+    ]
+    assert (admission.producer, admission.artifact) == (
+        "spine.gates.transferred",
+        "gate_report",
+    )
+    assert measures.params["spine_gate_phase"] == "transferred"
+    assert measures.params["spine_gate_release_candidate"] is True
+    assert measures.params["spine_gate_synthetic_smoke"] is False
+    plain = uk_full_graph(
+        UKFullBuildConfig(calibration_year=2026),
+        spine=uk_spine_graph(source_mode="split"),
+    ).graph.node("uk.full.measures")
+    assert "spine_gate" not in {edge.name for edge in plain.artifact_inputs}
+    assert "spine_gate_phase" not in plain.params
+
+
+def test_a_composed_spine_of_another_clone_count_is_refused():
+    """K is the spine's (microcosm#931): a full build configured for another
+    clone count than its composed spine makes is refused, naming both."""
+    from microcosm.build.uk_runtime.graph import uk_spine_graph
+
+    with pytest.raises(ValueError, match=r"K = 3 .* K = 1"):
+        uk_full_graph(
+            UKFullBuildConfig(calibration_year=2026, n_clones=3),
+            spine=uk_spine_graph(source_mode="split"),
+        )
+
+
+def test_the_measures_bind_the_spines_clone_count_beside_their_engine_blocks():
+    """The measures node carries the spine's K, the clone count its engine
+    blocks hold the frame to at every block count, beside one or K blocks
+    (microcosm#931). Composed directly, the target nodes refuse other blocks
+    and a K that is not a positive integer, naming K only."""
+    from microcosm.build.uk_runtime.graph import uk_spine_endpoint, uk_spine_graph
+    from microcosm.build.uk_runtime.graph_targets import append_uk_target_nodes
+
+    for clones, blocks in ((1, 1), (3, 1), (3, 3)):
+        measures = uk_full_graph(
+            UKFullBuildConfig(
+                calibration_year=2026, n_clones=clones, engine_blocks=blocks
+            ),
+            spine=uk_spine_graph(source_mode="split", geographic_clones=clones),
+        ).graph.node("uk.full.measures")
+        assert (
+            measures.params["geographic_clones"],
+            measures.params["engine_blocks"],
+        ) == (clones, blocks)
+    spine = uk_spine_graph(source_mode="split", geographic_clones=3)
+    common = {
+        "population": uk_spine_endpoint(spine).population,
+        "calibration_year": 2026,
+        "time_period": "2023",
+    }
+    with pytest.raises(ValueError) as refused:
+        append_uk_target_nodes(spine, engine_blocks=2, geographic_clones=3, **common)
+    assert str(refused.value) == (
+        "Engine blocks must be one or one per geographic clone, K = 3 (microcosm#931)."
+    )
+    for clones in (0, True, 1.0):
+        with pytest.raises(ValueError, match="must be a positive integer"):
+            append_uk_target_nodes(spine, geographic_clones=clones, **common)
+
+
+class _ResolvedError(Exception):
+    """The stand-in resolver was reached; nothing past it runs."""
+
+
+@pytest.mark.parametrize(("blocks", "clones"), [(1, 3), (3, 3), (1, 1)])
+def test_the_measures_kernel_hands_its_engine_blocks_the_spines_clone_count(
+    monkeypatch, blocks, clones
+):
+    """The measures kernel passes its geographic_clones parameter, the
+    spine's K, to the engine blocks beside its engine_blocks (microcosm#931),
+    so the blocks hold the frame to K at every block count."""
+    from microcosm.build.uk_runtime import graph_evidence
+
+    seen = []
+    frame = object()
+
+    def resolve(resolved, national, **kwargs):
+        seen.append((resolved, kwargs["blocks"], kwargs["clones"]))
+        raise _ResolvedError
+
+    monkeypatch.setattr(
+        graph_evidence, "require_uk_spine_gate_admission", lambda context: None
+    )
+    monkeypatch.setattr(graph_targets, "context_frame", lambda context: frame)
+    monkeypatch.setattr(
+        graph_targets,
+        "registry_from_payload",
+        lambda payload: TargetRegistry([], country="uk"),
+    )
+    monkeypatch.setattr(graph_targets, "resolve_uk_full_national_problem", resolve)
+    context = SimpleNamespace(
+        params={"engine_blocks": blocks, "geographic_clones": clones},
+        artifacts={
+            "surface": SimpleNamespace(
+                payload=json.dumps({"calibration_year": 2026, "band_edge_registry": {}})
+            ),
+            "selection": SimpleNamespace(payload=json.dumps({"registry": {}})),
+        },
+    )
+    with pytest.raises(_ResolvedError):
+        graph_targets.UKFullMeasureKernel().run(context)
+    assert seen == [(frame, blocks, clones)]
 
 
 def test_local_surface_selection_keeps_exact_target_periods():
@@ -95,6 +300,93 @@ def test_local_problem_targets_come_from_chronicle_with_assignment_rosters(
     pd.testing.assert_series_equal(actual.sort_index(), expected.sort_index())
     assert set(actual.index) == {spec.name for spec in local}
     assert receipt["census_household_uprating"]["household_cells"]["cells"] == 10
+
+
+def test_the_local_problem_binds_scotlands_brma_rows_on_their_partial_grain(
+    toy_ladder,
+):
+    """microcosm#1305 re-review (1305-20): BRMA rows through the problem builder.
+
+    A Scottish household joins its BRMA's cell through its BRMA's S33 code;
+    every other household belongs to no BRMA area, so the BRMA row's matrix
+    row holds the Scottish clones only, and the full-scale coverage check
+    reads Scotland's assigned BRMAs alone.
+    """
+    from microcosm.build.uk_runtime.full_problem import build_uk_full_local_problem
+    from microcosm.build.uk_runtime.rowwise_dataset import (
+        clone_uk_dataset_with_ladder_geography,
+    )
+    from test_support.microcosm_build.uk_full_population_graph import source_frame
+
+    ladder, _ = toy_ladder
+    clone = clone_uk_dataset_with_ladder_geography(
+        source_frame(),
+        ladder,
+        n_clones=10,
+        seed=7,
+        source_year=2023,
+        expected_constituency_vintage="2024_pcon",
+    )
+    household = clone.frame.table("household").copy()
+    scottish = household["region"].astype(str).to_numpy() == "SCOTLAND"
+    household["brma"] = np.where(scottish, "LOTHIAN", "MAIDSTONE")
+    ids = household["household_id"]
+    metrics = {
+        "constituency": pd.DataFrame({"households": np.ones(len(ids))}, index=ids),
+        "brma": pd.DataFrame(
+            {"rent/private_rent_brma": np.full(len(ids), 9_000.0)}, index=ids
+        ),
+    }
+    rows = [
+        {
+            "target_name": f"ons.census.households@{code}",
+            "value": 10.0,
+            "family": "census_households",
+            "area_type": "constituency",
+            "area_code": code,
+            "metric": "households",
+        }
+        for code in sorted(set(household["constituency_code"].astype(str)))
+    ]
+    rows.append(
+        {
+            "target_name": "ons.rent.private_rent_brma@S33000011",
+            "value": 90_000.0,
+            "family": "private_rent",
+            "area_type": "brma",
+            "area_code": "S33000011",
+            "metric": "rent/private_rent_brma",
+        }
+    )
+    assignment = SimpleNamespace(
+        result=SimpleNamespace(frame=SimpleNamespace(table=lambda entity: household)),
+        ladder=ladder,
+    )
+    _, problem, _, local_bound, _ = build_uk_full_local_problem(
+        assignment,
+        local_registry=TargetRegistry([], country="uk"),
+        national_registry=TargetRegistry([], country="uk"),
+        local_metrics=metrics,
+        period=2025,
+        sample_fraction=1.0,
+        reviewed_unbound_higher_targets={},
+        selected_surface=pd.DataFrame(rows),
+    )
+    assert "private_rent/brma" in local_bound
+    assert problem.assigned_areas_by_grain["brma"] == tuple(
+        "S33000011" if flag else "" for flag in scottish
+    )
+    brma = problem.target_frame.set_index("target_name").loc[
+        "ons.rent.private_rent_brma@S33000011"
+    ]
+    assert brma["area_type"] == "brma"
+    matrix = problem.matrix.tocsr()
+    (row,) = np.flatnonzero(
+        problem.target_frame["target_name"].to_numpy()
+        == "ons.rent.private_rent_brma@S33000011"
+    )
+    columns = matrix.indices[matrix.indptr[row] : matrix.indptr[row + 1]]
+    assert set(columns) == set(np.flatnonzero(scottish)) and scottish.sum() == 10
 
 
 def test_target_kernel_identity_includes_reconciliation_and_ladder_diagnostics(
@@ -181,3 +473,73 @@ def test_stored_surface_round_trip_restores_the_hierarchy():
     assert restored["hierarchy"][0] == hierarchy
     assert restored["hierarchy"][1] is None
     assert restored["value"].tolist() == [1.5, 2.0]
+
+
+def test_the_compiles_unsupported_report_crosses_the_surface_to_the_parity_gate(
+    target_inputs, toy_ladder, monkeypatch
+):
+    """The full-build path of the report, end to end: the target-compilation
+    payload writes it beside the compiled registries, the full gate kernel's
+    evidence reads it back with integer period keys, and the parity gate then
+    reads the unresolved reference as ledger_absent."""
+
+    from microcosm.build.gate_battery import EvidenceContext
+    from microcosm.build.uk_runtime import battery_bindings, graph_terminal
+
+    national = target_inputs["national"]
+    missing, *resolved = national.specs
+    unresolved = {"name": missing.name, "period": 2026, "reason": "no fact"}
+    # The compile resolved every reference but one, and reported that one.
+    inputs = {
+        **target_inputs["inputs"],
+        "uk_ledger_compiled_registries": {2026: TargetRegistry(resolved, country="uk")},
+        "uk_ledger_compile_unsupported": {2026: (unresolved,)},
+    }
+    _, ladder_path = toy_ladder
+
+    payload = graph_targets.compile_uk_full_target_surface(inputs, ladder_path)
+
+    # The surface crosses the node boundary as JSON, with string period keys.
+    stored = json.dumps(payload)
+    assert json.loads(stored)["uk_ledger_compile_unsupported"] == {"2026": [unresolved]}
+    assert json.loads(stored)["uk_ledger_compile_local_unsupported"] == {"2026": []}
+    evidence = graph_terminal._source_gate_evidence(
+        SimpleNamespace(
+            artifacts={"surface": SimpleNamespace(payload=stored)},
+            params={"spine_stage_names": ("frs_spine",), "review_date": "2026-09-10"},
+        ),
+        engine=None,
+    )
+    assert evidence["uk_ledger_compile_unsupported"] == {2026: (unresolved,)}
+    assert evidence["uk_ledger_compile_local_unsupported"] == {2026: ()}
+
+    # The fixture still carries the row, signed as ledger_absent.
+    monkeypatch.setattr(
+        battery_bindings,
+        "_load_ledger_compile_parity_fixture",
+        lambda resource: national,
+    )
+    parameters = {
+        "fixture_resource": "synthetic.json",
+        "target_period": 2026,
+        "signed_differences": (
+            {
+                "fixture_value": missing.value,
+                "kind": "ledger_absent",
+                "name": missing.name,
+                "period": missing.period,
+                "reason": "reviewed: the pinned feed no longer resolves it",
+            },
+        ),
+    }
+    context = EvidenceContext(artifacts=evidence)
+    result = battery_bindings._evaluate_ledger_compile_parity(context, parameters)
+    assert result.passed, result.failures
+    assert result.details["unsupported_reference_count"] == 1
+    # Without the report on the surface, the same signed row changes kind.
+    dropped = {**evidence, "uk_ledger_compile_unsupported": {2026: ()}}
+    refused = battery_bindings._evaluate_ledger_compile_parity(
+        EvidenceContext(artifacts=dropped), parameters
+    )
+    assert not refused.passed
+    assert "changed kind" in refused.failures[0]

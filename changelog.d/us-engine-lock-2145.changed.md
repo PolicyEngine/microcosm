@@ -1,0 +1,1 @@
+Lock the US engine to policyengine-us 2.145.3, policyengine-core 3.36.1 and spm-calculator 1.1.0 for the next US national build. The UK extras now pin policyengine-core 3.34.10, so the UK side keeps the core it already ran on instead of moving to 3.36.1 with the US side.

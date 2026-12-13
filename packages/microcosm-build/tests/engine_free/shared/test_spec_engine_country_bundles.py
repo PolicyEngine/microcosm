@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_country_bundles.py."""
 
 # ruff: noqa: F403, F405
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_build.spec_engine_country_bundles import *
 from test_support.paths import paths_for
 
@@ -23,12 +24,44 @@ _TEST_PATHS = paths_for("microcosm-build")
             {"household", "person"},
         ),
         (
-            "be",
-            2023,
+            "ca",
+            2022,
             {
                 "household.household_id",
+                "household.household_weight",
+                "household.province_code",
+                "person.age",
+                "person.donor_country_code",
+                "person.person_household_id",
                 "person.person_id",
+                "person.province_code",
+                "person.sex",
+                "person.support_stratum",
+            },
+            {"household", "person"},
+        ),
+        (
+            "be",
+            2026,
+            {
+                "household.commune_nis",
+                "household.community_code",
+                "household.household_id",
+                "household.household_weight",
+                "household.province_nis",
+                "household.region_nuts1",
+                "person.age",
+                "person.commune_nis",
+                "person.community_code",
+                "person.donor_country_code",
+                "person.employment_income",
+                "person.nonfarm_self_employment_income",
+                "person.person_household_id",
+                "person.person_id",
+                "person.province_nis",
                 "person.region_nuts1",
+                "person.sex",
+                "person.support_stratum",
             },
             {"household", "person"},
         ),
@@ -77,7 +110,9 @@ def test_country_bundle_loads_once_and_compiles_through_the_shared_core(
     assert country_spec.resolved_spec.spec_sha256 == direct.spec_sha256
 
     compiled = compile_spec(direct)
-    assert set(compiled.resources_wire()) == EXPECTED_RESOURCES
+    # The UK also declares its target sets as a typed resource (microcosm#1759).
+    declared_target_sets = {"target_sets"} if country == "uk" else set()
+    assert set(compiled.resources_wire()) == EXPECTED_RESOURCES | declared_target_sets
     assert not compiled.producer_graph.present
     assert compiled.nodes == ()
     assert {column.key for column in direct.columns} == expected_columns
@@ -93,16 +128,20 @@ def test_country_bundle_loads_once_and_compiles_through_the_shared_core(
 
 
 def test_country_bundles_exercise_distinct_support_and_geography_kinds() -> None:
-    am = compile_spec(load_bundle("am"))
-    be = compile_spec(load_bundle("be"))
-    nz = compile_spec(load_bundle("nz"))
-    uk = compile_spec(load_bundle("uk"))
+    am = compile_spec(packaged_bundle("am"))
+    be = compile_spec(packaged_bundle("be"))
+    ca = compile_spec(packaged_bundle("ca"))
+    nz = compile_spec(packaged_bundle("nz"))
+    uk = compile_spec(packaged_bundle("uk"))
 
     assert am.resource("spine")["support_roles"] == [
         {"id": "populace_us_donor_base", "kind": "none"}
     ]
     assert be.resource("spine")["support_roles"] == [
-        {"id": "silc_base", "kind": "none"}
+        {"id": "populace_us_donor_base", "kind": "none"}
+    ]
+    assert ca.resource("spine")["support_roles"] == [
+        {"id": "populace_us_donor_base", "kind": "none"}
     ]
     assert nz.resource("spine")["support_roles"] == [
         {"id": "populace_us_donor_base", "kind": "none"}
@@ -122,6 +161,10 @@ def test_country_bundles_exercise_distinct_support_and_geography_kinds() -> None
         "assign": "kernel:clone_assign_communes",
         "validate": "kernel:be_commune_geography_gate",
     }
+    assert ca.resource("geography")["assignment"]["kernels"] == {
+        "assign": "kernel:assign_ca_provinces",
+        "validate": "kernel:ca_province_geography_gate",
+    }
     assert nz.resource("geography")["assignment"]["kernels"] == {
         "assign": "kernel:assign_nz_regions",
         "validate": "kernel:nz_region_geography_gate",
@@ -136,7 +179,9 @@ def test_country_kernel_contract_ids_are_closed_in_the_compiler_registry() -> No
     country_contract_ids = {
         "am_community_geography_gate",
         "assign_am_marz",
+        "assign_ca_provinces",
         "assign_nz_regions",
+        "ca_province_geography_gate",
         "clone_assign_communities",
         "load_populace_us_support_pool",
         "silc_load",
@@ -190,22 +235,68 @@ def test_am_generation_zero_views_come_from_the_country_spec_seam() -> None:
     }
 
 
+def test_ca_generation_zero_views_come_from_the_country_spec_seam() -> None:
+    spec = load_country_spec("ca")
+
+    assert spec.sources is not None
+    assert tuple(spec.sources.stage_map()) == ("load_populace_us_support_pool",)
+    assert spec.geography_spine is not None
+    assert spec.geography_spine.geography_spine.stage == "assign_ca_provinces"
+    assert spec.gates is not None
+    # PR 1 of the d3930 TRANSPORT test ships no release contract.
+    assert spec.release_contract is None
+    assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
+        "gates.json",
+        "geography_spine.json",
+        "mass_references.json",
+        "source_stages.json",
+        "target_references.json",
+    }
+
+
 def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> None:
     spec = load_country_spec("be")
 
     assert spec.sources is not None
-    assert tuple(spec.sources.stage_map()) == ("silc_load",)
+    assert tuple(spec.sources.stage_map()) == ("load_populace_us_support_pool",)
     assert spec.geography_spine is not None
     assert spec.geography_spine.geography_spine.stage == "clone_assign_communes"
     assert spec.gates is not None
     assert spec.release_contract is not None
     assert spec.release_contract.artifact_repo_private
+    assert spec.release_contract.artifact_repo == "policyengine/populace-be-private"
+    assert not spec.release_contract.licence_restricted
+    assert spec.release_contract.public_artifacts == ()
     assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
+        "axiom_input_closure.json",
+        "axiom_rules_bindings.json",
+        "calibration_bindings.json",
+        "calibration_settings.json",
+        "chronicle_feed.json",
+        "concept_mapping.json",
+        "donor_profile.json",
         "gates.json",
+        "geography_assignment.json",
         "geography_spine.json",
+        "holdout_references.json",
+        "mass_references.json",
+        "money_normalization.json",
+        "precal_references.json",
+        "quantile_surfaces.json",
+        "receipt_contract.json",
+        "reference_aging.json",
+        "reference_intervals.json",
+        "reference_inventory.json",
+        "reference_profiles.json",
+        "reference_selection.json",
         "release_contract.json",
+        "scenarios.json",
         "source_stages.json",
         "target_references.json",
+        "transport_atomic_geography_support.json",
+        "transport_graph.json",
+        "transport_inputs.json",
+        "unit_declarations.json",
     }
 
 
@@ -221,26 +312,61 @@ def test_nz_generation_zero_views_come_from_the_country_spec_seam() -> None:
     assert not spec.release_contract.artifact_repo_private
     assert {row.path for row in spec.resource_rows if row.kind == "legacy_json"} == {
         "as_area_crosswalk.json",
+        "as_encoding.json",
         "as_rate_bridge.json",
+        "atomic_geography_support.json",
         "axiom_input_closure.json",
         "axiom_rules_bindings.json",
+        "benefit_gross_up.json",
         "benefit_unit_rule.json",
+        "calibration_bindings.json",
+        "calibration_settings.json",
+        "chronicle_feed.json",
+        "concept_mapping.json",
         "currency_bridge.json",
+        "donor_profile.json",
+        "earnings_bands.json",
+        "entitlement_graph.json",
         "export_contract.json",
+        "export_replay_bindings.json",
+        "family_reconciliation.json",
+        "gap_annualisation.json",
         "gates.json",
+        "geography_assignment.json",
         "geography_spine.json",
+        "holdout_comparator_bindings.json",
         "holdout_references.json",
+        "income_diagnostic_references.json",
+        "income_measurements.json",
+        "mass_references.json",
+        "money_normalization.json",
+        "money_normalization_hold_fixed.json",
+        "msd_benefit_rates_20260401.json",
+        "msd_pre_activation_reconciliation.json",
         "precal_references.json",
+        "precalibration_stages.json",
+        "reference_aging.json",
+        "reference_intervals.json",
+        "reference_inventory.json",
+        "reference_profiles.json",
+        "reference_selection.json",
+        "receipt_contract.json",
         "release_contract.json",
+        "rent_bands.json",
+        "reporting_classifiers.json",
         "scenarios.json",
         "source_stages.json",
         "target_references.json",
+        "transport_atomic_geography_support.json",
+        "transport_graph.json",
+        "transport_inputs.json",
     }
 
 
 @pytest.mark.parametrize(
     ("before", "after", "field"),
     [
+        ("phase: legacy", "phase: f3", "phase"),
         (
             "kernel:clone_assign_communes",
             "kernel:assign_uk_geography_ladder",
@@ -264,13 +390,13 @@ def test_nz_generation_zero_views_come_from_the_country_spec_seam() -> None:
             "assignment/validation/vintage_refusal",
         ),
         (
-            "universe: commune_within_nuts1",
             "universe: commune_nationally",
+            "universe: commune_within_nuts1",
             "assignment/draw/universe",
         ),
         (
+            "- assigned_commune_complete",
             "- source_nuts1_preserved",
-            "- source_nuts1_warning",
             "assignment/assertions/source_nuts1_preserved",
         ),
     ],
@@ -295,16 +421,18 @@ def test_be_typed_geography_drift_from_legacy_evidence_refuses(
     assert field in str(error.value)
 
 
-def test_be_smoke_build_refuses_without_gated_inputs_and_stage_bindings() -> None:
+def test_be_smoke_build_refuses_without_pinned_inputs_and_stage_bindings() -> None:
     """Compile succeeds, but the repository has no honest runnable BE stage map."""
 
     spec = load_country_spec("be")
     compiled = compile_spec(spec.resolved_spec)
     assert compiled.spec_binding.country == "be"
 
-    silc_stage = spec.sources.stage_map()["silc_load"]
-    assert {artifact["kind"] for artifact in silc_stage.artifacts} == {
-        "restricted_microdata"
+    donor_stage = spec.sources.stage_map()["load_populace_us_support_pool"]
+    assert {artifact["kind"] for artifact in donor_stage.artifacts} == {
+        "public_microdata",
+        "public_aggregate_reference",
+        "public_parameter_reference",
     }
     build_package = _TEST_PATHS.package / "src/microcosm/build"
     assert not (build_package / "be_runtime").exists()
@@ -312,7 +440,7 @@ def test_be_smoke_build_refuses_without_gated_inputs_and_stage_bindings() -> Non
     with pytest.raises(
         ValueError,
         match=(
-            r"missing \['silc_load', 'clone_assign_communes'\].*"
+            r"missing \['load_populace_us_support_pool', 'clone_assign_communes'\].*"
             r"There are no stubs or fallbacks"
         ),
     ):
@@ -342,6 +470,38 @@ def test_am_smoke_build_refuses_without_harvests_and_stage_bindings() -> None:
         match=(
             r"missing \['load_populace_us_support_pool', 'assign_am_marz', "
             r"'clone_assign_communities'\].*There are no stubs or fallbacks"
+        ),
+    ):
+        country_stage_plan(spec, {})
+
+
+def test_ca_stage_plan_refuses_without_stage_bindings() -> None:
+    """Compile succeeds, and the stage plan refuses without CA stage bindings.
+
+    This proves the bindings are missing, not that the donor pin is enforced:
+    ``country_stage_plan`` does not read the donor coordinates. PR 2 tests
+    donor-pin enforcement when it binds the executable loader.
+    """
+
+    spec = load_country_spec("ca")
+    compiled = compile_spec(spec.resolved_spec)
+    assert compiled.spec_binding.country == "ca"
+    assert not compiled.producer_graph.present
+    assert compiled.nodes == ()
+
+    stages = spec.sources.stage_map()
+    assert {
+        artifact["kind"]
+        for artifact in stages["load_populace_us_support_pool"].artifacts
+    } == {"public_microdata"}
+    build_package = _TEST_PATHS.package / "src/microcosm/build"
+    assert not (build_package / "ca_runtime").exists()
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"missing \['load_populace_us_support_pool', 'assign_ca_provinces'\].*"
+            r"There are no stubs or fallbacks"
         ),
     ):
         country_stage_plan(spec, {})

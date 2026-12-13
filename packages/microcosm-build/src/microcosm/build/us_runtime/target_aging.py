@@ -46,6 +46,13 @@ Factor policy (priority order):
 4. **Counts stay raw.** Return/claim counts (``measure_mode ==
    "indicator_sum"``) and population counts are never aged here; a growing
    nominal aggregate does not imply a growing return count.
+5. **Declared stocks stay raw.** A target whose metadata declares
+   ``period_alignment`` as one of :data:`DECLARED_UNAGED_PERIOD_ALIGNMENTS`
+   is a stock the build carries at its source reference date (Federal Student
+   Aid's loan portfolio, microcosm#1074): no income-growth series describes
+   it, so it is neither aged nor a period-contract violation, and the
+   declaration is recorded as its ``aging_factor_source``. Only targets that
+   declare it are affected, so the policy for every other target is unchanged.
 
 A target is only aged when both the build-year and the source-year projection
 facts of the chosen series are present in the feed. Otherwise it is left at
@@ -57,16 +64,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from microcosm.build.target_adjustments import AGING, AdjustedTarget, Rescale, adjust
 from microcosm.calibrate import TargetRegistry, TargetSpec
 
 __all__ = [
     "AGING_MODEL_ID",
     "AGING_MODEL_VERSION",
+    "DECLARED_UNAGED_PERIOD_ALIGNMENTS",
     "PeriodContractError",
     "PeriodContractViolation",
     "age_us_dollar_targets",
     "enforce_period_contract",
     "find_period_contract_violations",
+    "rebased",
+    "rebased_period",
 ]
 
 # The named, versioned Microcosm-side alignment model (PolicyEngine/ledger#71).
@@ -74,6 +85,13 @@ __all__ = [
 # consumer-artifact hash changes when it does — only Microcosm build outputs.
 AGING_MODEL_ID = "cbo_growth_factor_aging"
 AGING_MODEL_VERSION = "1.2.0"
+
+#: ``period_alignment`` declarations that keep a dollar target at its source
+#: reference date by design (factor policy 5). Each names a stock whose level
+#: the build carries as of that date; none is a silent cross-period read.
+DECLARED_UNAGED_PERIOD_ALIGNMENTS: frozenset[str] = frozenset(
+    {"stock_at_source_reference_date"}
+)
 
 
 # CBO income-by-source ``groupby_value_id`` for the AGI projection series. This
@@ -133,7 +151,9 @@ _TARGET_ROLE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "nipa_proprietors_income": "net_business_income",
     # W-2 Box 7 social security tips (microcosm#451 item 3): tips are a wage
     # component, and the fact's TY2020 vintage predates the CBO projection
-    # span, so the wages series' SOI actuals provide the chained bridge.
+    # span, so the wages series' SOI actuals provide the chained bridge. The
+    # feed's ty2023 tips row is the same TY2020 cell restamped; source_vintage
+    # sets its source_period back to 2020 so it takes this chain too.
     "w2_social_security_tips_total": "wages_and_salaries",
 }
 
@@ -249,14 +269,10 @@ def find_period_contract_violations(
         if metadata.get("period_contract_waiver"):
             continue
         # The period the value is AT: a rebased row's value sits at its
-        # control's period (``uprating_to_period``), the period _age_spec ages
+        # control's period (:func:`rebased_period`), the period _age_spec ages
         # it from. A state AGI band rebased onto an older state total
         # (microcosm#940) is a row whose two periods differ.
-        uprated_to = (
-            metadata.get("uprating_to_period")
-            if "uprating_factor" in metadata
-            else None
-        )
+        uprated_to = rebased_period(spec)
         fact_period = (
             uprated_to
             or metadata.get("source_period")
@@ -328,8 +344,8 @@ def _age_spec(
     build_period_key: int | None,
 ) -> TargetSpec:
     aged_to = str(target_period)
-    if "uprating_factor" in spec.metadata:
-        stamped = spec.metadata.get("uprating_to_period")
+    stamped = rebased_period(spec)
+    if rebased(spec):
         if stamped is not None and _period_year(str(stamped)) is None:
             # Applies to EVERY uprated row — counts and non-USD rows
             # included: they never age, but a microcosm-authored stamp that
@@ -353,17 +369,16 @@ def _age_spec(
             aging_factor_source=not_ageable_reason,
         )
 
-    # An uprated row's value sits wherever the uprating pass landed it
-    # (``uprating_to_period`` — the rebase control's period, not the build
-    # period); age the remaining links from there. A row uprated all the way
-    # to the build period falls through to source_equals_build with factor
-    # one, and a row stopped at an earlier control (the Build N
-    # net-capital-gains cross-vintage defect) receives exactly the missing
-    # links. Unrebased rows age from their source period as before.
+    # An uprated row's value sits wherever the uprating pass landed it (its
+    # control's period, :func:`rebased_period`, not the build period); age the
+    # remaining links from there. A row uprated all the way to the build
+    # period falls through to source_equals_build with factor one, and a row
+    # stopped at an earlier control (the Build N net-capital-gains
+    # cross-vintage defect) receives exactly the missing links. Unrebased rows
+    # age from their source period as before.
     source_period = str(
-        spec.metadata.get("uprating_to_period")
-        or spec.metadata.get("source_period", "")
-        if "uprating_factor" in spec.metadata
+        stamped or spec.metadata.get("source_period", "")
+        if rebased(spec)
         else spec.metadata.get("source_period", "")
     )
     source_period_key = _period_year(source_period)
@@ -416,24 +431,13 @@ def _age_spec(
         )
 
     factor, factor_source = factor_result
-    aged = _with_aging_metadata(
-        replace(spec, value=spec.value * factor),
+    return _with_aging_metadata(
+        spec,
         basis="projection",
         source_period=source_period,
         aged_to=aged_to,
         aging_factor=factor,
         aging_factor_source=factor_source,
-    )
-    # The alignment declaration: which named, versioned model computed this
-    # level (PolicyEngine/ledger#71 — the declaration Ledger records but
-    # never executes).
-    return replace(
-        aged,
-        metadata={
-            **dict(aged.metadata),
-            "alignment_model_id": AGING_MODEL_ID,
-            "alignment_model_version": AGING_MODEL_VERSION,
-        },
     )
 
 
@@ -454,6 +458,9 @@ def _not_ageable_reason(spec: TargetSpec) -> str | None:
     metadata = spec.metadata
     if metadata.get("measure_mode") != "sum":
         return "not_dollar_amount"
+    alignment = metadata.get("period_alignment", "")
+    if alignment in DECLARED_UNAGED_PERIOD_ALIGNMENTS:
+        return alignment
     unit = metadata.get("ledger_measure_unit", "")
     if unit and unit != "usd":
         return "not_usd_unit"
@@ -652,16 +659,67 @@ def _with_aging_metadata(
     aging_factor: float,
     aging_factor_source: str,
 ) -> TargetSpec:
-    metadata = {
-        **dict(spec.metadata),
+    """Age ``spec`` by ``aging_factor``, its last rescale (one, when not aged).
+
+    The record of the rescale is the aging diagnostics, and for a projected
+    level the alignment declaration: which named, versioned model computed
+    it (PolicyEngine/ledger#71, the declaration Ledger records but never
+    executes). A projected level sits at ``aged_to``; any other value keeps
+    its period.
+    """
+
+    projected = basis == "projection"
+    record = {
         "basis": basis,
         "aged_to": aged_to,
         "aging_factor": _format_float(aging_factor),
         "aging_factor_source": aging_factor_source,
     }
     if source_period:
-        metadata["source_period"] = source_period
-    return replace(spec, metadata=metadata)
+        record["source_period"] = source_period
+    if projected:
+        record["alignment_model_id"] = AGING_MODEL_ID
+        record["alignment_model_version"] = AGING_MODEL_VERSION
+    return adjust(
+        spec,
+        Rescale(
+            rule=AGING_MODEL_ID,
+            factor=aging_factor,
+            control=aging_factor_source,
+            to_period=aged_to if projected else None,
+            kind=AGING,
+        ),
+        record=record,
+    )
+
+
+def rebased(spec: TargetSpec) -> bool:
+    """Whether a control left a target's value at a period of its own.
+
+    A typed target (:class:`~microcosm.build.target_adjustments.AdjustedTarget`)
+    answers from its control. A plain one, from a saved registry or one that a
+    test writes, answers from the ``uprating_factor`` that such a control's
+    record writes.
+    """
+
+    if isinstance(spec, AdjustedTarget):
+        control = spec.control_rescale
+        return control is not None and control.to_period is not None
+    return "uprating_factor" in spec.metadata
+
+
+def rebased_period(spec: TargetSpec) -> str | None:
+    """The period at which a control left a target's value, or ``None``.
+
+    ``None`` when no control moved the value (:func:`rebased`). A plain
+    target gives the ``uprating_to_period`` of its record.
+    """
+
+    if not rebased(spec):
+        return None
+    if isinstance(spec, AdjustedTarget):
+        return spec.control_rescale.to_period
+    return spec.metadata.get("uprating_to_period")
 
 
 def _period_year(value: object) -> int | None:
@@ -678,15 +736,27 @@ def _period_year(value: object) -> int | None:
     if isinstance(value, int):
         return value if 1900 <= value <= 2100 else None
     label = str(value).strip().lower().replace("-", "_")
-    for prefix in ("month", "tax_year_", "calendar_year_", "fiscal_year_"):
+    for prefix in (
+        "month",
+        "tax_year",
+        "calendar_year",
+        "fiscal_year",
+        "academic_year",
+    ):
         if label.startswith(prefix):
-            label = label[len(prefix) :]
-            break
-    if label[:2] in {"ty", "cy", "fy"}:
-        label = label[2:]
+            suffix = label[len(prefix) :].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
+                break
+    else:
+        if label[:2] in {"ty", "cy", "fy", "ay"}:
+            suffix = label[2:].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
     head = label.split("_", maxsplit=1)[0]
     if head.isdigit() and len(head) == 4:
-        return int(head)
+        year = int(head)
+        return year if 1900 <= year <= 2100 else None
     return None
 
 

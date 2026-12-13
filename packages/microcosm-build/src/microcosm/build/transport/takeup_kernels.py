@@ -43,7 +43,7 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
-from . import graph_inputs, target_kernels, weight_quality
+from . import artifact_types, graph_inputs, target_kernels, weight_quality
 from .artifact_types import CELL_DIAGNOSTICS_TYPE
 from .graph_inputs import (
     canonical_document_param,
@@ -608,6 +608,9 @@ class TakeupGapKernel(KernelBase):
     _optional = frozenset(
         {
             "facts_sha256",
+            "chronicle_feed_pin",
+            "reference_resolution",
+            "reference_selection",
             "annualisation_sha256",
             "source_household_column",
             "cell_support",
@@ -658,6 +661,24 @@ class TakeupGapKernel(KernelBase):
             sha256_param(context, self.ref, "annualisation_sha256")
         references = parse_reference_document(document, country=country)
         factors = canonical_document_param(context, self.ref, "annualisation_factors")
+        reference_selection = (
+            canonical_document_param(context, self.ref, "reference_selection")
+            if "reference_selection" in context.params
+            else None
+        )
+        if reference_selection is not None:
+            target_kernels.validate_exemptions(
+                document,
+                reference_selection,
+                selected={name: (context.node.id,) for name in factors},
+            )
+            exempt_names = {
+                row["name"]
+                for row in target_kernels.exemption_rows(reference_selection)
+            }
+            references = tuple(
+                ref for ref in references if ref.name not in exempt_names
+            )
         names = {reference.name for reference in references}
         if set(factors) != names:
             raise ValueError(
@@ -685,6 +706,17 @@ class TakeupGapKernel(KernelBase):
                 if "facts_sha256" in context.params
                 else None
             ),
+            feed_pin=(
+                canonical_document_param(context, self.ref, "chronicle_feed_pin")
+                if "chronicle_feed_pin" in context.params
+                else None
+            ),
+            reference_resolution=(
+                canonical_document_param(context, self.ref, "reference_resolution")
+                if "reference_resolution" in context.params
+                else None
+            ),
+            reference_selection=reference_selection,
         )
         surface = decode_target_surface(surface_payload)
         problem = target_kernels._compiled_problem(
@@ -850,7 +882,13 @@ class TakeupBandsKernel(KernelBase):
 
     def implementation_hash(self) -> str:
         return source_hash(
-            type(self), graph_inputs, dependencies=self.capabilities.dependencies
+            type(self),
+            graph_inputs,
+            # The kernel decodes its scenario tables and encodes its bands as
+            # canonical JSON, and checks its document parameters' spelling
+            # through the encoder (microcosm#931).
+            canonical_json,
+            dependencies=self.capabilities.dependencies,
         )
 
     def run(self, context: KernelContext) -> KernelResult:
@@ -969,7 +1007,16 @@ class TakeupCellDiagnosticsKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
-        return source_hash(type(self), decode_cell_diagnostics, graph_inputs)
+        return source_hash(
+            type(self),
+            decode_cell_diagnostics,
+            graph_inputs,
+            # The kernel types its output (artifact_types), and decodes its
+            # scenario tables and encodes its output as canonical JSON
+            # (microcosm#931).
+            artifact_types,
+            canonical_json,
+        )
 
     def run(self, context: KernelContext) -> KernelResult:
         require_params(context, self.ref, required=frozenset({"artifact_scenarios"}))

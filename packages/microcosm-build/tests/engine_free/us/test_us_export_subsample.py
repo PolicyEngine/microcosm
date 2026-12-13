@@ -9,15 +9,19 @@ written H5 end to end:
   its source weights (relative tolerance 1e-9);
 - certainty households are always selected and keep their source weights;
 - determinism given the seed, and invariance to the source's row order;
-- each stratum draws ``max(1, floor(p * N))`` of its ``N`` non-certainty
-  households, and ``p = 1`` selects everything at unchanged weights;
+- each stratum draws ``min(N, max(2, floor(p * N)))`` of its ``N``
+  non-certainty households, and ``p = 1`` selects everything at unchanged
+  weights;
 - the chunked H5 path realizes the same tables and weights as the in-memory
-  ``Frame.select`` reference path (differential).
+  ``Frame.select`` reference path (differential);
+- the receipt names the commit the tool was loaded from, not the worktree's
+  HEAD when the receipt is written.
 """
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import hashlib
 import math
 import sys
 from pathlib import Path
@@ -338,6 +342,36 @@ def test_sample_export_writes_a_verified_subsample(sampler, tmp_path) -> None:
     assert (tmp_path / "export-sample" / sampler.RECEIPT_FILENAME).exists()
 
 
+def test_the_receipt_names_the_commit_the_sampler_loaded_from(
+    sampler, tmp_path, monkeypatch
+) -> None:
+    """A draw can outlive its worktree's HEAD. The receipt keeps the state
+    read when the tool loaded, with the file's sha256, and the state when the
+    receipt is written, flagging a move between them (the microcosm packages
+    imported in between would then come from either state)."""
+    frame = synthetic_export_frame(60, seed=3, rare_households=(4, 41))
+    with monkeypatch.context() as unmoved:
+        pin_git_state_at_load(unmoved, sampler)
+        _, still = sample_synthetic(sampler, tmp_path, frame, fraction=0.25, name="a")
+    # Outside a git checkout there is no state to compare.
+    unmoved = False if sampler._TOOL_SOURCE["commit"] is not None else None
+    assert still["tool_source"]["moved_since_load"] is unmoved
+
+    move_head_after_load(monkeypatch)
+    _, receipt = sample_synthetic(sampler, tmp_path, frame, fraction=0.25, name="b")
+    source = receipt["tool_source"]
+    assert {key: source[key] for key in LOAD_STATE_FIELDS} == sampler._TOOL_SOURCE
+    assert source["commit"] != LATER_HEAD
+    assert source["commit_at_write"] == LATER_HEAD
+    assert source["dirty_at_write"] is False
+    assert source["changes_sha256_at_write"] is None
+    # Outside a git checkout there is no load state to compare with.
+    expected = True if source["commit"] is not None else None
+    assert source["moved_since_load"] is expected
+    tool = Path(sampler.__file__).read_bytes()
+    assert source["sha256"] == hashlib.sha256(tool).hexdigest()
+
+
 def test_h5_path_matches_the_frame_reference_path(sampler, tmp_path) -> None:
     """Differential: the chunked H5 path and ``Frame.select`` agree."""
     frame = synthetic_export_frame(40, seed=7, rare_households=(2,))
@@ -472,6 +506,163 @@ def test_verification_catches_a_writer_that_drops_a_column(sampler, tmp_path) ->
             refuse_denied=False,
             size_certainty_multiplier=0.0,
         )
+
+
+def _sample_written_export(sampler, source: Path, out_dir: Path, **options) -> dict:
+    """Sample a written synthetic export at half, engine-free; return the receipt."""
+    return sampler.sample_export(
+        source,
+        out_dir,
+        fraction=0.5,
+        seed=0,
+        probes=fixture_sampler_probes(),
+        refuse_denied=False,
+        size_certainty_multiplier=0.0,
+        **{"write_dataset": write_table_h5, **options},
+    )
+
+
+def test_a_dropped_column_is_left_out_of_the_verified_subsample(
+    sampler, tmp_path
+) -> None:
+    """A published export can store a column a later export contract refuses
+    (``has_marketplace_health_coverage``, now formula-owned). ``drop_columns``
+    leaves it out of the subsample, the post-write check expects exactly that
+    column to be absent, and the receipt records it."""
+    frame = synthetic_export_frame(30, seed=5)
+    source = tmp_path / "src" / "populace_us_2024.h5"
+    source.parent.mkdir()
+    write_table_h5(frame, source)
+    receipt = _sample_written_export(
+        sampler, source, tmp_path / "out", drop_columns=("age",)
+    )
+    written = load_table_h5(Path(receipt["output"]["path"]))
+    assert "age" not in written.table("person").columns
+    assert set(written.table("person").columns) == set(
+        frame.table("person").columns
+    ) - {"age"}
+    for entity in ("household", "tax_unit", "spm_unit", "family", "marital_unit"):
+        assert set(written.table(entity).columns) == set(frame.table(entity).columns)
+    assert receipt["output"]["dropped_columns"] == {"person": ["age"]}
+    assert receipt["verification"]["passed"]
+
+
+def test_a_subsample_with_no_dropped_columns_records_none(sampler, tmp_path) -> None:
+    frame = synthetic_export_frame(12, seed=5)
+    source = tmp_path / "src" / "populace_us_2024.h5"
+    source.parent.mkdir()
+    write_table_h5(frame, source)
+    receipt = _sample_written_export(sampler, source, tmp_path / "out")
+    assert receipt["output"]["dropped_columns"] == {}
+
+
+def test_verification_catches_a_writer_that_keeps_a_dropped_column(
+    sampler, tmp_path
+) -> None:
+    frame = synthetic_export_frame(20, seed=2)
+    source = tmp_path / "src" / "populace_us_2024.h5"
+    source.parent.mkdir()
+    write_table_h5(frame, source)
+    source_ages = frame.table("person").set_index("person_id")["age"]
+
+    def writer_keeping_age(sample, path, period):
+        write_table_h5(sample, path, period)
+        with pd.HDFStore(str(path)) as store:
+            person = store["person"]
+            person["age"] = source_ages.reindex(person["person_id"]).to_numpy()
+            store.put("person", person, format="table", data_columns=True)
+
+    with pytest.raises(AssertionError, match="stored columns differ"):
+        _sample_written_export(
+            sampler,
+            source,
+            tmp_path / "out",
+            drop_columns=("age",),
+            write_dataset=writer_keeping_age,
+        )
+
+
+@pytest.mark.parametrize(
+    ("column", "message"),
+    [
+        ("not_a_stored_column", "no table of .* stores"),
+        ("household_weight", "the household weight"),
+        ("household_id", "an id or membership column"),
+        ("tax_unit_id", "an id or membership column"),
+        ("person_id", "an id or membership column"),
+        ("person_spm_unit_id", "an id or membership column"),
+    ],
+)
+def test_dropping_an_unstored_weight_or_id_column_is_refused(
+    sampler, tmp_path, column, message
+) -> None:
+    frame = synthetic_export_frame(10, seed=1)
+    source = tmp_path / "src" / "populace_us_2024.h5"
+    source.parent.mkdir()
+    write_table_h5(frame, source)
+    out_dir = tmp_path / "out"
+    with pytest.raises(ValueError, match=message):
+        _sample_written_export(sampler, source, out_dir, drop_columns=(column,))
+    assert not (out_dir / "populace_us_2024.h5").exists()
+
+
+def _linked_export(tmp_path: Path, frame) -> Path:
+    """A synthetic export laid out as the Hugging Face cache stores one: a
+    snapshot's ``populace_us_2024.h5`` linked to a blob named by its hash."""
+    blob = tmp_path / "blobs" / "5f0c2a9e71d4"
+    blob.parent.mkdir()
+    write_table_h5(frame, blob)
+    link = tmp_path / "snapshot" / "populace_us_2024.h5"
+    link.parent.mkdir()
+    link.symlink_to(blob)
+    return link
+
+
+def test_the_subsample_takes_the_name_its_export_was_given(sampler, tmp_path) -> None:
+    link = _linked_export(tmp_path, synthetic_export_frame(12, seed=6))
+    receipt = _sample_written_export(sampler, link, tmp_path / "out")
+    assert Path(receipt["output"]["path"]) == (
+        (tmp_path / "out").resolve() / "populace_us_2024.h5"
+    )
+
+
+def test_a_subsample_written_over_its_exports_link_is_refused(
+    sampler, tmp_path
+) -> None:
+    link = _linked_export(tmp_path, synthetic_export_frame(12, seed=6))
+    with pytest.raises(ValueError, match="overwrite its source"):
+        _sample_written_export(sampler, link, link.parent)
+    assert link.is_symlink()
+
+
+class _SampleExportCalledError(Exception):
+    pass
+
+
+def test_the_cli_passes_every_dropped_column(sampler, tmp_path, monkeypatch) -> None:
+    passed: dict = {}
+
+    def record_options(*arguments, **options):
+        passed.update(options)
+        raise _SampleExportCalledError
+
+    monkeypatch.setattr(sampler, "sample_export", record_options)
+    with pytest.raises(_SampleExportCalledError):
+        sampler.main(
+            [
+                "--export",
+                str(tmp_path / "populace_us_2024.h5"),
+                "--out",
+                str(tmp_path / "out"),
+                "--fraction",
+                "0.05",
+                "--drop-column",
+                "has_marketplace_health_coverage",
+                "--drop-column",
+                "age",
+            ]
+        )
+    assert passed["drop_columns"] == ("has_marketplace_health_coverage", "age")
 
 
 # ---------------------------------------------------------------------------
