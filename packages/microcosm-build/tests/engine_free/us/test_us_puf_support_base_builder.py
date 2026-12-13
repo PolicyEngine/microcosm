@@ -853,6 +853,7 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     builder = _load_support_builder_module()
     args = _raw_stage_args(builder, tmp_path)
     source = _raw_asec_frame()
+    source.table("person")["TRDINT_VAL"] = [0, 100, 300]
     before = frame_identity(source)
     monkeypatch.setattr(
         builder,
@@ -891,6 +892,7 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
+    assert raw.table("person")["TRDINT_VAL"].tolist() == [0, 100, 300]
     assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
     assert all(
         mapping["operation"] == "exact_source_join"

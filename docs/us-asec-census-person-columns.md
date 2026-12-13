@@ -15,9 +15,9 @@ The base pools three processed CPS ASEC inputs, pinned in
 | 2024 | `census_cps_2024.h5` | `ec36604c…` | 142,125 | 18 of 18 |
 
 Added 2026-09-27: income year 2025 (`census_cps_2025.h5`, `4c5a3218…`,
-134,729 person rows) carries all 18 recodes and every reviewed column below;
-in a default-pool (2023-2025) source construction the restore added nothing
-for 2025 and verified all 11 reviewed columns equal to `pppub26.csv`. Income
+134,729 person rows) carries all 18 recodes. In the 2023–2025 pool at that
+time, the restore added nothing for 2025 and verified all 11 columns then
+under review against `pppub26.csv`. Income
 year 2022 has left the default pool (`docs/us-asec-source-pins.md`).
 
 The 2022 and 2023 files were extracted with an older column list. Besides 16
@@ -79,8 +79,7 @@ The restoration refuses any of the following:
 - `PH_SEQ`, `P_SEQ`, `A_LINENO` or `A_AGE` disagree after the join.
 - A reviewed column the H5 already carries has missing or non-integer values,
   or differs from the member on any row. Such a column is never overwritten.
-  On 2024, where the H5 carries all eleven, this check validates the join on
-  real data.
+  The original 2024 check verified all eleven columns reviewed for #720.
 - Any existing H5 column changes position, dtype or value. This condition is
   checked explicitly, not asserted.
 
@@ -116,11 +115,37 @@ the column.
 `CENSUS_TAX_ID` was never appended: the extractor derives it, and the Census
 files do not carry it.
 
+The current review covers 22 columns. Twelve come from the original receipt,
+two describe industry (#719), six support ESI premiums (#454), one identifies
+unmarried partners (#38) and one measures interest outside retirement accounts
+(#2094).
+
 Beyond that receipt, `WEIND` and `WEMIND` (industry of the longest job last
 year) are restored for #719, read by `org_wages.derive_us_org_occupation_inputs`.
 No H5 vintage carries them, so every vintage gets them from its member, and
 each vintage is checked against the industry identities. See
 [`us-work-experience-columns.md`](us-work-experience-columns.md).
+
+## Interest outside retirement accounts (#2094)
+
+Census reports total interest as `INT_VAL = TRDINT_VAL + RINT_VAL1 + RINT_VAL2`.
+The two `RINT` amounts accrue inside retirement accounts.
+`cps_carried._interest_outside_retirement_accounts` reads `TRDINT_VAL` so
+`derive_us_cps_carried_inputs` applies the 0.680 taxable share only to
+interest outside those accounts.
+
+The restore reads integer dollars from the pinned person member for each
+income year from 2022 through 2025. The reader rejects missing, negative or
+fractional outside amounts and any amount above the reported total.
+An existing `taxable_interest_income` stays unchanged. A table without either
+raw column still defaults to zero.
+
+Both PUF support paths use the restored source frame. The multispine pool
+reads its raw checkpoint and derives interest on CPS rows only. Regenerate
+an older raw checkpoint that has only `INT_VAL`. For a survey backcast,
+pass that year's pinned `census_person_source` to `read_asec_year_frame`
+if the processed file has `INT_VAL` alone. Without `TRDINT_VAL`, the reader
+refuses to derive taxable interest from the total.
 
 ## Real-data evidence (2026-09-23, commit `39b8e7b63`)
 

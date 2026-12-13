@@ -25,12 +25,11 @@ role stage uses. :func:`restore_asec_census_person_columns` appends, per
 vintage and before any pooling, every reviewed column the H5 lacks, read from
 that vintage's pinned person member by exact ``PERIDNUM`` identity. It never
 predicts, imputes or defaults a value, and it never overwrites a column the H5
-carries: such a column is instead checked equal to the archive, which on the
-2024 vintage (where the H5 carries all of them) validates the join on real
-data. See ``docs/us-asec-census-person-columns.md`` for the review.
+carries. It checks each such column against the archive.
+See ``docs/us-asec-census-person-columns.md`` for the review.
 
-Reviewed columns and their build readers (grep of ``packages/*/src`` and
-``tools/`` on 2026-09-23; a column is restored only if a build reader exists):
+The 22 reviewed columns and their build readers follow. A column is
+restored only if a build reader exists.
 
 ======================  ======================================================
 Column                  Build reader
@@ -62,6 +61,8 @@ Column                  Build reader
 ``WEIND``               ``org_wages.derive_us_org_occupation_inputs`` ->
                         ``detailed_industry_recode`` (#719)
 ``WEMIND``              same -> ``major_industry_recode`` (#719)
+``TRDINT_VAL``          ``cps_carried._interest_outside_retirement_accounts``
+                        -> ``taxable_interest_income`` (#2094)
 ======================  ======================================================
 
 The other twelve columns the 2026-08-23 offline fix appended are not
@@ -156,7 +157,7 @@ class AsecCensusPersonColumn:
 
     name: str
     #: Census codes the column may take; ``None`` admits any integer
-    #: (``PTOTVAL`` is a signed dollar amount).
+    #: (``PTOTVAL`` is signed, the ``TRDINT_VAL`` reader checks its lower bound).
     domain: frozenset[int] | None
     readers: tuple[str, ...]
 
@@ -372,6 +373,14 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
             "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
         ),
     ),
+    AsecCensusPersonColumn(
+        "TRDINT_VAL",
+        None,
+        (
+            "microcosm.build.us_runtime.cps_carried."
+            "_interest_outside_retirement_accounts -> taxable_interest_income",
+        ),
+    ),
 )
 ASEC_CENSUS_PERSON_COLUMN_NAMES: tuple[str, ...] = tuple(
     column.name for column in ASEC_CENSUS_PERSON_COLUMNS
@@ -425,13 +434,19 @@ ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingPro
 ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX: MappingProxyType[str, str] = (
     MappingProxyType(
         {
-            column: (
-                "Industry of the longest job last year (#719): the county-file "
-                "person schema carries industry with occupation (POCCU2) on "
-                "every record. No H5 vintage carries it, not even 2024, so "
-                "every vintage restores it from its pinned member."
-            )
-            for column in ("WEIND", "WEMIND")
+            **dict.fromkeys(
+                ("WEIND", "WEMIND"),
+                (
+                    "Industry of the longest job last year (#719): the county-file "
+                    "person schema carries industry with occupation (POCCU2) on "
+                    "every record. No H5 vintage carries it, not even 2024, so "
+                    "every vintage restores it from its pinned member."
+                ),
+            ),
+            "TRDINT_VAL": (
+                "Interest outside retirement accounts (#2094). INT_VAL also "
+                "includes interest credited inside retirement accounts."
+            ),
         }
     )
 )

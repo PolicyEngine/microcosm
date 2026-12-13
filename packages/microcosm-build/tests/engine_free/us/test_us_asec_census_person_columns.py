@@ -117,6 +117,7 @@ def _member() -> pd.DataFrame:
     # The industry pair is rigid: WEMIND is the major group of WEIND.
     member["WEIND"] = _WEIND
     member["WEMIND"] = [WEIND_TO_WEMIND[code] for code in _WEIND]
+    member["TRDINT_VAL"] = [0, 23, 180, 0, 0, 92, 0, 17]
     return member
 
 
@@ -389,7 +390,7 @@ def test_the_review_places_every_offline_fix_column_exactly_once():
     beyond = set(ASEC_CENSUS_PERSON_COLUMNS_BEYOND_OFFLINE_FIX)
     assert len(restored) == len(ASEC_CENSUS_PERSON_COLUMN_NAMES)
     assert restored.isdisjoint(not_restored)
-    assert beyond == {"WEIND", "WEMIND"}
+    assert beyond == {"WEIND", "WEMIND", "TRDINT_VAL"}
     assert beyond <= restored
     assert beyond.isdisjoint(_RECEIPT_720_ADDED)
     assert (restored - beyond) | not_restored == (
@@ -580,6 +581,9 @@ def _write_asec_h5(path: Path, member: pd.DataFrame, *, carry: bool) -> None:
     person["SPM_ID"] = person["PH_SEQ"]
     person["NOW_GRP"] = 2
     person["NOW_MRK"] = 2
+    person["INT_VAL"] = member["TRDINT_VAL"] + 100
+    for column in ("SS_VAL", "RESNSS1", "RESNSS2", "OI_VAL", "OI_OFF"):
+        person[column] = 0
     if carry:
         for column in ASEC_CENSUS_PERSON_COLUMN_NAMES:
             person[column] = member[column].to_numpy()
@@ -654,11 +658,31 @@ def test_pool_restores_every_vintage_before_the_relationship_recode(pool_inputs)
         by_year[2022]["census_person_columns"],
         by_year[2024]["census_person_columns"],
     )
+    assert "TRDINT_VAL" in old["columns_added"]
+    assert "TRDINT_VAL" in new["columns_verified_equal"]
     assert old["columns_added"] == list(ASEC_CENSUS_PERSON_COLUMN_NAMES)
     assert new["columns_added"] == []
     assert new["columns_verified_equal"] == list(ASEC_CENSUS_PERSON_COLUMN_NAMES)
     partner = person["PERIDNUM"].eq(member.loc[4, "PERIDNUM"])
     assert set(person.loc[partner, "A_EXPRRP"]) == {13}
+
+
+def test_backcast_restores_outside_interest_before_deriving_inputs(
+    pool_inputs, monkeypatch
+):
+    from microcosm.build.us_runtime.survey_backcast import read_asec_year_frame
+
+    member, sources = pool_inputs
+    old = next(source for source in sources if source.year == 2022)
+    monkeypatch.setitem(ASEC_SPM_ROLE_SOURCES, old.year, old.census_person_pin)
+    survey = read_asec_year_frame(
+        old.path, old.year, census_person_source=old.census_person_source
+    )
+    person = survey.frame.table("person")
+    outside = member.set_index("PERIDNUM").loc[person["PERIDNUM"], "TRDINT_VAL"]
+    np.testing.assert_allclose(person["taxable_interest_income"], 0.680 * outside)
+    with pytest.raises(ValueError, match="TRDINT_VAL"):
+        read_asec_year_frame(old.path, old.year)
 
 
 def test_pool_without_a_census_person_source_keeps_the_720_hole(pool_inputs):

@@ -907,6 +907,61 @@ def test_cps_carried_derivations_create_leaf_inputs_not_aggregates() -> None:
     assert pd.api.types.is_bool_dtype(person["receives_wic"])
 
 
+def test_cps_carried_excludes_retirement_account_interest() -> None:
+    frame = _raw_asec_predictor_frame()
+    person = frame.table("person")
+    person["TRDINT_VAL"] = [0, 0, 100]
+    person["RINT_VAL1"] = [600, 0, 100]
+    person["RINT_VAL2"] = [400, 0, 0]
+
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+    assert derived["taxable_interest_income"].tolist() == [0.0, 0.0, 68.0]
+
+
+def test_cps_carried_refuses_total_interest_alone() -> None:
+    frame = _raw_asec_predictor_frame()
+    del frame.table("person")["TRDINT_VAL"]
+    with pytest.raises(ValueError, match=r"INT_VAL.*TRDINT_VAL.*#2094"):
+        derive_us_cps_carried_inputs(frame)
+
+
+def test_cps_carried_can_use_outside_interest_without_the_total() -> None:
+    frame = _raw_asec_predictor_frame()
+    del frame.table("person")["INT_VAL"]
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+    assert derived["taxable_interest_income"].tolist() == [680.0, 0.0, 136.0]
+
+
+@pytest.mark.parametrize("outside", [np.nan, -1, 0.5, 201])
+def test_cps_carried_refuses_invalid_outside_interest_on_one_pooled_row(
+    outside: float,
+) -> None:
+    frame = _raw_asec_predictor_frame()
+    person = frame.table("person")
+    person["source_year"] = [2024, 2024, 2023]
+    person["TRDINT_VAL"] = [1_000, 0, outside]
+    with pytest.raises(ValueError, match="TRDINT_VAL"):
+        derive_us_cps_carried_inputs(frame)
+
+
+def test_cps_carried_preserves_existing_interest_without_outside_amount() -> None:
+    frame = _raw_asec_predictor_frame()
+    person = frame.table("person")
+    del person["TRDINT_VAL"]
+    person["taxable_interest_income"] = [42.0, 0.0, 7.0]
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+    assert derived["taxable_interest_income"].tolist() == [42.0, 0.0, 7.0]
+
+
+def test_cps_carried_defaults_interest_to_zero_without_either_source() -> None:
+    frame = _raw_asec_predictor_frame()
+    person = frame.table("person")
+    del person["TRDINT_VAL"]
+    del person["INT_VAL"]
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+    assert derived["taxable_interest_income"].eq(0).all()
+
+
 def test_cps_carried_derives_reported_enrollment_by_spm_unit() -> None:
     derived = derive_us_cps_carried_inputs(_raw_asec_predictor_frame())
     spm_unit = derived.table("spm_unit")
