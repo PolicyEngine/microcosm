@@ -304,7 +304,7 @@ def test_the_stage_ranks_on_the_declared_tie_break(monkeypatch) -> None:
     )
     assert payload["values"] == (
         "every column copied unchanged, then each copy placed, its council tax "
-        "rescaled and its home read again at its new constituency by "
+        "rescaled and its home read again at its new key by "
         "assign_high_value_copy_areas; every other column stays its parent's"
     )
     with pytest.raises(TypeError, match="seed"):

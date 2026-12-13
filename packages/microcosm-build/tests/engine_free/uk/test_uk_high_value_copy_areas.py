@@ -49,7 +49,9 @@ from microcosm.build.source_lineage import copy_paths
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime import high_value_home_support as hv
 from microcosm.build.uk_runtime.area_home_values import (
+    CELLS_RESOURCE,
     KNOTS_RESOURCE,
+    home_value_keys,
     localise_area_home_values,
 )
 from microcosm.build.uk_runtime.atomic_area_support import IDENTITY_COLUMN
@@ -788,6 +790,7 @@ def test_the_evidence_counts_the_sources_whose_copies_read_their_home_again() ->
     clone_zero = (household[_CLONE] == 0).to_numpy()
     sources = household.loc[moved & clone_zero, "source_household_id"].nunique()
     assert evidence["home_value"] == {
+        "cells": {"resource": CELLS_RESOURCE, "sha256": resources.cells_sha256},
         "knots": {"resource": KNOTS_RESOURCE, "sha256": resources.knots_sha256},
         "regional_reference": {
             "resource": UK_REGIONAL_LAND_VALUES_RESOURCE,
@@ -897,7 +900,10 @@ def _copy_area_gate(frame: Frame):
     assert parameters["rescaled_by_copy_layer"] == {
         "high_value_support": ["council_tax", "council_tax_rebate"]
     }
-    assert parameters["home_values"] == {"knots": KNOTS_RESOURCE}
+    assert parameters["home_values"] == {
+        "cells": CELLS_RESOURCE,
+        "knots": KNOTS_RESOURCE,
+    }
     return uk_stage_health_gate(
         evidence={"stage": parameters["stage"]},
         stage=parameters["stage"],
@@ -915,8 +921,9 @@ def _with_household(frame: Frame, household: pd.DataFrame) -> Frame:
 def test_the_packaged_copy_area_gate_passes_the_stages_own_frame(clones) -> None:
     """The stage's frame, with copies placed in other authorities and other
     constituencies, passes both holds: each copy's bill is its parent's
-    carried to its authority, and each home is its constituency's knots at
-    its kept point."""
+    carried to its authority, and each home is its key's knots at its kept
+    point, its committed (MSOA, band) cell's where it reads one, else its
+    constituency's (microcosm#1521)."""
 
     result = _committed_run(clones)
     household = result.frame.table("household")
@@ -927,6 +934,13 @@ def test_the_packaged_copy_area_gate_passes_the_stages_own_frame(clones) -> None
         != parents["local_authority_code"].to_numpy(dtype=object)
     ).any()
     assert _moved_in_england_and_wales(household).any()
+    # Some toy owners read a committed cell and some fall back.
+    _, source = _committed_keys(household)
+    owners = household["main_residence_value"].to_numpy(dtype=np.float64) > 0
+    seats = _codes(household["constituency_code"])
+    in_england_wales = np.char.startswith(seats, "E") | np.char.startswith(seats, "W")
+    assert (source[owners & in_england_wales] == 1).any()
+    assert (source[owners & in_england_wales] != 1).any()
     passed = _copy_area_gate(result.frame)
     assert passed.passed, passed.failures
     assert passed.details["rescaled"] == {"high_value_support": True}
@@ -960,12 +974,38 @@ def test_the_copy_area_gate_fails_a_moved_copy_that_kept_its_parents_bill() -> N
     assert failed.details["rescaled"] == {"high_value_support": False}
 
 
+def _committed_keys(household: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's text key on the committed value block, as the area home
+    values key it, and its source code: its cell's row where it reads one,
+    else its constituency."""
+
+    from microcosm.build.uk_runtime.area_home_values import (
+        load_committed_area_home_values_resources,
+    )
+
+    row, source = home_value_keys(
+        msoa_code=household["msoa_code"].to_numpy(dtype=object),
+        council_tax_band=household["council_tax_band"].to_numpy(dtype=object),
+        band_observed=household["council_tax_band_observed"].to_numpy(dtype=bool),
+        cells=load_committed_area_home_values_resources().cells,
+    )
+    seat = _codes(household["constituency_code"])
+    key = np.where(source == 1, np.char.add("cell:", row.astype(str)), seat)
+    return key, source
+
+
 def test_the_copy_area_gate_fails_a_moved_copy_that_kept_its_parents_home() -> None:
     result = _committed_run(3)
     household = result.frame.table("household")
     copies = np.flatnonzero(_copies(household))
     parents = _parents(household, _copies(household))
-    moved = np.flatnonzero(_moved_in_england_and_wales(household))
+    # The copies whose key moved: their cell, or their constituency where
+    # they fall back (microcosm#1521).
+    key, _ = _committed_keys(household)
+    parent_key, _ = _committed_keys(parents)
+    seats = _codes(household.loc[_copies(household), "constituency_code"])
+    in_england_wales = np.char.startswith(seats, "E") | np.char.startswith(seats, "W")
+    moved = np.flatnonzero(in_england_wales & (key[copies] != parent_key))
     assert len(moved)
     row = int(copies[moved[0]])
     kept = household.copy()
@@ -976,8 +1016,9 @@ def test_the_copy_area_gate_fails_a_moved_copy_that_kept_its_parents_home() -> N
     assert not failed.passed
     assert failed.failures == (
         "cgt_residential_split: copy_area_agreement: an England and Wales owner's "
-        "main_residence_value is not its constituency_code's knots at its "
-        "main_residence_value_slice_point.",
+        "main_residence_value is not its key's knots at its "
+        "main_residence_value_slice_point: its (msoa_code, council_tax_band) "
+        "cell's, else its constituency_code's.",
     )
     assert failed.details["home_values_on_knots"] is False
     # A frame that carries no kept point cannot be held, and says so by name.

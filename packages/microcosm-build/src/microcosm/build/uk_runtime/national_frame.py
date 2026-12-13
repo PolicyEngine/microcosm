@@ -816,14 +816,15 @@ UK_RELEASE_EXPORT_DROPPED_COLUMNS: Mapping[str, tuple[str, ...]] = {
         # and the split reads them); the engine sums the person balances.
         "cash_isa",
         "stocks_and_shares_isa",
-        # The root's two area-conditioning carriers
+        # The root's IMD decile carrier
         # (frs_spine.FRS_AREA_CONDITIONING_COLUMNS, microcosm#931): each
-        # household's IMD decile within its nation and whether its council
-        # tax band is a band the FRS gives it that its region uses. The
-        # clone-first spine's area assignment reads them; they are no engine
-        # inputs.
+        # household's IMD decile within its nation, which the clone-first
+        # spine's area assignment reads; it is no engine input. The root's
+        # other area-conditioning carrier, council_tax_band_observed, leaves
+        # with the release (microcosm#1521): the household land overlay reads
+        # it to tell a band the survey gave from a placeholder or a drawn one
+        # (terminal_gates.UK_ALLOWED_EXTRA_EXPORT_COLUMNS).
         "imd_decile",
-        "council_tax_band_observed",
         # The council-tax localisation's two carriers (microcosm#931): each
         # bill's provenance from frs_council_tax
         # (frs_council_tax.FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN), which

@@ -5268,12 +5268,23 @@ def _area_home_values_receipt() -> dict:
             "counted_among": "clone_0",
             # Counts as the receipt prints them (receipt_counts.rounded_count).
             "sources_rewritten_by_region": {region: 10 for region in regions},
+            "sources_by_home_value_source": {
+                "msoa_band_cell": 90,
+                "constituency_band_not_observed": 10,
+                "constituency_cell_missing": "<3",
+                "constituency_cell_without_owner_homes": 0,
+            },
             "sources_at_cap": 0,
             "knots_basis_year": 2024,
+            "cells_level": "msoa_council_tax_band",
+            "cells_sha256": "e" * 64,
             "knots_sha256": "c" * 64,
             "knots_level": "constituency",
             "regional_reference_sha256": "d" * 64,
-            "ranking": {"rank_basis": "weighted_slice_within_constituency_and_clone"},
+            "ranking": {
+                "rank_basis": "weighted_slice_within_msoa_band_cell_and_clone",
+                "fallback_rank_basis": "weighted_slice_within_constituency_and_clone",
+            },
             "rank_basis_column": "main_residence_value_rank_basis",
         },
     }
@@ -5332,6 +5343,28 @@ def _area_home_values_gate(receipt: dict):
         ),
         (lambda r: r["area_home_values"].update(knots_basis_year=2023), "basis year"),
         (lambda r: r["area_home_values"].update(knots_level="region"), "level"),
+        # The cells at another level, or no source read off a cell
+        # (microcosm#1521).
+        (
+            lambda r: r["area_home_values"].update(cells_level="msoa"),
+            "cells' level",
+        ),
+        (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=0
+            ),
+            "no source read its cell",
+        ),
+        (
+            lambda r: r["area_home_values"].pop("sources_by_home_value_source"),
+            "printed count",
+        ),
+        (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=True
+            ),
+            "printed count",
+        ),
         (
             lambda r: r["area_home_values"]["ranking"].update(rank_basis="national"),
             "ranking basis",
@@ -5436,8 +5469,10 @@ def test_area_home_values_reads_the_block_the_wealth_stage_records() -> None:
 def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
     """The area home values ranking gate declares what the WAS stage's
     localiser records: the knots' codes for England's regions and Wales, the
-    committed knots' basis year and level, and the rank basis the owner ranks
-    print (microcosm#931)."""
+    committed knots' basis year and level, the cells' level and the rank
+    basis the cell ranks print (microcosm#931, microcosm#1521); the
+    constituency ranks the owners that fall back read at print the fallback
+    basis."""
 
     from microcosm.build.uk_runtime import area_home_values
     from microcosm.build.uk_runtime.property_localisation import (
@@ -5452,9 +5487,13 @@ def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
     assert sorted(parameters["regions"]) == sorted(
         area_home_values.FRS_REGION_TO_KNOTS_REGION.values()
     )
-    knots = area_home_values.load_committed_area_home_values_resources().knots
+    resources = area_home_values.load_committed_area_home_values_resources()
+    knots = resources.knots
     assert parameters["knots_basis_year"] == knots.basis_year
+    assert parameters["knots_basis_year"] == resources.cells.basis_year
     assert parameters["knots_level"] == area_home_values.KNOTS_LEVEL
+    assert parameters["cells_level"] == area_home_values.CELLS_LEVEL
+    assert parameters["rank_basis"] == area_home_values.CELL_RANK_BASIS
     _, receipt = owner_slice_uniforms(
         key=np.array(["a", "b"], dtype=object),
         cell=np.array(["E14000001", "E14000001"], dtype=object),
@@ -5464,7 +5503,7 @@ def test_the_packaged_ranking_gate_reads_the_localisers_constants() -> None:
         weight=np.array([1.0, 1.0]),
         stream=area_home_values.AREA_HOME_VALUES_STREAM,
     )
-    assert parameters["rank_basis"] == receipt["rank_basis"]
+    assert receipt["rank_basis"] == "weighted_slice_within_constituency_and_clone"
 
 
 def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
@@ -5477,7 +5516,13 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
     a constituency's weight reaches its top hundredth. The packaged maximum is
     the top of the receipt's 3-9 band, so no band the receipt prints
     straddles it: the gate passes through "3-9" and fails from "10-29". The
-    count is clone 0's sources, so the maximum holds at any clone count."""
+    count is clone 0's sources, so the maximum holds at any clone count.
+
+    Since microcosm#1521 an owner reads its (MSOA, band) cell's knots first.
+    A cell reaches the cap no lower than the value block's 0.95 point, so a
+    source there reads the cap only where its slice of its cell reaches that
+    cell's top twentieth; the maximum stands, and a build's receipt checks
+    it."""
 
     from importlib.resources import files
 
@@ -5507,6 +5552,11 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
         for entry in payload["levels"]["region"].values()
     ]
     assert all(point in (None, 1.0) for point in regional)
+    cells = area_home_values.load_committed_area_home_values_resources().cells.values
+    reach = cells.knots >= cells.knot_cap
+    first_cell_points = cells.knot_grid[np.argmax(reach[reach.any(axis=1)], axis=1)]
+    assert cells.knot_cap == knots.cap
+    assert first_cell_points.min() >= 0.95
 
     maximum = _area_home_values_parameters()["maximum_sources_at_cap"]
     assert maximum == _SUPPORT_BAND_BOUNDS[UK_BELOW_TEN_BAND][1]

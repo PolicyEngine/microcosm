@@ -11526,6 +11526,11 @@
        "type": "object",
        "additionalProperties": false,
        "required": [
+        "cells",
+        "cells_level",
+        "msoa_column",
+        "band_column",
+        "band_observed_column",
         "constituency_column",
         "knots",
         "knots_level",
@@ -11537,6 +11542,21 @@
         "kept"
        ],
        "properties": {
+        "cells": {
+         "type": "string"
+        },
+        "cells_level": {
+         "type": "string"
+        },
+        "msoa_column": {
+         "type": "string"
+        },
+        "band_column": {
+         "type": "string"
+        },
+        "band_observed_column": {
+         "type": "string"
+        },
         "constituency_column": {
          "type": "string"
         },
@@ -11676,9 +11696,15 @@
       "rows",
       "rank",
       "stream",
+      "cells",
+      "cells_level",
+      "msoa_column",
+      "band_column",
+      "band_observed_column",
       "knots",
       "knots_level",
       "constituency_column",
+      "fallback",
       "regional_reference",
       "value",
       "factor",
@@ -11716,6 +11742,21 @@
         ]
        }
       },
+      "cells": {
+       "type": "string"
+      },
+      "cells_level": {
+       "type": "string"
+      },
+      "msoa_column": {
+       "type": "string"
+      },
+      "band_column": {
+       "type": "string"
+      },
+      "band_observed_column": {
+       "type": "string"
+      },
       "knots": {
        "type": "string"
       },
@@ -11723,6 +11764,9 @@
        "type": "string"
       },
       "constituency_column": {
+       "type": "string"
+      },
+      "fallback": {
        "type": "string"
       },
       "regional_reference": {
@@ -12632,16 +12676,39 @@
       "kind": {
        "const": "draw_employer_pension_contributions_from_rate_bands"
       },
-      "output": {"type": "string"},
-      "artifact_role": {"type": "string"},
-      "resource": {"type": "string"},
-      "scheme_source": {"type": "string"},
-      "sector_source": {"type": "string"},
-      "occupational_split": {"type": "string"},
-      "rate_basis": {"type": "string"},
-      "top_band_ceiling": {"type": "number"},
-      "seed": {"type": "integer"},
-      "salts": {"type": "array", "items": {"type": "string"}}
+      "output": {
+       "type": "string"
+      },
+      "artifact_role": {
+       "type": "string"
+      },
+      "resource": {
+       "type": "string"
+      },
+      "scheme_source": {
+       "type": "string"
+      },
+      "sector_source": {
+       "type": "string"
+      },
+      "occupational_split": {
+       "type": "string"
+      },
+      "rate_basis": {
+       "type": "string"
+      },
+      "top_band_ceiling": {
+       "type": "number"
+      },
+      "seed": {
+       "type": "integer"
+      },
+      "salts": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
      }
     },
     {

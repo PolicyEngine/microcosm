@@ -709,13 +709,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
+    "10be34b8cdb078fc943108b3612ba366b969fca226bfe6206d2bdfd69b2ab239"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
+    "04f2b846557b5343857f354d627fba592fa2ca69a71582f8ee4d8b161537eba3"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
+    "fc9eabaa3eea946314ac6dbe9f14e9639ec3d73802450c169db5107a2b7cef1e"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1354,10 +1354,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "cadea561fa37937588bd7e7ffbcac669b1a560e9c76932d22e564ce8184c553d"
+            "7c536f5556fc72397a1028c5fd7dc0d804c068ce0823ffa20388f619dd4e494f"
         ),
         "policy_sha256": (
-            "a46739d9ab8aef032b885ca2aab528c4e53f90b2a803efe2a9702a0264e10783"
+            "39ced3ce8d76f04d9938488fa71ca205113606f94e0bd87da5ace573a153a0da"
         ),
     },
     "calibration_seam": {
@@ -1370,10 +1370,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "0b3f74c90ce3fd9468eaad397bb71260050e63576c0dc517e69ad260027ff91d"
+            "c8c4e1c42469f847384a60e46fed6b5d2285adb97cfd1e74b0d9d6eac19e576a"
         ),
         "policy_sha256": (
-            "f6f0c45cafe802882b176ee3f93c609beeeef76c8b6ea0d1ab3f24ceb356a64f"
+            "8f9d99b3a9879ef48e80a9af45d86f52815624b9c2f094d3f8e9b46142dea338"
         ),
     },
 }
