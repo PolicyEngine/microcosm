@@ -1,0 +1,678 @@
+"""The national land level comparison and the ledger checks (microcosm#1521, D5).
+
+Every input here is synthetic and illustrative: small round numbers on an
+illustrative index, so no test reads, prints or asserts a real UK total.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+
+import numpy as np
+import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
+
+from microcosm.build.uk_runtime import land_level_comparison as llc
+from microcosm.build.uk_runtime.stock_cells import (
+    StockCellStructure,
+    StockCellValues,
+)
+
+ILLUSTRATIVE = True
+EW = llc.ENGLAND_AND_WALES
+UK = llc.UNITED_KINGDOM
+EDITION = "illustrative balance sheet"
+STOCK_EDITION = "illustrative stock table"
+SPLIT = llc.UkSplit(0.9, "illustrative dwelling share")
+INDEX = llc.PriceIndex(
+    name="illustrative price index",
+    edition="illustrative",
+    geography=UK,
+    levels={"2021-12": 80.0, "2024": 100.0, "2024-12": 104.0, "2025": 110.0},
+)
+TARGET = llc.ComparisonBasis(stock_date="2024-12-31", price_year="2024")
+LUD_S1 = "ons.land_under_dwellings.S.1"
+LUD_S14 = "ons.land_under_dwellings.S.14"
+DWELLINGS_S1 = "ons.dwellings.S.1"
+DWELLINGS_S14 = "ons.dwellings.S.14"
+E44N = "ons.household_land"
+ONS_INPUTS = (LUD_S1, LUD_S14, DWELLINGS_S1, DWELLINGS_S14, E44N)
+
+
+def _uk(price_year: str = "2024", **changes) -> llc.Basis:
+    basis = llc.Basis(UK, "2024-12-31", price_year, EDITION, SPLIT)
+    return dataclasses.replace(basis, **changes)
+
+
+def _ew(price_year: str = "2024", **changes) -> llc.Basis:
+    basis = llc.Basis(EW, "2024-12-31", price_year, STOCK_EDITION, llc.UkSplit.native())
+    return dataclasses.replace(basis, **changes)
+
+
+def _stock(land=(600.0, 200.0, 100.0), value=(800.0, 300.0, 200.0), basis=None):
+    return llc.StockTableLand(
+        variant="illustrative",
+        land=dict(zip(llc.TENURES, land, strict=True)),
+        value=dict(zip(llc.TENURES, value, strict=True)),
+        basis=basis or _ew(),
+    )
+
+
+def _accounts(
+    lud=1000.0, lud_hh=700.0, dw=400.0, dw_hh=250.0, e44n=900.0, bases=None
+) -> llc.SectorAccounts:
+    bases = bases or {}
+
+    def figure(name: str, gbp: float, series: str) -> llc.Figure:
+        return llc.Figure(name, gbp, bases.get(name, _uk()), series)
+
+    return llc.SectorAccounts(
+        edition=EDITION,
+        reference_date="2024-12-31",
+        land_under_dwellings={
+            "S.1": figure(LUD_S1, lud, "illustrative.lud.s1"),
+            "S.14": figure(LUD_S14, lud_hh, "illustrative.lud.s14"),
+        },
+        dwellings={
+            "S.1": figure(DWELLINGS_S1, dw, "illustrative.an111.s1"),
+            "S.14": figure(DWELLINGS_S14, dw_hh, "illustrative.an111.s14"),
+        },
+        household_land=figure(E44N, e44n, "illustrative.e44n"),
+    )
+
+
+def _coverage(share: float = 0.5, covers=("household_let_homes",)):
+    return llc.LandlordCoverage(share, "illustrative landlord share", frozenset(covers))
+
+
+def _compare(stock=None, accounts=None, target=TARGET, **kwargs):
+    kwargs.setdefault("tolerance", 0.5)
+    return llc.compare_land_levels(
+        stock or _stock(), accounts or _accounts(), INDEX, target, **kwargs
+    )
+
+
+# ----------------------------------------------------------------------------
+# The routes on one basis
+
+
+def test_routes_on_aligned_inputs_match_the_hand_sums() -> None:
+    out = _compare(landlord_coverage=_coverage(0.5))
+    routes = out.routes
+    ons_land, ons_dwellings = 1000 * 0.9, 400 * 0.9
+    ratio = ons_land / (ons_land + ons_dwellings)
+    assert routes["stock_value"] == pytest.approx(1300)
+    assert routes["route_a_land"] == pytest.approx(900)
+    assert routes["route_a_implied_buildings"] == pytest.approx(400)
+    assert routes["ons_land_under_dwellings"] == pytest.approx(ons_land)
+    assert routes["ons_dwellings"] == pytest.approx(ons_dwellings)
+    assert routes["ons_land_ratio"] == pytest.approx(ratio)
+    assert routes["route_b_land"] == pytest.approx(1300 * ratio)
+    # Route (b) rescales the residual by one stated factor, so the tenure
+    # pattern stays the stock table's.
+    rescale = 1300 * ratio / 900
+    assert routes["route_b_rescale"] == pytest.approx(rescale)
+    for tenure in llc.TENURES:
+        assert out.by_tenure["route_b_land"][tenure] == pytest.approx(
+            out.by_tenure["route_a_land"][tenure] * rescale
+        )
+    assert out.ratios["route_a_over_ons"] == pytest.approx(900 / ons_land)
+    assert out.ratios["route_b_over_ons"] == pytest.approx(1300 * ratio / ons_land)
+    household = out.household
+    assert household["land_route_a"] == pytest.approx(600 + 0.5 * 200)
+    assert household["value"] == pytest.approx(800 + 0.5 * 300)
+    assert household["ons_household_land_e44n"] == pytest.approx(900 * 0.9)
+    assert household["ons_dwellings_plus_e44n"] == pytest.approx((250 + 900) * 0.9)
+    assert out.ratios["household_route_a_over_ons_household_land"] == pytest.approx(
+        700 / (700 * 0.9)
+    )
+    assert out.flag_codes() == frozenset()
+    assert out.adjustments == ()
+    json.dumps(out.to_dict(), allow_nan=False)
+
+
+def test_the_index_moves_each_input_and_the_record_says_by_how_much() -> None:
+    accounts = _accounts(bases={name: _uk("2024-12") for name in ONS_INPUTS})
+    out = _compare(accounts=accounts)
+    carry = 100.0 / 104.0
+    assert out.routes["ons_land_under_dwellings"] == pytest.approx(1000 * 0.9 * carry)
+    record = {r.name: r for r in out.inputs}[LUD_S1]
+    assert record.price_carry == pytest.approx(carry)
+    assert record.split == 0.9 and record.split_basis == SPLIT.basis
+    assert record.factor == pytest.approx(0.9 * carry)
+    assert record.adjusted_fields == ()
+
+
+# ----------------------------------------------------------------------------
+# Moving every input to another date with the same index changes nothing
+
+_KEYS = tuple(INDEX.levels)
+_gbp = st.floats(min_value=1.0, max_value=1e4, allow_nan=False, allow_infinity=False)
+# Shares of 0 or of at least 1e-6: a subnormal share would lose its digits
+# to rounding, which no basis rule is about.
+_fraction = st.just(0.0) | st.floats(min_value=1e-6, max_value=1.0)
+
+
+@st.composite
+def _land_inputs(draw):
+    values = [draw(_gbp) for _ in llc.TENURES]
+    land = [v * draw(_fraction) for v in values]
+    stock = _stock(land=land, value=values)
+    accounts = _accounts(*(draw(_gbp) for _ in range(5)))
+    levels = {key: draw(st.floats(10.0, 1000.0)) for key in _KEYS}
+    index = dataclasses.replace(INDEX, levels=levels)
+    coverage = draw(st.none() | _fraction.map(_coverage))
+    return stock, accounts, index, coverage
+
+
+def _restated_stock(stock, index, price_year):
+    carry = index.carry(stock.basis.price_year, price_year)
+    return dataclasses.replace(
+        stock,
+        land={t: v * carry for t, v in stock.land.items()},
+        value={t: v * carry for t, v in stock.value.items()},
+        basis=dataclasses.replace(stock.basis, price_year=price_year),
+    )
+
+
+def _restated_accounts(accounts, index, years):
+    def move(figure):
+        return llc.restate_prices(figure, index, years[figure.name])
+
+    return dataclasses.replace(
+        accounts,
+        land_under_dwellings={
+            code: move(f) for code, f in accounts.land_under_dwellings.items()
+        },
+        dwellings={code: move(f) for code, f in accounts.dwellings.items()},
+        household_land=move(accounts.household_land),
+    )
+
+
+def _numbers(out) -> dict[str, float]:
+    flat = {f"routes.{k}": v for k, v in out.routes.items() if v is not None}
+    for group, row in out.by_tenure.items():
+        flat.update({f"{group}.{k}": v for k, v in row.items()})
+    flat.update({f"household.{k}": v for k, v in out.household.items() if v})
+    flat.update({f"ratios.{k}": v for k, v in out.ratios.items()})
+    return flat
+
+
+def _near_threshold(out, tolerance) -> bool:
+    """Whether a check sits within rounding of its threshold, where moving
+    the inputs and back could tip it either way."""
+    near_tolerance = any(
+        abs(abs(r - 1.0) - tolerance) < 1e-9 for r in out.ratios.values()
+    )
+    near_bound = any(abs(r - 1.0) < 1e-9 for r in out.ratios.values())
+    near_value = any(
+        abs(out.by_tenure["route_b_land"][t] - out.by_tenure["value"][t])
+        <= 1e-9 * out.by_tenure["value"][t]
+        for t in llc.TENURES
+    )
+    return near_tolerance or near_bound or near_value
+
+
+@settings(max_examples=150, deadline=None)
+@given(_land_inputs(), st.data())
+def test_moving_every_input_to_another_price_year_leaves_the_comparison_unchanged(
+    inputs, data
+) -> None:
+    stock, accounts, index, coverage = inputs
+    tolerance = 0.2
+    base = llc.compare_land_levels(
+        stock, accounts, index, TARGET, tolerance=tolerance, landlord_coverage=coverage
+    )
+    assume(not _near_threshold(base, tolerance))
+    years = {
+        name: data.draw(st.sampled_from(_KEYS), label=name)
+        for name in (llc.STOCK_TABLE, *ONS_INPUTS)
+    }
+    moved = llc.compare_land_levels(
+        _restated_stock(stock, index, years[llc.STOCK_TABLE]),
+        _restated_accounts(accounts, index, years),
+        index,
+        TARGET,
+        tolerance=tolerance,
+        landlord_coverage=coverage,
+    )
+    before, after = _numbers(base), _numbers(moved)
+    assert before.keys() == after.keys()
+    for key, value in before.items():
+        assert after[key] == pytest.approx(value, rel=1e-9, abs=1e-9), key
+    assert [(f.code, f.subject) for f in moved.flags] == [
+        (f.code, f.subject) for f in base.flags
+    ]
+
+
+@settings(max_examples=100, deadline=None)
+@given(_land_inputs(), st.sampled_from(_KEYS))
+def test_a_new_price_year_scales_every_pound_and_no_ratio(inputs, price_year) -> None:
+    stock, accounts, index, coverage = inputs
+    tolerance = 0.2
+    base = llc.compare_land_levels(
+        stock, accounts, index, TARGET, tolerance=tolerance, landlord_coverage=coverage
+    )
+    assume(not _near_threshold(base, tolerance))
+    moved = llc.compare_land_levels(
+        stock,
+        accounts,
+        index,
+        dataclasses.replace(TARGET, price_year=price_year),
+        tolerance=tolerance,
+        landlord_coverage=coverage,
+    )
+    carry = index.carry(TARGET.price_year, price_year)
+    for key in ("stock_value", "route_a_land", "route_b_land", "ons_dwellings"):
+        assert moved.routes[key] == pytest.approx(base.routes[key] * carry, rel=1e-9)
+    for key in ("ons_land_ratio", "route_b_rescale"):
+        if base.routes[key] is not None:
+            assert moved.routes[key] == pytest.approx(base.routes[key], rel=1e-9)
+    for key, value in base.ratios.items():
+        assert moved.ratios[key] == pytest.approx(value, rel=1e-9), key
+    assert moved.flag_codes() == base.flag_codes()
+
+
+# ----------------------------------------------------------------------------
+# Refusals: each missing or mismatched field, on each input
+
+_MISSING = {
+    "geography": {"geography": ""},
+    "uk_split": {"uk_split": None},
+    "stock_date": {"stock_date": ""},
+    "price_year": {"price_year": ""},
+    "edition": {"edition": ""},
+}
+_MISMATCHED_UK = {
+    "geography": {"geography": "great_britain"},
+    "uk_split": {"uk_split": llc.UkSplit.native()},
+    "stock_date": {"stock_date": "2021-12-31"},
+    "price_year": {"price_year": "1999"},
+    "edition": {"edition": "another edition"},
+}
+_MISMATCHED_EW = {
+    **_MISMATCHED_UK,
+    "uk_split": {"uk_split": llc.UkSplit(0.9, "a split on an E&W figure")},
+}
+_CASES = [
+    (name, field, mode)
+    for name in (llc.STOCK_TABLE, *ONS_INPUTS)
+    for field in llc.FIELDS
+    for mode in ("missing", "mismatched")
+]
+_PINNED = dataclasses.replace(TARGET, stock_edition=STOCK_EDITION)
+
+
+def _broken(name: str, field: str, mode: str):
+    if name == llc.STOCK_TABLE:
+        changes = (_MISSING if mode == "missing" else _MISMATCHED_EW)[field]
+        return _stock(basis=_ew(**changes)), _accounts()
+    changes = (_MISSING if mode == "missing" else _MISMATCHED_UK)[field]
+    return _stock(), _accounts(bases={name: _uk(**changes)})
+
+
+@pytest.mark.parametrize(("name", "field", "mode"), _CASES)
+def test_a_missing_or_mismatched_field_is_refused_unless_adjusted(
+    name, field, mode
+) -> None:
+    stock, accounts = _broken(name, field, mode)
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _compare(stock, accounts, target=_PINNED)
+    assert (refused.value.input_name, refused.value.field_name) == (name, field)
+
+    adjustment = llc.Adjustment(name, field, 0.95, "illustrative recorded choice")
+    out = _compare(stock, accounts, target=_PINNED, adjustments=[adjustment])
+    assert out.adjustments == (adjustment,)
+    record = {r.name: r for r in out.inputs}[name]
+    assert record.adjusted_fields == (field,)
+    if field in ("geography", "uk_split"):
+        assert record.split == 0.95 and "illustrative recorded choice" in (
+            record.split_basis
+        )
+    elif field == "price_year":
+        assert record.price_carry == 0.95
+    else:
+        assert record.adjustment == 0.95
+    assert ("mixed_vintages" in out.flag_codes()) == (
+        field in ("stock_date", "edition")
+    )
+    json.dumps(out.to_dict(), allow_nan=False)
+
+
+def test_the_stock_edition_is_checked_only_when_the_comparison_pins_one() -> None:
+    stock = _stock(basis=_ew(edition="another build"))
+    assert "mixed_vintages" not in _compare(stock).flag_codes()
+    with pytest.raises(llc.ComparisonRefusedError, match="edition"):
+        _compare(stock, target=_PINNED)
+
+
+_ANSWER = llc.Adjustment(LUD_S1, "edition", 1.0, "answers the edition gap")
+
+
+@pytest.mark.parametrize(
+    ("adjustments", "message"),
+    [
+        (
+            [_ANSWER, llc.Adjustment(LUD_S1, "stock_date", 1.0, "nothing to answer")],
+            "no gap",
+        ),
+        (
+            [_ANSWER, llc.Adjustment("ons.unknown", "edition", 1.0, "no such input")],
+            "no gap",
+        ),
+        ([llc.Adjustment(LUD_S1, "colour", 1.0, "no such field")], "fields are"),
+        ([llc.Adjustment(LUD_S1, "edition", 1.0, "")], "no reason"),
+        ([llc.Adjustment(LUD_S1, "edition", 0.0, "zero")], "positive"),
+        (
+            [
+                llc.Adjustment(LUD_S1, "edition", 1.0, "once"),
+                llc.Adjustment(LUD_S1, "edition", 1.0, "twice"),
+            ],
+            "Two adjustments",
+        ),
+    ],
+)
+def test_an_adjustment_must_answer_one_real_gap(adjustments, message) -> None:
+    accounts = _accounts(bases={LUD_S1: _uk(edition="another edition")})
+    with pytest.raises(ValueError, match=message):
+        _compare(accounts=accounts, adjustments=adjustments)
+    assert _compare(accounts=accounts, adjustments=[_ANSWER]).adjustments == (_ANSWER,)
+
+
+def test_the_index_and_the_basis_are_checked_before_any_input() -> None:
+    with pytest.raises(ValueError, match="not in"):
+        _compare(target=dataclasses.replace(TARGET, price_year="1999"))
+    with pytest.raises(ValueError, match="England and Wales"):
+        _compare(target=dataclasses.replace(TARGET, geography=UK))
+    with pytest.raises(ValueError, match="ISO date"):
+        _compare(target=dataclasses.replace(TARGET, stock_date="end-2024"))
+    for broken in ({"edition": ""}, {"name": ""}, {"levels": {}}):
+        with pytest.raises(ValueError, match="price index"):
+            llc.compare_land_levels(
+                _stock(),
+                _accounts(),
+                dataclasses.replace(INDEX, **broken),
+                TARGET,
+                tolerance=0.1,
+            )
+    with pytest.raises(ValueError, match="tolerance"):
+        _compare(tolerance=-0.1)
+    with pytest.raises(ValueError, match="exceeds its value"):
+        _compare(_stock(land=(900.0, 200.0, 100.0)))
+    with pytest.raises(ValueError, match="total economy"):
+        accounts = _accounts()
+        _compare(
+            accounts=dataclasses.replace(
+                accounts, dwellings={"S.14": accounts.dwellings["S.14"]}
+            )
+        )
+
+
+# ----------------------------------------------------------------------------
+# Mixed vintages: the end-2021 land against end-2024 buildings
+
+
+def test_land_from_another_edition_and_date_is_refused_then_flagged() -> None:
+    old = _uk("2021-12", stock_date="2021-12-31", edition="illustrative 2022 article")
+    accounts = _accounts(bases={LUD_S1: old})
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _compare(accounts=accounts)
+    assert refused.value.field_name == "stock_date"
+    out = _compare(
+        accounts=accounts,
+        adjustments=[
+            llc.Adjustment(LUD_S1, "stock_date", 1.0, "end-2021 stock, not carried"),
+            llc.Adjustment(LUD_S1, "edition", 1.0, "the only land under dwellings"),
+        ],
+    )
+    (flag,) = [f for f in out.flags if f.code == "mixed_vintages"]
+    assert flag.subject == LUD_S1
+    assert flag.detail["stock_dates"][LUD_S1] == "2021-12-31"
+    assert flag.detail["stock_dates"][DWELLINGS_S1] == "2024-12-31"
+    assert flag.detail["adjusted"] == {LUD_S1: ["stock_date", "edition"]}
+    # The price index still carries the end-2021 prices to the basis.
+    record = {r.name: r for r in out.inputs}[LUD_S1]
+    assert record.price_carry == pytest.approx(100.0 / 80.0)
+
+
+def test_differing_uk_splits_are_flagged() -> None:
+    other = _uk(uk_split=llc.UkSplit(0.85, "illustrative land share"))
+    out = _compare(accounts=_accounts(bases={LUD_S1: other}))
+    (flag,) = [f for f in out.flags if f.code == "uk_splits_differ"]
+    assert flag.detail[LUD_S1] == {"share": 0.85, "basis": "illustrative land share"}
+    assert flag.detail[DWELLINGS_S1]["share"] == 0.9
+
+
+# ----------------------------------------------------------------------------
+# The household sector
+
+
+@settings(max_examples=200, deadline=None)
+@given(_land_inputs(), st.floats(0.0, 1.0), st.floats(0.0, 1.0))
+def test_adding_landlord_coverage_never_lowers_the_household_sector(
+    inputs, first, second
+) -> None:
+    stock, accounts, index, _ = inputs
+    low, high = sorted((first, second))
+
+    def household(coverage):
+        out = llc.compare_land_levels(
+            stock, accounts, index, TARGET, tolerance=0.1, landlord_coverage=coverage
+        )
+        return out
+
+    absent, lower, higher = (
+        household(None),
+        household(_coverage(low)),
+        household(_coverage(high)),
+    )
+    for key in ("land_route_a", "land_route_b", "value"):
+        assert absent.household[key] <= lower.household[key] * (1 + 1e-12)
+        assert lower.household[key] <= higher.household[key] * (1 + 1e-12)
+    assert "landlord_coverage_absent" in absent.flag_codes()
+    assert "landlord_coverage_absent" not in lower.flag_codes()
+    assert absent.household["landlord_share"] is None
+
+
+def test_household_land_above_e44n_is_flagged_as_data() -> None:
+    out = _compare(accounts=_accounts(e44n=500.0), landlord_coverage=_coverage(1.0))
+    bounds = {f.subject: f for f in out.flags if f.code == "above_upper_bound"}
+    assert "household_route_a_land_over_e44n" in bounds
+    assert bounds["household_route_a_land_over_e44n"].detail["ratio"] == (
+        pytest.approx(800 / (500 * 0.9))
+    )
+    below = _compare(accounts=_accounts(e44n=5000.0), landlord_coverage=_coverage(1.0))
+    assert "above_upper_bound" not in below.flag_codes()
+
+
+# ----------------------------------------------------------------------------
+# Ratios outside the tolerance
+
+
+def test_a_ratio_is_flagged_exactly_when_it_leaves_the_tolerance() -> None:
+    # Route (a) over ONS is 900 / 900 = 1; the household ratio is 1 / 0.9.
+    out = _compare(tolerance=0.1, landlord_coverage=_coverage(0.5))
+    outside = {f.subject for f in out.flags if f.code == "ratio_outside_tolerance"}
+    for name, ratio in out.ratios.items():
+        if "e44n" in name:  # upper bounds, flagged above 1 instead
+            continue
+        assert (name in outside) == (abs(ratio - 1) > 0.1), name
+    assert "route_a_over_ons" not in outside
+    wide = _compare(tolerance=10.0, landlord_coverage=_coverage(0.5))
+    assert "ratio_outside_tolerance" not in wide.flag_codes()
+
+
+# ----------------------------------------------------------------------------
+# Land counted twice
+
+_segments = st.frozensets(st.sampled_from(sorted(llc.SEGMENTS)), min_size=1)
+
+
+@st.composite
+def _blocks(draw):
+    count = draw(st.integers(0, 6))
+    return [
+        llc.LandBlock(
+            llc.Figure(f"block_{i}", draw(_gbp), _uk(), ""),
+            draw(_segments),
+            draw(st.booleans()),
+        )
+        for i in range(count)
+    ]
+
+
+@settings(max_examples=300, deadline=None)
+@given(_blocks())
+def test_double_counting_is_flagged_exactly_when_overlapping_blocks_are_included(
+    blocks,
+) -> None:
+    included = [b for b in blocks if b.included]
+    expected = {
+        (a.name, b.name)
+        for i, a in enumerate(included)
+        for b in included[i + 1 :]
+        if a.covers & b.covers
+    }
+    pairs = llc.overlapping_blocks(blocks)
+    assert {(a, b) for a, b, _ in pairs} == expected
+    check = llc.check_ledger(blocks, index=INDEX, target=TARGET, tolerance=0.1)
+    twice = [f for f in check.flags if f.code == "land_counted_twice"]
+    assert len(twice) == len(expected)
+    assert ("land_counted_twice" in check.flag_codes()) == bool(expected)
+    assert check.total == pytest.approx(sum(b.figure.gbp * 0.9 for b in included))
+
+
+def _corporate(included: bool = True) -> llc.LandBlock:
+    return llc.LandBlock(
+        llc.Figure("ons.corporate_land", 300.0, _uk(), "illustrative.e43b"),
+        frozenset(
+            {"company_let_homes", "housing_association_homes", "corporate_other_land"}
+        ),
+        included,
+    )
+
+
+def test_household_land_plus_corporate_land_holding_the_same_homes() -> None:
+    every_let = _coverage(1.0, covers=("household_let_homes", "company_let_homes"))
+    out = _compare(landlord_coverage=every_let, ledger_blocks=[_corporate()])
+    (flag,) = [f for f in out.flags if f.code == "land_counted_twice"]
+    assert flag.detail == {
+        "blocks": [llc.HOUSEHOLD_BLOCK, "ons.corporate_land"],
+        "segments": ["company_let_homes"],
+    }
+    assert out.ledger["total_route_a"] == pytest.approx(600 + 200 + 300 * 0.9)
+
+    households_only = _compare(
+        landlord_coverage=_coverage(0.5), ledger_blocks=[_corporate()]
+    )
+    assert "land_counted_twice" not in households_only.flag_codes()
+    excluded = _compare(landlord_coverage=every_let, ledger_blocks=[_corporate(False)])
+    assert "land_counted_twice" not in excluded.flag_codes()
+    assert excluded.ledger["total_route_a"] == pytest.approx(800)
+
+
+def test_the_ledger_total_is_compared_on_the_same_basis() -> None:
+    comparator = llc.Figure("ons.whole_economy_land", 1500.0, _uk(), "illustrative")
+    out = _compare(
+        landlord_coverage=_coverage(0.5),
+        ledger_blocks=[_corporate()],
+        ledger_comparator=comparator,
+        tolerance=0.05,
+    )
+    total = 600 + 0.5 * 200 + 300 * 0.9
+    assert out.ratios["ledger_route_a_over_comparator"] == pytest.approx(
+        total / (1500 * 0.9)
+    )
+    assert "ledger_route_a_over_comparator" in {
+        f.subject for f in out.flags if f.code == "ratio_outside_tolerance"
+    }
+    stale = dataclasses.replace(
+        _corporate(),
+        figure=llc.Figure(
+            "ons.corporate_land", 300.0, _uk(edition="another edition"), "illustrative"
+        ),
+    )
+    with pytest.raises(llc.ComparisonRefusedError, match="edition"):
+        _compare(ledger_blocks=[stale])
+    with pytest.raises(ValueError, match="undeclared"):
+        _compare(ledger_blocks=[dataclasses.replace(_corporate(), covers={"farmland"})])
+
+
+# ----------------------------------------------------------------------------
+# The committed stock cells' central land by tenure
+
+
+def _cells(digest: str = "a" * 64):
+    value = StockCellValues(
+        msoa=np.array(["M1", "M1", "M2"]),
+        band=np.array(["A", "B", "A"]),
+        voa_count=np.array([12.0, 8.0, 10.0]),
+        private_count=np.array([10.0, 8.0, 10.0]),
+        social_count=np.array([2.0, 0.0, 0.0]),
+        homes_sold=np.array([5, 4, 6]),
+        owner_share=np.array([0.5, 0.75, 0.6]),
+        mean_value=np.array([100.0, 200.0, 150.0]),
+        knots=np.zeros((3, 2)),
+        knot_grid=np.array([0.0, 1.0]),
+        knot_cap=1e3,
+        seat_rows=np.array([0, 1, 2]),
+        seat_codes=np.array(["S1", "S1", "S2"]),
+        seat_shares=np.ones(3),
+        social={"LA1": (4.0, 80.0), "LA2": (1.0, 60.0)},
+        msoa_authority={"M1": "LA1", "M2": "LA2"},
+        msoa_region={"M1": "R1", "M2": "R1"},
+        inputs_sha256="",
+        digest=digest,
+    )
+    structure = StockCellStructure(
+        floor_area=np.array([50.0, 60.0, 70.0]),
+        retained_share=np.array([0.5, 0.5, 0.5]),
+        unit_cost=np.array([40.0, 60.0, 50.0]),
+        land_per_home=np.array([60.0, 140.0, 100.0]),
+        social={"LA1": (50.0, 0.5, 30.0, 50.0), "LA2": (50.0, 0.5, 30.0, 30.0)},
+        kappa=1.0,
+        level_status="illustrative",
+        value_block_sha256="a" * 64,
+        digest="b" * 64,
+    )
+    return value, structure
+
+
+def test_stock_cells_sum_to_land_and_value_by_tenure() -> None:
+    value, structure = _cells()
+    stock = llc.stock_table_land_from_cells(
+        value, structure, stock_date="2026-03-31", price_year="2024"
+    )
+    assert stock.land["owner_occupied"] == pytest.approx(
+        10 * 0.5 * 60 + 8 * 0.75 * 140 + 10 * 0.6 * 100
+    )
+    assert stock.land["privately_rented"] == pytest.approx(
+        10 * 0.5 * 60 + 8 * 0.25 * 140 + 10 * 0.4 * 100
+    )
+    assert stock.land["social"] == pytest.approx(4 * 50 + 1 * 30)
+    assert stock.value["owner_occupied"] == pytest.approx(
+        10 * 0.5 * 100 + 8 * 0.75 * 200 + 10 * 0.6 * 150
+    )
+    assert stock.value["social"] == pytest.approx(4 * 80 + 1 * 60)
+    assert stock.basis.geography == EW and stock.basis.uk_split.share == 1.0
+    assert stock.basis.stock_date == "2026-03-31"
+    assert "aaaaaaaaaaaa" in stock.basis.edition
+    # Counted at March 2026, the stock table needs a recorded stock-date
+    # adjustment before it sits beside end-2024 accounts.
+    with pytest.raises(llc.ComparisonRefusedError, match="stock_date"):
+        _compare(stock)
+    with pytest.raises(ValueError, match="another value block"):
+        llc.stock_table_land_from_cells(
+            _cells("c" * 64)[0], structure, stock_date="2026-03-31", price_year="2024"
+        )
+
+
+def test_the_comparison_is_illustrative_and_pure() -> None:
+    assert ILLUSTRATIVE
+    first = _compare(landlord_coverage=_coverage(0.5)).to_dict()
+    second = _compare(landlord_coverage=_coverage(0.5)).to_dict()
+    assert first == second
+    assert not math.isnan(first["routes"]["route_b_rescale"])
