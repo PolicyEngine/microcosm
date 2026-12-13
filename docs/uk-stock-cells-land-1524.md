@@ -371,7 +371,8 @@ every home is 9.8% above ONS's land under dwellings. Target (a) fixes the
 buildings to E46Y, so wherever the sales-based value is above ONS's implied
 dwelling value, the difference lands in land. Which route anchors the level
 is open on PolicyEngine/uk-land-value-tax#20; these figures are for that
-choice.
+choice. `uk_runtime.land_level_comparison` sets the routes side by side on
+one stock date and price basis ([the comparison note](uk-land-level-comparison-1521.md)).
 
 ### Coverage
 
