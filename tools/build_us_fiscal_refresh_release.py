@@ -380,6 +380,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
 )
@@ -944,7 +945,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 13: the base simulation runs over household batches and its compilation
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 13
+# 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 14
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -4284,6 +4286,8 @@ def _target_frame_checkpoint_identity(
     identity: dict[str, object] = {
         "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
+        # Invalidate any v14 development checkpoint predating PTC-only filers.
+        "soi_population": recert.SOI_FILER_VARIABLE,
         "kind": "us_fiscal_refresh_target_frame",
         "country": "us",
         "base_dataset_sha256": str(base_dataset_sha256),
@@ -10767,8 +10771,17 @@ _signed_component = recert.signed_component
 def _soi_component_row(
     values: np.ndarray, source_name: str, *, indicator: bool
 ) -> np.ndarray:
+    """One SOI target row per tax unit: the summed amount, or a return flag.
+
+    A return counts when its component is positive, except for a
+    net-income-(less-loss) concept, whose IRS count is every return with an
+    entry on the line, net income or net loss (HT2 N00900 = Table 1.4
+    col 31 + col 33, microcosm#1228).
+    """
     component = _signed_component(values, source_name)
     if indicator:
+        if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+            return (component != 0).astype(np.float64)
         return (component > 0).astype(np.float64)
     return component
 
@@ -10840,6 +10853,9 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
+        # Recertification reads this from build.target_compilation, even
+        # when checkpoint storage is disabled or the rows came from a hit.
+        "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
         "dropped_target_names": dropped,
@@ -11014,6 +11030,13 @@ def _base_simulation_household_columns(
     n_households = frame.n("household")
     columns: dict[str, np.ndarray] = {}
 
+    soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
+    if soi_specs:
+        recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
+        soi_filers = np.asarray(
+            _calculate_array(simulation, recert.SOI_FILER_VARIABLE), dtype=bool
+        )
+
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
     taxable_income_tax_unit = _calculate_array(simulation, "taxable_income")
     agi_tax_unit = _calculate_array(simulation, "adjusted_gross_income")
@@ -11024,8 +11047,7 @@ def _base_simulation_household_columns(
         else None
     )
     needs_itemizer_mask = any(
-        spec.family == "irs_soi" and spec.metadata.get("itemized_only") == "true"
-        for spec in target_specs
+        spec.metadata.get("itemized_only") == "true" for spec in soi_specs
     )
     tax_unit_itemizes = (
         np.asarray(_calculate_array(simulation, "tax_unit_itemizes"), dtype=bool)
@@ -11291,15 +11313,13 @@ def _base_simulation_household_columns(
                 f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
             )
 
-    for spec in target_specs:
-        if spec.family != "irs_soi":
-            continue
+    for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
             continue
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = soi_filers & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]

@@ -48,10 +48,15 @@ __all__ = [
     "write_frame_checkpoint",
 ]
 
-FRAME_CHECKPOINT_SCHEMA_VERSION = 3
+FRAME_CHECKPOINT_SCHEMA_VERSION = 4
+_NULLABLE_BOOLEAN_SCHEMA_VERSION = 3
 _LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION = 2
 _SUPPORTED_FRAME_CHECKPOINT_SCHEMA_VERSIONS = frozenset(
-    {_LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION, FRAME_CHECKPOINT_SCHEMA_VERSION}
+    {
+        _LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION,
+        _NULLABLE_BOOLEAN_SCHEMA_VERSION,
+        FRAME_CHECKPOINT_SCHEMA_VERSION,
+    }
 )
 
 _ARTIFACT_KIND = "populace_frame_checkpoint"
@@ -63,6 +68,20 @@ _ENCODING_DATETIME = "datetime64"
 _ENCODING_TIMEDELTA = "timedelta64"
 _ENCODING_OBJECT = "object_scalars_v1"
 _ENCODING_NULLABLE_BOOLEAN = "nullable_boolean_v1"
+_ENCODING_NULLABLE_INTEGER = "nullable_integer_v1"
+_NULLABLE_INTEGER_DTYPES = {
+    str(dtype): dtype
+    for dtype in (
+        pd.Int8Dtype(),
+        pd.Int16Dtype(),
+        pd.Int32Dtype(),
+        pd.Int64Dtype(),
+        pd.UInt8Dtype(),
+        pd.UInt16Dtype(),
+        pd.UInt32Dtype(),
+        pd.UInt64Dtype(),
+    )
+}
 
 _TAG_NONE = 0
 _TAG_PD_NA = 1
@@ -382,25 +401,21 @@ def _checkpoint_metadata(
         )
 
     strata_spec = _series_spec(frame.strata, label="strata")
-    uses_nullable_boolean = any(
-        column.get("encoding") == _ENCODING_NULLABLE_BOOLEAN
+    encodings = {
+        spec.get("encoding")
         for table in table_specs
-        for column in table["columns"]
-    ) or any(
-        table["index"].get("encoding") == _ENCODING_NULLABLE_BOOLEAN
-        for table in table_specs
-    )
-    uses_nullable_boolean = uses_nullable_boolean or (
-        strata_spec.get("encoding") == _ENCODING_NULLABLE_BOOLEAN
-    )
+        for spec in [*table["columns"], table["index"]]
+    } | {strata_spec.get("encoding")}
+    if _ENCODING_NULLABLE_INTEGER in encodings:
+        version = FRAME_CHECKPOINT_SCHEMA_VERSION
+    elif _ENCODING_NULLABLE_BOOLEAN in encodings:
+        version = _NULLABLE_BOOLEAN_SCHEMA_VERSION
+    else:
+        version = _LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION
     schema = frame.schema
     return {
         "artifact_kind": _ARTIFACT_KIND,
-        "schema_version": (
-            FRAME_CHECKPOINT_SCHEMA_VERSION
-            if uses_nullable_boolean
-            else _LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION
-        ),
+        "schema_version": version,
         "schema": {
             "person_entity": schema.person_entity,
             "group_entities": list(schema.group_entities),
@@ -450,19 +465,23 @@ def _series_spec(series: pd.Series, *, label: str) -> dict[str, object]:
             f"Frame checkpoint does not support timezone-aware dtype for {label!r}; "
             "convert it to timezone-naive datetime64 first."
         )
-    if isinstance(dtype, pd.BooleanDtype):
-        return {
-            "dtype": "boolean",
-            "encoding": _ENCODING_NULLABLE_BOOLEAN,
-            "has_null_mask": bool(series.isna().any()),
-        }
     if isinstance(dtype, pd.api.extensions.ExtensionDtype) and not isinstance(
         dtype, pd.StringDtype
     ):
-        raise TypeError(
-            f"Frame checkpoint does not support extension dtype {dtype!s} for "
-            f"{label!r}; use a NumPy or pandas string dtype."
-        )
+        if isinstance(dtype, pd.BooleanDtype):
+            encoding = _ENCODING_NULLABLE_BOOLEAN
+        elif dtype == _NULLABLE_INTEGER_DTYPES.get(str(dtype)):
+            encoding = _ENCODING_NULLABLE_INTEGER
+        else:
+            raise TypeError(
+                f"Frame checkpoint does not support extension dtype {dtype!s} for "
+                f"{label!r}; use a NumPy or pandas string dtype."
+            )
+        return {
+            "dtype": str(dtype),
+            "encoding": encoding,
+            "has_null_mask": bool(series.isna().any()),
+        }
     if pd.api.types.is_object_dtype(dtype):
         inferred = pd.api.types.infer_dtype(series, skipna=True)
         if (
@@ -598,6 +617,16 @@ def _write_series(group: Any, series: pd.Series, spec: Mapping[str, object]) -> 
                 null_mask.astype(np.uint8, copy=False),
             )
         return
+    if encoding == _ENCODING_NULLABLE_INTEGER:
+        dtype = _NULLABLE_INTEGER_DTYPES[str(spec["dtype"])]
+        # Fill only missing positions and keep even the largest UInt64 IDs exact.
+        values = series.to_numpy(dtype=dtype.numpy_dtype, na_value=0, copy=False)
+        _write_numpy_dataset(group, "values", values)
+        if spec.get("has_null_mask") is True:
+            _write_numpy_dataset(
+                group, "null_mask", series.isna().to_numpy(dtype=np.uint8, copy=False)
+            )
+        return
     raise RuntimeError(f"Unknown checkpoint series encoding {encoding!r}.")
 
 
@@ -611,6 +640,12 @@ def _read_series(
     dtype = _require_string(spec, "dtype", label=label)
     restore_dtype = _declared_dtype(spec, path=path, label=label)
     encoding = _require_string(spec, "encoding", label=label)
+    nullable = encoding in (_ENCODING_NULLABLE_BOOLEAN, _ENCODING_NULLABLE_INTEGER)
+    has_null_mask = nullable and spec["has_null_mask"]
+    if not has_null_mask and "null_mask" in group:
+        raise ValueError(
+            f"Frame checkpoint {path} {label!r} has an unexpected null mask."
+        )
     if encoding == _ENCODING_NUMPY:
         values = _read_numpy_dataset(group, "values", path)
         series = pd.Series(values, copy=False)
@@ -624,23 +659,21 @@ def _read_series(
         series = pd.Series(values.view(np.dtype(dtype)), copy=False)
     elif encoding == _ENCODING_OBJECT:
         series = _read_object_series(group, restore_dtype, path=path, label=label)
-    elif encoding == _ENCODING_NULLABLE_BOOLEAN:
-        if dtype != "boolean":
-            raise ValueError(
-                f"Frame checkpoint {path} {label!r} nullable boolean encoding "
-                f"has declared dtype {dtype!r}, not 'boolean'."
-            )
-        has_null_mask = spec.get("has_null_mask")
-        if type(has_null_mask) is not bool:
-            raise ValueError(
-                f"Frame checkpoint {path} {label!r} nullable boolean "
-                "has_null_mask must be a boolean."
-            )
+    elif nullable:
+        # _read_metadata checks the dtype, encoding and mask flag together.
+        if encoding == _ENCODING_NULLABLE_BOOLEAN:
+            family = "boolean"
+            expected_dtype = np.dtype(np.bool_)
+            array_type = pd.arrays.BooleanArray
+        else:
+            family = "integer"
+            expected_dtype = _NULLABLE_INTEGER_DTYPES[dtype].numpy_dtype
+            array_type = pd.arrays.IntegerArray
         values = _read_numpy_dataset(group, "values", path)
-        if values.ndim != 1 or values.dtype != np.dtype(np.bool_):
+        if values.ndim != 1 or values.dtype != expected_dtype:
             raise ValueError(
-                f"Frame checkpoint {path} {label!r} nullable boolean values "
-                "must be a one-dimensional bool array."
+                f"Frame checkpoint {path} {label!r} nullable {family} values "
+                f"must be a one-dimensional {expected_dtype} array."
             )
         if has_null_mask:
             if "null_mask" not in group:
@@ -663,18 +696,11 @@ def _read_series(
             if values[mask].any():
                 raise ValueError(
                     f"Frame checkpoint {path} {label!r} null mask covers "
-                    "noncanonical true storage bits."
+                    f"noncanonical nonzero {family} storage."
                 )
         else:
-            if "null_mask" in group:
-                raise ValueError(
-                    f"Frame checkpoint {path} {label!r} has an unexpected null mask."
-                )
             mask = np.zeros(len(values), dtype=np.bool_)
-        series = pd.Series(
-            pd.arrays.BooleanArray(values, mask, copy=False),
-            copy=False,
-        )
+        series = pd.Series(array_type(values, mask, copy=False), copy=False)
     else:
         raise ValueError(
             f"Frame checkpoint {path} has unknown encoding {encoding!r} for {label!r}."
@@ -1112,43 +1138,67 @@ def _read_metadata(root: Any, path: Path) -> dict[str, Any]:
             f"{metadata.get('artifact_kind')!r}."
         )
     version = metadata.get("schema_version")
-    if version not in _SUPPORTED_FRAME_CHECKPOINT_SCHEMA_VERSIONS:
+    if (
+        type(version) is not int
+        or version not in _SUPPORTED_FRAME_CHECKPOINT_SCHEMA_VERSIONS
+    ):
         raise ValueError(
             f"Frame checkpoint {path} schema version is {version!r}; expected "
             f"one of {sorted(_SUPPORTED_FRAME_CHECKPOINT_SCHEMA_VERSIONS)}."
         )
-    nullable_spec_count = 0
+    has_nullable_boolean = False
+    has_nullable_integer = False
     for label, spec in _checkpoint_series_specs(metadata):
         dtype = spec.get("dtype")
         encoding = spec.get("encoding")
-        declares_nullable = dtype == "boolean"
-        uses_nullable_encoding = encoding == _ENCODING_NULLABLE_BOOLEAN
+        declares_boolean = dtype == "boolean"
+        uses_boolean_encoding = encoding == _ENCODING_NULLABLE_BOOLEAN
+        declares_integer = isinstance(dtype, str) and dtype in _NULLABLE_INTEGER_DTYPES
+        uses_integer_encoding = encoding == _ENCODING_NULLABLE_INTEGER
+        if version < FRAME_CHECKPOINT_SCHEMA_VERSION and (
+            declares_integer or uses_integer_encoding
+        ):
+            raise ValueError(
+                f"Frame checkpoint {path} schema version {version} cannot carry "
+                f"nullable integer spec {label!r}."
+            )
         if version == _LEGACY_FRAME_CHECKPOINT_SCHEMA_VERSION and (
-            declares_nullable or uses_nullable_encoding
+            declares_boolean or uses_boolean_encoding
         ):
             raise ValueError(
                 f"Frame checkpoint {path} schema version 2 cannot carry nullable "
                 f"boolean spec {label!r}."
             )
-        if version == FRAME_CHECKPOINT_SCHEMA_VERSION and (
-            declares_nullable != uses_nullable_encoding
-        ):
+        if declares_boolean != uses_boolean_encoding:
             raise ValueError(
-                f"Frame checkpoint {path} schema version 3 nullable boolean spec "
-                f"{label!r} must pair declared dtype 'boolean' with encoding "
+                f"Frame checkpoint {path} schema version {version} nullable boolean "
+                f"spec {label!r} must pair declared dtype 'boolean' with encoding "
                 f"{_ENCODING_NULLABLE_BOOLEAN!r}."
             )
-        if uses_nullable_encoding:
-            nullable_spec_count += 1
+        if declares_integer != uses_integer_encoding:
+            raise ValueError(
+                f"Frame checkpoint {path} schema version {version} nullable integer "
+                f"spec {label!r} must pair a supported pandas integer dtype "
+                f"with encoding {_ENCODING_NULLABLE_INTEGER!r}."
+            )
+        if uses_boolean_encoding or uses_integer_encoding:
+            family = "boolean" if uses_boolean_encoding else "integer"
             if type(spec.get("has_null_mask")) is not bool:
                 raise ValueError(
-                    f"Frame checkpoint {path} {label!r} nullable boolean "
+                    f"Frame checkpoint {path} {label!r} nullable {family} "
                     "has_null_mask must be a boolean."
                 )
-    if version == FRAME_CHECKPOINT_SCHEMA_VERSION and nullable_spec_count == 0:
+        has_nullable_boolean |= uses_boolean_encoding
+        has_nullable_integer |= uses_integer_encoding
+    if version == _NULLABLE_BOOLEAN_SCHEMA_VERSION and not has_nullable_boolean:
         raise ValueError(
             f"Frame checkpoint {path} schema version 3 requires at least one "
             "nullable boolean spec."
+        )
+    if version == FRAME_CHECKPOINT_SCHEMA_VERSION and not has_nullable_integer:
+        raise ValueError(
+            f"Frame checkpoint {path} schema version 4 requires at least one "
+            "nullable integer spec."
         )
     return metadata
 
