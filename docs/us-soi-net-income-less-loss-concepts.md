@@ -94,8 +94,8 @@ lineage:
 
 - **Partnership and S corporation income is narrower than line 32 in this
   frame.** The processed PUF donor builds `partnership_s_corp_income` from
-  the nonpassive fields only. policyengine-us-data `datasets/puf/puf.py`
-  computes `(E26190 − E26180) + (E25980 − E25960)`, commented "active"
+  the nonpassive fields only. The retired US data package's
+  `datasets/puf/puf.py` computes `(E26190 − E26180) + (E25980 − E25960)`, commented "active"
   S-corp and partnership income, and microcosm's fallback in
   `us_runtime/puf_support.py` reads the same fields. It does not use E26270,
   the line-32 total that includes passive income. The Route A frame starts
