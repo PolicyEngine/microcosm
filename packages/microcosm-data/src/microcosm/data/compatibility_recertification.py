@@ -1776,11 +1776,18 @@ HEADLINE_METRICS = (
     ),
 )
 
-#: The SOI ``source_variable`` names the release tool scores by identity, by
-#: negative-part magnitude, or as ``max(value, 0)``; every other one by its
-#: positive part. The release tool's ``_signed_component`` is
-#: :func:`signed_component`.
-_SIGNED_IDENTITY = frozenset({"adjusted_gross_income", "rent_and_royalty_net_income"})
+#: Historic Table 2 and the district file net losses against income and
+#: count every nonzero tax-unit total on these lines (microcosm#1228).
+SOI_NET_INCOME_LESS_LOSS_VARIABLES = frozenset(
+    {
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    }
+)
+_SIGNED_IDENTITY = SOI_NET_INCOME_LESS_LOSS_VARIABLES | {"adjusted_gross_income"}
+#: Table 1.4 loss legs take the magnitude of the negative part. Its rental
+#: income leg takes the positive part, like the other income legs.
 _LOSS_SOURCES = frozenset(
     {
         "business_net_losses",

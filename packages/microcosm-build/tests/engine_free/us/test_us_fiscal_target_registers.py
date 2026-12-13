@@ -14,7 +14,9 @@ Historic Table 2's QBI ids, the restamp register is empty (no fact of that
 feed is restamped), and ``deferred_district_measures`` is new. The support
 exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
-year 2023 cells.
+year 2023 cells. microcosm#1228 binds six HT2 and district measures to
+three signed concepts and includes SSTB income in both business legs,
+changing the two measure maps and the SOI variable map.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -44,13 +46,13 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "df27609fc66510eb3f6bee034d83d8e6d2412c789c5e20ac5a8f02dd0048e192"
+        "04706dcfb37e1108e137906871852ff1a00a3c8977a39e8e384decd19871628a"
     ),
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "7f1b84c262b57c8b652b613884f5c89657b43309216702161877040d85834134"
+        "1df63dbe165e85d00f1af7a9afd38b7b01e11d23fd12c171fefcfbe5a2fb3982"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "fdadeab36c1c42177bc57d8987395e6628944c182c8cb30a63cf92e564ac121e"
+        "fe04d4884888b6181ab80244a43aa4a2099b51dbcb441b0ed4606794291a392a"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
@@ -141,26 +143,30 @@ PINNED_REGISTERS = {
 #: (27,339 and 27,469 before): its 51 state rows and its US row join under
 #: each flag set, tied by the subset relation that
 #: ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for microcosm#1228 (the signed net-income rows): the six
+#: measures change bindings and labels on 312 Historic Table 2 rows and
+#: 2,548 district rows. All four compiles keep every target and value
+#: (27,391 targets, or 27,521 with student loans).
 PINNED_COMPILES = {
     "unaged": (
         27_391,
-        "bfc86126fedc",
-        "714e6edf5124b7b809b3bf133cd67346a3d8c22dff5322d51953e5225587c9b8",
+        "c20e53fadcfd",
+        "3c5a6ce979d54225072439b34ebec13e6c9c26663d8b8f278ab092309dbfeaaf",
     ),
     "aged": (
         27_391,
-        "7a4bd9527fef",
-        "882ecd86b0c83fe4615eae1e476fa88965c0240e198d2901ea5146ad7f545a7b",
+        "7ae584bc7438",
+        "3a1dc0d486d83017177947149c9d9c11943598b36682f2027ea012063533c113",
     ),
     "unaged_student_loans": (
         27_521,
-        "ad38d31cc271",
-        "227190bd1a7adbf5d0ccae2455c0702c36768426ebf312198dba6c0a7c6a0308",
+        "5e383b91e6fd",
+        "f54ef0ed3de7b917c2212d0b02f567e2a62a1a0da0e262798056f1d2289eb33d",
     ),
     "aged_student_loans": (
         27_521,
-        "5aba4f18012f",
-        "36857a954d6dc798ac2708bbe3cf57c93fd6a451b8b0ae1ecefc6d3b129ea632",
+        "4ed6e0d0fc73",
+        "83e97e1617f302d4e81da0133ec9dfddce959d48415d4fa9325e4c23259a062f",
     ),
 }
 COMPILE_FLAGS = {
