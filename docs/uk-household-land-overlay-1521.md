@@ -36,11 +36,11 @@ whatever price basis the frame's home values carry, with no uprating of its
 own. Since λ lies in [0, 1], the land never exceeds the home's value and no
 cap binds.
 
-The plan's first draft took the cell's land per home itself, capped at a
-stated share of the home's value. The overlay records how many households
-that flat lookup would have capped (`flat_land_above_value`), as a count only;
-the comparison holds when the frame's values are at the table's calendar-2024
-prices.
+The plan describes the cell's land per home itself, capped at a stated
+share of the home's value. Scaling by the share needs no cap. The overlay
+records how many households the flat lookup would have capped
+(`flat_land_above_value`), as a count only; the comparison holds when the
+frame's values are at the table's calendar-2024 prices.
 
 ### Land at the rank
 
@@ -110,8 +110,8 @@ gives the committed `kappa_1` land.
 Left to the maintainers. In order:
 
 1. **The home-value key.** Read owners' home values at (MSOA, band) from the
-   value block at a keyed point in the cell (the change the hub asked for
-   before dense build 2). Until then, `main_residence_value_slice_point` is a
+   value block at a keyed point in the cell, the change microcosm#1521 asks
+   for before dense build 2. Until then, `main_residence_value_slice_point` is a
    point within the constituency, and land at the rank would read a point
    other than the home value's.
 2. **The columns the leaf reads.** The release boundary drops
