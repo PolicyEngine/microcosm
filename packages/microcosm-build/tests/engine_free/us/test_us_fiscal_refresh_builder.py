@@ -1293,7 +1293,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 13  # microcosm#1018 uses version 12.
+    assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
     assert identity["materializer_version"] == current
     # The two preceding versions must both miss against the current version.
     stale_identity = {**dict(identity), "materializer_version": current - 1}
@@ -13580,7 +13580,10 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -13908,6 +13911,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "tax_unit_is_filer",
                 "state_income_tax",
                 "eitc",
                 "eitc_child_count",
@@ -13944,6 +13948,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "adjusted_gross_income": np.asarray(
                     [10_000.0, 20_000.0, 30_000.0, 40_000.0]
                 ),
+                "tax_unit_is_filer": np.ones(4, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0, 0.0]),
                 "eitc": np.asarray([100.0, 200.0, 300.0, 0.0]),
@@ -14089,7 +14094,10 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -14153,6 +14161,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "tax_unit_is_filer",
                 "state_income_tax",
                 "ctc",
                 "ctc_limiting_tax_liability",
@@ -14178,6 +14187,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([10_000.0, 20_000.0, 30_000.0]),
+                "tax_unit_is_filer": np.ones(3, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "ctc": np.asarray([1_000.0, 2_000.0, 3_000.0]),

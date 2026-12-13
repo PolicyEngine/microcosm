@@ -943,7 +943,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 13: the base simulation runs over household batches and its compilation
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 13
+# 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 14
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -10992,6 +10993,22 @@ def _base_simulation_household_columns(
     n_households = frame.n("household")
     columns: dict[str, np.ndarray] = {}
 
+    soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
+    if soi_specs:
+        if "tax_unit_is_filer" not in system.variables:
+            raise RuntimeError(
+                "IRS SOI targets require the engine variable tax_unit_is_filer "
+                "(microcosm#1644)."
+            )
+        if "would_file_taxes_voluntarily" not in frame.table("tax_unit").columns:
+            raise RuntimeError(
+                "IRS SOI targets require would_file_taxes_voluntarily in the "
+                "support frame's tax_unit table (microcosm#1644)."
+            )
+        tax_unit_is_filer = np.asarray(
+            _calculate_array(simulation, "tax_unit_is_filer"), dtype=bool
+        )
+
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
     taxable_income_tax_unit = _calculate_array(simulation, "taxable_income")
     agi_tax_unit = _calculate_array(simulation, "adjusted_gross_income")
@@ -11002,8 +11019,7 @@ def _base_simulation_household_columns(
         else None
     )
     needs_itemizer_mask = any(
-        spec.family == "irs_soi" and spec.metadata.get("itemized_only") == "true"
-        for spec in target_specs
+        spec.metadata.get("itemized_only") == "true" for spec in soi_specs
     )
     tax_unit_itemizes = (
         np.asarray(_calculate_array(simulation, "tax_unit_itemizes"), dtype=bool)
@@ -11269,15 +11285,13 @@ def _base_simulation_household_columns(
                 f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
             )
 
-    for spec in target_specs:
-        if spec.family != "irs_soi":
-            continue
+    for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
             continue
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = tax_unit_is_filer & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]
