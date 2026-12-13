@@ -3,9 +3,13 @@
 Workstream 4 of the land value tax plan: each owner household in England and
 Wales takes its main home's land from the stock cell table (microcosm#1524,
 :mod:`microcosm.build.uk_runtime.stock_cells`). The cell is the household's
-assigned MSOA × its council tax band. The lookup runs last, on a frame whose
-weights are already solved, so no land row enters the weight solve and a
-change to the land model reruns this lookup, not a build.
+assigned MSOA × its own council tax band, on the rule the area home values
+(G8, method v3) key home values by: the cell is read where
+``council_tax_band_observed`` holds and the (MSOA, band) cell holds
+owner-occupied homes (private homes × owner share above zero). The lookup
+runs last, on a frame whose weights are already solved, so no land row enters
+the weight solve and a change to the land model reruns this lookup, not a
+build.
 
 Two values per household:
 
@@ -22,9 +26,13 @@ Two values per household:
   block's rank bins. The decile is ``floor(10 × rank)``, where ``rank`` is
   the household's keyed point in its cell as the area home values (G8)
   computed it (``main_residence_value_slice_point``), so the home value and
-  its land are read at the same point. A decile with no sold home reads the
-  nearest filled decile of the same cell (the lower one on a tie); a cell
-  with no filled decile reads its central share.
+  its land are read at the same rank. The point is a rank in the cell only
+  where G8 read the cell, so it is read on those rows alone. A decile with no
+  sold home reads the nearest filled decile of the same cell (the lower one
+  on a tie); a cell with no filled decile reads its central share. The
+  deciles are those of the pool the cell reads its means from, and G8's knots
+  those of the pool it reads its knots from; where the two pools differ, the
+  same rank falls in two pools, and the summary counts those rows.
 
 Who gets land from it:
 
@@ -35,17 +43,24 @@ Who gets land from it:
   (Scotland is workstream 7; Northern Ireland follows scoping D11). Rows
   outside England and Wales are marked so that the engine's own fallback, not
   a zero, applies to them (:data:`COVERED_SOURCES`).
-- An owner whose (MSOA, band) has no cell takes its region's land share from
-  the same table, the owner-occupied stock's land over its value across the
-  region's cells, and is flagged ``region_fallback``. The plan names the
-  regional share, regenerated from the stock table, as the fallback for the
-  inputs Microcosm does not build; the same share serves here.
+- An England and Wales owner whose cell G8 does not read takes its region's
+  land share from the same table, the owner-occupied stock's land over its
+  value across the region's cells, in the region of its MSOA (its own region
+  where the table does not know the MSOA). Its source names G8's reason, the
+  first that holds: its band is not observed (``region_band_not_observed``),
+  the table has no (MSOA, band) cell (``region_cell_missing``), or the cell
+  holds no owner-occupied home (``region_cell_without_owner_homes``). Its
+  home value was read at a point in its constituency, not in a cell, so its
+  rank is not read and land at the rank is the regional share too. The plan
+  names the regional share, regenerated from the stock table, as the
+  fallback for the inputs Microcosm does not build; the same share serves
+  here.
 
-Weighted land sums to the cell's land wherever the households' weights
-reproduce the cell's count and their values the cell's mean value: weighted
-land is ``λ_cell`` × weighted value, so its gap from the cell's land is the
-home values' gap from the cell's value, which the area home values' own
-checks bound.
+Weighted land sums to the cell's land wherever the weights of the households
+read at the cell reproduce the cell's owner-occupied count and their values
+its mean value: weighted land is ``λ_cell`` × weighted value, so its gap from
+the cell's land is the home values' gap from the cell's value, which the area
+home values' own checks bound.
 
 The module is pure: it takes the loaded value and structure blocks and a
 frame, and names no resource or loader. The leaf that wires it into a build
@@ -66,6 +81,9 @@ import pandas as pd
 
 from microcosm.build import residual_land
 from microcosm.build.uk_runtime.area_home_values import FRS_REGION_TO_KNOTS_REGION
+from microcosm.build.uk_runtime.frs_area_draw_columns import (
+    FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+)
 from microcosm.build.uk_runtime.property_localisation import (
     SLICE_POINT_COLUMN,
     owner_mask,
@@ -85,18 +103,21 @@ __all__ = [
     "OUTPUT_COLUMNS",
     "OverlayColumns",
     "RANK_BIN_COLUMN",
+    "REGION_SOURCES",
     "SOURCES",
+    "SOURCE_BAND_NOT_OBSERVED",
     "SOURCE_CELL",
+    "SOURCE_CELL_MISSING",
+    "SOURCE_CELL_WITHOUT_OWNER_HOMES",
     "SOURCE_COLUMN",
     "SOURCE_NOT_OWNER",
     "SOURCE_NO_HOME_VALUE",
     "SOURCE_OUTSIDE_ENGLAND_WALES",
-    "SOURCE_REGION_FALLBACK",
     "main_residence_land",
     "overlay_cells",
 ]
 
-METHOD_VERSION = "uk-household-land-overlay-v1"
+METHOD_VERSION = "uk-household-land-overlay-v2"
 
 #: The engine input the plan names, and the sidecar columns beside it.
 LAND_COLUMN = "main_residence_land_value"
@@ -112,15 +133,25 @@ OUTPUT_COLUMNS = (
     RANK_BIN_COLUMN,
 )
 
-#: Where each row's main-home land comes from.
+#: Where each row's main-home land comes from: its (MSOA, band) cell, read
+#: where the area home values (G8) read the cell; else its region's share, for
+#: the first of G8's reasons that holds; else none.
 SOURCE_CELL = "cell"
-SOURCE_REGION_FALLBACK = "region_fallback"
+SOURCE_BAND_NOT_OBSERVED = "region_band_not_observed"
+SOURCE_CELL_MISSING = "region_cell_missing"
+SOURCE_CELL_WITHOUT_OWNER_HOMES = "region_cell_without_owner_homes"
 SOURCE_NOT_OWNER = "not_owner"
 SOURCE_NO_HOME_VALUE = "no_home_value"
 SOURCE_OUTSIDE_ENGLAND_WALES = "outside_england_wales"
+#: The owners that take their region's land share.
+REGION_SOURCES = (
+    SOURCE_BAND_NOT_OBSERVED,
+    SOURCE_CELL_MISSING,
+    SOURCE_CELL_WITHOUT_OWNER_HOMES,
+)
 SOURCES = (
     SOURCE_CELL,
-    SOURCE_REGION_FALLBACK,
+    *REGION_SOURCES,
     SOURCE_NOT_OWNER,
     SOURCE_NO_HOME_VALUE,
     SOURCE_OUTSIDE_ENGLAND_WALES,
@@ -128,7 +159,7 @@ SOURCES = (
 #: The rows whose main-home land this overlay states, zero included. Outside
 #: England and Wales it states none, and the engine keeps its own fallback.
 COVERED_SOURCES = frozenset(
-    {SOURCE_CELL, SOURCE_REGION_FALLBACK, SOURCE_NOT_OWNER, SOURCE_NO_HOME_VALUE}
+    {SOURCE_CELL, *REGION_SOURCES, SOURCE_NOT_OWNER, SOURCE_NO_HOME_VALUE}
 )
 
 
@@ -140,6 +171,7 @@ class OverlayColumns:
     region: str = "region"
     msoa: str = "msoa_code"
     band: str = "council_tax_band"
+    band_observed: str = FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN
     value: str = "main_residence_value"
     rank: str = SLICE_POINT_COLUMN
 
@@ -157,10 +189,15 @@ class LandOverlayCells:
     NaN where a bin holds no sold home); ``nearest_filled_bin`` the bin each
     bin reads (itself when filled, -1 when the cell has none);
     ``region_land_share`` the owner-occupied stock's land over its value by
-    region code. All shares lie in [0, 1].
+    region code. All shares lie in [0, 1]. ``owner_homes`` is each cell's
+    private homes × owner share, which G8's key rule reads;
+    ``rank_pool_differs`` marks the cells whose means (and so rank bins) and
+    knots come from different pools, None when the value block does not say.
     """
 
     keys: pd.MultiIndex = field(repr=False)
+    owner_homes: np.ndarray = field(repr=False)
+    rank_pool_differs: np.ndarray | None = field(repr=False)
     land_per_home: np.ndarray = field(repr=False)
     land_share: np.ndarray = field(repr=False)
     land_share_by_rank_bin: np.ndarray = field(repr=False)
@@ -246,10 +283,16 @@ def overlay_cells(
         .sum()
     )
     region_share = _share(totals["land"].to_numpy(), totals["value"].to_numpy())
+    if value.means_level is None or value.knots_level is None:
+        pool_differs = None
+    else:
+        pool_differs = np.asarray(value.means_level) != np.asarray(value.knots_level)
     return LandOverlayCells(
         keys=pd.MultiIndex.from_arrays(
             [value.msoa.astype(str), value.band.astype(str)], names=("msoa", "band")
         ),
+        owner_homes=owners,
+        rank_pool_differs=pool_differs,
         land_per_home=land,
         land_share=land_share,
         land_share_by_rank_bin=bin_share,
@@ -272,17 +315,22 @@ def overlay_cells(
 class LandOverlaySummary:
     """Row counts the overlay records; no value or sum.
 
-    ``rank_bin_moved``: looked-up rows whose own decile held no sold home and
-    read the nearest filled one. ``rank_cell_unbinned``: looked-up rows whose
-    cell has no filled decile and read the central share at the rank too.
-    ``flat_land_above_value``: looked-up rows whose cell's flat land per home
-    exceeds their home value, the rows a flat lookup capped at the value would
-    cap; the central share caps none.
+    All but ``rows_by_source`` count the rows read at their cell (source
+    ``cell``). ``rank_bin_moved``: rows whose own decile held no sold home
+    and read the nearest filled one. ``rank_cell_unbinned``: rows whose cell
+    has no filled decile and read the central share at the rank too.
+    ``rank_pool_differs``: rows whose cell reads its rank bins and its knots
+    from different pools, so that their rank falls in two pools (None when
+    the value block does not carry the pools' levels).
+    ``flat_land_above_value``: rows whose cell's flat land per home exceeds
+    their home value, the rows a flat lookup capped at the value would cap;
+    the central share caps none.
     """
 
     rows_by_source: Mapping[str, int]
     rank_bin_moved: int
     rank_cell_unbinned: int
+    rank_pool_differs: int | None
     flat_land_above_value: int
     kappa: float
     method: str = METHOD_VERSION
@@ -311,7 +359,9 @@ def main_residence_land(
     ``households`` holds one row per household (clone), with the columns
     ``columns`` names. Every row is computed from its own columns and the
     cells alone, so the result does not depend on the row order. The rank is
-    read only on rows matched to a cell, where it must lie in [0, 1].
+    read only on rows read at their cell, where it must lie in [0, 1]; on
+    every other row it is G8's point in the constituency, or none, and is
+    not read.
     """
 
     needed = [
@@ -319,6 +369,7 @@ def main_residence_land(
         columns.region,
         columns.msoa,
         columns.band,
+        columns.band_observed,
         columns.value,
         columns.rank,
     ]
@@ -329,6 +380,13 @@ def main_residence_land(
     home_value = households[columns.value].to_numpy(dtype=float)
     if not np.all(np.isfinite(home_value)):
         raise ValueError(f"{columns.value} has a gap or an infinite value.")
+    observed_column = households[columns.band_observed]
+    if (
+        not pd.api.types.is_bool_dtype(observed_column.dtype)
+        or observed_column.isna().any()
+    ):
+        raise ValueError(f"{columns.band_observed} must be a complete boolean column.")
+    observed = observed_column.to_numpy(dtype=bool)
 
     region = _string_column(households, columns.region)
     region_code = np.array(
@@ -342,13 +400,22 @@ def main_residence_land(
     source[~england_wales] = SOURCE_OUTSIDE_ENGLAND_WALES
     source[england_wales & owner & ~(home_value > 0)] = SOURCE_NO_HOME_VALUE
 
+    # G8's key rule (area home values v3): the cell where the band is
+    # observed and the cell holds owner-occupied homes, else the first reason
+    # that holds, the band's taking precedence.
     msoa = _string_column(households, columns.msoa)
     band = _string_column(households, columns.band)
     position = cells.keys.get_indexer(pd.MultiIndex.from_arrays([msoa, band]))
-    matched = looked_up & (position >= 0)
-    fallback = looked_up & (position < 0)
-    source[matched] = SOURCE_CELL
-    source[fallback] = SOURCE_REGION_FALLBACK
+    present = position >= 0
+    owner_homes = np.zeros(rows)
+    owner_homes[present] = cells.owner_homes[position[present]]
+    key = np.full(rows, SOURCE_CELL, dtype=object)
+    key[~present] = SOURCE_CELL_MISSING
+    key[present & ~(owner_homes > 0)] = SOURCE_CELL_WITHOUT_OWNER_HOMES
+    key[~observed] = SOURCE_BAND_NOT_OBSERVED
+    source[looked_up] = key[looked_up]
+    matched = looked_up & (key == SOURCE_CELL)
+    fallback = looked_up & (key != SOURCE_CELL)
 
     share = np.zeros(rows)
     at_rank = np.zeros(rows)
@@ -359,7 +426,7 @@ def main_residence_land(
     rank = households[columns.rank].to_numpy(dtype=float)[matched]
     if not np.all(np.isfinite(rank) & (rank >= 0.0) & (rank <= 1.0)):
         raise ValueError(
-            f"{columns.rank} must lie in [0, 1] on every row matched to a cell: "
+            f"{columns.rank} must lie in [0, 1] on every row read at its cell: "
             "it is the area home values' keyed point in the cell."
         )
     bins = cells.rank_bins
@@ -415,6 +482,9 @@ def main_residence_land(
         ),
         rank_bin_moved=int(np.sum(~unbinned & (read_bin != own_bin))),
         rank_cell_unbinned=int(np.sum(unbinned)),
+        rank_pool_differs=None
+        if cells.rank_pool_differs is None
+        else int(np.sum(cells.rank_pool_differs[cell])),
         flat_land_above_value=int(
             np.sum(cells.land_per_home[cell] > home_value[matched])
         ),

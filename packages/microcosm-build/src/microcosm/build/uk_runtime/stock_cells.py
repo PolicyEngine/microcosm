@@ -114,7 +114,13 @@ def _array(values, what: str) -> np.ndarray:
 
 @dataclass(frozen=True)
 class StockCellValues:
-    """The value block: one row per cell with homes, aligned arrays."""
+    """The value block: one row per cell with homes, aligned arrays.
+
+    ``means_level`` and ``knots_level`` are the pooling level (0 the cell's
+    own MSOA × band, then authority, region and nation × band) each cell reads
+    its means and its value knots from. They are None for a block built
+    without them.
+    """
 
     msoa: np.ndarray
     band: np.ndarray
@@ -135,6 +141,8 @@ class StockCellValues:
     msoa_region: Mapping[str, str]
     inputs_sha256: str
     digest: str = field(repr=False, default="")
+    means_level: np.ndarray | None = field(repr=False, default=None)
+    knots_level: np.ndarray | None = field(repr=False, default=None)
 
     def authority_of_rows(self) -> np.ndarray:
         """Each cell's local authority."""
@@ -174,6 +182,12 @@ def load_uk_stock_cells_value(payload: bytes | None = None) -> StockCellValues:
     if np.any(owner < 0) or np.any(owner > 1):
         raise ValueError("An owner share lies outside [0, 1].")
     mean_value = _array([row[column["mean_value"]] for row in rows], "mean_value")
+    levels = {}
+    for name in ("means_level", "knots_level"):
+        level = _array([row[column[name]] for row in rows], name)
+        if np.any(level < 0) or np.any(level != np.round(level)):
+            raise ValueError(f"A cell's {name} is not a pooling level.")
+        levels[name] = level.astype(np.int64)
     shares = data["constituency_shares"]
     if tuple(shares["columns"]) != ("row", "constituency", "share"):
         raise ValueError("The constituency shares' columns are not the declared ones.")
@@ -222,6 +236,8 @@ def load_uk_stock_cells_value(payload: bytes | None = None) -> StockCellValues:
         msoa_region={row[0]: row[2] for row in msoas["rows"]},
         inputs_sha256=str(data.get("inputs_sha256") or ""),
         digest=resource_digest(data),
+        means_level=levels["means_level"],
+        knots_level=levels["knots_level"],
     )
 
 
