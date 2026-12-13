@@ -29,7 +29,7 @@ Each input was hashed before use and matched its pin.
 
 ## Rebuilds against the pins
 
-`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `ad96c3a3a` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). Later commits change neither file, so the digests still match.
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `ad96c3a3a` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`). The tool is unchanged since. The module has one later change, in `refuse_overwriting_pinned_input`: it also refuses to replace a pinned Census archive. That function decides only whether an existing file may be replaced, and no table passes through it (`git diff ad96c3a3a -- packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py`).
 
 The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took under a minute (`elapsed_seconds`).
 

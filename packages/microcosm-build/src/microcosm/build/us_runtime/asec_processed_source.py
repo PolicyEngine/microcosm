@@ -974,7 +974,13 @@ def build_asec_processed_tables(
 
 
 def refuse_overwriting_pinned_input(path: str | Path) -> None:
-    """Refuse to replace a file whose bytes are a pinned processed ASEC input."""
+    """Refuse to replace a file whose bytes are a pinned ASEC input.
+
+    The pinned inputs are the processed files of
+    :data:`.asec_sources.ASEC_SOURCE_ARTIFACTS` and the Census archives of
+    :data:`.education_assistance_source.ASEC_EDUCATION_ASSISTANCE_ARCHIVES`.
+    A file is hashed only when its size equals some pinned input's.
+    """
 
     from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
 
@@ -982,16 +988,29 @@ def refuse_overwriting_pinned_input(path: str | Path) -> None:
     if not path.is_file():
         return
     size = path.stat().st_size
-    candidates = [
-        artifact
+    candidates = {
+        artifact.sha256: (
+            f"the processed ASEC file pinned for income year {artifact.income_year}"
+        )
         for artifact in ASEC_SOURCE_ARTIFACTS.values()
         if artifact.size_bytes == size
-    ]
-    if candidates and _sha256_file(path) in {item.sha256 for item in candidates}:
+    }
+    candidates.update(
+        {
+            archive.zip_sha256: (
+                f"the Census archive pinned for survey year {archive.survey_year}"
+            )
+            for archive in ASEC_EDUCATION_ASSISTANCE_ARCHIVES.values()
+            if archive.zip_size_bytes == size
+        }
+    )
+    if not candidates:
+        return
+    pinned = candidates.get(_sha256_file(path))
+    if pinned is not None:
         raise FileExistsError(
-            f"{path} holds the pinned bytes of a processed ASEC input; a rebuild "
-            "matches its tables, not its bytes, so it must not replace it. "
-            "Write the rebuild elsewhere."
+            f"{path} holds the pinned bytes of {pinned}, an input that must not "
+            "be replaced. Write elsewhere."
         )
 
 

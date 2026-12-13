@@ -402,7 +402,8 @@ readers place columns by label, and pandas 3 groups household and SPM-unit
 columns in a different order from pandas 2.3.
 
 The tool exits with status 1 when the stores differ. It refuses:
-- to overwrite a file that holds a pinned input's bytes;
+- to overwrite a file that holds a pinned input's bytes, a processed file's
+  or a Census archive's;
 - an output that is the archive (a cached one included) or the comparison
   reference (it would replace the reference, then compare it with itself);
 - a receipt that is the output, the archive, the reference or a pinned

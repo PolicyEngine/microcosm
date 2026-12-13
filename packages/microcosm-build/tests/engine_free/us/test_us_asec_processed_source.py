@@ -1095,6 +1095,33 @@ def test_write_never_replaces_a_pinned_inputs_bytes(
     assert pinned.read_bytes() == b"pinned bytes"
 
 
+def test_write_never_replaces_a_pinned_census_archive(
+    archive_2024, tmp_path, monkeypatch
+) -> None:
+    """A copy of any pinned Census archive is refused as an output or a
+    receipt, not only the archive this build reads."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    copy = tmp_path / "elsewhere" / path.name
+    copy.parent.mkdir()
+    copy.write_bytes(path.read_bytes())
+    with pytest.raises(
+        FileExistsError, match="Census archive pinned for survey year 2025"
+    ):
+        write_asec_processed_store(tables, copy, overwrite=True)
+
+    tool = _load_tool()
+    for extra in (
+        [f"--output={copy}", "--overwrite"],
+        [f"--output={tmp_path / 'out.h5'}", f"--receipt={copy}"],
+    ):
+        with pytest.raises(SystemExit, match="pinned bytes"):
+            tool.main(["--income-year=2024", f"--archive={path}", *extra])
+    assert copy.read_bytes() == path.read_bytes()
+
+
 def test_write_leaves_a_file_at_the_old_temporary_path_alone(
     archive_2024, tmp_path
 ) -> None:
