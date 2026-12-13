@@ -218,6 +218,8 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # record with the module that composes it.
         "microcosm.data.release_certification",
         "microcosm.data.releases_record",
+        # Publication preparation imports its donor-evidence validator.
+        "microcosm.data.transport_evidence",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
         "microcosm.data.us_critical_targets",
