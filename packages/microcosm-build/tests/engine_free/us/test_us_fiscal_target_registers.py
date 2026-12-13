@@ -143,26 +143,30 @@ PINNED_REGISTERS = {
 #: (27,339 and 27,469 before): its 51 state rows and its US row join under
 #: each flag set, tied by the subset relation that
 #: ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for microcosm#1228 (the signed net-income rows): the six
+#: measures change bindings and labels on 312 Historic Table 2 rows and
+#: 2,548 district rows. All four compiles keep every target and value
+#: (27,391 targets, or 27,521 with student loans).
 PINNED_COMPILES = {
     "unaged": (
         27_391,
-        "bfc86126fedc",
-        "714e6edf5124b7b809b3bf133cd67346a3d8c22dff5322d51953e5225587c9b8",
+        "c20e53fadcfd",
+        "3c5a6ce979d54225072439b34ebec13e6c9c26663d8b8f278ab092309dbfeaaf",
     ),
     "aged": (
         27_391,
-        "7a4bd9527fef",
-        "882ecd86b0c83fe4615eae1e476fa88965c0240e198d2901ea5146ad7f545a7b",
+        "7ae584bc7438",
+        "3a1dc0d486d83017177947149c9d9c11943598b36682f2027ea012063533c113",
     ),
     "unaged_student_loans": (
         27_521,
-        "ad38d31cc271",
-        "227190bd1a7adbf5d0ccae2455c0702c36768426ebf312198dba6c0a7c6a0308",
+        "5e383b91e6fd",
+        "f54ef0ed3de7b917c2212d0b02f567e2a62a1a0da0e262798056f1d2289eb33d",
     ),
     "aged_student_loans": (
         27_521,
-        "5aba4f18012f",
-        "36857a954d6dc798ac2708bbe3cf57c93fd6a451b8b0ae1ecefc6d3b129ea632",
+        "4ed6e0d0fc73",
+        "83e97e1617f302d4e81da0133ec9dfddce959d48415d4fa9325e4c23259a062f",
     ),
 }
 COMPILE_FLAGS = {

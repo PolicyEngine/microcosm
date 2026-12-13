@@ -1336,18 +1336,20 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     ``us/cross_grain_declarations.json`` declares ties the state rows to the
     US row, as for the household rows.
 
-    microcosm#1228 changes the binding of the six Historic Table 2 and
-    district net income (less loss) measures, preserving target values
-    and counts."""
+    Measured again for microcosm#1228 (the signed net-income rows): the
+    six measures change bindings and labels on 312 Historic Table 2 rows
+    in both surfaces and 2,548 district rows in full. Every value holds,
+    as do the counts of 27,392 (full c473fea63762) and 6,405
+    (national_state 660a176b4ddf)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 27_392
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "30585d8d26ed"
+    assert TargetRegistry(full, country="us").version == "c473fea63762"
     assert len(surface.specs) == 6_405
-    assert surface.version == "d6c696d8162c"
+    assert surface.version == "660a176b4ddf"
     chip = [
         spec
         for spec in surface.specs
