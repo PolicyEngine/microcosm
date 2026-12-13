@@ -61,6 +61,7 @@ from microcosm.build.uk_runtime.graph_terminal import (
     add_uk_export_preparation,
     register_uk_terminal_kernels,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 from microcosm.calibrate import (
     Target,
@@ -99,8 +100,8 @@ PIN = "0" * 64
 #: check the way a real one passes on ``sources.yaml``.
 SYNTHETIC_SUPPORT_PINS = toy_geography_binding()["support_pins"]
 #: The synthetic spine's geographic clone count: the local doctrine's, at which
-#: a dense release builds (microcosm#931).
-SYNTHETIC_SPINE_CLONES = 15
+#: a dense release builds (microcosm#931; 4 since microcosm#1765).
+SYNTHETIC_SPINE_CLONES = UK_LOCAL_CLONE_COUNT
 
 
 def synthetic_geography_binding(clones: int = SYNTHETIC_SPINE_CLONES) -> dict:
@@ -984,6 +985,27 @@ def certification_service_fixture(monkeypatch):
     # Scientific certification validation has its own graph-artifact tests.
     # This suite tests the filesystem/execution service with synthetic evidence.
     patch_certification(monkeypatch)
+
+
+#: The early support check itself, before the fixture below stands it in.
+EARLY_SUPPORT_CHECK = cli._require_bound_spine_local_support
+
+
+@pytest.fixture(autouse=True)
+def early_support_check_calls(monkeypatch) -> list:
+    """Toy spines of a few households support none of the real local cells,
+    so the preparation and command tests stand the early support check in
+    (microcosm#1815) and record what each call is given.
+    ``test_uk_local_support_preflight`` holds the check itself, and
+    ``test_uk_full_build_preparation`` its wiring."""
+
+    calls: list[dict] = []
+
+    def stand_in(frame, **keywords):
+        calls.append(keywords)
+
+    monkeypatch.setattr(cli, "_require_bound_spine_local_support", stand_in)
+    return calls
 
 
 def run_dense_main(

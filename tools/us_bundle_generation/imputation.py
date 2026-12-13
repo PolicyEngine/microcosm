@@ -2163,7 +2163,7 @@ def _assert_invariants(
     # tax_exempt_public_pension_income to the late optional retirement inputs
     # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
     # +1 compiled output, +1 optional-absence receipt).
-    expected_graph_counts = (2766, 92, 228, 35, 0, 215)
+    expected_graph_counts = (2767, 92, 228, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

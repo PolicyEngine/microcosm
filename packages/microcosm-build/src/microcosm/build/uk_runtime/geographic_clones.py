@@ -16,8 +16,8 @@ copy-id table's field :data:`GEOGRAPHIC_COPY_ID_FIELD`, and its
 
 The two index names lived in ``rowwise_dataset`` and the count in
 ``cgt_support``, which re-export them. This module holds the names and the
-count alone and imports nothing first-party, as ``annuity_trust_column``
-holds its column's name. The stages that count by lineage read the
+count alone and imports nothing of the build but the frame's concept names,
+as ``annuity_trust_column`` holds its column's name. The stages that count by lineage read the
 household's name through ``household_lineage``, and their nodes hash this
 module with the counting modules (``graph_kernels._COUNTING_MODULES``). The
 CGT support split, the support-clip stages and property components read
@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+
+from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 __all__ = [
     "ARTIFACT_CLONE_INDEX_COLUMN",
@@ -56,19 +58,17 @@ SOURCE_YEAR_COLUMN = "source_year"
 #: writes on every household.
 SOURCE_HOUSEHOLD_KEY_COLUMN = "source_household_key"
 #: The households' source columns ``geographic_expand`` writes on every
-#: household: the source id (each household's clone-0 id), its year and its
-#: key. The source id is ``microcosm.frame.concepts.SOURCE_HOUSEHOLD_ID_COLUMN``,
-#: spelled here so that this module imports nothing first-party; a test holds
-#: the two spellings equal.
+#: household: the source id (each household's clone-0 id, the frame's own
+#: name for it), its year and its key.
 UK_GEOGRAPHIC_SOURCE_COLUMNS = (
-    "source_household_id",
+    SOURCE_HOUSEHOLD_ID_COLUMN,
     SOURCE_YEAR_COLUMN,
     SOURCE_HOUSEHOLD_KEY_COLUMN,
 )
 #: The copy-id table's field the clones' ids are minted in: clone ``k`` of a
 #: row takes the row's id at ordinal ``k`` there, and every later copy keeps
-#: its clone's ordinal (``copy_id_table``; spelled here so that this module
-#: imports nothing first-party).
+#: its clone's ordinal. The copy lineage's geographic branch takes this name
+#: (``household_lineage.GEOGRAPHIC_SUPPORT_BRANCH``).
 GEOGRAPHIC_COPY_ID_FIELD = "geographic_support"
 #: Each clone's geography key, which ``geographic_identity`` writes on every
 #: household of the spine, the dense line's pool among them

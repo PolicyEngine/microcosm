@@ -195,6 +195,10 @@ RENT_DISCLOSURE = (
     "change how many households pay rent."
 )
 VP_REASON = "G8-w3b must refuse Veterans Pension as unsupported under H4. Activation needs veteran facts and a reviewed receipt producer; G8-y owns the closing step."
+MSD_PENSION_TOTAL = "msd_nzs_vp.june2026.recipient_total"
+MSD_NZ_SUPER_TA = "msd_nzs_vp.june2026.nzs_territorial_authority"
+MSD_TA_OTHER_UNKNOWN = "nz-msd-ta-other-unknown"
+NZ_SUPER_TA_MEMBER_COUNT = 66
 
 
 def _selector(fact, *, pin_key=True):
@@ -323,6 +327,77 @@ def _reference(
         result["metadata"]["parking_reason"] = reason
         result["notes"] = reason
     return result
+
+
+def _nz_super_ta_members(inventory, ta_facts):
+    """Select the named MSD TA2025 cells using the TA ERP roster as a check."""
+    # The model's TA ERP roster also includes Chatham Islands Territory.
+    expected_ids = {fact["geography"]["id"] for fact in ta_facts} - {"nz-ta-067"}
+    members = sorted(
+        (
+            fact
+            for fact in inventory.cells(
+                MSD_NZ_SUPER_TA,
+                measure="nzs_recipients",
+                dimensions={"msd_nzs_vp.benefit_type": "nzs"},
+            )
+            if fact["geography"]["level"] == "local_authority"
+            and fact["geography"]["vintage"] == "ta_2025"
+            and fact["geography"]["id"].startswith("nz-ta-")
+        ),
+        key=lambda fact: fact["geography"]["id"],
+    )
+    ids = {fact["geography"]["id"] for fact in members}
+    keys = {fact["aggregate_fact_key"] for fact in members}
+    if (
+        len(members) != NZ_SUPER_TA_MEMBER_COUNT
+        or len(ids) != NZ_SUPER_TA_MEMBER_COUNT
+        or len(keys) != NZ_SUPER_TA_MEMBER_COUNT
+        or ids != expected_ids
+    ):
+        raise ValueError(
+            f"Expected {NZ_SUPER_TA_MEMBER_COUNT} named TA2025 NZ Super recipient "
+            f"facts with unique TAs and keys; found {len(members)} facts, "
+            f"{len(ids)} unique TAs and {len(keys)} unique keys. "
+            f"Missing TAs: {sorted(expected_ids - ids)}. "
+            f"Unexpected TAs: {sorted(ids - expected_ids)}."
+        )
+    return members
+
+
+def _nz_super_scope_disclosure(inventory, members):
+    dimensions = {"msd_nzs_vp.benefit_type": "nzs"}
+    national = _integer_fact(
+        inventory.one(
+            MSD_PENSION_TOTAL,
+            measure="nzs_recipients",
+            geography="NZ",
+            dimensions={**dimensions, "msd_nzs_vp.recipient_total": "all"},
+        )
+    )
+    other_unknown = _integer_fact(
+        inventory.one(
+            MSD_NZ_SUPER_TA,
+            measure="nzs_recipients",
+            geography=MSD_TA_OTHER_UNKNOWN,
+            dimensions=dimensions,
+        )
+    )
+    named_sum = sum(_integer_fact(fact) for fact in members)
+    return (
+        "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age "
+        f"proxy of {named_sum:,} recipients sums {len(members)} named TA2025 "
+        "facts. It excludes "
+        f"{other_unknown:,} recipients in MSD Other/Unknown "
+        f"(statistical_scope:{MSD_TA_OTHER_UNKNOWN}). The cell comprises "
+        "Chatham Islands, Area Outside Territorial Authorities, and Unknown "
+        "Territorial Authority. MSD's separate overseas note describes "
+        "eligibility for NZ Super and Veteran's Pension and leaves Territorial "
+        "Authority assignment unspecified. The Chatham Islands remain in the "
+        f"model geography. Independent rounding gives {national:,} - "
+        f"{other_unknown:,} = {national - other_unknown:,}, while the named TA "
+        f"counts sum to {named_sum:,}. Veteran's Pension remains parked."
+    )
 
 
 def _bridge(reference, region, erp, *, members=None):
@@ -1008,6 +1083,8 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         )
         row["metadata"]["precal_use"] = "atomic_geography_support"
         precal.append(row)
+    nz_super_members = _nz_super_ta_members(inventory, ta_facts)
+    nz_super_disclosure = _nz_super_scope_disclosure(inventory, nz_super_members)
     for reference_set, destination in (("calibration", targets), ("precal", precal)):
         for program in PROGRAMS:
             for code, age_label, _, _ in RECEIPT_AGES:
@@ -1035,39 +1112,59 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                     "June 2026 recipient snapshot stock; not annual recipients or full entitlement"
                 )
                 destination.append(row)
-        for source_program, program, status, reason in (
-            ("nzs", "nz_super", "active", None),
-            (
-                "vp",
-                "veterans_pension",
-                "requires_unsupported_veterans_pension",
-                VP_REASON,
-            ),
-        ):
-            fact = inventory.one(
-                "msd_nzs_vp.june2026.recipient_total",
-                measure=f"{source_program}_recipients",
+        method_card = "MC5" if reference_set == "calibration" else "MC6"
+        nz_super = _reference(
+            nz_super_members[0],
+            name="msd_nz_super_recipients",
+            contract="msd_nz_super_recipients",
+            entity="person",
+            measure="receives_nz_super",
+            family="superannuation",
+            reference_set=reference_set,
+            method_card=method_card,
+            label="June 2026 NZ Super recipients, named TA2025 all-age proxy",
+        )
+        nz_super["ledger_selector"].update(
+            geography_id=[fact["geography"]["id"] for fact in nz_super_members],
+            aggregate_fact_key=[
+                fact["aggregate_fact_key"] for fact in nz_super_members
+            ],
+        )
+        nz_super.update(
+            value_operation="sum",
+            expected_member_count=NZ_SUPER_TA_MEMBER_COUNT,
+            notes=nz_super_disclosure,
+        )
+        nz_super["metadata"].update(
+            composed_from_level="local_authority",
+            geography_level="country",
+            geography_id="NZ",
+            measurement_basis=nz_super_disclosure,
+        )
+        destination.append(nz_super)
+        vp = _reference(
+            inventory.one(
+                MSD_PENSION_TOTAL,
+                measure="vp_recipients",
                 dimensions={
-                    "msd_nzs_vp.benefit_type": source_program,
+                    "msd_nzs_vp.benefit_type": "vp",
                     "msd_nzs_vp.recipient_total": "all",
                 },
-            )
-            row = _reference(
-                fact,
-                name=f"msd_{program}_recipients",
-                contract=f"msd_{program}_recipients",
-                entity="person",
-                measure=f"receives_{program}",
-                family="superannuation",
-                reference_set=reference_set,
-                status=status,
-                reason=reason,
-                method_card="MC5" if reference_set == "calibration" else "MC6",
-            )
-            row["metadata"]["measurement_basis"] = (
-                "June 2026 recipient snapshot stock; NZS and VP remain distinct"
-            )
-            destination.append(row)
+            ),
+            name="msd_veterans_pension_recipients",
+            contract="msd_veterans_pension_recipients",
+            entity="person",
+            measure="receives_veterans_pension",
+            family="superannuation",
+            reference_set=reference_set,
+            status="requires_unsupported_veterans_pension",
+            reason=VP_REASON,
+            method_card=method_card,
+        )
+        vp["metadata"]["measurement_basis"] = (
+            "June 2026 recipient snapshot stock; NZS and VP remain distinct"
+        )
+        destination.append(vp)
     documents = {}
     for reference_set, rows, filename in (
         ("calibration", targets, "target_references.json"),
@@ -1082,11 +1179,10 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
-                # R2C-17: the coarse count rows sum their native members.
                 "sum",
             ]
             if reference_set == "calibration"
-            else ["identity"],
+            else ["identity", "sum"],
             "target_references": rows,
             "target_profile": {"schema_version": 1, "hierarchy_reconciliations": []},
         }
@@ -2232,6 +2328,17 @@ def _receipts(inventory, erp, documents, feed_pin, ta_facts, family_declaration)
         (
             "combined_nzs_vp",
             "No combined published total is emitted; NZS and unsupported VP remain distinct.",
+        ),
+        (
+            "msd_nz_super_national_total",
+            "The published national NZ Super total includes the Other/Unknown "
+            "scope. Calibration and receipt assignment use the named-TA, "
+            "all-age proxy.",
+        ),
+        (
+            f"statistical_scope:{MSD_TA_OTHER_UNKNOWN}",
+            "The MSD Other/Unknown fact sits outside the named TA2025 roster "
+            "summed for NZ Super calibration and receipt assignment.",
         ),
         (
             "ta_999_erp",

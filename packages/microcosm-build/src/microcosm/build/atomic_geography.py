@@ -457,7 +457,8 @@ class _SupportIndex:
         )
         return self.groupings[columns][key]
 
-    def pick(self, constraints, stage, u):
+    def cell(self, constraints, stage):
+        """The levels of one draw cell and their cumulative sampling mass."""
         key = (constraints, stage["level"], stage["weight"])
         if key not in self.draw_cells:
             rows = self.rows(constraints)
@@ -469,16 +470,184 @@ class _SupportIndex:
             cumulative = np.cumsum(weights).tolist()
             _require(cumulative[-1] > 0, "constraint cell has zero sampling mass")
             self.draw_cells[key] = levels, cumulative
-        levels, cumulative = self.draw_cells[key]
+        return self.draw_cells[key]
+
+    def pick(self, constraints, stage, u):
+        levels, cumulative = self.cell(constraints, stage)
         # Integer inverse CDF: no floating-point rounding across a cell boundary.
         threshold = (int(u * _U53) * cumulative[-1]) // _U53
         return str(levels[bisect.bisect_right(cumulative, threshold)])
+
+    def pick_many(self, constraints, stage, uniforms: np.ndarray) -> np.ndarray:
+        """:meth:`pick` for every uniform of one cell's households, as strings."""
+        levels, cumulative = self.cell(constraints, stage)
+        thresholds = _thresholds(np.asarray(uniforms, dtype=np.float64), cumulative[-1])
+        picked = np.searchsorted(
+            np.asarray(cumulative, dtype=np.int64), thresholds, side="right"
+        )
+        return levels[picked].astype(object)
+
+
+def _thresholds(uniforms: np.ndarray, total: int) -> np.ndarray:
+    """``(int(u * 2**53) * total) // 2**53`` for every uniform, exactly.
+
+    The product passes 64 bits, so it is taken in two halves of the scaled
+    uniform ``m = hi * 2**26 + lo``: ``floor(m * total / 2**53)`` is
+    ``(hi * total + floor(lo * total / 2**26)) // 2**27``, and with ``total``
+    below ``2**31`` each term stays below ``2**63``. A larger total takes
+    Python's integers.
+    """
+    scaled = (uniforms * float(_U53)).astype(np.int64)
+    if total >= 2**31:
+        return np.asarray(
+            [(int(m) * total) // _U53 for m in scaled.tolist()], dtype=np.int64
+        )
+    high = scaled >> 26
+    low = scaled & ((1 << 26) - 1)
+    return (high * total + ((low * total) >> 26)) >> 27
+
+
+def _codes(values: np.ndarray) -> np.ndarray:
+    """Integer codes of an object column, a missing value as -1."""
+    return pd.factorize(values, use_na_sentinel=True)[0].astype(np.int64)
+
+
+def _require_codes(values: np.ndarray, message: str) -> None:
+    for value in pd.unique(values):
+        _require(_text(value), message)
+
+
+def _system_inputs(rows: pd.DataFrame, system: Mapping):
+    """Each constraint's observed values and where they are present, checked
+    as :func:`_constraints` checks one household's."""
+    inputs = []
+    for c in system["constraints"]:
+        values = rows[c["input"]].to_numpy(dtype=object)
+        present = ~pd.isna(values)
+        _require(
+            bool(present.all()) or not c["required"],
+            "missing required observed geography",
+        )
+        _require_codes(values[present], "observed codes require nonempty strings")
+        inputs.append((c["support"], values, present))
+    return inputs
+
+
+def _assign_system(
+    rows: pd.DataFrame,
+    system: Mapping,
+    support: AtomicSupport,
+    draws: list[np.ndarray],
+) -> tuple[np.ndarray, np.ndarray]:
+    """One system's households' areas and whether each was observed.
+
+    The households are grouped by what a draw reads of them (their observed
+    constraints and their weight-by codes), then, stage by stage, by the area
+    the stage before drew, so each draw cell's households take their areas
+    in one integer inverse-CDF read. A household's area depends on its own
+    uniforms and its own cell, as when each was drawn alone.
+    """
+    index = _SupportIndex(support)
+    count = len(rows)
+    inputs = _system_inputs(rows, system)
+    areas = np.full(count, None, dtype=object)
+    observed = np.zeros(count, dtype=bool)
+    if system["observed_area"]:
+        original = rows[system["observed_area"]].to_numpy(dtype=object)
+        observed = ~pd.isna(original)
+        if observed.any():
+            _require_codes(original[observed], "invalid observed atomic code")
+            match = index.area_index.get_indexer(original[observed])
+            agrees = match >= 0
+            if agrees.all():
+                for name, values, present in inputs:
+                    held = present[observed]
+                    agrees[held] &= (
+                        support.arrays[name][match[held]].astype(object)
+                        == values[observed][held]
+                    )
+            _require(
+                bool(agrees.all()), "observed atomic code is unsupported or conflicts"
+            )
+            areas[observed] = original[observed]
+    drawn = np.flatnonzero(~observed)
+    if not len(drawn):
+        return areas, observed
+    # What a draw reads of a household: its observed constraints, then each
+    # stage's weight-by code. Households that agree on all of them share
+    # every draw cell until the areas they draw part them.
+    read = [_codes(values[drawn]) for _, values, _ in inputs]
+    read += [
+        _codes(rows[stage["weight_by"]["input"]].to_numpy(dtype=object)[drawn])
+        for stage in system["stages"]
+        if stage.get("weight_by") is not None
+    ]
+    if read:
+        _, first, group = np.unique(
+            np.column_stack(read), axis=0, return_index=True, return_inverse=True
+        )
+        group = np.asarray(group, dtype=np.int64).reshape(-1)
+    else:
+        first, group = np.zeros(1, dtype=np.int64), np.zeros(len(drawn), dtype=np.int64)
+    representatives = [rows.iloc[drawn[position]] for position in first.tolist()]
+    constraints = [_constraints(row, system) for row in representatives]
+    stages = [
+        [_household_stage(row, stage) for stage in system["stages"]]
+        for row in representatives
+    ]
+    # A cell is one group's households that have drawn the same areas so far.
+    cell = group.copy()
+    cell_group = np.arange(len(representatives), dtype=np.int64)
+    picked = np.full(len(drawn), None, dtype=object)
+    for number, stage in enumerate(system["stages"]):
+        uniforms = np.asarray(draws[number], dtype=np.float64)[drawn]
+        order = np.argsort(cell, kind="stable")
+        bounds = np.flatnonzero(np.diff(cell[order])) + 1
+        starts = np.concatenate(([0], bounds))
+        ends = np.concatenate((bounds, [len(order)]))
+        for begin, end in zip(starts.tolist(), ends.tolist(), strict=True):
+            members = order[begin:end]
+            identity = int(cell[members[0]])
+            picked[members] = index.pick_many(
+                constraints[identity],
+                stages[int(cell_group[identity])][number],
+                uniforms[members],
+            )
+        if number == len(system["stages"]) - 1:
+            break
+        # The next stage's cells: this stage's, parted by the area drawn.
+        area_codes, area_values = pd.factorize(picked)
+        pairs, parted = np.unique(
+            np.column_stack((cell, area_codes)), axis=0, return_inverse=True
+        )
+        constraints = [
+            tuple(
+                sorted(
+                    {
+                        **dict(constraints[int(former)]),
+                        stage["level"]: str(area_values[int(code)]),
+                    }.items()
+                )
+            )
+            for former, code in pairs.tolist()
+        ]
+        cell_group = cell_group[pairs[:, 0]]
+        cell = np.asarray(parted, dtype=np.int64).reshape(-1)
+    areas[drawn] = picked
+    return areas, observed
 
 
 def assign_atomic(
     households: pd.DataFrame, spec: Mapping, supports: Mapping[str, AtomicSupport]
 ) -> pd.DataFrame:
-    """Select atomic areas without changing row order, ids or observed geography."""
+    """Select atomic areas without changing row order, ids or observed geography.
+
+    Each system's households are drawn cell by cell on arrays
+    (:func:`_assign_system`), where each was once drawn alone in a loop over
+    the rows; the areas are the same, bit for bit (microcosm#1815). A table
+    with more than one defect is refused for one of them, by the check that
+    meets it first, which need not be the first row's.
+    """
     spec = _bind(spec, supports)
     _require(
         not set(spec["outputs"].values()).intersection(households.columns),
@@ -490,66 +659,41 @@ def assign_atomic(
         "null or duplicate draw identity",
     )
     routing = _route(households, spec)
-    result = pd.DataFrame(index=households.index)
-    for name in spec["outputs"].values():
-        result[name] = pd.array([pd.NA] * len(households), dtype="string")
+    written = {
+        key: np.full(len(households), None, dtype=object) for key in spec["outputs"]
+    }
     definition = hashlib.sha256(canonical_json(spec)).hexdigest()
     for system in spec["systems"]:
         positions = routing[system["id"]]
         support = supports[system["id"]]
-        index = _SupportIndex(support)
-        identities = list(
-            households.iloc[positions][spec["identity"]].itertuples(
-                index=False, name=None
-            )
-        )
+        rows = households.iloc[positions]
+        identities = list(rows[spec["identity"]].itertuples(index=False, name=None))
         draws = [
-            keyed_uniform(
-                stream=tuple(spec["stream"]),
-                keys=[
-                    (
-                        *identity,
-                        system["id"],
-                        stage["level"],
-                        definition,
-                        support.sha256,
-                    )
-                    for identity in identities
-                ],
+            np.asarray(
+                keyed_uniform(
+                    stream=tuple(spec["stream"]),
+                    keys=[
+                        (
+                            *identity,
+                            system["id"],
+                            stage["level"],
+                            definition,
+                            support.sha256,
+                        )
+                        for identity in identities
+                    ],
+                ),
+                dtype=np.float64,
             )
             for stage in system["stages"]
         ]
-        for local, position in enumerate(positions):
-            row = households.iloc[position]
-            constraints = _constraints(row, system)
-            area = row[system["observed_area"]] if system["observed_area"] else None
-            observed = area is not None and not pd.isna(area)
-            if observed:
-                _require(_text(area), "invalid observed atomic code")
-                match = index.area_index.get_indexer([area])[0]
-                _require(
-                    match >= 0
-                    and all(
-                        support.arrays[c][match] == value for c, value in constraints
-                    ),
-                    "observed atomic code is unsupported or conflicts",
-                )
-            else:
-                for stage, uniforms in zip(system["stages"], draws, strict=True):
-                    area = index.pick(
-                        constraints, _household_stage(row, stage), uniforms[local]
-                    )
-                    constraints = tuple(
-                        sorted({**dict(constraints), stage["level"]: area}.items())
-                    )
-            for key, value in (
-                ("area", area),
-                ("system", system["id"]),
-                ("basis", "observed" if observed else "assigned"),
-            ):
-                result.iloc[position, result.columns.get_loc(spec["outputs"][key])] = (
-                    value
-                )
+        areas, observed = _assign_system(rows, system, support, draws)
+        written["area"][positions] = areas
+        written["system"][positions] = system["id"]
+        written["basis"][positions] = np.where(observed, "observed", "assigned")
+    result = pd.DataFrame(index=households.index)
+    for key, name in spec["outputs"].items():
+        result[name] = pd.array(written[key], dtype="string")
     return result
 
 
@@ -592,7 +736,8 @@ def validate_geography(
     Draws are not repeated. Initial support clones receive their own assignment
     after expansion; subsequent views retain it. Structural lineage verification
     remains the executor's responsibility. This gate is not a population-quality
-    certificate.
+    certificate. Each system's households are checked on arrays, check by
+    check, where each household was once checked alone (microcosm#1815).
     """
     spec = _bind(spec, supports)
     expected = derive_geography(households, spec, supports)
@@ -605,29 +750,42 @@ def validate_geography(
     for system in spec["systems"]:
         support = supports[system["id"]]
         rows = households.iloc[routing[system["id"]]]
-        positions = pd.Index(support.arrays["area"]).get_indexer(
-            rows[spec["outputs"]["area"]]
-        )
-        for (_, row), position in zip(rows.iterrows(), positions, strict=True):
+        assigned = rows[spec["outputs"]["area"]].to_numpy(dtype=object)
+        positions = pd.Index(support.arrays["area"]).get_indexer(assigned)
+        for name, values, present in _system_inputs(rows, system):
             _require(
-                all(
-                    support.arrays[c][position] == v
-                    for c, v in _constraints(row, system)
+                bool(
+                    np.all(
+                        support.arrays[name][positions[present]].astype(object)
+                        == values[present]
+                    )
                 ),
                 "assigned area violates observed geography",
             )
-            original = row[system["observed_area"]] if system["observed_area"] else None
-            observed = original is not None and not pd.isna(original)
-            _require(
-                row[spec["outputs"]["basis"]]
-                == ("observed" if observed else "assigned"),
-                "assignment basis differs",
-            )
-            if observed:
-                _require(
-                    row[spec["outputs"]["area"]] == original,
-                    "observed atomic area changed",
+        if system["observed_area"]:
+            original = rows[system["observed_area"]].to_numpy(dtype=object)
+            observed = ~pd.isna(original)
+        else:
+            original = np.full(len(rows), None, dtype=object)
+            observed = np.zeros(len(rows), dtype=bool)
+        basis = rows[spec["outputs"]["basis"]].to_numpy(dtype=object)
+        _require(
+            all(
+                isinstance(stated, str)
+                and stated == ("observed" if seen else "assigned")
+                for stated, seen in zip(basis, observed.tolist(), strict=True)
+            ),
+            "assignment basis differs",
+        )
+        _require(
+            all(
+                isinstance(value, str) and value == kept
+                for value, kept in zip(
+                    assigned[observed], original[observed], strict=True
                 )
+            ),
+            "observed atomic area changed",
+        )
     return {
         "outcome": "pass",
         "scope": ATOMIC_GEOGRAPHY_VALIDATION_SCOPE,

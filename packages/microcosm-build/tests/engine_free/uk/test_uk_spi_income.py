@@ -6,6 +6,7 @@ from dataclasses import replace as _replace
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.national_frame import uk_national_frame as _uk_frame
 from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPIDominantDrawRule,
     cell_fold_ids,
     cross_fit_transport,
     identity_uniforms,
@@ -1791,7 +1792,9 @@ def test_geographic_clones_train_the_frs_forests_as_their_survey_records(
         np.testing.assert_array_equal(cloned_weights, weights)
 
 
-def _impute_recording_transport(monkeypatch, frame, donor_path, *, translate=True):
+def _impute_recording_transport(
+    monkeypatch, frame, donor_path, *, translate=True, **stage_options
+):
     """Run the stage on ``frame``, recording what it hands the transport.
 
     Returns the stage's result, the transport call's keyword arguments and
@@ -1836,6 +1839,7 @@ def _impute_recording_transport(monkeypatch, frame, donor_path, *, translate=Tru
         state_pension_age=66,
         allow_in_sample_reference=True,
         stage1_gate_calibration="cross_fitted",
+        **stage_options,
     )
     ((kwargs, transport),) = calls
     return result, kwargs, transport
@@ -1969,15 +1973,16 @@ def _with_one_differing_clone(support):
     return _replace(support, person=person), key
 
 
-def test_differing_clones_with_spine_keys_train_apart_under_their_own_keys(
+def test_differing_clones_with_spine_keys_leave_the_training_rows_as_they_are(
     monkeypatch, tmp_path
 ) -> None:
     """On the clone-first spine geographic_expand mints each clone's ids
     before the support channel keys every row on its own id, so each clone's
-    FRS rows carry their own transport key. Two clones of one record that
-    differ on what the forests read stay training rows of their own after the
-    fold, each under its own key, and the stage runs; clone 1's copies of the
-    record find their twin on clone 1's row (microcosm#931)."""
+    FRS rows carry their own transport key. The forests train on geographic
+    clone 0's rows alone (microcosm#1815), so a record whose clone 1 differs
+    on what the forests read trains as it trains when its clones agree:
+    clone 1's key reaches neither the training rows nor the twins, which
+    stay clone 0's. The receipt still counts the record that varies."""
 
     support = _dead_support()
     donor_path = tmp_path / SPI_DONOR_FILENAME
@@ -1997,49 +2002,126 @@ def test_differing_clones_with_spine_keys_train_apart_under_their_own_keys(
     )
     keys = differing["training_identities"]
     assert pd.Index(keys).is_unique
-    assert sorted(keys.tolist()) == sorted([*folded_keys, key])
-    assert key in differing["twin_identities"].tolist()
+    assert keys.tolist() == folded_keys
+    assert key not in differing["twin_identities"].tolist()
+    assert differing["twin_identities"].tolist() == agreeing["twin_identities"].tolist()
     assert agreeing_result.geographic_fold["varied_records"] == 0
     assert differing_result.geographic_fold["varied_records"] != 0
 
 
-def test_differing_clones_that_share_a_key_are_refused_before_the_transport(
+def test_differing_clones_that_share_a_key_meet_the_transport_once(
     monkeypatch, tmp_path
 ) -> None:
     """Clones made after the support channel, as the dense pool makes them,
     keep their record's transport key. Two that differ on what the forests
-    read stay training rows of their own after the fold, so the stage refuses
-    the frame by its cause before the transport meets the repeated key
-    (microcosm#931)."""
+    read no longer meet the transport under one key: only clone 0's row
+    trains (microcosm#1815), so the stage runs, on the training rows it takes
+    when the clones agree."""
 
     support = _dead_support()
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
     monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
     _bypass_reviewed_donor_identity(monkeypatch)
-    pooled, key = _with_one_differing_clone(_geographic_clones_of(support))
+    agreeing_support = _geographic_clones_of(support)
+    pooled, key = _with_one_differing_clone(agreeing_support)
     frs = pooled.person[support_channel_column("person")].eq(
         spi_income.BASE_FRS_SUPPORT_CHANNEL
     )
     assert int((frs & pooled.person["person_source_id"].eq(key)).sum()) == 2
 
-    calls = []
-    monkeypatch.setattr(
-        spi_income,
-        "cross_fit_transport",
-        lambda *args, **kwargs: calls.append(kwargs),
+    _, agreeing, _ = _impute_recording_transport(
+        monkeypatch, agreeing_support, donor_path
     )
-    with pytest.raises(
-        ValueError, match="made after the support channel share its key"
-    ):
-        impute_uk_spi_income_support(
-            pooled,
-            donor_path,
-            seed=9,
-            n_estimators=3,
-            donor_sample_size=None,
-            state_pension_age=66,
-            allow_in_sample_reference=True,
-            stage1_gate_calibration="cross_fitted",
+    _, differing, _ = _impute_recording_transport(monkeypatch, pooled, donor_path)
+    keys = differing["training_identities"]
+    assert pd.Index(keys).is_unique
+    assert keys.tolist() == agreeing["training_identities"].tolist()
+    assert keys.tolist().count(key) == 1
+
+
+def test_the_dominant_draw_rule_reads_each_recipients_clone_and_true_source(
+    monkeypatch, tmp_path
+) -> None:
+    """With the redraw rule on, the stage hands it the stage-1 draws with each
+    recipient's clone, true source household, prior weight and eligibility,
+    and its redraw draws the rows it selects through the fitted forest at the
+    uniforms given, in their order. Where no clone carries enough copies to
+    be judged, the stage's output is the output without the rule
+    (microcosm#1765)."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    seen = []
+    original = _FakeFittedQRF.predict_from_uniforms
+
+    def predict_from_uniforms(self, predictors, *, quantiles, sign_uniforms):
+        seen.append((list(predictors.index), quantiles, sign_uniforms))
+        return original(
+            self, predictors, quantiles=quantiles, sign_uniforms=sign_uniforms
         )
-    assert not calls
+
+    monkeypatch.setattr(_FakeFittedQRF, "predict_from_uniforms", predict_from_uniforms)
+    real = spi_income.redraw_dominant_identity_draws
+    calls = []
+
+    def recording(draws, **kwargs):
+        # Probe the redraw while the stage's forest is alive: every other
+        # recipient, at uniforms of its own.
+        rows = np.zeros(len(draws), dtype=bool)
+        rows[::2] = True
+        quantiles = {
+            target: np.full(int(rows.sum()), 0.25) for target in kwargs["quantiles"]
+        }
+        signs = {
+            target: np.full(int(rows.sum()), 0.75) for target in kwargs["sign_uniforms"]
+        }
+        before = len(seen)
+        redrawn = kwargs["redraw"](rows, quantiles, signs)
+        values, receipt = real(draws, **kwargs)
+        calls.append((draws, kwargs, receipt, rows, redrawn, seen[before:]))
+        return values, receipt
+
+    monkeypatch.setattr(spi_income, "redraw_dominant_identity_draws", recording)
+    frame = _clone_first_support(support, 3)
+    without, _, _ = _impute_recording_transport(monkeypatch, frame, donor_path)
+    assert calls == []
+    rule = SPIDominantDrawRule(
+        maximum_copy_share=0.5, minimum_carrying_copies=20, tries=8
+    )
+    with_rule, _, _ = _impute_recording_transport(
+        monkeypatch, frame, donor_path, dominant_draw_rule=rule
+    )
+
+    ((draws, kwargs, receipt, rows, redrawn, probe),) = calls
+    assert kwargs["rule"] is rule
+    assert with_rule.dominant_draw_redraw == receipt
+    assert receipt["source_households_drawn_again"] == 0
+    pd.testing.assert_frame_equal(with_rule.person, without.person)
+    # Every clone's recipients copy the same true source households, and no
+    # reserved band carrier is on this frame.
+    for name in ("identities", "weights", "sources", "clones", "eligible", "counted"):
+        assert len(kwargs[name]) == len(draws)
+    clones = np.asarray(kwargs["clones"])
+    # The receipt reads clone 0's recipients (microcosm#1815).
+    np.testing.assert_array_equal(
+        np.asarray(kwargs["counted"], dtype=bool), clones == 0
+    )
+    sources = np.asarray(kwargs["sources"])
+    assert sorted(set(clones.tolist())) == [0, 1, 2]
+    for k in (1, 2):
+        np.testing.assert_array_equal(
+            np.sort(sources[clones == k]), np.sort(sources[clones == 0])
+        )
+    assert np.asarray(kwargs["eligible"], dtype=bool).all()
+    # The probe drew the rows it selected, in their order, at its uniforms.
+    ((index, quantiles, signs),) = probe
+    assert index == list(draws.index[rows])
+    assert list(redrawn.index) == index
+    assert list(redrawn.columns) == list(draws.columns)
+    for target in draws.columns:
+        np.testing.assert_array_equal(quantiles[target], 0.25)
+        np.testing.assert_array_equal(signs[target], 0.75)

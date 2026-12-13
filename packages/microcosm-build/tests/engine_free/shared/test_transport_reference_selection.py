@@ -572,6 +572,9 @@ def test_legacy_selection_path_changed_mutant_frozen_surface_params_and_keys(
         # Keep an actual active scalar row from the packaged country verbatim;
         # supply only its synthetic matching fact, never a production feed.
         spec = compose.load_transport_spec(country)
+        # The legacy path predates reference_selection.json, so drop Belgium's.
+        del spec["resources"]["reference_selection"]
+        del spec["resource_hashes"]["reference_selection"]
         document = deepcopy(compose.transport_resource(spec, "target_references"))
         document = {
             key: value

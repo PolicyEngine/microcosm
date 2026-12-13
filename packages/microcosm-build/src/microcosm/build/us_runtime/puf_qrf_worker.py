@@ -16,6 +16,15 @@ os.environ[_TORCH_BACKEND_AUTOLOAD_ENVIRONMENT] = "0"
 from microcosm.build.us_runtime.puf_qrf_chain import (  # noqa: E402
     run_primary_puf_qrf_target,
 )
+from microcosm.build.us_runtime.take_up_contract import (  # noqa: E402
+    check_us_engine_abi_lock,
+)
+
+# A worker refuses to start when the policyengine-us lock file or the installed
+# policyengine-us differs from the record of its parent's check. The check runs
+# on import, so the clean import trace behind the worker identity
+# (worker_identity._clean_worker_import_trace) also opens the files it reads.
+check_us_engine_abi_lock()
 
 
 def main(argv: list[str] | None = None) -> None:

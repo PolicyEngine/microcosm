@@ -108,7 +108,6 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
-import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -346,6 +345,7 @@ def _c1_inventory(root: Path, assembler: ModuleType) -> None:
             "required_fields": sorted(contract._UK_CERTIFICATION_REQUIRED_FIELDS),
             "part_evidence_files": dict(contract._UK_CERTIFICATION_PART_EVIDENCE_FILES),
             "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+            "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
             "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
         },
     }
@@ -574,9 +574,8 @@ def main(argv: list[str] | None = None) -> int:
                     "docs/release-contract.md in the same change"
                 )
             return 0
-        if args.output.exists():
-            shutil.rmtree(args.output)
-        shutil.copytree(generated, args.output)
+        staging = _load("tools/generate_staging_contract_fixtures.py")
+        staging.replace_fixture_tree(generated, args.output)
     return 0
 
 

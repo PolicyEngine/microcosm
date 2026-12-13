@@ -18,21 +18,33 @@ through the same population repair, target materialization, constraint
 matrix, scoring, loss attribution, contract checks, and rendering path.
 Scoring defaults to sequential execution; optional spawned workers score
 independent slices on the shared worker pool (microcosm.build.worker_pool).
-Every process refuses a peak at or above 20 GiB RSS.
+A worker never holds the whole artifact: the parent writes each household
+slice to its own file, records its SHA-256 and releases its own frame, and a
+worker reads one slice at a time. Beside its slice a worker holds the engine,
+the compiled registry and, for a chunk with a JCT tax-expenditure reform, that
+one reform's tax-benefit system. Workers are handed the parent's
+policyengine-us lock check. Every process refuses a peak at or above 20 GiB
+RSS, read as the process's own peak (``_peak_rss_bytes``).
 
 Memory design, from measurements on the live incumbent (57,240 households,
 166,321 persons): the unbatched full-frame base microsimulation alone peaks
 at ~31 GiB (the federal income-tax DAG holds every intermediate array), and
-the materializer additionally emits one full-length float64 household
-column per registry spec (32,842 distinct measures post-#741, ~15 GB
-whole-registry). Neither fits the 20 GiB scoring budget, so both sides run
-the same two-axis decomposition through unmodified canonical calls:
+the materializer used to emit one full-length float64 household column per
+registry spec as well (32,842 distinct measures post-#741, ~15 GB
+whole-registry). It now stores each spec's values as a float64 sparse row
+(decision 1.1 · 3), which the scorer reads; the decomposition below was
+sized for the full-length columns and is kept unchanged, so its chunk and
+slice boundaries, and the output bytes, are as before. Both sides run the
+same two-axis decomposition through unmodified canonical calls:
 
 * households are sliced with the production reform-sweep batching machinery
   (`household_position_batches` + `select_households_by_position`,
   microcosm.build.us_runtime.household_batches), and each slice is
   materialized and scored through the canonical calls before it is freed;
-* registry specs are scored in fixed contiguous chunks. A chunk's estimates
+* registry specs are scored in contiguous chunks of at most 8,192 specs; a
+  chunk ends early so it holds the targets of at most one JCT tax-expenditure
+  reform, whose reformed tax-benefit system (about 0.45 GB) the chunk builds
+  for each slice. A chunk's estimates
   are additive matrix products, so slice estimates are accumulated in fixed
   household order; targets, scales, names, and scored-column contracts must
   be identical on every slice. No chunk-wide dense household-by-measure table
@@ -90,6 +102,11 @@ from microcosm.build.us_runtime.h5_io import (
     load_authenticated_us_multispine_pool_for_scoring,
     read_nullable_us_h5_metadata,
 )
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+)
 from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
@@ -110,6 +127,10 @@ from microcosm.build.us_runtime.support_provenance import (
     support_channel_column,
     support_clone_index_column,
 )
+from microcosm.build.us_runtime.take_up_contract import (
+    us_engine_abi_lock_check_environment,
+)
+from microcosm.build.us_runtime.target_rows import TargetRows
 from microcosm.build.worker_pool import (
     WorkerPool,
     WorkerPoolError,
@@ -123,14 +144,17 @@ from microcosm.frame import US_SCHEMA, Frame
 
 SCHEMA_VERSION = 3
 MAX_RSS_BYTES = 20 * 1024**3
+#: This process's status on Linux; its ``VmHWM`` is the process's peak resident
+#: memory since it started its program (see :func:`_peak_rss_bytes`).
+_PROCESS_STATUS_FILE = Path("/proc/self/status")
 MARKDOWN_WORST_TARGET_ROWS = 50
 # Registry chunk size for streaming materialize-and-score. The target-column
 # payload is bounded by the household slice, never total artifact size. Three
 # float64-sized copies per cell conservatively cover materialized columns,
 # matrix storage, and scoring temporaries: 8,192 x 5,000 x 8 x 3 is under
-# 1 GiB, on top of one live household-slice microsimulation. Chunk and slice
-# boundaries are fixed and content-independent, so output bytes are
-# deterministic.
+# 1 GiB, on top of one live household-slice microsimulation. Chunk boundaries
+# depend only on the registry (:func:`_spec_chunk_ranges`) and slice boundaries
+# only on the household count, so output bytes are deterministic.
 MATERIALIZE_SCORE_CHUNK_SPECS = 8_192
 _STREAMING_TARGET_COLUMN_COPIES = 3
 
@@ -315,13 +339,17 @@ class ScoredSlice:
 
 @dataclass(frozen=True)
 class _SliceWorkerState:
-    base_frame: Frame
+    #: The household slices, read one at a time from the files the parent
+    #: wrote (:class:`HouseholdBatchFiles`), each refused unless its bytes
+    #: have the SHA-256 the parent recorded.
+    slices: Sequence[Frame]
     specs: Sequence
     loss_weights: np.ndarray
     artifact_name: str
-    chunk_size: int
+    #: Each chunk's ``[start, stop)`` range of ``specs``
+    #: (:func:`_spec_chunk_ranges`).
+    chunk_ranges: tuple[tuple[int, int], ...]
     maximum_microsim_batch_size: int | None
-    slice_batches: tuple[np.ndarray, ...]
 
 
 def _positive_workers(value: str) -> int:
@@ -438,9 +466,40 @@ def _canonical_sha256(value: object) -> str:
 
 
 def _peak_rss_bytes() -> int:
+    """This process's peak resident memory since it started its program.
+
+    Where Linux reports it, that is ``VmHWM`` in /proc/self/status, not
+    ``ru_maxrss``: a child started with vfork or posix_spawn, as Python's
+    subprocess normally starts one there, receives its parent's peak in
+    ``ru_maxrss`` when it starts its program, so certification's serial
+    scoring process would begin at certification's own peak. Elsewhere it is
+    ``ru_maxrss``; macOS starts a new process's ``ru_maxrss`` near zero.
+    """
+
+    own_peak = _process_status_peak_rss_bytes()
+    if own_peak is not None:
+        return own_peak
     peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     # Darwin reports bytes; Linux and the other supported CI hosts report KiB.
     return peak if sys.platform == "darwin" else peak * 1024
+
+
+def _process_status_peak_rss_bytes() -> int | None:
+    """``VmHWM`` from this process's status file, in bytes, or ``None`` where
+    the file cannot be read or gives no ``VmHWM`` in kB."""
+
+    try:
+        status = _PROCESS_STATUS_FILE.read_text()
+    except OSError:
+        return None
+    for status_line in status.splitlines():
+        name, _, reading = status_line.partition(":")
+        if name == "VmHWM":
+            fields = reading.split()
+            if len(fields) == 2 and fields[0].isdigit() and fields[1] == "kB":
+                return int(fields[0]) * 1024
+            return None
+    return None
 
 
 def _assert_rss_below_limit(boundary: str) -> None:
@@ -894,8 +953,8 @@ def _score_household_slice(
         if full_slice
         else select_households_by_position(base_frame, positions)
     )
-    slice_target_frame, slice_registry, slice_compilation = (
-        release._materialize_target_frame(
+    slice_target_frame, slice_target_rows, slice_registry, slice_compilation = (
+        release._materialize_target_frame_and_rows(
             slice_frame,
             chunk_specs,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -930,10 +989,12 @@ def _score_household_slice(
         slice_target_frame,
         chunk_specs,
         artifact_name=f"{artifact_name} {slice_label}",
+        target_rows=slice_target_rows,
     )
     result = score_targets(
         slice_target_frame,
         slice_registry.to_target_set(),
+        target_rows=release._stored_target_rows(slice_target_rows),
         target_loss_weights=chunk_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
@@ -982,7 +1043,7 @@ def _score_household_slice(
         compilation_digest=compilation_digest,
         slice_size=len(positions),
     )
-    del slice_target_frame, slice_registry, result
+    del slice_target_frame, slice_target_rows, slice_registry, result
     if not full_slice:
         del slice_frame
     return scored_slice
@@ -1044,35 +1105,33 @@ def _score_chunk_household_sliced(
 
 
 def _initialize_slice_worker(
-    base_frame: Frame,
+    slice_files: Sequence[tuple[str, str]],
     specs: Sequence,
     loss_weights: np.ndarray,
     artifact_name: str,
-    chunk_size: int,
+    chunk_ranges: tuple[tuple[int, int], ...],
     maximum_microsim_batch_size: int | None,
 ) -> _SliceWorkerState:
-    """Receive the parent's exact repaired frame and compiled specs once.
+    """Receive the slice files' paths and digests and the compiled specs once.
 
-    Spawn pickles initializer arguments once per worker process. Passing the
-    already normalized, authenticated, repaired frame avoids reopening the
-    artifact or repeating any loader/repair decisions in a worker. Tasks contain
-    only two indices; neither the full frame nor the registry is sent per slice.
-    The returned state reaches every slice the worker scores.
+    Spawn pickles initializer arguments once per worker process. The parent
+    wrote each household slice of its already normalized, authenticated,
+    repaired frame to its own file (:func:`_score_chunks_parallel`), so a
+    worker repeats no loader or repair decision and never holds the whole
+    frame: it reads one slice per task. Tasks contain only two indices; the
+    registry is not sent per slice. The returned state reaches every slice
+    the worker scores.
     """
 
-    slice_batches = tuple(
-        household_position_batches(
-            base_frame.n("household"), maximum_microsim_batch_size
-        )
-    )
     state = _SliceWorkerState(
-        base_frame=base_frame,
+        slices=HouseholdBatchFiles.written(
+            slice_files, label=_SLICE_FILE_LABEL, writer=_SLICE_FILE_WRITER
+        ),
         specs=specs,
         loss_weights=loss_weights,
         artifact_name=artifact_name,
-        chunk_size=chunk_size,
+        chunk_ranges=tuple(chunk_ranges),
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        slice_batches=slice_batches,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
     return state
@@ -1082,26 +1141,30 @@ def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> Scor
     """Run every sequential per-slice contract in an isolated process."""
 
     chunk_index, slice_index = task
-    chunk_count = max(1, math.ceil(len(state.specs) / state.chunk_size))
+    chunk_count = len(state.chunk_ranges)
+    slice_count = len(state.slices)
     slice_label = (
-        f"chunk {chunk_index + 1}/{chunk_count} "
-        f"slice {slice_index + 1}/{len(state.slice_batches)}"
+        f"chunk {chunk_index + 1}/{chunk_count} slice {slice_index + 1}/{slice_count}"
     )
     label = f"{state.artifact_name} {slice_label}"
     try:
-        start = chunk_index * state.chunk_size
-        chunk_specs = state.specs[start : start + state.chunk_size]
+        start, stop = state.chunk_ranges[chunk_index]
+        chunk_specs = state.specs[start:stop]
+        # The slice's own households, as the parent selected them: scoring
+        # every position of it is scoring those positions of the frame.
+        slice_frame = state.slices[slice_index]
         scored_slice = _score_household_slice(
-            state.base_frame,
+            slice_frame,
             chunk_specs,
-            state.slice_batches[slice_index],
-            chunk_loss_weights=state.loss_weights[start : start + len(chunk_specs)],
+            np.arange(slice_frame.n("household"), dtype=np.int64),
+            chunk_loss_weights=state.loss_weights[start:stop],
             artifact_name=state.artifact_name,
             chunk_label=f"chunk {chunk_index + 1}/{chunk_count}",
             slice_index=slice_index,
-            slice_count=len(state.slice_batches),
+            slice_count=slice_count,
             maximum_microsim_batch_size=state.maximum_microsim_batch_size,
         )
+        del slice_frame
         gc.collect()
         _assert_rss_below_limit(f"after scoring {label}")
         return scored_slice
@@ -1211,6 +1274,46 @@ def _print_failed_attempts(report: WorkerPoolReport) -> None:
         )
 
 
+def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
+    """Each registry chunk's ``[start, stop)`` range of ``specs``, in order.
+
+    A chunk holds at most :data:`MATERIALIZE_SCORE_CHUNK_SPECS` specs, and the
+    specs of at most one JCT tax-expenditure reform: materializing a chunk
+    builds one reformed tax-benefit system for each reform among its specs
+    (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
+    engine keeps registered until the slice is scored, so a chunk holding all
+    of them would not fit the 6 GiB US certification plans for each
+    post-export worker (microcosm#1889). A chunk ends before a spec of a
+    second reform. No specs give one empty chunk.
+    """
+
+    reform_measures = {
+        reform.measure for reform in release.US_JCT_TAX_EXPENDITURE_REFORMS
+    }
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    chunk_reform: str | None = None
+    for position, spec in enumerate(specs):
+        reform = spec.measure if spec.measure in reform_measures else None
+        full = position - start >= MATERIALIZE_SCORE_CHUNK_SPECS
+        second_reform = reform is not None and chunk_reform not in (None, reform)
+        if full or second_reform:
+            ranges.append((start, position))
+            start = position
+            chunk_reform = None
+        if reform is not None:
+            chunk_reform = reform
+    ranges.append((start, len(specs)))
+    return tuple(ranges)
+
+
+#: How the scoring tool names itself in a refused slice file's message
+#: (``HouseholdBatchFiles``), so it is not taken for post-export scoring's:
+#: "Head-to-head batch file ... the scoring tool wrote".
+_SLICE_FILE_LABEL = "Head-to-head"
+_SLICE_FILE_WRITER = "scoring tool"
+
+
 def _score_chunks_parallel(
     base_frame: Frame,
     specs: Sequence,
@@ -1220,8 +1323,19 @@ def _score_chunks_parallel(
     maximum_microsim_batch_size: int | None,
     workers: int,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> Iterator[ScoredChunk]:
     """Stream (chunk, slice) tasks through one shared worker pool per artifact.
+
+    Each household slice of ``base_frame`` is written to its own file in a
+    new directory inside ``slice_batch_parent`` (the system's temporary
+    directory without one), with the SHA-256 of its bytes, and the workers
+    read one slice per task, so no worker holds the whole frame. Once the
+    files are written this generator drops its reference to ``base_frame``,
+    so the parent holds no frame while the workers score unless its caller
+    does (see :func:`score_loaded_artifact`). The files are removed once the
+    artifact is scored or its scoring stops.
 
     The pool returns slice results in task order, so each chunk reduces its
     slices in the sequential order whatever order the workers finish in. A
@@ -1243,8 +1357,65 @@ def _score_chunks_parallel(
         assert_medicaid_claiming_tax_units_local(
             base_frame, work=release.TARGET_MATERIALIZATION_PASS
         )
-    chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
-    chunk_count = max(1, math.ceil(len(specs) / chunk_size))
+    # Named as the post-export scorer names its directories, so placing a
+    # build for certification removes one an attempt that was killed left.
+    slice_directory, made_parent = new_household_batch_directory(
+        slice_batch_parent, prefix=release._POST_EXPORT_BATCH_DIRECTORY_PREFIX
+    )
+    try:
+        slice_files = HouseholdBatchFiles(
+            slice_directory,
+            _household_slices(base_frame, maximum_microsim_batch_size),
+            label=_SLICE_FILE_LABEL,
+            writer=_SLICE_FILE_WRITER,
+        ).files
+        del base_frame
+        yield from _score_slice_files_in_pool(
+            slice_files,
+            specs,
+            loss_weights=loss_weights,
+            artifact_name=artifact_name,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            workers=workers,
+            worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+        )
+    finally:
+        remove_household_batch_directory(slice_directory, made_parent)
+
+
+def _household_slices(
+    base_frame: Frame, maximum_microsim_batch_size: int | None
+) -> Iterator[Frame]:
+    """Each household slice of ``base_frame``, one at a time, in slice order."""
+
+    household_count = base_frame.n("household")
+    for positions in household_position_batches(
+        household_count, maximum_microsim_batch_size
+    ):
+        yield (
+            base_frame
+            if len(positions) == household_count
+            else select_households_by_position(base_frame, positions)
+        )
+
+
+def _score_slice_files_in_pool(
+    slice_files: Sequence[tuple[str, str]],
+    specs: Sequence,
+    *,
+    loss_weights: np.ndarray,
+    artifact_name: str,
+    maximum_microsim_batch_size: int | None,
+    workers: int,
+    worker_max_slices: int | None,
+    worker_memory_cap_bytes: int | None,
+) -> Iterator[ScoredChunk]:
+    """Score every (chunk, slice) task of the slices in ``slice_files``."""
+
+    slice_count = len(slice_files)
+    chunk_ranges = _spec_chunk_ranges(specs)
+    chunk_count = len(chunk_ranges)
     # Tasks span chunk boundaries so short chunks still use the pool.
     tasks = [
         (chunk_index, slice_index)
@@ -1263,14 +1434,24 @@ def _score_chunks_parallel(
     # At most 2 * workers slices run or wait with a result, which bounds the
     # results held here even if an early slice stalls.
     with WorkerPool(
-        WorkerPoolSettings(workers=workers, max_units_per_worker=worker_max_slices),
+        WorkerPoolSettings(
+            workers=workers,
+            memory_cap_bytes=worker_memory_cap_bytes,
+            max_units_per_worker=worker_max_slices,
+            # This process checked policyengine-us's lock file when it
+            # imported the release tool. A worker handed that check does not
+            # repeat it, which would build two tax-benefit systems whose
+            # variable modules the engine keeps for the worker's life. Empty
+            # where no attested check ran: each worker checks the file itself.
+            worker_environment=us_engine_abi_lock_check_environment() or None,
+        ),
         initializer=_initialize_slice_worker,
         initargs=(
-            base_frame,
+            tuple(slice_files),
             specs,
             loss_weights,
             artifact_name,
-            chunk_size,
+            chunk_ranges,
             maximum_microsim_batch_size,
         ),
         unit_function=_score_slice_worker,
@@ -1314,8 +1495,16 @@ def scored_column_contract(
     specs: Sequence,
     *,
     artifact_name: str,
+    target_rows: TargetRows | None = None,
 ) -> tuple[tuple[str, str, str], ...]:
-    """Return and validate every entity/column/role used by the given specs."""
+    """Return and validate every entity/column/role used by the given specs.
+
+    A household measure is present when ``target_rows`` stores a row for it,
+    as target compilation stores the values it computes, or when it is a
+    column of the frame's household table; any other measure or filter must
+    be a column of the spec's entity table. The contract names each column
+    whichever holds it.
+    """
 
     contract: set[tuple[str, str, str]] = set()
     missing: list[str] = []
@@ -1326,7 +1515,13 @@ def scored_column_contract(
                 continue
             key = (spec.entity, str(column), role)
             contract.add(key)
-            if column not in table.columns:
+            stored_as_row = (
+                target_rows is not None
+                and role == "measure"
+                and spec.entity == "household"
+                and column in target_rows
+            )
+            if not stored_as_row and column not in table.columns:
                 missing.append(
                     f"{spec.name}@{spec.period}: {spec.entity}.{column} ({role})"
                 )
@@ -1857,8 +2052,20 @@ def score_loaded_artifact(
     maximum_microsim_batch_size: int | None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> tuple[dict[str, object], tuple[tuple[str, str, str], ...]]:
-    """Run the common scoring path for one already-normalized artifact."""
+    """Run the common scoring path for one already-normalized artifact.
+
+    ``worker_memory_cap_bytes`` stops and reruns a spawned worker whose memory
+    goes over it, as the shared pool does (``WorkerPoolSettings``); it applies
+    only when slices are scored in spawned workers. Those workers read their
+    household slices from files written in a new directory inside
+    ``slice_batch_parent`` (the system's temporary directory without one).
+    Once they can, this function keeps no reference to ``artifact`` or its
+    frame, so a caller that handed the artifact over, as
+    :func:`score_head_to_head` does, holds no frame while the workers score.
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
@@ -1866,6 +2073,9 @@ def score_loaded_artifact(
         raise ValueError("worker_max_slices must be at least 1.")
     cd_provenance = _validate_cd_provenance(artifact, yardstick)
     terminal_battery = _terminal_battery_payload(artifact)
+    identity = dict(artifact.identity)
+    loader = dict(artifact.loader)
+    historical_formula_owned_columns = dict(artifact.historical_formula_owned_columns)
     base_frame, mass_repair = release._with_base_population_mass_repair(artifact.frame)
     population_gate = release._base_population_scale_gate(
         base_frame,
@@ -1873,8 +2083,8 @@ def score_loaded_artifact(
     )
     health_gate = release._health_input_signal_gate(base_frame)
     specs = yardstick.registry.specs
-    chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
-    chunk_count = max(1, math.ceil(len(specs) / chunk_size))
+    chunk_ranges = _spec_chunk_ranges(specs)
+    chunk_count = len(chunk_ranges)
     contract_parts: set[tuple[str, str, str]] = set()
     estimate_parts: list[np.ndarray] = []
     target_parts: list[np.ndarray] = []
@@ -1896,14 +2106,20 @@ def score_loaded_artifact(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         if workers > 1 or worker_max_slices is not None
         else None
     )
+    if parallel_chunks is not None:
+        # The workers read the slices from their files, so this process
+        # keeps no frame of the build while they score: US certification
+        # plans 6 GiB for the certifying process then.
+        del artifact, base_frame
     try:
-        for chunk_index in range(chunk_count):
-            start = chunk_index * chunk_size
-            chunk_specs = specs[start : start + chunk_size]
+        for chunk_index, (start, stop) in enumerate(chunk_ranges):
+            chunk_specs = specs[start:stop]
             chunk_label = f"chunk {chunk_index + 1}/{chunk_count}"
             scored_chunk = (
                 next(parallel_chunks)
@@ -1912,7 +2128,7 @@ def score_loaded_artifact(
                     base_frame,
                     chunk_specs,
                     chunk_loss_weights=np.asarray(
-                        yardstick.loss_weights[start : start + len(chunk_specs)],
+                        yardstick.loss_weights[start:stop],
                         dtype=np.float64,
                     ),
                     artifact_name=artifact_name,
@@ -1932,7 +2148,7 @@ def score_loaded_artifact(
             chunk_receipts.append(
                 {
                     "chunk_index": chunk_index,
-                    "spec_range": [start, start + len(chunk_specs)],
+                    "spec_range": [start, stop],
                     "target_compilation": dict(scored_chunk.compilation),
                 }
             )
@@ -1956,8 +2172,8 @@ def score_loaded_artifact(
         scales=np.concatenate(scale_parts),
     )
     payload = {
-        "identity": dict(artifact.identity),
-        "loader": dict(artifact.loader),
+        "identity": identity,
+        "loader": loader,
         "scored_column_contract": {
             "sha256": _canonical_sha256(contract),
             "column_count": len(contract),
@@ -1973,9 +2189,7 @@ def score_loaded_artifact(
         },
         "terminal_battery": terminal_battery,
         "normalization_receipts": {
-            "historical_formula_owned_columns": dict(
-                artifact.historical_formula_owned_columns
-            ),
+            "historical_formula_owned_columns": historical_formula_owned_columns,
             "congressional_district_provenance": cd_provenance,
             "base_population_mass_repair": dict(mass_repair),
             "base_population_scale_gate": {
@@ -1989,7 +2203,8 @@ def score_loaded_artifact(
                 "details": dict(health_gate.details),
             },
             "materialize_score_chunking": {
-                "chunk_size_specs": chunk_size,
+                "chunk_size_specs": MATERIALIZE_SCORE_CHUNK_SPECS,
+                "jct_reforms_per_chunk_at_most": 1,
                 "chunk_count": chunk_count,
                 "household_count": household_count,
                 "household_slice_size": maximum_microsim_batch_size,
@@ -1997,7 +2212,7 @@ def score_loaded_artifact(
                     _streaming_target_column_payload_upper_bound_bytes(
                         total_households=household_count,
                         household_slice_size=maximum_microsim_batch_size,
-                        chunk_spec_count=min(chunk_size, len(specs)),
+                        chunk_spec_count=min(MATERIALIZE_SCORE_CHUNK_SPECS, len(specs)),
                     )
                 ),
                 "reason": (
@@ -2177,8 +2392,15 @@ def score_head_to_head(
     candidate_worker_identity_attestation: Path | None = None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> dict[str, object]:
-    """Compile once, then score incumbent and optional candidate sequentially."""
+    """Compile once, then score incumbent and optional candidate sequentially.
+
+    ``worker_memory_cap_bytes`` is each spawned worker's memory cap, and
+    ``slice_batch_parent`` where its household slice files are written (see
+    :func:`score_loaded_artifact`).
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
@@ -2215,22 +2437,24 @@ def score_head_to_head(
         expected_manifest_sha256,
         worker_identity_attestation,
     ) in artifact_paths:
-        loaded = load_artifact(
-            path,
-            expected_manifest_sha256=expected_manifest_sha256,
-            worker_identity_attestation=worker_identity_attestation,
-        )
         artifact_payload, contract = score_loaded_artifact(
-            artifact=loaded,
+            # Handed over, not kept here, so scoring on spawned workers frees
+            # the frame once its slice files are written.
+            artifact=load_artifact(
+                path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                worker_identity_attestation=worker_identity_attestation,
+            ),
             artifact_name=name,
             yardstick=yardstick,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         artifacts[name] = artifact_payload
         contracts[name] = contract
-        del loaded
         gc.collect()
         _assert_rss_below_limit(f"after releasing {name} scoring state")
     _assert_identical_scored_contracts(contracts)

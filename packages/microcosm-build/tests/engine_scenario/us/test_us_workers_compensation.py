@@ -75,7 +75,7 @@ def test_all_sha_locked_asec_sources_have_exact_wc_val_signal() -> None:
 def test_policyengine_us_2_145_3_contract_and_positive_annual_behavior() -> None:
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.145.3"
+    assert version("policyengine-us") == "2.180.7"
     variable = CountryTaxBenefitSystem().variables[_OUTPUT]
     assert variable.is_input_variable()
     assert variable.entity.key == "person"

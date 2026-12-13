@@ -1,7 +1,7 @@
 #!/bin/bash
 # Route A (microcosm epic #956, acceleration A): a from-scratch US base, then a
 # --base-h5 release candidate on the committed labelled Ledger feed, then the
-# release-gate preflight and the publisher's offline --preflight-only check.
+# release-gate preflight and the publisher's --preflight-only check.
 #
 # Builds the base and the release's build, and stops there: the build is
 # written, checked by its own gates and recorded, and nothing is publishable.
@@ -10,8 +10,9 @@
 # minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
-# manifests, tools/certify_us_national_build.py), runs the offline
-# preflights, and leaves publication to Max (microcosm#1585 item 11). A build
+# manifests, tools/certify_build.py), runs the preflights (no Hub
+# reads; the publisher's simulates the build in a uv environment it installs
+# from PyPI), and leaves publication to Max (microcosm#1585 item 11). A build
 # that failed its release gates is kept, and only
 # ROUTE_A_CERTIFY_TIER=evidence, with an owner for each failure, certifies
 # it. Release and certification staging telemetry is enabled unless
@@ -33,12 +34,18 @@
 #              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
 #              with tools/sample_us_base_households.py, dry-runs the release's
 #              gates on it, and builds the release on it with --sample-receipt,
-#              without staging, each stage stopped above 28 GiB of memory.
-#              It stops at the build record with ROUTE_A_SAMPLED.json and
-#              certifies nothing. With SAMPLE_DRAWN_RECEIPT and
-#              SAMPLE_DRAWN_SHA it draws no sample and builds on the one
-#              another run drew (tools/run_us_before_after.py does this).
+#              without staging. It stops at the build record with
+#              ROUTE_A_SAMPLED.json and certifies nothing. With
+#              SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA it draws no sample and
+#              builds on the one another run drew (tools/run_us_before_after.py
+#              does this).
 # Settings come from ROUTE_A_ENV, defaulting to route_a.env beside this script.
+# Memory: the supervisor stops a stage whose processes pass the memory budget,
+# MICROCOSM_MEMORY_BUDGET (75% of memory by default). A stage that runs a
+# pooled stage first waits for free memory for that pool's parent and one
+# worker, as the pool planner plans them (stage_memory.py); every other stage
+# starts without waiting for memory, and the run is refused before its first
+# stage when the planner refuses one it will start.
 # Accepted stages are skipped on restart. Live supervisors are waited for;
 # failed attempts are moved aside. Releases use fresh IDs and shared caches.
 set +x
@@ -47,6 +54,7 @@ set -u
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROUTE_A_ENV=${ROUTE_A_ENV:-$SCRIPT_DIR/route_a.env}
 SUP=$SCRIPT_DIR/supervise.py
+STAGE_MEMORY=$SCRIPT_DIR/stage_memory.py
 SAMPLER=$SCRIPT_DIR/sample_series.py
 TOKEN_WRAPPER=$SCRIPT_DIR/with_hf_token.sh
 GIB=1073741824
@@ -75,7 +83,17 @@ esac
 : "${DISK_PATH:?set DISK_PATH}" "${UV:?set UV}" "${PYTHON:?set PYTHON}"
 : "${STORAGE:?set STORAGE}" "${EDU:?set EDU}" "${FEED:?set FEED}"
 : "${LADDER:?set LADDER}" "${SSI:?set SSI}" "${SCF:?set SCF}"
-: "${AGENT_SECRET:?set AGENT_SECRET}" "${ROUTE_A_STAGING=1}" "${RELEASE_RAM_GIB:=50}"
+: "${AGENT_SECRET:?set AGENT_SECRET}" "${ROUTE_A_STAGING=1}"
+# The free memory a stage waits for is not a setting (tracker task 2.6 · 4): a
+# stage that runs a pooled stage waits for what the pool planner plans for it,
+# every other stage waits for none, and every stage is stopped at the memory
+# budget. A settings file that still sets the old figures is refused.
+for retired in RELEASE_RAM_GIB SAMPLE_RAM_GIB; do
+  if [ -n "${!retired+set}" ]; then
+    echo "$retired is no longer read: a stage waits for free memory only when it runs a pooled stage, for what the pool planner plans, and every stage is stopped at the memory budget, MICROCOSM_MEMORY_BUDGET (75% of memory by default). Remove $retired from $ROUTE_A_ENV or the environment." >&2
+    exit 64
+  fi
+done
 case "$ROUTE_A_STAGING" in 0|1) ;; *) echo "ROUTE_A_STAGING must be 0 or 1" >&2; exit 64 ;; esac
 : "${ROUTE_A_CERTIFY=0}"
 [ "$CERTIFY_FLAG" = 1 ] && ROUTE_A_CERTIFY=1
@@ -90,26 +108,17 @@ if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
   [ "$ROUTE_A_CERTIFY_TIER" = evidence ] || { echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS needs ROUTE_A_CERTIFY_TIER=evidence" >&2; exit 64; }
   case "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" in /*) ;; *) echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS must be an absolute path" >&2; exit 64 ;; esac
 fi
-# The release and its dry run run under a memory limit (the supervisor stops a
-# stage whose processes' resident memory passes it), and wait for free memory
-# before they start; the prefetch waits for its own amount.
-RELEASE_RSS_LIMIT_GIB=110
-PREFETCH_RAM_GIB=12
 # --sample: the base H5 it samples, pinned by its sha256, the fraction of its
-# source households it draws and the draw's seed. A sample run stays within a
-# 32 GB machine: every stage it runs is stopped above SAMPLE_MEMORY_LIMIT_GIB.
-# The sampler, the dry run and the release wait for SAMPLE_RAM_GIB of free
-# memory (8 by default), its own setting, so a settings file's RELEASE_RAM_GIB
-# for full builds does not apply, and the prefetch waits for at most that. It
-# never stages and never certifies. SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA,
+# source households it draws and the draw's seed. Its stages are stopped at the
+# memory budget, as a full build's are: 24 GiB on a 32 GiB machine by default.
+# It never stages and never certifies. SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA,
 # together, name a sample another run drew with these settings, by its
 # sampler's receipt and its sampled H5's sha256: the run draws none and builds
 # on that one, so two commits' builds read the same households.
-SAMPLE_MEMORY_LIMIT_GIB=28
 if [ "$MODE" = sample ]; then
   [ -n "${SAMPLE_BASE_H5:-}" ] || { echo "--sample needs SAMPLE_BASE_H5, the base H5 it samples" >&2; exit 64; }
   [[ ${SAMPLE_BASE_SHA:-} =~ ^[0-9a-f]{64}$ ]] || { echo "--sample needs SAMPLE_BASE_SHA, the sha256 of SAMPLE_BASE_H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
-  : "${SAMPLE_FRACTION:=0.05}" "${SAMPLE_SEED:=0}" "${SAMPLE_RAM_GIB:=8}"
+  : "${SAMPLE_FRACTION:=0.05}" "${SAMPLE_SEED:=0}"
   : "${SAMPLE_DRAWN_RECEIPT:=}" "${SAMPLE_DRAWN_SHA:=}"
   if [ -n "$SAMPLE_DRAWN_RECEIPT" ] && [ -z "$SAMPLE_DRAWN_SHA" ]; then
     echo "SAMPLE_DRAWN_RECEIPT needs SAMPLE_DRAWN_SHA, the sha256 of the sampled H5 its receipt names" >&2; exit 64
@@ -120,14 +129,8 @@ if [ "$MODE" = sample ]; then
   fi
   [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
   [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
-  if ! [[ $SAMPLE_RAM_GIB =~ ^[1-9][0-9]?$ ]] || [ "$SAMPLE_RAM_GIB" -gt "$SAMPLE_MEMORY_LIMIT_GIB" ]; then
-    echo "SAMPLE_RAM_GIB must be a whole number of GiB from 1 to $SAMPLE_MEMORY_LIMIT_GIB" >&2; exit 64
-  fi
   [ "$ROUTE_A_CERTIFY" = 0 ] || { echo "--sample stops at the build record and certifies nothing: set ROUTE_A_CERTIFY=0" >&2; exit 64; }
   ROUTE_A_STAGING=0
-  RELEASE_RAM_GIB=$SAMPLE_RAM_GIB
-  RELEASE_RSS_LIMIT_GIB=$SAMPLE_MEMORY_LIMIT_GIB
-  [ "$SAMPLE_RAM_GIB" -lt "$PREFETCH_RAM_GIB" ] && PREFETCH_RAM_GIB=$SAMPLE_RAM_GIB
 fi
 mkdir -p "$RUN_ROOT"
 LOG=$RUN_ROOT/route_a.log
@@ -168,9 +171,13 @@ esac
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
 # Certification reads its post-export scoring workers from its environment.
 [ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
+# The release reads its target compilation and input-run workers from its
+# environment.
+[ -z "${MICROCOSM_BUILD_ENGINE_WORKERS+set}" ] || export MICROCOSM_BUILD_ENGINE_WORKERS
 # Every build stage reads its memory budget and core limit from its environment
 # (tools/load_host_resources.py; the build commands' --memory-budget and
-# --max-cores).
+# --max-cores), and the supervisor stops a stage whose processes pass that
+# budget.
 [ -z "${MICROCOSM_MEMORY_BUDGET+set}" ] || export MICROCOSM_MEMORY_BUDGET
 [ -z "${MICROCOSM_MAX_CORES+set}" ] || export MICROCOSM_MAX_CORES
 
@@ -303,6 +310,8 @@ sha_of() {
 # Portable on Linux and macOS: GNU stat takes -c %s and BSD stat -f %z, and
 # df -P keeps each filesystem on one line (Linux wraps a long device name).
 file_bytes() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+# A byte count in GiB, to one decimal place.
+gib_text() { awk -v bytes="$1" 'BEGIN { printf "%.1f", bytes / 1073741824 }'; }
 free_bytes() { df -Pk "$DISK_PATH" | awk 'NR==2 {print $4*1024}'; }
 
 INPUT_PROBLEMS=()
@@ -362,6 +371,87 @@ PY
 
 COMMIT_BLOCKERS=()
 COMMIT_NOTES=()
+# Adds a blocker unless check_registry_pins.py reads, in the file at the build
+# commit, one registry entry per pooled year pinning that year's digest and no
+# statement it recognizes as changing the registry (its docstring lists them).
+# It parses the registry, so a digest left in a comment, under another year or
+# outside the registry does not pass (round-1 review of #1559). It exits 3 for
+# a registry problem; other nonzero exits are the check failing (a syntax or
+# encoding error exits 4, a resource failure such as a parser stack overflow
+# exits 1), not the commit. git streams the blob's bytes straight to
+# the checker, because $(...) would drop a NUL byte, and each one's stderr goes
+# to its own file, so neither is read as a registry problem (review of #1953).
+check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 why=$6 nl=$'\n'
+  local file listed tmp out status git_rc rc problems problem rest git_errors errors added
+  shift 6
+  file=${rel##*/}
+  if ! tmp=$(mktemp -d "${TMPDIR:-/tmp}/route_a_pins.XXXXXX"); then
+    COMMIT_BLOCKERS+=("the check of $registry in $file at $full could not start: mktemp -d failed")
+    return
+  fi
+  # ls-tree prints nothing on stdout for an absent file and fails when git
+  # cannot read. Its stderr (a GIT_TRACE line, a warning) goes to its own file,
+  # so only stdout decides whether the file is there (review of #1953).
+  if ! listed=$(git -C "$MAIN" ls-tree "$full" -- "$rel" 2>"$tmp/list"); then
+    git_errors=$(cat "$tmp/list" 2>/dev/null)
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
+    [ -n "$git_errors" ] || git_errors="git ls-tree failed"
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
+    return
+  fi
+  if [ -z "$listed" ]; then
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
+    COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
+    return
+  fi
+  out=$(git -C "$MAIN" show "$full:$rel" 2>"$tmp/git" |
+    "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>"$tmp/check"
+    printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  status=${out##*"$nl"}
+  problems=${out%"$nl"*}
+  # The checker ends its output with a newline; drop it so a joined message
+  # does not end in " | ".
+  problems=${problems%"$nl"}
+  git_rc=${status% *}
+  rc=${status#* }
+  git_errors=$(cat "$tmp/git" 2>/dev/null)
+  errors=$(cat "$tmp/check" 2>/dev/null)
+  rm -f "$tmp/list" "$tmp/git" "$tmp/check"
+  rmdir "$tmp" 2>/dev/null
+  # A failed read gave the checker partial input, so its verdict says nothing.
+  # A checker that stopped before reading can make git fail on the closed pipe,
+  # so its own failure comes first.
+  if [ "$git_rc" != 0 ]; then
+    case $rc in
+      0|3|4) [ -n "$git_errors" ] || git_errors="git show exited $git_rc"
+             COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
+             return ;;
+    esac
+  fi
+  case $rc in
+    0|3) [ -z "$errors" ] || \
+           COMMIT_NOTES+=("the check of $registry in $file at $full also wrote to stderr: ${errors//"$nl"/ | }") ;;
+  esac
+  case $rc in
+    0) COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does") ;;
+    3) added=0
+       rest=$problems
+       # Split without a here-string, whose temporary file can fail to open.
+       while [ -n "$rest" ]; do
+         problem=${rest%%"$nl"*}
+         case $rest in *"$nl"*) rest=${rest#*"$nl"} ;; *) rest= ;; esac
+         [ -n "$problem" ] || continue
+         COMMIT_BLOCKERS+=("$file at $full: $problem ($why)")
+         added=1
+       done
+       [ "$added" = 1 ] || \
+         COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit 3) with no problem lines") ;;
+    *) [ -z "$errors" ] || problems=${problems:+$problems$nl}$errors
+       [ -n "$problems" ] || problems="no output"
+       COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//"$nl"/ | }") ;;
+  esac
+}
 check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=
   COMMIT_BLOCKERS=(); COMMIT_NOTES=()
@@ -407,15 +497,12 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
-  local s
-  for s in $ASEC_2025_SHA $ASEC_2024_SHA $ASEC_2023_SHA; do
-    git -C "$MAIN" show "$full:$ASEC_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("asec_sources.py at $full lacks canonical ASEC pin $s (the base would refuse the CLI pin)")
-  done
-  for s in $ASEC_EDU_2023_SHA $ASEC_EDU_2024_SHA $ASEC_EDU_2025_SHA; do
-    git -C "$MAIN" show "$full:$EDU_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("education_assistance_source.py at $full lacks the Census archive pin $s (the base would refuse that year's archive)")
-  done
+  check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
+    "the base compares each CLI pin with this registry's entry for its year when there is one" \
+    "2025=$ASEC_2025_SHA" "2024=$ASEC_2024_SHA" "2023=$ASEC_2023_SHA"
+  check_registry_pins "$full" "$EDU_PIN_REL" ASEC_EDUCATION_ASSISTANCE_ARCHIVES AsecEducationArchive zip_sha256 \
+    "the base refuses an archive its registry does not pin" \
+    "2025=$ASEC_EDU_2025_SHA" "2024=$ASEC_EDU_2024_SHA" "2023=$ASEC_EDU_2023_SHA"
   local crosswalk
   if ! git -C "$MAIN" cat-file -e "$full:$CROSSWALK_REL" 2>/dev/null; then
     COMMIT_BLOCKERS+=("no packaged CD vintage crosswalk at $full ($CROSSWALK_REL)")
@@ -453,8 +540,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   # refused before the build: check_flags.py refuses a source without
   # _certify_parser even when the tier passes no flag (review of #1681).
   # shellcheck disable=SC2086 # flags are a whitespace-separated option list
-  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_us_national_build.py" 2>/dev/null; then
-    COMMIT_BLOCKERS+=("tools/certify_us_national_build.py is absent at $full, so its build could not be certified")
+  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_build.py" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("tools/certify_build.py is absent at $full, so its build could not be certified")
   elif git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" | \
       "$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser $CERTIFY_FLAGS; then
     COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes ($ROUTE_A_CERTIFY_TIER tier)")
@@ -655,7 +742,7 @@ certify_command() {
     ;;
   *) fail "ROUTE_A_CERTIFY_TIER must be certified or evidence" ;;
   esac
-  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_us_national_build.py
+  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_build.py
     "$REL_OUT" ${staging[@]+"${staging[@]}"} ${tier[@]+"${tier[@]}"})
 }
 
@@ -821,9 +908,9 @@ rm -f "$RUN_ROOT/ROUTE_A_FAILED"
 
 log "route A driver start (pid $$)"
 if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
-  log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+  log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; every stage is stopped at the memory budget"
 elif [ "$MODE" = sample ]; then
-  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; the sampler, the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; every stage is stopped at the memory budget"
 fi
 [ "$FETCH_OK" = 1 ] || log "warning: git fetch origin failed; checking pins against local refs"
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
@@ -858,6 +945,26 @@ RUN=$RUN_ROOT/run-${C:0:12}
 # A sample run keeps its stages apart from a full build's at the same commit.
 if [ "$MODE" = sample ]; then RUN=$RUN_ROOT/sample-${C:0:12}; fi
 mkdir -p "$RUN"
+# Whether a stage is accepted: by a driver (its ACCEPTED file), or, for
+# result_accepted, by its supervisor's result, which the supervisor of an
+# earlier, stopped driver can have written.
+stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }
+result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
+  local rc
+  [ -f "$1/RESULT.json" ] || return 1
+  grep -q '"refusal": null' "$1/RESULT.json" || return 1
+  rc=$(sed -n 's/^ *"returncode": \(-\{0,1\}[0-9]*\),*$/\1/p' "$1/RESULT.json")
+  case " $2 " in *" $rc "*) echo "$rc"; return 0 ;; esac
+  return 1
+}
+# A stage that will not start again: accepted, or finished by the supervisor
+# of an earlier, stopped driver with a return code run_stage accepts.
+stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }
+# A supervisor an earlier, stopped driver left running the stage, which this
+# driver waits for (wait_prior_supervisor) and whose result it keeps.
+supervisor_running() { pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; }
+# A stage this run may start: neither kept nor still running.
+stage_will_start() { ! stage_kept "$1" "$2" && ! supervisor_running "$1"; }
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
 # (git worktree add + uv sync), so it runs before the wait and fails early. ---
@@ -899,6 +1006,43 @@ CROSSWALK_ACTUAL=$(sha_of "$W/$CROSSWALK_REL") || fail "could not read $W/$CROSS
 PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-us"))')
 [ -x "$W/.venv/bin/microcosm-publish-release-build" ] || fail "no microcosm-publish-release-build in $W/.venv"
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
+# The pool planner plans every pooled stage this run will start, now, before
+# the first stage: the run is refused here when the planner refuses one
+# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
+# earlier driver's supervisor is still running, is not started again, so it is
+# not planned; the dry run is planned whenever the release is, since it is
+# kept only for the settings it checked. --rebuild sets the accepted build
+# aside after this check, so it plans the release it builds again. Certification of an accepted build is planned at the batch
+# size its build recorded, as at its own stage; of a build this run will
+# make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
+release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
+release_kept() { [ "$REBUILD" != 1 ] && release_accepted; }
+release_will_run() { [ "$REBUILD" = 1 ] || stage_will_start release "0 $BUILT_FAILED_GATES_RC"; }
+accepted_release_id() {  # the accepted release's build ID, from its command
+  "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json"
+}
+RUN_STAGES=()
+RUN_BUILD_RECORD=()
+if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
+  if [ "$MODE" != sample ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
+  if release_will_run; then
+    [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
+    RUN_STAGES+=(release)
+  fi
+fi
+if [ "$MODE" = probe ] && stage_will_start probe 0; then RUN_STAGES+=(probe); fi
+if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && stage_will_start certify 0; then
+  RUN_STAGES+=(certify)
+  if release_kept && ACCEPTED_RID=$(accepted_release_id 2>/dev/null) \
+      && [ -f "$RUN/release-out/$ACCEPTED_RID/build_record.json" ]; then
+    RUN_BUILD_RECORD=(--build-record "$RUN/release-out/$ACCEPTED_RID/build_record.json")
+  fi
+fi
+RUN_PLANS=$("$PY" "$STAGE_MEMORY" --build-worktree "$W" check ${RUN_STAGES[@]+"${RUN_STAGES[@]}"} \
+  --release-args="$RELEASE_EXTRA_ARGS" ${RUN_BUILD_RECORD[@]+"${RUN_BUILD_RECORD[@]}"} 2>&1) \
+  || fail "the pool planner refuses this run: $RUN_PLANS"
+while IFS= read -r plan; do log "$plan"; done <<<"$RUN_PLANS"
+
 
 # --- 2. Wait for the overnight chain to leave the machine. ---
 chain_alive() {
@@ -937,23 +1081,51 @@ fi
 # Free memory as the build reads it (microcosm.build.host_resources, loaded from
 # its file): psutil's available memory, bounded by a cgroup limit.
 avail_ram_bytes() { "$PY" "$SCRIPT_DIR/../load_host_resources.py" available-memory-bytes; }
-wait_resources() {  # $1 RAM GiB, $2 disk GiB, $3 label, $4 disk hint
-  local ram=$(( $1 * GIB )) disk=$(( $2 * GIB )) deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 )) n=0
-  while [ "$(avail_ram_bytes)" -lt "$ram" ] || [ "$(free_bytes)" -lt "$disk" ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || fail "$3: needs $1 GiB available RAM and $2 GiB free disk; have $(( $(avail_ram_bytes) / GIB )) / $(( $(free_bytes) / GIB )) GiB after ${RESOURCE_WAIT_HOURS} h. ${4:-}"
-    [ $(( n % 6 )) = 0 ] && log "$3 waiting: RAM $(( $(avail_ram_bytes) / GIB ))/$1 GiB, disk $(( $(free_bytes) / GIB ))/$2 GiB. ${4:-}"
+# Waits until the free memory and free disk the stage's configuration names
+# are there: the memory stage_memory_bytes gave it (0 for a stage that runs no
+# pooled stage) and its disk.
+wait_resources() {  # $1 stage config, $2 label, $3 disk hint
+  local need ram_need disk_need ram disk deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 )) n=0
+  need=$("$PY" -c 'import json, sys; limits = json.load(open(sys.argv[1]))["limits"]; print(limits["available_ram_admission_bytes"], limits["disk_admission_bytes"])' "$1") \
+    || fail "$2: cannot read the free memory and disk it waits for from $1"
+  read -r ram_need disk_need <<<"$need"
+  while :; do
+    ram=$(avail_ram_bytes); disk=$(free_bytes)
+    [[ $ram =~ ^[0-9]+$ && $disk =~ ^[0-9]+$ ]] || fail "$2: cannot read free memory ($ram) or free disk ($disk)"
+    [ "$ram" -ge "$ram_need" ] && [ "$disk" -ge "$disk_need" ] && return 0
+    [ "$(date +%s)" -lt "$deadline" ] || fail "$2: needs $(gib_text "$ram_need") GiB of free memory and $(gib_text "$disk_need") GiB of free disk; has $(gib_text "$ram") and $(gib_text "$disk") GiB after ${RESOURCE_WAIT_HOURS} h. ${3:-}"
+    [ $(( n % 6 )) = 0 ] && log "$2 waiting: free memory $(gib_text "$ram") of $(gib_text "$ram_need") GiB, free disk $(gib_text "$disk") of $(gib_text "$disk_need") GiB. ${3:-}"
     n=$(( n + 1 )); sleep 300
   done
 }
 
 AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Opus 5.5 subagent; builds a local release candidate only; publication is Max's call. Build commit $C."
 
-# write_config <name> <rss GiB> <ram adm GiB> <disk adm GiB> <wall s> <cpu s> <cwd> <env json> -- argv...
+# The free memory a stage waits for, in bytes (stage_memory.py): for a stage
+# that runs a pooled stage, that pool's parent and one worker as the pool
+# planner plans them, at most the memory budget; 0 for any other stage.
+# Certification is planned at the batch size its build recorded.
+stage_memory_bytes() {  # $1 stage
+  if [ "$1" = certify ]; then
+    "$PY" "$STAGE_MEMORY" --build-worktree "$W" admission "$1" --release-args="$RELEASE_EXTRA_ARGS" \
+      --build-record "$REL_OUT/build_record.json"
+  else
+    "$PY" "$STAGE_MEMORY" --build-worktree "$W" admission "$1" --release-args="$RELEASE_EXTRA_ARGS"
+  fi
+}
+
+# write_config <name> <disk adm GiB> <wall s> <cpu s> <cwd> <env json> -- argv...
+# No memory limit: the supervisor stops the stage at the memory budget, which
+# it reads itself. The stage waits for the free memory stage_memory_bytes
+# gives, and the planner's refusal stops the run here.
 write_config() {
-  local name=$1 rss=$2 ram=$3 adm=$4 wall=$5 cpu=$6 cwd=$7 envj=$8; shift 9
-  "$PY" - "$RUN/$name-config.json" "$cwd" "$C" "$rss" "$ram" "$adm" "$wall" "$cpu" "$envj" "$AUTH" "$@" <<'EOF'
+  local name=$1 adm=$2 wall=$3 cpu=$4 cwd=$5 envj=$6 memory; shift 7
+  if ! memory=$(stage_memory_bytes "$name" 2>&1) || ! [[ $memory =~ ^[0-9]+$ ]]; then
+    fail "$name: cannot tell the free memory it waits for: $memory"
+  fi
+  "$PY" - "$RUN/$name-config.json" "$cwd" "$C" "$memory" "$adm" "$wall" "$cpu" "$envj" "$AUTH" "$@" <<'EOF'
 import json, subprocess, sys
-path, cwd, commit, rss, ram, adm, wall, cpu, envj, auth, *argv = sys.argv[1:]
+path, cwd, commit, memory, adm, wall, cpu, envj, auth, *argv = sys.argv[1:]
 G = 1024 ** 3
 head = subprocess.check_output(["git", "-C", cwd, "rev-parse", "HEAD"], text=True).strip()
 json.dump({
@@ -964,33 +1136,23 @@ json.dump({
     "source_identity": {"worktree": cwd, "head": head, "build_commit": commit},
     "limits": {
         "wall_seconds": int(wall), "cpu_seconds": int(cpu),
-        "rss_bytes": int(float(rss) * G),
         # supervise.py counts only its own directory (child log + JSON) here.
         "output_bytes": 2 * G, "log_bytes": 512 * 1024 * 1024,
         "disk_floor_bytes": 20 * G, "disk_floor_persist_seconds": 180,
         "disk_admission_bytes": int(float(adm) * G),
-        "available_ram_admission_bytes": int(float(ram) * G),
+        "available_ram_admission_bytes": int(memory),
     },
 }, open(path, "w"), indent=1)
 EOF
   [ -s "$RUN/$name-config.json" ] || fail "could not write $name config"
 }
 
-stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }
-result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
-  local rc
-  [ -f "$1/RESULT.json" ] || return 1
-  grep -q '"refusal": null' "$1/RESULT.json" || return 1
-  rc=$(sed -n 's/^ *"returncode": \(-\{0,1\}[0-9]*\),*$/\1/p' "$1/RESULT.json")
-  case " $2 " in *" $rc "*) echo "$rc"; return 0 ;; esac
-  return 1
-}
 wait_prior_supervisor() {  # $1 name: a killed driver can leave its supervisor running
-  while pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; do
+  while supervisor_running "$1"; do
     log "$1: a supervisor from an earlier driver is still running it; waiting"; sleep 300
   done
 }
-run_stage() {  # $1 name, $2 accepted return codes, $3 RAM GiB, $4 disk GiB, $5 disk hint
+run_stage() {  # $1 name, $2 accepted return codes, $3 disk hint; its config names what it waits for
   local name=$1 accept=$2 dir=$RUN/$1-sup sp smp rc
   local deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 ))
   wait_prior_supervisor "$name"
@@ -999,7 +1161,7 @@ run_stage() {  # $1 name, $2 accepted return codes, $3 RAM GiB, $4 disk GiB, $5 
   fi
   [ -d "$dir" ] && mv "$dir" "$dir.failed-$(date +%s)"
   while :; do
-    wait_resources "$3" "$4" "$name" "${5:-}"
+    wait_resources "$RUN/$name-config.json" "$name" "${3:-}"
     log "$name start"
     "$PY" "$SUP" "$dir" "$RUN/$name-config.json" >>"$LOG" 2>&1 &
     sp=$!
@@ -1067,7 +1229,7 @@ fi
 # not hours into the release. Each fetch helper verifies its pinned digest per
 # its module docstring; results land in ~/.cache/microcosm. ---
 if ! stage_done prefetch; then
-  write_config prefetch 16 "$PREFETCH_RAM_GIB" 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
+  write_config prefetch 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
 import json
 from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source, fetch_org_2024_donor,
@@ -1084,7 +1246,7 @@ print(json.dumps(paths, indent=1))
   # Non-fatal here. Of these, the base reads only the LKWEEKS archive, and it
   # fetches that one itself, so a failure here recurs there. The release stage
   # below requires the prefetch to pass.
-  if ! ( run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26 ); then
+  if ! ( run_stage prefetch 0 ); then
     rm -f "$RUN_ROOT/ROUTE_A_FAILED"
     log "prefetch failed (see $RUN/prefetch-sup/run.log); the base proceeds and the release retries the prefetch"
   fi
@@ -1180,8 +1342,8 @@ elif [ "$MODE" = sample ]; then
     # Recorded before the draw, so a driver stopped during it leaves the
     # digest of the base its supervisor is sampling.
     result_accepted "$RUN/sample-sup" 0 >/dev/null || echo "$SAMPLE_BASE_SHA" > "$RUN/sample-base.sha256"
-    write_config sample "$SAMPLE_MEMORY_LIMIT_GIB" "$SAMPLE_RAM_GIB" 10 7200 14400 "$W" "$BUILD_ENV" -- "${SAMPLE_ARGV[@]}"
-    run_stage sample 0 "$SAMPLE_RAM_GIB" 10
+    write_config sample 10 7200 14400 "$W" "$BUILD_ENV" -- "${SAMPLE_ARGV[@]}"
+    run_stage sample 0
   fi
   [ -f "$SAMPLE_RECEIPT" ] || fail "sample stage accepted but $SAMPLE_RECEIPT is missing"
 elif ! stage_done base; then
@@ -1189,7 +1351,7 @@ elif ! stage_done base; then
   have_ckpt=$(( $(du -sk "$BASE_CKPT" | cut -f1) / 1048576 ))
   base_disk=$(( 20 + 50 - have_ckpt )); [ $base_disk -lt 26 ] && base_disk=26
   base_location_args
-  write_config base 100 80 "$base_disk" 21600 64800 "$W" "$BUILD_ENV" -- "$PY" -B tools/build_us_puf_support_base.py \
+  write_config base "$base_disk" 21600 64800 "$W" "$BUILD_ENV" -- "$PY" -B tools/build_us_puf_support_base.py \
     --stage all --checkpoint-dir "$BASE_CKPT" \
     --asec-h5 "2025=$STORAGE/census_cps_2025.h5" --asec-h5 "2024=$STORAGE/census_cps_2024.h5" --asec-h5 "2023=$STORAGE/census_cps_2023.h5" \
     --asec-h5-sha256 "2025=$ASEC_2025_SHA" --asec-h5-sha256 "2024=$ASEC_2024_SHA" --asec-h5-sha256 "2023=$ASEC_2023_SHA" \
@@ -1199,7 +1361,7 @@ elif ! stage_done base; then
     --target-year 2024 --seed 0 --n-estimators 32 \
     "${BASE_LOCATION_ARGS[@]}" \
     --out "$BASE_OUT"
-  run_stage base 0 80 "$base_disk"
+  run_stage base 0
 fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
 if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
@@ -1230,10 +1392,10 @@ else
   # shellcheck disable=SC2206
   PF_MODE=($PREFLIGHT_NEW_LINEAGE_ARGS)
   if ! stage_done preflight-base; then
-    write_config preflight-base 24 16 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
+    write_config preflight-base 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
       tools/preflight_us_release_gates.py "${PF_COMMON[@]}" "${PF_MODE[@]}" --json-out "$RUN/preflight-base.json"
-    if [ "$RELEASE_DESPITE_PREFLIGHT_FAIL" = 1 ]; then run_stage preflight-base "0 1 2" 16 22
-    else run_stage preflight-base "0 2" 16 22; fi
+    if [ "$RELEASE_DESPITE_PREFLIGHT_FAIL" = 1 ]; then run_stage preflight-base "0 1 2"
+    else run_stage preflight-base "0 2"; fi
   fi
   log "preflight-base: $(cat "$RUN/preflight-base-sup/ACCEPTED") (0 clean, 2 AT-RISK only, 1 FAIL); report $RUN/preflight-base.json"
 fi
@@ -1242,20 +1404,19 @@ fi
 # selection source. Unmeasured at this size: without a selection the tool
 # materializes PolicyEngine over the whole ~353k-household base
 # (build_us_fiscal_refresh_release.py:9500-9506 on origin/main); July's 57k
-# household run took 2 h 42 min at 85 GB. Limits are sized to the machine:
-# 110 GiB RSS (28 GiB with --sample), configurable wall and available-RAM
-# admission. ---
+# household run took 2 h 42 min at 85 GB. The supervisor stops it at the
+# memory budget, as every stage; its wall limit is RELEASE_WALL_SECONDS. ---
 refuse_bad_release_args
-stage_done prefetch || run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26
+stage_done prefetch || run_stage prefetch 0
 REL_CKPT=$RUN/release-checkpoints
 wait_prior_supervisor release
 RELEASE_PENDING=0
-if ! stage_done release && ! result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; then
+if ! release_accepted; then
   RELEASE_PENDING=1
   RID=$(new_release_id)
   REL_OUT=$RUN/release-out/$RID
   release_command
-  write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
+  write_config release 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
   INPUTS_KEY=$(release_inputs_key) || fail "cannot digest the release's inputs"
   echo "$INPUTS_KEY" > "$RUN/release-inputs.key"
 fi
@@ -1280,9 +1441,9 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   fi
   if ! stage_done release-dry-run; then
     dry_run_command
-    write_config release-dry-run "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
+    write_config release-dry-run 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
     result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null || echo "$DRY_KEY" > "$RUN/release-dry-run.key"
-    ( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 ) \
+    ( run_stage release-dry-run "0 2" ) \
       || fail "the release-gate dry run found a certain failure or did not finish (stop point S1): read $RUN/release-dry-run.json and $RUN/release-dry-run-sup/run.log. Once that is decided, ROUTE_A_DRY_RUN=0 builds without it"
   fi
   log "release-dry-run: $(cat "$RUN/release-dry-run-sup/ACCEPTED") (0 clean, 2 AT-RISK only); report $RUN/release-dry-run.json"
@@ -1309,10 +1470,9 @@ if ! stage_done release; then
       echo "not run (ROUTE_A_DRY_RUN=0)" > "$RUN/release-dry-run.result"
     fi
   fi
-  run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45 "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
+  run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
-RID=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json") \
-  || fail "cannot read the release id from release-sup/COMMAND.json"
+RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
 # A rerun to build keeps an accepted build only for the settings it was built
 # with; with other settings it would otherwise keep that build without a word
@@ -1355,11 +1515,11 @@ if [ "$MODE" = sample ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
     "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
     "$BUILD_FAILED_GATES" "$SAMPLE_DRY_RUN" \
-    "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" "${SAMPLE_DRAWN_RECEIPT:-}" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
+    "${SAMPLE_DRAWN_RECEIPT:-}" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
 import hashlib, json, sys
 from pathlib import Path
 (out, commit, peus, base_h5, base_sha, fraction, seed, sample_h5, sample_sha, receipt,
- rid, rel_out, failed, dry, wait_gib, limit_gib, drawn_receipt) = sys.argv[1:]
+ rid, rel_out, failed, dry, drawn_receipt) = sys.argv[1:]
 json.dump({
     "state": "sampled",
     "certified": False,
@@ -1382,8 +1542,6 @@ json.dump({
     "build_record": rel_out + "/build_record.json",
     "release_gates_failed": failed == "1",
     "release_dry_run": dry,
-    "memory_wait_gib": int(wait_gib),
-    "memory_limit_gib": int(limit_gib),
     "next": (
         "A sample build is a diagnostic: certification refuses it, so it is "
         "never published. Its build record and files are in build_dir. Compare "
@@ -1420,12 +1578,17 @@ fi
 if [ "$MODE" = probe ]; then
   probe_commands "$BUILD_FAILED_GATES"
   if ! stage_done probe-sample; then
-    write_config probe-sample 16 8 10 7200 14400 "$W" "$BUILD_ENV" -- "${PROBE_SAMPLE_ARGV[@]}"
-    run_stage probe-sample 0 8 10
+    write_config probe-sample 10 7200 14400 "$W" "$BUILD_ENV" -- "${PROBE_SAMPLE_ARGV[@]}"
+    run_stage probe-sample 0
   fi
   if ! stage_done probe; then
-    write_config probe 64 32 10 172800 800000 "$W" "$BUILD_ENV" -- "${PROBE_ARGV[@]}"
-    run_stage probe 0 32 10
+    # A probe an earlier supervisor finished is accepted as it is: its
+    # config, which plans it, is not written again.
+    wait_prior_supervisor probe
+    if ! result_accepted "$RUN/probe-sup" 0 >/dev/null; then
+      write_config probe 10 172800 800000 "$W" "$BUILD_ENV" -- "${PROBE_ARGV[@]}"
+    fi
+    run_stage probe 0
   fi
   log "ROUTE A PROBED: build $RID; $(grep -E '^\[probe\] ' "$RUN/probe-sup/run.log" 2>/dev/null | tail -1 | cut -c9-); report $RUN/probe/report/probe_report.json; not certified; nothing published"
   exit 0
@@ -1468,7 +1631,7 @@ json.dump({
         "publishable. A build has no tier. To check it first, rerun this "
         "driver with --probe; to certify it, rerun it with --certify on the "
         "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
-        "tools/certify_us_national_build.py on build_dir."
+        "tools/certify_build.py on build_dir."
     ),
 }, open(out, "w"), indent=1)
 EOF
@@ -1494,9 +1657,13 @@ fi
 wait_prior_supervisor certify
 if ! stage_done certify; then
   certify_command
-  write_config certify 110 "$RELEASE_RAM_GIB" 45 "${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \
-    "${CERTIFY_ARGV[@]}"
-  run_stage certify 0 "$RELEASE_RAM_GIB" 45 "Certification scores the written H5; free disk beside the build."
+  # A certification an earlier supervisor finished is accepted as it is: its
+  # config, which plans it, is not written again.
+  if ! result_accepted "$RUN/certify-sup" 0 >/dev/null; then
+    write_config certify 45 "${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \
+      "${CERTIFY_ARGV[@]}"
+  fi
+  run_stage certify 0 "Certification scores the written H5; free disk beside the build."
 fi
 [ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing ($ROUTE_A_CERTIFY_TIER tier)"
 # The build is certified now, so the build-only hand-off an earlier run
@@ -1510,25 +1677,27 @@ if [ "$PF_BLOCKED" = 1 ]; then
   echo "BLOCKED $(date '+%F %T'): no new-lineage preflight mode" > "$RUN/preflight-release.BLOCKED"
 else
   if ! stage_done preflight-release; then
-    write_config preflight-release 24 16 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
+    write_config preflight-release 22 3600 7200 "$PW" "$PF_ENV" -- "${NOSECRETS[@]}" "$PW/.venv/bin/python" -B \
       tools/preflight_us_release_gates.py "${PF_COMMON[@]}" "${PF_MODE[@]}" \
       --release-manifest "$REL_DIR/release_manifest.json" --json-out "$RUN/preflight-release.json"
-    run_stage preflight-release "0 2" 16 22
+    run_stage preflight-release "0 2"
   fi
   log "preflight-release: $(cat "$RUN/preflight-release-sup/ACCEPTED"); report $RUN/preflight-release.json"
 fi
 
-# --- 8. Publisher preflight, offline: microcosm-publish-release-build checks
-# the build with its release contract and lists what it would publish when
-# --preflight-only is set, and starts no emitter. Secrets are stripped as
-# overnight_chain.sh does. It takes no --extra-file: the command publishes
-# every artifact the release manifest lists, a --scf-education-debt build's
-# two fit tables included. ---
+# --- 8. Publisher preflight, reading nothing from the Hub:
+# microcosm-publish-release-build checks the build with its release contract,
+# simulates a sample of it in a throwaway uv environment (which installs the
+# build's model and policyengine-core from PyPI, so the stage names the
+# driver's uv), and lists what it would publish when --preflight-only is set,
+# and starts no emitter. Secrets are stripped as overnight_chain.sh does. It
+# takes no --extra-file: the command publishes every artifact the release
+# manifest lists, a --scf-education-debt build's two fit tables included. ---
 if ! stage_done publisher-preflight; then
-  write_config publisher-preflight 24 16 22 7200 14400 "$W" "$PF_ENV" -- "${NOSECRETS[@]}" \
-    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$W/.venv/bin/microcosm-publish-release-build" \
+  write_config publisher-preflight 22 7200 14400 "$W" "$PF_ENV" -- "${NOSECRETS[@]}" \
+    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "UV=$UV" "$W/.venv/bin/microcosm-publish-release-build" \
     "$REL_DIR" --repo-id policyengine/populace-us --artifact-root "$REL_OUT/artifacts" --preflight-only
-  run_stage publisher-preflight 0 16 22
+  run_stage publisher-preflight 0
 fi
 PUB_VERDICT=$(grep -E '^\{"valid"' "$RUN/publisher-preflight-sup/run.log" | tail -1)
 log "publisher --preflight-only: $PUB_VERDICT"

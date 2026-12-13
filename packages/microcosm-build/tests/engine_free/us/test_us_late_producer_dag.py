@@ -1406,3 +1406,12 @@ def test_legacy_schema_16_schedule_and_primary_puf_contract_remain_historical() 
     }
     assert "housing_tenure_household" not in legacy_labels
     assert "housing_tenure_spm_unit" not in legacy_labels
+    legacy_housing_source = next(
+        inv
+        for inv in receipt["source_input_inventories"]
+        if inv["operator"] == "impute_us_housing_assistance_to_puf_support"
+    )
+    legacy_housing_labels = {
+        req["label"] for req in legacy_housing_source["requirements"]
+    }
+    assert "spm_unit_tenure_type" not in legacy_housing_labels

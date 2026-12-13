@@ -45,6 +45,18 @@ capped at the bill outside Northern Ireland):
   ``atomic_area_system`` and ``local_authority_code`` must be that area's.
   The draw never places a household elsewhere, so the guard fails only where
   a later stage changed a draw input or the ladder changed.
+- **The coarser-cell guard.** A draw input lost after the draw (a decile set
+  to unobserved, a band flag cleared) leaves a cell that is coarser than the
+  one the draw drew from, and that coarser cell still holds the drawn area,
+  so the draw-cell guard passes it. So the stage also reruns the area draw
+  (``assign_atomic``, with G2's definition at its own seed) on every Great
+  Britain row's inputs at its recomputed level, and refuses unless it gives
+  each row its drawn ``atomic_area_code``. Each row's draw is keyed on its
+  geography key, system, level, definition and support alone, so an unchanged
+  cell gives the drawn area back exactly. A row whose cell became coarser is
+  drawn from the coarser cell, which gives another area unless its uniform
+  lands on the same one; at K clones every clone of a household carries the
+  same inputs, so each is a separate chance to see it.
 - **The paths**, by nation first and channel second. Northern Ireland, which
   pays domestic rates, keeps every row as it is, with no cap. A Great
   Britain row the SPI support channel copied takes the ratio at its cell,
@@ -72,7 +84,8 @@ capped at the bill outside Northern Ireland):
 The household weights pass through, and the stage records its household mass
 receipt under its own reason. It computes with exact rationals, one correctly
 rounded division for each distinct expected Band D and authority, and float64
-products and minima; it calls no engine and draws nothing. After writing, it
+products and minima; it calls no engine and writes no draw (the coarser-cell
+guard reruns the area draw and compares). After writing, it
 asserts that Great Britain's reductions and rebates lie within their bills,
 finite and nonnegative, that the rebate still equals the reduction wherever
 it did, and that Northern Ireland is unchanged.
@@ -116,7 +129,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.atomic_geography import AtomicSupport, validate_assignment_spec
+from microcosm.build.atomic_geography import (
+    AtomicSupport,
+    assign_atomic,
+    validate_assignment_spec,
+)
 from microcosm.build.bounded_amounts import FINITE_NONNEGATIVE, amounts_within_bound
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.atomic_area_conditioning import (
@@ -124,6 +141,7 @@ from microcosm.build.uk_runtime.atomic_area_conditioning import (
     IDENTITY_COLUMN,
     REGION_COLUMN,
     SUPPORT_CHANNEL_BRANCH,
+    UK_SPINE_ATOMIC_AREA_SEED,
     _system_rules,
     uk_conditioned_assignment_definition,
     uk_conditioned_supports,
@@ -276,9 +294,6 @@ UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS: tuple[str, ...] = tuple(
         if nation not in UK_COUNCIL_TAX_BAND_RATIOS
     )
 )
-#: The seed G6 builds G2's definition at: a level reads no stream, so no seed
-#: moves a reference.
-_LEVEL_SEED = 0
 #: How far above its bill a reduction may sit in the stage's own checks: the
 #: cap makes every Great Britain reduction exactly at most its bill.
 _WITHIN_BILL_TOLERANCE = 0.0
@@ -762,6 +777,38 @@ def _check_draw_cells(
             )
 
 
+def _check_drawn_areas(
+    household: pd.DataFrame,
+    at_level: pd.DataFrame,
+    great_britain: np.ndarray,
+    spec: Mapping[str, Any],
+    supports: Mapping[str, AtomicSupport],
+) -> None:
+    """The coarser-cell guard: the area draw, rerun on every Great Britain
+    row's inputs at its recomputed level, gives the row its drawn area.
+
+    The draw-cell guard cannot see a cell that became coarser after the draw,
+    since the coarser cell holds the drawn area too; the rerun draws such a
+    row from the coarser cell. Each row's draw is keyed on its own key, so
+    the rerun of the Great Britain rows alone gives each the area the draw of
+    the whole table gave it."""
+
+    rows = np.flatnonzero(great_britain)
+    if not len(rows):
+        return
+    rerun = assign_atomic(at_level.iloc[rows], spec, supports)
+    drawn = _codes(household, ASSIGNMENT_COLUMNS[0], rows)
+    again = _texts(rerun[spec["outputs"]["area"]].to_numpy(dtype=object))
+    if not bool(np.all(again == drawn)):
+        raise ValueError(
+            f"{_WHAT} prices each Great Britain household against the draw cell "
+            "its draw inputs give it at its level; the area draw, rerun at that "
+            f"level, does not give a household its drawn {ASSIGNMENT_COLUMNS[0]!r}: "
+            "a stage after the draw changed a draw input or the geography key, "
+            "or the ladder changed (microcosm#931)."
+        )
+
+
 def uk_council_tax_references(
     household: pd.DataFrame,
     *,
@@ -792,7 +839,8 @@ def uk_council_tax_references(
     :class:`~microcosm.build.uk_runtime.council_tax_band_d.UKCouncilTaxBandD`;
     what the draw's adapter and chooser refuse; a Great Britain row without
     an authority, or whose authority has no 2024-25 Band D; the draw-cell
-    guard; and a cell area with mass whose authority has no Band D.
+    guard; the coarser-cell guard; and a cell area with mass whose authority
+    has no Band D.
     """
 
     if not isinstance(band_d, UKCouncilTaxBandD):
@@ -815,6 +863,7 @@ def uk_council_tax_references(
             f"{UK_LOCAL_AUTHORITY_CODE_COLUMN!r} has none."
         )
     _check_draw_cells(household, at_level, systems, great_britain, spec, supports)
+    _check_drawn_areas(household, at_level, great_britain, spec, supports)
     try:
         expected = uk_draw_cell_expectations(
             at_level,
@@ -1498,7 +1547,8 @@ class UKCouncilTaxLocaliseStageTransform:
     resources (``load_uk_council_tax_band_d``, which checks the Scottish
     resource's feed against the pin) unless a test supplies one.
     Constructing the transform checks the stage it runs as, builds G2's
-    definition at seed 0 and decodes the supports; running it runs the
+    definition at the area draw's own seed (the coarser-cell guard reruns the
+    draw) and decodes the supports; running it runs the
     Scottish resource's runtime arm with the frame's period, then
     :func:`localise_uk_spine_council_tax`. It calls no engine and draws
     nothing.
@@ -1521,7 +1571,7 @@ class UKCouncilTaxLocaliseStageTransform:
             raise TypeError(f"{_WHAT} prices bills at a UKCouncilTaxBandD.")
         # Building the definition holds every support to canonical bytes.
         definition = uk_conditioned_assignment_definition(
-            self.supports, seed=_LEVEL_SEED
+            self.supports, seed=UK_SPINE_ATOMIC_AREA_SEED
         )
         decoded = uk_conditioned_supports(self.supports)
         band_d = (

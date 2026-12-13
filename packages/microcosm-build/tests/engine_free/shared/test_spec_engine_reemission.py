@@ -16,7 +16,9 @@ from microcosm.build.spec_engine import (
     canonical_yaml_bytes,
     emit_resolved_bundle,
     load_bundle,
+    reemission,
     resolved_bundle_bytes,
+    yaml12,
 )
 from microcosm.build.spec_engine.legacy_adapter import (
     compile_to_legacy_payload,
@@ -25,11 +27,12 @@ from microcosm.build.spec_engine.legacy_adapter import (
 from microcosm.build.spec_engine.loader import bundle_lock_bytes
 from microcosm.build.spec_engine.plan_lock import assert_plan_lock_current
 from microcosm.build.spec_engine.yaml12 import load_yaml12
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 
 @pytest.fixture(scope="module")
 def resolved_us():
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -44,12 +47,12 @@ def _mutate_yaml(path: Path, mutation) -> None:
     path.write_bytes(canonical_yaml_bytes(value, source=str(path)))
 
 
-@pytest.mark.parametrize("country", ["be", "nz", "uk", "us"])
+@pytest.mark.parametrize("country", ["be", "ca", "nz", "uk", "us"])
 def test_resolved_bundle_round_trip_is_lossless_deterministic_and_alias_free(
     tmp_path: Path,
     country: str,
 ) -> None:
-    resolved = load_bundle(country)
+    resolved = packaged_bundle(country)
     expected_files = resolved_bundle_bytes(resolved)
     assert expected_files == resolved_bundle_bytes(resolved)
 
@@ -182,3 +185,42 @@ def test_reemission_refuses_resource_path_traversal(
 
     assert not destination.exists()
     assert not (tmp_path / "escaped.yaml").exists()
+
+
+def test_re_emitted_json_is_read_back_with_the_loaders_json_decoder(monkeypatch):
+    """Re-emission reads its JSON bytes back as the loader would.
+
+    The loader reads every declared-JSON resource with ``load_json_strict``,
+    not the pure-Python YAML scanner, so the round-trip check uses that
+    decoder too. Over the UK's 172 MB of declared JSON the YAML scanner took
+    tens of minutes.
+    """
+    resolved = packaged_bundle("be")
+    json_resources = {
+        resource.descriptor.path.as_posix()
+        for resource in resolved.resources
+        if resource.descriptor.kind is ResourceKind.LEGACY_JSON
+    }
+    assert json_resources
+    yaml_sources: list[str] = []
+    json_sources: list[str] = []
+    read_yaml = reemission.load_yaml12
+    read_json = yaml12.load_json_strict
+
+    def recording_yaml_reader(text: str, *, source: str = "<string>"):
+        yaml_sources.append(source)
+        return read_yaml(text, source=source)
+
+    def recording_json_reader(text: str, *, source: str = "<string>"):
+        json_sources.append(source)
+        return read_json(text, source=source)
+
+    monkeypatch.setattr(reemission, "load_yaml12", recording_yaml_reader)
+    monkeypatch.setattr(
+        reemission, "load_json_strict", recording_json_reader, raising=False
+    )
+
+    resolved_bundle_bytes(resolved)
+
+    assert json_resources.isdisjoint(yaml_sources)
+    assert json_resources <= set(json_sources)

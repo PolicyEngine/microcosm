@@ -2375,9 +2375,9 @@ def test_helper_digest_follows_names_a_helper_imports_in_its_body(
 
 
 def test_formula_module_import_inside_a_function_fails_closed(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="inside a function"):
+    with pytest.raises(RuntimeError, match="Unreviewed PolicyEngine-US helper"):
         _index(
-            tmp_path,
+            tmp_path / "unreviewed",
             {
                 "caller.py": _tax_unit_variable(
                     "caller",
@@ -2391,6 +2391,106 @@ def test_formula_module_import_inside_a_function_fails_closed(tmp_path: Path) ->
                 "leaves.py": _HELPER_LEAVES,
             },
             package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        )
+    with pytest.raises(RuntimeError, match="star import"):
+        _index(
+            tmp_path / "star",
+            {
+                "caller.py": _tax_unit_variable(
+                    "caller",
+                    """
+                    def formula(tax_unit, period, parameters):
+                        from policyengine_us.tools.general import *
+
+                        return any_leaf(tax_unit, period)
+                    """,
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        )
+
+
+def test_formula_module_reviewed_import_inside_a_function_records_reads(
+    tmp_path: Path,
+) -> None:
+    index = _reviewed_index(
+        tmp_path,
+        {
+            "caller.py": _tax_unit_variable(
+                "caller",
+                """
+                def formula(tax_unit, period, parameters):
+                    from policyengine_us.tools.general import any_leaf
+
+                    return any_leaf(tax_unit, period)
+                """,
+            ),
+            "leaves.py": _HELPER_LEAVES,
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        specs={
+            "policyengine_us.tools.general.any_leaf": {
+                "reads": ("first_leaf", "second_leaf"),
+            }
+        },
+    )
+    assert ("caller", "variables/caller.py", "helper_call") in _receipt_identities(
+        index, "first_leaf"
+    )
+    assert ("caller", "variables/caller.py", "helper_call") in _receipt_identities(
+        index, "second_leaf"
+    )
+
+
+def test_calculate_output_binds_own_variable_name(tmp_path: Path) -> None:
+    index = _index(
+        tmp_path,
+        {
+            "rate.py": _clean(
+                """
+                class rate(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = MONTH
+
+                    def calculate_output(simulation, variable_name, period):
+                        return simulation.calculate(variable_name, period)
+                """
+            )
+        },
+    )
+    assert "rate" not in index.consumers
+
+
+def test_conditional_loop_append_widens_soundly_without_exponential_blowup(
+    tmp_path: Path,
+) -> None:
+    leaves = [f"leaf_{i:02d}" for i in range(25)]
+    leaves_literal = ", ".join(repr(name) for name in leaves)
+    index = _index(
+        tmp_path,
+        {
+            "caller.py": _person_variable(
+                "caller",
+                f"""
+                def formula(person, period, parameters):
+                    chosen = []
+                    for name in [{leaves_literal}]:
+                        if person("flag", period).any():
+                            chosen.append(name)
+                    total = 0
+                    for name in chosen:
+                        total = total + person(name, period)
+                    return total
+                """,
+            ),
+            "leaves.py": _variables("flag", *leaves),
+        },
+    )
+    for name in leaves:
+        assert ("caller", "variables/caller.py", "entity_call") in _receipt_identities(
+            index, name
         )
 
 
@@ -2458,3 +2558,615 @@ def test_reads_by_argument_record_only_the_reads_for_the_value_passed(
             },
             specs=_COMPONENT_SPECS,
         )
+
+
+def _helper_identities(
+    index: module._PolicyEngineUSSourceIndex,
+    target: str,
+) -> set[tuple[str, str, str]]:
+    return {
+        (receipt.consumer, receipt.path, receipt.kind)
+        for receipt in index.helper_consumers.get(target, ())
+    }
+
+
+def _caller(name: str, call: str, *, imports: str) -> str:
+    return (
+        _clean(imports)
+        + "\n"
+        + _variable(
+            name,
+            f"""
+        def formula(person, period, parameters):
+            return {call}
+        """,
+        )
+    )
+
+
+def test_helper_reads_are_recorded_again_under_each_calling_variable(
+    tmp_path: Path,
+) -> None:
+    """A helper's read stays the helper's in ``consumers``; ``helper_consumers``
+    gives it to each variable whose call reaches it, for that call's own
+    arguments, at the helper's reference site (microcosm#1675)."""
+
+    imports = "from policyengine_us.variables.helper import read"
+    index = _index(
+        tmp_path,
+        {
+            "helper.py": """
+                def read(entity, period, name):
+                    return entity(name, period)
+            """,
+            "first.py": _caller(
+                "first_caller", 'read(person, period, "first_leaf")', imports=imports
+            ),
+            "second.py": _caller(
+                "second_caller", 'read(person, period, "second_leaf")', imports=imports
+            ),
+            "leaves.py": _variables("first_leaf", "second_leaf", "unread_leaf"),
+        },
+    )
+
+    assert _receipt_identities(index, "first_leaf") == {
+        ("read", "variables/helper.py", "entity_call")
+    }
+    assert _helper_identities(index, "first_leaf") == {
+        ("first_caller", "variables/helper.py", "entity_call")
+    }
+    assert _helper_identities(index, "second_leaf") == {
+        ("second_caller", "variables/helper.py", "entity_call")
+    }
+    assert index.helper_consumers.get("unread_leaf", ()) == ()
+    (receipt,) = index.helper_consumers["first_leaf"]
+    (helper_receipt,) = index.consumers["first_leaf"]
+    assert (receipt.line, receipt.receiver_entity) == (
+        helper_receipt.line,
+        helper_receipt.receiver_entity,
+    )
+
+
+def test_helper_reads_reach_the_variable_through_helpers_that_call_each_other(
+    tmp_path: Path,
+) -> None:
+    """A read two helpers down, through mutually recursive helpers, is still
+    the calling variable's."""
+
+    index = _index(
+        tmp_path,
+        {
+            "helpers.py": """
+                def ping(entity, period):
+                    return pong(entity, period) + entity("ping_leaf", period)
+
+                def pong(entity, period):
+                    return ping(entity, period) + entity("pong_leaf", period)
+            """,
+            "consumer.py": _caller(
+                "caller",
+                "ping(person, period)",
+                imports="from policyengine_us.variables.helpers import ping",
+            ),
+            "leaves.py": _variables("ping_leaf", "pong_leaf"),
+        },
+    )
+
+    assert _helper_identities(index, "ping_leaf") == {
+        ("caller", "variables/helpers.py", "entity_call")
+    }
+    assert _helper_identities(index, "pong_leaf") == {
+        ("caller", "variables/helpers.py", "entity_call")
+    }
+
+
+def test_a_variable_reading_itself_through_a_helper_is_not_its_own_consumer(
+    tmp_path: Path,
+) -> None:
+    index = _index(
+        tmp_path,
+        {
+            "helper.py": """
+                def read(entity, period, name):
+                    return entity(name, period.last_year)
+            """,
+            "consumer.py": _caller(
+                "self_reader",
+                'read(person, period, "self_reader")',
+                imports="from policyengine_us.variables.helper import read",
+            ),
+        },
+    )
+
+    assert _receipt_identities(index, "self_reader") == {
+        ("read", "variables/helper.py", "entity_call")
+    }
+    assert index.helper_consumers.get("self_reader", ()) == ()
+
+
+def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """By default a variable's graph stops at a helper call, as the pinned
+    SSI contract records it; ``follow_helpers`` goes on through the helper."""
+
+    source_index = _index(
+        tmp_path,
+        {
+            "helper.py": """
+                def read(entity, period, name):
+                    return entity(name, period)
+            """,
+            "program.py": _caller(
+                "program",
+                'read(person, period, "leaf") + person("direct_leaf", period)',
+                imports="from policyengine_us.variables.helper import read",
+            ),
+            "leaves.py": _variables("leaf", "direct_leaf"),
+        },
+    )
+
+    class _Distribution:
+        version = "0.0.0"
+
+    monkeypatch.setattr(
+        module, "_installed_policyengine_us_variable_sources", lambda: source_index
+    )
+    monkeypatch.setattr(
+        module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
+    )
+    monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
+    module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+    try:
+        gapped = module.PolicyEngineUSVariableMetadataIndex()
+        followed = module.PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
+        default_closure = gapped.variable_dependency_closure("program")
+        helper_closure = followed.variable_dependency_closure("program")
+        helper_receipts = followed.consumer_receipts("leaf")
+    finally:
+        module._installed_policyengine_us_consumers_following_helpers.cache_clear()
+
+    assert default_closure.input_leaves == ("direct_leaf",)
+    assert default_closure.edges == (("program", "direct_leaf"),)
+    assert helper_closure.input_leaves == ("direct_leaf", "leaf")
+    assert helper_closure.edges == (("program", "direct_leaf"), ("program", "leaf"))
+    assert helper_closure.sha256 != default_closure.sha256
+    assert {receipt.consumer for receipt in gapped.consumer_receipts("leaf")} == {
+        "read"
+    }
+    assert {receipt.consumer for receipt in helper_receipts} == {"read", "program"}
+
+
+def test_source_helper_reads_are_attributed_to_calling_variables(
+    tmp_path: Path,
+) -> None:
+    index = _index(
+        tmp_path,
+        {
+            "helper.py": _clean(
+                """
+                def shared_read(person, period):
+                    return person("leaf_a", period)
+                """
+            ),
+            "caller.py": _clean(
+                """
+                from policyengine_us.variables.helper import shared_read
+
+                class caller(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        return shared_read(person, period)
+                """
+            ),
+            "leaves.py": _variables("leaf_a"),
+        },
+    )
+
+    assert {r.consumer for r in index.helper_consumers["leaf_a"]} == {"caller"}
+
+
+def test_dotted_local_import_and_joined_helpers_cannot_bypass_review(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(RuntimeError, match="Unreviewed PolicyEngine-US helper"):
+        _index(
+            tmp_path / "dotted",
+            {
+                "caller.py": _person_variable(
+                    "caller",
+                    """
+                    def formula(person, period, parameters):
+                        import policyengine_us.tools.general
+                        return policyengine_us.tools.general.any_leaf(person, period)
+                    """,
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        )
+
+    two_helpers = _clean(
+        """
+        def first_helper(person, period):
+            return person("first_leaf", period)
+
+        def second_helper(person, period):
+            return person("second_leaf", period)
+        """
+    )
+    first_digest = _helper_digest_error_free_digest_for(
+        tmp_path / "joined_digest",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    from policyengine_us.tools.general import first_helper
+                    return first_helper(person, period)
+                """,
+            ),
+            "leaves.py": _HELPER_LEAVES,
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+    )
+    with pytest.raises(
+        RuntimeError, match="Unreviewed PolicyEngine-US helper.*second_helper"
+    ):
+        _index(
+            tmp_path / "joined",
+            {
+                "caller.py": _person_variable(
+                    "caller",
+                    """
+                    def formula(person, period, parameters):
+                        if person("first_leaf", period).any():
+                            from policyengine_us.tools.general import first_helper as fn
+                        else:
+                            from policyengine_us.tools.general import second_helper as fn
+                        return fn(person, period)
+                    """,
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+            helper_reviews={
+                "policyengine_us.tools.general.first_helper": HelperReview(
+                    digest=first_digest,
+                    reads=("first_leaf",),
+                )
+            },
+        )
+
+
+def _helper_digest_error_free_digest_for(
+    tmp_path: Path,
+    sources: dict[str, str],
+    *,
+    package: dict[str, str],
+) -> str:
+    with pytest.raises(RuntimeError) as exc:
+        _index(tmp_path, sources, package=package)
+    return _helper_digest_error(exc)[1]
+
+
+def test_local_memoization_preserves_sequence_order_and_subset_break_and_isinstance(
+    tmp_path: Path,
+) -> None:
+    index = _index(
+        tmp_path / "order",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    def read_first(names):
+                        return person(names[0], period)
+
+                    return read_first(["leaf_a", "leaf_b"]) + read_first(["leaf_b", "leaf_a"])
+                """,
+            ),
+            "leaves.py": _variables("leaf_a", "leaf_b"),
+        },
+    )
+    assert _receipt_targets(index) == {"leaf_a", "leaf_b"}
+
+    # Widened subset loop with break must still visit every optional candidate.
+    leaves = tuple(f"item_{i}" for i in range(12))
+    leaves_literal = ", ".join(repr(name) for name in leaves)
+    subset_index = _index(
+        tmp_path / "subset_break",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                f"""
+                def formula(person, period, parameters):
+                    chosen = []
+                    for name in [{leaves_literal}]:
+                        if person("flag", period).any():
+                            chosen.append(name)
+                    for name in chosen:
+                        return person(name, period)
+                    return 0
+                """,
+            ),
+            "leaves.py": _variables("flag", *leaves),
+        },
+    )
+    for name in leaves:
+        assert ("caller", "variables/caller.py", "entity_call") in _receipt_identities(
+            subset_index, name
+        )
+
+    # isinstance(True, int) is True; isinstance(seq, list) does not prune else branch.
+    inst_index = _index(
+        tmp_path / "isinstance",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    total = 0
+                    if isinstance(True, int):
+                        total = total + person("bool_is_int", period)
+                    pair = ("a", "b")
+                    if isinstance(pair, list):
+                        total = total + person("list_branch", period)
+                    else:
+                        total = total + person("tuple_branch", period)
+                    return total
+                """,
+            ),
+            "leaves.py": _variables("bool_is_int", "list_branch", "tuple_branch"),
+        },
+    )
+    assert _receipt_targets(inst_index) == {
+        "bool_is_int",
+        "list_branch",
+        "tuple_branch",
+    }
+
+    # reads_when_omitted triggers when a joined argument can be None or 0.
+    omitted_helper = _clean(
+        """
+        def optional_read(person, period, child_count=None):
+            if child_count is None:
+                return person("fallback_leaf", period)
+            return child_count
+        """
+    )
+    omitted_index = _reviewed_index(
+        tmp_path / "omitted",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    if person("flag", period).any():
+                        count = None
+                    else:
+                        count = 0
+                    return optional_read(person, period, child_count=count)
+                """,
+            ),
+            "leaves.py": _variables("flag", "fallback_leaf"),
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": omitted_helper},
+        specs={
+            "policyengine_us.tools.general.optional_read": {
+                "reads_when_omitted": ((2, "child_count", ("fallback_leaf",)),),
+            }
+        },
+    )
+    assert "fallback_leaf" in omitted_index.consumers
+
+
+def test_joined_callables_module_plus_local_helper_subset_returns_and_set_isinstance(
+    tmp_path: Path,
+) -> None:
+    """Round 2 review regressions: joined source+local callable returns,
+    joined module+local helper review across >8 flows, subset-loop return
+    preservation, set isinstance, True==1 membership, and *args omitted reads."""
+    # 1. Joined source helper + local function across >8 flows preserves BOTH returns.
+    joined_ret = _index(
+        tmp_path / "joined_ret",
+        {
+            "helper.py": _clean(
+                """
+                def source_name():
+                    return "leaf_a"
+                """
+            ),
+            "caller.py": _clean(
+                """
+                from policyengine_us.variables.helper import source_name
+
+                class caller(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        def local_name():
+                            return "leaf_b"
+
+                        x = 0
+                        if person("f0", period).any():
+                            x = 1
+                        if person("f1", period).any():
+                            x = x + 2
+                        if person("f2", period).any():
+                            x = x + 4
+                        if person("f3", period).any():
+                            fn = source_name
+                        else:
+                            fn = local_name
+                        target = fn()
+                        return person(target, period)
+                """
+            ),
+            "leaves.py": _variables("f0", "f1", "f2", "f3", "leaf_a", "leaf_b"),
+        },
+    )
+    assert {"leaf_a", "leaf_b"} <= _receipt_targets(joined_ret)
+
+    # 2. Joined module-level + local package helper across >8 flows still fails closed.
+    two_helpers = _clean(
+        """
+        def first_helper(person, period):
+            return person("first_leaf", period)
+
+        def second_helper(person, period):
+            return person("second_leaf", period)
+        """
+    )
+    first_digest = _helper_digest_error_free_digest_for(
+        tmp_path / "mod_local_digest",
+        {
+            "caller.py": _clean(
+                """
+                from policyengine_us.tools.general import first_helper
+
+                class caller(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        return first_helper(person, period)
+                """
+            ),
+            "leaves.py": _HELPER_LEAVES,
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+    )
+    with pytest.raises(
+        RuntimeError, match="Unreviewed PolicyEngine-US helper.*second_helper"
+    ):
+        _index(
+            tmp_path / "mod_local_joined",
+            {
+                "caller.py": _clean(
+                    """
+                    from policyengine_us.tools.general import first_helper
+
+                    class caller(Variable):
+                        value_type = float
+                        entity = Person
+                        definition_period = YEAR
+
+                        def formula(person, period, parameters):
+                            x = 0
+                            if person("first_leaf", period).any():
+                                x = 1
+                            if person("second_leaf", period).any():
+                                x = x + 2
+                            if person("first_leaf", period).any():
+                                x = x + 4
+                            if person("second_leaf", period).any():
+                                from policyengine_us.tools.general import (
+                                    second_helper as fn,
+                                )
+                            else:
+                                fn = first_helper
+                            return fn(person, period)
+                    """
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+            helper_reviews={
+                "policyengine_us.tools.general.first_helper": HelperReview(
+                    digest=first_digest,
+                    reads=("first_leaf",),
+                )
+            },
+        )
+
+    # 3. Subset loop returning early inside helper preserves every returned candidate.
+    leaves = tuple(f"item_{i}" for i in range(10))
+    leaves_literal = ", ".join(repr(name) for name in leaves)
+    subset_ret = _index(
+        tmp_path / "subset_ret",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                f"""
+                def formula(person, period, parameters):
+                    def pick_first(names):
+                        for name in names:
+                            return name
+                        return "fallback"
+
+                    chosen = []
+                    for name in [{leaves_literal}]:
+                        if person("flag", period).any():
+                            chosen.append(name)
+                    target = pick_first(chosen)
+                    return person(target, period)
+                """,
+            ),
+            "leaves.py": _variables("flag", "fallback", *leaves),
+        },
+    )
+    assert set(leaves) <= _receipt_targets(subset_ret)
+
+    # 4. isinstance({"x"}, (list, tuple)) is False; True in [1] is True.
+    set_bool = _index(
+        tmp_path / "set_bool",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    total = 0
+                    if isinstance({"x"}, (list, tuple)):
+                        total = total + person("wrong_set_branch", period)
+                    else:
+                        total = total + person("right_set_branch", period)
+                    if True in [1]:
+                        total = total + person("true_in_one", period)
+                    return total
+                """,
+            ),
+            "leaves.py": _variables(
+                "wrong_set_branch", "right_set_branch", "true_in_one"
+            ),
+        },
+    )
+    assert _receipt_targets(set_bool) == {"right_set_branch", "true_in_one"}
+
+    # 5. reads_when_omitted stays conservative under *args unpacking.
+    omitted_helper = _clean(
+        """
+        def optional_read(person, period, child_count=None):
+            if child_count is None:
+                return person("fallback_leaf", period)
+            return child_count
+        """
+    )
+    starred_index = _reviewed_index(
+        tmp_path / "starred_omitted",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    args = (person, period)
+                    return optional_read(*args)
+                """,
+            ),
+            "leaves.py": _variables("fallback_leaf"),
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": omitted_helper},
+        specs={
+            "policyengine_us.tools.general.optional_read": {
+                "reads_when_omitted": ((2, "child_count", ("fallback_leaf",)),),
+            }
+        },
+    )
+    assert "fallback_leaf" in starred_index.consumers

@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_frame_serializer_registry.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.frame_serializer_registry import HdfWriteSite
 from test_support.microcosm_build.frame_serializer_registry import *
 
 
@@ -12,10 +13,22 @@ def test_registry_classifies_every_writable_production_hdf_site() -> None:
     assert _discover_writable_hdf_sites() == classified
 
 
-def test_registry_has_exactly_twelve_unique_frame_table_serializers() -> None:
-    assert len(FRAME_TABLE_SERIALIZERS) == 12
-    assert len({spec.serializer_id for spec in FRAME_TABLE_SERIALIZERS}) == 12
-    assert len({spec.writer.key for spec in FRAME_TABLE_SERIALIZERS}) == 12
+def test_registry_has_exactly_ten_unique_frame_table_serializers() -> None:
+    assert len(FRAME_TABLE_SERIALIZERS) == 10
+    assert len({spec.serializer_id for spec in FRAME_TABLE_SERIALIZERS}) == 10
+    assert len({spec.writer.key for spec in FRAME_TABLE_SERIALIZERS}) == 10
+
+
+def test_the_us_target_cache_writer_is_listed_as_writing_no_frame_tables() -> None:
+    """The US target cache file holds target rows and household weights,
+    not a Frame's tables, so its writer is an exclusion."""
+
+    writer = HdfWriteSite(
+        "tools/build_us_fiscal_refresh_release.py", "_write_target_frame_checkpoint"
+    )
+    assert writer.key in _discover_writable_hdf_sites()
+    assert writer.key in {exclusion.writer.key for exclusion in HDF_WRITE_EXCLUSIONS}
+    assert writer.key not in {spec.writer.key for spec in FRAME_TABLE_SERIALIZERS}
 
 
 def test_round_trip_adapter_registry_exactly_matches_serializer_registry() -> None:

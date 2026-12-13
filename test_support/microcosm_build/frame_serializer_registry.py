@@ -375,44 +375,6 @@ def _round_trip_acs_lean(tmp_path: Path, nullable_case: str) -> BooleanRoundTrip
     return _semantic_observation(source, before, loaded)
 
 
-def _round_trip_fiscal_checkpoint(
-    tmp_path: Path, nullable_case: str
-) -> BooleanRoundTrip:
-    h5py = pytest.importorskip("h5py")
-    tool = _load_tool(
-        "tools/build_us_fiscal_refresh_release.py",
-        "registry_fiscal_refresh",
-    )
-    source = _dtype_family_table(nullable_case)
-    before = source.copy(deep=True)
-    frame = _small_frame(source)
-    path = tmp_path / "fiscal-target-frame.h5"
-    tool._write_target_frame_checkpoint(
-        path,
-        frame=frame,
-        identity={"registry_fixture": True},
-        compilation={},
-        build_commit="registry-fixture-commit",
-    )
-    with h5py.File(path, mode="r") as h5:
-        person = h5["tables"]["person"]
-        loaded = tool._read_checkpoint_dataframe(person)
-        columns = json.loads(str(person.attrs["columns_json"]))
-        complete_index = columns.index(COMPLETE_COLUMN)
-        missing_index = columns.index(MISSING_COLUMN)
-        complete = person["columns"][f"{complete_index:05d}"]
-        missing = person["columns"][f"{missing_index:05d}"]
-        return BooleanRoundTrip(
-            source=source,
-            source_before_write=before,
-            loaded=loaded,
-            stored_complete_values=np.asarray(complete["values"]),
-            stored_missing_values=np.asarray(missing["values"]),
-            stored_missing_mask=np.asarray(missing["null_mask"], dtype=np.bool_),
-            stored_missing_mask_dtype=np.asarray(missing["null_mask"]).dtype,
-        )
-
-
 def _round_trip_us_annual_static_aging(
     tmp_path: Path, nullable_case: str
 ) -> BooleanRoundTrip:
@@ -451,27 +413,6 @@ def _round_trip_spm_role_projection(
     return _semantic_observation(source, before, loaded)
 
 
-def _round_trip_us_acs_donor_column_patch(
-    tmp_path: Path, nullable_case: str
-) -> BooleanRoundTrip:
-    pytest.importorskip("tables")
-    tool = _load_tool(
-        "tools/patch_us_acs_donor_columns.py",
-        "registry_us_acs_donor_column_patch",
-    )
-    source = _dtype_family_table(nullable_case)
-    before = source.copy(deep=True)
-    path = tmp_path / "donor-column-patch.h5"
-    tool._rewrite_entity_tables(
-        path,
-        {"person": source},
-        {"person": tool._StoredLayout("fixed", None, ())},
-    )
-    with pd.HDFStore(path, mode="r") as store:
-        loaded = read_frame_table(store, "person")
-    return _semantic_observation(source, before, loaded)
-
-
 ROUND_TRIP_ADAPTERS: dict[str, RoundTripAdapter] = {
     "frame_checkpoint": _round_trip_frame_checkpoint,
     "nullable_us_h5": _round_trip_nullable_us_h5,
@@ -482,9 +423,7 @@ ROUND_TRIP_ADAPTERS: dict[str, RoundTripAdapter] = {
     "us_annual_static_aging": _round_trip_us_annual_static_aging,
     "legacy_us_two_spine": _round_trip_legacy_us,
     "acs_local_lean_checkpoint": _round_trip_acs_lean,
-    "fiscal_target_frame_checkpoint": _round_trip_fiscal_checkpoint,
     "spm_role_derivation_projection": _round_trip_spm_role_projection,
-    "us_acs_donor_column_patch": _round_trip_us_acs_donor_column_patch,
 }
 
 ENGINE_REQUIRED_SERIALIZER_IDS = frozenset(

@@ -116,6 +116,10 @@ from microcosm.calibrate.matrix import (
     SkippedTarget,
     build_constraint_matrix,
 )
+from microcosm.calibrate.stored_rows import (
+    StoredTargetRows,
+    build_constraint_matrix_from_rows,
+)
 from microcosm.calibrate.target import TargetSet
 from microcosm.frame import Frame, MassChange, WeightKind, Weights
 
@@ -2636,6 +2640,7 @@ def calibrate(
     progress_callback: Callable[[dict[str, object]], None] | None = None,
     retain_best_objective: bool = False,
     return_frame: bool = True,
+    target_rows: StoredTargetRows | None = None,
 ) -> CalibrationResult:
     """Calibrate ``weight_entity``'s weights to ``targets`` over ``frame``.
 
@@ -2836,6 +2841,15 @@ def calibrate(
             re-checks the input frame's table invariants; without a frame
             they are not re-checked (they already held when the input frame
             was built, unless a caller changed its tables in place since).
+        target_rows: Optional :class:`~microcosm.calibrate.stored_rows.StoredTargetRows`:
+            measure columns stored as sparse rows before calibration. When
+            given, the matrix is compiled by
+            :func:`~microcosm.calibrate.stored_rows.build_constraint_matrix_from_rows`:
+            a target whose measure names a stored row reads it for the records
+            ``frame`` holds (found by id), not the frame's column, and every
+            other target is compiled from the frame; the result is the one the
+            frame's columns would give if they held the rows' values. ``None``
+            (default) compiles every target from the frame's columns.
 
     Returns:
         A :class:`CalibrationResult` with the calibrated frame (``None`` when
@@ -3003,7 +3017,13 @@ def calibrate(
             targets=np.asarray([target.value for target in targets], dtype=np.float64),
         )
     )
-    problem = build_constraint_matrix(frame, targets, weight_entity)
+    problem = (
+        build_constraint_matrix(frame, targets, weight_entity)
+        if target_rows is None
+        else build_constraint_matrix_from_rows(
+            frame, targets, target_rows, weight_entity
+        )
+    )
     initial = problem.initial_weights
     w0 = initial.values
     prune_atol = _PRUNE_REL_ATOL * float(np.mean(w0))
@@ -3680,6 +3700,7 @@ def refit_l0_selection(
     target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
     retain_best_objective: bool = False,
+    target_rows: StoredTargetRows | None = None,
 ) -> L0RefitResult:
     """Refit ordinary calibration on a frozen support from an L0 solve.
 
@@ -3723,6 +3744,9 @@ def refit_l0_selection(
     toward the survivors' design weights themselves rather than their square.
     ``mass_parametrization`` applies to the refit, which has no gates (see
     :func:`calibrate`).
+    ``target_rows`` compiles the refit's matrix from stored constraint rows
+    (see :func:`calibrate`), found by the subset's record ids, so the same rows
+    serve the selection's pool and the refit's subset.
     """
     if l2_anchor not in ("initial", "uniform", "design"):
         raise ValueError(
@@ -3874,6 +3898,7 @@ def refit_l0_selection(
         target_loss_cap=target_loss_cap,
         progress_callback=progress_callback,
         retain_best_objective=retain_best_objective,
+        target_rows=target_rows,
     )
     return L0RefitResult(
         selection=selection,
@@ -3913,6 +3938,7 @@ def calibrate_l0_refit(
     target_loss_cap: float = _DEFAULT_TARGET_LOSS_CAP,
     warm_start_weights: np.ndarray | None = None,
     progress_callback: Callable[[dict[str, object]], None] | None = None,
+    target_rows: StoredTargetRows | None = None,
 ) -> L0RefitResult:
     """Select a sparse support with L0 gates, then refit ordinary calibration.
 
@@ -3935,7 +3961,8 @@ def calibrate_l0_refit(
     ``refit_l2_basis`` follow the same pattern for the penalty's form.
     ``refit_mass_parametrization`` applies to the refit stage only: the
     selection stage has L0 gates, which the softmax parametrization does not
-    support.
+    support. ``target_rows`` compiles both stages from stored constraint rows
+    (see :func:`calibrate`).
     """
     if target_records is None and not (math.isfinite(l0_lambda) and l0_lambda > 0.0):
         raise ValueError(
@@ -4012,6 +4039,7 @@ def calibrate_l0_refit(
         target_loss_cap=target_loss_cap,
         warm_start_weights=warm_start_weights,
         progress_callback=_phase_callback(progress_callback, "l0_selection"),
+        target_rows=target_rows,
     )
     return refit_l0_selection(
         frame,
@@ -4036,4 +4064,5 @@ def calibrate_l0_refit(
         target_loss_scales=target_loss_scales,
         target_loss_cap=target_loss_cap,
         progress_callback=_phase_callback(progress_callback, "post_l0_refit"),
+        target_rows=target_rows,
     )

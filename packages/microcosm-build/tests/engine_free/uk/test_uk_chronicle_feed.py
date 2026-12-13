@@ -92,7 +92,11 @@ def test_national_feed_rejects_an_undeclared_row_contract(
     ("tool", "check"),
     [
         ("tools/vendor_uk_ledger_facts.py", "require_uk_chronicle_feed_row_contracts("),
-        ("tools/certify_uk_release_cut.py", "require_uk_chronicle_feed_row_contracts("),
+        (
+            "packages/microcosm-build/src/microcosm/build/uk_runtime/"
+            "release_cut_certifier.py",
+            "require_uk_chronicle_feed_row_contracts(",
+        ),
         (
             "tools/generate_uk_target_references.py",
             "require_uk_chronicle_feed_subset_row_contracts(",
@@ -121,7 +125,9 @@ def test_uk_feed_tools_check_the_row_contracts_of_the_rows_they_read(tool, check
     """
     from test_support.paths import paths_for
 
-    source = (paths_for("microcosm-build").repository / tool).read_text()
+    tool_path = paths_for("microcosm-build").repository / tool
+    assert tool_path.is_file(), tool
+    source = tool_path.read_text()
 
     assert check in source
 

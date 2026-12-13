@@ -67,8 +67,10 @@ The role names every output after the pinned FRS release vintage:
 `microcosm_uk_2024_25.h5`, `calibration_diagnostics.json`,
 `build_record.json`, `microcosm_uk_2024_25.terminal_gates.json`, the frozen
 `national_target_registry.json` (the scorer's register) and
-`rowwise_candidate_manifest.json`; `--dry-run` compiles the register and
-prints the plan without solving. Staging telemetry and the staged bundle
+`rowwise_candidate_manifest.json`. `--out` gets the US builder's layout:
+the H5 in `artifacts/`, `build_record.json` at the top and every other file
+in `build/`. `--dry-run` compiles the register and prints the plan without
+solving. Staging telemetry and the staged bundle
 follow the dense role's switches (`--staging-local-only`, `--no-staging`,
 `--staging-read-back`, `--no-staged-dataset`); the run id is the attempt id.
 
@@ -89,7 +91,7 @@ tables (`UK_NATIONAL_LOSS_FAMILIES`). `--target-weight-rule family_equal` or
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses
 `--release-candidate` outright: its six-gate battery cannot claim
-shippability, which comes only from `tools/certify_uk_release_cut.py`.
+shippability, which comes only from `tools/certify_build.py`.
 
 The national role needs no signing key: its gate report
 (`terminal_gates.json` once assembled) carries no signature, and the
@@ -104,12 +106,12 @@ staged artifact, so run identity never depends on the reference's bytes:
 
 ```bash
 uv run --no-sync python tools/score_uk_national_candidate.py \
-  --candidate-h5 data/ukds/acceptance/623-first-calibrated-candidate/microcosm_uk_2024_25.h5 \
+  --candidate-h5 data/ukds/acceptance/623-first-calibrated-candidate/artifacts/microcosm_uk_2024_25.h5 \
   --candidate-sha256 <sha256-from-the-build-record> \
   --reference-h5 <reference-dir>/microcosm_uk_2024_25.h5 \
   --reference-record <reference-dir>/reference.json \
-  --registry-json data/ukds/acceptance/623-first-calibrated-candidate/national_target_registry.json \
-  --output-json data/ukds/acceptance/623-first-calibrated-candidate/score_vs_reference.json
+  --registry-json data/ukds/acceptance/623-first-calibrated-candidate/build/national_target_registry.json \
+  --output-json data/ukds/acceptance/623-first-calibrated-candidate/build/score_vs_reference.json
 ```
 
 Both artifacts are verified against their digests before they are read, and
@@ -152,16 +154,16 @@ be below the incumbent's.
 
 `data/ukds/acceptance/623-first-calibrated-candidate/` should contain:
 
-- `microcosm_uk_2024_25.h5`
+- `artifacts/microcosm_uk_2024_25.h5`
 - `build_record.json`
-- `microcosm_uk_2024_25.terminal_gates.json`
-- `calibration_diagnostics.json`
-- `national_target_registry.json`
-- `national_contract_registry.json`
-- `rowwise_candidate_manifest.json`
-- `score_vs_reference.json` (the build's own when run with `--reference-h5`;
-  the manifest's `evaluation` block summarizes it)
-- `logbook-spool/` (one row for the attempt, whatever its disposition)
+- `build/microcosm_uk_2024_25.terminal_gates.json`
+- `build/calibration_diagnostics.json`
+- `build/national_target_registry.json`
+- `build/national_contract_registry.json`
+- `build/rowwise_candidate_manifest.json`
+- `build/score_vs_reference.json` (the build's own when run with
+  `--reference-h5`; the manifest's `evaluation` block summarizes it)
+- `build/logbook-spool/` (one row for the attempt, whatever its disposition)
 
 The comparison with the reference informs acceptance and decides nothing
 by itself (microcosm#1095). A candidate that fits worse than the reference is

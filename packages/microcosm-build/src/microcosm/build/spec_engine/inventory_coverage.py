@@ -73,6 +73,7 @@ EXPECTED_FULL_CHECKPOINT_TOP_LEVEL = EXPECTED_CHECKPOINT_TOP_LEVEL | {
 
 EXPECTED_CHECKPOINT_POOL_CODE = frozenset(
     {
+        "acs_bedroom_contract",
         "acs_pums_earnings_universe_contract",
         "acs_transfer_max_targets_per_fit",
         "acs_transfer_n_estimators",
@@ -113,9 +114,12 @@ EXPECTED_PROGRAM_IDS = (
     "csfp",
     "school_meals",
     "aca",
+    "aca_unsubsidized",
     "ca_premium_subsidy",
     "co_premium_assistance",
     "nm_premium_assistance",
+    "nm_puente_health",
+    "ri_rimap",
     "ak_permanent_fund_dividend",
 )
 
@@ -165,9 +169,15 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
             "count_calibration",
             "assignment",
             "assignment",
+            "assignment",
             "count_calibration",
         ),
         "out_of_scope",
+    ),
+    "aca_unsubsidized": (
+        "modeled",
+        ("assignment", "count_calibration"),
+        "count_calibrated",
     ),
     "ca_premium_subsidy": ("engine", ("engine_default",), "rate_unsourced"),
     "co_premium_assistance": (
@@ -179,6 +189,16 @@ EXPECTED_TAKE_UP_MECHANISMS: Mapping[str, tuple[str, tuple[str, ...], str]] = {
         "engine",
         ("engine_default",),
         "rate_unsourced",
+    ),
+    "nm_puente_health": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
+    ),
+    "ri_rimap": (
+        "engine",
+        ("engine_default",),
+        "model_simulated",
     ),
     "ak_permanent_fund_dividend": (
         "engine",
@@ -359,17 +379,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": 'e24c2c11720debe1b6089728e9954e1dba0d81a019c7c26dd35a3db55f4a7a55',
-    "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": '7ecce27a621a4590a76b445f59c4a6f96b36110eea9c258aa290bae9bd0071be',
-    "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
-    "graph_nodes": '4e742c296cd4ebf43f4f40e17ea13f491927c64a0821824326edde65987a640a',
+    "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
+    "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
+    "full_checkpoint": 'a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2',
+    "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
+    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": '2cd595b6b2212b8f85441488e9e6291b8310a2646321484395117783e753bdd3',
-    "late_schedule": '6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d',
+    "late_resource_semantics": 'c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e',
+    "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
+    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -434,14 +454,41 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # microcosm#1720 moves both again: the ACS local lane's weeks and
+    # deferrals pass makes the donor's weeks-unemployed and
+    # retirement-contribution post-processing two shared functions, which the
+    # PUF-half stages call with the same clip, rounding and zero rules; no
+    # draw changes.
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": '2bb6b2695a4ed7d3d3a9b9df34d9e4a29a3c3ccb94304f5c99a7ffc566f91090',
-    "seed_protocol": '9e167f1b07713eefcf7205073bf96c1064f871aa0756eb5a7f91a1cdf29c4249',
-    "source_manifest": '5e5515658c8f541c8b8616aa9abeb48ee15e204c0c3085c7f937b38b4bdd46c3',
-    "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
+    # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
+    # the sign classifier's inputs at new edges, so some imputed values change.
+    # The lock move to quantile-forest 1.5.0 moves both again: each QRF seed
+    # site's rng_version names it, and microcosm.fit.qrf drops its leaf-array
+    # subclass and passes interpolation="linear" to predict. Imputed values
+    # change by floating-point rounding, and wherever a leaf holds more rows
+    # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    # microcosm#1760's crosswalk for each source plan moves both again:
+    # congressional_district_geography reads a district id of any plan's
+    # prefix, as the 118th plan's district file needs; no draw changes.
+    # Counting a head's own children within person_household_id, not PH_SEQ,
+    # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
+    # and so do their draws for households whose PH_SEQ repeats.
+    "seed_map": 'cc310e7940101daf898b7d4f679fa2ae5f87687b6e58d5738b0dd863ce5c23a6',
+    "seed_protocol": '5059af0c9a6658bc53078cf5fec16d99ceb2f252629eef865f25b3e345aa37b5',
+    "source_manifest": 'd1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb',
+    "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
+    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -507,11 +554,11 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_targets": 65,
     "producer_authored_outputs": 92,
     "producer_compiled_outputs": 228,
-    "producer_inputs": 2766,
+    "producer_inputs": 2767,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 345,
+    "resolved_references": 351,
     "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
     "seed_sites": 52,
@@ -519,13 +566,13 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 939,
-    "take_up_pipeline_steps": 32,
-    "take_up_programs": 21,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 181,
+    "typed_columns": 182,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -1091,7 +1138,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2766,
+            "input row count differs": input_count == 2767,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1099,7 +1146,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2766, "relation": "source rows preserved exactly"},
+        expected={"rows": 2767, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1334,7 +1381,7 @@ def build_inventory_coverage(
         "take_up_program_order_exact",
         clauses={
             "program order differs": program_ids == EXPECTED_PROGRAM_IDS,
-            "legacy program count differs": len(legacy_programs) == 21,
+            "legacy program count differs": len(legacy_programs) == 24,
             "legacy variable order differs": [
                 _mapping(value, "legacy program")["variable"]
                 for value in legacy_programs
@@ -1357,7 +1404,7 @@ def build_inventory_coverage(
             "pipeline step count differs": sum(
                 len(value) for value in step_map.values()
             )
-            == 32,
+            == 37,
             "legacy contract differs from typed projection": _json_equal(
                 actual_take_up, expected_take_up
             ),

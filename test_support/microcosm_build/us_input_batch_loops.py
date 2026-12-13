@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -294,6 +295,24 @@ INPUT_LOOPS = (
 )
 
 
+def pooled_run_options(builder, loop: InputLoop, input_run_workers) -> dict:
+    """The options that run ``loop`` with ``input_run_workers``, the release
+    tool's request to run its batches in the shared worker pool. The release
+    tool's runs take the request; the other-health-insurance premiums take a
+    batch runner that carries it, as the release build hands them one. The
+    loop's name is its run's name."""
+
+    if loop.name == builder.OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
+        return {
+            "run_batches": partial(
+                builder._run_input_batches,
+                run=loop.name,
+                input_run_workers=input_run_workers,
+            )
+        }
+    return {"input_run_workers": input_run_workers}
+
+
 def engine_released(engine) -> bool:
     """``release_engine_simulation`` empties an engine's population map."""
 
@@ -407,6 +426,7 @@ __all__ = [
     "PROBE_FAILURE_MESSAGE",
     "BatchEngineRecorder",
     "InputLoop",
+    "pooled_run_options",
     "assert_same_bytes",
     "aca_target_tables",
     "engine_released",

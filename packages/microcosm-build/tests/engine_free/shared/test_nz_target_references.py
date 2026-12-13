@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import os
@@ -10,10 +11,12 @@ import re
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import (
     ChronicleFeedPinMismatchError,
     load_ledger_consumer_artifact,
@@ -29,12 +32,20 @@ from microcosm.build.reference_profiles import (
     resolve_reference_profiles,
     validate_reference_resolution,
 )
+from microcosm.build.transport.gate_bindings import (
+    DIAGNOSTICS,
+    SURFACE,
+    TRANSPORT_GATE_REGISTRY,
+)
 from microcosm.build.transport.target_kernels import parse_reference_document
 from test_support.paths import paths_for
 from tools.generate_nz_target_references import build_reference_documents
 
 _PATHS = paths_for("microcosm-build")
 _SPEC = _PATHS.package / "src/microcosm/build/nz"
+_RECEIPT_DOCUMENTS = ("target_references.json", "precal_references.json")
+_NZ_SUPER_TA_RECORD_SET = "msd_nzs_vp.june2026.nzs_territorial_authority"
+_MSD_PENSION_TOTAL_RECORD_SET = "msd_nzs_vp.june2026.recipient_total"
 REGIONS = (
     "01",
     "02",
@@ -99,6 +110,13 @@ def _document(name):
 
 def _rows(name="target_references.json"):
     return _document(name)["target_references"]
+
+
+def _nz_super_rows():
+    return [
+        next(row for row in _rows(filename) if row["name"] == "msd_nz_super_recipients")
+        for filename in _RECEIPT_DOCUMENTS
+    ]
 
 
 def _parsed(rows):
@@ -744,9 +762,9 @@ def test_grouped_tenure_family_multiplicities_and_parked_definitions():
             assert row["metadata"]["parking_reason"].startswith("G8-r2c:")
 
 
-def test_receipt_snapshots_activate_thirteen_cells_and_keep_vp_unsupported():
+def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
     source_sets = []
-    for filename in ("target_references.json", "precal_references.json"):
+    for filename in _RECEIPT_DOCUMENTS:
         rows = [
             row
             for row in _rows(filename)
@@ -783,6 +801,15 @@ def test_receipt_snapshots_activate_thirteen_cells_and_keep_vp_unsupported():
                     row["metadata"]["activation_status"]
                     == "requires_unsupported_veterans_pension"
                 )
+                assert row.get("value_operation", "identity") == "identity"
+                selector = row["ledger_selector"]
+                assert selector["record_set_id"] == _MSD_PENSION_TOTAL_RECORD_SET
+                assert selector["geography_level"] == "country"
+                assert selector["geography_id"] == "NZ"
+                assert selector["dimension_values"] == {
+                    "msd_nzs_vp.benefit_type": "vp",
+                    "msd_nzs_vp.recipient_total": "all",
+                }
             else:
                 assert row["metadata"]["activation_status"] == "active"
     assert source_sets[0] == source_sets[1]
@@ -808,6 +835,41 @@ def test_receipt_snapshots_activate_thirteen_cells_and_keep_vp_unsupported():
     }
 
 
+def test_nz_super_references_declare_the_same_named_ta_proxy():
+    calibration, precal = _nz_super_rows()
+    assert calibration["ledger_selector"] == precal["ledger_selector"]
+    selector = calibration["ledger_selector"]
+    assert selector["record_set_id"] == _NZ_SUPER_TA_RECORD_SET
+    assert selector["geography_level"] == "local_authority"
+    assert selector["geography_vintage"] == "ta_2025"
+    keys = selector["aggregate_fact_key"]
+    geographies = selector["geography_id"]
+    assert len(keys) == len(set(keys)) == 66
+    assert len(geographies) == len(set(geographies)) == 66
+    assert all(re.fullmatch(r"nz-ta-\d{3}", code) for code in geographies)
+    assert "nz-ta-067" not in geographies
+    for row in (calibration, precal):
+        assert row["value_operation"] == "sum"
+        assert row["expected_member_count"] == 66
+        disclosure = row["notes"]
+        assert row["metadata"]["measurement_basis"] == disclosure
+        for detail in (
+            "named-ta",
+            "all-age proxy",
+            "statistical_scope:nz-msd-ta-other-unknown",
+            "72,081",
+            "Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority",
+            "MSD's separate overseas note describes eligibility for NZ Super and "
+            "Veteran's Pension and leaves Territorial Authority assignment unspecified",
+            "974,001",
+            "901,920",
+            "901,923",
+            "rounding",
+            "Veteran's Pension remains parked",
+        ):
+            assert detail.lower() in disclosure.lower()
+
+
 @pytest.fixture(scope="module")
 def artifact():
     path = os.environ.get("NZ_CHRONICLE_ARTIFACT")
@@ -824,17 +886,182 @@ def facts_by_key(artifact):
 
 
 def _matched(selector, facts_by_key):
-    if "aggregate_fact_key" in selector:
-        fact = facts_by_key.get(selector["aggregate_fact_key"])
-        return (
-            [fact] if fact is not None and fact_matches_selector(fact, selector) else []
-        )
+    if (keys := selector.get("aggregate_fact_key")) is not None:
+        if isinstance(keys, str):
+            keys = (keys,)
+        return [
+            fact
+            for key in keys
+            if (fact := facts_by_key.get(key)) is not None
+            and fact_matches_selector(fact, selector)
+        ]
     return [
         fact
         for fact in facts_by_key.values()
         if fact.get("layout", {}).get("record_set_id") == selector.get("record_set_id")
         and fact_matches_selector(fact, selector)
     ]
+
+
+def _synthetic_nz_super_ta_facts():
+    calibration, _ = _nz_super_rows()
+    selector = calibration["ledger_selector"]
+    common = {
+        "aggregation": {"method": "sum"},
+        "dimensions": {"msd_nzs_vp.benefit_type": "nzs"},
+        "dimension_labels": {"msd_nzs_vp.benefit_type": "Pension type"},
+        "dimension_value_labels": {
+            "msd_nzs_vp.benefit_type": {"nzs": "New Zealand Superannuation"}
+        },
+        "entity": {"name": "person"},
+        "layout": {"record_set_id": _NZ_SUPER_TA_RECORD_SET},
+        "observed_measure": {
+            "source_name": "msd",
+            "source_concept": "msd_nzs_vp.recipient_count",
+            "source_measure_id": "nzs_recipients",
+            "unit": "count",
+        },
+        "period": {"type": "month", "value": "2026-06"},
+    }
+    # Reuse the packaged pins with made-up counts totaling 901,923.
+    named = [
+        {
+            **common,
+            "aggregate_fact_key": key,
+            "geography": {"level": "local_authority", "id": ta, "vintage": "ta_2025"},
+            "label": f"Synthetic NZ Super recipients in {ta}",
+            "value": 13_665,
+        }
+        for ta, key in zip(
+            selector["geography_id"], selector["aggregate_fact_key"], strict=True
+        )
+    ]
+    named[0]["value"] = 13_698
+    return [
+        *named,
+        {
+            **common,
+            "aggregate_fact_key": "synthetic-other-unknown",
+            "geography": {
+                "level": "statistical_scope",
+                "id": "nz-msd-ta-other-unknown",
+                "vintage": "ta_2025",
+            },
+            "label": "Other/Unknown",
+            "value": 72_081,
+        },
+    ]
+
+
+@pytest.fixture(scope="module", params=["synthetic", "pinned_chronicle"])
+def nz_super_ta_facts(request):
+    if request.param == "synthetic":
+        return _synthetic_nz_super_ta_facts()
+    return [
+        fact
+        for fact in request.getfixturevalue("artifact").facts
+        if fact.get("layout", {}).get("record_set_id") == _NZ_SUPER_TA_RECORD_SET
+    ]
+
+
+def test_nz_super_references_compile_the_same_exact_66_fact_sum(nz_super_ta_facts):
+    named = [
+        fact
+        for fact in nz_super_ta_facts
+        if fact["geography"]["level"] == "local_authority"
+    ]
+    (other_unknown,) = [
+        fact
+        for fact in nz_super_ta_facts
+        if fact["geography"]["level"] == "statistical_scope"
+    ]
+    assert other_unknown["geography"]["id"] == "nz-msd-ta-other-unknown"
+    assert other_unknown["value"] == 72_081
+    assert len(named) == 66
+    assert sum(fact["value"] for fact in named) == 901_923
+    expected_keys = sorted(fact["aggregate_fact_key"] for fact in named)
+    payload = json.dumps(expected_keys, separators=(",", ":"))
+    expected_digest = hashlib.sha256(payload.encode()).hexdigest()
+    for row in _nz_super_rows():
+        assert not fact_matches_selector(other_unknown, row["ledger_selector"])
+        (target,) = compile_ledger_target_references(
+            nz_super_ta_facts, _parsed([row]), country="nz"
+        ).specs
+        assert target.value == 901_923
+        assert target.hierarchy.geography.level == "country"
+        assert target.hierarchy.geography.id == "NZ"
+        assert target.hierarchy.geography.label == "New Zealand"
+        assert target.metadata["ledger_member_fact_count"] == "66"
+        assert json.loads(target.metadata["ledger_member_fact_keys"]) == expected_keys
+        assert target.metadata["ledger_member_fact_digest"] == expected_digest
+
+
+def test_nz_super_references_refuse_a_missing_member_or_wrong_count(nz_super_ta_facts):
+    missing_one = [
+        fact for fact in nz_super_ta_facts if fact["geography"]["id"] != "nz-ta-001"
+    ]
+    for row in _nz_super_rows():
+        (reference,) = _parsed([row])
+        with pytest.raises(ValueError, match="expected 66 members.*resolved 65"):
+            compile_ledger_target_references(missing_one, [reference], country="nz")
+        with pytest.raises(ValueError, match="expected 67 members.*resolved 66"):
+            compile_ledger_target_references(
+                nz_super_ta_facts,
+                [replace(reference, expected_member_count=67)],
+                country="nz",
+            )
+
+
+def test_nz_super_references_refuse_duplicate_tas_with_distinct_keys(nz_super_ta_facts):
+    first, second, *_ = [
+        fact
+        for fact in nz_super_ta_facts
+        if fact["geography"]["level"] == "local_authority"
+    ]
+    duplicate_ta = [
+        {**fact, "geography": second["geography"]} if fact is first else fact
+        for fact in nz_super_ta_facts
+    ]
+    for row in _nz_super_rows():
+        (reference,) = _parsed([row])
+        with pytest.raises(ValueError, match="Duplicate member geographies"):
+            compile_ledger_target_references(duplicate_ta, [reference], country="nz")
+
+
+def test_nz_super_proxy_is_selected_by_the_national_aggregate_gate(nz_super_ta_facts):
+    calibration, _ = _nz_super_rows()
+    registry = compile_ledger_target_references(
+        nz_super_ta_facts, _parsed([calibration]), country="nz"
+    )
+    (target,) = registry.specs
+    parameters = next(
+        gate["parameters"]
+        for gate in _document("gates.json")["gates"]
+        if gate["id"] == "national_and_region_admin_aggregates"
+    )
+    assert "superannuation" in parameters["families"]
+    assert "country" in parameters["geography_levels"]
+    surface = SimpleNamespace(registry=registry, sha256="nz-super-surface")
+    diagnostics = {
+        "build": {"surface_sha256": surface.sha256},
+        "targets": [
+            {
+                "target_name": target.name,
+                "period": target.period,
+                "final_estimate": 904_856,
+            }
+        ],
+    }
+    outcome = TRANSPORT_GATE_REGISTRY["aggregate_admin"].evaluate(
+        EvidenceContext(artifacts={SURFACE: surface, DIAGNOSTICS: diagnostics}),
+        {
+            **parameters,
+            "families": ["superannuation"],
+            "geography_levels": ["country"],
+        },
+    )
+    assert outcome.passed
+    assert outcome.details["anchors"] == [target.name]
 
 
 def test_generation_reproduces_committed_resources_with_exact_feed_identity(artifact):
@@ -919,9 +1146,7 @@ def test_create_mass_pins_one_unfiltered_national_june_2025_person_count(artifac
     assert [target.value for target in registry.specs] == [5324700]
 
 
-def test_every_active_scalar_resolves_once_and_grouped_tenure_has_exact_roster(
-    artifact, facts_by_key
-):
+def test_active_references_resolve_their_declared_member_counts(facts_by_key):
     for filename in ("target_references.json", "precal_references.json"):
         references = _parsed(
             [
@@ -937,9 +1162,12 @@ def test_every_active_scalar_resolves_once_and_grouped_tenure_has_exact_roster(
         needed = {}
         for ref in references:
             base = _matched(ref.ledger_selector, facts_by_key)
-            expected = 2 if ref.name.endswith("__owned") else 1
+            if ref.value_operation == "sum":
+                expected = ref.expected_member_count
+            else:
+                expected = 2 if ref.name.endswith("__owned") else 1
             assert len(base) == expected, ref.name
-            if expected == 2:
+            if ref.name.endswith("__owned"):
                 codes = [
                     fact["dimensions"]["nz_census_2023.household_tenure_source_label"]
                     for fact in base
@@ -1170,9 +1398,7 @@ def test_wrong_source_pins_and_wrong_snapshot_refuse_even_with_matching_fact_key
         compile_ledger_target_references(
             artifact.facts, [replace(reference, ledger_selector=selector)], country="nz"
         )
-    receipt = next(row for row in _rows() if row["name"] == "msd_nz_super_recipients")
-    receipt = copy.deepcopy(receipt)
-    receipt["metadata"]["activation_status"] = "active"
+    receipt = next(row for row in _rows() if row["family"] == "main_benefits")
     receipt["ledger_selector"]["period_value"] = "2025-06"
     with pytest.raises(ValueError):
         compile_ledger_target_references(

@@ -89,7 +89,7 @@ def _checked(manifest: dict) -> dict:
         "build_checks": {
             "schema_version": 1,
             "build": "x",
-            "command": "tools/certify_us_national_build.py",
+            "command": "tools/certify_build.py",
             "overrides": [],
         },
     }
@@ -247,6 +247,28 @@ def test_upload_refuses_an_override_of_a_check_it_does_not_run(
     assert refusal.startswith("refusing to publish")
     assert "--" + override.replace("_", "-") in refusal
     assert reason in refusal
+
+
+def test_a_retried_upload_may_repeat_the_overrides_it_recorded(tmp_path):
+    """Upload records the checks it ran for a US certification its final
+    checks refused before it hands the build over. A retry after a failed
+    hand-over may be given the overrides that record lists again; one it
+    does not list would lift nothing and is refused."""
+    manifest = _checked({"staging": {"enabled": True, "uploads_succeeded": 0}})
+    manifest["build_checks"]["command"] = "microcosm-publish-release-build"
+    manifest["build_checks"]["overrides"] = ["--allow-missing-staging"]
+    _write_bm(tmp_path, manifest)
+
+    assert publication_refusal(tmp_path) is None
+    assert publication_refusal(tmp_path, allow_missing_staging=True) is None
+    refusal = publication_refusal(
+        tmp_path, allow_missing_staging=True, allow_incomplete_reform_validation=True
+    )
+
+    assert refusal is not None
+    assert "--allow-incomplete-reform-validation" in refusal
+    assert "--allow-missing-staging" not in refusal
+    assert "earlier run of microcosm-publish-release-build" in refusal
 
 
 def test_publication_refuses_non_release_smoke_even_after_its_own_checks(

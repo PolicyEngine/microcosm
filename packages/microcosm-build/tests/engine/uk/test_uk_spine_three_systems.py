@@ -40,10 +40,10 @@ At one geographic clone and at two:
   Ireland copies' households alone, and gives those copies the BRMAs
   frs_brma's draw gives them on that call's frame, keyed on their own benefit
   units; Great Britain's copies read the layer for their new areas;
-- that call, which the adapter's population guard does not judge, gives the
-  copies the LHA_category, and so the BRMAs, a call over the whole frame the
-  stage cut it from gives them, which at two clones runs clone by clone under
-  the guard;
+- that call, a declared sub-pool read the adapter's population guard judges
+  as it judges a batch (microcosm#1815), gives the copies the LHA_category,
+  and so the BRMAs, a call over the whole frame the stage cut it from gives
+  them, which at two clones runs clone by clone under the guard;
 - private_rent re-draws every Great Britain private renter's rent, the
   households' and their copies', off the list of the BRMA those stages gave
   it, so every such BRMA has a list for the renter's bedrooms, and leaves
@@ -84,7 +84,6 @@ from microcosm.build.uk_runtime.frs_brma import (
     draw_household_brmas,
     load_brma_count_resource,
 )
-from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.high_value_home_support import (
     HIGH_VALUE_SUPPORT_STAGE_NAME,
     UKHighValueHomeSupportStageTransform,
@@ -159,6 +158,16 @@ class _RecordingEngine:
         self.results.append(values)
         return values
 
+    def materialize_sub_pool(self, frame, households, variables, period):
+        # A declared sub-pool read: one simulation over the marked
+        # households, under the adapter's guard (microcosm#1815).
+        sub_pool, values = self.engine.materialize_sub_pool(
+            frame, households, variables, period
+        )
+        self.calls.append((sub_pool, 1))
+        self.results.append(values)
+        return sub_pool, values
+
 
 def _stage(name: str):
     return load_country_spec("uk").sources.stage_map()[name]
@@ -172,13 +181,15 @@ def _brmas(frame: Frame) -> pd.Series:
     )
 
 
-def _frs_brma_draw(frame: Frame, clones: int) -> pd.Series:
-    """frs_brma's draw over ``frame``'s households, on the installed engine's
-    LHA_category for its benefit units, by household id."""
+def _frs_brma_draw(frame: Frame, clones: int, lha_category=None) -> pd.Series:
+    """frs_brma's draw over ``frame``'s households, by household id, on
+    ``lha_category`` for its benefit units: the installed engine's over the
+    frame, unless the caller gives the values a sub-pool call returned."""
 
-    lha_category = PolicyEngineUKEngine(clones=clones).materialize(
-        frame, UK_BRMA_PREDICTORS, uk_time_period(frame)
-    )[UK_BRMA_PREDICTORS[0]]
+    if lha_category is None:
+        lha_category = PolicyEngineUKEngine(clones=clones).materialize(
+            frame, UK_BRMA_PREDICTORS, uk_time_period(frame)
+        )[UK_BRMA_PREDICTORS[0]]
     household = frame.table("household")
     return pd.Series(
         draw_household_brmas(
@@ -378,8 +389,9 @@ def test_the_copy_stage_draws_northern_ireland_copies_on_one_engine_call(
         ids[copies & northern_ireland]
     ), f"spi_copy_areas' call frame at K={clones}"
     # Each copy's BRMA is frs_brma's draw on that call's frame, on the
-    # engine's LHA_category for the copies' own benefit units.
-    reference = _frs_brma_draw(scratch, clones)
+    # LHA_category the call returned for the copies' own benefit units.
+    (returned,) = run["copy_engine"].results
+    reference = _frs_brma_draw(scratch, clones, returned[UK_BRMA_PREDICTORS[0]])
     drawn = _brmas(copy_areas)
     copied_ids = ids[copies & northern_ireland]
     assert drawn.loc[copied_ids].equals(reference.loc[copied_ids]), (
@@ -428,16 +440,13 @@ def test_the_copy_stages_sub_pool_call_gives_what_a_whole_frame_call_gives(
     run,
 ) -> None:
     """spi_copy_areas reads the Northern Ireland copies' LHA_category on one
-    simulation over their households alone (C-9). The adapter's population
-    guard judges only a call it runs clone by clone, so it does not judge
-    this one, and the stage rests it on LHA_category reading only a
-    household's own bedroom entitlement and shared-rate status. This holds
-    the call to one over the whole frame the stage cut it from, which at
-    K = 2 runs clone by clone under the guard: the copies' LHA_category, and
-    the BRMAs frs_brma's draw gives them on it, are the same. So an engine
-    whose LHA_category came to read beyond a household's own benefit units
-    fails here, rather than moving the copies' BRMAs with no refusal
-    (microcosm#931)."""
+    simulation over their households alone (C-9), as a declared sub-pool
+    read: the adapter runs it as a batch of the whole frame, under the guard
+    that judges every batched call (microcosm#1815), where before no guard
+    judged it. This still holds the call to one over the whole frame the
+    stage cut it from, which at K = 2 runs clone by clone: the copies'
+    LHA_category, and the BRMAs frs_brma's draw gives them on it, are the
+    same (microcosm#931)."""
 
     clones = run["clones"]
     ((scratch, _),) = run["copy_engine"].calls
@@ -449,14 +458,10 @@ def test_the_copy_stages_sub_pool_call_gives_what_a_whole_frame_call_gives(
         .isin(scratch.table("household")["household_id"])
         .to_numpy()
     )
-    # The call's frame is the whole frame's rows of those households, without
-    # the clone index.
+    # The call's frame is the whole frame's rows of those households, their
+    # clone index among the columns.
     pd.testing.assert_frame_equal(
-        household.loc[copies]
-        .drop(columns=ladder_clone_index_column("household"))
-        .set_index("household_id")
-        .sort_index()
-        .sort_index(axis=1),
+        household.loc[copies].set_index("household_id").sort_index().sort_index(axis=1),
         scratch.table("household")
         .set_index("household_id")
         .sort_index()
@@ -756,8 +761,9 @@ def test_the_high_value_stage_draws_northern_ireland_copies_on_one_engine_call(
         f"high_value_home_support's call frame at K={clones}"
     )
     # Each copy's BRMA is frs_brma's draw on that call's frame, on the
-    # engine's LHA_category for the copies' own benefit units.
-    reference = _frs_brma_draw(scratch, clones)
+    # LHA_category the call returned for the copies' own benefit units.
+    (returned,) = high_value["engine"].results
+    reference = _frs_brma_draw(scratch, clones, returned[UK_BRMA_PREDICTORS[0]])
     drawn = _brmas(after)
     assert drawn.loc[copied_ids].equals(reference.loc[copied_ids]), (
         f"Northern Ireland high-value copies' brma at K={clones}"
@@ -821,10 +827,11 @@ def test_the_high_value_stages_sub_pool_call_gives_what_a_whole_frame_call_gives
     LHA_category on one simulation over their households alone, as
     spi_copy_areas reads its copies' (C-9), but later in the spine, on a
     frame that also carries home values and localised council tax. The
-    adapter's population guard does not judge that call. This holds it to
-    one over the whole frame the stage cut it from, which at K = 2 runs clone
-    by clone under the guard: the copies' LHA_category, and the BRMAs
-    frs_brma's draw gives them on it, are the same (microcosm#931)."""
+    call is a declared sub-pool read, which the adapter's population guard
+    judges as it judges a batch (microcosm#1815). This holds it to one over
+    the whole frame the stage cut it from, which at K = 2 runs clone by
+    clone: the copies' LHA_category, and the BRMAs frs_brma's draw gives
+    them on it, are the same (microcosm#931)."""
 
     clones = high_value["clones"]
     ((scratch, _),) = high_value["engine"].calls
@@ -842,13 +849,9 @@ def test_the_high_value_stages_sub_pool_call_gives_what_a_whole_frame_call_gives
         .to_numpy()
     )
     # The call's frame is the whole frame's rows of those households, their
-    # persons and their benefit units, without the clone index.
+    # persons and their benefit units.
     for entity, table, rows in (
-        (
-            "household",
-            household.drop(columns=ladder_clone_index_column("household")),
-            copies,
-        ),
+        ("household", household, copies),
         ("person", person, members),
         ("benunit", benunit, units),
     ):

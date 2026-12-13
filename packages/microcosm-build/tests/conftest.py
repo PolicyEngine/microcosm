@@ -235,6 +235,64 @@ def _us_tool_gate_shadows_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(_US_GATE_SHADOW_SWITCH, "off")
 
 
+@pytest.fixture(autouse=True)
+def _publication_checks_pass(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Let the publication command's tests run without ``uv`` or the Hub.
+
+    Before an upload or a promotion is handed over, the command runs a
+    baseline in a throwaway ``uv`` environment, and a promotion downloads the
+    build from the Hub; after it lands, the command reads the Hub again. A
+    test that is not about those steps sees them pass here: the simulation
+    passes, a promotion reads its build from a folder holding nothing, the Hub
+    lists no ``releases.json``, and every check after the hand-over passes.
+    Tests marked ``publication_checks`` run the real steps with their own
+    fakes.
+    """
+    if request.node.get_closest_marker("publication_checks"):
+        return
+    from microcosm.build import release_publication, release_simulation
+
+    passed = release_simulation.SimulationReport(
+        status="passed", reason="not run in this test"
+    )
+
+    def unread_build(repository, release, build):
+        return release_publication.PublishedBuild(
+            repository=repository,
+            release=release,
+            build=build,
+            folder=Path("/nonexistent/releases") / release / build,
+            release_manifest={},
+            build_manifest={},
+        )
+
+    def simulate(_build):
+        return passed
+
+    # No test depends on uv being installed.
+    monkeypatch.setattr(release_simulation, "find_uv", lambda: "uv")
+    monkeypatch.setattr(release_publication, "_simulate_upload", simulate)
+    monkeypatch.setattr(release_publication, "_published_build", unread_build)
+    monkeypatch.setattr(release_publication, "_simulate_published", simulate)
+    monkeypatch.setattr(release_publication, "_releases_record", lambda _repo: None)
+    monkeypatch.setattr(
+        release_publication,
+        "_check_hub_copies",
+        lambda _prepared, _receipt: release_publication.CheckAfterHandOver(
+            "hub_sha256", True, "not run in this test"
+        ),
+    )
+    monkeypatch.setattr(
+        release_publication,
+        "_check_promotion",
+        lambda *_args, **_kwargs: release_publication.CheckAfterHandOver(
+            "releases_json", True, "not run in this test"
+        ),
+    )
+
+
 @pytest.fixture(scope="session")
 def _session_primary_qrf_worker_identities():
     """Attest the real installed worker once; retain pristine identities by key.

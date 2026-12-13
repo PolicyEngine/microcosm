@@ -6,8 +6,9 @@ state SOI rows for the county's households (``split_state_rows``). The state
 AGI row stores no zero, so when every household of a county has an AGI of
 exactly 0 the county's AGI row is empty. ``attach_surface`` then refuses the
 run, after the materialize stage's engine pass (microcosm#1630 review,
-finding 1). Minimum county support fills only counties with no household, so
-it does not help here.
+finding 1). On a county SOI surface R2's minimum support now also moves
+households with an AGI into such a county, and refuses one it cannot fill
+before the engine pass (microcosm#1661).
 
 This check runs on the staging H5 (R1's output) and its summary, before R2.
 It computes the value R2 stores, with R2's own functions and the engine:
@@ -31,16 +32,22 @@ It computes the value R2 stores, with R2's own functions and the engine:
   nulls are on ACS rows only and the AGI does not read it in the check's
   year (``agi_engine_inputs``). It refuses every other null in a
   never-default column, as R2's fill step does: a null on a donor row, a
-  null in a column that no R2 stage fills, and a null the AGI reads.
+  null in a column that no R2 stage fills, and a null the AGI reads. What
+  the AGI reads is the engine's dependency closure of
+  ``adjusted_gross_income``, through the reads inside the engine's helper
+  functions as well (``follow_helpers``), less the reads of every formula
+  the engine runs without reading anything in the check's year, in a pass
+  without a reform as R2's and this check's are.
 - With ``--puma-ladder`` it applies R2's own minimum-support moves
-  (``plan_minimum_support`` with ``--county-min-support``, default R2's 3)
-  and takes the county list from the ladder, as R2 does.
+  (``plan_minimum_support`` with ``--county-min-support``, default R2's 3,
+  and the AGI it computed, as R2 passes its own) and takes the county list
+  from the ladder, as R2 does.
 - A county is **at risk** when it has households but none with a nonzero AGI
   as R2 stores it (float32). Return-count rows count every tax unit, so they
   are never empty.
 - R2's ``check_support`` (materialize, after the staging load and the
-  SSI/Medicaid pre-pass) refuses the run, with or without
-  ``--county-drop-empty-soi-rows``, when a household names a county outside
+  SSI/Medicaid pre-pass, before its engine pass) refuses the run when a
+  household names a county outside
   the ladder or a ladder county has no household-universe record after the
   minimum-support moves. With ``--puma-ladder`` the check lists both
   (``counties_outside_ladder``, ``unsupported_counties``) with R2's set
@@ -51,12 +58,13 @@ The check needs memory for the full staging frame, as R2's materialize stage
 does, and runs the engine for the AGI alone (minutes, not R2's full pass).
 
 Exit status 0: no county at risk and none that R2 refuses. Exit status 2: at
-least one county at risk; the JSON report (``--out``) lists them. Each needs
-a ruling before R2 (drop the county's AGI row with a receipt, or give it a
-declared SOI cell). Exit status 3: R2 would refuse the run in materialize
-whatever the drop flag (a county outside the ladder, or without a
-household-universe record); fix the staging file or the ladder first. Status
-3 takes precedence over 2 and needs ``--puma-ladder``.
+least one county at risk after R2's minimum-support moves; the JSON report
+(``--out``) lists them. R2 refuses such a county: before its engine pass on a
+county SOI surface with minimum support on, else after it, when its AGI row
+is empty. Exit status 3: R2 would refuse the run in materialize before its
+engine pass (a county outside the ladder, or without a household-universe
+record); fix the staging file or the ladder first. Status 3 takes precedence
+over 2 and needs ``--puma-ladder``.
 
 Usage::
 
@@ -103,7 +111,7 @@ ISSUE = "microcosm#922"
 #: The engine variable whose household sum R2's state SOI AGI row stores.
 AGI_VARIABLE = "adjusted_gross_income"
 EXIT_AT_RISK = 2
-#: R2's ``check_support`` refuses the run whatever the drop flag.
+#: R2's ``check_support`` refuses the run, before its engine pass.
 EXIT_R2_REFUSES = 3
 #: Households per engine chunk; the AGI closure alone is light.
 DEFAULT_HH_CHUNK = 100_000
@@ -131,18 +139,39 @@ class _Read(BaseException):
     """
 
 
+class _NoReformSimulation:
+    """The simulation of an engine pass without a reform, as R2's and this
+    check's are: policyengine-core sets its ``baseline`` only when a reform
+    is applied. Any other attribute is a read.
+    """
+
+    baseline = None
+
+    def __init__(self, population: "_ReadRefusingPopulation") -> None:
+        self._population = population
+
+    def __getattr__(self, name: str) -> Any:
+        self._population.touched = True
+        raise _Read
+
+
 class _ReadRefusingPopulation:
     """A population for probing a formula: anything but its size is a read.
 
     ``count``, ``empty_array`` and ``filled_array`` give one entity's array
-    without reading a variable. Any other call or attribute records a read
-    and raises ``_Read``.
+    without reading a variable, and ``simulation`` is that of a pass without
+    a reform (:class:`_NoReformSimulation`). Any other call or attribute
+    records a read and raises ``_Read``.
     """
 
     count = 1
 
     def __init__(self) -> None:
         self.touched = False
+
+    @property
+    def simulation(self) -> _NoReformSimulation:
+        return _NoReformSimulation(self)
 
     def empty_array(self) -> np.ndarray:
         return np.zeros(1)
@@ -165,10 +194,12 @@ def _reads_nothing(variable: Any, period: Any, parameters: Any) -> bool:
     It reads nothing when no formula, ``adds`` or ``subtracts`` is in force
     then, or when the formula in force returns before it touches its
     population. The formula runs as the engine runs it, on the engine's
-    parameters, so the years in which it reads come from the engine: in
-    policyengine-us 2.145.3, ``charitable_contributions_ald`` returns 0 in a
-    year whose above-the-line deductions leave it out. Anything else, an
-    error included, counts as a read.
+    parameters and in a pass without a reform, so when it reads comes from
+    the engine: in policyengine-us 2.145.3, ``charitable_contributions_ald``
+    returns 0 in a year whose above-the-line deductions leave it out, and the
+    labor supply and capital gains behavioral responses return 0 when the
+    simulation has no baseline. Anything else, an error included, counts as
+    a read.
     """
 
     formula = variable.get_formula(period)
@@ -214,7 +245,8 @@ def agi_engine_inputs(
     reads nothing in that year (``_reads_nothing``) passes on none of its
     reads but its ``defined_for`` variable, which the engine computes before
     the formula. ``system`` is the engine's tax-benefit system, by default
-    policyengine-us's.
+    policyengine-us's. The check passes an index with ``follow_helpers``, so
+    the reads inside the engine's helper functions count too.
     """
 
     closure = index.variable_dependency_closure(AGI_VARIABLE)
@@ -330,22 +362,28 @@ def household_agi(
     """
 
     import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import Microsimulation
+    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
     )
 
     period = release.PERIOD if period is None else int(period)
+    system = CountryTaxBenefitSystem()
+    agi_inputs = agi_engine_inputs(
+        PolicyEngineUSVariableMetadataIndex(follow_helpers=True),
+        period,
+        system=system,
+    )
     projected, formula_owned = release.project_input_only(frame, period=period)
     projected, held = hold_back_null_runtime_columns(
         projected,
         never_default_filled=release.NEVER_DEFAULT_FILLED,
         stage_filled=reviewed_fills.stage_filled_never_default(release),
-        agi_inputs=agi_engine_inputs(PolicyEngineUSVariableMetadataIndex(), period),
+        agi_inputs=agi_inputs,
     )
     fills, drift = release.fill_reviewed_nulls(
-        projected, summary_path, manifest_path=None, period=period
+        projected, summary_path, manifest_path=None, period=period, system=system
     )
     household_ids = projected.table("household")["household_id"].to_numpy()
     n_households = len(household_ids)
@@ -393,6 +431,7 @@ def household_agi(
         "chunks": chunks,
         "formula_owned_columns_held_back": sum(len(c) for c in formula_owned.values()),
         "null_runtime_columns_held_back": held,
+        "agi_engine_inputs": len(agi_inputs),
         "reviewed_fill_columns": len(fills),
         "reviewed_fill_count_drift": len(drift),
     }
@@ -536,6 +575,7 @@ def ladder_support(
     *,
     county_column: str,
     county_min_support: int,
+    household_agi: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, dict[int, float], dict[str, Any] | None]:
     """R2's ladder county populations and minimum-support moves.
 
@@ -543,6 +583,8 @@ def ladder_support(
     after the moves, as ``check_support`` rewrites them, and the moves'
     receipt (None when nothing was planned). As in R2, no household moves
     when one names a county outside the ladder; R2 then refuses the run.
+    With ``household_agi`` (in ``households`` order) the moves include R2's
+    SOI support moves (microcosm#1661).
     """
 
     from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
@@ -559,7 +601,7 @@ def ladder_support(
         households, populations, county_column=county_column
     )
     support = None
-    if county_min_support > 0 and needed and not outside:
+    if county_min_support > 0 and not outside and (needed or household_agi is not None):
         overlaps = county_surface.county_puma_overlaps(ladder_path, county_column)
         moves, support = county_surface.plan_minimum_support(
             households,
@@ -567,6 +609,7 @@ def ladder_support(
             overlaps,
             county_column=county_column,
             per_county=county_min_support,
+            household_agi=household_agi,
         )
         households = county_surface.apply_support_moves(
             households,
@@ -578,7 +621,7 @@ def ladder_support(
 
 
 def exit_status(report: Mapping[str, Any]) -> int:
-    """3 when R2 refuses whatever the drop flag, else 2 when a county is at risk."""
+    """3 when R2's ``check_support`` refuses the run, else 2 when one is at risk."""
 
     if report.get("counties_outside_ladder") or report.get("unsupported_counties"):
         return EXIT_R2_REFUSES
@@ -612,6 +655,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.puma_ladder,
             county_column=args.county_column,
             county_min_support=args.county_min_support,
+            household_agi=agi,
         )
     report = county_agi_report(
         households,
@@ -634,6 +678,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "moves": len(support.get("moves", [])),
                     "moves_sha256": support.get("moves_sha256"),
                     "moved_counties": support.get("moved_counties", []),
+                    "soi_support": support.get("soi_support"),
                 }
             ),
             "seconds": round(time.time() - started, 1),

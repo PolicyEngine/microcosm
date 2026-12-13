@@ -1420,6 +1420,8 @@ def _doubling_localiser(calls: list, *, rows: np.ndarray | None = None):
         return UKAreaHomeValues(
             value=np.where(rewritten, value * 2.0, value),
             rank_basis=np.array(value, copy=True),
+            # An invented point for each row, by its position.
+            slice_point=(np.arange(len(value), dtype=float) + 0.5) / len(value),
             rewritten=rewritten,
             clone_count=1,
             sources_rewritten_by_region={},
@@ -1440,9 +1442,13 @@ def _bits(values) -> list[int]:
 def test_segments_one_and_two_draw_bit_for_bit_with_a_localiser() -> None:
     """Segment seeds are prefix-stable and the localiser runs after segment
     2, so the land and the main residence draw as without it; the draw is
-    kept as the rank basis and the main residence is the localiser's."""
+    kept as the rank basis, with the point the localiser read its knots at
+    (microcosm#1815), and the main residence is the localiser's."""
 
-    from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
 
     donor = _fixture_donor()
     recipient = _synthetic_recipients(48, seed=685)
@@ -1461,11 +1467,15 @@ def test_segments_one_and_two_draw_bit_for_bit_with_a_localiser() -> None:
     )
 
     assert RANK_BASIS_COLUMN not in plain.draws
+    assert SLICE_POINT_COLUMN not in plain.draws
     assert plain.main_residence_localisation is None
     assert _bits(localised.draws["owned_land"]) == _bits(plain.draws["owned_land"])
     drawn = plain.draws["main_residence_value"].to_numpy()
     assert len(calls) == 1 and _bits(calls[0]) == _bits(drawn)
     assert _bits(localised.draws[RANK_BASIS_COLUMN]) == _bits(drawn)
+    assert _bits(localised.draws[SLICE_POINT_COLUMN]) == _bits(
+        localised.main_residence_localisation.slice_point
+    )
     assert _bits(localised.draws["main_residence_value"]) == _bits(
         np.where(drawn > 0, drawn * 2.0, drawn)
     )
@@ -1568,7 +1578,10 @@ def test_rows_the_localiser_leaves_draw_bit_for_bit_through_the_chain() -> None:
     Northern Ireland, here every row outside the localised regions) draws
     every segment bit for bit as without it."""
 
-    from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
 
     donor = _fixture_donor()
     recipient = _synthetic_recipients(40, seed=931)
@@ -1586,7 +1599,11 @@ def test_rows_the_localiser_leaves_draw_bit_for_bit_through_the_chain() -> None:
     )
 
     kept = ~localised_rows
-    assert list(localised.draws.columns) == [*_DRAW_COLUMNS, RANK_BASIS_COLUMN]
+    assert list(localised.draws.columns) == [
+        *_DRAW_COLUMNS,
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    ]
     for column in _DRAW_COLUMNS:
         assert _bits(localised.draws.loc[kept, column]) == _bits(
             plain.draws.loc[kept, column]
@@ -1823,7 +1840,10 @@ def _area_stage() -> SourceStageSpec:
 
     from microcosm.build.source_manifest import SourceOperationSpec
     from microcosm.build.uk_runtime import area_home_values as ahv
-    from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
     from microcosm.build.uk_runtime.regional_uprating import (
         UK_REGIONAL_LAND_VALUES_RESOURCE,
     )
@@ -1864,7 +1884,7 @@ def _area_stage() -> SourceStageSpec:
                 parameters=ahv.area_home_values_operation_parameters(),
             ),
         ),
-        outputs=(*stage.outputs, RANK_BASIS_COLUMN),
+        outputs=(*stage.outputs, RANK_BASIS_COLUMN, SLICE_POINT_COLUMN),
         nonnegative_outputs=stage.nonnegative_outputs,
     )
 
@@ -1909,6 +1929,7 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
     from microcosm.build.uk_runtime import area_home_values as ahv
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
         localise_main_residence_values,
         owner_slice_uniforms,
     )
@@ -1941,6 +1962,9 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
     )
     assert expected.rewritten.all()
     assert _bits(household["main_residence_value"]) == _bits(expected.value)
+    # The point each owner read its knots at is kept beside the draw
+    # (microcosm#1815).
+    assert _bits(household[SLICE_POINT_COLUMN]) == _bits(expected.slice_point)
     evidence = transform.checkpoint_metadata()["evidence"]
     assert evidence["area_home_values"] == expected.evidence()
     assert sorted(evidence["area_home_values"]["sources_rewritten_by_region"]) == [

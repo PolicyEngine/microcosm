@@ -70,13 +70,13 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "e24c2c11720debe1b6089728e9954e1dba0d81a019c7c26dd35a3db55f4a7a55"
+        "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "86350d79931cafe71887af4650e36c68d1d02b39c2cf61d6f2a4b70443610f12"
+            "04b10a2ebe0fc17679e30ee93d62848658fd98f98bff74689c5358482328f6b3"
         ),
         "gap_fill_plan": (
             "09028495292225a2b003cb66535b17f19af4a758d9bf264e441d87b73e1dca92"
@@ -85,10 +85,10 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "1740d5cc1d8dfe300c38d085fa63e1b94f1fa39ae2854f6f821707970e3559eb"
+            "7ca97a1bdd47b624b4af9b07ff675d6c978162085e9c2749a48a1530bcdffa16"
         ),
         "metric_registry": (
-            "5b8b248544b40bcf2b9e2c268c56e8e40778df0bd99e09ffc80bc92327dd6ce6"
+            "35f4874df257fda3b9568afe894e7b91077b289aac31ecfd74e6ada708fb9c22"
         ),
         "post_puf_transfer_surface": (
             "4d8ddcaf93f297fdb8433cd6a65e5a7793bc5dd14ace00a91b89e933786f36c8"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d"
+        == "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
     )
 
 

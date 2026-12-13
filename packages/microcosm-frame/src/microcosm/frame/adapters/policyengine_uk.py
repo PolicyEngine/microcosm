@@ -48,6 +48,7 @@ from microcosm.frame.adapters.engine_population import (
     HouseholdBatch,
     household_batches,
     materialize_in_batches,
+    materialize_sub_pool,
 )
 from microcosm.frame.adapters.policyengine_uk_concepts import (
     POLICYENGINE_UK_CONCEPT_MAPPING,
@@ -574,6 +575,64 @@ class PolicyEngineUKEngine:
                 )
             results[name] = values
         return results
+
+    def materialize_sub_pool(
+        self,
+        bundle: Frame,
+        households: Any,
+        variables: Sequence[str],
+        period: int | str,
+    ) -> tuple[Frame, dict[str, np.ndarray]]:
+        """``variables`` at ``period`` for the households of ``bundle`` that
+        ``households`` marks, on one simulation over them alone.
+
+        A read a stage declares over part of its pool, such as the
+        ``LHA_category`` of the Northern Ireland copies a stage places
+        again. ``bundle`` is the whole pool, at the clone count this engine
+        was built with, and ``households`` a boolean mask over its household
+        rows, which may hold households of any clones. The sub-pool is run
+        as a batch of the pool is (:func:`materialize_sub_pool`): its share
+        of each total a UK formula divides by is formed from the pool's own
+        totals and injected, and the UK declaration's guard judges what ran
+        under the spine's pass, which raises on anything only the pool
+        defines. So the values are one simulation's over the whole pool, as
+        a batched call's are, where before a call over part of the pool ran
+        with no guard (microcosm#1815).
+
+        The period is the bundle's own year: a sub-pool call projects
+        nothing. Returns the sub-pool's frame and each variable's values in
+        that frame's engine order. Ids are treated as in
+        :meth:`materialize`.
+        """
+
+        variables = tuple(variables)
+        refuse_inexact_identifier_requests(
+            UK_SCHEMA, variables, UK_ENGINE_IDENTIFIERS, table=bundle.table
+        )
+        # The pool must be the spine's whole pool, as for a batched call.
+        self._clone_batches(bundle)
+        microsimulation_class = self._import_policyengine_uk().Microsimulation
+        year = int(period)
+
+        def build(frame: Frame) -> Any:
+            simulation = self._read_year_simulation(
+                microsimulation_class, self._build_dataset(frame, year), period
+            )
+            validate_uc_claimant_input(simulation, frame.table("person"), period)
+            return simulation
+
+        return materialize_sub_pool(
+            bundle,
+            households,
+            variables,
+            year,
+            declaration=UK_ENGINE_POPULATION,
+            policy=SPINE_BATCHED_PASS,
+            dataset_year=year,
+            build=build,
+            entity_of=lambda name: self.variable_metadata(name).entity,
+            reference_parameters=self.parameters,
+        )
 
     def simulation_batches(self, bundle: Frame) -> int:
         """How many simulations :meth:`materialize` runs for ``bundle``.

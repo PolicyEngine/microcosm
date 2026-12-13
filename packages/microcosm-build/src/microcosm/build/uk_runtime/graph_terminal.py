@@ -983,10 +983,10 @@ class UKFullGateKernel(KernelBase):
         require_current_phase_code(context.params, phase, battery="full")
         selection = json.loads(context.artifacts["selection"].payload)["receipt"]
         gates = uk_full_gate_manifest(selection)
-        from ..gate_battery import _gates_manifest_payload, _json_safe
+        from ..gate_battery import _gates_binding_payload, _json_safe
 
         if (
-            canonical_json(_gates_manifest_payload(uk_full_gate_manifest())).decode()
+            canonical_json(_gates_binding_payload(uk_full_gate_manifest())).decode()
             != context.params["gate_manifest"]
         ):
             raise ValueError("UK full gate manifest differs from its declared binding.")
@@ -1254,7 +1254,7 @@ def append_uk_full_gate_nodes(
 
     from microcosm.calibrate.artifacts import PROBLEM_TYPE, RESULT_TYPE, SOLUTION_TYPE
 
-    from ..gate_battery import _gates_manifest_payload
+    from ..gate_battery import _gates_binding_payload
     from ..stage_evidence import STAGE_EVIDENCE_TYPE
     from .full_gates import uk_full_gate_manifest
     from .gate_phase_codes import UK_FULL_GATE_PHASE_CODE
@@ -1272,7 +1272,7 @@ def append_uk_full_gate_nodes(
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
         "gate_manifest": canonical_json(
-            _gates_manifest_payload(uk_full_gate_manifest())
+            _gates_binding_payload(uk_full_gate_manifest())
         ).decode(),
     }
     # The calibrated gates' own clock; absent or equal to the solve clock, the
@@ -1465,6 +1465,7 @@ class UKFullHoldoutKernel(KernelBase):
         import microcosm.calibrate.monetary_binding as monetary_binding
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.solve as calibrate_solve
+        import microcosm.calibrate.stored_rows as calibrate_stored_rows
         import microcosm.calibrate.target as calibrate_target
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
@@ -1514,8 +1515,10 @@ class UKFullHoldoutKernel(KernelBase):
         # graph_population), the folds and rowwise solves it runs (holdout,
         # local_target_census, size_checkpoint, solve_progress,
         # weighted_integrity, the engine adapter's contracts, and
-        # microcosm.calibrate's solver, matrix, gates, exact-K, initialisation,
-        # targets, registry, hierarchy, monetary checks and UK-wide geography),
+        # microcosm.calibrate's solver, matrix, the compiler the solver calls
+        # for target rows stored before calibration, gates, exact-K,
+        # initialisation, targets, registry, hierarchy, monetary checks and
+        # UK-wide geography),
         # the problem it decodes (calibrate's artifacts), and its report's
         # encoding (gate_battery's _json_safe, stage_evidence and the
         # canonical encoder) (microcosm#931). The preflight report only
@@ -1558,6 +1561,7 @@ class UKFullHoldoutKernel(KernelBase):
                         uk_engine_adapter,
                         calibrate_solve,
                         calibrate_matrix,
+                        calibrate_stored_rows,
                         calibrate_gates,
                         calibrate_exact_k,
                         calibrate_initialization,

@@ -1268,7 +1268,14 @@ def replay_parent_contract(
     with tempfile.TemporaryDirectory(prefix=".recertification-parent-") as staging:
         parent_dir = _reconstructed_parent(release_dir, parent, Path(staging))
         try:
-            contract.validate_release_dir(parent_dir, artifact_root=artifact_root)
+            # A parent published before either format of certification
+            # (tracker task 7b · 6) carries neither, and was accepted when it
+            # was uploaded; a record the parent carries is still checked.
+            contract.validate_release_dir(
+                parent_dir,
+                artifact_root=artifact_root,
+                require_certification_record=False,
+            )
             failures: list[str] = []
         except ReleaseContractError as exc:
             failures = list(exc.failures)
@@ -1545,14 +1552,16 @@ BATCHING_STATE = "state"
 #: have computed any of them.
 POPULATION_AGGREGATE_VARIABLES = (
     "household_income_decile",
+    "medicaid_slcsp_relative_cost_index",
     "medicaid_slcsp_state_average_cost_index",
     "medicaid_slcsp_state_denominator",
     "spm_unit_income_decile",
 )
-#: The two of them that sum over one state (``sum_by_state`` in both
-#: policyengine-us 2.2.1 and 2.60.4), so a batch of whole states computes them
-#: exactly. A state-batch engine still refuses the deciles.
+#: The Medicaid SLCSP state/cell sums (``sum_by_state`` / ``sum_by_state_and_group``),
+#: so a batch of whole states computes them exactly. A state-batch engine still
+#: refuses the deciles.
 STATE_AGGREGATE_VARIABLES = (
+    "medicaid_slcsp_relative_cost_index",
     "medicaid_slcsp_state_average_cost_index",
     "medicaid_slcsp_state_denominator",
 )

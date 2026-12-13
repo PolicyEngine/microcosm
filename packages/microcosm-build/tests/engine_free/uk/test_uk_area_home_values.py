@@ -18,6 +18,8 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import (
@@ -30,6 +32,7 @@ from microcosm.build.uk_runtime import area_home_values as ahv
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
     localise_main_residence_values,
     owner_slice_uniforms,
 )
@@ -493,11 +496,13 @@ def test_the_evidence_counts_rounded_sources_and_carries_no_value() -> None:
         "regional_reference_sha256": _resources().regional_reference_sha256,
         "ranking": {"rank_basis": "weighted_slice_within_constituency_and_clone"},
         "rank_basis_column": RANK_BASIS_COLUMN,
+        "slice_point_column": SLICE_POINT_COLUMN,
         "stream": list(ahv.AREA_HOME_VALUES_STREAM),
         "method": ahv.METHOD_VERSION,
     }
     printed = repr(result)
     assert "450000" not in printed and "rank_basis=array" not in printed
+    assert "slice_point=array" not in printed
 
 
 def _cloned(k: int) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
@@ -865,7 +870,11 @@ def _was_stage(
         operations=tuple(operations),
         outputs=outputs
         if outputs is not None
-        else (("main_residence_value", RANK_BASIS_COLUMN) if localise else ()),
+        else (
+            ("main_residence_value", RANK_BASIS_COLUMN, SLICE_POINT_COLUMN)
+            if localise
+            else ()
+        ),
     )
 
 
@@ -882,6 +891,7 @@ def test_the_reviewed_operation_is_declarative() -> None:
     assert parameters["regional_reference"] == UK_REGIONAL_LAND_VALUES_RESOURCE
     assert parameters["knots_level"] == "constituency"
     assert parameters["rank_basis_column"] == RANK_BASIS_COLUMN
+    assert parameters["slice_point_column"] == SLICE_POINT_COLUMN
     assert parameters["region_map"] == dict(
         sorted(ahv.FRS_REGION_TO_KNOTS_REGION.items())
     )
@@ -919,9 +929,18 @@ def test_a_stage_declares_the_step_whole_or_not_at_all() -> None:
             lambda: _was_stage(localise=False, outputs=(RANK_BASIS_COLUMN,)),
             "without",
         ),
+        (
+            lambda: _was_stage(localise=False, outputs=(SLICE_POINT_COLUMN,)),
+            "without",
+        ),
         (lambda: _was_stage(exempt=()), "exempt exactly"),
         (lambda: _was_stage(exempt=("main_residence_value",)), "exempt exactly"),
         (lambda: _was_stage(outputs=("main_residence_value",)), "among its outputs"),
+        # The draw without the point a moved copy reads its home at.
+        (
+            lambda: _was_stage(outputs=("main_residence_value", RANK_BASIS_COLUMN)),
+            "among its outputs",
+        ),
         (lambda: _was_stage(artifacts=()), "artifacts"),
         (
             lambda: _was_stage(
@@ -1040,6 +1059,8 @@ def test_the_release_drops_the_rank_basis() -> None:
     )
 
     assert RANK_BASIS_COLUMN in UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"]
+    # The point kept beside it is a spine carrier too (microcosm#1815).
+    assert SLICE_POINT_COLUMN in UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"]
 
 
 def test_the_release_boundary_drops_the_kept_draw_from_a_frame_carrying_it() -> None:
@@ -1051,10 +1072,319 @@ def test_the_release_boundary_drops_the_kept_draw_from_a_frame_carrying_it() -> 
 
     household, drawn, weights = _household()
     frame = _frame(
-        household.assign(main_residence_value=drawn, **{RANK_BASIS_COLUMN: drawn}),
+        household.assign(
+            main_residence_value=drawn,
+            **{RANK_BASIS_COLUMN: drawn, SLICE_POINT_COLUMN: np.full(len(drawn), 0.5)},
+        ),
         weights,
     )
     released = uk_release_export_frame(frame).table("household")
     assert RANK_BASIS_COLUMN not in released.columns
+    assert SLICE_POINT_COLUMN not in released.columns
     assert "main_residence_value" in released.columns
     assert RANK_BASIS_COLUMN in frame.table("household").columns
+    assert SLICE_POINT_COLUMN in frame.table("household").columns
+
+
+# --- the kept point and the home read again (microcosm#1815) ---------------------------
+
+#: The invented seats with a second seat in the North East and in Wales, so a
+#: household of every England and Wales region here can be placed elsewhere.
+_REREAD_SEATS = {
+    **_SEATS,
+    "E14000004": [80_000.0, 160_000.0, 320_000.0],
+    "W07000002": [70_000.0, 210_000.0, 500_000.0],
+}
+_SEATS_BY_REGION = {
+    "LONDON": ("E14000001", "E14000002"),
+    "NORTH_EAST": ("E14000003", "E14000004"),
+    "WALES": ("W07000001", "W07000002"),
+    "SCOTLAND": ("S14000001", "S14000002"),
+    "NORTHERN_IRELAND": ("N05000001", "N05000002"),
+}
+_TENURES = ("OWNED_OUTRIGHT", "OWNED_WITH_MORTGAGE", "RENT_PRIVATELY")
+
+
+def _after_both_stages(rows, *, other=None):
+    """Invented households after the area home values and the regional
+    uprating: the table the high-value support stage reads, the uprating's
+    factors, and the area home values' result. ``other`` is each row's
+    property beside its home, 25,000 by default."""
+
+    resources = _resources(_REREAD_SEATS)
+    household, drawn, weights = _household(rows)
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    beside = np.full(len(household), 25_000.0) if other is None else np.asarray(other)
+    table = household.assign(
+        main_residence_value=result.value,
+        property_wealth=result.value + beside,
+        **{
+            RANK_BASIS_COLUMN: result.rank_basis,
+            SLICE_POINT_COLUMN: result.slice_point,
+        },
+    )
+    uprated = uprate_household_property_by_region(
+        table, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+    )
+    factors = regional_reference_factors(
+        uprated, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+    )
+    return uprated, factors, result, resources
+
+
+def test_the_step_keeps_the_point_each_owner_read_its_knots_at() -> None:
+    """The kept point is the slice uniform, in [0, 1), and it gives the stored
+    value back: the knots read at it, divided by the region's factor."""
+
+    resources = _resources()
+    household, drawn, weights = _household()
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    rank, _ = owner_slice_uniforms(
+        key=household["household_id"].astype(str).to_numpy(dtype=object),
+        cell=household["constituency_code"].astype(object).to_numpy(dtype=object),
+        stratum=np.zeros(len(household), dtype=np.int64),
+        tenure_type=household["tenure_type"].to_numpy(),
+        value=drawn,
+        weight=weights,
+        stream=ahv.AREA_HOME_VALUES_STREAM,
+    )
+    assert _bits(result.slice_point).tolist() == _bits(rank).tolist()
+    assert np.all((result.slice_point >= 0) & (result.slice_point < 1))
+    expected, _ = _expected(household, drawn, weights, resources)
+    knot, rewritten = localise_main_residence_values(
+        u=result.slice_point,
+        constituency_code=household["constituency_code"].to_numpy(dtype=object),
+        tenure_type=household["tenure_type"].to_numpy(),
+        value=drawn,
+        knots=resources.knots,
+    )
+    assert np.array_equal(rewritten, result.rewritten)
+    plain = rewritten & (knot < resources.knots.cap)
+    assert _bits(result.value[plain]).tolist() == _bits(expected[plain]).tolist()
+
+
+def test_the_factor_taken_after_the_uprating_is_the_factor_it_took() -> None:
+    """The regional uprating leaves the owners and the kept draw as they were,
+    so its factor, taken again on its own output, is bit for bit the one it
+    multiplied by: the high-value support stage reads it there."""
+
+    household, drawn, weights = _household()
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=_resources()
+    )
+    table = household.assign(
+        main_residence_value=result.value,
+        property_wealth=result.value,
+        **{RANK_BASIS_COLUMN: result.rank_basis},
+    )
+    before = regional_reference_factors(
+        table, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+    )
+    after = regional_reference_factors(
+        uprate_household_property_by_region(
+            table, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
+        ),
+        _REGIONAL,
+        denominator_column=RANK_BASIS_COLUMN,
+    )
+    assert before and before == after
+
+
+def _reread(uprated, factors, resources, *, rows, before):
+    return ahv.reread_area_home_values(
+        uprated,
+        rows=rows,
+        constituencies_before=before,
+        factors=factors,
+        resources=resources,
+    )
+
+
+def test_a_home_read_again_at_its_own_constituency_is_the_home_it_holds() -> None:
+    """The law the re-read rests on: read again where it stands, an England
+    and Wales owner's home is bit for bit the value the area home values and
+    the regional uprating left it, a home at the cap among them, and its
+    property total moves by no more than a rounding. So a copy placed in
+    another constituency holds what a household of its point holds there."""
+
+    uprated, factors, result, resources = _after_both_stages(_ROWS)
+    everywhere = np.ones(len(uprated), dtype=bool)
+    elsewhere = np.full(len(uprated), "E14009999", dtype=object)
+    again = _reread(uprated, factors, resources, rows=everywhere, before=elsewhere)
+    assert np.array_equal(again.reread, result.rewritten)
+    stored = uprated["main_residence_value"].to_numpy(dtype=float)
+    assert _bits(again.value).tolist() == _bits(stored).tolist()
+    total = uprated["property_wealth"].to_numpy(dtype=float)
+    assert np.allclose(again.property_wealth, total, rtol=1e-12, atol=0.0)
+    kept = ~again.reread
+    assert _bits(again.property_wealth[kept]).tolist() == _bits(total[kept]).tolist()
+
+
+@settings(max_examples=60, deadline=None)
+@given(data=st.data())
+def test_a_moved_home_reads_its_new_constituencys_knots_at_its_kept_point(data) -> None:
+    """Any invented households, any of them placed again in any constituency
+    of their region: each England and Wales owner whose constituency changed
+    holds its new constituency's knots at its kept point, to one rounding
+    and never above the cap; its total keeps its other property; a row whose
+    constituency did not change, a row not placed again, a renter, an owner
+    without a home and every row in Scotland or Northern Ireland keep both
+    columns bit for bit; and two homes of one region read at the same
+    constituency keep the order of their points."""
+
+    count = data.draw(st.integers(min_value=4, max_value=14))
+    rows = []
+    for index in range(count):
+        region = data.draw(st.sampled_from(sorted(_SEATS_BY_REGION)))
+        tenure = data.draw(st.sampled_from(_TENURES))
+        owner = tenure != "RENT_PRIVATELY"
+        draw = (
+            data.draw(st.sampled_from((0.0, 90_000.0, 240_000.0, 610_000.0)))
+            if owner
+            else 0.0
+        )
+        rows.append(
+            (
+                index + 1,
+                region,
+                tenure,
+                data.draw(st.sampled_from(_SEATS_BY_REGION[region])),
+                data.draw(st.sampled_from(("frs", "spi"))),
+                draw,
+                data.draw(st.sampled_from((0.5, 1.0, 2.0, 3.5))),
+            )
+        )
+    other = [float(data.draw(st.sampled_from((0.0, 12_500.0, 80_000.0)))) for _ in rows]
+    uprated, factors, _, resources = _after_both_stages(tuple(rows), other=other)
+    placed = np.array([data.draw(st.booleans()) for _ in rows], dtype=bool)
+    before = uprated["constituency_code"].to_numpy(dtype=object)
+    after = np.array(
+        [
+            data.draw(st.sampled_from(_SEATS_BY_REGION[row[1]])) if flag else seat
+            for row, flag, seat in zip(rows, placed, before, strict=True)
+        ],
+        dtype=object,
+    )
+    moved_table = uprated.assign(constituency_code=pd.array(after, dtype="string"))
+    again = _reread(moved_table, factors, resources, rows=placed, before=before)
+
+    region = np.array([row[1] for row in rows])
+    value = uprated["main_residence_value"].to_numpy(dtype=float)
+    total = uprated["property_wealth"].to_numpy(dtype=float)
+    point = uprated[SLICE_POINT_COLUMN].to_numpy(dtype=float)
+    expected_reread = (
+        placed
+        & np.isin(region, ["LONDON", "NORTH_EAST", "WALES"])
+        & (after != before)
+        & np.array([row[2] != "RENT_PRIVATELY" for row in rows])
+        & (value > 0)
+    )
+    assert np.array_equal(again.reread, expected_reread)
+    kept = ~expected_reread
+    assert _bits(again.value[kept]).tolist() == _bits(value[kept]).tolist()
+    assert _bits(again.property_wealth[kept]).tolist() == _bits(total[kept]).tolist()
+    for row in np.flatnonzero(expected_reread):
+        knot = float(np.interp(point[row], _GRID, _REREAD_SEATS[str(after[row])]))
+        assert again.value[row] <= _CAP
+        if region[row] in factors and knot < _CAP:
+            assert abs(again.value[row] - knot) <= np.spacing(knot)
+        elif region[row] not in factors:
+            assert again.value[row] == knot
+        assert np.isclose(
+            again.property_wealth[row] - again.value[row],
+            max(total[row] - value[row], 0.0),
+            rtol=1e-9,
+            atol=1e-6,
+        )
+    for left in np.flatnonzero(expected_reread):
+        for right in np.flatnonzero(expected_reread):
+            if (
+                region[left] == region[right]
+                and after[left] == after[right]
+                and point[left] <= point[right]
+            ):
+                assert again.value[left] <= again.value[right]
+
+
+def test_the_reread_refuses_what_it_cannot_read_naming_columns() -> None:
+    uprated, factors, _, resources = _after_both_stages(_ROWS)
+    everywhere = np.ones(len(uprated), dtype=bool)
+    before = np.full(len(uprated), "E14009999", dtype=object)
+    with pytest.raises(ValueError, match=SLICE_POINT_COLUMN) as missing:
+        _reread(
+            uprated.drop(columns=[SLICE_POINT_COLUMN]),
+            factors,
+            resources,
+            rows=everywhere,
+            before=before,
+        )
+    assert _no_data_digit(str(missing.value))
+    with pytest.raises(ValueError, match="one flag and one former constituency"):
+        _reread(uprated, factors, resources, rows=everywhere[:-1], before=before)
+    # A point outside the unit interval on a row read again.
+    off = uprated.assign(**{SLICE_POINT_COLUMN: 1.0})
+    with pytest.raises(ValueError, match="unit interval") as outside:
+        _reread(off, factors, resources, rows=everywhere, before=before)
+    assert _no_data_digit(str(outside.value))
+    # A placed household whose constituency is outside its region's nation.
+    abroad = uprated.assign(
+        constituency_code=pd.array(["S14000001"] * len(uprated), dtype="string")
+    )
+    with pytest.raises(ValueError, match="FRS region's nation"):
+        _reread(abroad, factors, resources, rows=everywhere, before=before)
+    # A constituency without knots.
+    unknown = uprated.assign(
+        constituency_code=pd.array(
+            [
+                "E14000777" if str(code).startswith("E") else code
+                for code in uprated["constituency_code"]
+            ],
+            dtype="string",
+        )
+    )
+    with pytest.raises(ValueError, match="No value knots"):
+        _reread(unknown, factors, resources, rows=everywhere, before=before)
+
+
+def test_nothing_placed_again_reads_nothing_again() -> None:
+    uprated, factors, _, resources = _after_both_stages(_ROWS)
+    none = np.zeros(len(uprated), dtype=bool)
+    before = np.full(len(uprated), "E14009999", dtype=object)
+    again = _reread(uprated, factors, resources, rows=none, before=before)
+    assert not again.reread.any()
+    for column, values in (
+        ("main_residence_value", again.value),
+        ("property_wealth", again.property_wealth),
+    ):
+        assert _bits(values).tolist() == _bits(uprated[column]).tolist()
+    assert "array" not in repr(again)
+
+
+def test_a_table_without_a_ranked_owner_takes_identity_uniforms() -> None:
+    """Renters, owners without a home and owners outside England and Wales
+    alone: no row is ranked, so the slices hold no cell and every row takes
+    its identity uniform, where the cells' loop once refused an empty table
+    of ranked rows (found by the property test of microcosm#1815)."""
+
+    rows = tuple(row for row in _ROWS if row[0] in (3, 8, 9, 10, 11))
+    household, drawn, weights = _household(rows)
+    rank, receipt = owner_slice_uniforms(
+        key=household["household_id"].astype(str).to_numpy(dtype=object),
+        cell=household["constituency_code"].astype(object).to_numpy(dtype=object),
+        stratum=np.zeros(len(household), dtype=np.int64),
+        tenure_type=household["tenure_type"].to_numpy(),
+        value=drawn,
+        weight=weights,
+        stream=ahv.AREA_HOME_VALUES_STREAM,
+    )
+    assert receipt["ranked_rows"] == 0 and receipt["cells"] == 0
+    assert np.all((rank >= 0) & (rank < 1))
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=_resources()
+    )
+    assert not result.rewritten.any()
+    assert _bits(result.value).tolist() == _bits(drawn).tolist()

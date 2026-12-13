@@ -46,6 +46,7 @@ __all__ = [
     "PROPERTY_STREAM_EXPERIMENT",
     "RANK_BASIS_COLUMN",
     "SCOTLAND_BAND_MIX_SOURCE",
+    "SLICE_POINT_COLUMN",
     "SUPPORT_STRATUM_LOWER",
     "QUANTILES_SOURCE",
     "ValueKnots",
@@ -69,6 +70,12 @@ SUPPORT_STRATUM_LOWER = 0.95
 #: the regional property uprating divides by (``area_home_values``,
 #: microcosm#931). The release boundary drops it.
 RANK_BASIS_COLUMN = "main_residence_value_rank_basis"
+#: The point each owner reads its constituency's knots at
+#: (:func:`owner_slice_uniforms`), which the area home values keep beside the
+#: draw, so that a high-value support copy placed in another constituency
+#: reads its home there at its parent's point (microcosm#1815). It is read on
+#: the rows the step localised alone, and the release boundary drops it.
+SLICE_POINT_COLUMN = "main_residence_value_slice_point"
 KNOTS_KIND = "uk_high_value_home_value_knots"
 _OWNER_CATEGORIES = frozenset({UK_TENURE_OWNED_OUTRIGHT, UK_TENURE_OWNED_WITH_MORTGAGE})
 #: The process names of the owners' keyed draws: the tie-break among equal
@@ -249,7 +256,9 @@ def owner_slice_uniforms(
         ranked_stratum[order][1:] != ranked_stratum[order][:-1]
     )
     starts = np.flatnonzero(boundary)
-    ends = np.append(starts[1:], len(order))
+    # No ranked row, no cell: a table without an England and Wales owner
+    # holding a positive value gives every row its identity uniform.
+    ends = np.append(starts[1:], len(order)) if len(order) else starts
     below_one = np.nextafter(1.0, 0.0)
     unweighted = 0
     for begin, end in zip(starts, ends, strict=True):

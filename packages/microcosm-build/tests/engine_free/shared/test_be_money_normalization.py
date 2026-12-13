@@ -1,8 +1,9 @@
 """Belgium's proposed donor money normalization (B4b, proposed pending d1902).
 
-The declaration is generated spec data (tools/generate_be_target_references.py);
-no Belgian graph reads it and Belgium stays inactive. These checks pin its routes
-against d1902 items 18 to 20, the concept schema and the columns the shared US
+The declaration is generated spec data (tools/generate_be_target_references.py).
+Belgium's family-benefit graph omits money normalization while it stays
+pending. These checks pin its routes against d1902 items 18 to 20, the concept
+schema and the columns the shared US
 mapping can decode from the donor; tie the feed-selected rate to the donor
 period, its unit, the reviewed fact and the pinned feed (the shared validator
 checks none of these); keep every family an interim hold-fixed proposal rather
@@ -533,13 +534,11 @@ def test_wages_await_the_rsz_surface_rows_that_exist():
     assert all(f"{generator.WAGE_CONTRACT}__*" in text for text in awaits)
 
 
-def test_the_declaration_adds_no_gap_and_belgium_stays_inactive():
+def test_the_declaration_adds_no_activation_gap():
     spec = load_transport_spec(_SPEC)
     assert "money_normalization" in spec["resources"]
     assert _money_producer_gaps(spec) == []
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(spec)
-    assert "money" not in str(error.value)
+    assert validate_transport_activation(spec) is None
 
 
 def test_an_invalid_declaration_becomes_a_named_activation_gap(tmp_path):

@@ -28,7 +28,7 @@ from microcosm.data.build_checks import (
 from microcosm.data.contract import CHECKSUMS_FILE, ReleaseContractError
 
 BUILD = "populace-us-2024-test-build"
-COMMAND = "tools/certify_us_national_build.py"
+COMMAND = "tools/certify_build.py"
 _NO_STAGING_BLOCK = object()
 _UNDELIVERED = {"enabled": True, "run_id": "r", "uploads_succeeded": 0}
 _DELIVERED = {"enabled": True, "run_id": "r", "uploads_succeeded": 3}
@@ -273,6 +273,77 @@ def test_a_build_made_from_a_published_base_leaves_the_base_s_files_to_it(
     assert recorded_build_checks(release_dir)["command"] == (
         "tools/assemble_us_annual_release_dir.py"
     )
+
+
+def test_overrides_an_earlier_step_was_given_are_recorded_but_lift_nothing(
+    tmp_path: Path, contract_calls
+) -> None:
+    """Upload runs the checks a US certification could not finish, and its
+    record keeps the overrides certification was given beside its own, in
+    the build checks' order. Those earlier overrides lift no check here: a
+    refusal needs the override given to this step."""
+    release_dir = _build_folder(
+        tmp_path / "microcosm-us-2024-national",
+        staging=_UNDELIVERED,
+        reform_validation={"out_of_sample_simulated": False},
+    )
+
+    for given, earlier in (
+        (ALLOW_INCOMPLETE_REFORM_VALIDATION, ALLOW_MISSING_STAGING),
+        (ALLOW_MISSING_STAGING, ALLOW_INCOMPLETE_REFORM_VALIDATION),
+    ):
+        with pytest.raises(ReleaseContractError) as refused:
+            complete_build_checks(
+                release_dir,
+                command="microcosm-publish-release-build",
+                allow_incomplete_reform_validation=(
+                    given == ALLOW_INCOMPLETE_REFORM_VALIDATION
+                ),
+                allow_missing_staging=given == ALLOW_MISSING_STAGING,
+                earlier_overrides=[earlier],
+            )
+        [failure] = refused.value.failures
+        assert earlier in failure
+    assert contract_calls == []
+    assert recorded_build_checks(release_dir) is None
+
+
+def test_the_record_lists_earlier_and_own_overrides_in_the_build_checks_order(
+    tmp_path: Path, contract_calls
+) -> None:
+    release_dir = _build_folder(
+        tmp_path / "microcosm-us-2024-national",
+        staging=_UNDELIVERED,
+        reform_validation={"out_of_sample_simulated": True},
+    )
+
+    complete_build_checks(
+        release_dir,
+        command="microcosm-publish-release-build",
+        allow_missing_staging=True,
+        earlier_overrides=[ALLOW_INCOMPLETE_REFORM_VALIDATION, ALLOW_MISSING_STAGING],
+    )
+
+    assert recorded_build_checks(release_dir) == {
+        "schema_version": 1,
+        "build": BUILD,
+        "command": "microcosm-publish-release-build",
+        "overrides": [ALLOW_INCOMPLETE_REFORM_VALIDATION, ALLOW_MISSING_STAGING],
+    }
+
+
+def test_an_earlier_override_no_build_check_takes_is_refused(
+    tmp_path: Path, contract_calls
+) -> None:
+    release_dir = _build_folder(tmp_path / "microcosm-us-2024-national")
+
+    with pytest.raises(ValueError, match="--skip-everything"):
+        complete_build_checks(
+            release_dir, command=COMMAND, earlier_overrides=["--skip-everything"]
+        )
+
+    assert contract_calls == []
+    assert recorded_build_checks(release_dir) is None
 
 
 def test_a_build_without_a_record_of_its_checks_has_none(tmp_path: Path) -> None:

@@ -172,9 +172,7 @@ def compile_producer_outputs(
     """
 
     imputation = _mapping(resources.get("imputation", {}), "imputation")
-    graph = _mapping(
-        imputation.get("producer_graph", {}), "imputation/producer_graph"
-    )
+    graph = _mapping(imputation.get("producer_graph", {}), "imputation/producer_graph")
     nodes = _array(graph.get("nodes", []), "imputation/producer_graph/nodes")
     nodes_by_id: dict[str, Mapping[str, object]] = {}
     for node_index, node_value in enumerate(nodes):
@@ -182,7 +180,9 @@ def compile_producer_outputs(
         node = _mapping(node_value, location)
         node_id = _string(node.get("id"), f"{location}/id")
         if node_id in nodes_by_id:
-            raise TypedClosureError(f"{location}/id: duplicate producer node {node_id!r}")
+            raise TypedClosureError(
+                f"{location}/id: duplicate producer node {node_id!r}"
+            )
         nodes_by_id[node_id] = node
 
     family_rows: dict[str, list[dict[str, object]]] = {}
@@ -290,7 +290,9 @@ def compile_producer_outputs(
                 f"imputation/producer_graph/nodes/{node_id}/outputs",
             )
         ):
-            location = f"imputation/producer_graph/nodes/{node_id}/outputs/{output_index}"
+            location = (
+                f"imputation/producer_graph/nodes/{node_id}/outputs/{output_index}"
+            )
             output = _mapping(output_value, location)
             key = (
                 _string(output.get("entity"), f"{location}/entity"),
@@ -498,7 +500,21 @@ def _resolve_columns(
         location = f"take_up/programs/{index}"
         program = _mapping(value, location)
         variable = _string(program.get("variable"), f"{location}/variable")
+        pipeline = program.get("pipeline")
+        is_model_simulated = isinstance(pipeline, list) and any(
+            isinstance(step, Mapping)
+            and isinstance(step.get("debt"), Mapping)
+            and step["debt"].get("populace_treatment") == "model_simulated"
+            for step in pipeline
+        )
         matches = sorted(key for key in keys if key.rsplit(".", 1)[-1] == variable)
+        if is_model_simulated:
+            if matches:
+                raise TypedClosureError(
+                    f"catalogs/columns: model_simulated take-up variable {variable!r} "
+                    f"must not have a pool column contract; found {matches!r}"
+                )
+            continue
         if len(matches) != 1:
             raise TypedClosureError(
                 f"catalogs/columns: take-up variable {variable!r} must have "

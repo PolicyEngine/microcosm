@@ -20,6 +20,12 @@ same r (uk-data#510). A unit with no entitlement claims if it reports, and
 otherwise at DWP's Savings Credit-only take-up, the rate at which a unit claims
 once a reform or a later year entitles it (uk-data#510). The uniform draw is the
 ``would_claim_pc`` identity stream ``frs_take_up`` uses.
+
+The receipt counts benefit units in distinct source households among
+geographic clone 0's units (``counted_among``), so a count does not grow with
+the clone count and is the count a one-clone spine gives. A weighted figure
+that one or two source households carry reads "<3" (``ReceiptCells``;
+microcosm#931, microcosm#1815).
 """
 
 from __future__ import annotations
@@ -38,6 +44,12 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
     uk_time_period,
     validate_uk_national_frame,
+)
+from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
+    UK_DISCLOSURE_FLOOR,
+    UK_WITHHELD,
+    ReceiptCells,
 )
 from microcosm.build.uk_runtime.spi_support import support_channel_column
 from microcosm.build.uk_runtime.take_up_contract import (
@@ -114,8 +126,8 @@ class UKPensionCreditTakeUpResult:
 
     frame: Frame
     bands: tuple[Mapping[str, object], ...]
-    reporters_without_entitlement: Mapping[str, float]
-    changed_units: int
+    reporters_without_entitlement: Mapping[str, object]
+    changed_units: int | str
     newly_entitled: Mapping[str, object] = field(default_factory=dict)
     entitlement_year: int | None = None
     capital: Mapping[str, object] = field(default_factory=dict)
@@ -127,6 +139,7 @@ class UKPensionCreditTakeUpResult:
             "residual_rate": PENSION_CREDIT_RESIDUAL_RATE,
             "solve_scope": PENSION_CREDIT_SOLVE_SCOPE,
             "entitlement_year": self.entitlement_year,
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "bands": [dict(band) for band in self.bands],
             "newly_entitled": dict(self.newly_entitled),
             "reporters_without_entitlement": dict(self.reporters_without_entitlement),
@@ -282,6 +295,12 @@ def redraw_pension_credit_take_up(
         seed=PENSION_CREDIT_TAKE_UP_SEED,
         salt=PENSION_CREDIT_TAKE_UP_OUTPUT,
     )
+    cells = ReceiptCells.of(
+        {"person": person, "benunit": benunit, "household": household},
+        "benunit",
+        weights,
+        stage=PENSION_CREDIT_TAKE_UP_STAGE_NAME,
+    )
     would_claim, bands, newly_entitled = assign_component_take_up(
         guarantee=guarantee,
         savings=savings,
@@ -295,6 +314,7 @@ def redraw_pension_credit_take_up(
         },
         great_britain=great_britain,
         newly_entitled_rate=contract.rate(PENSION_CREDIT_NEWLY_ENTITLED_RATE_KEY),
+        cells=cells,
     )
     entitled = eligible & ((guarantee > 0.0) | (savings > 0.0))
     outside = reporter & ~entitled
@@ -303,7 +323,10 @@ def redraw_pension_credit_take_up(
     channel = benunit[support_channel_column("benunit")].astype(str).to_numpy()
     capital_receipt = {
         name: {
-            str(value): float(np.sum((weights * amounts)[channel == value]))
+            str(value): cells.weighted(
+                float(np.sum((weights * amounts)[channel == value])),
+                (channel == value) & (amounts != 0.0),
+            )
             for value in sorted(set(channel))
         }
         for name, amounts in (
@@ -332,10 +355,10 @@ def redraw_pension_credit_take_up(
         frame=result,
         bands=bands,
         reporters_without_entitlement={
-            "units": int(outside.sum()),
-            "weighted_units": float(weights[outside].sum()),
+            "units": cells.count(outside),
+            "weighted_units": cells.weighted(float(weights[outside].sum()), outside),
         },
-        changed_units=int((previous != would_claim).sum()),
+        changed_units=cells.count(previous != would_claim),
         newly_entitled=newly_entitled,
         entitlement_year=entitlement_year,
         capital=capital_receipt,
@@ -363,12 +386,18 @@ def assign_component_take_up(
     rates: Mapping[str, float],
     great_britain: np.ndarray,
     newly_entitled_rate: float,
+    cells: ReceiptCells,
 ) -> tuple[np.ndarray, tuple[dict[str, object], ...], dict[str, object]]:
     """Reporters claim; entitled non-reporters claim at their band's residual rate.
 
     Each band's residual is solved over its Great Britain units and drawn for
     every entitled non-reporter, Northern Ireland's included. A non-reporter
     with no entitlement claims at ``newly_entitled_rate`` on the same draw.
+
+    ``cells`` prints the receipts: every count of units is of distinct source
+    households among geographic clone 0's units, and a weighted figure that
+    one or two source households carry reads "<3" (``ReceiptCells``). The
+    draw reads neither.
     """
 
     guarantee = np.asarray(guarantee, dtype=np.float64)
@@ -399,8 +428,10 @@ def assign_component_take_up(
             )
         drawn = mask & ~reporter & (draws < residual)
         would_claim |= drawn
+        # A rate over one or two source households' weight is withheld.
+        thin = 0 < cells.support(solve) < UK_DISCLOSURE_FLOOR
         realized = (
-            float(weights[solve & would_claim].sum()) / entitled
+            cells.weighted(float(weights[solve & would_claim].sum()) / entitled, solve)
             if entitled > 0.0
             else None
         )
@@ -411,18 +442,18 @@ def assign_component_take_up(
                 "rate_key": band["rate_key"],
                 "rate": rate,
                 "scope": PENSION_CREDIT_SOLVE_SCOPE,
-                "entitled_units": int(solve.sum()),
-                "entitled_weighted": entitled,
-                "reporter_units": int((solve & reporter).sum()),
-                "reporter_weighted": reporting,
-                "residual_rate": residual,
-                "drawn_units": int((drawn & great_britain).sum()),
+                "entitled_units": cells.count(solve),
+                "entitled_weighted": cells.weighted(entitled, solve),
+                "reporter_units": cells.count(solve & reporter),
+                "reporter_weighted": cells.weighted(reporting, solve & reporter),
+                "residual_rate": UK_WITHHELD if thin else residual,
+                "drawn_units": cells.count(drawn & great_britain),
                 "realized_take_up": realized,
                 "reporters_exceed_rate": bool(
                     entitled > 0.0 and reporting > rate * entitled
                 ),
-                "outside_scope_entitled_units": int((mask & ~great_britain).sum()),
-                "outside_scope_drawn_units": int((drawn & ~great_britain).sum()),
+                "outside_scope_entitled_units": cells.count(mask & ~great_britain),
+                "outside_scope_drawn_units": cells.count(drawn & ~great_britain),
             }
         )
     rate = _rate(PENSION_CREDIT_NEWLY_ENTITLED_RATE_KEY, newly_entitled_rate)
@@ -433,11 +464,15 @@ def assign_component_take_up(
     newly_entitled = {
         "rate_key": PENSION_CREDIT_NEWLY_ENTITLED_RATE_KEY,
         "rate": rate,
-        "units": int(not_entitled.sum()),
-        "weighted": not_entitled_weighted,
-        "drawn_units": int(newly.sum()),
+        "units": cells.count(not_entitled),
+        "weighted": cells.weighted(not_entitled_weighted, not_entitled),
+        "drawn_units": cells.count(newly),
         "flagged_share": (
-            float(weights[not_entitled & would_claim].sum()) / not_entitled_weighted
+            cells.weighted(
+                float(weights[not_entitled & would_claim].sum())
+                / not_entitled_weighted,
+                not_entitled,
+            )
             if not_entitled_weighted > 0.0
             else None
         ),

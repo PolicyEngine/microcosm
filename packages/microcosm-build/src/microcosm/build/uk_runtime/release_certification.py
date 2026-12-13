@@ -16,6 +16,14 @@ release contract refusing it; nothing is signed. A candidate's
 shippability verdict comes only from the certification, never from a
 single scoped report.
 
+The certification is the record every certified US and UK build ships,
+``release_certification.json`` of kind ``microcosm_release_certification``
+(:mod:`microcosm.data.release_certification`, tracker task 7b · 6), with
+the UK's fields in its ``uk`` part. Builds certified before that record
+carry a record of kind ``uk_release_certification``; nothing writes that
+kind any more, and the release contract and the UK reference lookup
+(:mod:`microcosm.build.uk_runtime.cut_reference`) still read it.
+
 Evidence adaptation only, never verdict re-implementation: every gate in
 the release-cut battery runs the same ``UK_GATE_REGISTRY`` binding the June
 runner used; this module reconstructs the evidence the retired runner drew
@@ -61,8 +69,14 @@ from microcosm.build.uk_runtime.cgt_projection import (
     uk_cgt_projection_read_from_engine,
 )
 from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
+from microcosm.data.release_certification import (
+    ReleaseCertificationError,
+    compose_release_certification,
+)
 
 __all__ = [
+    "UK_CERTIFICATION_CHECK_FILES",
+    "UK_CERTIFICATION_COMPARISON_REPORT_FILE",
     "UK_RELEASE_CERTIFICATION_KIND",
     "UK_RELEASE_CERTIFICATION_SCHEMA_VERSION",
     "UK_RELEASE_CUT_POSTURE",
@@ -72,17 +86,32 @@ __all__ = [
     "run_uk_release_cut_battery",
     "uk_national_gate_manifest",
     "uk_release_cut_scope_exclusions",
+    "uk_reform_validation_record",
     "uk_release_parity_evidence",
 ]
 
-#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block: the
-#: certification is tied to its parts by their SHA-256 digests and to the
-#: release by the manifest's digest of it. Schema 2 (microcosm#1095) named the
-#: reference the cut was compared with, the current national build, and read
-#: a head-to-head receipt with no verdict; schema 1 compared with the enhanced
-#: FRS under a strict rule.
-UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
+#: The kind and last schema of the record UK certification wrote before the
+#: shared record (tracker task 7b · 6). Nothing writes it now; the release
+#: contract mirrors both to check builds certified before that change.
+#: Schema 4 recorded the reform validation the certification checked
+#: (``reform_validation``, with the ids of the reforms it scored). Schema 3
+#: dropped schema 2's HMAC-SHA256 ``attestation`` block. Schema 2
+#: (microcosm#1095) named the reference build the candidate was compared with, the
+#: current national build, and read a head-to-head receipt with no verdict;
+#: schema 1 compared with the enhanced FRS under a strict rule.
+UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 4
 UK_RELEASE_CERTIFICATION_KIND = "uk_release_certification"
+#: Each part's report as the release folder holds it, the record's
+#: ``checks`` (``tools/assemble_uk_release_dir.py`` copies each byte for
+#: byte). The release contract mirrors these names.
+UK_CERTIFICATION_CHECK_FILES: Mapping[str, str] = {
+    "spine": "spine_gates.json",
+    "calibration_seam": "terminal_gates.json",
+    "release_cut": "release_cut_gates.json",
+}
+#: The score receipt, the record's ``comparison.report``, as the release
+#: folder holds it.
+UK_CERTIFICATION_COMPARISON_REPORT_FILE = "score_vs_reference.json"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(UK_LOCAL_GATE_SCOPE) | frozenset(
     UK_LOCAL_DIAGNOSTIC_GATE_SCOPE
@@ -471,13 +500,19 @@ def compose_uk_release_certification(
     release_cut_report_path: Path,
     spine_sidecar: Mapping[str, Any],
     build_record: Mapping[str, Any],
+    build_record_sha256: str,
+    code: Mapping[str, Any],
+    build_commit: str,
+    changed_since_build: Sequence[str],
     score_receipt_path: Path,
+    reform_validation_path: Path,
     reference_record: Mapping[str, Any],
     exclusions_evaluated_on: date,
     certification_path: Path,
     reviewed_unresolvable_measures: Mapping[str, Any] | None = None,
+    overrides: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Verify the three scoped parts and compose the certification.
+    """Verify the three scoped parts, then write and return the record.
 
     Every check is a refusal: a certification only exists when the parts
     union to the full declared entry set with no gap, no overlap beyond
@@ -487,9 +522,27 @@ def compose_uk_release_certification(
     build record, the diagnostics digest, and the candidate bytes, a
     head-to-head receipt that measured this candidate against the cut's own
     reference (``reference_record``, the current national build the cut
-    recorded when it fetched it), and a spine of one geographic clone whose
+    recorded when it fetched it), a spine of one geographic clone whose
     geography binding is a release's (:func:`_verify_spine_geography`,
-    microcosm#931).
+    microcosm#931), and a complete reform validation of the candidate
+    (:func:`uk_reform_validation_record`).
+
+    The record is the shared ``release_certification.json``
+    (:func:`microcosm.data.release_certification.compose_release_certification`):
+    the build is ``build_record["build_id"]``, the ID the release assembler
+    publishes the build under; ``build_record_sha256`` is the build record
+    file's digest; ``code`` is the commit that certified the build (its
+    ``repository``, ``git_commit`` and ``git_dirty``), ``build_commit`` the
+    commit that built it and ``changed_since_build`` the paths changed
+    between the two. The checks are the three parts' reports and the
+    comparison is the reference with the score receipt, each named as the
+    release folder holds it (:data:`UK_CERTIFICATION_CHECK_FILES`,
+    :data:`UK_CERTIFICATION_COMPARISON_REPORT_FILE`), and
+    ``reform_validation`` names ``reform_validation.json`` with its SHA-256.
+    The part summaries name no file path: the record ships in the release,
+    and its checks name each report. ``overrides`` are the overrides of the build checks
+    certification was given: ``--allow-missing-staging`` at most, which
+    ``tools/certify_build.py`` gives the assembly too.
     """
 
     from microcosm.build.uk_runtime.cut_reference import UKCutReference
@@ -531,14 +584,6 @@ def compose_uk_release_certification(
             posture=spec["posture"],
         )
         part_summaries[part_name] = {
-            "path": str(
-                _part_path(
-                    part_name,
-                    spine_report_path,
-                    seam_report_path,
-                    release_cut_report_path,
-                )
-            ),
             "sha256": hashlib.sha256(raw_bytes).hexdigest(),
             "release_id": str(payload["release_id"]),
             "phases": list(payload["phases"]),
@@ -576,87 +621,107 @@ def compose_uk_release_certification(
         reviewed_unresolvable_measures=reviewed_unresolvable_measures,
         evaluated_on=exclusions_evaluated_on,
     )
+    # After the parts' own checks, so a part for another release is refused
+    # for that; the certifier command checks the reform validation earlier.
+    reform_validation = uk_reform_validation_record(
+        reform_validation_path,
+        candidate_sha256=candidate_sha256,
+        release_id=release_id,
+    )
 
     full_digests = _full_manifest_digests()
     run_config = build_record.get("run_config", {})
-    certification: dict[str, Any] = {
-        "schema_version": UK_RELEASE_CERTIFICATION_SCHEMA_VERSION,
-        "kind": UK_RELEASE_CERTIFICATION_KIND,
-        "country": "uk",
-        "release_id": release_id,
-        "candidate": {
-            "name": candidate_name,
-            "filename": candidate_path.name,
-            "sha256": candidate_sha256,
-            "size_bytes": candidate_path.stat().st_size,
-        },
-        # The spine whose stage receipts the release cut measured: bound to
-        # the parent the calibration recorded, never an operator's choice.
-        "parent_spine": {"sha256": spine_sha256},
-        # What the cut was compared with: the current national build when
-        # the cut fetched its inputs (microcosm#1095).
-        "reference": {
-            "release": reference.release,
-            "build": reference.build,
-            "filename": reference.filename,
-            "sha256": reference.sha256,
-            "built_with_model_package": dict(reference.built_with_model_package),
-            # The line's current build, or a listed build the operator pinned
-            # for a line with none (the review of microcosm#1574).
-            "selection": reference.selection,
-        },
-        # The change since a fixed baseline, chained across cuts so a slow
-        # drift shows: a record, with no verdict (the review of microcosm#1574).
-        "since_baseline": _since_baseline(parts_raw["release_cut"][0]),
-        "parts": part_summaries,
-        "spec": {
-            "gates_manifest_sha256": full_digests["gates_manifest_sha256"],
-            "policy_sha256": full_digests["policy_sha256"],
-            "spec_fingerprint": full_digests["spec_fingerprint"],
-            "declared_entry_count": len(declared_ids),
-            "declared_phases": list(declared_phases),
-            "shared_gate_ids": sorted(UK_SHARED_GATE_IDS),
-            "certification_excluded_gate_ids": sorted(
-                UK_CERTIFICATION_EXCLUDED_GATE_IDS
-            ),
-        },
-        "doctrine": {
-            "payload": dict(run_config.get("doctrine", {})),
-            "overrides": dict(run_config.get("doctrine_overrides", {})),
-        },
-        "diagnostics_sha256": str(
-            parts_raw["calibration_seam"][0]["release_evidence"][
-                "calibration_diagnostics_sha256"
-            ]
-        ),
-        "score_receipt": {
-            "filename": score_receipt_path.name,
-            "sha256": hashlib.sha256(score_receipt_bytes).hexdigest(),
-            "evaluation": _score_receipt_summary(score_receipt),
-        },
-        "exclusions_evaluated_on": exclusions_evaluated_on.isoformat(),
-        "shippable": True,
-    }
-    _write_json(certification_path, certification)
+    try:
+        certification = compose_release_certification(
+            country="uk",
+            release=release_id,
+            build=build_record.get("build_id"),  # type: ignore[arg-type]
+            tier="certified",
+            dataset={
+                "filename": candidate_path.name,
+                "sha256": candidate_sha256,
+                "size_bytes": candidate_path.stat().st_size,
+            },
+            code=code,
+            build_commit=build_commit,
+            changed_since_build=changed_since_build,
+            build_record={"sha256": build_record_sha256},
+            checks={
+                part_name: {
+                    "filename": UK_CERTIFICATION_CHECK_FILES[part_name],
+                    "sha256": summary["sha256"],
+                }
+                for part_name, summary in part_summaries.items()
+            },
+            reform_validation=reform_validation,
+            overrides=overrides,
+            # What the cut was compared with: the current national build when
+            # the cut fetched its inputs (microcosm#1095), and the score
+            # receipt that compared the two.
+            comparison={
+                "reference": {
+                    "release": reference.release,
+                    "build": reference.build,
+                    "filename": reference.filename,
+                    "sha256": reference.sha256,
+                    "built_with_model_package": dict(
+                        reference.built_with_model_package
+                    ),
+                    # The line's current build, or a listed build the operator
+                    # pinned for a line with none (the review of
+                    # microcosm#1574).
+                    "selection": reference.selection,
+                },
+                "report": {
+                    "filename": UK_CERTIFICATION_COMPARISON_REPORT_FILE,
+                    "sha256": hashlib.sha256(score_receipt_bytes).hexdigest(),
+                },
+            },
+            uk={
+                "candidate_name": candidate_name,
+                # The spine whose stage receipts the release cut measured:
+                # bound to the parent the calibration recorded, never an
+                # operator's choice.
+                "parent_spine": {"sha256": spine_sha256},
+                # The change since a fixed baseline, chained across cuts so a
+                # slow drift shows: a record, with no verdict (the review of
+                # microcosm#1574).
+                "since_baseline": _since_baseline(parts_raw["release_cut"][0]),
+                "parts": part_summaries,
+                "spec": {
+                    "gates_manifest_sha256": full_digests["gates_manifest_sha256"],
+                    "policy_sha256": full_digests["policy_sha256"],
+                    "spec_fingerprint": full_digests["spec_fingerprint"],
+                    "declared_entry_count": len(declared_ids),
+                    "declared_phases": list(declared_phases),
+                    "shared_gate_ids": sorted(UK_SHARED_GATE_IDS),
+                    "certification_excluded_gate_ids": sorted(
+                        UK_CERTIFICATION_EXCLUDED_GATE_IDS
+                    ),
+                },
+                "doctrine": {
+                    "payload": dict(run_config.get("doctrine", {})),
+                    "overrides": dict(run_config.get("doctrine_overrides", {})),
+                },
+                "diagnostics_sha256": str(
+                    parts_raw["calibration_seam"][0]["release_evidence"][
+                        "calibration_diagnostics_sha256"
+                    ]
+                ),
+                "score_evaluation": _score_receipt_summary(score_receipt),
+                "exclusions_evaluated_on": exclusions_evaluated_on.isoformat(),
+            },
+        )
+    except ReleaseCertificationError as malformed:
+        raise UKReleaseCertificationError(str(malformed)) from malformed
+    # In the record's own field order, as the US writes it.
+    _write_json(certification_path, certification, sort_keys=False)
     return certification
 
 
 # ---------------------------------------------------------------------------
 # Refusal helpers
 # ---------------------------------------------------------------------------
-
-
-def _part_path(
-    part_name: str,
-    spine_report_path: Path,
-    seam_report_path: Path,
-    release_cut_report_path: Path,
-) -> Path:
-    return {
-        "spine": spine_report_path,
-        "calibration_seam": seam_report_path,
-        "release_cut": release_cut_report_path,
-    }[part_name]
 
 
 def _load_part(path: Path) -> tuple[dict[str, Any], bytes]:
@@ -1169,11 +1234,61 @@ def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
     }
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
+def uk_reform_validation_record(
+    path: Path, *, candidate_sha256: str, release_id: str
+) -> dict[str, Any]:
+    """The certification's record of the reform validation at ``path``.
+
+    Refuses a file that is missing, is not JSON, or is not a complete reform
+    validation, for the release ``release_id``, of the candidate whose
+    digest is ``candidate_sha256``
+    (:func:`~microcosm.build.uk_runtime.reform_validation.uk_reform_validation_failures`):
+    every configured HMRC ready-reckoner change scored on it, each with a
+    finite simulated effect beside its official figure. The record names the
+    file the release carries and its bytes' digest; the file names the
+    reforms it scored.
+    """
+
+    from microcosm.build.uk_runtime.reform_validation import (
+        UK_REFORM_VALIDATION_FILENAME,
+        uk_reform_validation_failures,
+    )
+
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError as missing:
+        raise UKReleaseCertificationError(
+            f"The reform validation {path} is missing; the national build "
+            "runner's reform-validation step writes it "
+            "(tools/validate_uk_reforms.py)."
+        ) from missing
+    try:
+        payload = json.loads(raw)
+    except ValueError as malformed:
+        raise UKReleaseCertificationError(
+            f"The reform validation {path} is not JSON: {malformed}"
+        ) from malformed
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=candidate_sha256, release_id=release_id
+    )
+    if failures:
+        raise UKReleaseCertificationError(
+            "The reform validation is not complete for this candidate: "
+            + " ".join(failures)
+        )
+    return {
+        "filename": UK_REFORM_VALIDATION_FILENAME,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def _write_json(
+    path: Path, payload: Mapping[str, Any], *, sort_keys: bool = True
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(
-        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        json.dumps(payload, indent=2, sort_keys=sort_keys, allow_nan=False) + "\n",
         encoding="utf-8",
     )
     os.replace(temporary, path)

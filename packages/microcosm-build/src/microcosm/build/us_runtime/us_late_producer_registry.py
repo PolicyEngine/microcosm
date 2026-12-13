@@ -724,6 +724,7 @@ _source_input_inventories = {
         *_COMMON_ROLE_AWARE_INPUTS,
         _single("person_spm_unit_link", "person", "person_spm_unit_id"),
         _single("spm_unit_id", "spm_unit", "spm_unit_id"),
+        _single("spm_unit_tenure_type", "spm_unit", "spm_unit_tenure_type"),
         _single(
             "housing_assistance_receipt",
             "spm_unit",
@@ -1644,6 +1645,9 @@ def _build_registry(
     *,
     primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
     excluded_primary_puf_outputs: frozenset[tuple[str, str]] = frozenset(),
+    source_input_inventories: Mapping[
+        str, SourceInputInventory
+    ] = US_LATE_SOURCE_INPUT_INVENTORIES,
     transfer_input_inventories: Mapping[
         str, SourceInputInventory
     ] = US_LATE_TRANSFER_INPUT_INVENTORIES,
@@ -1864,7 +1868,7 @@ def _build_registry(
         direct_dependency_keys = {
             (item.entity, item.column) for item in direct_dependencies
         }
-        for requirement in US_LATE_SOURCE_INPUT_INVENTORIES[operator].requirements:
+        for requirement in source_input_inventories[operator].requirements:
             for alternative in requirement.alternatives:
                 for item in alternative:
                     key = (item.entity, item.column)
@@ -1886,7 +1890,7 @@ def _build_registry(
                     *direct_dependencies,
                     *_inventory_contract_inputs(
                         name,
-                        US_LATE_SOURCE_INPUT_INVENTORIES[operator],
+                        source_input_inventories[operator],
                         required_scope=_ASEC_SOURCE_SCOPE,
                     ),
                 }
@@ -2082,6 +2086,15 @@ _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS = frozenset(
         ("person", "tax_exempt_public_pension_income"),
     }
 )
+_LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
+    MappingProxyType(
+        {
+            "impute_us_housing_assistance_to_puf_support": frozenset(
+                {"spm_unit_tenure_type"}
+            ),
+        }
+    )
+)
 
 
 def _strip_legacy_transfer_inventory(
@@ -2118,6 +2131,24 @@ _LEGACY_SCHEMA_16_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory]
         }
     )
 )
+_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
+    MappingProxyType(
+        {
+            operator: SourceInputInventory(
+                operator=inventory.operator,
+                requirements=tuple(
+                    requirement
+                    for requirement in inventory.requirements
+                    if requirement.label
+                    not in _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS.get(
+                        operator, frozenset()
+                    )
+                ),
+            )
+            for operator, inventory in US_LATE_SOURCE_INPUT_INVENTORIES.items()
+        }
+    )
+)
 _LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY = SourceInputInventory(
     operator=US_LATE_PRIMARY_PUF_INPUT_INVENTORY.operator,
     requirements=tuple(
@@ -2130,6 +2161,7 @@ LEGACY_US_LATE_PRODUCER_REGISTRY: Mapping[str, ProducerContract] = MappingProxyT
     _build_registry(
         primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,
         excluded_primary_puf_outputs=_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS,
+        source_input_inventories=_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES,
         transfer_input_inventories=_LEGACY_SCHEMA_16_TRANSFER_INPUT_INVENTORIES,
     )
 )
@@ -2260,6 +2292,10 @@ def legacy_us_late_producer_schedule_receipt() -> Mapping[str, object]:
     receipt["order"] = list(LEGACY_US_LATE_PRODUCER_SCHEDULE.order)
     receipt["waves"] = [list(wave) for wave in LEGACY_US_LATE_PRODUCER_SCHEDULE.waves]
     receipt["edges"] = [list(edge) for edge in LEGACY_US_LATE_PRODUCER_SCHEDULE.edges]
+    receipt["source_input_inventories"] = [
+        _inventory_payload(_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES[operator])
+        for operator in sorted(_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES)
+    ]
     receipt["primary_puf_input_inventory"] = _inventory_payload(
         _LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY
     )

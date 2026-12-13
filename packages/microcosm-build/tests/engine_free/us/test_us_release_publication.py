@@ -156,6 +156,24 @@ def _prepared(release_dir):
     )
 
 
+def _recording_hand_over(handed_over: list):
+    """A stand-in for the hand-over to the emitter: it records the change and
+    returns the outcome of a publication that landed, which the command then
+    adds its simulation and its check of the Hub's copies to."""
+
+    def hand_over(change, **_kwargs):
+        handed_over.append(change)
+        return release_publication.ReleasePublication(
+            repository=change.repository,
+            release=change.release,
+            build=change.build,
+            wanted_current=False,
+            receipt={"status": "published"},
+        )
+
+    return hand_over
+
+
 def test_the_command_passes_the_parent_h5_and_wheels(tmp_path, monkeypatch) -> None:
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
@@ -383,6 +401,7 @@ def test_publication_says_the_builds_claim_records_on_stderr(
         as_json=lambda: {"published": True},
         explanation=lambda: "published",
         succeeded=True,
+        simulation=None,
     )
     monkeypatch.setattr(
         release_publication,
@@ -597,9 +616,7 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
     )
     monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(
-        release_publication,
-        "_hand_over",
-        lambda change, **_kwargs: handed_over.append(change) or "handed over",
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
     )
 
     def publish():
@@ -608,7 +625,7 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
         )
 
     if refusal is None:
-        assert publish() == "handed over"
+        assert publish().succeeded
         assert len(handed_over) == 1
     else:
         with pytest.raises((ValueError, RuntimeError), match=refusal):
@@ -701,7 +718,7 @@ def test_the_command_takes_each_override_only_for_a_build_without_its_own_checks
         manifest["build_checks"] = {
             "schema_version": 1,
             "build": "populace-us-2024-x",
-            "command": "tools/certify_us_national_build.py",
+            "command": "tools/certify_build.py",
             "overrides": [override],
         }
         manifest_path.write_text(json.dumps(manifest))
@@ -746,7 +763,7 @@ def test_the_command_repeats_the_reform_validation_check_only_for_an_older_build
                     "build_checks": {
                         "schema_version": 1,
                         "build": "populace-us-2024-x",
-                        "command": "tools/certify_us_national_build.py",
+                        "command": "tools/certify_build.py",
                         "overrides": ["--allow-incomplete-reform-validation"],
                     },
                 }
@@ -845,9 +862,7 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
     )
     monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(
-        release_publication,
-        "_hand_over",
-        lambda change, **_kwargs: handed_over.append(change) or "handed over",
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
     )
 
     def publish():
@@ -864,7 +879,7 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
         )
 
     if published_sha256 is None:
-        assert publish() == "handed over"
+        assert publish().succeeded
         assert len(handed_over) == 1
         assert hub.requests == [
             request("release_manifest.json"),
@@ -879,3 +894,91 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
             publish()
         assert handed_over == []
         assert hub.requests == [request("release_manifest.json")]
+
+
+class _StopBeforeHandOverError(Exception):
+    """Raised in place of listing a build's files, once the test has seen
+    what ran before."""
+
+
+def test_publication_records_the_build_checks_before_it_lists_the_files(
+    tmp_path, monkeypatch
+) -> None:
+    """A US certification whose final checks refused the scored build leaves
+    its checks to upload. Publication runs and records them, with the
+    overrides it was given, before it lists the build's files, so the
+    build manifest it lists and hands over carries that record."""
+    release = "microcosm-us-2024-national"
+    release_dir = tmp_path / release
+    release_dir.mkdir()
+    steps: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        release_publication,
+        "build_folder_identity",
+        lambda _path: (_US_REPOSITORY, release, _US_BUILD),
+    )
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    monkeypatch.setattr(
+        release_publication,
+        "complete_build_checks_at_upload",
+        lambda path, **kwargs: (
+            steps.append(("build checks", {"path": path, **kwargs})) or True
+        ),
+    )
+
+    def prepare(path, **_kwargs):
+        steps.append(("list files", {"path": path}))
+        raise _StopBeforeHandOverError
+
+    monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepare)
+    artifact_root = tmp_path / "artifacts"
+
+    with pytest.raises(_StopBeforeHandOverError):
+        release_publication.publish_release_build(
+            release_dir,
+            artifact_root=artifact_root,
+            client=_NoEmitter(),
+            allow_missing_staging=True,
+        )
+
+    assert steps == [
+        (
+            "build checks",
+            {
+                "path": release_dir,
+                "artifact_root": artifact_root,
+                "allow_incomplete_reform_validation": False,
+                "allow_missing_staging": True,
+            },
+        ),
+        ("list files", {"path": release_dir}),
+    ]
+
+
+def test_the_command_gives_publication_the_overrides_it_was_given(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = tmp_path / "microcosm-us-2024-national"
+    release_dir.mkdir()
+    passed = {}
+    monkeypatch.setattr(
+        release_publication, "publication_refusal", lambda *_a, **_k: None
+    )
+
+    def publish(_path, **kwargs):
+        passed.update(kwargs)
+        raise _StopBeforeHandOverError
+
+    monkeypatch.setattr(release_publication, "publish_release_build", publish)
+
+    with pytest.raises(_StopBeforeHandOverError):
+        release_publication.main(
+            [
+                str(release_dir),
+                "--allow-incomplete-reform-validation",
+                "--allow-missing-staging",
+            ]
+        )
+
+    assert passed["allow_incomplete_reform_validation"] is True
+    assert passed["allow_missing_staging"] is True

@@ -4,6 +4,12 @@ Copied verbatim from tools/score_us_release_head_to_head.py at origin/main
 7f235941c. Keep this loop independent of the production slice scorer and
 reducer: it is the reference for the refactor's array bits and receipts.
 The unchanged surrounding scorer helpers and release seams remain shared.
+
+One change since: target compilation now returns its computed values as target
+rows and adds no household column for them. This loop writes each row back
+out as a household column (:func:`_with_target_row_columns`) and scores from
+the columns, as main's loop did, so it stays the column-reading reference for
+the production scorer, which reads the rows.
 """
 
 from __future__ import annotations
@@ -29,8 +35,36 @@ from microcosm.build.us_runtime.household_batches import (
     household_position_batches,
     select_households_by_position,
 )
+from microcosm.build.us_runtime.target_rows import TargetRows
 from microcosm.calibrate import score_targets
 from microcosm.frame import Frame
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _household_with_target_rows,
+)
+
+
+def _with_target_row_columns(target_frame: Frame, target_rows: TargetRows) -> Frame:
+    """``target_frame`` with each target row written out as a household column.
+
+    A row replaces any household column of its name, as target compilation's
+    computed columns did. Every household the row leaves out gets 0.0. The
+    columns come from the rows' own positions and values, not from
+    ``household_values``, which the production scorer's readers use.
+    """
+
+    household = _household_with_target_rows(target_frame, target_rows)
+    return Frame(
+        {
+            entity: household if entity == "household" else target_frame.table(entity)
+            for entity in target_frame.entities
+        },
+        target_frame.schema,
+        {
+            entity: target_frame.weights_for(entity)
+            for entity in target_frame.weighted_entities
+        },
+        target_frame.strata,
+    )
 
 
 def _score_chunk_household_sliced(
@@ -81,8 +115,8 @@ def _score_chunk_household_sliced(
             if full_slice
             else select_households_by_position(base_frame, positions)
         )
-        slice_target_frame, slice_registry, slice_compilation = (
-            release._materialize_target_frame(
+        slice_target_frame, slice_target_rows, slice_registry, slice_compilation = (
+            release._materialize_target_frame_and_rows(
                 slice_frame,
                 chunk_specs,
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -115,6 +149,10 @@ def _score_chunk_household_sliced(
                 f"{slice_target_frame.n('household')} households for {len(positions)} "
                 "positions."
             )
+        slice_target_frame = _with_target_row_columns(
+            slice_target_frame, slice_target_rows
+        )
+        del slice_target_rows
         slice_contract = scored_column_contract(
             slice_target_frame,
             chunk_specs,

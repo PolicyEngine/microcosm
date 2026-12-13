@@ -929,6 +929,12 @@ def test_income_stage_parameters_refuse_a_base_channel_redraw() -> None:
             365.25 / 7,
             "floor_spi_employment_pay_at_minimum_wage declaration drifted",
         ),
+        (
+            "redraw_dominant_spi_identity_draws",
+            "maximum_copy_share",
+            0.6,
+            "redraw_dominant_spi_identity_draws declaration drifted",
+        ),
     ],
 )
 def test_income_stage_parameters_refuse_a_recipient_domain_drift(
@@ -1173,11 +1179,25 @@ def test_readers_of_the_support_record_take_the_declared_allocation_reason() -> 
 _SHARE_REGIONS = np.asarray(["LONDON", "WALES", "SCOTLAND", "NORTH_EAST"])
 
 
-def _share_frame(n_households: int = 400) -> object:
-    """One-person households over four regions, some at State Pension age."""
+def _share_frame(
+    n_households: int = 400, *, source_years: tuple[int, ...] = ()
+) -> object:
+    """One-person households over four regions, some at State Pension age;
+    with ``source_years``, the households pool those survey years in turn."""
 
     rng = np.random.default_rng(11)
     ids = np.arange(1, n_households + 1, dtype="int64")
+    household = pd.DataFrame(
+        {
+            "household_id": ids,
+            "household_weight": rng.uniform(50.0, 500.0, n_households),
+            "region": _SHARE_REGIONS[ids % 4],
+        }
+    )
+    if source_years:
+        household["source_year"] = np.asarray(source_years, dtype=np.int64)[
+            ids % len(source_years)
+        ]
     return uk_national_frame(
         person=pd.DataFrame(
             {
@@ -1188,13 +1208,7 @@ def _share_frame(n_households: int = 400) -> object:
             }
         ),
         benunit=pd.DataFrame({"benunit_id": ids * 100 + 1}),
-        household=pd.DataFrame(
-            {
-                "household_id": ids,
-                "household_weight": rng.uniform(50.0, 500.0, n_households),
-                "region": _SHARE_REGIONS[ids % 4],
-            }
-        ),
+        household=household,
         time_period="2024",
         weight_kind=WeightKind.DESIGN,
     )
@@ -1225,6 +1239,10 @@ def test_the_stage_draws_the_declared_count_times_the_sample_fraction() -> None:
     assert evidence["inclusion_probability"] == 0.25
     assert evidence["source_households"] == 400
     assert evidence["spi_households"] == copies
+    # One survey year: the count is the declared one, and the allocation has
+    # no year cells (microcosm#1765).
+    assert evidence["source_years"] == 1
+    assert evidence["source_year_cells_without_copy"] == 0
     assert abs(copies - 100) <= 400 * binomial_share_tolerance(
         target=0.25, rows=400, sigma=4.0
     )
@@ -1266,6 +1284,31 @@ def test_an_expected_count_at_the_source_count_copies_every_household() -> None:
     assert evidence["inclusion_probability"] == 1.0
     assert evidence["spi_households"] == 135
     assert household.loc[spi, "household_source_id"].tolist() == list(range(1, 136))
+
+
+def test_the_stage_scales_the_declared_count_by_the_pooled_survey_years() -> None:
+    # Three survey years over 400 sources: 10,000 x 0.01 = 100 expected copies
+    # a year, each year at 100 over its own sources, 300 in all and a share of
+    # 3/4 on average (microcosm#1765).
+    frame = _share_frame(source_years=(2022, 2023, 2024))
+    out, evidence = _share_stage(frame)
+
+    assert evidence["source_years"] == 3
+    assert evidence["expected_spi_households"] == 300.0
+    assert evidence["inclusion_probability"] == 0.75
+    assert evidence["source_households"] == 400
+    assert evidence["source_year_cells_without_copy"] == 0
+    # The copies keep their source's year, and the stage keeps the mass.
+    household = out.table("household")
+    spi = household["household_support_channel"].eq(SPI_SYNTHETIC_SUPPORT_CHANNEL)
+    year_of = frame.table("household").set_index("household_id")["source_year"]
+    np.testing.assert_array_equal(
+        household.loc[spi, "source_year"].to_numpy(),
+        year_of.loc[household.loc[spi, "household_source_id"]].to_numpy(),
+    )
+    assert out.weights_for("household").total == pytest.approx(
+        frame.weights_for("household").total, rel=1e-12
+    )
 
 
 @pytest.mark.parametrize("clone_count", [3, 7])

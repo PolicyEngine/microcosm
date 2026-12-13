@@ -593,12 +593,10 @@ def test_national_type_facts_and_regional_differences_remain_independent_diagnos
     ]
     assert [fact["value"] for fact in national] == [537486, 543483, 213534]
     assert all(fact["geography"]["id"] == "NZ" for fact in national)
-    # Roll-forward selectors (the tenure rows) name no aggregate fact key.
-    selected_keys = {
-        row["ledger_selector"]["aggregate_fact_key"]
-        for row in _document("target_references.json")["target_references"]
-        if "aggregate_fact_key" in row["ledger_selector"]
-    }
+    selected_keys = set()
+    for row in _document("target_references.json")["target_references"]:
+        keys = row["ledger_selector"].get("aggregate_fact_key", [])
+        selected_keys.update([keys] if isinstance(keys, str) else keys)
     assert not selected_keys & {fact["aggregate_fact_key"] for fact in national}
     assert (
         diagnostic["published_national_total_selector"]["aggregate_fact_key"]

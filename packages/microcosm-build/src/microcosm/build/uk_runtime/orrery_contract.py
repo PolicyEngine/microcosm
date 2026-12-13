@@ -498,8 +498,14 @@ def save_uk_graph_schema(
     return save_graph_schema(graph, Path(directory), presentation=contract)
 
 
-def persist_uk_run_evidence(graph, manifest, store, args, *, phase: str) -> Path:
-    """Preserve native evidence; the build's graph step later writes the overlay."""
+def persist_uk_run_evidence(
+    graph, manifest, store, args, *, phase: str, directory: Path | None = None
+) -> Path:
+    """Preserve native evidence; the build's graph step later writes the overlay.
+
+    ``directory`` is where the build writes its graph files, by default
+    ``args.out`` (a national build's is its folder's ``build/``).
+    """
     attempt_id = Path(args.attempt_evidence).name
     index_path = save_run_evidence(
         compile_graph(graph),
@@ -513,4 +519,6 @@ def persist_uk_run_evidence(graph, manifest, store, args, *, phase: str) -> Path
     # The build publisher transacts over files in one directory. Keep the
     # published evidence flat and merged across attempts, while retaining the
     # durable attempt bundle.
-    return publish_run_evidence(index_path, Path(args.out))
+    return publish_run_evidence(
+        index_path, Path(args.out) if directory is None else Path(directory)
+    )

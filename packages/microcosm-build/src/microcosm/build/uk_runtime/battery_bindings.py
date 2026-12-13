@@ -99,6 +99,8 @@ from microcosm.build.uk_runtime.source_runtime import UK_NONNEGATIVE_OUTPUTS_BY_
 from microcosm.build.uk_runtime.stage_health import (
     ATOMIC_AREA_SUPPORTS_ARTIFACT,
     SPINE_GEOGRAPHY_ARTIFACT,
+    frs_year_receipts,
+    frs_years_gate_result,
     uk_stage_health_gate,
 )
 from microcosm.build.uk_runtime.terminal_gates import (
@@ -320,17 +322,35 @@ def _evaluate_stage_health(
     receipt = evidence_by_stage.get(stage)
     if not isinstance(receipt, Mapping):
         raise ValueError(f"stage_evidence has no receipt object for {stage!r}.")
-    binding = parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK
-    return uk_stage_health_gate(
-        evidence=receipt,
-        stage=stage,
-        check=str(parameters["check"]),
-        parameters=parameters,
-        frame=context.frame if _stage_health_requires_frame(parameters) else None,
-        geography=context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None,
-        supports=(
-            context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT) if binding else None
-        ),
+    check = str(parameters["check"])
+    binding = check == _STAGE_HEALTH_BINDING_CHECK
+
+    def health(evidence: Mapping[str, object]) -> GateResult:
+        return uk_stage_health_gate(
+            evidence=evidence,
+            stage=stage,
+            check=check,
+            parameters=parameters,
+            frame=context.frame if _stage_health_requires_frame(parameters) else None,
+            geography=(
+                context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None
+            ),
+            supports=(
+                context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT)
+                if binding
+                else None
+            ),
+        )
+
+    # A stage the build ran once per pooled FRS year keeps each year's
+    # receipt (microcosm#1765), and the check holds each one on its own. No
+    # check that reads the frame is declared on such a stage, since the frame
+    # holds every year's rows.
+    by_year = frs_year_receipts(receipt)
+    if by_year is None:
+        return health(receipt)
+    return frs_years_gate_result(
+        stage, check, {vintage: health(year) for vintage, year in by_year.items()}
     )
 
 
@@ -2347,6 +2367,12 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 "support_systems",
                 "evidence_record",
                 "columns_by_copy_layer",
+                # The copy area check's two holds on the copies placed again
+                # (microcosm#1815): the council tax columns of a layer's copies
+                # that are their parents' carried to their own authority, and
+                # the knots every England and Wales owner's home is read off.
+                "rescaled_by_copy_layer",
+                "home_values",
                 # The council_tax_reduction_within_bill check (microcosm#931):
                 # the bill, the household and person reduction columns it
                 # holds within the bill, and the regions whose households it
@@ -2583,12 +2609,14 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.atomic_area_conditioning",
     "microcosm.build.uk_runtime.atomic_area_support",
     "microcosm.build.uk_runtime.battery_bindings",
+    "microcosm.build.uk_runtime.brma_area_layer",
     "microcosm.build.uk_runtime.bus_fare_pricing",
     "microcosm.build.uk_runtime.bus_support_pricing",
     "microcosm.build.uk_runtime.bus_use_incidence",
     "microcosm.build.uk_runtime.cgt_projection",
     "microcosm.build.uk_runtime.chronicle_feed",
     "microcosm.build.uk_runtime.copy_id_table",
+    "microcosm.build.uk_runtime.council_tax_band_d",
     "microcosm.build.uk_runtime.council_tax_constants",
     "microcosm.build.uk_runtime.cut_reference",
     "microcosm.build.uk_runtime.dfe_spring_term",
@@ -2596,6 +2624,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.donor_uprating",
     "microcosm.build.uk_runtime.energy_pricing",
     "microcosm.build.uk_runtime.etb_services",
+    "microcosm.build.uk_runtime.float_tolerance",
     "microcosm.build.uk_runtime.frs_annual_income",
     "microcosm.build.uk_runtime.frs_area_draw_columns",
     "microcosm.build.uk_runtime.frs_take_up",
@@ -2612,14 +2641,20 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.local_targets",
     "microcosm.build.uk_runtime.national_frame",
     "microcosm.build.uk_runtime.nts_bus_travel",
+    "microcosm.build.uk_runtime.property_localisation",
     "microcosm.build.uk_runtime.receipt_counts",
     "microcosm.build.uk_runtime.reference_surface",
     "microcosm.build.uk_runtime.release_identity",
     "microcosm.build.uk_runtime.release_input_coverage",
+    "microcosm.build.uk_runtime.rfdr_area_layer",
     "microcosm.build.uk_runtime.rowwise_geography",
     "microcosm.build.uk_runtime.source_runtime",
+    "microcosm.build.uk_runtime.spine_council_tax",
+    "microcosm.build.uk_runtime.spine_geography",
     "microcosm.build.uk_runtime.stage_health",
+    "microcosm.build.uk_runtime.support_channel_names",
     "microcosm.build.uk_runtime.take_up_contract",
+    "microcosm.build.uk_runtime.tenure_constants",
     "microcosm.build.uk_runtime.terminal_gates",
     "microcosm.build.uk_runtime.uc_capital_coherence",
     "microcosm.build.uk_runtime.weighted_integrity",

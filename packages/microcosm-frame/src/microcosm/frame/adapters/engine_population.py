@@ -65,6 +65,14 @@ restates over the pool reads them (:func:`check_restated_parameters`) and
 the batches to one growth factor per key, and releases each engine before
 the next is built.
 
+Sub-pools. :func:`materialize_sub_pool` runs one engine over some of a
+frame's households alone (the copies a stage places again, say) as a batch
+of the whole frame: the sub-pool's share of each key is formed from the
+frame's own totals, and an :class:`EngineBlock` on its engine injects the
+pool's shares and judges what ran under a pass that raises. So a read over
+part of the pool is exact where it reads nothing beyond its households, and
+is refused where it would read what only the pool defines.
+
 Simulations are duck-typed policyengine-core simulations (``calculate``,
 ``set_input``, ``get_holder``, ``baseline``, ``branches``, ``branch_name``,
 ``tax_benefit_system.parameters`` and the instance-bindable
@@ -134,6 +142,7 @@ __all__ = [
     "inject_pool_shares",
     "judge",
     "materialize_in_batches",
+    "materialize_sub_pool",
     "pool_share_atol",
     "pool_share_rtol",
     "pool_shares",
@@ -2789,3 +2798,123 @@ def materialize_in_batches(
         name: scatter_by_entity_ids(bundle, entities[name], _alike(parts[name]))
         for name in names
     }
+
+
+#: The keys of a sub-pool call's two parts of the frame.
+_SUB_POOL, _REST_OF_POOL = "sub_pool", "rest_of_pool"
+
+
+def materialize_sub_pool(
+    bundle: Any,
+    households: Any,
+    variables: Sequence[str],
+    period: int,
+    *,
+    declaration: PopulationDeclaration,
+    policy: PassPolicy,
+    dataset_year: int,
+    build: Callable[[Any], Any],
+    entity_of: Callable[[str], str],
+    household: str = "household",
+    reference_parameters: Callable[[Any], Any] | None = None,
+) -> tuple[Any, dict[str, np.ndarray]]:
+    """``variables`` at ``period`` for part of ``bundle``, on one engine over
+    that part alone, standing for the whole frame as a batch does.
+
+    ``households`` is a boolean mask over the bundle's ``household`` rows:
+    the sub-pool, which may cut across the column a batched call splits by.
+    The frame is parted in two, the sub-pool and the rest, and the sub-pool's
+    :class:`PoolShare` of each corrected formula is formed from the frame's
+    own totals (:func:`frame_key_sums`), as a batch's is. Then one engine is
+    built over the sub-pool's frame (``bundle.select``) and an
+    :class:`EngineBlock` runs on it exactly as on a batch: the call's
+    requests are judged before the engine is built, checks (a) and (b) hold
+    the engine to the frame's totals, the pool's shares are injected, the
+    recorder is armed, and the verdict is taken under ``policy``, which must
+    raise. No engine is built for the rest.
+
+    The call must be at the dataset's own year: with no engine over the rest
+    nothing holds the two parts to one growth factor, so shares formed at the
+    dataset's year could not be carried to a later period.
+
+    Returns the sub-pool's frame and the values in the order one engine over
+    it returns them: people in the frame's order and groups by ascending id.
+
+    Refused: a pass that does not raise; a mask that is not one boolean per
+    household, or that marks no household or every household (a call over
+    the whole frame is not a sub-pool); a period other than the dataset's
+    year; and whatever a batch refuses.
+    """
+
+    if policy.on_violation != "raise":
+        raise ValueError(
+            "A sub-pool call returns its values as one engine's, with nothing to "
+            "mark them inexact, so it runs under a pass that raises."
+        )
+    year, dataset = int(period), int(dataset_year)
+    if dataset != year:
+        raise ValueError(
+            f"A sub-pool call computes at its dataset's year; {year} is not "
+            f"{dataset}. No engine runs over the rest of the pool, so nothing "
+            "holds the two parts to one growth factor."
+        )
+    if declaration.restated and reference_parameters is None:
+        raise ValueError(
+            f"The declaration restates {sorted(declaration.restated)} over the "
+            "pool from parameters the sub-pool's engine must hold as the caller "
+            "does, so a sub-pool call needs the caller's tree "
+            "(reference_parameters)."
+        )
+    assert_groups_nest_in_households(bundle, household=household)
+    schema = bundle.schema
+    table = bundle.table(household)
+    marked = np.asarray(households)
+    if marked.dtype != np.bool_ or marked.shape != (len(table),):
+        raise ValueError(f"A sub-pool is one boolean per {household} row of the frame.")
+    if not marked.any() or marked.all():
+        raise ValueError(
+            f"A sub-pool holds some of the frame's {household} rows, not none "
+            "and not all: a call over the whole frame is one engine's or a "
+            "batched call's."
+        )
+    ids = table[schema.id_column(household)].to_numpy()
+    membership = (
+        bundle.table(schema.person_entity)[schema.membership_column(household)]
+    ).to_numpy()
+    parts = tuple(
+        HouseholdBatch(key=key, households=mask, persons=np.isin(membership, ids[mask]))
+        for key, mask in ((_SUB_POOL, marked), (_REST_OF_POOL, ~marked))
+    )
+    names = tuple(dict.fromkeys(str(name) for name in variables))
+    entities = {name: str(entity_of(name)) for name in names}
+    _judge_requests(
+        declaration,
+        policy,
+        requested=names,
+        period=year,
+        periods=(dataset,),
+        stored=lambda name: _frame_stores(bundle, name, str(entity_of(name))),
+    )
+    shares = pool_shares(
+        frame_key_sums(bundle, declaration, parts, household=household),
+        key_variables=dict(declaration.corrected),
+    )
+    frame = bundle.select(parts[0].persons)
+    values, _growth = _run_batch(
+        frame,
+        shares[_SUB_POOL],
+        names,
+        period=year,
+        dataset_year=dataset,
+        declaration=declaration,
+        policy=policy,
+        build=build,
+        reference_parameters=reference_parameters,
+    )
+    for name in names:
+        if values[name].shape != _engine_rows(frame, entities[name]).shape:
+            raise ValueError(
+                f"The sub-pool's engine returns {name!r} for other rows than its "
+                f"{entities[name]} table's."
+            )
+    return frame, values

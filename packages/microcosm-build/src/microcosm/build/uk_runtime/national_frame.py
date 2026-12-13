@@ -803,6 +803,11 @@ UK_RELEASE_EXPORT_DROPPED_COLUMNS: Mapping[str, tuple[str, ...]] = {
         # localise their homes and keeps it beside the localised value, and
         # regional_property_uprating divides by it. It is no engine input.
         "main_residence_value_rank_basis",
+        # The point each owner read its constituency's knots at, which
+        # was_wealth keeps so that a high-value support copy placed in another
+        # constituency reads its home there (microcosm#1815). It is no engine
+        # input.
+        "main_residence_value_slice_point",
         # Since policyengine-uk 2.164.0 these add the person cash_isa_balance
         # and stocks_and_shares_isa_balance, which the isa_subscriptions stage
         # splits them into (microcosm#1415). A stored total would override the

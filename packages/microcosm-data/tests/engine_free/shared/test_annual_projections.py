@@ -283,6 +283,31 @@ def test_an_annual_build_folder_passes_the_release_contract(
     )
 
 
+def test_an_annual_build_carries_its_base_build_s_certification_record(
+    release_dir, artifact_root
+):
+    """An annual build carries its national base build's files byte for
+    byte, the shared certification record among them (tracker task 7b · 6).
+    The record certifies the base build, and the national release's contract
+    checked it there, so the annual release's contract does not refuse it."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = national_build_folder(release_dir, artifact_root)
+    write_us_release_certification(national)
+    annual = annual_build_folder_of(national, artifact_root)
+
+    assert (annual / "release_certification.json").read_bytes() == (
+        national / "release_certification.json"
+    ).read_bytes()
+    try:
+        failures = validate_release_dir(annual, artifact_root=artifact_root)
+    except ReleaseContractError as refusal:
+        failures = refusal.failures
+    assert failures == []
+
+
 def test_an_annual_build_of_a_moved_build_keeps_its_dataset_file_name(
     release_dir, artifact_root
 ):

@@ -317,6 +317,13 @@ def _install_stand_ins(
     monkeypatch.setattr(
         module, "_with_recorded_ssi_medicaid_take_up", lambda frame, *a: frame
     )
+    # microcosm#1720: the recorded ACS ACA take-up runs on the same rung.
+    monkeypatch.setattr(
+        module,
+        "_recorded_aca_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_resample_like_materialize",
@@ -399,6 +406,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
     frame, take_up = module._with_local_take_up(frame, seed=7)
     frame = module._resample_like_materialize(frame, identity)
     frame = module._with_recorded_ssi_medicaid_take_up(frame, None, None)
+    frame = module._with_recorded_aca_take_up(frame, None, None)
     frame = module.county_surface.apply_recorded_support(
         frame, identity, args.checkpoint_dir
     )

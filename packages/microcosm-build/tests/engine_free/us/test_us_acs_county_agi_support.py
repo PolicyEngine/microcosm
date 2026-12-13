@@ -100,7 +100,7 @@ def test_report_lists_counties_with_households_but_no_nonzero_agi(check) -> None
     assert check.exit_status(report) == check.EXIT_R2_REFUSES
 
 
-def test_report_lists_the_counties_r2_refuses_whatever_the_drop_flag(check) -> None:
+def test_report_lists_the_counties_r2_refuses_before_its_engine_pass(check) -> None:
     households = _frame().table("household").copy()
     # 01005 keeps only its group-quarters record, and one household names
     # 01009, a county outside the ladder.
@@ -156,7 +156,9 @@ def test_ladder_support_moves_no_household_when_a_county_is_outside_the_ladder(
     monkeypatch.setattr(puma_ladder, "load_us_puma_ladder", lambda path: "ladder")
     monkeypatch.setattr(surface, "county_puma_overlaps", lambda path, column: {})
 
-    def plan(households, populations, overlaps, *, county_column, per_county):
+    def plan(
+        households, populations, overlaps, *, county_column, per_county, household_agi
+    ):
         planned.append(sorted(populations))
         return [], {"rewritten_columns": [county_column], "moves": []}
 
@@ -301,6 +303,34 @@ def test_agi_engine_inputs_are_the_static_closure_of_agi(check) -> None:
     assert check.agi_engine_inputs(_Index()) == {"age", "employment_income_before_lsr"}
 
 
+def _formula_variable(formula) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_formula=lambda period: formula, adds=None, subtracts=None
+    )
+
+
+def test_the_probe_runs_a_formula_as_a_pass_without_a_reform(check) -> None:
+    """The probe's simulation has no baseline, as an engine pass without a
+    reform has none (R2's and the check's): a behavioral response that returns
+    then reads nothing, while asking the simulation anything else, or reading
+    a variable, is a read."""
+
+    def responds(population, period, parameters):
+        if population.simulation.baseline is None:
+            return 0
+        return population("household_net_income", period)
+
+    def branches(population, period, parameters):
+        return population.simulation.get_branch("baseline")
+
+    def reads(population, period, parameters):
+        return population("household_net_income", period)
+
+    assert check._reads_nothing(_formula_variable(responds), "2024", None)
+    assert not check._reads_nothing(_formula_variable(branches), "2024", None)
+    assert not check._reads_nothing(_formula_variable(reads), "2024", None)
+
+
 def _stub_release(frame: Frame) -> SimpleNamespace:
     return SimpleNamespace(_load_staging_frame=lambda path: frame)
 
@@ -343,7 +373,7 @@ def test_command_exits_2_and_reports_an_at_risk_county(
     assert check.main(["--h5", str(staging), "--county-column", "county_fips"]) == 0
 
 
-def test_command_exits_3_when_r2_refuses_whatever_the_drop_flag(
+def test_command_exits_3_when_r2_refuses_before_its_engine_pass(
     check, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     staging = tmp_path / "staging.h5"
@@ -362,7 +392,7 @@ def test_command_exits_3_when_r2_refuses_whatever_the_drop_flag(
     )
     calls = []
 
-    def ladder(households, path, *, county_column, county_min_support):
+    def ladder(households, path, *, county_column, county_min_support, household_agi):
         calls.append((path, county_column, county_min_support))
         # 01005 is not in this ladder.
         return households, {1001: 10.0, 1003: 5.0}, None

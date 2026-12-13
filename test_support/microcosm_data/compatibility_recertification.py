@@ -273,7 +273,11 @@ def make_build_folder_parent(
     _rewrite(release_dir / "release_manifest.json", rename_release)
     _rewrite(release_dir / "build_manifest.json", rename_build)
     rewrite_release_dir(release_dir, build=FOLDER_PARENT_BUILD)
-    validate_release_dir(release_dir, artifact_root=artifact_root)
+    # Like the national builds published before tracker task 7b · 6, the
+    # parent carries no certification of either format.
+    validate_release_dir(
+        release_dir, artifact_root=artifact_root, require_certification_record=False
+    )
     return release_dir, artifact_root
 
 

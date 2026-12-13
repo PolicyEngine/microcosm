@@ -44,6 +44,11 @@ removes the element for the whole year. That is the one way the stage can
 err, since it never adds an element. The calibration binds DWP's counts of UC
 households paid the element by tenure, so it still fits those totals, but it
 can't give the element back to a family the flag took it from.
+
+The receipt counts benefit units in distinct source households among
+geographic clone 0's units (``counted_among``), so a count does not grow with
+the clone count and is the count a one-clone spine gives (microcosm#931,
+microcosm#1815).
 """
 
 from __future__ import annotations
@@ -68,8 +73,10 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     distinct_count,
+    record_clone_zero_rows,
     rounded_count,
     source_household_ids,
     support_band,
@@ -286,22 +293,30 @@ def assign_uc_housing_costs_claim(
     benunit[UC_HOUSING_COSTS_CLAIM] = claim
 
     support = distinct_count(sources, linked_without, weights)
+    # Every count of benefit units is of distinct source households among
+    # geographic clone 0's units: it does not grow with the clone count.
+    counted = record_clone_zero_rows(
+        {"person": person, "benunit": benunit, "household": household}, "benunit"
+    )
+
+    def units(mask: np.ndarray) -> int | str:
+        return rounded_count(distinct_count(sources, mask & counted))
+
     receipt: dict[str, object] = {
         "rule": UC_HOUSING_COSTS_CLAIM_RULE,
         "scope": UC_HOUSING_COSTS_CLAIM_SCOPE,
-        "linked_claims": rounded_count(int(linked.sum())),
+        "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
+        "linked_claims": units(linked),
         "linked_claims_support": support_band(distinct_count(sources, linked, weights)),
         "linked": {
-            "no_element_over_a_positive_engine_element": rounded_count(
-                int(linked_without.sum())
+            "no_element_over_a_positive_engine_element": units(linked_without),
+            "no_element_where_the_engine_pays_none": units(
+                linked & statement_none & ~positive
             ),
-            "no_element_where_the_engine_pays_none": rounded_count(
-                int((linked & statement_none & ~positive).sum())
-            ),
-            "element_paid": rounded_count(int((linked & ~statement_none).sum())),
+            "element_paid": units(linked & ~statement_none),
         },
         "without_the_element": {
-            "benefit_units": rounded_count(int(linked_without.sum())),
+            "benefit_units": units(linked_without),
             "weighted": round(float(weights[linked_without].sum()), -3)
             if support >= UK_DISCLOSURE_FLOOR
             else "withheld",
@@ -310,10 +325,10 @@ def assign_uc_housing_costs_claim(
         # The units the engine pays an element that keep the default: no
         # statement of their own, and nothing imputed for them.
         "kept_the_default_over_a_positive_engine_element": {
-            "unlinked": rounded_count(int((~linked & ~spi & positive).sum())),
-            "spi_channel": rounded_count(int((spi & positive).sum())),
+            "unlinked": units(~linked & ~spi & positive),
+            "spi_channel": units(spi & positive),
         },
-        "spi_channel_benefit_units": rounded_count(int(spi.sum())),
+        "spi_channel_benefit_units": units(spi),
     }
     household_weights = frame.weights_for("household")
     mass = MassChangeRecord(
