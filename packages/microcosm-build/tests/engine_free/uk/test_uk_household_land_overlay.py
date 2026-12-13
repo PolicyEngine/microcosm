@@ -297,9 +297,7 @@ def test_only_england_and_wales_owners_with_a_home_value_get_land(data) -> None:
     assert (source[~outside & ~owner] == overlay.SOURCE_NOT_OWNER).all()
     assert (source[~outside & owner & ~positive] == overlay.SOURCE_NO_HOME_VALUE).all()
     looked_up = ~outside & owner & positive
-    assert (
-        source[looked_up].isin([overlay.SOURCE_CELL, *overlay.REGION_SOURCES]).all()
-    )
+    assert source[looked_up].isin([overlay.SOURCE_CELL, *overlay.REGION_SOURCES]).all()
     for column in (overlay.LAND_COLUMN, overlay.LAND_AT_RANK_COLUMN):
         assert (frame.loc[~looked_up, column] == 0.0).all(), column
     # Outside England and Wales the overlay states nothing, so the engine's own
@@ -734,14 +732,10 @@ def test_region_shares_follow_a_cost_level_override() -> None:
         _households([_row("E02999903", "Z", region="NORTH_EAST")]), at_one
     ).frame
     assert frame[overlay.LAND_COLUMN].iloc[0] == pytest.approx(0.5 * 250_000.0)
-    assert frame[overlay.LAND_AT_RANK_COLUMN].iloc[0] == pytest.approx(
-        0.5 * 250_000.0
-    )
+    assert frame[overlay.LAND_AT_RANK_COLUMN].iloc[0] == pytest.approx(0.5 * 250_000.0)
 
 
-def test_rows_whose_cell_reads_its_ranks_and_knots_from_two_pools_are_counted() -> (
-    None
-):
+def test_rows_whose_cell_reads_its_ranks_and_knots_from_two_pools_are_counted() -> None:
     rows = [
         _row("E02999901", "C"),
         _row("E02999903", "C", region="NORTH_EAST"),
@@ -771,13 +765,9 @@ def test_a_band_observed_column_that_is_not_complete_and_boolean_is_refused(
     observed,
 ) -> None:
     households = _households([_row("E02999901", "C")])
-    households["council_tax_band_observed"] = observed.to_numpy()
-    if isinstance(observed.dtype, pd.BooleanDtype):
-        households["council_tax_band_observed"] = observed.array
+    households["council_tax_band_observed"] = observed.array
     with pytest.raises(ValueError, match="complete boolean column"):
-        overlay.main_residence_land(
-            households, overlay.overlay_cells(*_two_regions())
-        )
+        overlay.main_residence_land(households, overlay.overlay_cells(*_two_regions()))
 
 
 @pytest.mark.parametrize("rank", [float("nan"), -0.01, 1.01])

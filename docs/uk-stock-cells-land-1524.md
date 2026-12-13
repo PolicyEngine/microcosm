@@ -436,7 +436,7 @@ alone is not a difference. A full build takes about 12 minutes and peaks near
 
 `uk_runtime.household_land_overlay` reads the cells for each owner household
 in England and Wales: its cell's land share × its own home value, and the
-same at its value decile for land at the rank, with its region's share where
-it has no cell. The method, its invariants and the steps that would wire it
-into the dense build are in
+same at its value decile for land at the rank, where the area home values
+read its home value at the cell; elsewhere its region's share. The method,
+its invariants and the steps that would wire it into the dense build are in
 [the household land overlay](uk-household-land-overlay-1521.md).
