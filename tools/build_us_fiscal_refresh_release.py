@@ -380,6 +380,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
 )
@@ -10752,8 +10753,17 @@ _signed_component = recert.signed_component
 def _soi_component_row(
     values: np.ndarray, source_name: str, *, indicator: bool
 ) -> np.ndarray:
+    """One SOI target row per tax unit: the summed amount, or a return flag.
+
+    A return counts when its component is positive, except for a
+    net-income-(less-loss) concept, whose IRS count is every return with an
+    entry on the line, net income or net loss (HT2 N00900 = Table 1.4
+    col 31 + col 33, microcosm#1228).
+    """
     component = _signed_component(values, source_name)
     if indicator:
+        if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+            return (component != 0).astype(np.float64)
         return (component > 0).astype(np.float64)
     return component
 

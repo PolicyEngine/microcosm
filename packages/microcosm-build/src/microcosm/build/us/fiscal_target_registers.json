@@ -521,7 +521,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_amount",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_amount",
@@ -551,11 +551,11 @@
         },
         {
           "measure_id": "rental_royalty_income_amount",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "schedule_c_income_amount",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_amount",
@@ -782,7 +782,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_returns",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_returns",
@@ -812,7 +812,7 @@
         },
         {
           "measure_id": "rental_royalty_income_returns",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "return_count",
@@ -820,7 +820,7 @@
         },
         {
           "measure_id": "schedule_c_income_returns",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_returns",
@@ -935,12 +935,20 @@
           "variable": "adjusted_gross_income"
         },
         {
+          "soi_variable": "business_net_income_less_loss",
+          "variable": "total_self_employment_income",
+          "note": [
+            "Schedule 1 line 3 includes SSTB businesses. The signed HT2 and",
+            "district rows and both Table 1.4 legs use that total (microcosm#1228)."
+          ]
+        },
+        {
           "soi_variable": "business_net_profits",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "business_net_losses",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "capital_gains_distributions",
@@ -1051,6 +1059,14 @@
           "variable": "tax_unit_partnership_s_corp_income"
         },
         {
+          "soi_variable": "partnership_and_s_corp_net_income_less_loss",
+          "variable": "tax_unit_partnership_s_corp_income",
+          "note": [
+            "HT2 and the district file report the signed Schedule E line 32",
+            "total across both entities (microcosm#1228)."
+          ]
+        },
+        {
           "soi_variable": "partnership_income",
           "variable": "partnership_income",
           "note": [
@@ -1093,6 +1109,14 @@
         {
           "soi_variable": "rent_and_royalty_net_losses",
           "variable": "rent_and_royalty_net_income"
+        },
+        {
+          "soi_variable": "rent_and_royalty_net_income_less_loss",
+          "variable": "rental_income",
+          "note": [
+            "HT2 and the district file report Schedule E line 26 alone.",
+            "Only the Table 1.4 legs include farm rent on line 40 (microcosm#1228)."
+          ]
         },
         {
           "soi_variable": "refundable_ctc",
