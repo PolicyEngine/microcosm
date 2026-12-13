@@ -947,6 +947,35 @@ def _combine(release_dir, **overrides):
     return recert.combine_drift(**arguments)
 
 
+@pytest.mark.parametrize("version, masked", [(None, False), (13, False), (14, True)])
+def test_drift_uses_the_parents_soi_population(candidate, version, masked):
+    release_dir, _ = candidate
+    path = release_dir / "calibration_diagnostics.json"
+
+    def set_version(diagnostics):
+        compilation = diagnostics["build"].setdefault("target_compilation", {})
+        if version is None:
+            compilation.pop("materializer_version", None)
+        else:
+            compilation["materializer_version"] = version
+
+    _rewrite_json(path, set_version)
+    diagnostics = json.loads(path.read_text())
+    definitions = recert.drift_metric_definitions(diagnostics)
+    soi = [
+        m
+        for m in definitions["metrics"]
+        if (m["target_name"] or "").startswith("irs_soi.")
+    ]
+    assert soi and all(m["filers_only"] is masked for m in soi)
+    assert not any(m["filers_only"] for m in definitions["metrics"] if m not in soi)
+    population = "files_return_for_aca_ptc" if masked else "all_tax_units"
+    assert definitions["soi_population"] == population
+    drift = _combine(release_dir)
+    assert drift["soi_population"] == population
+    assert drift["metric_definitions_sha256"] == recert.canonical_sha256(definitions)
+
+
 def test_drift_refuses_a_baseline_on_another_engine(candidate):
     release_dir, _ = candidate
     with pytest.raises(ValueError, match="built-with policyengine-us"):

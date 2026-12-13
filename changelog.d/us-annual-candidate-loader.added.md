@@ -1,0 +1,1 @@
+Add an opt-in loader for trusted local, uncertified US annual candidates. It verifies the selected files and loads their exact years into a native `USMultiYearDataset`, with source digests and separate builder and installed engine versions.
