@@ -160,7 +160,13 @@ from the H5, so both engines weigh the same rows identically. The rules:
 
 - **Critical rows** use the release tool's SOI semantics: the signed
   component (positive part, except the identity and loss sources), the
-  nonrefundable-CTC rule and the itemizer mask.
+  nonrefundable-CTC rule and the itemizer mask. Both engines use the
+  parent's SOI population. In `calibration_diagnostics.json`,
+  `build.target_compilation.materializer_version` of 14 or later means
+  filed returns (`files_return_for_aca_ptc`), including units filing only
+  for a positive premium tax credit. Earlier versions and parents without
+  that field use all tax units. The drift document reports `soi_population`
+  and includes it in the metric definitions digest.
 - **Population aggregates are refused.** A batch engine that computed one of
   the release tool's population-aggregate formulas refuses
   (`POPULATION_AGGREGATE_VARIABLES`).
