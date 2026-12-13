@@ -227,7 +227,13 @@ def load_uk_stock_cells_value(payload: bytes | None = None) -> StockCellValues:
 
 @dataclass(frozen=True)
 class StockCellStructure:
-    """The structure block, aligned to the value block's rows."""
+    """The structure block, aligned to the value block's rows.
+
+    ``value_by_rank_bin`` and ``unit_cost_by_rank_bin`` are cells × value-rank
+    bins (deciles): the mean value and the unit cost at κ = 1 in each bin of
+    the pool a cell reads its means from, NaN where a bin holds no sold home.
+    They are None for a block that does not carry them.
+    """
 
     floor_area: np.ndarray
     retained_share: np.ndarray
@@ -238,6 +244,38 @@ class StockCellStructure:
     level_status: str
     value_block_sha256: str
     digest: str = field(repr=False, default="")
+    value_by_rank_bin: np.ndarray | None = field(repr=False, default=None)
+    unit_cost_by_rank_bin: np.ndarray | None = field(repr=False, default=None)
+
+
+def _rank_bins(data: Mapping, rows: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """The value and unit cost along the value rank, or None when the block
+    carries neither. A bin's value and cost are empty together."""
+    names = ("value_by_rank_bin", "unit_cost_by_rank_bin")
+    if not any(name in data for name in names):
+        return None
+    if not all(name in data for name in names):
+        raise ValueError("The structure block carries one rank-bin table only.")
+    bins = int(data.get("rank_bins") or 0)
+    tables = []
+    for name in names:
+        table = data[name]
+        if bins < 1 or len(table) != rows or any(len(row) != bins for row in table):
+            raise ValueError("The rank-bin tables do not align with the cells.")
+        tables.append(
+            np.array(
+                [[np.nan if v is None else v for v in row] for row in table],
+                dtype=float,
+            ).reshape(rows, bins)
+        )
+    value, cost = tables
+    if not np.array_equal(np.isnan(value), np.isnan(cost)):
+        raise ValueError(
+            "A rank bin has a value without a cost, or a cost without a value."
+        )
+    if np.any(np.nan_to_num(value) < 0) or np.any(np.nan_to_num(cost) < 0):
+        raise ValueError("A rank bin has a negative value or cost.")
+    return value, cost
 
 
 def load_uk_stock_cells_structure(
@@ -273,6 +311,7 @@ def load_uk_stock_cells_structure(
         row[0]: (float(row[1]), float(row[2]), float(row[3]), float(row[4]))
         for row in data["social"]["rows"]
     }
+    rank_bins = _rank_bins(data, len(rows))
     return StockCellStructure(
         floor_area=floor,
         retained_share=retained,
@@ -283,6 +322,8 @@ def load_uk_stock_cells_structure(
         level_status=str(level.get("status") or ""),
         value_block_sha256=str(data["value_block_sha256"]),
         digest=resource_digest(data),
+        value_by_rank_bin=None if rank_bins is None else rank_bins[0],
+        unit_cost_by_rank_bin=None if rank_bins is None else rank_bins[1],
     )
 
 
