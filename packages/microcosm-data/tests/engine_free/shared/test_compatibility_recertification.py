@@ -947,6 +947,35 @@ def _combine(release_dir, **overrides):
     return recert.combine_drift(**arguments)
 
 
+@pytest.mark.parametrize("version, masked", [(None, False), (13, False), (14, True)])
+def test_drift_uses_the_parents_soi_population(candidate, version, masked):
+    release_dir, _ = candidate
+    path = release_dir / "calibration_diagnostics.json"
+
+    def set_version(diagnostics):
+        compilation = diagnostics["build"].setdefault("target_compilation", {})
+        if version is None:
+            compilation.pop("materializer_version", None)
+        else:
+            compilation["materializer_version"] = version
+
+    _rewrite_json(path, set_version)
+    diagnostics = json.loads(path.read_text())
+    definitions = recert.drift_metric_definitions(diagnostics)
+    soi = [
+        m
+        for m in definitions["metrics"]
+        if (m["target_name"] or "").startswith("irs_soi.")
+    ]
+    assert soi and all(m["filers_only"] is masked for m in soi)
+    assert not any(m["filers_only"] for m in definitions["metrics"] if m not in soi)
+    population = "files_return_for_aca_ptc" if masked else "all_tax_units"
+    assert definitions["soi_population"] == population
+    drift = _combine(release_dir)
+    assert drift["soi_population"] == population
+    assert drift["metric_definitions_sha256"] == recert.canonical_sha256(definitions)
+
+
 def test_drift_refuses_a_baseline_on_another_engine(candidate):
     release_dir, _ = candidate
     with pytest.raises(ValueError, match="built-with policyengine-us"):
@@ -1108,7 +1137,7 @@ def test_filing_status_constant_views_match_the_release_builder_api():
         assert tuple(sorted(names)) == expected
 
 
-def test_historical_all_status_metric_definitions_keep_their_wire_shape():
+def test_all_status_metric_definitions_omit_the_status_selector():
     name = "irs_soi.ty2022.historic_table_2.us.all.ctc_amount@2024"
     definitions = recert.drift_metric_definitions(
         {"targets": [{"name": name, "metadata": CRITICAL_METADATA[name]}]}
@@ -1123,6 +1152,7 @@ def test_historical_all_status_metric_definitions_keep_their_wire_shape():
         "unit": "usd",
         "combine": "nonrefundable_ctc",
         "itemizers_only": False,
+        "filers_only": False,
         "batching": "household",
         "requirement_id": "ctc_amount",
         "target_name": name,
@@ -1152,6 +1182,7 @@ def _tax_unit_scorer(columns, weights):
         arrays[column] = ids
         entities[column] = group
     tables["household"]["household_weight"] = np.array(weights, dtype=float)
+    tables["tax_unit"]["would_file_taxes_voluntarily"] = False
     simulation = SimpleNamespace(
         calculate=lambda variable, period: arrays[variable],
         tax_benefit_system=SimpleNamespace(
@@ -1162,6 +1193,34 @@ def _tax_unit_scorer(columns, weights):
         ),
     )
     return load_tool()._BatchScorer(simulation, tables)
+
+
+@pytest.mark.parametrize("version, expected_claims", [(13, 5), (14, 3), (15, 3)])
+def test_single_ctc_rows_use_the_parents_filer_mask(version, expected_claims):
+    rows = [row for row in _filing_status_ctc_rows() if ".single." in row["name"]]
+    definitions = recert.drift_metric_definitions(
+        {
+            "build": {"target_compilation": {"materializer_version": version}},
+            "targets": rows,
+        }
+    )
+    # The first single unit does not file, the second files only for PTC,
+    # and the joint filer belongs to a different status.
+    scorer = _tax_unit_scorer(
+        {
+            "filing_status": ["SINGLE", "SINGLE", "JOINT"],
+            "tax_unit_is_filer": [False, False, True],
+            "files_return_for_aca_ptc": [False, True, True],
+            "ctc": [1000, 1000, 1000],
+            "ctc_limiting_tax_liability": [500, 500, 500],
+        },
+        weights=[2, 3, 7],
+    )
+    assert {
+        metric["requirement_id"]: scorer.total(metric)
+        for metric in definitions["metrics"]
+        if metric["requirement_id"]
+    } == {"ctc_claims": expected_claims, "ctc_amount": 500 * expected_claims}
 
 
 def test_ctc_status_rows_score_nonrefundable_amounts_and_claims_numerically():
@@ -1211,7 +1270,7 @@ def test_ctc_status_rows_score_nonrefundable_amounts_and_claims_numerically():
 def test_soi_status_metrics_refuse_unknown_or_conflicting_filters(metadata):
     target = _filing_status_ctc_rows()[0]
     target["metadata"].update(metadata)
-    assert recert._soi_row_metric(target, "ctc_amount") is None
+    assert recert._soi_row_metric(target, "ctc_amount", filers_only=False) is None
 
 
 def test_status_only_ctc_diagnostics_satisfy_the_drift_metric_contract(candidate):
@@ -1353,6 +1412,7 @@ def test_a_ledger_filter_that_selects_everything_is_trivial(key, value):
         "unit": "usd",
         "combine": "add",
         "itemizers_only": True,
+        "filers_only": False,
         "batching": "household",
         "requirement_id": "itemized_deduction_amount",
         "target_name": _TABLE_4_3,
@@ -1396,7 +1456,10 @@ def test_the_table_4_3_row_scores_positive_deductions_under_the_itemizer_mask(
     ],
 )
 def test_soi_metrics_refuse_a_nontrivial_ledger_filter(metadata):
-    assert recert._soi_row_metric(_table_4_3_row(**metadata), "x") is None
+    assert (
+        recert._soi_row_metric(_table_4_3_row(**metadata), "x", filers_only=False)
+        is None
+    )
 
 
 def test_drift_refuses_the_table_4_3_row_with_a_nontrivial_filter(candidate):
@@ -1472,7 +1535,7 @@ def _eitc_row(**metadata):
 
 
 def test_the_filing_season_eitc_row_scores_without_an_eitc_mask():
-    metric = recert._soi_row_metric(_eitc_row(), "eitc_amount")
+    metric = recert._soi_row_metric(_eitc_row(), "eitc_amount", filers_only=False)
     assert metric is not None
     assert (metric.variables, metric.statistic) == (("eitc",), "positive_sum")
 
@@ -1516,7 +1579,10 @@ def test_the_filing_season_eitc_row_scores_without_an_eitc_mask():
     ],
 )
 def test_soi_metrics_refuse_a_row_the_release_tool_masks_by_eitc(metadata):
-    assert recert._soi_row_metric(_eitc_row(**metadata), "eitc_amount") is None
+    assert (
+        recert._soi_row_metric(_eitc_row(**metadata), "eitc_amount", filers_only=False)
+        is None
+    )
 
 
 def test_drift_metric_definitions_scores_cms_2024_aca_and_legacy_soi_ptc_targets():

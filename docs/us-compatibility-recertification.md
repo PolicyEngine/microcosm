@@ -161,23 +161,26 @@ from the H5, so both engines weigh the same rows identically. The rules:
 - **Critical rows** use the release tool's SOI semantics: the signed
   component (positive part, except the identity and loss sources), the
   nonrefundable-CTC rule, the itemizer mask and the filing-status partition.
-  CTC status rows retain the `ctc_amount` and `ctc_claims` requirements without
-  needing an all-status row; joint returns include surviving spouses. A
-  ledger filter whose value selects every return (`all` in any case, or
-  empty) filters nothing, as in the release tool, so the national Table 4.3
-  itemized-deduction row, whose income percentile range is `all`, is scored.
-  A row the release tool narrows in a way the scorer does not reproduce stays
-  unscored, such as a row with any other ledger filter, or one the release
-  tool masks by EITC, which it does from the row's domain (returns with the
-  credit) or from a qualifying-child count that the row's record set or
-  measure implies. The drift refuses any unscored exact critical row, even
-  when its siblings score the same requirement. A drift certified before the
-  Table 4.3 row was scored, for a parent that carries the row, attests
-  definitions that leave it unscored, so it no longer recomputes. The one
-  published recertification (`…-recert-pe-us-2.90.4-r085672fa9`) had already
-  stopped recomputing: it attests 44 metrics, and the definitions gave 45 for
-  its parent before this row and 46 with it. To recompute a drift, run the
-  replay at the commit that produced it.
+  Both engines use the parent's SOI population for every status. In
+  `calibration_diagnostics.json`, a `build.target_compilation.materializer_version`
+  of 14 or later restricts SOI rows to filed returns (`files_return_for_aca_ptc`),
+  including units filing only for a positive ACA premium tax credit. Earlier
+  versions and parents without that field use all tax units. The drift records
+  `soi_population` and includes it in the metric definitions digest.
+- **CTC status rows** retain the `ctc_amount` and `ctc_claims` requirements
+  without an all-status row. Joint returns include surviving spouses.
+- **Ledger filters** that select every return (empty or `all` in any case)
+  leave the row unchanged. This includes the national Table 4.3 itemized
+  deduction row with income percentile range `all`. Rows with unsupported
+  filters stay unscored. These include positive-EITC restrictions from the
+  row's domain and qualifying-child counts specified by a filter or implied
+  by a record set or measure. Any unscored exact critical row blocks drift
+  certification, even when a sibling scores the same requirement.
+- **Historical replay** requires the commit that produced the drift. Earlier
+  definitions can omit the SOI population or leave the Table 4.3 row unscored.
+  The published recertification (`…-recert-pe-us-2.90.4-r085672fa9`) attests
+  44 metrics. Its parent already had 45 under the definitions preceding the
+  Table 4.3 change and has 46 with it.
 - **Population aggregates are refused.** A batch engine that computed one of
   the release tool's population-aggregate formulas refuses
   (`POPULATION_AGGREGATE_VARIABLES`).

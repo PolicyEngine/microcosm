@@ -1261,9 +1261,9 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
 ) -> None:
     """A checkpoint stored under a superseded materializer version must not load.
 
-    Version 12 adds the staged-frame digest to the identity (microcosm#956)
-    and 13 the batched base pass. The version constant participates in the
-    identity comparison; this pins rejection of the immediately preceding
+    Version 14 restricts SOI rows to filers and version 15 adds household
+    indicators and the filing-status partition. The identity comparison
+    must reject checkpoints written by the immediately preceding
     version and the one before it, derived from the current constant so every
     bump moves the test with it.
     """
@@ -1293,8 +1293,9 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 13  # microcosm#1018 uses version 12.
+    assert current >= 15  # Version 14 predates the household rows (#880).
     assert identity["materializer_version"] == current
+    assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
     stale_identity = {**dict(identity), "materializer_version": current - 1}
     older_identity = {**dict(identity), "materializer_version": current - 2}
@@ -13817,7 +13818,10 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -14145,6 +14149,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "eitc",
                 "eitc_child_count",
@@ -14181,6 +14186,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "adjusted_gross_income": np.asarray(
                     [10_000.0, 20_000.0, 30_000.0, 40_000.0]
                 ),
+                "files_return_for_aca_ptc": np.ones(4, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0, 0.0]),
                 "eitc": np.asarray([100.0, 200.0, 300.0, 0.0]),
@@ -14326,7 +14332,10 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -14390,6 +14399,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "ctc",
                 "ctc_limiting_tax_liability",
@@ -14415,6 +14425,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([10_000.0, 20_000.0, 30_000.0]),
+                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "ctc": np.asarray([1_000.0, 2_000.0, 3_000.0]),

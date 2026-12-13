@@ -17,9 +17,7 @@ from microcosm.data.us_critical_targets import (
     US_CRITICAL_CREDIT_MAX_ABS_RELATIVE_ERROR,
     US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
 )
-from test_support.microcosm_build.us_batched_target_materialization import (
-    _load_builder_module,
-)
+from test_support.microcosm_build import us_batched_target_materialization as batched
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
@@ -89,7 +87,7 @@ def test_acs_eight_national_cells_bind_by_default() -> None:
     specs = [spec for spec in registry.specs if spec.family == "census_households"]
 
     assert len(specs) == 8
-    _load_builder_module()._assert_supported_ledger_filter_metadata(specs)
+    batched._load_builder_module()._assert_supported_ledger_filter_metadata(specs)
     by_measure = {spec.metadata["source_measure_id"]: spec for spec in specs}
     for fact, (measure, kind, children) in zip(facts, _BOUND_ACS, strict=True):
         assert household_type_fact_exclusion_reason(fact) is None
@@ -223,6 +221,49 @@ def filing_status_fact(status: str, measure: str) -> dict[str, object]:
         "count" if measure in {"return_count", "ctc_claims"} else "usd"
     )
     return fact
+
+
+def test_single_status_rows_include_ptc_only_filers_and_exclude_nonfilers(
+    monkeypatch,
+) -> None:
+    facts = [
+        filing_status_fact("single", measure)
+        for measure in ("return_count", "adjusted_gross_income")
+    ]
+    registry = compile_us_fiscal_target_registry(
+        [*packaged_reference_facts(), *facts], allow_unaged_dollar_targets=True
+    )
+    specs = [spec for spec in registry.specs if ".table_1_3." in spec.name]
+    builder = batched._load_builder_module()
+    original = batched._record_value
+
+    def record_value(variable, record_id):
+        # Single units 10 and 11 share a household. Only 11 files, solely
+        # for a positive PTC. Unit 20 files a joint return.
+        if variable == "filing_status":
+            return "SINGLE" if record_id in (10, 11) else "JOINT"
+        if variable == "tax_unit_is_filer":
+            return record_id == 20
+        if variable == "files_return_for_aca_ptc":
+            return record_id in (11, 20)
+        if variable == "adjusted_gross_income":
+            return record_id * 1000
+        return original(variable, record_id)
+
+    monkeypatch.setattr(batched, "_record_value", record_value)
+    monkeypatch.setitem(batched._VARIABLE_ENTITIES, "tax_unit_is_filer", "tax_unit")
+    batched._install_fake_engine(builder, monkeypatch, reform_specs=())
+    frame, rows, _, _ = builder._materialize_target_frame_and_rows(
+        batched._nested_frame(), specs, maximum_microsim_batch_size=2
+    )
+    household = batched._household_with_target_rows(frame, rows)
+    assert {
+        spec.metadata["source_measure_id"]: household[spec.measure].tolist()
+        for spec in specs
+    } == {
+        "return_count": [1, 0, 0, 0, 0],
+        "adjusted_gross_income": [11_000, 0, 0, 0, 0],
+    }
 
 
 def test_soi_sixteen_status_cells_bind_and_all_four_totals_are_excluded() -> None:

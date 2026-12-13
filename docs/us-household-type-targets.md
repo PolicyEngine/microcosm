@@ -73,7 +73,7 @@ Historic Table 2 rows have since moved to tax year 2023
 | --- | --- | --- | --- |
 | `usda_snap.national_average_monthly_households`; `usda_snap.state_average_monthly_households.{maro,mpro,mwro,nero,sero,swro,wro}` | `average_monthly_households`, national and 51 states/DC | FY2024 | SNAP participants only, rather than all households |
 | `hhs_acf_liheap.fy2024.national_profile` | `households_served`, `state_programs`, national | FY2024 | Assisted households only |
-| `irs_soi.ty2022.historic_table_2.us` and `.state_broad.<postal>` | All-status return counts, national and 51 states/DC | TY2022 | All tax units rather than specific statuses |
+| `irs_soi.ty2022.historic_table_2.us` and `.state_broad.<postal>` | All-status return counts, national and 51 states/DC | TY2022 | Filed returns across all statuses |
 | `irs_soi.ty2023.historic_table_2.state_agi.<postal>` | All-status return counts, four high-AGI bands per state/DC, rebased to state controls | TY2023 | Income distribution, rather than filing-status distribution |
 | `irs_soi.ty2023.state_2022.us.return_count` and `.eitc_three_or_more_children_returns` | National all returns and EITC returns with three or more qualifying children | TY2022 data (`22in54us.xlsx`), labelled tax year 2023 in the feed | All-status total or receipt subset |
 | `irs_soi.ty2023.table_1_1`, `.table_1_2.all_returns`, `.table_4_3.all_returns_excluding_dependents` | National all-status return counts, including the Table 4.3 dependent exclusion | TY2023 | No status split; Table 1.1 supplies the duplicated all-status returns and AGI |
@@ -258,18 +258,12 @@ cross-check, calibration or release ran for this change.
 
 ## SOI universe and remaining work
 
-The existing SOI materializer in `_base_simulation_household_columns` filters
-by AGI, taxable-only status, filing status, EITC receipt and child count,
-itemization and geography. It applies no `tax_unit_is_filer` mask. A national
-all-AGI return count therefore counts every tax unit. The [existing state
-AGI-band documentation](us-fact-to-target.md#state-agi-bands-bind-as-shares-of-the-state-total-microcosm940)
-explicitly describes this behavior, including nonfilers.
-
-Table 1.3 uses that same universe. Adding a filer mask to its statuses alone,
-while keeping Table 1.2's all-unit total, would force nonfilers' weight to
-zero if the totals fit exactly. Whether the entire SOI family should instead
-count filed returns needs a separate change and receipt. The new constraints
-do not establish that all tax units are filed returns.
+All SOI counts and amounts use filing tax units. In
+`_base_simulation_household_columns`, `files_return_for_aca_ptc` includes
+units that file only for a positive ACA premium tax credit. The sixteen
+Table 1.3 cells select filing statuses within that same population. The
+builder applies the mask before collapsing tax units into households, so
+a nonfiler contributes nothing even when another unit in the household files.
 
 The compatibility-recertification drift scorer applies the same filing-status
 partition to nonrefundable CTC amounts and positive-CTC claims. Its metric
@@ -277,7 +271,9 @@ definitions retain `ctc_amount` and `ctc_claims` for all eight status rows, so a
 diagnostic with no retired all-status CTC row remains recertifiable. Unsupported
 or contradictory status metadata remains unscored, and any unscored exact
 critical row refuses recertification even when its siblings are scored.
-Existing all-status metric definitions retain their serialized shape and hashes.
+The [drift definitions](us-compatibility-recertification.md#drift) record the
+parent's SOI population. Version 14 introduced the filer mask. Version 15
+adds these targets and invalidates earlier target-frame checkpoints.
 
 B11007 (households with people 65 and over) and B12002 (marital status by age
 and sex) remain follow-ups from microcosm#1212. The calibration receipt and

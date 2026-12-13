@@ -583,6 +583,7 @@ class _BatchScorer:
             values = np.where(arrays[-1] > 0, base_values, 0.0)
         else:
             values = np.sum(arrays, axis=0)
+        values = recert.mask_soi_metric(metric, values, self.simulation, self.tables)
         if metric["itemizers_only"]:
             values = values * self._at("tax_unit_itemizes", "tax_unit")
         if metric.get("filing_statuses"):
