@@ -262,6 +262,7 @@ UK_COUNCIL_TAX_COLLECTION_STATUSES: tuple[str, ...] = (
     MODELLED_ONLY,
     PUBLISHED_ZERO,
 )
+_MATCHED_STATUSES = (WITHIN, REVIEW, FLAGGED)
 _UNMATCHED_STATUSES = (PUBLISHED_ONLY, MODELLED_ONLY, PUBLISHED_ZERO)
 
 _STAGE = "The council tax collection check"
@@ -706,6 +707,60 @@ def _json_float(value: float) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _authority_row(
+    code: str,
+    *,
+    nation: str,
+    basis: str,
+    measure: PublishedCouncilTaxMeasure,
+    year: int,
+    modelled_total: float | None,
+    published_total: float | None,
+    sources_count: int | None,
+    recoded_from: str,
+    thresholds: CollectionCheckThresholds,
+) -> dict[str, Any]:
+    """One authority's totals, ratio, fold gap and status.
+
+    ``modelled_total`` is None when no household row carries the authority,
+    ``published_total`` when no published row does; each is then listed, not
+    read as zero.
+    """
+
+    ratio = gap = math.nan
+    if modelled_total is None:
+        status = PUBLISHED_ONLY
+    elif published_total is None:
+        status = MODELLED_ONLY
+    elif published_total == 0:
+        status = PUBLISHED_ZERO
+    else:
+        ratio = modelled_total / published_total
+        gap = fold_gap(modelled_total, published_total)
+        status = collection_status(gap, thresholds)
+    return {
+        "authority_code": code,
+        "nation": nation,
+        "basis": basis,
+        "measure": measure.concept,
+        "year": year,
+        "recoded_from": recoded_from,
+        "has_households": modelled_total is not None,
+        "has_published": published_total is not None,
+        "modelled_total": 0.0 if modelled_total is None else float(modelled_total),
+        "published_total": (
+            math.nan if published_total is None else float(published_total)
+        ),
+        "ratio": ratio,
+        "fold_gap": gap,
+        "status": status,
+        "source_households": sources_count,
+        "support_below_floor": (
+            None if sources_count is None else sources_count < UK_DISCLOSURE_FLOOR
+        ),
+    }
+
+
 def uk_council_tax_collection_check(
     household: pd.DataFrame,
     published: pd.DataFrame,
@@ -876,61 +931,30 @@ def uk_council_tax_collection_check(
             by_status: dict[str, list[str]] = {
                 status: [] for status in UK_COUNCIL_TAX_COLLECTION_STATUSES
             }
-            below_floor: list[str] = []
-            matched_modelled: list[float] = []
-            matched_published: list[float] = []
-            for code in sorted(modelled_codes | published_codes):
-                has_households = code in modelled_codes
-                has_published = code in published_codes
-                modelled_total = (
-                    float(authority_totals[basis][code]) if has_households else 0.0
+            rows_here = [
+                _authority_row(
+                    code,
+                    nation=nation,
+                    basis=basis,
+                    measure=measure,
+                    year=year,
+                    modelled_total=authority_totals[basis].get(code),
+                    published_total=published_values.get((code, measure.concept)),
+                    sources_count=support.get(code),
+                    recoded_from=merged.get(code, ""),
+                    thresholds=thresholds,
                 )
-                published_total = (
-                    published_values[(code, measure.concept)]
-                    if has_published
-                    else math.nan
-                )
-                ratio = gap = math.nan
-                if not has_households:
-                    status = PUBLISHED_ONLY
-                elif not has_published:
-                    status = MODELLED_ONLY
-                elif published_total == 0:
-                    status = PUBLISHED_ZERO
-                else:
-                    ratio = modelled_total / published_total
-                    gap = fold_gap(modelled_total, published_total)
-                    status = collection_status(gap, thresholds)
-                    matched_modelled.append(modelled_total)
-                    matched_published.append(published_total)
-                by_status[status].append(code)
-                sources_count = support.get(code) if has_households and count else None
-                thin = (
-                    None
-                    if sources_count is None
-                    else sources_count < UK_DISCLOSURE_FLOOR
-                )
-                if thin:
-                    below_floor.append(code)
-                authority_rows.append(
-                    {
-                        "authority_code": code,
-                        "nation": nation,
-                        "basis": basis,
-                        "measure": measure.concept,
-                        "year": year,
-                        "recoded_from": merged.get(code, ""),
-                        "has_households": has_households,
-                        "has_published": has_published,
-                        "modelled_total": modelled_total,
-                        "published_total": published_total,
-                        "ratio": ratio,
-                        "fold_gap": gap,
-                        "status": status,
-                        "source_households": sources_count,
-                        "support_below_floor": thin,
-                    }
-                )
+                for code in sorted(modelled_codes | published_codes)
+            ]
+            authority_rows.extend(rows_here)
+            for row in rows_here:
+                by_status[row["status"]].append(row["authority_code"])
+            below_floor = [
+                row["authority_code"] for row in rows_here if row["support_below_floor"]
+            ]
+            matched = [row for row in rows_here if row["status"] in _MATCHED_STATUSES]
+            matched_modelled = [row["modelled_total"] for row in matched]
+            matched_published = [row["published_total"] for row in matched]
             # The nation's totals straight from its rows, so a row lost on the
             # way to the authority table shows as a difference.
             modelled_nation = float(
