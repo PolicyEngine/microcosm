@@ -56,7 +56,7 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 
-def _expanded_recipient_frame() -> Frame:
+def _expanded_recipient_frame(roles: tuple[str, ...] = ("HEAD",)) -> Frame:
     person = pd.DataFrame(
         {
             "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
@@ -86,6 +86,16 @@ def _expanded_recipient_frame() -> Frame:
             "long_term_capital_gains_on_collectibles": [1.0, 2.0, 3.0, 4.0],
             "non_sch_d_capital_gains": [5.0, 6.0, 7.0, 8.0],
         }
+    )
+    person = pd.concat(
+        [
+            person.assign(
+                person_id=person["person_id"] + i * len(person),
+                tax_unit_role_input=role,
+            )
+            for i, role in enumerate(roles)
+        ],
+        ignore_index=True,
     )
     tables = {
         "person": person,
@@ -128,7 +138,7 @@ def _expanded_recipient_frame() -> Frame:
                 WeightKind.DESIGN,
             )
         },
-        pd.Series(["a", "b", "c", "d"], name="stratum"),
+        pd.Series(["a", "b", "c", "d"] * len(roles), name="stratum"),
     )
     return clone_us_frame_for_puf_support(base)
 
@@ -308,6 +318,36 @@ def _load_support_builder_module():
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("roles", [("DEPENDENT", "HEAD"), ("HEAD", "DEPENDENT")])
+def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None:
+    donor = _donor()
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        _expanded_recipient_frame(roles), donor, seed=567
+    )
+    person = transferred.table("person")
+    donors = donor.set_index("tax_unit_id")
+    assert manifest["record_count"] == 2
+    for record in manifest["records"]:
+        members = person.loc[
+            person["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
+        ]
+        assert members["tax_unit_role_input"].tolist() == list(roles)
+        head = members.loc[members["tax_unit_role_input"].eq("HEAD")].iloc[0]
+        dependent = members.loc[members["tax_unit_role_input"].eq("DEPENDENT")].iloc[0]
+        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+            assert head[column] == donors.at[record["donor_source_id"], column]
+            assert dependent[column] == 0.0
+        assert record["tail_person_id"] == head["person_id"]
+
+
+@pytest.mark.parametrize("roles", [("DEPENDENT", "SPOUSE"), ("HEAD", "HEAD")])
+def test_tail_recipient_head_must_be_unique(roles: tuple[str, str]) -> None:
+    with pytest.raises(ValueError, match="#2100"):
+        transfer_puf_capital_gains_tail(
+            _expanded_recipient_frame(roles), _donor(), seed=567
+        )
 
 
 def test_tail_transfer_matches_full_and_partial_clone_attachments() -> None:
