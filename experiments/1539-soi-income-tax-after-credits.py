@@ -3,10 +3,15 @@
 
 Before microcosm#1539 the release tool built SOI's A06500 amount rows as
 ``max(income_tax, 0)`` per tax unit and the N06500 return rows as
-``income_tax > 0``. After it, both read Form 1040 line 22:
-``income_tax_before_credits - income_tax_capped_non_refundable_credits``,
-positive part. This script scores both definitions on a published release H5
-with the installed policyengine-us, in batches of whole households, under the
+``income_tax > 0``. After it, both read Form 1040 line 22 through the
+register the release tool reads (``SOI_DIFFERENCE_CONCEPTS``):
+``income_tax_before_credits`` less ``income_tax_non_refundable_credits``,
+floored at zero and rounded to whole dollars
+(``soi_difference_concept_values``). The PR's first head subtracted
+``income_tax_capped_non_refundable_credits`` without rounding; the script
+scores that definition too and counts the tax units whose float32 residues it
+counted as returns. It scores the definitions on a published release H5 with
+the installed policyengine-us, in batches of whole households, under the
 release's initial and final household weights. It covers every income tax
 after credits row the release's calibration diagnostics list (all-AGI,
 all-filing-status rows, national or one state) and writes aggregates only:
@@ -181,11 +186,18 @@ def summarize(report: dict) -> str:
         f"over {report['households']:,} households and "
         f"{report['tax_units']:,} tax units for {report['period']}. "
         "**Before** is the old row definition, `max(income_tax, 0)` per tax "
-        "unit (`income_tax > 0` for return rows); **after** is Form 1040 line "
-        "22, `max(income_tax_before_credits - "
-        "income_tax_capped_non_refundable_credits, 0)`. **Initial** and "
-        "**final** are the release's calibration weights before and after "
-        "fitting. All figures are weighted sums; no record leaves the run.",
+        "unit (`income_tax > 0` for return rows). **After** is Form 1040 line "
+        "22 as the release tool now builds it: `income_tax_before_credits` "
+        "less `income_tax_non_refundable_credits`, floored at zero and rounded "
+        "to whole dollars, so a return row counts units with $1 or more. "
+        "**First head** is the PR's first definition, "
+        "`max(income_tax_before_credits - "
+        "income_tax_capped_non_refundable_credits, 0)`, which the review "
+        "found counting float32 residues. **Target** is the release's 2024 "
+        "target for the row, which the build makes from SOI's TY2022 Historic "
+        "Table 2. **Initial** and **final** are the release's calibration "
+        "weights before and after fitting. All figures are weighted sums; no "
+        "record leaves the run.",
         "",
         "## Reconstruction check",
         "",
@@ -208,8 +220,9 @@ def summarize(report: dict) -> str:
         "",
         "## National rows",
         "",
-        "| Row | SOI target | Weights | Before | Error | After | Error | After / before |",
-        "|---|---:|---|---:|---:|---:|---:|---:|",
+        "| Row | Target | Weights | Before | Error | First head | Error | After "
+        "| Error | After / before |",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for indicator, label, scale, unit in (
         (False, "A06500 amount", 1e9, "$B"),
@@ -218,13 +231,65 @@ def summarize(report: dict) -> str:
         row = national[indicator]
         for weighting in ("initial", "final"):
             before = row[f"before_{weighting}"]
+            first = row[f"first_head_{weighting}"]
             after = row[f"after_{weighting}"]
             lines.append(
                 f"| {label} ({unit}) | {row['target'] / scale:,.2f} | {weighting} | "
                 f"{before / scale:,.2f} | {_relative(before, row['target'])} | "
+                f"{first / scale:,.2f} | {_relative(first, row['target'])} | "
                 f"{after / scale:,.2f} | {_relative(after, row['target'])} | "
                 f"{after / before - 1:+.2%} |"
             )
+    noise = report["float32_residues"]
+
+    def units(key):
+        block = noise[key]
+        weighted = block["weighted"]
+        shown = f"{weighted / 1e6:,.3f}M" if weighted >= 1e3 else f"{weighted:,.1f}"
+        return f"{block['tax_units']:,} tax units ({shown} weighted)"
+
+    first_count = noise["first_head_returns"]["weighted"]
+    lines += [
+        "",
+        "## Float32 residues",
+        "",
+        "policyengine-us computes these variables in float32. At final "
+        f"weights the first head counts {units('first_head_returns')} as "
+        f"returns with income tax after credits, and line 22 counts "
+        f"{units('after_returns')}. The first head's extra returns fall in "
+        f"two groups. {units('cap_residue')} have credits that reach their "
+        "tax, yet their tax less the capped credits comes out above zero, by "
+        "at most "
+        f"{noise['largest_cap_residue_in_float32_steps_of_the_credits']:.2f} of "
+        "a float32 step of their credits: the cap's float32 residue. "
+        f"{units('residue_under_50_cents')} have tax that exceeds their "
+        "credits by less than 50 cents, which rounding clears. "
+        + (
+            "All of them"
+            if noise["residue_from_one_to_50_cents"]["tax_units"] == 0
+            else f"Of these, {units('residue_from_one_to_50_cents')} exceed "
+            "their credits by a cent or more and may owe real tax under 50 "
+            "cents; the rest"
+        )
+        + " fall within "
+        f"{noise['largest_residue_under_one_cent_in_float32_steps_of_the_tax']:,.0f} "
+        "float32 steps of their tax, the size of a float32 residue. "
+        "Together the two groups make "
+        f"{(noise['cap_residue']['weighted'] + noise['residue_under_50_cents']['weighted']) / first_count:.2%} "
+        "of the first head's weighted returns. Line 22 adds "
+        f"{noise['after_only']['tax_units']:,} units the first head left out. "
+        f"Rounding raises {units('rounded_up_to_one_dollar')} from 50 to 99 "
+        "cents above their credits to $1. The largest tax before credits "
+        "among units within $1 of their credits is "
+        f"${noise['max_tax_within_one_dollar_of_credits']:,.2f}; "
+        + (
+            "no unit with more than $2.09M of tax falls within $1 of its credits"
+            if noise["within_one_dollar_above_2_09m"]["tax_units"] == 0
+            else f"{units('within_one_dollar_above_2_09m')} with more than "
+            "$2.09M of tax fall within $1 of their credits"
+        )
+        + ". Below $2.09M, 50 cents is at least three float32 steps of the tax.",
+    ]
     totals = report["final_weighted_national_totals"]
     lines += [
         "",
@@ -235,11 +300,13 @@ def summarize(report: dict) -> str:
         *(f"| `{name}` | {totals[name] / 1e9:,.2f} |" for name in sorted(totals)),
         "",
         "Line 22 is `income_tax_before_credits` less "
-        "`income_tax_capped_non_refundable_credits`; "
+        "`income_tax_non_refundable_credits`, floored at zero and rounded to "
+        "whole dollars. Up to rounding and float32 residues it equals the tax "
+        "before credits less `income_tax_capped_non_refundable_credits`; "
         "`income_tax_before_refundable_credits` adds the net investment "
         "income tax and three other Schedule 2 Part II taxes (the recapture "
         "of investment credit, unreported payroll tax and the qualified "
-        "retirement penalty) to it, and `income_tax` subtracts the "
+        "retirement penalty) to that, and `income_tax` subtracts the "
         "refundable credits.",
         "",
         "## States at final weights",
@@ -319,13 +386,24 @@ def main(argv=None) -> int:
     position = {value: index for index, value in enumerate(household_ids)}
     unit_position = np.asarray([position[h] for h in values["household_id"]])
     unit_state = household["state_fips"].to_numpy()[unit_position].astype(int)
-    line_22 = (
-        values["income_tax_before_credits"]
-        - values["income_tax_capped_non_refundable_credits"]
+    from microcosm.build.us_runtime import (
+        SOI_DIFFERENCE_CONCEPTS,
+        soi_difference_concept_values,
+    )
+
+    minuend, subtrahend = SOI_DIFFERENCE_CONCEPTS[
+        "income_tax_after_nonrefundable_credits"
+    ]
+    line_22 = soi_difference_concept_values(values[minuend], values[subtrahend])
+    tax = values["income_tax_before_credits"]
+    credits = values["income_tax_non_refundable_credits"]
+    first_head = np.maximum(
+        tax - values["income_tax_capped_non_refundable_credits"], 0.0
     )
     definitions = {
         "before": np.maximum(values["income_tax"], 0.0),
-        "after": np.maximum(line_22, 0.0),
+        "first_head": first_head,
+        "after": line_22,
     }
     weightings = {
         "initial": initial_weight[unit_position],
@@ -353,6 +431,47 @@ def main(argv=None) -> int:
     def total(name):
         return float(np.dot(weightings["final"], name))
 
+    def block(mask):
+        return {
+            "tax_units": int(mask.sum()),
+            "weighted": float(weightings["final"][mask].sum()),
+        }
+
+    residue = tax - credits  # float64 differences of the engine's float32 values
+    within_one_dollar = (residue > 0) & (residue < 1.0)
+    cap = (first_head > 0) & (tax <= credits)
+    under_50_cents = (residue > 0) & (residue < 0.5)
+    under_one_cent = (residue > 0) & (residue < 0.01)
+
+    def largest_in_float32_steps(gap, of, mask):
+        """The largest gap in float32 steps of ``of``: for each unit, the
+        distance from its value of ``of`` to the next float32 above it."""
+
+        if not mask.any():
+            return 0.0
+        step = np.spacing(of[mask].astype(np.float32)).astype(np.float64)
+        return float((gap[mask] / step).max())
+
+    float32_residues = {
+        "first_head_returns": block(first_head > 0),
+        "after_returns": block(line_22 > 0),
+        "cap_residue": block(cap),
+        "largest_cap_residue_in_float32_steps_of_the_credits": (
+            largest_in_float32_steps(first_head, credits, cap)
+        ),
+        "residue_under_50_cents": block(under_50_cents),
+        "residue_from_one_to_50_cents": block(under_50_cents & ~under_one_cent),
+        "largest_residue_under_one_cent_in_float32_steps_of_the_tax": (
+            largest_in_float32_steps(residue, tax, under_one_cent)
+        ),
+        "rounded_up_to_one_dollar": block((residue >= 0.5) & (residue < 1.0)),
+        "after_only": block((line_22 > 0) & ~(first_head > 0)),
+        "within_one_dollar_above_2_09m": block(within_one_dollar & (tax > 2.09e6)),
+        "max_tax_within_one_dollar_of_credits": float(
+            tax[within_one_dollar].max() if within_one_dollar.any() else 0.0
+        ),
+    }
+
     national_identity = {variable: total(values[variable]) for variable in VARIABLES}
     report = {
         "release_id": args.release_id,
@@ -368,6 +487,7 @@ def main(argv=None) -> int:
         "tax_units": int(len(line_22)),
         "households": int(len(household_ids)),
         "final_weighted_national_totals": national_identity,
+        "float32_residues": float32_residues,
         "rows": scored,
     }
     args.output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")

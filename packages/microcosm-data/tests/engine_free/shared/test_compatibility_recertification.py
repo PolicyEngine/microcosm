@@ -822,31 +822,34 @@ def _national_soi_target(source_variable: str, base: str, *, mode: str = "sum"):
 )
 def test_income_tax_after_credits_rows_score_as_a_difference(mode, statistic):
     """SOI's income tax after credits (A06500, N06500) is Form 1040 line 22:
-    tax before credits less the capped nonrefundable credits, as the release
-    tool builds it."""
+    tax before credits less the nonrefundable credits, floored at zero and
+    rounded to whole dollars, as the release tool builds it."""
 
     metric = recert._soi_row_metric(
         _national_soi_target(
             "income_tax_after_nonrefundable_credits",
-            "income_tax_before_credits,income_tax_capped_non_refundable_credits",
+            "income_tax_before_credits,income_tax_non_refundable_credits",
             mode=mode,
         ),
         "federal_income_tax_total",
     )
 
-    assert metric.combine == "difference"
+    assert metric.combine == "positive_whole_dollar_difference"
     assert metric.variables == (
         "income_tax_before_credits",
-        "income_tax_capped_non_refundable_credits",
+        "income_tax_non_refundable_credits",
     )
     assert metric.statistic == statistic
     assert metric.source_variable == "income_tax_after_nonrefundable_credits"
 
 
 def test_a_difference_row_built_from_other_variables_is_not_scored():
+    """A row that subtracted the engine's float32 cap, as #1539's first head
+    did, came from a rule this module does not reproduce."""
+
     target = _national_soi_target(
         "income_tax_after_nonrefundable_credits",
-        "income_tax_before_credits,income_tax_non_refundable_credits",
+        "income_tax_before_credits,income_tax_capped_non_refundable_credits",
     )
 
     assert recert._soi_row_metric(target, None) is None
@@ -873,17 +876,15 @@ def test_combine_metric_values_evaluates_every_mode():
 
     assert set(recert.COMBINE_MODES) == {
         "add",
-        "difference",
         "nonrefundable_ctc",
         "part_b_irmaa",
+        "positive_whole_dollar_difference",
     }
     assert recert.combine_metric_values("add", [a]).tolist() == [5.0, 1.0, -2.0]
     assert recert.combine_metric_values("add", [a, b]).tolist() == [7.0, 4.0, -1.0]
-    assert recert.combine_metric_values("difference", [a, b]).tolist() == [
-        3.0,
-        -2.0,
-        -3.0,
-    ]
+    assert recert.combine_metric_values(
+        "positive_whole_dollar_difference", [a, b]
+    ).tolist() == [3.0, 0.0, 0.0]
     assert recert.combine_metric_values("nonrefundable_ctc", [a, b]).tolist() == [
         2.0,
         1.0,
@@ -896,12 +897,25 @@ def test_combine_metric_values_evaluates_every_mode():
     ]
 
 
+def test_the_positive_difference_rounds_half_up_to_whole_dollars():
+    """Form 1040 line 22: drop amounts under 50 cents, raise 50 cents to 99
+    cents to the next dollar. The first unit's float32 engine values are a
+    head of household whose $1,082.98 of credits exceed $14.04 of tax."""
+
+    tax = [14.039843559265137, 100.49, 100.5, 3_000.4, 9_999_999.75]
+    credits = [1_082.97998046875, 100.0, 100.0, 0.0, 0.0]
+
+    assert recert.combine_metric_values(
+        "positive_whole_dollar_difference", [tax, credits]
+    ).tolist() == [0.0, 0.0, 1.0, 3_000.0, 10_000_000.0]
+
+
 @pytest.mark.parametrize(
     ("combine", "count"),
     [
         ("add", 0),
-        ("difference", 1),
-        ("difference", 3),
+        ("positive_whole_dollar_difference", 1),
+        ("positive_whole_dollar_difference", 3),
         ("nonrefundable_ctc", 1),
         ("part_b_irmaa", 2),
     ],
@@ -911,11 +925,114 @@ def test_combine_metric_values_refuses_the_wrong_number_of_variables(combine, co
         recert.combine_metric_values(combine, [[1.0]] * count)
 
 
+@pytest.mark.parametrize(
+    "combine", ["add", "nonrefundable_ctc", "positive_whole_dollar_difference"]
+)
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"), [((3,), (2,)), ((2, 1), (2,)), ((1,), (2,))]
+)
+def test_combine_metric_values_refuses_misaligned_units(combine, shape_a, shape_b):
+    """No mode broadcasts one unit's value across the other variable's units."""
+
+    import numpy as np
+
+    with pytest.raises(ValueError, match="one value per unit"):
+        recert.combine_metric_values(combine, [np.ones(shape_a), np.ones(shape_b)])
+
+
 def test_combine_metric_values_refuses_an_unknown_mode():
     """A scorer never adds the variables of a row its tool combined otherwise."""
 
     with pytest.raises(ValueError, match="unknown"):
         recert.combine_metric_values("subtract", [[1.0], [2.0]])
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    # Units 20 (household 1, weight 2) and 30 (household 2, weight 3) owe
+    # line 22 tax: 2 * 3,000 + 3 * 90,000 dollars, and 2 + 3 returns.
+    [("sum", 276_000.0), ("indicator_sum", 5.0)],
+)
+def test_the_batch_scorer_scores_line_22_from_the_engine_values(mode, expected):
+    """``_BatchScorer.total`` on a difference row, from engine-typed values.
+
+    Tax unit 10 holds a head of household's float32 engine values: $1,082.98 of
+    nonrefundable credits against $14.04 of tax before credits. The engine's
+    float32 cap leaves its tax less the capped credits at 4.9e-05, so a row
+    that subtracted the cap would count it; the scorer reads the uncapped
+    credits and scores it as no tax and no return. Unit 20's $3,000.40
+    rounds to $3,000.
+    """
+
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    import numpy as np
+    import pandas as pd
+
+    tool = load_tool()
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": [1, 2, 3, 4],
+                "person_household_id": [1, 1, 2, 2],
+                "person_tax_unit_id": [10, 20, 30, 30],
+                "person_spm_unit_id": [100, 100, 200, 200],
+                "person_family_id": [1000, 1000, 2000, 2000],
+                "person_marital_unit_id": [1, 2, 3, 3],
+            }
+        ),
+        "household": pd.DataFrame(
+            {"household_id": [1, 2], "household_weight": [2.0, 3.0]}
+        ),
+        "tax_unit": pd.DataFrame({"tax_unit_id": [10, 20, 30]}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200]}),
+        "family": pd.DataFrame({"family_id": [1000, 2000]}),
+        "marital_unit": pd.DataFrame({"marital_unit_id": [1, 2, 3]}),
+    }
+    tax = np.asarray([14.039843559265137, 5_000.4, 90_000.0], dtype=np.float32)
+    credits = np.asarray([1_082.97998046875, 2_000.0, 0.0], dtype=np.float32)
+    capped = credits - (-np.minimum(tax, credits) + credits)  # the engine's cap
+    assert capped.dtype == np.float32 and tax[0] - capped[0] > 0
+    values = {
+        "person_id": np.asarray([1, 2, 3, 4]),
+        "household_id": np.asarray([1, 2]),
+        "tax_unit_id": np.asarray([10, 20, 30]),
+        "spm_unit_id": np.asarray([100, 200]),
+        "family_id": np.asarray([1000, 2000]),
+        "marital_unit_id": np.asarray([1, 2, 3]),
+        "income_tax_before_credits": tax,
+        "income_tax_non_refundable_credits": credits,
+        "income_tax_capped_non_refundable_credits": capped,
+    }
+
+    class Simulation:
+        tax_benefit_system = SimpleNamespace(
+            variables={
+                name: SimpleNamespace(
+                    entity=SimpleNamespace(key=name.removesuffix("_id"))
+                    if name.endswith("_id")
+                    else SimpleNamespace(key="tax_unit")
+                )
+                for name in values
+            }
+        )
+
+        def calculate(self, variable, period):
+            assert period == recert.SCORING_PERIOD
+            return values[variable]
+
+    metric = recert._soi_row_metric(
+        _national_soi_target(
+            "income_tax_after_nonrefundable_credits",
+            "income_tax_before_credits,income_tax_non_refundable_credits",
+            mode=mode,
+        ),
+        "federal_income_tax_total",
+    )
+    scorer = tool._BatchScorer(Simulation(), tables)
+
+    assert scorer.total(asdict(metric)) == expected
 
 
 # ---------------------------------------------------------------------------

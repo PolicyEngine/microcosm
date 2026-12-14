@@ -11880,7 +11880,9 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
     """SOI's income tax after credits binds Form 1040 line 22, not income_tax.
 
     Each tax unit contributes ``income_tax_before_credits`` less
-    ``income_tax_capped_non_refundable_credits``. The engine's ``income_tax``,
+    ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
+    dollars: unit 10's $3,000.40 counts as $3,000, and unit 20's credits
+    exceed its tax, so it adds no tax and no return. The engine's ``income_tax``,
     which also subtracts the refundable credits and adds the net investment
     income tax, moves nothing: on these units it would give 281,400 weighted
     dollars and 3 weighted returns. The compiled row goes in as the registry
@@ -11959,8 +11961,8 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
         },
     )
     tax_unit_arrays = {
-        "income_tax_before_credits": np.asarray([5_000.0, 1_000.0, 90_000.0]),
-        "income_tax_capped_non_refundable_credits": np.asarray([2_000.0, 1_000.0, 0.0]),
+        "income_tax_before_credits": np.asarray([5_000.4, 1_000.0, 90_000.0]),
+        "income_tax_non_refundable_credits": np.asarray([2_000.0, 1_500.0, 0.0]),
         # Unit 10's refundable credits exceed its line 22 tax, and unit 30
         # owes 3,800 of net investment income tax.
         "income_tax": np.asarray([-1_200.0, -3_000.0, 93_800.0]),
@@ -11979,7 +11981,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
                 "filing_status",
                 "state_income_tax",
                 "income_tax_before_credits",
-                "income_tax_capped_non_refundable_credits",
+                "income_tax_non_refundable_credits",
             )
         }
 
@@ -12042,7 +12044,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
             {"name": spec.name, "metadata": dict(spec.metadata)}, None
         )
         assert metric is not None
-        assert metric.combine == "difference"
+        assert metric.combine == "positive_whole_dollar_difference"
         values = recert.signed_component(
             recert.combine_metric_values(
                 metric.combine, [tax_unit_arrays[name] for name in metric.variables]

@@ -10,6 +10,43 @@
   "income_tax_refundable_credits": 104870327661.0141,
   "net_investment_income_tax": 53549185491.46689
  },
+ "float32_residues": {
+  "after_only": {
+   "tax_units": 0,
+   "weighted": 0.0
+  },
+  "after_returns": {
+   "tax_units": 56441,
+   "weighted": 115002467.12946467
+  },
+  "cap_residue": {
+   "tax_units": 216,
+   "weighted": 452306.24134850333
+  },
+  "first_head_returns": {
+   "tax_units": 57023,
+   "weighted": 116023968.77158403
+  },
+  "largest_cap_residue_in_float32_steps_of_the_credits": 0.5,
+  "largest_residue_under_one_cent_in_float32_steps_of_the_tax": 3.0,
+  "max_tax_within_one_dollar_of_credits": 5755.12548828125,
+  "residue_from_one_to_50_cents": {
+   "tax_units": 2,
+   "weighted": 0.7041572207491196
+  },
+  "residue_under_50_cents": {
+   "tax_units": 366,
+   "weighted": 569195.4007708668
+  },
+  "rounded_up_to_one_dollar": {
+   "tax_units": 4,
+   "weighted": 11115.352480374993
+  },
+  "within_one_dollar_above_2_09m": {
+   "tax_units": 0,
+   "weighted": 0.0
+  }
+ },
  "households": 57240,
  "npz_final_equals_h5_weight_max_abs_difference": 0.0,
  "period": 2024,
@@ -18,10 +55,12 @@
  "release_id": "populace-us-2024-spm-20260915",
  "rows": [
   {
-   "after_final": 116023968.77158405,
-   "after_initial": 123579190.8053579,
+   "after_final": 115002467.12946467,
+   "after_initial": 122491650.3000371,
    "before_final": 113271458.03619444,
    "before_initial": 121470220.56425188,
+   "first_head_final": 116023968.77158405,
+   "first_head_initial": 123579190.8053579,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 113198434.36226505,
@@ -31,10 +70,12 @@
    "target": 113562590.0
   },
   {
-   "after_final": 2313847993409.287,
-   "after_initial": 3318162897408.117,
+   "after_final": 2313848056175.163,
+   "after_initial": 3318163176436.294,
    "before_final": 2366408193716.6416,
    "before_initial": 3373627321712.4033,
+   "first_head_final": 2313847993409.287,
+   "first_head_initial": 3318162897408.117,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 2361525893008.1304,
@@ -44,10 +85,12 @@
    "target": 2358715520045.6733
   },
   {
-   "after_final": 1488622.1183630973,
-   "after_initial": 1525992.4334542747,
+   "after_final": 1478310.9545159638,
+   "after_initial": 1498012.667711979,
    "before_final": 1435740.964265483,
    "before_initial": 1486874.1385056626,
+   "first_head_final": 1488622.1183630973,
+   "first_head_initial": 1525992.4334542747,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.al.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1429544.5047923862,
@@ -57,10 +100,12 @@
    "target": 1429170.0
   },
   {
-   "after_final": 20566166277.57084,
-   "after_initial": 33554965066.43475,
+   "after_final": 20566143569.766403,
+   "after_initial": 33554969208.87564,
    "before_final": 20982043791.92691,
    "before_initial": 34019275297.541294,
+   "first_head_final": 20566166277.57084,
+   "first_head_initial": 33554965066.43475,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.al.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 20945923022.9286,
@@ -70,10 +115,12 @@
    "target": 20937533093.672413
   },
   {
-   "after_final": 279585.73348047235,
-   "after_initial": 379673.35422568046,
+   "after_final": 279585.7269607009,
+   "after_initial": 377533.275545349,
    "before_final": 277016.0299362895,
    "before_initial": 375544.049630229,
+   "first_head_final": 279585.73348047235,
+   "first_head_initial": 379673.35422568046,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ak.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 277016.0299362897,
@@ -83,10 +130,12 @@
    "target": 276800.0
   },
   {
-   "after_final": 4291952262.008485,
-   "after_initial": 10164993115.271332,
+   "after_final": 4291943123.127281,
+   "after_initial": 10164981942.309242,
    "before_final": 4356021081.678806,
    "before_initial": 10328150514.146229,
+   "first_head_final": 4291952262.008485,
+   "first_head_initial": 10164993115.271332,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ak.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 4356222233.307583,
@@ -96,10 +145,12 @@
    "target": 4309248341.877862
   },
   {
-   "after_final": 2471965.4104898837,
-   "after_initial": 3016826.2225929415,
+   "after_final": 2421655.094936556,
+   "after_initial": 2993246.70162014,
    "before_final": 2396784.9731620383,
    "before_initial": 2978561.9859936405,
+   "first_head_final": 2471965.4104898837,
+   "first_head_initial": 3016826.2225929415,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.az.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2396784.973162041,
@@ -109,10 +160,12 @@
    "target": 2397590.0
   },
   {
-   "after_final": 41207748165.57785,
-   "after_initial": 97511933834.40161,
+   "after_final": 41207688041.448524,
+   "after_initial": 97511885197.20145,
    "before_final": 42132168347.906815,
    "before_initial": 99203690124.20421,
+   "first_head_final": 41207748165.57785,
+   "first_head_initial": 97511933834.40161,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.az.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 42132260403.17559,
@@ -122,10 +175,12 @@
    "target": 42171384253.52608
   },
   {
-   "after_final": 879000.8729960725,
-   "after_initial": 906655.0616611361,
+   "after_final": 856349.6439324731,
+   "after_initial": 886393.4023956032,
    "before_final": 850098.3909175998,
    "before_initial": 880066.5685928569,
+   "first_head_final": 879000.8729960725,
+   "first_head_initial": 906655.0616611361,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ar.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 850098.3879873196,
@@ -135,10 +190,12 @@
    "target": 849700.0
   },
   {
-   "after_final": 12457918118.565567,
-   "after_initial": 18343645741.727448,
+   "after_final": 12457871343.47114,
+   "after_initial": 18343632396.00624,
    "before_final": 12740329328.153782,
    "before_initial": 18563560849.56643,
+   "first_head_final": 12457918118.565567,
+   "first_head_initial": 18343645741.727448,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ar.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 12716115353.388638,
@@ -148,10 +205,12 @@
    "target": 12535172435.027925
   },
   {
-   "after_final": 13805963.31905899,
-   "after_initial": 7588093.972767163,
+   "after_final": 13696760.827356167,
+   "after_initial": 7533401.015667985,
    "before_final": 13525359.928205539,
    "before_initial": 7482281.037384562,
+   "first_head_final": 13805963.31905899,
+   "first_head_initial": 7588093.972767163,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ca.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 13525359.904696086,
@@ -161,10 +220,12 @@
    "target": 13527790.0
   },
   {
-   "after_final": 342092349709.19226,
-   "after_initial": 329365436308.9944,
+   "after_final": 342092404800.6648,
+   "after_initial": 329365498253.9325,
    "before_final": 351106807650.8179,
    "before_initial": 338154517474.9813,
+   "first_head_final": 342092349709.19226,
+   "first_head_initial": 329365436308.9944,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ca.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 351016962887.7588,
@@ -174,10 +235,12 @@
    "target": 350431566607.70355
   },
   {
-   "after_final": 2300995.6178461425,
-   "after_initial": 3783318.7111591455,
+   "after_final": 2284374.9464431233,
+   "after_initial": 3756474.8361166078,
    "before_final": 2262854.1937119793,
    "before_initial": 3747848.3408009503,
+   "first_head_final": 2300995.6178461425,
+   "first_head_initial": 3783318.7111591455,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.co.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2262851.5025247475,
@@ -187,10 +250,12 @@
    "target": 2261490.0
   },
   {
-   "after_final": 46663583399.93445,
-   "after_initial": 100100278532.80582,
+   "after_final": 46663499553.493996,
+   "after_initial": 100100269675.20038,
    "before_final": 47789198630.53386,
    "before_initial": 101266690008.9082,
+   "first_head_final": 46663583399.93445,
+   "first_head_initial": 100100278532.80582,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.co.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 47753673542.850494,
@@ -200,10 +265,12 @@
    "target": 47702666772.59985
   },
   {
-   "after_final": 1407048.3124684182,
-   "after_initial": 2080457.5697786189,
+   "after_final": 1393826.9926471706,
+   "after_initial": 2068250.2489694364,
    "before_final": 1371551.329328301,
    "before_initial": 2049740.129893761,
+   "first_head_final": 1407048.3124684182,
+   "first_head_initial": 2080457.5697786189,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ct.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1371551.3275191456,
@@ -213,10 +280,12 @@
    "target": 1370440.0
   },
   {
-   "after_final": 39923165565.68034,
-   "after_initial": 61138092318.167984,
+   "after_final": 39923199419.7723,
+   "after_initial": 61138078058.82638,
    "before_final": 41048228916.77203,
    "before_initial": 62271319421.032455,
+   "first_head_final": 39923165565.68034,
+   "first_head_initial": 61138092318.167984,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ct.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 41048070613.191444,
@@ -226,10 +295,12 @@
    "target": 40918799361.943504
   },
   {
-   "after_final": 378363.4549716038,
-   "after_initial": 688208.5731384504,
+   "after_final": 375299.1181722846,
+   "after_initial": 684638.4759555571,
    "before_final": 367913.3855728491,
    "before_initial": 678276.6124620123,
+   "first_head_final": 378363.4549716038,
+   "first_head_initial": 688208.5731384504,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.de.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 367913.38557284937,
@@ -239,10 +310,12 @@
    "target": 368380.0
   },
   {
-   "after_final": 6071533047.229786,
-   "after_initial": 12249030993.86647,
+   "after_final": 6071530783.235849,
+   "after_initial": 12249036086.257029,
    "before_final": 6153344581.754021,
    "before_initial": 12381765336.234432,
+   "first_head_final": 6071533047.229786,
+   "first_head_initial": 12249030993.86647,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.de.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 6153409492.419023,
@@ -252,10 +325,12 @@
    "target": 6057451885.789696
   },
   {
-   "after_final": 280485.44220398937,
-   "after_initial": 165583.40490153764,
+   "after_final": 275949.5301024624,
+   "after_initial": 163677.85004408314,
    "before_final": 273523.3355222121,
    "before_initial": 163191.8260954878,
+   "first_head_final": 280485.44220398937,
+   "first_head_initial": 165583.40490153764,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.dc.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 273523.335522212,
@@ -265,10 +340,12 @@
    "target": 273270.0
   },
   {
-   "after_final": 9241070541.145777,
-   "after_initial": 7571310197.402799,
+   "after_final": 9241073043.120617,
+   "after_initial": 7571311319.536177,
    "before_final": 9454269721.931347,
    "before_initial": 7724256784.277231,
+   "first_head_final": 9241070541.145777,
+   "first_head_initial": 7571310197.402799,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.dc.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 9454104860.494911,
@@ -278,10 +355,12 @@
    "target": 9445016241.816174
   },
   {
-   "after_final": 7950082.05073843,
-   "after_initial": 4648015.437171111,
+   "after_final": 7853931.210114881,
+   "after_initial": 4607728.17553564,
    "before_final": 7709279.012464794,
    "before_initial": 4535145.444063764,
+   "first_head_final": 7950082.05073843,
+   "first_head_initial": 4648015.437171111,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.fl.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 7709279.0124647925,
@@ -291,10 +370,12 @@
    "target": 7709500.0
   },
   {
-   "after_final": 193152008726.1902,
-   "after_initial": 149412420948.98862,
+   "after_final": 193152015243.94177,
+   "after_initial": 149412405319.0454,
    "before_final": 200881555040.20248,
    "before_initial": 152542841430.1382,
+   "first_head_final": 193152008726.1902,
+   "first_head_initial": 149412420948.98862,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.fl.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 200374826813.12402,
@@ -304,10 +385,12 @@
    "target": 197128854854.2109
   },
   {
-   "after_final": 3371708.369577283,
-   "after_initial": 3550086.70116169,
+   "after_final": 3303419.2267885366,
+   "after_initial": 3505801.536022073,
    "before_final": 3283188.118864434,
    "before_initial": 3479466.4325644393,
+   "first_head_final": 3371708.369577283,
+   "first_head_initial": 3550086.70116169,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ga.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 3283188.1188644352,
@@ -317,10 +400,12 @@
    "target": 3285580.0
   },
   {
-   "after_final": 60287100690.080765,
-   "after_initial": 79953172508.81728,
+   "after_final": 60287123882.91997,
+   "after_initial": 79953193037.3588,
    "before_final": 61590092480.1093,
    "before_initial": 81361269289.54518,
+   "first_head_final": 60287100690.080765,
+   "first_head_initial": 79953172508.81728,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ga.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 61619650394.630165,
@@ -330,10 +415,12 @@
    "target": 61133519963.4042
   },
   {
-   "after_final": 513382.94141834613,
-   "after_initial": 514125.9426391878,
+   "after_final": 511050.83299142943,
+   "after_initial": 511978.25436869136,
    "before_final": 503992.3076579862,
    "before_initial": 510138.95575898245,
+   "first_head_final": 513382.94141834613,
+   "first_head_initial": 514125.9426391878,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.hi.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 502510.5449255567,
@@ -343,10 +430,12 @@
    "target": 501980.0
   },
   {
-   "after_final": 7868454581.599048,
-   "after_initial": 10312541790.34992,
+   "after_final": 7868450768.005278,
+   "after_initial": 10312540943.754892,
    "before_final": 8069627487.73482,
    "before_initial": 10569203717.978178,
+   "first_head_final": 7868454581.599048,
+   "first_head_initial": 10312541790.34992,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.hi.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 8063515922.676554,
@@ -356,10 +445,12 @@
    "target": 8054765477.542897
   },
   {
-   "after_final": 643320.6173120262,
-   "after_initial": 516663.2028329687,
+   "after_final": 642952.2117989769,
+   "after_initial": 513787.8813610686,
    "before_final": 620004.2462692226,
    "before_initial": 507081.44973859657,
+   "first_head_final": 643320.6173120262,
+   "first_head_initial": 516663.2028329687,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.id.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 620004.2462692222,
@@ -369,10 +460,12 @@
    "target": 620120.0
   },
   {
-   "after_final": 9996404078.982435,
-   "after_initial": 10622721891.900362,
+   "after_final": 9996400088.661613,
+   "after_initial": 10622717478.428593,
    "before_final": 10112114000.313204,
    "before_initial": 10763789797.532784,
+   "first_head_final": 9996404078.982435,
+   "first_head_initial": 10622721891.900362,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.id.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 9884365066.836882,
@@ -382,10 +475,12 @@
    "target": 9831828013.419443
   },
   {
-   "after_final": 4538044.2186120525,
-   "after_initial": 5342173.683822582,
+   "after_final": 4538034.418840323,
+   "after_initial": 5312437.458829233,
    "before_final": 4459455.548214591,
    "before_initial": 5275575.199653868,
+   "first_head_final": 4538044.2186120525,
+   "first_head_initial": 5342173.683822582,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.il.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 4459455.507157766,
@@ -395,10 +490,12 @@
    "target": 4458600.0
   },
   {
-   "after_final": 93329476878.84406,
-   "after_initial": 130138241419.69421,
+   "after_final": 93329467623.36726,
+   "after_initial": 130138231079.48523,
    "before_final": 94772745650.45126,
    "before_initial": 131984706951.72998,
+   "first_head_final": 93329476878.84406,
+   "first_head_initial": 130138241419.69421,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.il.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 94772798906.99434,
@@ -408,10 +505,12 @@
    "target": 94664168665.57489
   },
   {
-   "after_final": 2319212.379439246,
-   "after_initial": 2989782.1274760976,
+   "after_final": 2295519.7856954997,
+   "after_initial": 2942366.205412197,
    "before_final": 2257237.460654421,
    "before_initial": 2904310.8857992566,
+   "first_head_final": 2319212.379439246,
+   "first_head_initial": 2989782.1274760976,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.in.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2257237.460654421,
@@ -421,10 +520,12 @@
    "target": 2259290.0
   },
   {
-   "after_final": 33821528732.39547,
-   "after_initial": 51861058874.41198,
+   "after_final": 33821465566.999893,
+   "after_initial": 51861070966.53909,
    "before_final": 34221719071.05612,
    "before_initial": 52339808442.999084,
+   "first_head_final": 33821528732.39547,
+   "first_head_initial": 51861058874.41198,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.in.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 34221761701.05588,
@@ -434,10 +535,12 @@
    "target": 33130675106.05555
   },
   {
-   "after_final": 1131300.8496660448,
-   "after_initial": 1719161.469292849,
+   "after_final": 1131297.6393035548,
+   "after_initial": 1708817.5230928014,
    "before_final": 1103609.493348814,
    "before_initial": 1695919.9662158082,
+   "first_head_final": 1131300.8496660448,
+   "first_head_initial": 1719161.469292849,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ia.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1103609.4897655607,
@@ -447,10 +550,12 @@
    "target": 1103190.0
   },
   {
-   "after_final": 15943599979.14453,
-   "after_initial": 31534183547.12679,
+   "after_final": 15943603037.655342,
+   "after_initial": 31534166059.40157,
    "before_final": 16202832867.438475,
    "before_initial": 32000642643.442753,
+   "first_head_final": 15943599979.14453,
+   "first_head_initial": 31534183547.12679,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ia.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 16202783499.62594,
@@ -460,10 +565,12 @@
    "target": 16185615890.925987
   },
   {
-   "after_final": 995253.218770803,
-   "after_initial": 1359841.1911840967,
+   "after_final": 975901.7393204351,
+   "after_initial": 1339544.622385926,
    "before_final": 975534.1884203544,
    "before_initial": 1338651.051600148,
+   "first_head_final": 995253.218770803,
+   "first_head_initial": 1359841.1911840967,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ks.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 975534.1860575774,
@@ -473,10 +580,12 @@
    "target": 975220.0
   },
   {
-   "after_final": 15797841139.766075,
-   "after_initial": 40556833758.11594,
+   "after_final": 15797845930.658838,
+   "after_initial": 40556834807.09776,
    "before_final": 16079399114.249746,
    "before_initial": 41223261892.76649,
+   "first_head_final": 15797841139.766075,
+   "first_head_initial": 40556833758.11594,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ks.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 16079565645.154917,
@@ -486,10 +595,12 @@
    "target": 15759974048.182343
   },
   {
-   "after_final": 1365919.423981533,
-   "after_initial": 1947275.3080652473,
+   "after_final": 1358640.630544319,
+   "after_initial": 1927846.1622785095,
    "before_final": 1332088.3389904506,
    "before_initial": 1910972.614390315,
+   "first_head_final": 1365919.423981533,
+   "first_head_initial": 1947275.3080652473,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ky.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1332088.33899045,
@@ -499,10 +610,12 @@
    "target": 1345630.0
   },
   {
-   "after_final": 17952689206.219276,
-   "after_initial": 37361773749.932465,
+   "after_final": 17952712905.350708,
+   "after_initial": 37361802188.94658,
    "before_final": 18054982731.636898,
    "before_initial": 37731608581.02548,
+   "first_head_final": 17952689206.219276,
+   "first_head_initial": 37361773749.932465,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ky.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 18055573649.51799,
@@ -512,10 +625,12 @@
    "target": 17727015891.696617
   },
   {
-   "after_final": 1291720.03649339,
-   "after_initial": 1138609.8442962237,
+   "after_final": 1275093.6410999023,
+   "after_initial": 1121025.0088393125,
    "before_final": 1249840.3478808026,
    "before_initial": 1110690.8166441778,
+   "first_head_final": 1291720.03649339,
+   "first_head_initial": 1138609.8442962237,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.la.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1249840.347880802,
@@ -525,10 +640,12 @@
    "target": 1248850.0
   },
   {
-   "after_final": 19173425618.518032,
-   "after_initial": 25438007592.487465,
+   "after_final": 19173397829.46087,
+   "after_initial": 25437999701.35338,
    "before_final": 19590797260.351868,
    "before_initial": 25874456362.898808,
+   "first_head_final": 19173425618.518032,
+   "first_head_initial": 25438007592.487465,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.la.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 19590960999.507504,
@@ -538,10 +655,12 @@
    "target": 19568890442.21498
   },
   {
-   "after_final": 531508.9019288423,
-   "after_initial": 1009188.9223503724,
+   "after_final": 524295.6356427802,
+   "after_initial": 1002598.3490727919,
    "before_final": 521332.72454856546,
    "before_initial": 997187.6385237623,
+   "first_head_final": 531508.9019288423,
+   "first_head_initial": 1009188.9223503724,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.me.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 521332.7245485656,
@@ -551,10 +670,12 @@
    "target": 521240.0
   },
   {
-   "after_final": 7115943337.0888,
-   "after_initial": 21859664621.44383,
+   "after_final": 7115935283.882011,
+   "after_initial": 21859666374.833313,
    "before_final": 7245167951.49514,
    "before_initial": 22140010133.891567,
+   "first_head_final": 7115943337.0888,
+   "first_head_initial": 21859664621.44383,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.me.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 7244627566.079192,
@@ -564,10 +685,12 @@
    "target": 7240066689.862495
   },
   {
-   "after_final": 2362018.3174960082,
-   "after_initial": 4068671.225283609,
+   "after_final": 2322878.3611724866,
+   "after_initial": 4047254.104234734,
    "before_final": 2268075.461277431,
    "before_initial": 4013623.113575508,
+   "first_head_final": 2362018.3174960082,
+   "first_head_initial": 4068671.225283609,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.md.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2268075.46127743,
@@ -577,10 +700,12 @@
    "target": 2267520.0
   },
   {
-   "after_final": 46992791832.78591,
-   "after_initial": 107647937091.60101,
+   "after_final": 46992741007.1138,
+   "after_initial": 107647934031.57463,
    "before_final": 47651155033.83659,
    "before_initial": 109096892467.63548,
+   "first_head_final": 46992791832.78591,
+   "first_head_initial": 107647937091.60101,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.md.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 47651363809.934135,
@@ -590,10 +715,12 @@
    "target": 46357720558.855286
   },
   {
-   "after_final": 2784005.93626955,
-   "after_initial": 3548714.2159606055,
+   "after_final": 2760063.835278007,
+   "after_initial": 3522385.696842424,
    "before_final": 2735783.618795638,
    "before_initial": 3509765.111477512,
+   "first_head_final": 2784005.93626955,
+   "first_head_initial": 3548714.2159606055,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ma.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2735783.6157382103,
@@ -603,10 +730,12 @@
    "target": 2735480.0
   },
   {
-   "after_final": 75525264765.918,
-   "after_initial": 115679509675.01807,
+   "after_final": 75525262709.96431,
+   "after_initial": 115679533475.27028,
    "before_final": 77207369003.93535,
    "before_initial": 117157016206.71161,
+   "first_head_final": 75525264765.918,
+   "first_head_initial": 115679509675.01807,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ma.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 77182543797.59366,
@@ -616,10 +745,12 @@
    "target": 77043608048.40318
   },
   {
-   "after_final": 3484980.3789163353,
-   "after_initial": 4433896.0128068365,
+   "after_final": 3450606.822072885,
+   "after_initial": 4387770.088969855,
    "before_final": 3390849.9692702815,
    "before_initial": 4345970.6931957165,
+   "first_head_final": 3484980.3789163353,
+   "first_head_initial": 4433896.0128068365,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mi.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 3372772.6919252486,
@@ -629,10 +760,12 @@
    "target": 3365450.0
   },
   {
-   "after_final": 52843662610.5327,
-   "after_initial": 97797457525.65561,
+   "after_final": 52843703661.25781,
+   "after_initial": 97797537563.53137,
    "before_final": 53562492419.95729,
    "before_initial": 99224482651.5625,
+   "first_head_final": 52843662610.5327,
+   "first_head_initial": 97797457525.65561,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mi.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 53093965861.76208,
@@ -642,10 +775,12 @@
    "target": 53068112319.44674
   },
   {
-   "after_final": 2228464.3430914204,
-   "after_initial": 3462185.1583996844,
+   "after_final": 2215576.1791611123,
+   "after_initial": 3439478.573642427,
    "before_final": 2166702.983461418,
    "before_initial": 3406767.6547359386,
+   "first_head_final": 2228464.3430914204,
+   "first_head_initial": 3462185.1583996844,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mn.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2166702.7778471303,
@@ -655,10 +790,12 @@
    "target": 2169300.0
   },
   {
-   "after_final": 39000730962.8381,
-   "after_initial": 76586515818.13516,
+   "after_final": 39000765681.14878,
+   "after_initial": 76586570481.0719,
    "before_final": 39435865811.60133,
    "before_initial": 77462227841.40488,
+   "first_head_final": 39000730962.8381,
+   "first_head_initial": 76586515818.13516,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mn.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 39435417389.42684,
@@ -668,10 +805,12 @@
    "target": 39369961384.24622
   },
   {
-   "after_final": 795687.9211836966,
-   "after_initial": 827320.0383757183,
+   "after_final": 775624.8735093772,
+   "after_initial": 809609.6448371779,
    "before_final": 770962.9387033312,
    "before_initial": 803504.1076326321,
+   "first_head_final": 795687.9211836966,
+   "first_head_initial": 827320.0383757183,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ms.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 770962.9387033312,
@@ -681,10 +820,12 @@
    "target": 770100.0
   },
   {
-   "after_final": 9460222471.414463,
-   "after_initial": 14605498915.249874,
+   "after_final": 9460237978.506958,
+   "after_initial": 14605494605.760784,
    "before_final": 9646202055.535885,
    "before_initial": 14760434387.52192,
+   "first_head_final": 9460222471.414463,
+   "first_head_initial": 14605498915.249874,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ms.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 9646506653.607634,
@@ -694,10 +835,12 @@
    "target": 9618771819.392914
   },
   {
-   "after_final": 2033234.112851203,
-   "after_initial": 2747111.662873829,
+   "after_final": 2023712.3101912676,
+   "after_initial": 2727090.095869312,
    "before_final": 2023437.4250734434,
    "before_initial": 2717637.225818054,
+   "first_head_final": 2033234.112851203,
+   "first_head_initial": 2747111.662873829,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mo.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2023437.41499264,
@@ -707,10 +850,12 @@
    "target": 2023100.0
   },
   {
-   "after_final": 31610431078.039623,
-   "after_initial": 55271263419.607025,
+   "after_final": 31610532789.94986,
+   "after_initial": 55271285208.16095,
    "before_final": 32221908200.558723,
    "before_initial": 56292906797.082756,
+   "first_head_final": 31610431078.039623,
+   "first_head_initial": 55271263419.607025,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mo.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 32221240626.739098,
@@ -720,10 +865,12 @@
    "target": 31389937547.71974
   },
   {
-   "after_final": 398890.715348379,
-   "after_initial": 342142.277620654,
+   "after_final": 396941.9451612021,
+   "after_initial": 340842.24627608934,
    "before_final": 396941.8731574727,
    "before_initial": 339770.650255876,
+   "first_head_final": 398890.715348379,
+   "first_head_initial": 342142.277620654,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mt.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 395167.958663171,
@@ -733,10 +880,12 @@
    "target": 394610.0
   },
   {
-   "after_final": 6692153063.808293,
-   "after_initial": 6712995250.795371,
+   "after_final": 6692158744.668001,
+   "after_initial": 6713002283.450743,
    "before_final": 6874877978.638287,
    "before_initial": 6827139804.022672,
+   "first_head_final": 6692153063.808293,
+   "first_head_initial": 6712995250.795371,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.mt.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 6859545512.859661,
@@ -746,10 +895,12 @@
    "target": 6854395430.461566
   },
   {
-   "after_final": 697042.0131525303,
-   "after_initial": 892595.6727820241,
+   "after_final": 694455.8168750635,
+   "after_initial": 883456.0734115529,
    "before_final": 690928.0121278567,
    "before_initial": 882320.5725326056,
+   "first_head_final": 697042.0131525303,
+   "first_head_initial": 892595.6727820241,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ne.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 690928.0094132966,
@@ -759,10 +910,12 @@
    "target": 689550.0
   },
   {
-   "after_final": 11355370089.22949,
-   "after_initial": 25411951701.9722,
+   "after_final": 11355377681.903572,
+   "after_initial": 25411958560.933105,
    "before_final": 11538026365.386671,
    "before_initial": 25820923924.721333,
+   "first_head_final": 11355370089.22949,
+   "first_head_initial": 25411951701.9722,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ne.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 11537611321.123322,
@@ -772,10 +925,12 @@
    "target": 11165246987.429358
   },
   {
-   "after_final": 1130910.250980329,
-   "after_initial": 1393849.710133879,
+   "after_final": 1122873.040073359,
+   "after_initial": 1389213.2465366703,
    "before_final": 1108197.0556955063,
    "before_initial": 1380305.394364022,
+   "first_head_final": 1130910.250980329,
+   "first_head_initial": 1393849.710133879,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nv.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1108197.0556955049,
@@ -785,10 +940,12 @@
    "target": 1107080.0
   },
   {
-   "after_final": 22887448218.629967,
-   "after_initial": 32541090000.209503,
+   "after_final": 22887469627.92808,
+   "after_initial": 32541080929.47081,
    "before_final": 23636360234.941025,
    "before_initial": 33038024973.69873,
+   "first_head_final": 22887448218.629967,
+   "first_head_initial": 32541090000.209503,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nv.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 23625733785.534027,
@@ -798,10 +955,12 @@
    "target": 23614292825.64501
   },
   {
-   "after_final": 587045.4629141625,
-   "after_initial": 779799.9683532917,
+   "after_final": 585892.43204446,
+   "after_initial": 778311.7709252951,
    "before_final": 579192.8994649077,
    "before_initial": 772578.2493685586,
+   "first_head_final": 587045.4629141625,
+   "first_head_initial": 779799.9683532917,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nh.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 579192.8994649082,
@@ -811,10 +970,12 @@
    "target": 580430.0
   },
   {
-   "after_final": 12168647239.19526,
-   "after_initial": 18136045977.1048,
+   "after_final": 12168642093.84031,
+   "after_initial": 18136049773.641155,
    "before_final": 12374910032.840244,
    "before_initial": 18352522259.94361,
+   "first_head_final": 12168647239.19526,
+   "first_head_initial": 18136045977.1048,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nh.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 12374767807.638924,
@@ -824,10 +985,12 @@
    "target": 12362313134.231022
   },
   {
-   "after_final": 3508034.3927103737,
-   "after_initial": 5739338.527091231,
+   "after_final": 3491257.2846496874,
+   "after_initial": 5706683.531422202,
    "before_final": 3432834.076144886,
    "before_initial": 5648810.674721455,
+   "first_head_final": 3508034.3927103737,
+   "first_head_initial": 5739338.527091231,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nj.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 3432834.057066056,
@@ -837,10 +1000,12 @@
    "target": 3433940.0
   },
   {
-   "after_final": 87042944776.2404,
-   "after_initial": 182054078577.8548,
+   "after_final": 87042957623.43283,
+   "after_initial": 182054100977.11896,
    "before_final": 88542094161.71321,
    "before_initial": 185254779441.53278,
+   "first_head_final": 87042944776.2404,
+   "first_head_initial": 182054078577.8548,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nj.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 88541864297.62085,
@@ -850,10 +1015,12 @@
    "target": 88576650054.85966
   },
   {
-   "after_final": 656758.8877668326,
-   "after_initial": 649738.6295139537,
+   "after_final": 653863.3249659009,
+   "after_initial": 638577.3863231612,
    "before_final": 644652.555647684,
    "before_initial": 636593.4048994965,
+   "first_head_final": 656758.8877668326,
+   "first_head_initial": 649738.6295139537,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nm.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 644652.5556476844,
@@ -863,10 +1030,12 @@
    "target": 644690.0
   },
   {
-   "after_final": 8176981476.869189,
-   "after_initial": 11900515116.276794,
+   "after_final": 8176976333.059989,
+   "after_initial": 11900517396.666325,
    "before_final": 8299127403.618131,
    "before_initial": 12061909828.241884,
+   "first_head_final": 8176981476.869189,
+   "first_head_initial": 11900515116.276794,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nm.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 8299121062.774292,
@@ -876,10 +1045,12 @@
    "target": 8192492969.262218
   },
   {
-   "after_final": 7100085.64483303,
-   "after_initial": 7531394.999256145,
+   "after_final": 7034601.805674221,
+   "after_initial": 7438114.387494906,
    "before_final": 6942488.214779202,
    "before_initial": 7387573.481183138,
+   "first_head_final": 7100085.64483303,
+   "first_head_initial": 7531394.999256145,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ny.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 6942488.21320019,
@@ -889,10 +1060,12 @@
    "target": 6941530.0
   },
   {
-   "after_final": 184816369518.2552,
-   "after_initial": 209045439909.17337,
+   "after_final": 184816185673.91782,
+   "after_initial": 209045495996.7474,
    "before_final": 189207117297.81744,
    "before_initial": 211299451194.71292,
+   "first_head_final": 184816369518.2552,
+   "first_head_initial": 209045439909.17337,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ny.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 189152277396.7759,
@@ -902,10 +1075,12 @@
    "target": 188902907233.79538
   },
   {
-   "after_final": 3560847.0440224158,
-   "after_initial": 3468706.3938392643,
+   "after_final": 3516633.468161743,
+   "after_initial": 3438444.746707122,
    "before_final": 3472692.7087851595,
    "before_initial": 3395487.2822615225,
+   "first_head_final": 3560847.0440224158,
+   "first_head_initial": 3468706.3938392643,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nc.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 3472692.708785156,
@@ -915,10 +1090,12 @@
    "target": 3475250.0
   },
   {
-   "after_final": 60032901540.8719,
-   "after_initial": 90299550203.40274,
+   "after_final": 60033020882.279465,
+   "after_initial": 90299565776.86374,
    "before_final": 61032081184.15732,
    "before_initial": 91725807464.71414,
+   "first_head_final": 60032901540.8719,
+   "first_head_initial": 90299550203.40274,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nc.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 60463983696.014015,
@@ -928,10 +1105,12 @@
    "target": 60212634784.23285
   },
   {
-   "after_final": 285040.8074081023,
-   "after_initial": 260226.1183109059,
+   "after_final": 285040.79193894716,
+   "after_initial": 259668.72002502615,
    "before_final": 282885.6916970003,
    "before_initial": 259136.39123691115,
+   "first_head_final": 285040.8074081023,
+   "first_head_initial": 260226.1183109059,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nd.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 282885.6916970005,
@@ -941,10 +1120,12 @@
    "target": 282580.0
   },
   {
-   "after_final": 4956198223.954288,
-   "after_initial": 6082724813.1760025,
+   "after_final": 4956201245.028378,
+   "after_initial": 6082727133.663542,
    "before_final": 5005982897.245016,
    "before_initial": 6161105754.82395,
+   "first_head_final": 4956198223.954288,
+   "first_head_initial": 6082724813.1760025,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.nd.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 5005902927.91548,
@@ -954,10 +1135,12 @@
    "target": 4906998853.6153
   },
   {
-   "after_final": 4224891.588797682,
-   "after_initial": 4682213.356681803,
+   "after_final": 4194136.597194547,
+   "after_initial": 4646124.148645349,
    "before_final": 4131143.6588236857,
    "before_initial": 4583267.665084083,
+   "first_head_final": 4224891.588797682,
+   "first_head_initial": 4682213.356681803,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.oh.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 4131143.656114818,
@@ -967,10 +1150,12 @@
    "target": 4129590.0
   },
   {
-   "after_final": 60478476123.4562,
-   "after_initial": 104677549921.10019,
+   "after_final": 60478519044.84726,
+   "after_initial": 104677549188.44489,
    "before_final": 61253403984.795296,
    "before_initial": 105738771086.76266,
+   "first_head_final": 60478476123.4562,
+   "first_head_initial": 104677549921.10019,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.oh.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 61253596476.18449,
@@ -980,10 +1165,12 @@
    "target": 60739290381.10182
   },
   {
-   "after_final": 1196553.2795958547,
-   "after_initial": 1353681.543440214,
+   "after_final": 1167189.4799876562,
+   "after_initial": 1338309.6550958597,
    "before_final": 1140378.563492875,
    "before_initial": 1322695.2824631184,
+   "first_head_final": 1196553.2795958547,
+   "first_head_initial": 1353681.543440214,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ok.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1140378.5634928767,
@@ -993,10 +1180,12 @@
    "target": 1139640.0
   },
   {
-   "after_final": 16121087130.363071,
-   "after_initial": 32656552740.246796,
+   "after_final": 16121067082.002361,
+   "after_initial": 32656541538.58036,
    "before_final": 16539675103.433544,
    "before_initial": 33139684009.13001,
+   "first_head_final": 16121087130.363071,
+   "first_head_initial": 32656552740.246796,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ok.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 16555954619.678932,
@@ -1006,10 +1195,12 @@
    "target": 16539515258.827742
   },
   {
-   "after_final": 1552171.502648484,
-   "after_initial": 2208565.073356604,
+   "after_final": 1538641.1026711673,
+   "after_initial": 2193859.5837501497,
    "before_final": 1514002.2992684992,
    "before_initial": 2171640.9984852835,
+   "first_head_final": 1552171.502648484,
+   "first_head_initial": 2208565.073356604,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.or.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1514002.299268498,
@@ -1019,10 +1210,12 @@
    "target": 1514310.0
   },
   {
-   "after_final": 24458903030.74823,
-   "after_initial": 44520989955.31311,
+   "after_final": 24458926187.72209,
+   "after_initial": 44520968980.55817,
    "before_final": 24908881836.31516,
    "before_initial": 45146152863.42107,
+   "first_head_final": 24458903030.74823,
+   "first_head_initial": 44520989955.31311,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.or.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 24853232899.109272,
@@ -1032,10 +1225,12 @@
    "target": 24790763652.392044
   },
   {
-   "after_final": 4642614.421135874,
-   "after_initial": 6593641.519255688,
+   "after_final": 4590829.07399529,
+   "after_initial": 6536861.7919769185,
    "before_final": 4567536.71170011,
    "before_initial": 6513176.312512059,
+   "first_head_final": 4642614.421135874,
+   "first_head_initial": 6593641.519255688,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.pa.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 4553402.08083714,
@@ -1045,10 +1240,12 @@
    "target": 4551610.0
   },
   {
-   "after_final": 81922255914.9478,
-   "after_initial": 148973468842.2817,
+   "after_final": 81922221788.38416,
+   "after_initial": 148973454037.81122,
    "before_final": 83128740303.22845,
    "before_initial": 150850756056.2309,
+   "first_head_final": 81922255914.9478,
+   "first_head_initial": 148973468842.2817,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.pa.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 83068536714.02283,
@@ -1058,10 +1255,12 @@
    "target": 82932536372.31842
   },
   {
-   "after_final": 426132.4555124063,
-   "after_initial": 771781.5762261197,
+   "after_final": 423630.6711874836,
+   "after_initial": 767302.1488573148,
    "before_final": 417765.6045450964,
    "before_initial": 764413.9952143845,
+   "first_head_final": 426132.4555124063,
+   "first_head_initial": 771781.5762261197,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ri.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 417758.21699106775,
@@ -1071,10 +1270,12 @@
    "target": 418010.0
   },
   {
-   "after_final": 7009829020.108568,
-   "after_initial": 17319727056.368137,
+   "after_final": 7009853612.587781,
+   "after_initial": 17319742861.87444,
    "before_final": 7122728299.996259,
    "before_initial": 17507938107.634315,
+   "first_head_final": 7009829020.108568,
+   "first_head_initial": 17319727056.368137,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ri.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 7122729130.449219,
@@ -1084,10 +1285,12 @@
    "target": 7124576945.396854
   },
   {
-   "after_final": 1765565.109387584,
-   "after_initial": 1759182.6612340687,
+   "after_final": 1753851.888861476,
+   "after_initial": 1738407.4119674903,
    "before_final": 1703979.5654089851,
    "before_initial": 1716220.3314662466,
+   "first_head_final": 1765565.109387584,
+   "first_head_initial": 1759182.6612340687,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.sc.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1703979.565408983,
@@ -1097,10 +1300,12 @@
    "target": 1705690.0
   },
   {
-   "after_final": 26603559882.929115,
-   "after_initial": 49015250965.05656,
+   "after_final": 26603582336.945637,
+   "after_initial": 49015239542.700905,
    "before_final": 26945586409.817215,
    "before_initial": 49904655126.53101,
+   "first_head_final": 26603559882.929115,
+   "first_head_initial": 49015250965.05656,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.sc.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 26924767323.01017,
@@ -1110,10 +1315,12 @@
    "target": 26695664386.068405
   },
   {
-   "after_final": 336135.542970531,
-   "after_initial": 455936.96794285526,
+   "after_final": 329495.3400420876,
+   "after_initial": 451483.14620207436,
    "before_final": 322983.43184772163,
    "before_initial": 445955.9588377671,
+   "first_head_final": 336135.542970531,
+   "first_head_initial": 455936.96794285526,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.sd.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 322983.43096879206,
@@ -1123,10 +1330,12 @@
    "target": 323030.0
   },
   {
-   "after_final": 5575819353.578022,
-   "after_initial": 10640635768.8875,
+   "after_final": 5575821639.485369,
+   "after_initial": 10640645311.058495,
    "before_final": 5666933613.004134,
    "before_initial": 10782143539.755291,
+   "first_head_final": 5575819353.578022,
+   "first_head_initial": 10640635768.8875,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.sd.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 5661207975.07477,
@@ -1136,10 +1345,12 @@
    "target": 5547135414.617111
   },
   {
-   "after_final": 2306483.4381468254,
-   "after_initial": 2413072.5495567033,
+   "after_final": 2297900.7994123185,
+   "after_initial": 2382629.632891734,
    "before_final": 2273753.73122003,
    "before_initial": 2362456.845485435,
+   "first_head_final": 2306483.4381468254,
+   "first_head_initial": 2413072.5495567033,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.tn.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2273753.7312200274,
@@ -1149,10 +1360,12 @@
    "target": 2274400.0
   },
   {
-   "after_final": 38439986406.935394,
-   "after_initial": 58906529563.07976,
+   "after_final": 38440023389.80431,
+   "after_initial": 58906532725.05559,
    "before_final": 39453016678.09361,
    "before_initial": 59994667355.28535,
+   "first_head_final": 38439986406.935394,
+   "first_head_initial": 58906529563.07976,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.tn.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 39343221694.29003,
@@ -1162,10 +1375,12 @@
    "target": 39334518118.98765
   },
   {
-   "after_final": 9500734.311393943,
-   "after_initial": 5109793.249874133,
+   "after_final": 9428195.727109842,
+   "after_initial": 5046318.601374242,
    "before_final": 9201740.063586079,
    "before_initial": 4986945.111278286,
+   "first_head_final": 9500734.311393943,
+   "first_head_initial": 5109793.249874133,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.tx.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 9181555.949612297,
@@ -1175,10 +1390,12 @@
    "target": 9180060.0
   },
   {
-   "after_final": 201237797513.19287,
-   "after_initial": 198956674073.61145,
+   "after_final": 201237845478.5866,
+   "after_initial": 198956710019.66132,
    "before_final": 206990863323.04575,
    "before_initial": 204176098803.69342,
+   "first_head_final": 201237797513.19287,
+   "first_head_initial": 198956674073.61145,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.tx.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 205096141690.66895,
@@ -1188,10 +1405,12 @@
    "target": 203384109423.58032
   },
   {
-   "after_final": 1121412.1478489235,
-   "after_initial": 1233063.6729605075,
+   "after_final": 1113696.9729126263,
+   "after_initial": 1219946.8062954335,
    "before_final": 1110118.7849723129,
    "before_initial": 1203284.1339551304,
+   "first_head_final": 1121412.1478489235,
+   "first_head_initial": 1233063.6729605075,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ut.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 1110118.7846835095,
@@ -1201,10 +1420,12 @@
    "target": 1107830.0
   },
   {
-   "after_final": 20207341707.81839,
-   "after_initial": 33099242488.268574,
+   "after_final": 20207348713.71943,
+   "after_initial": 33099244633.084824,
    "before_final": 20805792715.005997,
    "before_initial": 33734557943.77871,
+   "first_head_final": 20207341707.81839,
+   "first_head_initial": 33099242488.268574,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.ut.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 20806188800.092434,
@@ -1214,10 +1435,12 @@
    "target": 20188251307.460217
   },
   {
-   "after_final": 251851.52531491648,
-   "after_initial": 183315.5787069742,
+   "after_final": 250208.5116705547,
+   "after_initial": 181859.25079607885,
    "before_final": 247034.45945522413,
    "before_initial": 180209.9779738363,
+   "first_head_final": 251851.52531491648,
+   "first_head_initial": 183315.5787069742,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.vt.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 247034.45945522405,
@@ -1227,10 +1450,12 @@
    "target": 246930.0
   },
   {
-   "after_final": 3872881552.611575,
-   "after_initial": 3982646297.8419833,
+   "after_final": 3872878906.7780156,
+   "after_initial": 3982643181.1065826,
    "before_final": 3932902409.281412,
    "before_initial": 4059740066.2583704,
+   "first_head_final": 3872881552.611575,
+   "first_head_initial": 3982646297.8419833,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.vt.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 3921879240.1586733,
@@ -1240,10 +1465,12 @@
    "target": 3746361876.53003
   },
   {
-   "after_final": 3165416.29208548,
-   "after_initial": 4163700.040765479,
+   "after_final": 3153279.839985677,
+   "after_initial": 4132445.98328265,
    "before_final": 3075939.092530067,
    "before_initial": 4077868.5649596755,
+   "first_head_final": 3165416.29208548,
+   "first_head_initial": 4163700.040765479,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.va.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 3075939.0862108455,
@@ -1253,10 +1480,12 @@
    "target": 3077710.0
   },
   {
-   "after_final": 64102017549.75679,
-   "after_initial": 113799077284.32901,
+   "after_final": 64102062190.47444,
+   "after_initial": 113799052594.55258,
    "before_final": 65301939853.69307,
    "before_initial": 115279103837.33545,
+   "first_head_final": 64102017549.75679,
+   "first_head_initial": 113799077284.32901,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.va.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 65301690542.03307,
@@ -1266,10 +1495,12 @@
    "target": 64869495112.40192
   },
   {
-   "after_final": 2978449.467821948,
-   "after_initial": 3624699.116495152,
+   "after_final": 2960972.083462192,
+   "after_initial": 3606134.787939592,
    "before_final": 2934140.603852541,
    "before_initial": 3584067.162087406,
+   "first_head_final": 2978449.467821948,
+   "first_head_initial": 3624699.116495152,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wa.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2934140.485627648,
@@ -1279,10 +1510,12 @@
    "target": 2936700.0
   },
   {
-   "after_final": 67325774007.02698,
-   "after_initial": 98855759691.17763,
+   "after_final": 67325715714.52562,
+   "after_initial": 98855751680.59329,
    "before_final": 68852827030.42117,
    "before_initial": 100977111626.45734,
+   "first_head_final": 67325774007.02698,
+   "first_head_initial": 98855759691.17763,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wa.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 68835440426.87242,
@@ -1292,10 +1525,12 @@
    "target": 68875522936.54782
   },
   {
-   "after_final": 542661.5651547558,
-   "after_initial": 462254.5530711663,
+   "after_final": 542645.5373893521,
+   "after_initial": 460189.6373167971,
    "before_final": 530060.4772170088,
    "before_initial": 456017.92419369746,
+   "first_head_final": 542661.5651547558,
+   "first_head_initial": 462254.5530711663,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wv.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 530060.4761375226,
@@ -1305,10 +1540,12 @@
    "target": 529960.0
   },
   {
-   "after_final": 6004633171.583651,
-   "after_initial": 9828238406.450472,
+   "after_final": 6004630883.106836,
+   "after_initial": 9828244581.56004,
    "before_final": 6080136100.62235,
    "before_initial": 9958350756.981762,
+   "first_head_final": 6004633171.583651,
+   "first_head_initial": 9828238406.450472,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wv.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 6080134822.622212,
@@ -1318,10 +1555,12 @@
    "target": 6080770766.909053
   },
   {
-   "after_final": 2246738.079845573,
-   "after_initial": 3395561.848285947,
+   "after_final": 2246496.250207909,
+   "after_initial": 3375155.07934522,
    "before_final": 2210457.7447202234,
    "before_initial": 3343828.067504513,
+   "first_head_final": 2246738.079845573,
+   "first_head_initial": 3395561.848285947,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wi.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 2199292.755289854,
@@ -1331,10 +1570,12 @@
    "target": 2200150.0
   },
   {
-   "after_final": 35271605023.40172,
-   "after_initial": 80737437691.86081,
+   "after_final": 35271611685.10771,
+   "after_initial": 80737473829.90997,
    "before_final": 35696350537.44564,
    "before_initial": 81959565361.81996,
+   "first_head_final": 35271605023.40172,
+   "first_head_initial": 80737437691.86081,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wi.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 35012759315.91826,
@@ -1344,10 +1585,12 @@
    "target": 34674400945.06985
   },
   {
-   "after_final": 209628.52516222492,
-   "after_initial": 153303.75293147238,
+   "after_final": 209025.15523722922,
+   "after_initial": 152162.66955725232,
    "before_final": 207393.4415360539,
    "before_initial": 150803.0811797303,
+   "first_head_final": 209628.52516222492,
+   "first_head_initial": 153303.75293147238,
    "indicator": true,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wy.all.income_tax_liability_returns@2024",
    "recorded_final_estimate": 207393.44153605393,
@@ -1357,10 +1600,12 @@
    "target": 207250.0
   },
   {
-   "after_final": 4699948096.511725,
-   "after_initial": 3370235854.669462,
+   "after_final": 4699941948.081131,
+   "after_initial": 3370237441.425806,
    "before_final": 4909399730.145619,
    "before_initial": 3437575118.156126,
+   "first_head_final": 4699948096.511725,
+   "first_head_initial": 3370235854.669462,
    "indicator": false,
    "name": "irs_soi.ty2022.historic_table_2.state_broad.wy.all.income_tax_liability_amount@2024",
    "recorded_final_estimate": 4909392815.881507,

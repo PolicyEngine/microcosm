@@ -341,50 +341,80 @@ SOI_VARIABLE_MAP: dict[str, str] = {
 }
 
 #: SOI concepts that no single locked PolicyEngine-US variable carries. Each
-#: is ``minuend - subtrahend`` per tax unit. The release tool
-#: (``tools/build_us_fiscal_refresh_release.py``) materializes the difference
-#: and takes its positive part as for every SOI column, and
-#: ``microcosm.data.compatibility_recertification`` scores the same
-#: difference from its own copy of this register, which a build test holds
-#: equal to this one. A concept here is never also a SOI_VARIABLE_MAP key.
+#: maps to ``(minuend, subtrahend)``, and a tax unit's value follows Form
+#: 1040's rule for a line that subtracts one amount from another: the minuend
+#: less the subtrahend, floored at zero, rounded to whole dollars
+#: (:func:`soi_difference_concept_values`). The release tool
+#: (``tools/build_us_fiscal_refresh_release.py``) materializes that value, and
+#: ``microcosm.data.compatibility_recertification`` scores the same rule from
+#: its own copy of this register, which a build test holds equal to this one.
+#: A concept here is never also a SOI_VARIABLE_MAP key.
 #:
 #: ``income_tax_after_nonrefundable_credits`` is SOI's "income tax after
 #: credits", A06500 and N06500 in Historic Table 2 and the district file.
 #: SOI's guides place it at Form 1040 line 22 for TY2021 through TY2023, line
-#: 13 for TY2018 and line 56 for TY2017: income tax before credits (A05800) less
-#: total tax credits (A07100), which leave out the earned income credit and
-#: the refundable education credit. In the TY2022 Historic Table 2 file,
-#: A05800 - A07100 falls short of A06500 by $1.75M of $2,105B nationally, by
-#: at most $0.38M in any AGI class and by at most $0.33M in any state; line
-#: 22's zero floor accounts for the sign. So the concept comes before every
-#: refundable credit and leaves out the Schedule 2 Part II taxes (line 23).
-#: In policyengine-us 2.2.1 the same quantity is ``income_tax_before_credits``
-#: less ``income_tax_capped_non_refundable_credits``:
+#: 13 for TY2018 and line 56 for TY2017: income tax before credits (A05800,
+#: line 18) less total tax credits (A07100, line 21), which leave out the
+#: earned income credit and the refundable education credit, floored at zero.
+#: In the TY2022 Historic Table 2 file, A05800 - A07100 falls short of A06500
+#: by $1.75M of $2,105B nationally, by at most $0.38M in any AGI class and by
+#: at most $0.33M in any state or other area; line 22's zero floor accounts
+#: for the sign. So the concept comes before every refundable credit and
+#: leaves out the Schedule 2 Part II taxes (line 23).
+#:
+#: In policyengine-us 2.2.1 line 18 is ``income_tax_before_credits`` and line
+#: 21's credits are ``income_tax_non_refundable_credits``, read before the
+#: engine caps them at the tax. The register reads the uncapped credits on
+#: purpose. ``income_tax_capped_non_refundable_credits`` equals
+#: ``min(income_tax_before_credits, income_tax_non_refundable_credits)`` only
+#: in exact arithmetic: the engine computes it as ``credits - (credits -
+#: min(tax, credits))`` in float32, so where the credits exceed twice the tax,
+#: tax before credits less the capped credits can miss zero by up to half a
+#: float32 step of the credits, and when it lands above zero it counts a unit
+#: that owes nothing as a return with tax. ``max(tax - credits, 0)`` is
+#: positive exactly when the engine's tax exceeds its credits. The engine also
+#: limits most credits one by one to the tax that earlier credits leave (the
+#: ``*_credit_limit`` variables), in float32, so credits that use up the tax
+#: can still leave a residue of a few float32 steps of the tax. Rounding to
+#: whole dollars, which Form 1040's instructions allow, clears any residue
+#: under $0.50, which is at least three float32 steps wherever tax before
+#: credits is under $2.09M.
+#:
 #: ``income_tax_before_refundable_credits`` adds the net investment income
 #: tax, the recapture of investment credit, unreported payroll tax and the
-#: qualified retirement penalty to it, and ``income_tax`` then subtracts the
-#: refundable credits. The engine scenario test
-#: ``test_us_soi_income_tax_concept`` pins both identities. The
-#: engine has no variable for the excess advance premium tax credit
-#: repayment (A05780, $6.93B in TY2022), which SOI's income tax before
-#: credits includes with the AMT (Schedule 2 line 3), so both income tax
-#: rows miss that amount.
+#: qualified retirement penalty to tax before credits less the capped
+#: credits, and ``income_tax`` then subtracts the refundable credits. The
+#: engine scenario test ``test_us_soi_income_tax_concept`` pins those
+#: identities and the cap. Two gaps between the engine and SOI's columns run
+#: in opposite directions. The engine has no variable for the excess advance
+#: premium tax credit repayment (A05780, $6.93B in TY2022, 0.33% of A06500),
+#: which SOI's income tax before credits includes with the AMT (Schedule 2
+#: line 3), so the engine's line 22 misses up to that amount. And its
+#: nonrefundable credits leave out the general business credit, the prior-year
+#: minimum tax credit, the adoption credit and the mortgage interest credit,
+#: which A07100 includes. A07100 less the six credits Historic Table 2 itemizes
+#: (A07300, A07180, A07230, A07240, A07225, A07260) leaves $11.71B in TY2022,
+#: 0.56% of A06500 and an upper bound on those four, so the engine's line 22
+#: can exceed SOI's by up to that amount.
 SOI_DIFFERENCE_CONCEPTS: dict[str, tuple[str, str]] = {
     "income_tax_after_nonrefundable_credits": (
         "income_tax_before_credits",
-        "income_tax_capped_non_refundable_credits",
+        "income_tax_non_refundable_credits",
     ),
 }
 
 
 def soi_difference_concept_values(minuend, subtrahend):
-    """A ``SOI_DIFFERENCE_CONCEPTS`` concept per tax unit: ``minuend - subtrahend``.
+    """A ``SOI_DIFFERENCE_CONCEPTS`` concept per tax unit.
 
-    Both arguments hold one value per tax unit, in the same order. The release
-    tool takes the positive part of the result, as for every SOI column, and
+    The value is ``minuend - subtrahend`` floored at zero and rounded half up
+    to whole dollars, as Form 1040 computes line 22 from lines 18 and 21 and
+    lets filers round. Both arguments hold one value per tax unit, in the same
+    order. The release tool reads the result as every SOI column's value, so
+    a returns row counts a unit exactly when its rounded value reaches $1.
     ``microcosm.data.compatibility_recertification.combine_metric_values``
-    evaluates the same difference for ``combine = "difference"``; a build test
-    holds the two equal.
+    evaluates the same rule for ``combine = "positive_whole_dollar_difference"``,
+    and a build test holds the two equal.
     """
 
     import numpy as np
@@ -396,7 +426,7 @@ def soi_difference_concept_values(minuend, subtrahend):
             "A SOI difference concept takes one minuend and one subtrahend value "
             f"per tax unit; got shapes {minuend.shape} and {subtrahend.shape}."
         )
-    return minuend - subtrahend
+    return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
 
 
 _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = {

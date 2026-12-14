@@ -1332,7 +1332,8 @@ class DriftMetric:
     tax-unit metric is first summed to the tax unit), except ``combine =
     "nonrefundable_ctc"``, which is ``max(min(ctc, ctc_limiting_tax_liability),
     0)`` as the release tool scores the SOI CTC rows, ``combine =
-    "difference"``, which is the first variable less the second, as the
+    "positive_whole_dollar_difference"``, which is the first variable less the
+    second, floored at zero and rounded half up to whole dollars, as the
     release tool scores a ``SOI_DIFFERENCE_CONCEPTS`` row, and ``combine =
     "part_b_irmaa"``, which is ``(gross_medicare_part_b_premium_if_enrolled -
     base_part_b_premium) * medicare_enrolled``. :func:`combine_metric_values`
@@ -1503,24 +1504,25 @@ _LOSS_SOURCES = frozenset(
 
 
 #: SOI concepts the release tool scores as one engine variable less another,
-#: per tax unit. Copied from
+#: per tax unit, floored at zero and rounded to whole dollars. Copied from
 #: ``microcosm.build.us_runtime.fiscal_targets.SOI_DIFFERENCE_CONCEPTS`` (a
 #: build test holds them equal), whose comment gives each concept's SOI
-#: definition. A release built before a concept joined this register names
-#: its own ``source_variable`` and scores as that row's release tool did.
+#: definition and why the rule rounds. A release built before a concept joined
+#: this register names its own ``source_variable`` and scores as that row's
+#: release tool did.
 SOI_DIFFERENCE_CONCEPTS: dict[str, tuple[str, str]] = {
     "income_tax_after_nonrefundable_credits": (
         "income_tax_before_credits",
-        "income_tax_capped_non_refundable_credits",
+        "income_tax_non_refundable_credits",
     ),
 }
 #: The values :attr:`DriftMetric.combine` takes, each with the number of
 #: variables it reads (``None`` for any number).
 COMBINE_MODES: dict[str, int | None] = {
     "add": None,
-    "difference": 2,
     "nonrefundable_ctc": 2,
     "part_b_irmaa": 3,
+    "positive_whole_dollar_difference": 2,
 }
 
 
@@ -1528,9 +1530,10 @@ def combine_metric_values(combine: str, arrays: Sequence):
     """One value per unit from a metric's per-unit variable arrays.
 
     ``arrays`` holds one array per entry of :attr:`DriftMetric.variables`, in
-    that order, each already summed to the metric's entity. An unknown mode or
-    the wrong number of arrays raises, so a scorer never adds the variables of
-    a row whose release tool combined them some other way.
+    that order, each already summed to the metric's entity. An unknown mode,
+    the wrong number of arrays or arrays of different shapes raise, so a
+    scorer never adds the variables of a row whose release tool combined them
+    some other way, and never broadcasts one unit's value across others.
     """
 
     import numpy as np
@@ -1540,16 +1543,24 @@ def combine_metric_values(combine: str, arrays: Sequence):
     arrays = [np.asarray(array, dtype=np.float64) for array in arrays]
     expected = COMBINE_MODES[combine]
     if not arrays or (expected is not None and len(arrays) != expected):
+        wanted = (
+            "at least one variable" if expected is None else f"{expected} variables"
+        )
+        raise ValueError(f"combine mode {combine!r} reads {wanted}, not {len(arrays)}")
+    shapes = [array.shape for array in arrays]
+    if len(set(shapes)) != 1:
         raise ValueError(
-            f"combine mode {combine!r} reads {expected or 'at least one'} "
-            f"variables, not {len(arrays)}"
+            f"combine mode {combine!r} takes one value per unit from each "
+            f"variable; got shapes {shapes}"
         )
     if combine == "nonrefundable_ctc":
         ctc, limit = arrays
         return np.maximum(np.minimum(ctc, limit), 0.0)
-    if combine == "difference":
+    if combine == "positive_whole_dollar_difference":
+        # fiscal_targets.soi_difference_concept_values: Form 1040 line 22 from
+        # lines 18 and 21, floored at zero and rounded half up.
         minuend, subtrahend = arrays
-        return minuend - subtrahend
+        return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
     if combine == "part_b_irmaa":
         gross, base, enrolled = arrays
         return (gross - base) * enrolled
@@ -1645,7 +1656,7 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
         # which this module does not reproduce.
         if variables != SOI_DIFFERENCE_CONCEPTS[source_variable]:
             return None
-        combine = "difference"
+        combine = "positive_whole_dollar_difference"
     return DriftMetric(
         f"target:{name}",
         str(metadata.get("diagnostic_target_label") or name),
@@ -1747,7 +1758,10 @@ VARIANT_WITHOUT_NEWLY_READ = "without_newly_read_inputs"
 
 
 #: Recorded by the tool's scorer; bump with any change to how it scores.
-SCORING_METHOD = "household_batched_country_loader"
+#: ``_v2`` scores ``SOI_DIFFERENCE_CONCEPTS`` rows (microcosm#1539), which an
+#: earlier scorer would have scored as the sum of their two variables, so its
+#: score documents must not pass for this scorer's.
+SCORING_METHOD = "household_batched_country_loader_v2"
 
 
 def _score_document_failures(

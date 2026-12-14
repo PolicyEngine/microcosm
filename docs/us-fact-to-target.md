@@ -105,11 +105,28 @@ exclusion register instead.
   concept in `SOI_DIFFERENCE_CONCEPTS` (concept → minuend and subtrahend)
   instead of `SOI_VARIABLE_MAP`, and copy the entry into
   `microcosm.data.compatibility_recertification` (a build test holds the
-  copies equal). SOI's income tax after credits (A06500, N06500) works this
-  way: Form 1040 line 22 equals `income_tax_before_credits` less
-  `income_tax_capped_non_refundable_credits`. The engine's `income_tax` also
-  subtracts the refundable credits and adds the net investment income tax,
-  so it matches no SOI income tax column.
+  copies equal). Each tax unit's value is the minuend less the subtrahend,
+  floored at zero and rounded to whole dollars, as Form 1040 computes a line
+  that subtracts one amount from another. SOI's income tax after credits
+  (A06500, N06500) works this way: Form 1040 line 22 is line 18,
+  `income_tax_before_credits`, less line 21, the nonrefundable credits
+  `income_tax_non_refundable_credits`. Read the uncapped credits, not
+  `income_tax_capped_non_refundable_credits`: the engine computes that cap
+  in float32, so the tax less the capped credits lands slightly above zero
+  for some units whose credits exceed their tax, and a returns row would
+  count them. The rounding clears the float32 residue that credits the
+  engine limits one by one to the tax can leave.
+- Name the gaps between the engine quantity and SOI's column. For line 22
+  they run both ways: the engine has no excess advance premium tax credit
+  repayment (A05780, $6.93B in TY2022, 0.33% of A06500), which SOI's line 18
+  includes, and no general business, prior-year minimum tax, adoption or
+  mortgage interest credit, which SOI's line 21 includes (at most $11.71B in
+  TY2022, 0.56% of A06500: A07100 less the six credits Historic Table 2
+  itemizes). The engine's `income_tax` also subtracts the refundable credits
+  and adds the net investment income tax, so it matches no Historic Table 2
+  income tax column. The out-of-sample benchmark `soi_income_tax_net`
+  (`us/soi_baseline_levels.json`) compares it with Publication 1304 Table
+  3.3's total income tax less refundable credits instead.
 - Facts with **generic measure ids** (`amount`, `return_count` — the W-2
   item tables) route by layout in `_soi_layout_variable_override`, which
   runs before the unmapped early-return precisely so layout-only ids can

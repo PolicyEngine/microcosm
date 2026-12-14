@@ -126,11 +126,15 @@ from the H5, so both engines weigh the same rows identically. The rules:
 
 - **Critical rows** use the release tool's SOI semantics: the signed
   component (positive part, except the identity and loss sources), the
-  nonrefundable-CTC rule, the difference rule for `SOI_DIFFERENCE_CONCEPTS`
-  (income tax after credits is `income_tax_before_credits` less
-  `income_tax_capped_non_refundable_credits`) and the itemizer mask.
+  nonrefundable-CTC rule, the `positive_whole_dollar_difference` rule for
+  `SOI_DIFFERENCE_CONCEPTS` (income tax after credits is
+  `income_tax_before_credits` less `income_tax_non_refundable_credits`,
+  floored at zero and rounded to whole dollars) and the itemizer mask.
   `combine_metric_values` evaluates every combine mode and refuses an
-  unknown one.
+  unknown one, the wrong number of variables or variables of different
+  shapes. `SCORING_METHOD` became `household_batched_country_loader_v2`
+  with that rule, so a score document from an earlier scorer, which would
+  have added the two variables, fails validation.
 - **Population aggregates are refused.** A batch engine that computed one of
   the release tool's population-aggregate formulas refuses
   (`POPULATION_AGGREGATE_VARIABLES`).
