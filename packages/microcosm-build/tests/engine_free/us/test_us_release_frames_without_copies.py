@@ -74,6 +74,31 @@ _TARGET_CACHE_LOAD_SHA256 = (
 )
 _LOADED_BASE_SHA256 = "dc578f8f54763f7182bd526e97341cb0f8140f4ba9d68f8df5b1ed31ff62c88e"
 
+#: The columns of the shared ``_nested_frame`` that the hashes above were
+#: recorded with. Other tests add columns to that frame for their own needs;
+#: the steps hashed here are given only these, so such a column does not
+#: change a hash.
+_RECORDED_NESTED_COLUMNS = {
+    "person": [
+        "person_id",
+        "person_household_id",
+        "person_tax_unit_id",
+        "person_spm_unit_id",
+        "person_family_id",
+        "person_marital_unit_id",
+    ],
+    "household": [
+        "household_id",
+        "state_fips",
+        "congressional_district_geoid",
+        "household_input",
+    ],
+    "tax_unit": ["tax_unit_id"],
+    "spm_unit": ["spm_unit_id"],
+    "family": ["family_id"],
+    "marital_unit": ["marital_unit_id"],
+}
+
 
 @pytest.fixture(scope="module")
 def builder():
@@ -122,11 +147,23 @@ def _frame_with_receipts(
     *,
     person_columns: dict[str, list[float]] | None = None,
     tax_unit_columns: dict[str, list[object]] | None = None,
+    every_nested_column: bool = False,
 ) -> Frame:
-    """The nested US fixture with extra columns, a mass-log entry and metadata."""
+    """The nested US fixture with extra columns, a mass-log entry and metadata.
+
+    It has the fixture columns the hashes were recorded with, or every column
+    of the fixture with ``every_nested_column``, as target compilation needs.
+    """
 
     nested = _nested_frame()
-    tables = {entity: nested.table(entity).copy() for entity in nested.entities}
+    tables = {
+        entity: (
+            nested.table(entity)
+            if every_nested_column
+            else nested.table(entity)[_RECORDED_NESTED_COLUMNS[entity]]
+        ).copy()
+        for entity in nested.entities
+    }
     for column, values in (person_columns or {}).items():
         tables["person"][column] = values
     for column, values in (tax_unit_columns or {}).items():
@@ -196,7 +233,7 @@ def test_dense_calibration_asks_for_weights_without_a_calibrated_frame(
 
 
 def test_target_compilation_shares_the_base_tables(builder, monkeypatch) -> None:
-    base_frame = _frame_with_receipts()
+    base_frame = _frame_with_receipts(every_nested_column=True)
     base_tables = {
         entity: base_frame.table(entity).copy() for entity in base_frame.entities
     }
@@ -234,7 +271,7 @@ def test_pooled_target_compilation_shares_the_base_tables(
         environment={_POOL_WORKERS_VARIABLE: "1"},
         worker_setup=install_fake_engine_in_worker,
     )
-    base_frame = _frame_with_receipts()
+    base_frame = _frame_with_receipts(every_nested_column=True)
     base_tables = {
         entity: base_frame.table(entity).copy() for entity in base_frame.entities
     }
