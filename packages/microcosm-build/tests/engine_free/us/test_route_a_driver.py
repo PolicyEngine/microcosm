@@ -477,12 +477,25 @@ def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
     assert not [line for line in blockers if "CD vintage crosswalk" in line], blockers
 
 
-@pytest.mark.parametrize("location_rule", sorted(_CROSSWALK_RELS))
+@pytest.mark.parametrize(
+    ("location_rule", "mode", "builds_a_base"),
+    [
+        ("legacy", "MODE=run CERTIFY_ONLY=0", True),
+        # --resolve checks the commit before it knows whether a build is accepted.
+        ("legacy", "MODE=resolve; unset CERTIFY_ONLY", True),
+        # block_v1 passes the base no facts file.
+        ("block_v1", "MODE=run CERTIFY_ONLY=0", False),
+        # A sample run draws from a base that is already built.
+        ("legacy", "MODE=sample CERTIFY_ONLY=0", False),
+        ("legacy", "MODE=probe CERTIFY_ONLY=1", False),
+        ("legacy", "MODE=run CERTIFY_ONLY=1", False),
+        ("legacy", "MODE=run CERTIFY_ONLY=1 REBUILD=1", True),
+    ],
+)
 def test_a_legacy_base_refuses_a_facts_file_of_its_own(
-    tmp_path: Path, location_rule: str
+    tmp_path: Path, location_rule: str, mode: str, builds_a_base: bool
 ) -> None:
-    """The legacy base draws districts from the facts file, and reads only the
-    district rows of the file the commit pins. block_v1 passes no facts file."""
+    """A run that builds a legacy base draws its districts from the facts file."""
 
     main, sha = _tiny_main(
         tmp_path,
@@ -498,7 +511,7 @@ def test_a_legacy_base_refuses_a_facts_file_of_its_own(
         result = run_driver_settings(
             tmp_path,
             {**settings, "BASE_LEDGER_FACTS_SHA": base_facts},
-            _report_lines(f"\ncheck_commit {sha} {sha}\n"),
+            _report_lines(f"\n{mode}\ncheck_commit {sha} {sha}\n"),
         )
         assert result.returncode == 0, result.stderr.decode()
         refused[base_facts] = [
@@ -506,7 +519,7 @@ def test_a_legacy_base_refuses_a_facts_file_of_its_own(
             for line in result.stdout.decode().splitlines()
             if line.startswith("BLOCKER BASE_LEDGER_FACTS_SHA ")
         ]
-    assert len(refused["a" * 64]) == (1 if location_rule == "legacy" else 0)
+    assert len(refused["a" * 64]) == int(builds_a_base)
     assert refused["c" * 64] == []
 
 
