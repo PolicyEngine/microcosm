@@ -625,9 +625,14 @@ alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
 total, 65+ and under 65 (SSA Monthly Statistical Snapshot, December 2024,
 Table 1), beneficiaries per component against Table 2's benefit types, and the
-number of people carrying more than one positive component. The release
-calibrates to none of these, and when the step cannot make a measurement it
-records the report as unavailable instead of refusing the release.
+number of people carrying more than one positive component. It also reports
+the share of adults aged 18–59 who worked zero weeks last year in one-person
+and multi-person SPM units. The shares exclude adults with unknown work
+status and the report counts them separately.
+`tools/benchmark_us_zero_weeks.py --person <income-year> <person.csv>`
+tabulates the comparison from a complete local CPS ASEC person file.
+The release calibrates to none of these, and when the step cannot make a
+measurement it records the report as unavailable instead of refusing the release.
 `tools/report_us_population_structure.py <h5>` writes the same report for an
 already published release.
 Before a release rerun, run the small-H5 guard sweep described in
