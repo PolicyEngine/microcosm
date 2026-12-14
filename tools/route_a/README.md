@@ -226,9 +226,10 @@ of that commit that carries them. A commit that is not on `origin/main` needs
 is resumed by running the command again, and refused for another commit or
 thread count. Both sides read one `CROSSWALK_SHA`, and with
 `LOCATION_RULE=legacy` the driver names another crosswalk since microcosm#2113.
-To compare commits on either side of that change, set `LOCATION_RULE=block_v1`,
-or change `CROSSWALK_SHA` after the before side has finished and pass
-`--reuse-before`. A release that was stopped and resumed reads the target frame
+To compare commits on either side of that change, set `LOCATION_RULE=block_v1`
+and `CROSSWALK_SHA` to the 117th file's digest, or change `CROSSWALK_SHA` after
+the before side has finished and pass `--reuse-before`. A release that was
+stopped and resumed reads the target frame
 it saved before stopping, and its `calibration_diagnostics.json` records
 under `build.target_compilation.target_materialization_batching` that it
 simulated nothing, where an uninterrupted run records its simulations; the
