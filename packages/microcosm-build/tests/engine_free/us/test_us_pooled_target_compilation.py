@@ -155,8 +155,8 @@ def _compile(
 def _row_contents(target_rows) -> dict[str, object]:
     """The stored rows' names, household IDs and sparse matrix arrays."""
     return {
-        "names": target_rows.names,
-        "household_ids": target_rows.household_ids,
+        "names": target_rows.row_names,
+        "household_ids": target_rows.record_ids,
         "values": target_rows.matrix.data,
         "indices": target_rows.matrix.indices,
         "offsets": target_rows.matrix.indptr,
@@ -280,9 +280,9 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
     )
     assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
     assert serial_rows.matrix.nnz > 0
-    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.names)
-    assert pooled_rows.names == serial_rows.names
-    np.testing.assert_array_equal(pooled_rows.household_ids, serial_rows.household_ids)
+    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.row_names)
+    assert pooled_rows.row_names == serial_rows.row_names
+    np.testing.assert_array_equal(pooled_rows.record_ids, serial_rows.record_ids)
     for part in ("data", "indices", "indptr"):
         serial_part = getattr(serial_rows.matrix, part)
         pooled_part = getattr(pooled_rows.matrix, part)
@@ -386,8 +386,8 @@ def test_pooled_compilation_adds_no_target_column_to_the_target_frame(
     assert compilation["target_compilation_workers"]["units"]["base"] == 5
     assert tuple(target_frame.table("household").columns) == staged_columns
     reform_measures = tuple(spec.measure for spec in POOLED_REFORMS)
-    assert len(target_rows.names) > len(reform_measures)
-    assert target_rows.names[-len(reform_measures) :] == reform_measures
+    assert len(target_rows.row_names) > len(reform_measures)
+    assert target_rows.row_names[-len(reform_measures) :] == reform_measures
 
 
 def test_reform_values_the_cache_holds_run_no_unit(
