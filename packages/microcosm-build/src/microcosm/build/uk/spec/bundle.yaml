@@ -1,0 +1,9 @@
+country: uk
+identity_generation: 1
+seed_protocol: legacy-v1
+dataset_run:
+  target_period: 2025
+status: >-
+  Raw FRS and canonical source-stage declarations consumed by the UK full-build
+  country adapter. The shared F0 IR remains a static schema/identity projection;
+  executable population and calibration stages use uk_full_graph.

@@ -1,7 +1,7 @@
-# The Populace stack: design charter
+# The Microcosm stack: design charter
 
-**Status:** founding document, updated 2026-06-14. Decisions here were agreed
-between Max and Claude after building and scoring the first Populace
+**Status:** founding document, updated 2026-08-06. Decisions here were agreed
+between Max and an AI assistant after building and scoring the first Microcosm
 population candidate, which surfaced every failure mode this design exists to
 prevent.
 
@@ -21,27 +21,27 @@ those seams:
   and required environment archaeology to run again.
 
 **No backward compatibility.** Legacy consumers pin the packages they still
-need. Populace is built as if from scratch.
+need. Microcosm is built as if from scratch.
 
 ## The kernel: one datatype, packages as operators
 
 ```
 packages/
-  populace-frame/      the kernel (import populace.frame): Frame + typed
+  microcosm-frame/      the kernel (import microcosm.frame): Frame + typed
                        weights + strata + links + metadata + weighted
                        accounting (absorbs microdf) + unit structure
                        (absorbs microunit) + the RulesEngine protocol
-  populace-fit/        conditional-models operator (import populace.fit;
+  microcosm-fit/        conditional-models operator (import microcosm.fit;
                        succeeds ad hoc imputation scripts)
-  populace-calibrate/  representation operator (import populace.calibrate;
+  microcosm-calibrate/  representation operator (import microcosm.calibrate;
                        succeeds microcalibrate)
-  populace-build/      typed build plans, donor graphs, stage contracts,
+  microcosm-build/      typed build plans, donor graphs, stage contracts,
                        country build stages, and release gates
-  populace-data/       published population registry and lazy rules-engine
+  microcosm-data/       published population registry and lazy rules-engine
                        dataset loaders
 ```
 
-### populace.frame.Frame
+### microcosm.frame.Frame
 
 The atom of the stack: a weighted *sampling frame* of entity tables — the
 survey-statistics sense of "frame", the list of units a sample is drawn from
@@ -75,7 +75,7 @@ and the thing weights refer back to, made executable. Holds:
   pandas-compat veneer may persist for migration, but the frame is the API.
 - **Time as a dimension, not a copy** (longitudinal-ready, see below).
 
-### populace.frame.rules: the RulesEngine protocol
+### microcosm.frame.rules: the RulesEngine protocol
 
 The rules engine is an *adapter interface*, not a dependency:
 
@@ -93,7 +93,19 @@ Adapters: `policyengine_us` today; **Axiom `rulespec-us` when it lands**
 (interface tests written against the protocol now so the swap is a new adapter,
 not a migration). Nothing outside the adapter imports a rules engine.
 
-### populace-fit: conditional models
+### microcosm.frame.concepts: engine-neutral content
+
+Content is described once, as engine-neutral primitive facts
+(`fact:person.employment_income`, `fact:household.tenure`): each concept
+declares its unit, period, currency and price-level handling, provenance class
+and transport rule. Each adapter maps concepts onto its own inputs
+(`concept_mapping()`), explicitly and with the relation that holds, so the same
+content can feed policyengine-us, policyengine-uk or an Axiom RuleSpec country.
+That is what lets a public donor file be transported to another country. See
+[the concept-schema ADR](docs/concept-schema-transport-adr.md); builds have not
+migrated to it yet.
+
+### microcosm-fit: conditional models
 
 - Weight-aware **by construction**: fits read the frame's typed weights; there
   is no unweighted default. A step that wants an unweighted fit writes
@@ -104,15 +116,91 @@ not a migration). Nothing outside the adapter imports a rules engine.
 - Draws sample the *weighted conditional*; tail support below pool resolution
   is the pool's job (strata), never the fit's.
 
-### populace-calibrate: representation
+### microcosm-calibrate: representation
 
-- The only place calibrated weights are produced. Sparse target-matrix
-  compilation + APG / L0 (`target_records`) pruning as the core, not an option
+- Only `microcosm-calibrate` produces calibrated weights. Sparse target-matrix
+  compilation + L0 (`target_records`) pruning as the core, not an option
   — generate-big-then-prune is the intended asymptotic design (300k → 3M → 30M
   pools).
+- **As of 2026-11-15, PolicyEngine had calibrated every US national release
+  since 2026-07-01 without L0.** `calibrate()` defaults to `l0_lambda=0.0` and
+  `target_records=None`, and it builds its hard-concrete L0 gates only when a
+  caller sets a positive `l0_lambda` or any `target_records` (`solve.py`). A
+  default solve therefore sets no weight to zero, though it can push weights
+  far below their starting values. For example, Build P's calibration
+  diagnostics count 48,096 of its 57,240 household weights above a millionth
+  of the mean starting weight (`n_nonzero`). `calibrate()` accepts
+  `method="apg"` only as a deprecated alias for Adam. By 2026-11-15,
+  PolicyEngine had tagged nine calibrations of the US national file,
+  `populace_us_2024.h5`, in the `policyengine/populace-us` Hugging Face
+  repository since 2026-07-01, and all nine came from the US builder's
+  `--dense-default-dataset` arm (`tools/build_us_fiscal_refresh_release.py`).
+  Their build manifests record `dataset.default.method: dense_no_l0`, and the
+  [US release build rule](docs/us-release-build-rule.md) lists the households
+  each one calibrated. PolicyEngine ran seven of them on versions of a
+  57,240-household list that an earlier informed-L0 run chose (microcosm#328).
+  policyengine.py 6.19.0's bundle loads `populace-us-2024-spm-20260915` as the
+  US default: the households and weights of Build P, one of the nine, plus one
+  SPM variable. Under microcosm#578, PolicyEngine plans to publish every size
+  from one pool with the builder's `--exact-k` arm. That arm calibrates the
+  full pool without L0 for the k = N file and draws each smaller file from the
+  pool by exact-k L0 selection.
 - **Longitudinal rule: one weight per trajectory.** Multi-period targets stack
   as (target, period) constraint rows over the same weight vector. Calibrating
   cross-sections independently destroys panels and is a kernel-level error.
+
+### Production US stacked spine
+
+The US pool applies the kernel doctrine as one origin-labeled sampling frame,
+not two separately operated datasets compared after the fact. ASEC and ACS
+are uniformly sampled at whole-household grain by one identity-bound
+`sample_fraction` and seed, normalized back to their full-source design mass,
+and assembled before any fitted population operator. The standard scale
+ladder is 1% smoke (`f001`), 10% development (`f010`), and full (`f100`). PUF
+donors always remain full; PUF clone attachment is a separate control whose
+default is `1.0`.
+
+Survey-specific gaps are filled cross-origin under a frozen source-and-role
+plan. Null is absence and zero is observed data: a transfer may fill only the
+declared recipient cells, may learn only from native rows of the declared
+donor, and must leave donor cells byte-identical. Per-target banks and the
+assembled/transferred/simulated stage boundaries bind the stack manifest,
+fraction, seed, realized counts, and clone controls, so a smaller rung or a
+different draw cannot reuse another build's evidence.
+
+Every bound UK local calibration family compiles from the sha-pinned Chronicle
+consumer feed; geography ladders assign rows and provide diagnostics only.
+
+After gap-fill, one PUF QRF pass and the clone-2 capital-gains-tail operator
+run over both survey origins. Publication is terminally gated by complete
+declared-input coverage and a live-digested, explicit per-column by-origin
+battery; metric choice never follows pandas dtype. Comparisons below the
+declared support validity domain receipt `insufficient_support` without
+widening tolerances. Every success, failed gate, or exception writes a durable
+Logbook attempt row beside the output before the tool returns. The retiring
+two-spine lineage remains available only through its explicit compatibility
+flag for byte-reproducible historical builds.
+
+## Annual cross-sectional projections
+
+Static aging supplies independent annual cross-sections for budget-window
+estimates. It runs downstream of an accepted base population: demographic
+projections change household weights, and monetary factors preserve projected
+input aggregates under those weights. It preserves the base records, entity
+IDs, and memberships. These repeated IDs identify source records; they do not
+describe individual trajectories.
+
+The US release path exports one single-year H5 per supported year with the
+base dataset's entity-table layout. Each annual artifact records its source
+year, projection year, parent release and dataset hash, model and projection
+inputs, and annual acceptance results. Base-year calibration evidence applies
+to the base population; each projected year requires its own demographic,
+aggregate, and runtime checks. Consumers select a declared annual artifact and
+reject requests outside its published coverage.
+
+The base graph and calibration remain the source of the population. Annual
+projection artifacts retain that source identity and do not certify a new
+base population. See [static aging](docs/static-aging.md) and issue #333.
 
 ## Longitudinal (the social-security-model direction)
 
@@ -170,43 +258,44 @@ extension, not a rewrite (the kernel must grow these hooks before then).
 
 ## Naming
 
-The stack is **populace**: one PEP 420 namespace package shipped as shard
-distributions — `populace-frame`, `populace-fit`, `populace-calibrate` —
-imported as `populace.frame`, `populace.fit`, `populace.calibrate`. No shard
-ships a top-level `populace/__init__.py` (implicit namespace), so the shards
-install side by side, and a `populace` metapackage pins the constellation in
+The stack is **microcosm**: one PEP 420 namespace package shipped as shard
+distributions — `microcosm-frame`, `microcosm-fit`, `microcosm-calibrate` —
+imported as `microcosm.frame`, `microcosm.fit`, `microcosm.calibrate`. No shard
+ships a top-level `microcosm/__init__.py` (implicit namespace), so the shards
+install side by side, and a `microcosm` metapackage pins the constellation in
 one line. New names let legacy package pins coexist without version gymnastics
 during the transition.
 
 **Why shards rather than one package with extras.** The justification is
 *independent heavy dependencies*, not modularity for its own sake:
-`populace-calibrate` pulls torch and L0/sparse solvers; `populace-fit` pulls
+`microcosm-calibrate` pulls torch and L0/sparse solvers; `microcosm-fit` pulls
 scikit-learn / quantile-forest; an analyst doing imputation should never
 install torch, and vice versa. Absent that, one distribution with extras would
 be simpler — so the shard split earns its keep only as long as the dependency
 footprints stay genuinely disjoint. Shards are NOT an invitation for third
-parties to publish into `populace.*`: the namespace is ours; external operators
+parties to publish into `microcosm.*`: the namespace is ours; external operators
 ship under their own names and register as contributions (see The commons),
 never as namespace squatters.
 
 **Constellation versioning has a mechanism, not just an intent.** Each shard
-pins `populace-frame>=X,<X+1` AND asserts kernel compatibility at import (a
+pins `microcosm-frame>=X,<X+1` AND asserts kernel compatibility at import (a
 cheap `frame.__version__` check) so pip's looser resolution can't silently
-assemble an incompatible set. CI builds the wheels and installs them **with
-pip** from a local index before running the contract suite — a standing
-regression against the 2026 "pip ignores `[tool.uv.sources]`" incident, which
-had no test.
+assemble an incompatible set. CI builds every shard wheel once and compares
+each archive's package contents with its source tree. Behavioral contracts run
+from the source checkout in separate environment-specific jobs; wheel validation
+does not install the artifacts or repeat behavioral tests. This validates archive
+composition, not dependency resolution or installed import behavior.
 
 ## Sequencing
 
-1. `populace-frame` kernel: bundle + typed weights + strata + accounting + unit
+1. `microcosm-frame` kernel: bundle + typed weights + strata + accounting + unit
    structure port + RulesEngine protocol + policyengine-us adapter.
 2. Behavioral contract suite + CI.
-3. `populace-fit` canonical model (weighted-bootstrap QRF, regime gates,
+3. `microcosm-fit` canonical model (weighted-bootstrap QRF, regime gates,
    chaining).
-4. `populace-calibrate` (APG/L0 over bundle weights, multi-period constraint
+4. `microcosm-calibrate` (L0 over bundle weights, multi-period constraint
    stacking).
-5. `populace-build` country stages and release manifests.
+5. `microcosm-build` country stages and release manifests.
 6. Dynamics operator + SIPP/PSID donors (social-security-model proving
    ground).
 
@@ -226,10 +315,13 @@ risks, not footnotes:
   mandatory, not optional.
 - **Protected families are defined, not vibes.** The non-degradation clause
   names specific target families (income-tax-relevant: capital gains,
-  dividends, interest, retirement income; plus the SPM resource-component
-  families (never SPM poverty rates, which are permanent holdouts under
-  the rule below), and the
-  benefit-program families) with explicit tolerances. A contribution may not
+  dividends, interest, retirement income; and the benefit-program
+  families) with explicit tolerances. SPM poverty is protected through the
+  held-out regression gate (see the survey tax-benefit holdout bullet
+  below), never as a target family — and "SPM resource components" earn no
+  separate listing: their survey-measured versions are the prohibited
+  quadrant, and their administrative totals are already the
+  benefit-program families. A contribution may not
   worsen any protected family beyond tolerance even if it improves aggregate
   loss. This list is versioned with the population and is the steward's call.
 - **Off-target validity.** Generate-big-then-prune *selects* records by the
@@ -269,7 +361,7 @@ decomposition:
 2. **Conditional structure** — a fitted model carrying P(y|x) from data the
    contributor holds (`fit` artifacts). Private sources contribute *only*
    this way: certified conditional models, never microdata.
-3. **Facts** — targets with standard errors (`calibrate`; Ledger's lane).
+3. **Facts** — targets with standard errors (`calibrate`; Chronicle's lane).
    Calibration is uncertainty-weighted evidence combination, not exact-hit.
 
 **The merge operator is the sound comparison, institutionalized:** a

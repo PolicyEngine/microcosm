@@ -1,0 +1,49 @@
+[project]
+name = "microcosm-fit"
+version = "0.1.0"
+description = "The microcosm conditional-models operator: weight-aware conditional models over the Frame — the canonical regime-gated, sequentially-chained, weighted-bootstrap quantile-regression-forest imputer"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    # Pin the kernel to its 0.x minor series (the import-time compat gate in
+    # __init__.py asserts the same floor): the constellation must resolve, not
+    # fail only at import.
+    "microcosm-frame>=0.1,<0.2",
+    "microcosm-graph>=0.1,<0.2",
+    # 1.9 or later: the lock holds 1.9.1, and the recorded QRF output digests
+    # and parity pins hold its values. 1.9 bins the sign classifier's
+    # (HistGradientBoostingClassifier's) inputs at new edges (scikit-learn
+    # PR 29641), so 1.8 imputes other values for the same seed (microcosm#1893).
+    # No upper bound: the lock fixes the version, and a lock change fails the
+    # tests that compare recorded versions with uv.lock until their values are
+    # recorded again.
+    "scikit-learn>=1.9",
+    # 1.5 stores each leaf's training rows without padding them to the longest
+    # leaf's (zillow/quantile-forest#201) and requires scikit-learn 1.9.
+    # microcosm.fit.qrf uses only its public interface and passes
+    # interpolation="linear" to predict, since 1.5's default differs
+    # (microcosm#1691). Below 1.6: a new minor release can change the imputed
+    # values, so moving to one is a method change to review. A lock change
+    # within 1.5 can change them too, and fails the tests that compare
+    # recorded versions with uv.lock until the QRF output digests and parity
+    # pins are recorded again.
+    "quantile-forest>=1.5,<1.6",
+    "numpy>=2",
+    "pandas>=2.3",
+]
+
+[tool.uv.sources]
+microcosm-frame = { workspace = true }
+microcosm-graph = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/microcosm"]

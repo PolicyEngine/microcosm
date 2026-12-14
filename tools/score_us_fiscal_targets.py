@@ -1,4 +1,4 @@
-"""Score a Populace US H5 against the current fiscal target surface.
+"""Score a Microcosm US H5 against the current fiscal target surface.
 
 This is the read-only companion to ``build_us_fiscal_refresh_release.py``:
 it materializes the same target frame, compiles the same constraint matrix,
@@ -20,9 +20,9 @@ import h5py
 import numpy as np
 import pandas as pd
 
-from populace.calibrate import score_targets
-from populace.calibrate.diagnostics import write_calibration_diagnostics
-from populace.calibrate.solve import CalibrationResult
+from microcosm.calibrate import score_targets
+from microcosm.calibrate.diagnostics import write_calibration_diagnostics
+from microcosm.calibrate.solve import CalibrationResult
 
 
 def _parse_args() -> argparse.Namespace:
@@ -30,7 +30,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--h5",
         type=Path,
-        help="Populace US H5 to score. Defaults to HF latest.",
+        help=(
+            "Microcosm US H5 to score. Defaults to the current build of "
+            "microcosm-us-2024-national in releases.json."
+        ),
     )
     parser.add_argument(
         "--age-targets",
@@ -81,11 +84,6 @@ def _parse_args() -> argparse.Namespace:
         help="Disable the scorer target-materialization cache.",
     )
     parser.add_argument(
-        "--diagnostic-skip-tax-expenditure-targets",
-        action="store_true",
-        help="Diagnostic only: drop JCT reform targets to avoid reform simulations.",
-    )
-    parser.add_argument(
         "--allow-legacy-formula-owned-inputs",
         action="store_true",
         help=(
@@ -106,21 +104,14 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--include-congressional-district-targets",
-        action="store_true",
-        help=(
-            "Opt into SOI congressional-district target rows. Requires the "
-            "scored H5 to contain household congressional_district_geoid."
-        ),
-    )
-    parser.add_argument(
         "--congressional-district-vintage-crosswalk",
         type=Path,
         help=(
-            "Optional source-to-current congressional-district crosswalk "
+            "Source-to-current congressional-district crosswalk "
             "artifact with source_geography_id, target_geography_id, and "
             "weight columns. Used to score old-vintage SOI CD targets on the "
-            "current regional surface."
+            "current regional surface; defaults to the packaged Census-built "
+            "crosswalk."
         ),
     )
     parser.add_argument(
@@ -129,7 +120,7 @@ def _parse_args() -> argparse.Namespace:
         help=(
             "Read-only compatibility mode for legacy flat H5 files that "
             "store variables as root-level variable/<period> datasets instead "
-            "of Populace entity tables."
+            "of Microcosm entity tables."
         ),
     )
     return parser.parse_args()
@@ -257,7 +248,7 @@ def _load_legacy_pe_flat_frame(
 ) -> tuple[release.Frame, dict[str, object]]:
     """Load the historical flat PE H5 layout for scoring.
 
-    Old eCPS-style artifacts predate Populace entity-table H5s and store each
+    Old eCPS-style artifacts predate Microcosm entity-table H5s and store each
     variable as ``/<variable>/<period>``. This compatibility path exists only so
     the read-only scorer can compare old artifacts against the current target
     surface before replacing them.
@@ -400,22 +391,20 @@ def score_frame(
     allow_unaged_dollar_targets: bool = True,
     maximum_microsim_batch_size: int
     | None = release.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
-    diagnostic_skip_tax_expenditure_targets: bool = False,
     allow_legacy_formula_owned_inputs: bool = False,
     allow_legacy_cd_provenance: bool = False,
-    include_congressional_district_targets: bool = False,
     congressional_district_vintage_crosswalk: Path | None = None,
     target_materialization_cache_dir: Path | None = None,
     legacy_pe_flat_h5: bool = False,
 ) -> tuple[CalibrationResult, object, dict[str, object], dict[str, object]]:
-    congressional_district_vintage_crosswalk_metadata = (
-        {
-            "path": str(congressional_district_vintage_crosswalk.resolve()),
-            "sha256": release._sha256(congressional_district_vintage_crosswalk),
-        }
-        if congressional_district_vintage_crosswalk is not None
-        else None
-    )
+    if congressional_district_vintage_crosswalk is None:
+        congressional_district_vintage_crosswalk = (
+            release.default_congressional_district_vintage_crosswalk_path()
+        )
+    congressional_district_vintage_crosswalk_metadata = {
+        "path": str(congressional_district_vintage_crosswalk.resolve()),
+        "sha256": release._sha256(congressional_district_vintage_crosswalk),
+    }
     _assert_legacy_cd_provenance_options(
         allow_legacy_cd_provenance=allow_legacy_cd_provenance,
         congressional_district_vintage_crosswalk_metadata=(
@@ -431,26 +420,13 @@ def score_frame(
         target_period=release.PERIOD,
         age_targets=age_targets,
         allow_unaged_dollar_targets=allow_unaged_dollar_targets,
-        include_congressional_district_targets=include_congressional_district_targets,
         congressional_district_vintage_crosswalk=(
             release.load_congressional_district_vintage_crosswalk(
                 congressional_district_vintage_crosswalk
             )
-            if congressional_district_vintage_crosswalk is not None
-            else None
         ),
     )
     target_specs = target_registry.specs
-    if diagnostic_skip_tax_expenditure_targets:
-        tax_expenditure_measures = {
-            reform_spec.measure
-            for reform_spec in release.US_JCT_TAX_EXPENDITURE_REFORMS
-        }
-        target_specs = tuple(
-            spec
-            for spec in target_specs
-            if spec.measure not in tax_expenditure_measures
-        )
 
     target_profile_gate = release.target_profile_coverage_gate(
         target_specs,
@@ -461,11 +437,6 @@ def score_frame(
         base_frame, legacy_h5_layout = _load_legacy_pe_flat_frame(h5)
     else:
         base_frame = release._load_frame(h5)
-    if (
-        allow_legacy_cd_provenance
-        and congressional_district_vintage_crosswalk_metadata is not None
-    ):
-        release._strict_area_artifact_specs(base_frame)
     legacy_formula_owned_inputs: dict[str, list[str]] = {}
     if allow_legacy_formula_owned_inputs:
         base_frame, legacy_formula_owned_inputs = _drop_legacy_formula_owned_inputs(
@@ -500,17 +471,20 @@ def score_frame(
         if target_materialization_cache_dir is not None
         else None
     )
-    target_frame, registry, compilation = release._materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
+    target_frame, target_rows, registry, compilation = (
+        release._materialize_target_frame_and_rows(
+            base_frame,
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_materialization_cache_dir=target_materialization_cache_dir,
+            target_materialization_cache_context=target_materialization_cache_context,
+        )
     )
     target_loss_weights = release._fiscal_target_loss_weights(registry)
     result = score_targets(
         target_frame,
         registry.to_target_set(),
+        target_rows=release._stored_target_rows(target_rows),
         target_loss_weights=target_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
@@ -603,6 +577,10 @@ def _summary_payload(
 
 def main() -> None:
     args = _parse_args()
+    if args.congressional_district_vintage_crosswalk is None:
+        args.congressional_district_vintage_crosswalk = (
+            release.default_congressional_district_vintage_crosswalk_path()
+        )
     h5 = args.h5 or release._download_base_h5()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -612,10 +590,8 @@ def main() -> None:
         age_targets=args.age_targets,
         allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        diagnostic_skip_tax_expenditure_targets=args.diagnostic_skip_tax_expenditure_targets,
         allow_legacy_formula_owned_inputs=args.allow_legacy_formula_owned_inputs,
         allow_legacy_cd_provenance=args.allow_legacy_cd_provenance,
-        include_congressional_district_targets=args.include_congressional_district_targets,
         congressional_district_vintage_crosswalk=(
             args.congressional_district_vintage_crosswalk
         ),

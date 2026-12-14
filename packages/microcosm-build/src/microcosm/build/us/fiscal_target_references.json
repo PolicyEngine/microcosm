@@ -1,0 +1,230 @@
+{
+  "allowed_value_operations": [
+    "identity"
+  ],
+  "country": "us",
+  "description": "Hand-authored US fiscal target references. Observed values must be resolved from external PolicyEngine Ledger consumer facts; generated IRS, Census, SSA, CMS, SNAP, TANF, and CBO targets are compiled directly from the Ledger fact stream.",
+  "target_profile": {
+    "schema_version": 1,
+    "hierarchy_reconciliations": []
+  },
+  "target_references": [
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "salt_deduction",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "medical_expense_deduction",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "charitable_deduction",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "deductible_mortgage_interest",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "qualified_business_income_deduction",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "self_employed_health_insurance_ald",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "health_savings_account_ald",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "neutralized_variable": "student_loan_interest_ald",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "concept_note": "JCT's Keogh line is a NET EXCLUSION (contributions + inside buildup), broader than this ALD alone - broad-fit anchor only (ledger#118).",
+        "neutralized_variable": "self_employed_pension_contribution_ald",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "concept_note": "JCT's traditional-IRA line is a NET EXCLUSION (contributions + inside buildup), broader than the contribution deduction alone - broad-fit anchor only (ledger#118).",
+        "neutralized_variable": "traditional_ira_contributions",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    },
+    {
+      "entity": "household",
+      "family": "jct",
+      "ledger_source_record_id": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
+      "measure": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
+      "metadata": {
+        "kind": "neutralize_variable",
+        "matrix_row": "reform_minus_baseline_income_tax",
+        "concept_note": "JCT publishes the CDCC COMBINED with the employer-provided child care exclusion (JCX-48-24 fn 11 incl. DCFSA); neutralizing cdcc alone under-covers the line - broad-fit anchor, not a clean credit-only concept (ledger#118).",
+        "neutralized_variable": "cdcc",
+        "output_variable": "income_tax",
+        "target_role": "jct_tax_expenditure"
+      },
+      "name": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
+      "period": 2024,
+      "value_operation": "identity",
+      "category_id": "jct.individual_tax_expenditure_revenue_loss"
+    }
+  ],
+  "schema_version": 2,
+  "hierarchy": {
+    "providers": {
+      "jct": {
+        "label": "Joint Committee on Taxation"
+      }
+    },
+    "categories": {
+      "jct.individual_tax_expenditure_revenue_loss": {
+        "provider_id": "jct",
+        "label": "Individual tax expenditure revenue loss"
+      }
+    },
+    "target_labels": {
+      "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss": "State and local tax deduction revenue loss",
+      "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss": "Medical expense deduction revenue loss",
+      "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss": "Charitable deduction revenue loss",
+      "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss": "Mortgage interest deduction revenue loss",
+      "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss": "Qualified business income deduction revenue loss",
+      "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss": "Self-employed health insurance deduction revenue loss",
+      "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss": "Health savings account deduction revenue loss",
+      "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss": "Student loan interest deduction revenue loss",
+      "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss": "Self-employed pension contribution deduction revenue loss",
+      "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss": "Traditional IRA deduction revenue loss",
+      "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss": "Child and dependent care credit and employer child care exclusion revenue loss"
+    }
+  }
+}

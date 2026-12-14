@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "country": "be",
+  "policy": "One synthetic national dataset carries assigned NIS 2025 commune codes; local-area use filters that dataset. Each household draws one commune nationally from population-weighted Chronicle support, then province, region and community codes derive and broadcast to its members. These are assigned destination geographies, never observed donor regions. Every support, mapping and target declares its geography vintage; mismatches refuse compilation.",
+  "geography_spine": {
+    "stage": "clone_assign_communes",
+    "method": "clone_assign_uniform",
+    "geography_level": "commune",
+    "code_system": "be_nis",
+    "code_column": "commune_nis",
+    "vintage": "2025",
+    "vintage_policy": "error",
+    "clones_per_record": 1,
+    "collision_avoidance": true,
+    "constrain_to_column": "",
+    "assignment_source": {
+      "survey": "Statbel population structure by commune, 2025 (Chronicle administrative population support)",
+      "source": "https://statbel.fgov.be/en/themes/population/structure-population",
+      "notes": "Chronicle package statbel-population-structure-commune-2025, PolicyEngine/chronicle#383 (merged 2026-10-23). Households draw communes nationally using population counts, without an observed Belgian region constraint. chronicle_feed.json pins the consumer artifact. Executable atomic support must have unique string commune codes, exact NIS 2025 identity and nonnegative integer population weights."
+    },
+    "notes": "This compatibility declaration retains the schema names clone_assign_communes and clone_assign_uniform with one clone per record. The Belgian family-benefit graph uses the atomic geography declared in geography_assignment.json and transport_atomic_geography_support.json (METHOD-CARD-BE row BE-MC12, adopted by Max under d1902). It assigns household_commune_nis and derives household_province_nis, household_region_nuts1 and household_community_code before broadcasting commune_nis, province_nis, region_nuts1 and community_code to persons. Exact-vintage refusal remains mandatory."
+  }
+}

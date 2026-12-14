@@ -1,0 +1,75 @@
+# microcosm-fit
+
+The conditional-models operator of the [microcosm](../../DESIGN.md) stack —
+imported as `microcosm.fit`. It fits conditional distributions `P(y | x)` over a
+`microcosm.frame.Frame` and draws from them.
+
+## Weight-aware by construction
+
+Every fit reads the Frame's typed weights. There is no unweighted default: a
+fit that ignores weights cannot be expressed except by passing `weights="none"`
+explicitly, and the function says why that is the only escape hatch. `weights`
+selects which typed weight vector to use — by default the **design** weights of
+the entity that owns the predictors and targets.
+
+This closes the 2026-06 weight-handling failure mode where a silently ignored
+weight column reproduced a high-income regime's mass at the wrong scale. Here
+the weights are materialized into the fit by **weighted bootstrap**: training
+rows are importance-resampled by weight before each forest is grown, so leaf
+distributions — and every value drawn from them — reflect the weighted
+population, not the unweighted sample.
+
+## The canonical model
+
+`QRF` (alias `RegimeGatedQRF`) is a regime-gated, sequentially-chained
+quantile-regression-forest imputer:
+
+- **Regime gates.** Each numeric target's sign support (negative / zero /
+  positive) is detected structurally (unweighted) from the training data. A
+  zero-inflated target gets a zero-vs-nonzero gate so its zero mass is
+  preserved exactly; a sign-mixed target gets a gate per sign so draws never
+  interpolate across a zero crossing.
+- **Chaining.** Targets are imputed sequentially; each conditions on the
+  predictors plus the targets already drawn, so the joint structure across
+  targets is preserved.
+- **Draws.** A random quantile is sampled per row (seeded) and the forest is
+  queried at it, so the draws sample the weighted conditional.
+
+```python
+from microcosm.fit import fit
+
+fitted = fit(frame, predictors=["age", "is_male"], targets=["capital_gains"])
+draws = fitted.predict(frame)  # one column per target
+
+# Unweighted is opt-in and explicit:
+fitted_unweighted = fit(frame, predictors, targets, weights="none")
+```
+
+## Dependencies
+
+The heavy dependencies (`scikit-learn`, `quantile-forest`) live here, never in
+`microcosm-frame`: an analyst doing imputation installs this shard; an analyst
+doing only calibration never pulls them.
+
+`scikit-learn` needs 1.9 or later (`>=1.9`) and has no upper bound; the
+workspace lock holds 1.9.1. 1.9 bins the inputs of the sign classifier (the
+`HistGradientBoostingClassifier` that decides whether an imputed value is
+zero, positive or negative) at new edges (scikit-learn PR 29641), and some
+tree splits moved, so 1.8 imputes other values for the same seed
+(microcosm#1893).
+
+`quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
+which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one
+after another instead of in one array padded to the widest leaf, or to
+`max_samples_leaf` when one is set (zillow/quantile-forest#201), so a forest's leaf store holds one entry for each
+training row a leaf keeps, with no padding. `microcosm.fit.qrf` builds the library's own
+`RandomForestQuantileRegressor` and uses only its public interface. Its
+`predict` calls pass `interpolation="linear"`: 1.5's default,
+`"averaged_inverted_cdf"`, gives other values than the linear interpolation
+1.4 used by default (microcosm#1691). A new minor release can change the imputed
+values, so moving to one is a method change to review.
+
+The recorded QRF output digests and parity pins hold the values these two
+locked versions compute on macOS arm64. A lock change to either library fails
+the tests that compare the recorded versions with `uv.lock`, until the digests
+and pins are recorded again.
