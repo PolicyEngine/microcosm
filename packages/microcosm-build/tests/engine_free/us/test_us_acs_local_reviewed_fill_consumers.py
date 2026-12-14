@@ -830,3 +830,44 @@ def test_the_walk_stops_at_variables_the_index_does_not_know() -> None:
     assert means_tested_consumers("weeks_unemployed", index, _PROGRAMS) == {}
     with pytest.raises(ValueError, match="Unknown"):
         means_tested_consumers("not_a_variable", index, _PROGRAMS)
+
+
+def test_the_committed_register_scopes_the_montana_liheap_direction() -> None:
+    """microcosm#49 review: Montana LIHEAP adds non-home real-estate equity to
+    cash assets signed, so its 0 fill can understate eligibility as well as
+    overstate it; business equity is compared alone with a positive limit, so
+    its 0 can only overstate."""
+
+    other = _committed_entry("household_other_real_estate_equity")["summary"]
+    for fragment in (
+        "signed",
+        "overstates",
+        "understates",
+        "negative equity",
+        "categorically eligible",
+    ):
+        assert fragment in other, fragment
+    assert "overstated for owners of other real estate" not in other
+    business = _committed_entry("household_business_assets_equity")["summary"]
+    assert "overstates" in business
+    assert "understate" not in business
+
+
+def test_the_committed_register_scopes_montana_liheap_reach_to_its_roots() -> None:
+    """microcosm#49 review: the equity fills move Montana LIHEAP eligibility,
+    its modeled payment and the engine's LIHEAP total; none is a program root
+    here, and no variable reads the LIHEAP total, so they reach no root."""
+
+    business = _committed_entry("household_business_assets_equity")["summary"]
+    other = _committed_entry("household_other_real_estate_equity")["summary"]
+    for summary in (business, other):
+        assert "reaches no means-tested program" not in summary
+        assert "no program root in this register" in summary
+        assert "(mt_liheap)" in summary
+        assert "(liheap)" in summary
+    for fragment in (
+        "(liheap_eligible)",
+        "spm_unit_energy_subsidy",
+        "household benefits or net income",
+    ):
+        assert fragment in business, fragment

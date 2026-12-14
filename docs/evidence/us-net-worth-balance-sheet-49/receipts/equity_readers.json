@@ -1,0 +1,13 @@
+{
+ "policyengine_us": "2.180.7",
+ "home_equity": [
+  "variables/gov/hhs/medicaid/eligibility/is_medicaid_long_term_care_home_equity_eligible.py"
+ ],
+ "household_business_assets_equity": [
+  "variables/gov/states/mt/dphhs/liheap/eligibility/mt_liheap_eligible.py"
+ ],
+ "household_other_real_estate_equity": [
+  "variables/gov/states/ma/dta/tcap/eaedc/ma_eaedc_countable_assets.py",
+  "variables/gov/states/mt/dphhs/liheap/eligibility/mt_liheap_eligible.py"
+ ]
+}

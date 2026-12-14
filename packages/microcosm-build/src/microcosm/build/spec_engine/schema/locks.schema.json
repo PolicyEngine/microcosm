@@ -92,7 +92,7 @@
       "sites"
      ],
      "properties": {
-      "id": {"enum": ["legacy-v1", "legacy-v1.1"]},
+      "id": {"enum": ["legacy-v1", "legacy-v1.1", "legacy-v1.2"]},
       "implementation_id": {"type": "string", "minLength": 1},
       "implementation_sha256": {"$ref": "defs.schema.json#/$defs/sha256"},
       "boundary": {"const": "mirror-only-until-f1"},
@@ -651,7 +651,7 @@
     "owners"
    ],
    "properties": {
-    "protocol_id": {"enum": ["legacy-v1", "legacy-v1.1"]},
+    "protocol_id": {"enum": ["legacy-v1", "legacy-v1.1", "legacy-v1.2"]},
     "implementation_id": {"type": "string", "minLength": 1},
     "implementation_sha256": {"$ref": "defs.schema.json#/$defs/sha256"},
     "sites": {

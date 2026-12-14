@@ -1,0 +1,25 @@
+{
+ "release_file": "/Users/maxghenis/.cache/huggingface/hub/datasets--policyengine--populace-us/snapshots/f188b6a5f9277ee2cec8ce06043f9315cc9e4502/releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5",
+ "release": {
+  "households_weighted_millions": 138.09841661872971,
+  "share_liquid_gt_nw": 0.1273837649382423,
+  "share_liquid_gt_nw_and_nw_positive": 0.052596133109975234,
+  "share_liquid_gt_nw_and_nw_le_0": 0.07478763182826709,
+  "share_nw_negative": 0.07292361396124714,
+  "share_liquid_gt_nw_among_liquid_positive": 0.12763932558768226,
+  "weighted_mean_gap_where_liquid_gt_nw": 243780.49794808615,
+  "total_nw_trillions": 169.74966022128632,
+  "total_liquid_trillions": 20.854986025739134
+ },
+ "scf_2022": {
+  "households_weighted_millions": 131.3063893834636,
+  "share_liquid_gt_nw": 0.09566789478417055,
+  "share_liquid_gt_nw_and_nw_positive": 0.019912762642216777,
+  "share_liquid_gt_nw_and_nw_le_0": 0.0757551321419538,
+  "share_nw_negative": 0.07542920228510855,
+  "share_liquid_gt_nw_among_liquid_positive": 0.09537829520958369,
+  "weighted_mean_gap_where_liquid_gt_nw": 42312.878893306726,
+  "total_nw_trillions": 139.11353515019675,
+  "total_liquid_trillions": 34.97648603879879
+ }
+}

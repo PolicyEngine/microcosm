@@ -1,0 +1,50 @@
+{
+ "policyengine_us": "2.180.7",
+ "assessed_property_value": {
+  "variable_count": 25,
+  "parameter_count": 2,
+  "variables": [
+   "variables/gov/local/ca/la/general_relief/eligibility/la_general_relief_home_value_eligible.py",
+   "variables/gov/local/ca/sbd/general_relief/eligibility/ca_sbd_general_relief_resources_eligible.py",
+   "variables/gov/states/al/tax/property/senior_homestead_exemption/al_senior_homestead_exemption.py",
+   "variables/gov/states/ky/tax/property/homestead_exemption/ky_homestead_exemption.py",
+   "variables/gov/states/ky/tax/property/homestead_exemption/ky_homestead_exemption_eligible.py",
+   "variables/gov/states/ky/tax/property/homestead_exemption/ky_homestead_property_tax_reduction.py",
+   "variables/gov/states/ma/tax/income/credits/senior_circuit_breaker/ma_senior_circuit_breaker.py",
+   "variables/gov/states/mi/tax/income/credits/homestead_property_tax/mi_homestead_property_tax_credit_eligible.py",
+   "variables/gov/states/ms/tax/property/age_disability_homestead_exemption/ms_age_disability_homestead_exemption.py",
+   "variables/gov/states/ms/tax/property/age_disability_homestead_exemption/ms_age_disability_homestead_exemption_eligible.py",
+   "variables/gov/states/ms/tax/property/age_disability_homestead_exemption/ms_age_disability_homestead_property_tax_reduction.py",
+   "variables/gov/states/ny/tax/income/credits/ny_real_property_tax_credit_potential.py",
+   "variables/gov/states/oh/tax/property/homestead_exemption/oh_homestead_exemption.py",
+   "variables/gov/states/oh/tax/property/homestead_exemption/oh_homestead_property_tax_reduction.py",
+   "variables/gov/states/sc/tax/property/homestead_exemption/sc_homestead_exemption.py",
+   "variables/gov/states/sc/tax/property/homestead_exemption/sc_homestead_exemption_eligible.py",
+   "variables/gov/states/sc/tax/property/homestead_exemption/sc_homestead_property_tax_reduction.py",
+   "variables/gov/states/tn/tax/property/elderly_property_tax_relief/tn_elderly_property_tax_relief.py",
+   "variables/gov/states/tn/tax/property/elderly_property_tax_relief/tn_elderly_property_tax_relief_eligible.py",
+   "variables/gov/states/tx/tax/property/school_district_homestead_exemption/tx_over_65_or_disabled_school_district_homestead_exemption.py",
+   "variables/gov/states/tx/tax/property/school_district_homestead_exemption/tx_school_district_homestead_exemption.py",
+   "variables/gov/states/tx/tax/property/school_district_homestead_exemption/tx_school_district_homestead_exemption_eligible.py",
+   "variables/gov/states/wa/dor/property_tax_exemption/senior_disabled/wa_senior_disabled_property_tax_exemption.py",
+   "variables/gov/states/wv/tax/income/credits/sctc/wv_taxable_property_value.py",
+   "variables/gov/states/wv/tax/income/exemptions/homestead_exemption/wv_homestead_exemption.py"
+  ],
+  "parameters": [
+   "parameters/gov/states/ca/cdss/tanf/cash/resources/sources.yaml",
+   "parameters/gov/states/dc/dhs/ccsp/assets/sources.yaml"
+  ]
+ },
+ "primary_residence_value": {
+  "variable_count": 5,
+  "parameter_count": 0,
+  "variables": [
+   "variables/gov/local/tax/assessed_property_value.py",
+   "variables/gov/states/hi/tax/income/deductions/itemized/hi_mortgage_interest_deduction.py",
+   "variables/gov/states/ny/tax/income/taxable_income/deductions/itemized/ny_mortgage_interest_deduction.py",
+   "variables/household/assets/second_residence_value.py",
+   "variables/household/expense/tax_unit/first_home_non_acquisition_debt.py"
+  ],
+  "parameters": []
+ }
+}

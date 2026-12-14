@@ -22,6 +22,7 @@
    "enum": [
     "legacy-v1",
     "legacy-v1.1",
+    "legacy-v1.2",
     "derived-v2"
     ]
   },

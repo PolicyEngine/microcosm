@@ -1,0 +1,48 @@
+fin - sum['liq', 'cds', 'nmmf', 'stocks', 'bond', 'retqliq', 'savbnd', 'cashli', 'othma', 'othfin']: max|diff|=2.384e-07 weighted share diff>1: 0.0000
+nfin - sum['vehic', 'houses', 'oresre', 'nnresre', 'bus', 'othnfin']: max|diff|=2.384e-07 weighted share diff>1: 0.0000
+asset - sum['fin', 'nfin']: max|diff|=4.768e-07 weighted share diff>1: 0.0000
+debt - sum['mrthel', 'resdbt', 'othloc', 'ccbal', 'install', 'odebt']: max|diff|=1.49e-08 weighted share diff>1: 0.0000
+mrthel - sum['nh_mort', 'heloc']: max|diff|=4.657e-10 weighted share diff>1: 0.0000
+install - sum['veh_inst', 'edn_inst', 'oth_inst']: max|diff|=2.328e-10 weighted share diff>1: 0.0000
+bus - sum['actbus', 'nonactbus']: max|diff|=2.384e-07 weighted share diff>1: 0.0000
+networth - (asset-debt) max|diff| 2.384185791015625e-07
+homeeq - (houses - mrthel) max|diff| 7.450580596923828e-09 share>1 0.0
+
+component sign support (weighted share neg / zero / pos; weighted total $bn in 2022 dollars; note wgt sums 5 implicates so divide by 5):
+actbus     neg=0.0000 zero=0.8859 pos=0.1141 total=26,025bn sentinel_min=-300
+asset      neg=0.0000 zero=0.0032 pos=0.9968 total=155,772bn sentinel_min=0
+bond       neg=0.0000 zero=0.9889 pos=0.0111 total=1,398bn sentinel_min=0
+bus        neg=0.0000 zero=0.8719 pos=0.1281 total=30,773bn sentinel_min=-300
+cashli     neg=0.0000 zero=0.8392 pos=0.1608 total=1,167bn sentinel_min=0
+ccbal      neg=0.0000 zero=0.5478 pos=0.4522 total=363bn sentinel_min=0
+cds        neg=0.0000 zero=0.9353 pos=0.0647 total=841bn sentinel_min=0
+debt       neg=0.0000 zero=0.2257 pos=0.7743 total=16,658bn sentinel_min=0
+edn_inst   neg=0.0000 zero=0.7830 pos=0.2170 total=1,339bn sentinel_min=0
+fin        neg=0.0000 zero=0.0096 pos=0.9904 total=66,054bn sentinel_min=0
+heloc      neg=0.0000 zero=0.9652 pos=0.0348 total=203bn sentinel_min=0
+homeeq     neg=0.0034 zero=0.3412 pos=0.6554 total=29,083bn sentinel_min=-400000
+houses     neg=0.0000 zero=0.3395 pos=0.6605 total=40,854bn sentinel_min=0
+install    neg=0.0000 zero=0.4694 pos=0.5306 total=2,565bn sentinel_min=0
+liq        neg=0.0000 zero=0.0136 pos=0.9864 total=8,082bn sentinel_min=0
+mrthel     neg=0.0000 zero=0.5781 pos=0.4219 total=11,771bn sentinel_min=0
+networth   neg=0.0754 zero=0.0033 pos=0.9212 total=139,114bn sentinel_min=-555500
+nfin       neg=0.0000 zero=0.0770 pos=0.9230 total=89,717bn sentinel_min=0
+nh_mort    neg=0.0000 zero=0.5908 pos=0.4092 total=11,568bn sentinel_min=0
+nmmf       neg=0.0000 zero=0.8850 pos=0.1150 total=14,456bn sentinel_min=0
+nnresre    neg=0.0004 zero=0.9419 pos=0.0577 total=3,601bn sentinel_min=-1370000
+nonactbus  neg=0.0000 zero=0.9804 pos=0.0196 total=4,748bn sentinel_min=0
+odebt      neg=0.0000 zero=0.9493 pos=0.0507 total=298bn sentinel_min=0
+oresre     neg=0.0000 zero=0.8704 pos=0.1296 total=8,838bn sentinel_min=0
+oth_inst   neg=0.0000 zero=0.8143 pos=0.1857 total=257bn sentinel_min=0
+othfin     neg=0.0000 zero=0.9321 pos=0.0679 total=840bn sentinel_min=0
+othloc     neg=0.0000 zero=0.9840 pos=0.0160 total=266bn sentinel_min=0
+othma      neg=0.0000 zero=0.9382 pos=0.0618 total=4,090bn sentinel_min=0
+othnfin    neg=0.0000 zero=0.9023 pos=0.0977 total=1,089bn sentinel_min=0
+resdbt     neg=0.0000 zero=0.9560 pos=0.0440 total=1,394bn sentinel_min=0
+retqliq    neg=0.0000 zero=0.4566 pos=0.5434 total=23,838bn sentinel_min=0
+savbnd     neg=0.0000 zero=0.9357 pos=0.0643 total=301bn sentinel_min=0
+stocks     neg=0.0000 zero=0.7903 pos=0.2097 total=11,041bn sentinel_min=0
+veh_inst   neg=0.0000 zero=0.6527 pos=0.3473 total=969bn sentinel_min=0
+vehic      neg=0.0000 zero=0.1336 pos=0.8664 total=4,563bn sentinel_min=0
+rows 22975 families 4595 implicates per family {5: 4595}
+sum wgt (households, millions) 131.3063893834636

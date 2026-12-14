@@ -499,15 +499,20 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
         LEGACY_V1_PROTOCOL,
     )
 
-    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1", "legacy-v1.2"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
     assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # Every site legacy-v1.1 keeps is legacy-v1's, wire for wire.
+    v1_sites = {site.id: site.to_wire() for site in LEGACY_V1_PROTOCOL.sites}
+    assert all(
+        site.to_wire() == v1_sites[site.id] for site in LEGACY_V1_1_PROTOCOL.sites
+    )
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "0cd33ffdf18e8392f092c8ee770c1bbbf45c7da8994341929cdba5c26bcc16c1"
+        == "93143dabc0dbc40e41c54657f711a4f0f9a2681eee377161ac43e018022cd902"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
@@ -515,14 +520,42 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     )
 
 
-def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_2_redraws_only_net_worth_on_its_own_stream() -> None:
+    from microcosm.build.spec_engine.seeds import (
+        LEGACY_V1_1_PROTOCOL,
+        LEGACY_V1_2_PROTOCOL,
+    )
+
+    assert LEGACY_V1_2_PROTOCOL.kernels == LEGACY_V1_1_PROTOCOL.kernels
+    assert [site.id for site in LEGACY_V1_2_PROTOCOL.sites] == [
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    ]
+    # Every site is legacy-v1.1's except the net-worth draw, which draws a
+    # household balance sheet on its own seed stream since microcosm#49.
+    v1_1_sites = {site.id: site.to_wire() for site in LEGACY_V1_1_PROTOCOL.sites}
+    changed = {
+        site.id
+        for site in LEGACY_V1_2_PROTOCOL.sites
+        if site.to_wire() != v1_1_sites[site.id]
+    }
+    assert changed == {"scf_net_worth_qrf_model"}
+    site = LEGACY_V1_2_PROTOCOL.site("scf_net_worth_qrf_model")
+    assert site.to_wire()["seed_material"] == ["build_model_seed", "literal_49"]
+    assert len(site.to_wire()["consumption_order"]) == 14
+    assert (
+        LEGACY_V1_2_PROTOCOL.implementation_sha256
+        != LEGACY_V1_1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_2_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_2_PROTOCOL
 
     assert (
-        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+        LEGACY_V1_2_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
     )

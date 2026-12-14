@@ -421,16 +421,16 @@ def canonical_input_pins() -> dict[str, dict[str, int | str]]:
 
 
 def build_bundle() -> dict[str, Any]:
-    """Build settings selecting the compiler-owned legacy-v1.1 protocol."""
+    """Build settings selecting the compiler-owned legacy-v1.2 protocol."""
 
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_2_PROTOCOL
     from microcosm.build.us_runtime.multispine_pool import POOL_TIME_PERIOD
 
     return {
         "country": "us",
         "dataset_run": {"target_period": POOL_TIME_PERIOD},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_2_PROTOCOL.id,
     }
 
 

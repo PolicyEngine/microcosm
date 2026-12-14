@@ -1475,6 +1475,30 @@
         "type": "string"
        }
       },
+      "identity_formulas": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "net_worth": {
+         "type": "string"
+        },
+        "home_equity": {
+         "type": "string"
+        },
+        "household_business_assets_equity": {
+         "type": "string"
+        },
+        "household_other_real_estate_equity": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "net_worth",
+        "home_equity",
+        "household_business_assets_equity",
+        "household_other_real_estate_equity"
+       ]
+      },
       "inputs": {
        "type": "array",
        "items": {
@@ -1490,7 +1514,7 @@
       "mortgage_output": {
        "type": "string"
       },
-      "net_worth_source_column": {
+      "net_worth_identity_column": {
        "type": "string"
       },
       "non_mortgage_output": {
@@ -1546,6 +1570,9 @@
       "raw_total": {
        "type": "string"
       },
+      "replace_sentinels": {
+       "type": "boolean"
+      },
       "rotation_groups": {
        "type": "array",
        "items": {
@@ -1558,9 +1585,47 @@
       "seed_from_build_config": {
        "type": "boolean"
       },
+      "sipp_required_when": {
+       "type": "string",
+       "enum": [
+        "household_reports_snap"
+       ]
+      },
       "source": {
        "type": "string",
        "x-spec-surface": "operational"
+      },
+      "structural_zeros": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "scf_primary_residence_value": {
+         "type": "string"
+        },
+        "scf_primary_residence_debt": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "scf_primary_residence_value",
+        "scf_primary_residence_debt"
+       ]
+      },
+      "tenure_flags": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "is_homeowner": {
+         "type": "string"
+        },
+        "has_mortgage": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "is_homeowner",
+        "has_mortgage"
+       ]
       }
      },
      "required": [
@@ -3238,6 +3303,350 @@
       "assignment_unit": {
        "type": "string"
       },
+      "balance_sheet_targets": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "scf_primary_residence_value": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_primary_residence_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_retirement_assets": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_business_equity": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_other_residential_real_estate_value": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_other_residential_real_estate_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_nonresidential_real_estate_equity": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_vehicles_value": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_vehicle_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_education_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_credit_card_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_other_financial_assets": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_other_nonfinancial_assets": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        },
+        "scf_other_debt": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "columns": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "string"
+           }
+          },
+          "sign": {
+           "enum": [
+            -1,
+            1
+           ]
+          }
+         },
+         "required": [
+          "columns",
+          "sign"
+         ]
+        }
+       },
+       "required": [
+        "scf_primary_residence_value",
+        "scf_primary_residence_debt",
+        "scf_retirement_assets",
+        "scf_business_equity",
+        "scf_other_residential_real_estate_value",
+        "scf_other_residential_real_estate_debt",
+        "scf_nonresidential_real_estate_equity",
+        "scf_vehicles_value",
+        "scf_vehicle_debt",
+        "scf_education_debt",
+        "scf_credit_card_debt",
+        "scf_other_financial_assets",
+        "scf_other_nonfinancial_assets",
+        "scf_other_debt"
+       ]
+      },
       "canonical_unit": {
        "type": "string"
       },
@@ -3277,6 +3686,9 @@
         "type": "string"
        }
       },
+      "liquid_predictors_from": {
+       "type": "string"
+      },
       "max_train_samples": {
        "type": "number"
       },
@@ -3285,12 +3697,6 @@
       },
       "n_estimators": {
        "type": "number"
-      },
-      "net_worth_signed": {
-       "type": "boolean"
-      },
-      "net_worth_target": {
-       "type": "string"
       },
       "postprediction_signal_predictors": {
        "type": "array",
@@ -3370,6 +3776,22 @@
       },
       "preserve_under_65_asec_ssi_reporters": {
        "type": "boolean"
+      },
+      "recipient_tenure_flags": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "is_homeowner": {
+         "type": "string"
+        },
+        "has_mortgage": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "is_homeowner",
+        "has_mortgage"
+       ]
       },
       "response_filter": {
        "type": "string"

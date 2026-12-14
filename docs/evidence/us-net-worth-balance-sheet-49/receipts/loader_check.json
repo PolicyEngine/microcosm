@@ -1,0 +1,9 @@
+{
+ "rows": 22975,
+ "max_identity_gap_dollars": 4.76837158203125e-07,
+ "rows_gap_over_0.01": 0,
+ "sentinel_valued_cells": {},
+ "homeowner_weighted_share": 0.6605001203811353,
+ "mortgage_weighted_share": 0.4218556179074962,
+ "liquid_gt_nw_weighted_share": 0.09566789478417055
+}

@@ -1,0 +1,15 @@
+{
+  "source": "https://www.federalreserve.gov/releases/z1/20260319/html/b101.htm",
+  "read": "2026-12-10, archived release page, billions of dollars, end of period, not seasonally adjusted",
+  "columns_read": ["2023", "2025:Q4"],
+  "lines": {
+    "1 Assets": {"2023": 176573.6, "2025:Q4": 205613.3},
+    "4 Real estate: households (owner-occupied)": {"2023": 44796.5, "2025:Q4": 47915.6},
+    "5 Real estate: nonprofit organizations": {"2023": 4107.0, "2025:Q4": 4151.3},
+    "6 Equipment (nonprofits)": {"2023": 653.5, "2025:Q4": 729.4},
+    "7 Intellectual property products (nonprofits)": {"2023": 258.3, "2025:Q4": 297.5},
+    "8 Consumer durable goods": {"2023": 7856.6, "2025:Q4": 8653.5},
+    "27 Pension entitlements": {"2023": 30632.1, "2025:Q4": 34591.6},
+    "40 Net worth (assets minus liabilities)": {"2023": 156080.7, "2025:Q4": 184105.6}
+  }
+}

@@ -1,0 +1,198 @@
+{
+ "release_file": "/Users/maxghenis/.cache/huggingface/hub/datasets--policyengine--populace-us/snapshots/f188b6a5f9277ee2cec8ce06043f9315cc9e4502/releases/microcosm-us-2024-national/populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5",
+ "predictors": [
+  "age",
+  "is_female",
+  "cps_race",
+  "is_married",
+  "own_children_in_household",
+  "employment_income",
+  "interest_dividend_income",
+  "social_security_pension_income"
+ ],
+ "income_predictor_columns_absent_read_as_zero": [
+  "tax_exempt_public_pension_income",
+  "taxable_public_pension_income"
+ ],
+ "households": 352932,
+ "release_draw": {
+  "liquid_vs_nw": {
+   "share_liquid_gt_nw": 0.1273837649382423,
+   "share_liquid_gt_nw_and_nw_positive": 0.052596133109975234,
+   "share_liquid_gt_nw_and_nw_le_0": 0.07478763182826709,
+   "weighted_mean_gap_where_liquid_gt_nw": 243780.49794808615
+  },
+  "net_worth": {
+   "quantiles": {
+    "p1": -72700.0,
+    "p5": -10274.590033449758,
+    "p10": 550.0,
+    "p25": 23800.0,
+    "p50": 224690.7102442477,
+    "p75": 807390.0,
+    "p90": 2382600.0,
+    "p95": 4472700.0,
+    "p99": 15746800.0,
+    "p99.9": 62805900.0
+   },
+   "share_negative": 0.07292361396124714,
+   "share_zero": 0.002660225342024185,
+   "weighted_mean": 1229193.3852503265,
+   "total_trillions": 169.74966022128632,
+   "top_1pct_share": 0.3423701643666141,
+   "top_10pct_share": 0.7198138644202116
+  }
+ },
+ "direct8_redraw": {
+  "0": {
+   "draw_s": 15.568266153335571,
+   "households_without_a_draw": 0,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.13312936917833465,
+    "share_liquid_gt_nw_and_nw_positive": 0.05684147349645349,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07628789568188116,
+    "weighted_mean_gap_where_liquid_gt_nw": 238488.02422105832
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -75600.0,
+     "p5": -9750.0,
+     "p10": 400.0,
+     "p25": 22200.0,
+     "p50": 201599.99999999997,
+     "p75": 772800.0955684462,
+     "p90": 2306200.0,
+     "p95": 4052000.0,
+     "p99": 12993499.999999998,
+     "p99.9": 62805899.99999999
+    },
+    "share_negative": 0.07441910424567269,
+    "share_zero": 0.0025609548991751656,
+    "weighted_mean": 1133512.154424557,
+    "total_trillions": 156.53623374411637,
+    "top_1pct_share": 0.3336984002566808,
+    "top_10pct_share": 0.7119802804061443
+   }
+  },
+  "1": {
+   "draw_s": 17.197251081466675,
+   "households_without_a_draw": 0,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.16751213222996353,
+    "share_liquid_gt_nw_and_nw_positive": 0.08163064077294403,
+    "share_liquid_gt_nw_and_nw_le_0": 0.08588149145701948,
+    "weighted_mean_gap_where_liquid_gt_nw": 243949.23126533628
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -76433.62527408537,
+     "p5": -11400.0,
+     "p10": 200.0,
+     "p25": 21300.0,
+     "p50": 194599.99999999997,
+     "p75": 773099.9999999999,
+     "p90": 2351500.0,
+     "p95": 4529999.999999999,
+     "p99": 12821073.288352465,
+     "p99.9": 54453999.99999999
+    },
+    "share_negative": 0.08213078718925483,
+    "share_zero": 0.005161414649170923,
+    "weighted_mean": 1101946.040414841,
+    "total_trillions": 152.1770033805683,
+    "top_1pct_share": 0.296281767745303,
+    "top_10pct_share": 0.7050582592085738
+   }
+  },
+  "2": {
+   "draw_s": 9.157936096191406,
+   "households_without_a_draw": 0,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.15767783666852375,
+    "share_liquid_gt_nw_and_nw_positive": 0.08379745706390257,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07388037960462121,
+    "weighted_mean_gap_where_liquid_gt_nw": 258844.47048239625
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -72700.0,
+     "p5": -8999.999999999998,
+     "p10": 400.99999999999994,
+     "p25": 22970.0,
+     "p50": 207910.0,
+     "p75": 784000.0,
+     "p90": 2345456.612835815,
+     "p95": 4377100.0,
+     "p99": 12856899.999999998,
+     "p99.9": 65161250.0
+    },
+    "share_negative": 0.07091667006951835,
+    "share_zero": 0.004172991651276485,
+    "weighted_mean": 1122858.224600494,
+    "total_trillions": 155.0649429046462,
+    "top_1pct_share": 0.311068141900687,
+    "top_10pct_share": 0.7072757729021468
+   }
+  },
+  "3": {
+   "draw_s": 8.01921820640564,
+   "households_without_a_draw": 0,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.1600202975879421,
+    "share_liquid_gt_nw_and_nw_positive": 0.0844979567088759,
+    "share_liquid_gt_nw_and_nw_le_0": 0.07552234087906623,
+    "weighted_mean_gap_where_liquid_gt_nw": 248717.60440866923
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -76950.0,
+     "p5": -10150.0,
+     "p10": 450.0,
+     "p25": 22200.0,
+     "p50": 218300.0,
+     "p75": 806500.0,
+     "p90": 2308500.0,
+     "p95": 4365100.0,
+     "p99": 13602217.366569841,
+     "p99.9": 56451500.0
+    },
+    "share_negative": 0.0728366482230361,
+    "share_zero": 0.0036244969980034685,
+    "weighted_mean": 1106190.1880630064,
+    "total_trillions": 152.76311345067603,
+    "top_1pct_share": 0.30761310652616947,
+    "top_10pct_share": 0.7029225593034282
+   }
+  },
+  "4": {
+   "draw_s": 8.837477207183838,
+   "households_without_a_draw": 0,
+   "liquid_vs_nw": {
+    "share_liquid_gt_nw": 0.15824320978022718,
+    "share_liquid_gt_nw_and_nw_positive": 0.08597163345057629,
+    "share_liquid_gt_nw_and_nw_le_0": 0.0722715763296509,
+    "weighted_mean_gap_where_liquid_gt_nw": 264678.92890358286
+   },
+   "net_worth": {
+    "quantiles": {
+     "p1": -75196.9365359777,
+     "p5": -8630.0,
+     "p10": 379.99999999999994,
+     "p25": 23800.0,
+     "p50": 206800.0,
+     "p75": 808799.9999999999,
+     "p90": 2319500.0,
+     "p95": 4529999.999999999,
+     "p99": 12809899.999999998,
+     "p99.9": 61767758.41856335
+    },
+    "share_negative": 0.06885512057136389,
+    "share_zero": 0.004722331717772917,
+    "weighted_mean": 1176337.3295789605,
+    "total_trillions": 162.45032262435925,
+    "top_1pct_share": 0.3333632625626882,
+    "top_10pct_share": 0.7160042480574561
+   }
+  }
+ }
+}

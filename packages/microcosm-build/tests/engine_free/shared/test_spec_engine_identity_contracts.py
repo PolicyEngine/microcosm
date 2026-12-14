@@ -12,7 +12,7 @@ from microcosm.build.spec_engine.identity_contracts import (
 )
 from microcosm.build.spec_engine.model import SeedSiteOwnerKind
 from microcosm.build.spec_engine.seeds import (
-    LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_2_PROTOCOL,
     LEGACY_V1_PROTOCOL,
 )
 from microcosm.build.us_runtime.acs_bedrooms import acs_bedroom_contract_identity
@@ -49,7 +49,7 @@ def _resolve(
     spine: Mapping[str, object],
     source_stages: list[dict[str, object]],
     *,
-    protocol=LEGACY_V1_1_PROTOCOL,
+    protocol=LEGACY_V1_2_PROTOCOL,
 ):
     return resolve_seed_site_bindings(
         spine,
@@ -185,15 +185,15 @@ def test_bedroom_semantic_components_are_required(
         load_schema_registry().validate(mutated, "spine.schema.json")
 
 
-def test_all_52_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
+def test_all_52_legacy_v1_2_seed_sites_resolve_to_typed_real_owners(
     identity_documents: tuple[dict[str, object], list[dict[str, object]]],
 ) -> None:
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(bindings) == len(LEGACY_V1_2_PROTOCOL.sites) == 52
     assert [binding.site for binding in bindings] == [
-        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+        site.id for site in LEGACY_V1_2_PROTOCOL.sites
     ]
     by_site = {binding.site: binding for binding in bindings}
     assert len(by_site["acs_qrf_fit_draw"].owners) == 20
@@ -230,7 +230,7 @@ def test_missing_duplicate_unknown_site_or_dangling_owner_is_refused(
 
     unknown = copy.deepcopy(spine)
     unknown["seed_site_bindings"][0]["site"] = "unknown_site"
-    with pytest.raises(IdentityContractError, match="unknown legacy-v1.1 seed site"):
+    with pytest.raises(IdentityContractError, match="unknown legacy-v1.2 seed site"):
         _resolve(unknown, source_stages)
 
     dangling = copy.deepcopy(spine)
