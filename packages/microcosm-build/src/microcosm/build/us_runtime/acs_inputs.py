@@ -300,6 +300,7 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             )
 
     _map_tenure(person, household, spm_unit, register=native)
+    _map_bedrooms(household, register=native)
     _map_housing_amounts(person, household, register=native)
 
     forbidden = sorted(
@@ -1295,6 +1296,41 @@ def _map_tenure(
         entity="spm_unit",
         source_columns=("TEN",),
         transformation="ACS TEN enum recode through SPM membership",
+        register=register,
+    )
+
+
+def _map_bedrooms(
+    household: pd.DataFrame,
+    *,
+    register: dict[str, Mapping[str, Any]],
+) -> None:
+    # Fresh archives require BDSP; older mapped/checkpoint source frames may
+    # lack it. As with TEN, absence does not synthesize an engine default.
+    if "BDSP" not in household:
+        return
+    source = household["BDSP"]
+    values = pd.to_numeric(source, errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    invalid = source.notna().to_numpy() & (
+        ~np.isfinite(values)
+        | (values < 0)
+        | (values > 99)
+        | (values != np.floor(values))
+    )
+    if invalid.any():
+        raise ValueError("ACS BDSP must be an integer from 0 to 99 or missing.")
+    # The 2024 dictionary's full count domain includes Census top codes.
+    # Keep integer-valued float64, as other nullable native numeric inputs
+    # do, so a GQ blank remains NaN through frame/checkpoint serialization.
+    _add_native(
+        household,
+        "bedrooms",
+        values,
+        entity="household",
+        source_columns=("BDSP",),
+        transformation="ACS BDSP bedroom count; GQ blank stays missing",
         register=register,
     )
 

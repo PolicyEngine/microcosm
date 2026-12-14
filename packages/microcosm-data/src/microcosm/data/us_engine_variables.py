@@ -1,18 +1,22 @@
-"""US engine rules the release tool and the household batches share.
+"""US engine and SOI rules that the US build tools and runtime share.
 
-The US release tool (``tools/build_us_fiscal_refresh_release.py``),
-:mod:`microcosm.build.us_runtime.household_batches` and the household
-measures tool (``tools/us_household_measures.py``, which reads
-:func:`engine_known_periods`) read these from here, since the data package
-cannot import the release tool (microcosm#1585):
+The US release tool (``tools/build_us_fiscal_refresh_release.py``), the
+ACS local-area tools, the household measures tool
+(``tools/us_household_measures.py``) and :mod:`microcosm.build.us_runtime`
+(its household batches and fiscal targets) read these from here, so each
+rule has one definition (microcosm#1585):
 
 - :data:`POPULATION_AGGREGATE_VARIABLES`, the formulas that aggregate over a
   simulation's whole population, which a household-batch engine refuses to
   have computed;
 - :func:`engine_known_periods`, which reads which of them an engine, or any
-  engine it reaches, computed; and
+  engine it reaches, computed;
 - :func:`signed_component`, the part of a signed SOI value an SOI target row
-  scores.
+  scores, and :data:`SOI_NET_INCOME_LESS_LOSS_VARIABLES`, the lines it keeps
+  net losses on; and
+- :data:`SOI_FILER_VARIABLE`, the engine variable that says which tax units
+  SOI rows count, and :func:`require_soi_filer_inputs`, which refuses an
+  engine or a table that cannot say so.
 """
 
 from __future__ import annotations
@@ -26,7 +30,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "POPULATION_AGGREGATE_VARIABLES",
+    "SOI_FILER_VARIABLE",
+    "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
     "engine_known_periods",
+    "require_soi_filer_inputs",
     "signed_component",
 ]
 
@@ -76,11 +83,18 @@ def engine_known_periods(
     return known
 
 
-#: The SOI ``source_variable`` names the release tool scores by identity, by
-#: negative-part magnitude, or as ``max(value, 0)``; every other one by its
-#: positive part. The release tool's ``_signed_component`` is
-#: :func:`signed_component`.
-_SIGNED_IDENTITY = frozenset({"adjusted_gross_income", "rent_and_royalty_net_income"})
+#: Historic Table 2 and the district file net losses against income and
+#: count every nonzero tax-unit total on these lines (microcosm#1228).
+SOI_NET_INCOME_LESS_LOSS_VARIABLES = frozenset(
+    {
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    }
+)
+_SIGNED_IDENTITY = SOI_NET_INCOME_LESS_LOSS_VARIABLES | {"adjusted_gross_income"}
+#: Table 1.4 loss legs take the magnitude of the negative part. Its rental
+#: income leg takes the positive part, like the other income legs.
 _LOSS_SOURCES = frozenset(
     {
         "business_net_losses",
@@ -105,3 +119,24 @@ def signed_component(values: ArrayLike, source_variable: str) -> NDArray[np.floa
     if source_variable.endswith("_losses") or source_variable in _LOSS_SOURCES:
         return np.minimum(values, 0.0) * -1.0
     return np.maximum(values, 0.0)
+
+
+#: Whether a tax unit files a return, including units that file only for a
+#: positive ACA premium tax credit. SOI rows count these units only
+#: (microcosm#1644).
+SOI_FILER_VARIABLE = "files_return_for_aca_ptc"
+
+
+def require_soi_filer_inputs(system: Any, tax_units: Any) -> None:
+    """Refuse an engine or table that cannot reproduce the SOI population."""
+
+    if SOI_FILER_VARIABLE not in system.variables:
+        raise RuntimeError(
+            f"IRS SOI targets require the engine variable {SOI_FILER_VARIABLE} "
+            "(microcosm#1644)."
+        )
+    if "would_file_taxes_voluntarily" not in tax_units.columns:
+        raise RuntimeError(
+            "IRS SOI targets require would_file_taxes_voluntarily in the "
+            "tax_unit table (microcosm#1644)."
+        )

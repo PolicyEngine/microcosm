@@ -49,6 +49,52 @@ def test_signed_component_scores_soi_rows_as_the_release_tool_does() -> None:
     ]
 
 
+def test_signed_component_keeps_net_losses_on_the_net_income_lines() -> None:
+    """Historic Table 2 and the district file net losses against income on
+    these lines (microcosm#1228). Table 1.4's rental income leg takes the
+    positive part, as its other income legs do."""
+    from microcosm.data.us_engine_variables import (
+        SOI_NET_INCOME_LESS_LOSS_VARIABLES,
+        signed_component,
+    )
+
+    values = np.array([-5.0, 0.0, 7.0])
+    assert SOI_NET_INCOME_LESS_LOSS_VARIABLES == {
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    }
+    for concept in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+        assert signed_component(values, concept).tolist() == [-5.0, 0.0, 7.0]
+    assert signed_component(values, "rent_and_royalty_net_income").tolist() == [
+        0.0,
+        0.0,
+        7.0,
+    ]
+
+
+@pytest.mark.parametrize(
+    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+)
+def test_soi_filer_inputs_are_required(missing) -> None:
+    """SOI rows count filing units only (microcosm#1644), so an engine
+    without the filing variable, or a tax-unit table without the voluntary
+    filing input, is refused by name."""
+    from microcosm.data.us_engine_variables import (
+        SOI_FILER_VARIABLE,
+        require_soi_filer_inputs,
+    )
+
+    assert SOI_FILER_VARIABLE == "files_return_for_aca_ptc"
+    system = SimpleNamespace(variables={SOI_FILER_VARIABLE} - {missing})
+    tax_units = SimpleNamespace(columns={"would_file_taxes_voluntarily"} - {missing})
+    if missing is None:
+        require_soi_filer_inputs(system, tax_units)
+        return
+    with pytest.raises(RuntimeError, match=rf"{missing}(.|\n)*#1644"):
+        require_soi_filer_inputs(system, tax_units)
+
+
 def _engine(aggregates, known, **links):
     """A fake engine defining ``aggregates`` and holding ``known`` periods."""
 

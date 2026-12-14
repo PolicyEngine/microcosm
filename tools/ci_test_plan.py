@@ -40,6 +40,8 @@ class TestGroup:
     engine_module: str | None = None
     integration: bool = False
     after_merge: bool = False
+    # Run these files again without changing their directory's collection rules.
+    rerun_files: tuple[str, ...] = ()
 
 
 # This registry is the only authority for test directories, country ownership,
@@ -70,6 +72,15 @@ TEST_GROUPS = {
         "us",
         report_category="workflow",
         engine_module="policyengine_us",
+        # Some checks in these modules skip without the US extra. Give each
+        # module a fresh process here and keep its engine-free run (#1846).
+        rerun_files=(
+            "packages/microcosm-build/tests/engine_free/us/test_us_acs_transfer.py",
+            "packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py",
+            "packages/microcosm-build/tests/engine_free/us/test_us_org_wages.py",
+            "packages/microcosm-build/tests/engine_free/us/test_us_pool_input_consumers.py",
+            "packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_metadata_index.py",
+        ),
     ),
     "engine-uk": TestGroup(
         ("engine", "uk"), "engine-uk", "uk", engine_module="policyengine_uk"
@@ -779,12 +790,15 @@ def group_name_for_test_path(path: Path | PurePosixPath) -> str | None:
 
 
 def selected_files(group: str) -> tuple[Path, ...]:
-    """Return the files belonging to one registered group."""
+    """Return the files one group runs, including reruns from other directories."""
 
     if group not in TEST_GROUPS:
         raise SystemExit(f"unknown group: {group}")
+    reruns = {ROOT / name for name in TEST_GROUPS[group].rerun_files}
     files = tuple(
-        path for path in test_files() if group_name_for_test_path(path) == group
+        path
+        for path in test_files()
+        if group_name_for_test_path(path) == group or path in reruns
     )
     if not files:
         raise SystemExit(f"group is empty: {group}")
@@ -792,7 +806,7 @@ def selected_files(group: str) -> tuple[Path, ...]:
 
 
 def selected_files_for_job(job: str) -> tuple[Path, ...]:
-    """Return all files owned by one CI job."""
+    """Return all files one CI job runs."""
 
     if job not in JOBS:
         raise SystemExit(f"unknown job: {job}")
@@ -1026,15 +1040,18 @@ def record_file_seconds(directory: Path) -> None:
     which ``shard_artifact_name`` gives. pytest's ``--junitxml`` writes one
     ``testcase`` per test, whose ``time`` is the seconds its setup, call and
     teardown took together, and one for each module it skipped or failed to
-    import. A file's seconds are the sum of its test cases' seconds in one
-    Python version's legs, the larger where both versions ran it. Files the
+    import. Sum each file's test cases within one job and Python version.
+    Keep the largest total across jobs and versions so a second run in
+    engine-us doesn't double the file's weight in both jobs. Files the
     reports leave out keep their recorded seconds, files no longer in the
     checkout lose theirs, and test cases of a file not in the checkout are
     left out.
     """
 
     present = {repository_path(path) for path in test_files()}
-    by_version: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    by_run: dict[tuple[str, str], dict[str, float]] = defaultdict(
+        lambda: defaultdict(float)
+    )
     left_out = 0
     for leg in sorted(directory.iterdir()) if directory.is_dir() else ():
         match = _SHARD_ARTIFACT.fullmatch(leg.name)
@@ -1053,9 +1070,9 @@ def record_file_seconds(directory: Path) -> None:
                 if test_file is None:
                     left_out += 1
                 else:
-                    by_version[match["python"]][test_file] += case_seconds
+                    by_run[match["job"], match["python"]][test_file] += case_seconds
     measured: dict[str, float] = {}
-    for files in by_version.values():
+    for files in by_run.values():
         for test_file, seconds in files.items():
             measured[test_file] = max(measured.get(test_file, 0.0), seconds)
     if not measured:

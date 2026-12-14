@@ -450,6 +450,16 @@
     },
     {
       "targets": [
+        "usda_snap.snap_persons@state",
+        "usda_snap.snap_persons@country"
+      ],
+      "relation": "subset",
+      "part": "usda_snap.snap_persons@state",
+      "whole": "usda_snap.snap_persons@country",
+      "reason": "Cells of one publication of one fiscal year: the persons rows beside the households rows (microcosm#1843). The state rows sum to 0.999 of the national row on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
         "cms_medicaid.medicaid_enrollment@state",
         "cms_medicaid.medicaid_enrollment@country"
       ],
