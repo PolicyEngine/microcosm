@@ -63,8 +63,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # same way, and through microcosm.fit.qrf's attested bytes.
     # Counting own children within person_household_id in scf_wealth and
     # scf_auto_loans moves it again through the seed protocol.
+    # The US runtime stage functions building their results without
+    # copying every table move the attested us_runtime modules' bytes again.
     assert first.spec_sha256 == (
-        "3877710748f8f38e8c33d0b68972c11ce644410f3ba4c9e28f7ee20ccf5811d4"
+        "2fd44cf30c0c066a43f27d97edb179489f9a8b8e8d18c8ea4186ff49d185b2ff"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

@@ -224,7 +224,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
 )
 from microcosm.fit import Regime
 from microcosm.fit.qrf import default_predict_workers
-from microcosm.frame import US_SCHEMA, Frame, WeightKind
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, copy_for_pandas_writes
 
 __all__ = [
     "ACS_STACKED_SUPPORT_CHANNEL",
@@ -743,18 +743,7 @@ def assemble_stacked_spine(
     # The assembly metadata is preserved in full and augmented with the stack
     # manifest; the mass history is carried unchanged from the same source.
     stacked_metadata = {**assembled.metadata, STACKED_SPINE_MANIFEST_KEY: manifest}
-    stacked_mass_log = assembled.mass_log
-    stacked = Frame(
-        {entity: assembled.table(entity) for entity in assembled.entities},
-        assembled.schema,
-        {
-            entity: assembled.weights_for(entity)
-            for entity in assembled.weighted_entities
-        },
-        assembled.strata,
-        mass_log=stacked_mass_log,
-        metadata=stacked_metadata,
-    )
+    stacked = assembled.replace_tables(metadata=stacked_metadata)
     validated = validate_stacked_spine_frame(
         stacked,
         boundary="stacked spine assembly output",
@@ -7694,14 +7683,7 @@ def _bind_late_producer_transition_authority(
             "to overwrite the immutable generation anchor."
         )
     authority = _late_producer_transition_authority_receipt(receipt)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({link: frame.link(link).copy() for link in frame.links})
-    bound = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    bound = frame.replace_tables(
         metadata={
             **frame.metadata,
             US_LATE_PRODUCER_TRANSITION_AUTHORITY_KEY: authority,
@@ -11279,19 +11261,8 @@ def _materialize_stacked_acs_earnings_universe(
             "Late ACS PUMS earnings-universe producer found a pre-existing "
             "application receipt."
         )
-    bound = Frame(
-        {
-            entity: application.frame.table(entity)
-            for entity in application.frame.entities
-        },
-        application.frame.schema,
-        {
-            entity: application.frame.weights_for(entity)
-            for entity in application.frame.weighted_entities
-        },
-        application.frame.strata,
-        mass_log=application.frame.mass_log,
-        metadata={**application.frame.metadata, metadata_key: receipt},
+    bound = application.frame.replace_tables(
+        metadata={**application.frame.metadata, metadata_key: receipt}
     )
     return AcsPumsEarningsUniverseApplication(bound, receipt)
 
@@ -12311,7 +12282,7 @@ def prepare_stacked_tail_derivation(frame: Frame) -> tuple[Frame, dict[str, obje
     """Clear the clone-2 Schedule-D leaf so derive recomputes it from the tail."""
 
     validate_stacked_spine_frame(frame, boundary="stacked tail derivation entry")
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     clone_column = support_clone_index_column("person")
     clone_two = pd.to_numeric(person[clone_column], errors="raise").eq(2)
     if not clone_two.any():
@@ -12325,16 +12296,7 @@ def prepare_stacked_tail_derivation(frame: Frame) -> tuple[Frame, dict[str, obje
     else:
         previously_observed = int(person.loc[clone_two, column].notna().sum())
         person.loc[clone_two, column] = np.nan
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["person"] = person
-    prepared = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    prepared = frame.replace_tables(person=person)
     return prepared, {
         "column": column,
         "clone_index": 2,
