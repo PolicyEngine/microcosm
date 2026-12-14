@@ -1,0 +1,368 @@
+{
+  "scope": "diagnostic; not a build, certification or release artifact",
+  "release_eligible": false,
+  "invocation": "one pytest process per file, as CI runs them",
+  "head": "9af56aa8a7a210e18674d484b11d36f417de6759",
+  "packages_dirty_at_start": false,
+  "markers": [
+    "acs_person_coverage_authentication",
+    "acs_native_coverage_binding",
+    "acs_population_catalogue",
+    "survey_population_preparation",
+    "graph_survey_population",
+    "survey_origin_budget",
+    "graph_survey_budget",
+    "graph_survey_calibration",
+    "graph_survey_age_artifact",
+    "current_survey_predictors",
+    "graph_child_property_income",
+    "current_child_property_income_source",
+    "graph_joint_empirical"
+  ],
+  "files": 57,
+  "failing_files": [],
+  "results": [
+    {
+      "file": "packages/microcosm-build/tests/test_us_acs_person_coverage_authentication.py",
+      "returncode": 0,
+      "summary": "95 passed in 4.86s",
+      "wall_seconds": 6.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_acs_population_catalogue.py",
+      "returncode": 0,
+      "summary": "76 passed in 38.50s",
+      "wall_seconds": 40.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_acs_record_fence_scan.py",
+      "returncode": 0,
+      "summary": "52 passed in 0.51s",
+      "wall_seconds": 2.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_acs_source_compile_cache.py",
+      "returncode": 0,
+      "summary": "25 passed in 0.95s",
+      "wall_seconds": 2.8
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_asec_catalogue_records_memo.py",
+      "returncode": 0,
+      "summary": "29 passed in 8.91s",
+      "wall_seconds": 10.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_child_property_income_graph.py",
+      "returncode": 0,
+      "summary": "62 passed in 3.73s",
+      "wall_seconds": 5.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_child_property_income_graph_owner.py",
+      "returncode": 0,
+      "summary": "14 passed in 2303.12s (0:38:23)",
+      "wall_seconds": 2305.1
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_child_property_income_source.py",
+      "returncode": 0,
+      "summary": "26 passed in 1.37s",
+      "wall_seconds": 3.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_child_property_income_source_owner.py",
+      "returncode": 0,
+      "summary": "26 passed in 283.33s (0:04:43)",
+      "wall_seconds": 285.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_completion_support_custody.py",
+      "returncode": 0,
+      "summary": "50 passed in 2.37s",
+      "wall_seconds": 4.1
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_acs_income_anchor_source.py",
+      "returncode": 0,
+      "summary": "35 passed in 55.60s",
+      "wall_seconds": 57.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_child_support_source.py",
+      "returncode": 0,
+      "summary": "40 passed in 76.67s (0:01:16)",
+      "wall_seconds": 79.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_demographics.py",
+      "returncode": 0,
+      "summary": "15 passed in 21.27s",
+      "wall_seconds": 23.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_dividend_source.py",
+      "returncode": 0,
+      "summary": "82 passed in 96.04s (0:01:36)",
+      "wall_seconds": 98.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_income_routing.py",
+      "returncode": 0,
+      "summary": "88 passed in 126.67s (0:02:06)",
+      "wall_seconds": 128.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_interest_source.py",
+      "returncode": 0,
+      "summary": "40 passed in 78.14s (0:01:18)",
+      "wall_seconds": 80.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_asec_retirement_detail_source.py",
+      "returncode": 0,
+      "summary": "62 passed in 86.37s (0:01:26)",
+      "wall_seconds": 88.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_property_income_sources.py",
+      "returncode": 0,
+      "summary": "21 passed in 48.40s",
+      "wall_seconds": 50.3
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_geography.py",
+      "returncode": 0,
+      "summary": "12 passed in 105.58s (0:01:45)",
+      "wall_seconds": 108.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_health_coverage.py",
+      "returncode": 0,
+      "summary": "31 passed in 15.73s",
+      "wall_seconds": 17.9
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_person_status_graph.py",
+      "returncode": 0,
+      "summary": "44 passed in 66.04s (0:01:06)",
+      "wall_seconds": 68.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_person_status_source.py",
+      "returncode": 0,
+      "summary": "18 passed in 26.77s",
+      "wall_seconds": 28.7
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_predictor_demographics.py",
+      "returncode": 0,
+      "summary": "3 passed in 74.26s (0:01:14)",
+      "wall_seconds": 76.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_predictors.py",
+      "returncode": 0,
+      "summary": "19 passed in 75.39s (0:01:15)",
+      "wall_seconds": 77.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_puf_host.py",
+      "returncode": 0,
+      "summary": "6 passed in 55.22s",
+      "wall_seconds": 58.8
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_current_survey_puf_transfer.py",
+      "returncode": 0,
+      "summary": "1 passed in 45.90s",
+      "wall_seconds": 49.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_atomic_completion_host.py",
+      "returncode": 0,
+      "summary": "32 passed in 5968.15s (1:39:28)",
+      "wall_seconds": 5973.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_atomic_property_financial.py",
+      "returncode": 0,
+      "summary": "9 passed in 429.87s (0:07:09)",
+      "wall_seconds": 432.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_atomic_survey_financial.py",
+      "returncode": 0,
+      "summary": "7 passed in 172.82s (0:02:52)",
+      "wall_seconds": 174.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_atomic_survey_population.py",
+      "returncode": 0,
+      "summary": "7 passed, 36 warnings in 120.83s (0:02:00)",
+      "wall_seconds": 122.7
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_current_survey_geography.py",
+      "returncode": 0,
+      "summary": "14 passed in 158.10s (0:02:38)",
+      "wall_seconds": 160.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_property_tax_leaves.py",
+      "returncode": 0,
+      "summary": "52 passed in 5.24s",
+      "wall_seconds": 8.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_survey_population.py",
+      "returncode": 0,
+      "summary": "73 passed in 228.52s (0:03:48)",
+      "wall_seconds": 230.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_graph_us_survey_enrichment.py",
+      "returncode": 0,
+      "summary": "9 passed in 2026.83s (0:33:46)",
+      "wall_seconds": 2030.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_native_row_ceilings.py",
+      "returncode": 0,
+      "summary": "40 passed in 1.26s",
+      "wall_seconds": 3.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_native_verify_once_epoch.py",
+      "returncode": 0,
+      "summary": "30 passed in 265.37s (0:04:25)",
+      "wall_seconds": 267.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_puf55_survey_recipients.py",
+      "returncode": 0,
+      "summary": "23 passed in 337.50s (0:05:37)",
+      "wall_seconds": 339.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_spine_blindness.py",
+      "returncode": 0,
+      "summary": "503 passed in 266.59s (0:04:26)",
+      "wall_seconds": 268.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_age_artifact.py",
+      "returncode": 0,
+      "summary": "25 passed in 0.29s",
+      "wall_seconds": 2.3
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_age_calibration_run.py",
+      "returncode": 0,
+      "summary": "35 passed in 152.97s (0:02:32)",
+      "wall_seconds": 155.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_age_development.py",
+      "returncode": 0,
+      "summary": "16 passed in 96.28s (0:01:36)",
+      "wall_seconds": 100.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_calibration.py",
+      "returncode": 0,
+      "summary": "31 passed in 1.06s",
+      "wall_seconds": 3.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_catalogue_digest.py",
+      "returncode": 0,
+      "summary": "14 passed in 0.28s",
+      "wall_seconds": 1.9
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_catalogue_digest_authority.py",
+      "returncode": 0,
+      "summary": "4 passed in 27.43s",
+      "wall_seconds": 30.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_catalogue_digest_fast_path.py",
+      "returncode": 0,
+      "summary": "20 passed in 0.29s",
+      "wall_seconds": 2.2
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_catalogue_immutable_memo.py",
+      "returncode": 0,
+      "summary": "20 passed in 9.05s",
+      "wall_seconds": 11.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_financial_successor.py",
+      "returncode": 0,
+      "summary": "8 passed in 698.98s (0:11:38)",
+      "wall_seconds": 700.8
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_frame_identity_encoding.py",
+      "returncode": 0,
+      "summary": "187 passed in 18.20s",
+      "wall_seconds": 19.9
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_origin_budget.py",
+      "returncode": 0,
+      "summary": "54 passed in 492.97s (0:08:12)",
+      "wall_seconds": 494.8
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_origin_budget_atomic_geography.py",
+      "returncode": 0,
+      "summary": "10 passed in 159.60s (0:02:39)",
+      "wall_seconds": 161.9
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_origin_budget_detached_views.py",
+      "returncode": 0,
+      "summary": "3 passed in 241.61s (0:04:01)",
+      "wall_seconds": 244.7
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_origin_budget_predictor_compatibility.py",
+      "returncode": 0,
+      "summary": "1 passed in 19.12s",
+      "wall_seconds": 21.6
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_origin_budget_replay_producer.py",
+      "returncode": 0,
+      "summary": "3 passed in 0.37s",
+      "wall_seconds": 2.4
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_population_preparation.py",
+      "returncode": 0,
+      "summary": "75 passed, 2 warnings in 98.83s (0:01:38)",
+      "wall_seconds": 100.5
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_survey_social_security.py",
+      "returncode": 0,
+      "summary": "52 passed in 32.39s",
+      "wall_seconds": 34.0
+    },
+    {
+      "file": "packages/microcosm-build/tests/test_us_whole_series_selection_sites.py",
+      "returncode": 0,
+      "summary": "26 passed in 1.15s",
+      "wall_seconds": 3.1
+    },
+    {
+      "file": "packages/microcosm-fit/tests/test_graph_joint_empirical.py",
+      "returncode": 0,
+      "summary": "53 passed in 1.56s",
+      "wall_seconds": 2.3
+    }
+  ]
+}
