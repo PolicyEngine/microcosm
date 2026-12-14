@@ -17,7 +17,7 @@ package; each is separately resumable):
                 irs_soi} and, with the default ``age`` family, the Census
                 Vintage 2025 state age groups for July 1, 2024
                 (microcosm#1528); ``--soi-mode state`` by default -- Build O's
-                state-geography SOI contract -- with ``totals``, ``full`` and
+                state-geography SOI contract -- with ``full`` and
                 ``state_cd`` (district SOI rows, one vintage per state
                 concept) as explicit opt-ins), refuse a staging run that
                 records no passing ACS local immigration stage
@@ -347,12 +347,15 @@ from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.household_batches import (
+    INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     automatic_gc_suspended,
+    checked_batch_engine,
     collect_batch_garbage,
     collect_pass_garbage,
     household_batch_plan,
+    household_position_batches,
     select_households_by_position,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
@@ -378,6 +381,10 @@ from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
+)
+from microcosm.data.compatibility_recertification import (
+    SOI_FILER_VARIABLE,
+    require_soi_filer_inputs,
 )
 from microcosm.data.contract import (
     US_EVIDENCE_RELEASE_ID,
@@ -450,13 +457,15 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: microcosm@77e2061); commit b7922b089 removed that switch, so no mode
 #: reproduced it until this one.
 #:
-#: ``totals`` keeps only the specs whose ``target_role`` is not
-#: ``soi_fiscal_distribution`` -- on the pinned feed, ACA premium tax credit
-#: rows and no state AGI, income-tax or EITC total. ``full`` keeps every
-#: state-bearing spec, including the congressional-district file; its district
-#: rows nest in the Historic Table 2 state row, as in ``state_cd`` (the parent
-#: of a district row is that row on every surface, microcosm#1760). Both are
-#: explicit opt-ins.
+#: ``full`` (explicit opt-in) keeps every state-bearing spec, including the
+#: congressional-district file; its district rows nest in the Historic Table 2
+#: state row, as in ``state_cd`` (the parent of a district row is that row on
+#: every surface, microcosm#1760).
+#:
+#: There is no ``totals`` mode (microcosm#1994). It kept the specs whose
+#: ``target_role`` is not ``soi_fiscal_distribution``, and on the pinned feed
+#: those were only the SOI premium tax credit rows, which the CMS 2024 ACA
+#: rows supersede (microcosm#1720), so it kept no SOI row.
 #:
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
@@ -467,13 +476,11 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: and scored against a pro-rata baseline. The target matrix is sparse in
 #: every mode. docs/us-acs-local-soi-target-surface.md has the surfaces.
 SOI_MODE_STATE = "state"
-SOI_MODE_TOTALS = "totals"
 SOI_MODE_FULL = "full"
 SOI_MODE_STATE_CD = "state_cd"
 SOI_MODE_STATE_COUNTY = county_surface.SOI_MODE
 SOI_MODES = (
     SOI_MODE_STATE,
-    SOI_MODE_TOTALS,
     SOI_MODE_FULL,
     SOI_MODE_STATE_CD,
     SOI_MODE_STATE_COUNTY,
@@ -490,7 +497,13 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: estimates' state total and the state's district targets scale with it, so
 #: a state's age groups, its total and its districts all agree.
 AGE_FAMILY = "age"
-DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY}"
+#: The ``--families`` member that binds the CMS 2024 Marketplace open
+#: enrollment APTC recipients of each state and DC (microcosm#1994): the
+#: counts the ACS ACA take-up stage aims at before the solve
+#: (:func:`acs_local_aca_take_up_targets`), so the solve targets them too,
+#: also where the stage misses one.
+ACA_FAMILY = "aca"
+DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
 #: families was built with these.
@@ -844,10 +857,6 @@ def soi_surface_predicate(soi_mode: str):
       congressional-district file, of any ``target_role`` (AGI-band rows
       included). A spec missing either key is not selected: the mode cannot
       tell which contract it belongs to.
-    - ``totals`` drops every ``soi_fiscal_distribution`` spec (the
-      jetsam-safe Option B of the Build L runbook). That role is not only
-      AGI-band slices: every SOI fact without a named role gets it, which at
-      state level includes the all-income-range state and district rows.
     - ``full`` keeps them all.
     - ``state_cd`` keeps them all too. The compile has nested each district
       row in its Historic Table 2 state row
@@ -923,11 +932,11 @@ def _compiled_fiscal_registry(
         )
     # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
     # here too, as in the national build (decision d3800, microcosm#1905).
-    # ACS local's families (snap, medicaid, soi, age) have no cms_aca yet
-    # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
-    # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
-    # are TY2022 and never aged, so fitting them would pull the takers'
-    # weights back toward 2022 enrollment (microcosm#1720, item 15).
+    # The SOI return counts are TY2022 and never aged, so fitting them would
+    # pull the takers' weights back toward 2022 enrollment (microcosm#1720,
+    # item 15). The ACA take-up stage aims at the CMS 2024 APTC recipients,
+    # and with the aca family (in the default --families since microcosm#1994)
+    # the solve fits the same state rows.
     registry = compile_us_fiscal_target_registry(
         facts,
         target_period=PERIOD,
@@ -1004,7 +1013,7 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY)
+FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY)
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1026,19 +1035,20 @@ def state_admin_surface(
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
-    {usda_snap, cms_medicaid[enrollment], irs_soi} and, with ``age``, the
-    Census Vintage 2025 state age groups. The clauses ``snap``, ``medicaid``,
-    ``soi`` and ``age`` of the mode's declaration in
-    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick them, in
-    that order; ``families`` turns clauses on by id. The SOI slice follows
-    :func:`soi_surface_predicate`. The compile reconciled every level before
-    the mode selects (microcosm#1760): a district row that a mode keeps is
-    already nested in its Historic Table 2 state row, and the SOI receipt of
-    a mode that keeps district rows is the compile's receipt of the district
-    surface, with the counts of the mode's own rows. The surface also lists
-    the compiled targets of those families that the mode leaves out because
-    of their level (``levels_left_out``); the materialize stage writes the
-    list in ``materialize_rss.json``.
+    {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
+    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
+    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
+    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
+    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
+    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
+    id. The SOI slice follows :func:`soi_surface_predicate`. The compile
+    reconciled every level before the mode selects (microcosm#1760): a
+    district row that a mode keeps is already nested in its Historic Table 2
+    state row, and the SOI receipt of a mode that keeps district rows is the
+    compile's receipt of the district surface, with the counts of the mode's
+    own rows. The surface also lists the compiled targets of those families
+    that the mode leaves out because of their level (``levels_left_out``); the
+    materialize stage writes the list in ``materialize_rss.json``.
 
     The compile always holds the Census Vintage 2025 state age groups; the
     ``age`` clause selects them, and :func:`state_age_surface` checks them
@@ -2213,37 +2223,87 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-#: Households per chunk of the AGI pass: the AGI's dependencies alone are
-#: light (the pre-R2 AGI check's chunk).
-AGI_PASS_HH_CHUNK = 100_000
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    ids = np.asarray(simulation.calculate("tax_unit_id", period))
+    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
+    agi = np.asarray(
+        simulation.calculate("adjusted_gross_income", period), dtype=np.float64
+    )
+    return fiscal._collapse_tax_unit(
+        agi * filers,
+        fiscal._tax_unit_to_household_positions(frame),
+        frame.n("household"),
+    )
 
 
 def _household_agi(
     frame,
     summary_path: Path,
     *,
-    hh_chunk: int = AGI_PASS_HH_CHUNK,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
 ) -> np.ndarray:
     """Each household's AGI as the state SOI AGI row stores it, before the
     engine pass (microcosm#1661).
 
-    The household sum of ``adjusted_gross_income`` over its tax units, in the
-    household table's order, from the same input projection and reviewed-null
-    fill as :func:`materialize_chunked`, one household chunk at a time so no
-    second copy of the frame is held. Minimum support reads it to give a
-    county whose households all store an AGI of 0 households with an AGI. In
-    the build's year the AGI does not read a household's county, so the moves
-    that follow leave it unchanged.
+    Sum AGI over filed returns, including PTC-only filers (microcosm#1644).
+    Project and fill each chunk as in :func:`materialize_chunked` before
+    computing its batches, in household table order.
+
+    Minimum support uses these sums before moving households. The reviewed
+    local sales tax and refundable CTC paths through tax liability affect
+    units already required to file (acs_local_reviewed_fill_consumers.yaml,
+    lines 150–156 and 1035–1045). That does not rule out every change in
+    filing. If a move leaves a county SOI row empty, attach_surface refuses it.
     """
 
-    import build_us_fiscal_refresh_release as release_tool
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    from policyengine_us import CountryTaxBenefitSystem
 
     from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
     engine = PolicyEngineUSEngine()
     system = CountryTaxBenefitSystem()
+    require_soi_filer_inputs(system, frame.table("tax_unit"))
+
+    def prepare(chunk):
+        projected, _held = project_input_only(chunk, period=period)
+        fill_reviewed_nulls(
+            projected,
+            summary_path,
+            manifest_path=None,
+            period=period,
+            engine=engine,
+            system=system,
+            quiet=True,
+        )
+        return projected
+
+    started = time.time()
+    agi = _chunked_soi_agi(
+        frame, period=period, hh_chunk=hh_chunk, batch=batch, prepare_chunk=prepare
+    )
+    log(
+        f"household AGI for county SOI support: {len(agi)} households, "
+        f"{int((agi.astype(np.float32) != 0).sum())} with a nonzero AGI "
+        f"({time.time() - started:.1f}s)"
+    )
+    return agi
+
+
+def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
+    """Run bounded simulations for R2 or the pre-check's already filled frame."""
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    if min(hh_chunk, batch) <= 0:
+        raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
     household_ids = frame.table("household")["household_id"].to_numpy()
     n_households = len(household_ids)
     positions = pd.Index(household_ids)
@@ -2257,47 +2317,45 @@ def _household_agi(
             "person rows reference household ids absent from the household "
             "table; frame is invalid."
         )
-    if n_households > hh_chunk:
+    if n_households > min(hh_chunk, batch):
         assert_group_entities_nest_in_households(frame)
+        assert_medicaid_claiming_tax_units_local(frame, work="county SOI AGI")
     agi = np.zeros(n_households, dtype=np.float64)
-    started = time.time()
     for low in range(0, n_households, hh_chunk):
         high = min(low + hh_chunk, n_households)
         chunk = frame.select((person_position >= low) & (person_position < high))
-        projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
-            projected,
-            summary_path,
-            manifest_path=None,
-            period=period,
-            engine=engine,
-            system=system,
-            quiet=True,
-        )
-        simulation = Microsimulation(
-            dataset=release_tool._dataset_from_frame(
-                projected, assert_no_formula_owned_columns=False, period_only=True
+        if prepare_chunk is not None:
+            chunk = prepare_chunk(chunk)
+        batches = tuple(household_position_batches(high - low, batch))
+        for number, rows in enumerate(batches, start=1):
+            part = (
+                chunk
+                if len(batches) == 1
+                else select_households_by_position(chunk, rows)
             )
-        )
-        got = np.asarray(simulation.calculate("household_id", period).values)
-        if not np.array_equal(got, household_ids[low:high]):
-            raise RuntimeError(
-                "The AGI pass's engine chunk does not carry its households in "
-                "frame order; refusing to place its AGI."
+            simulation = Microsimulation(
+                dataset=fiscal._dataset_from_frame(
+                    part, assert_no_formula_owned_columns=False, period_only=True
+                )
             )
-        agi[low:high] = np.asarray(
-            simulation.calculate(
-                "adjusted_gross_income", period, map_to="household"
-            ).values,
-            dtype=np.float64,
-        )
-        del simulation, projected, chunk
-        gc.collect()
-    log(
-        f"household AGI for county SOI support: {n_households} households, "
-        f"{int((agi.astype(np.float32) != 0).sum())} with a nonzero AGI "
-        f"({time.time() - started:.1f}s)"
-    )
+            with checked_batch_engine(
+                simulation,
+                refuse_population_aggregates=True,
+                batch=number,
+                batches=len(batches),
+                work="county SOI AGI",
+                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+            ):
+                got = np.asarray(simulation.calculate("household_id", period))
+                if not np.array_equal(got, household_ids[low + rows]):
+                    raise RuntimeError(
+                        "The AGI pass's household_id order differs from the frame."
+                    )
+                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
+            del simulation, part
+            collect_batch_garbage()
+        del chunk
+        collect_pass_garbage()
     return agi
 
 
@@ -2876,8 +2934,8 @@ def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
-    hh_chunk: int = 40_000,
-    batch: int = 5_000,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
@@ -2991,8 +3049,8 @@ def materialize_chunked(
     base_frame,
     specs,
     *,
-    hh_chunk: int = 40_000,
-    batch: int = 5_000,
+    hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
+    batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
@@ -5309,7 +5367,9 @@ def do_materialize(args) -> None:
     # surface, a county whose households all store an AGI of 0 gets
     # households with an AGI too (microcosm#1661), so the AGI comes first.
     household_agi = (
-        _household_agi(frame, summary_path, period=PERIOD)
+        _household_agi(
+            frame, summary_path, period=PERIOD, hh_chunk=args.hh_chunk, batch=args.batch
+        )
         if _needs_county_soi_support(args, geographies)
         else None
     )
@@ -8819,12 +8879,18 @@ def finalize_reviewed_limitations(
                 "computed against the residual after the kept anchors, so "
                 "the takers follow the state's FPL-band mix, and the CMS "
                 "APTC recipient residual binds; the stage reads no IRS SOI "
-                "premium tax credit table. R2's solve fits no state ACA row: "
-                "the CMS 2024 rows supersede the state SOI premium tax "
-                "credit returns and amounts (TY2022), as in the national "
-                "build, and this lane's target families omit cms_aca "
-                "(microcosm#1994), so the weights can move the takers away "
-                "from the stage's CMS 2024 count. Each take-up flag's anchor "
+                "premium tax credit table. The CMS 2024 rows supersede the "
+                "state SOI premium tax credit returns and amounts (TY2022), "
+                "as in the national build. With the aca family, in the "
+                "default --families since microcosm#1994, R2's solve fits "
+                "the same CMS 2024 APTC recipient rows, so it targets each "
+                "state's count also where the stage's pooled total misses "
+                "it (a shortfall, an excess, or a thinned state's draw); a "
+                "run without it fits no state ACA row, and the weights can "
+                "move the takers away from those counts. The registry has "
+                "no unsubsidized row, so the solve fits none, and the "
+                "weights can move the unsubsidized takers away from the "
+                "stage's count. Each take-up flag's anchor "
                 "is the manifest stage's own column, which staging writes on "
                 "ACS persons from the PUMS subsidy item HIMRKS: "
                 "reported_has_subsidized_marketplace_health_coverage_at_interview "
@@ -9048,8 +9114,10 @@ def finalize_reviewed_limitations(
                 "coverage_at_interview, True where HINS2 is 1, HIMRKS is 2 "
                 "(direct purchase without a subsidy) and the Marketplace flag "
                 "above is True (ruled 10 Dec 2026), Census-allocated values "
-                "included. The donor reads no such item, so donor rows carry "
-                "both columns missing; the ACA stage reads them on ACS rows "
+                "included. Donor rows are not written, so they carry both "
+                "columns missing, although the donor release derives its own "
+                "anchors from ASEC NOW_MRKS and, since microcosm#1985, "
+                "NOW_MRKUN; this lane's ACA stage reads them on ACS rows "
                 "only. "
                 "The inputs of the tip, overtime and car-loan interest "
                 f"deductions (tax years 2025 to 2028; {ACS_LOCAL_TIPS_ISSUE}) "
@@ -10498,6 +10566,9 @@ def do_finalize(args) -> None:
             key = "snap_benefits"
         elif name.startswith("cms_medicaid"):
             key = "medicaid_enrollment"
+        elif name.startswith("cms_aca"):
+            # microcosm#1994: the CMS 2024 ACA rows of the aca family.
+            key = "aca"
         elif name.startswith("irs_soi"):
             key = "soi"
         else:
@@ -11812,9 +11883,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--families",
         default=DEFAULT_FAMILIES,
         help=(
-            "Comma-separated admin target families: snap, medicaid, soi, and "
+            "Comma-separated admin target families: snap, medicaid, soi, "
             f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528)."
+            "population targets at the same estimates' totals; microcosm#1528) "
+            f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
+            "each state, the counts the ACA take-up stage aims at; "
+            "microcosm#1994)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
@@ -11826,11 +11900,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "SOI target surface for --stage materialize. 'state' (default) "
             "is Build O's contract: every state-geography SOI spec outside "
-            "the congressional-district file. 'totals' drops every "
-            "soi_fiscal_distribution spec (no state AGI, income-tax or EITC "
-            "total); 'full' keeps every state-bearing spec, with the "
-            "district file's district rows nested in the Historic Table 2 "
-            "state row as in 'state_cd'. 'state_cd' adds the district "
+            "the congressional-district file. 'full' keeps every "
+            "state-bearing spec, with the district file's district rows "
+            "nested in the Historic Table 2 state row as in 'state_cd'. "
+            "'state_cd' adds the district "
             "file's district rows to 'state' with one vintage per state "
             "concept, and holds a hash-assigned block of them out. "
             "'state_county' adds county shares of the state SOI targets "
@@ -11990,11 +12063,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--batch", type=int, default=5_000)
+    parser.add_argument(
+        "--batch", type=int, default=county_surface.DEFAULT_MATERIALIZE_BATCH
+    )
     parser.add_argument(
         "--hh-chunk",
         type=int,
-        default=40_000,
+        default=county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
         help=(
             "Households per engine chunk; bounds the pe-core calc-cache "
             "closure (the 1.6M single-shot jetsam class)."

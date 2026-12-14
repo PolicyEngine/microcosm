@@ -1328,16 +1328,28 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     chronicle#463 bind in place of the 2 Table 4.3 rows of taxable interest
     and 5 Historic Table 2 US rows (ordinary and qualified dividends, the
     returns with taxable income), and the state, band and district rows of
-    the seven quantities take the level of their Table 1.4 rows."""
+    the seven quantities take the level of their Table 1.4 rows.
+
+    The FNS average monthly SNAP persons of microcosm#1850 took it to 27,392
+    (full 30585d8d26ed) and 6,405 (d6c696d8162c): its 51 state rows and its
+    US row bind, and the subset relation that
+    ``us/cross_grain_declarations.json`` declares ties the state rows to the
+    US row, as for the household rows.
+
+    Measured again for microcosm#1228 (the signed net-income rows): the
+    six measures change bindings and labels on 312 Historic Table 2 rows
+    in both surfaces and 2,548 district rows in full. Every value holds,
+    as do the counts of 27,392 (full c473fea63762) and 6,405
+    (national_state 660a176b4ddf)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_340
+    assert len(registry.specs) == 27_392
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "af4c8262dad1"
-    assert len(surface.specs) == 6_353
-    assert surface.version == "2d3b382a0cdd"
+    assert TargetRegistry(full, country="us").version == "c473fea63762"
+    assert len(surface.specs) == 6_405
+    assert surface.version == "660a176b4ddf"
     chip = [
         spec
         for spec in surface.specs
@@ -1362,6 +1374,313 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
         "irs_soi.ty2020.form_w2_social_security_tips.box_7_social_security_tips.amount"
         in {spec.name for spec in surface.specs}
     )
+
+
+# microcosm#1228: the measure ids Historic Table 2 and the district file use
+# for their signed "net income (less loss)" columns, the concept each binds and
+# the return line it reports.
+_NET_INCOME_LESS_LOSS_CONCEPTS = {
+    "schedule_c_income": (
+        "business_net_income_less_loss",
+        "form_1040_schedule_1_line_3_net_income_less_loss",
+    ),
+    "partnership_scorp_income": (
+        "partnership_and_s_corp_net_income_less_loss",
+        "schedule_e_line_32_net_income_less_loss",
+    ),
+    "rental_royalty_income": (
+        "rent_and_royalty_net_income_less_loss",
+        "schedule_e_line_26_net_income_less_loss",
+    ),
+}
+_NET_INCOME_LESS_LOSS_MEASURES = {
+    f"{stem}_{kind}": (concept, source_concept, kind)
+    for stem, (concept, source_concept) in _NET_INCOME_LESS_LOSS_CONCEPTS.items()
+    for kind in ("amount", "returns")
+}
+_ONE_SIDED_INCOME_LEGS = frozenset(
+    {
+        "business_net_profits",
+        "business_net_losses",
+        "partnership_and_s_corp_income",
+        "partnership_and_s_corp_losses",
+        "rent_and_royalty_net_income",
+        "rent_and_royalty_net_losses",
+    }
+)
+
+
+def _net_income_less_loss_fact(
+    measure_id: str,
+    value: float,
+    *,
+    record_set_id: str = "irs_soi.ty2023.historic_table_2.us",
+    geography_level: str = "country",
+    geography_id: str = "0100000US",
+    period: int = 2023,
+) -> dict[str, object]:
+    return _soi_capital_gains_fact(
+        period,
+        source_record_id=f"{record_set_id}.all.{measure_id}",
+        measure_id=measure_id,
+        layout_record_set_id=record_set_id,
+        geography_level=geography_level,
+        geography_id=geography_id,
+        value=value,
+    )
+
+
+def _assert_binds_net_income_less_loss(spec, measure_id: str) -> None:
+    concept, source_concept, kind = _NET_INCOME_LESS_LOSS_MEASURES[measure_id]
+    metadata = spec.metadata
+    assert metadata["source_variable"] == concept
+    assert metadata["variable"] == concept
+    assert metadata["soi_source_concept"] == source_concept
+    assert metadata["base_variable"] == fiscal_targets.SOI_VARIABLE_MAP[concept]
+    assert metadata["measure_mode"] == ("indicator_sum" if kind == "returns" else "sum")
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.category.id == f"irs_soi.{concept}"
+
+
+def test_net_income_less_loss_rows_bind_signed_concepts() -> None:
+    """Historic Table 2 US and state rows and district-file rows of all six
+    ids bind the signed concept of their line, at their published value
+    (microcosm#1228). A district row of a net loss stays negative."""
+    facts = [*packaged_reference_facts()]
+    # The crosswalk assigns new source record ids to translated districts.
+    # Match by measure and the resulting geography instead.
+    expected: dict[tuple[str, str], float] = {}
+    for index, measure_id in enumerate(sorted(_NET_INCOME_LESS_LOSS_MEASURES)):
+        value = 1_000.0 + index
+        rows = (
+            ("irs_soi.ty2023.historic_table_2.us", "country", "0100000US"),
+            ("irs_soi.ty2023.historic_table_2.state_broad.hi", "state", "0400000US15"),
+        )
+        for record_set_id, level, geography_id in rows:
+            fact = _net_income_less_loss_fact(
+                measure_id,
+                value,
+                record_set_id=record_set_id,
+                geography_level=level,
+                geography_id=geography_id,
+            )
+            facts.append(fact)
+            expected[measure_id, level] = value
+        # The two districts sum to the HT2 state row, so nesting has factor 1.
+        first = -250.0 if measure_id.endswith("_amount") else 75.0
+        for number, district_value in enumerate((first, value - first), start=1):
+            district = _soi_congressional_district_fact(
+                measure_id,
+                district_value,
+                groupby_value_id=f"hi_0{number}",
+                geography_id=f"5001700US150{number}",
+            )
+            facts.append(district)
+            expected[measure_id, f"150{number}"] = district_value
+
+    registry = compile_us_fiscal_target_registry(
+        facts,
+        congressional_district_vintage_crosswalk=_HI_CROSSWALK,
+        allow_unaged_dollar_targets=True,
+    )
+
+    signed_rows = [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("source_measure_id") in _NET_INCOME_LESS_LOSS_MEASURES
+    ]
+    assert len(signed_rows) == len(expected)
+    for spec in signed_rows:
+        measure_id = spec.metadata["source_measure_id"]
+        geography = spec.metadata.get(
+            "congressional_district_geoid", spec.metadata["ledger_geography_level"]
+        )
+        value = expected.pop((measure_id, geography))
+        _assert_binds_net_income_less_loss(spec, measure_id)
+        assert spec.value == value
+        assert spec.signed is (value < 0)
+    assert not [
+        spec.name
+        for spec in registry.specs
+        if spec.metadata.get("source_variable") in _ONE_SIDED_INCOME_LEGS
+    ]
+
+
+@pytest.mark.parametrize(
+    "record_set_id",
+    [
+        "irs_soi.ty2023.table_1_4",
+        "irs_soi.ty2023.table_1_1",
+        "irs_soi.ty2023.itemized_all_returns",
+        "irs_soi.ty2023.filing_season_week_47",
+        "irs_soi.ty2022.zip_code.all_returns",
+        "irs_soi.historic_table_3",
+    ],
+)
+def test_net_income_less_loss_ids_refuse_unreviewed_families(
+    record_set_id: str,
+) -> None:
+    """Table 1.4 splits these lines into one-sided columns, so a
+    net-income-(less-loss) id from it, or from any family nobody reviewed,
+    refuses the compile instead of binding a signed concept."""
+    facts = [
+        *packaged_reference_facts(),
+        _net_income_less_loss_fact(
+            "schedule_c_income_returns", 21_969_832.0, record_set_id=record_set_id
+        ),
+    ]
+
+    with pytest.raises(
+        fiscal_targets.UnregisteredSoiNetIncomeLessLossFamilyError,
+        match=re.escape("schedule_c_income_returns"),
+    ):
+        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
+
+
+def test_soi_source_family_strips_period_and_district_vintage() -> None:
+    family = fiscal_targets._soi_source_family
+    assert family("irs_soi.ty2023.table_1_4") == "table_1_4"
+    assert family("irs_soi.ty2022.historic_table_2.state_broad.ca") == (
+        "historic_table_2"
+    )
+    assert family("irs_soi.ty2022.historic_table_2.us") == "historic_table_2"
+    assert family("irs_soi.historic_table_2.us") == "historic_table_2"
+    assert family("irs_soi.ty2023.congressional_district_2022.all_returns") == (
+        "congressional_district"
+    )
+    assert family("irs_soi.ty2026.congressional_district_2024.all_returns") == (
+        "congressional_district"
+    )
+    assert family("irs_soi.ty2023.congressional_district_table_1_4") == (
+        "congressional_district_table_1_4"
+    )
+    assert family("irs_soi") == ""
+    assert family("census_acs.acs1_2024.s0101") == ""
+
+
+def test_net_income_less_loss_binding_depends_only_on_the_family() -> None:
+    """Property (microcosm#1228): for any id, tax year and record-set shape,
+    a fact binds the signed concept of its line exactly when its record set
+    is Historic Table 2 or the district file, and refuses otherwise; the
+    count/amount split follows the id."""
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    families = st.sampled_from(
+        [
+            "historic_table_2",
+            "congressional_district_2022",
+            "congressional_district_2024",
+            "congressional_district_table_1_4",
+            "table_1_4",
+            "table_1_1",
+            "table_2_1",
+            "itemized_all_returns",
+            "zip_code",
+            "county",
+        ]
+    )
+
+    @settings(max_examples=200, deadline=None)
+    @given(
+        measure_id=st.sampled_from(sorted(_NET_INCOME_LESS_LOSS_MEASURES)),
+        period=st.integers(min_value=2010, max_value=2035),
+        family=families,
+        tail=st.sampled_from(["", ".us", ".state_broad.ny", ".all_returns"]),
+        dated=st.booleans(),
+        value=st.floats(min_value=-1e12, max_value=1e12, allow_nan=False),
+    )
+    def check(measure_id, period, family, tail, dated, value) -> None:
+        record_set_id = (
+            f"irs_soi.ty{period}.{family}{tail}" if dated else f"irs_soi.{family}{tail}"
+        )
+        fact = _net_income_less_loss_fact(
+            measure_id, value, record_set_id=record_set_id, period=period
+        )
+        registered = family == "historic_table_2" or bool(
+            re.fullmatch(r"congressional_district(_\d{4})?", family)
+        )
+        if not registered:
+            with pytest.raises(
+                fiscal_targets.UnregisteredSoiNetIncomeLessLossFamilyError
+            ):
+                fiscal_targets._soi_reference_from_fact(fact, target_period=period)
+            return
+        reference = fiscal_targets._soi_reference_from_fact(fact, target_period=period)
+        assert reference is not None
+        concept, source_concept, kind = _NET_INCOME_LESS_LOSS_MEASURES[measure_id]
+        assert reference.metadata["source_variable"] == concept
+        assert reference.metadata["soi_source_concept"] == source_concept
+        assert reference.metadata["measure_mode"] == (
+            "indicator_sum" if kind == "returns" else "sum"
+        )
+        assert concept in fiscal_targets.SOI_NET_INCOME_LESS_LOSS_VARIABLES
+
+    check()
+
+
+def test_pinned_feed_net_income_less_loss_rows_bind_signed_concepts(
+    pinned_feed_national_state_surface,
+) -> None:
+    """Pinned-feed invariant (microcosm#1228): every business, partnership
+    and rental row binds the signed concept of its line, only those rows bind
+    a signed concept, every one comes from Historic Table 2 or the district
+    file, and no row binds a one-sided Table 1.4 leg. national_state carries
+    the 6 ids x (51 states + the US) = 312 Historic Table 2 rows. The full
+    surface adds district rows nested in their states. As a data
+    pin (the US row includes territories and other areas, so it is not a law
+    for signed amounts), each measure's 51 state rows sum to at most its
+    national row."""
+    registry, surface, _ = pinned_feed_national_state_surface
+
+    rows = [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("source_measure_id") in _NET_INCOME_LESS_LOSS_MEASURES
+    ]
+    for spec in rows:
+        _assert_binds_net_income_less_loss(spec, spec.metadata["source_measure_id"])
+        assert fiscal_targets._soi_source_family(
+            spec.metadata["ledger_layout_record_set_id"]
+        ) in {"historic_table_2", "congressional_district"}
+    assert {
+        spec.name
+        for spec in registry.specs
+        if spec.metadata.get("source_variable")
+        in fiscal_targets.SOI_NET_INCOME_LESS_LOSS_VARIABLES
+    } == {spec.name for spec in rows}
+    assert not [
+        spec.name
+        for spec in registry.specs
+        if spec.metadata.get("source_variable") in _ONE_SIDED_INCOME_LEGS
+    ]
+
+    surface_rows = [
+        spec
+        for spec in surface.specs
+        if spec.metadata.get("source_measure_id") in _NET_INCOME_LESS_LOSS_MEASURES
+    ]
+    assert len(surface_rows) == 312
+    assert {
+        fiscal_targets._soi_source_family(spec.metadata["ledger_layout_record_set_id"])
+        for spec in surface_rows
+    } == {"historic_table_2"}
+    for measure_id in _NET_INCOME_LESS_LOSS_MEASURES:
+        states = [
+            spec.value
+            for spec in surface_rows
+            if spec.metadata["source_measure_id"] == measure_id
+            and spec.metadata.get("ledger_geography_level") == "state"
+        ]
+        (national,) = [
+            spec.value
+            for spec in surface_rows
+            if spec.metadata["source_measure_id"] == measure_id
+            and spec.metadata.get("ledger_geography_level") == "country"
+        ]
+        assert len(states) == 51
+        assert math.fsum(states) <= national
 
 
 @pytest.mark.parametrize(
@@ -1988,16 +2307,16 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     )
     # No knob reads the artifact's record count. student_loan_targets says
     # whether the build carries the SCF education-debt columns the FSA
-    # family binds (microcosm#1074), attainment_targets whether it carries
-    # the attainment class the S1501 cells bind (microcosm#297), and
-    # supersede_stale_soi_ptc_with_cms_aca whether CMS 2024 OEP ACA targets
-    # replace stale SOI PTC rows (every build keeps the default since
-    # microcosm#1720; microcosm#1994 decides whether the knob stays); all are
-    # independent of artifact scale. county_facts are the rows of the pinned
-    # county facts file, which only a county run passes (microcosm#1760); they
-    # are the same at every scale. population_ladder is the PUMA ladder's
-    # populations, which a local run passes (microcosm#1760, decision 4); the
-    # ladder is the same at every scale too.
+    # family binds (microcosm#1074), and attainment_targets whether it
+    # carries the attainment class the S1501 cells bind (microcosm#297); both
+    # are independent of artifact scale. The CMS 2024 OEP ACA rows always
+    # supersede the stale TY2022 SOI PTC rows: microcosm#1994 removed the
+    # argument that kept them, which no build passed after microcosm#1720.
+    # county_facts are the rows of the pinned county facts file, which only a
+    # county run passes (microcosm#1760); they are the same at every scale.
+    # population_ladder is the PUMA ladder's populations, which a local run
+    # passes (microcosm#1760, decision 4); the ladder is the same at every
+    # scale too.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
@@ -2008,7 +2327,6 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "state_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
-        "supersede_stale_soi_ptc_with_cms_aca",
         "county_facts",
         "population_ladder",
     }
@@ -3574,32 +3892,6 @@ def test_soi_premium_tax_credit_targets_use_annual_assigned_ptc() -> None:
     assert "count" not in returns.metadata
 
 
-def _cms_aptc_recipients_fact(
-    *,
-    st: str,
-    fips: str,
-    value: float,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "count",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.aptc_recipients",
-        source_name="cms_aca",
-        measure_id="aptc_recipients",
-        value=value,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
 def _cms_country_aptc_recipients_fact(
     *,
     value: object,
@@ -3631,45 +3923,14 @@ def _cms_country_aptc_recipients_fact(
     return fact
 
 
-def _cms_avg_monthly_fact(
-    *,
-    st: str,
-    fips: str,
-    value: object,
-    period_value: int | str = 2024,
-    period_type: str = "calendar_year",
-    record_set_id: str = "cms_aca.oep2024.state_marketplace",
-    unit: str = "usd",
-    aggregation_method: str = "mean",
-    assertion: str = "observation",
-) -> dict[str, object]:
-    fact = _dynamic_ledger_fact(
-        source_record_id=f"{record_set_id}.{st}.average_monthly_aptc",
-        source_name="cms_aca",
-        measure_id="average_monthly_aptc",
-        value=0.0,
-        period_value=period_value,
-        geography_level="state",
-        geography_id=f"0400000US{fips}",
-        groupby_value_id=st,
-        layout_record_set_id=record_set_id,
-    )
-    fact["value"] = value
-    fact["period"] = {"type": period_type, "value": period_value}
-    fact["assertion"] = assertion
-    fact["aggregation"] = {"method": aggregation_method}
-    fact["observed_measure"]["unit"] = unit
-    return fact
-
-
 def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc() -> (
     None
 ):
     """Decision d3800: CMS OEP 2024 state APTC recipients * average monthly APTC * 12
     produces 51 state outlays plus national outlays & recipient rollups sharing
-    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows (while
-    ``supersede_stale_soi_ptc_with_cms_aca=False`` preserves them; ACS local
-    passed it until microcosm#1720)."""
+    the state hierarchy category, and drops older TY2022 IRS SOI PTC rows, which
+    the same facts without the CMS rows keep. The drop has no switch since
+    microcosm#1994."""
     from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
 
     facts = list(packaged_reference_facts())
@@ -3827,18 +4088,27 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     for stale_id in stale_ids:
         assert stale_id not in spelled_source_specs
 
-    # P1-3: with supersession disabled, the SOI PTC controls stay intact. ACS
-    # local passed False until microcosm#1720; no build does now (microcosm#1994).
-    local_registry = compile_us_fiscal_target_registry(
-        facts,
+    # P1-3: without the CMS rows the SOI PTC controls stay intact, so the
+    # stale ids above are real rows that the CMS rows supersede. ACS local
+    # turned the supersession off until microcosm#1720; microcosm#1994 removed
+    # the switch.
+    without_cms = [
+        fact
+        for fact in facts
+        if fact.get("source", {}).get("source_name") != "cms_aca"
+        and fact.get("observed_measure", {}).get("source_name") != "cms_aca"
+    ]
+    assert len(without_cms) == len(facts) - 2 * len(US_STATE_FIPS_TO_POSTAL)
+    soi_registry = compile_us_fiscal_target_registry(
+        without_cms,
         target_period=2024,
         age_targets=True,
         allow_unaged_dollar_targets=True,
-        supersede_stale_soi_ptc_with_cms_aca=False,
     )
-    local_specs = {spec.name: spec for spec in local_registry.specs}
+    soi_specs = {spec.name: spec for spec in soi_registry.specs}
     for stale_id in stale_ids:
-        assert stale_id in local_specs
+        assert stale_id in soi_specs
+    assert not [spec for spec in soi_registry.specs if spec.family == "cms_aca"]
 
 
 def test_cms_aca_partial_feed_keeps_national_and_uncovered_state_soi_controls() -> None:

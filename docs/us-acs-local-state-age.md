@@ -47,6 +47,12 @@ re-pin to Chronicle `00151520`):
   targets (`671c85b95284`): the national compile's 27,340, row for row and in
   order, and the 765 age groups (51 x 15).
 
+Since the SNAP persons rows of microcosm#1850, 51 state rows and a US row,
+the national compile gives 27,392 targets (`30585d8d26ed`) and
+`national_state` 6,405 (`d6c696d8162c`), and the local compile 28,157
+(`d2827961f6c5`), still the national compile's targets and then the 765 age
+groups (measured on 11 December 2026).
+
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the
 `census_pep.v2025` family an `off_by_default` reviewed exclusion.
@@ -121,23 +127,24 @@ In `--soi-mode state`, the default, on the pinned feed:
 
 | | Without `age` | With `age` |
 |---|---:|---:|
-| `usda_snap` | 102 | 102 |
+| `usda_snap` | 153 | 153 |
 | `cms_medicaid` | 51 | 51 |
 | `irs_soi` | 4,482 | 4,482 |
 | `census_population` age groups | 0 | 765 |
-| **Admin specs** | **4,635** | **5,400** |
+| **Admin specs** | **4,686** | **5,451** |
 | Population marginals (51 states, 436 districts) | 487 | 487 |
-| **Targets** | **5,122** | **5,887** |
+| **Targets** | **5,173** | **5,938** |
 
 The age family changes neither the number nor the levels of the population
 marginals: the compile makes them from the age groups in both cases.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
-The other modes gain the same 765 targets. Their compiled surfaces go from 153
-to 918 (`totals`), from 25,622 to 26,387 (`full` and `state_cd`, which give
-the same rows) and from 14,116 to 14,881 (`state_county`, the rows of `state`
-and then the county rows).
+The other modes gain the same 765 targets. Their compiled surfaces go from
+25,673 to 26,438 (`full` and `state_cd`, which give the same rows). The
+`state_county` surface, the rows of `state` and then the county rows, went
+from 14,116 to 14,881 before microcosm#1850; it has not been measured
+since, as that needs the pinned county facts.
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
@@ -145,7 +152,9 @@ These counts follow microcosm#1720, which takes the 102 stale state SOI
 premium tax credit rows out of every local mode (`state` had 5,349 compiled
 targets with the family and 5,836 in all before it), and microcosm#1760, which
 keeps the filer count's 51 state rows and moves the SOI rows to tax year 2023
-(102 more state rows of taxable interest).
+(102 more state rows of taxable interest), and microcosm#1850, which adds
+the 51 state rows of the FNS average monthly SNAP persons (4,635 and 5,400
+admin specs before).
 
 ## Loss weights
 
