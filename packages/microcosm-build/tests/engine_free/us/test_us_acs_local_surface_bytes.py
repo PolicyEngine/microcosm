@@ -135,12 +135,15 @@ GEOGRAPHIES = ("state", "cd")
 #: For each mode on the pinned feed and ladder: the number of targets, and the
 #: sha256 of ``target_registry.json``, of ``target_roles.json``, of the target
 #: receipts (SOI surface, district hold-out, county hold-out) and of the
-#: population rows' matrix on the supporting household table.
+#: population rows' matrix on the supporting household table. Measured
+#: again for the signed net income rows of microcosm#1230 (14 December 2026):
+#: only ``target_registry_sha256`` moves (``f3cef36ded1a`` and
+#: ``11e31ce00242`` before).
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_160,
         "target_registry_sha256": (
-            "f3cef36ded1a1057a1d73516363f0ca9ac318dac81d80aa873d41a00f8fbd317"
+            "d271214a6a3a946e3a66565cc5cacd89e67b41046c1e24d243ec4a91ccbe325d"
         ),
         "target_roles_sha256": (
             "b7811eb97eaa234b9829f3fb6eac2e4c295720e9f4db6e1011da62d2e251bc94"
@@ -155,7 +158,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_173,
         "target_registry_sha256": (
-            "11e31ce0024217a80d3a195a06d90ba31dfbbbdcf5244d1e39a9cf641a292112"
+            "7b2b639f2247a807dabee8c4f96a3f5ac0fd26e8825ca4db262d60458df24074"
         ),
         "target_roles_sha256": (
             "2410773eed268e8ff8c3469d1f63e2ebef6b23e4fb3ae2e2c3988545ed7612e9"
@@ -170,7 +173,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 26_160,
         "target_registry_sha256": (
-            "f3cef36ded1a1057a1d73516363f0ca9ac318dac81d80aa873d41a00f8fbd317"
+            "d271214a6a3a946e3a66565cc5cacd89e67b41046c1e24d243ec4a91ccbe325d"
         ),
         "target_roles_sha256": (
             "5013d8571670cc79ed8d1c9c4604a1d322ad55ed646ff4f5b7e5c90fa49946b6"
