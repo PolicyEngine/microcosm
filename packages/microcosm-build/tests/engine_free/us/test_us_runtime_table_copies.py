@@ -57,7 +57,7 @@ from microcosm.build.us_runtime import (
     workers_compensation,
 )
 from microcosm.build.us_runtime.support_provenance import support_clone_index_column
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import Frame
 from test_support.microcosm_build import us_adult_care as adult_care_fixtures
 from test_support.microcosm_build import us_child_support as child_support_fixtures
 from test_support.microcosm_build import us_childcare as childcare_fixtures
@@ -89,6 +89,10 @@ from test_support.microcosm_build.fragmented_tables import (
     fragmentation_warning_messages,
     with_fragmented_table,
 )
+from test_support.microcosm_build.frame_contents import (
+    unchanged_columns_in_other_memory,
+    with_receipts,
+)
 from test_support.microcosm_build.us_acs_spm_role import acs_frame
 from test_support.paths import paths_for
 
@@ -98,36 +102,13 @@ _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 #: Functions that still copy every table of a frame, with the reason each one
 #: stays. The graph kernel copies a frame it has just loaded from its source
 #: files and builds its result with the validating constructor; it is a graph
-#: kernel rather than a stage function and outside this change. The two
-#: ``acs_local_*`` steps, added by microcosm#1754, are ACS local steps like
-#: those below, which tracker task 2.2 · 5 moves to ``Frame.replace_tables``.
+#: kernel rather than a stage function and outside this change.
 _ALLOWED_TABLE_COPIES = {
     "graph_kernels.USPostTransferCreateKernel.run",
-    "acs_local_se_health_premiums.with_acs_local_se_health_premiums",
-    "acs_local_status_inputs.map_acs_local_status_inputs",
 }
 #: Functions that may still pass every table of a frame to the ``Frame``
-#: constructor: the ``acs_local_*`` steps of the local-area release tool and
-#: of the ACS staging builder whose H5 it reads, which tracker task 2.2 · 5
-#: moves to ``Frame.replace_tables``. The last seven were added by
-#: microcosm#1754.
-_ALLOWED_TABLE_REBUILDS = {
-    "acs_local_hours._with_person",
-    "acs_local_immigration.with_acs_local_immigration_inputs",
-    "acs_local_income._with_person_table",
-    "acs_local_receipt_anchors.with_acs_local_snap_receipt_anchor",
-    "acs_local_ssi_disability.with_acs_local_ssi_disability_criteria",
-    "acs_local_ssi_medicaid_take_up._with_person",
-    "acs_local_take_up.with_acs_local_take_up_inputs",
-    "acs_local_work_disability.map_acs_local_work_disability_inputs",
-    "acs_local_aca_take_up._with_tax_unit",
-    "acs_local_coverage_anchors.with_acs_local_coverage_anchors",
-    "acs_local_group_quarters_housing.with_acs_local_group_quarters_housing",
-    "acs_local_se_health_premiums.with_acs_local_se_health_premiums",
-    "acs_local_status_inputs.map_acs_local_status_inputs",
-    "acs_local_voluntary_filing.with_acs_local_voluntary_filing",
-    "acs_local_weeks_deferrals._with_person",
-}
+#: constructor: none.
+_ALLOWED_TABLE_REBUILDS: set[str] = set()
 
 
 def _enclosing_names(tree: ast.Module) -> Iterator[tuple[ast.AST, str]]:
@@ -269,7 +250,7 @@ def test_the_scan_finds_each_form_of_table_copy() -> None:
 
 
 def test_us_runtime_rebuilds_no_frame_from_every_table() -> None:
-    assert _functions_rebuilding_every_table() <= _ALLOWED_TABLE_REBUILDS
+    assert _functions_rebuilding_every_table() == _ALLOWED_TABLE_REBUILDS
 
 
 def test_the_scan_finds_each_form_of_frame_rebuild() -> None:
@@ -300,51 +281,6 @@ def test_the_scan_finds_each_form_of_frame_rebuild() -> None:
 
 # ---------------------------------------------------------------------------
 # Stage results share the input's unchanged columns.
-
-
-def _with_receipts(frame: Frame) -> Frame:
-    """``frame`` with one more mass-log entry and one more metadata key."""
-
-    household_total = float(frame.weights_for("household").total)
-    return Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=(
-            *frame.mass_log,
-            MassChangeRecord(
-                entity="household",
-                old_total=household_total,
-                new_total=household_total,
-                declared_factor=1.0,
-                reason="fixture step before the stage",
-            ),
-        ),
-        metadata={**frame.metadata, "fixture_receipt": {"step": "before the stage"}},
-    )
-
-
-def _numpy_columns(table: pd.DataFrame) -> list[str]:
-    """Columns whose data ``to_numpy()`` returns without copying."""
-
-    return [
-        column for column in table.columns if isinstance(table[column].dtype, np.dtype)
-    ]
-
-
-def _unchanged_columns_in_other_memory(
-    result: pd.DataFrame, source: pd.DataFrame
-) -> list[str]:
-    """``source``'s NumPy columns that ``result`` holds unchanged in other memory."""
-
-    return [
-        column
-        for column in _numpy_columns(source)
-        if column in result
-        and result[column].equals(source[column])
-        and not np.shares_memory(result[column].to_numpy(), source[column].to_numpy())
-    ]
 
 
 @dataclass(frozen=True)
@@ -513,7 +449,7 @@ def test_stage_result_shares_unchanged_columns_and_carries_receipts(
     stage: str,
 ) -> None:
     case = _STAGE_CASES[stage]
-    frame = _with_receipts(case.build_frame())
+    frame = with_receipts(case.build_frame())
     input_tables = {
         entity: frame.table(entity).copy(deep=True) for entity in frame.entities
     }
@@ -526,7 +462,7 @@ def test_stage_result_shares_unchanged_columns_and_carries_receipts(
         if entity not in case.replaced_by_run_source_stage
     ]
     unchanged_in_other_memory = {
-        entity: _unchanged_columns_in_other_memory(
+        entity: unchanged_columns_in_other_memory(
             result.table(entity), frame.table(entity)
         )
         for entity in checked
@@ -567,7 +503,7 @@ def test_tables_handed_to_run_source_stage_share_the_frames_memory(
 ) -> None:
     module = _SOURCE_STAGE_MODULES[stage]
     case = _STAGE_CASES[stage]
-    frame = _with_receipts(case.build_frame())
+    frame = with_receipts(case.build_frame())
     handed: dict[str, pd.DataFrame] = {}
     original_runner = module.run_source_stage
 
@@ -584,7 +520,7 @@ def test_tables_handed_to_run_source_stage_share_the_frames_memory(
     }
     assert entity_tables, f"{stage} hands no entity table to run_source_stage"
     assert {
-        name: _unchanged_columns_in_other_memory(table, frame.table(name))
+        name: unchanged_columns_in_other_memory(table, frame.table(name))
         for name, table in entity_tables.items()
     } == {name: [] for name in entity_tables}
 
@@ -636,7 +572,7 @@ def test_asec_handler_result_shares_the_persons_unchanged_columns(
     result = derive(person)
 
     assert set(result.columns) > set(person.columns)
-    assert _unchanged_columns_in_other_memory(result, person) == []
+    assert unchanged_columns_in_other_memory(result, person) == []
     pd.testing.assert_frame_equal(person, input_person)
 
 
@@ -705,7 +641,7 @@ def test_asec_fill_shares_the_persons_unchanged_columns(fill: str) -> None:
     result = fill_person(person, _asec_sidecar())
 
     assert filled_column in result
-    assert _unchanged_columns_in_other_memory(result, person) == []
+    assert unchanged_columns_in_other_memory(result, person) == []
     pd.testing.assert_frame_equal(person, input_person)
     assert person.attrs == {}
 
