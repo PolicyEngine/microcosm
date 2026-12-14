@@ -51,6 +51,7 @@ _VARIABLE_ENTITIES = {
     "taxable_income": "tax_unit",
     "adjusted_gross_income": "tax_unit",
     "filing_status": "tax_unit",
+    "files_return_for_aca_ptc": "tax_unit",
     "state_income_tax": "tax_unit",
     "eitc": "tax_unit",
     "eitc_child_count": "tax_unit",
@@ -83,6 +84,8 @@ def _record_value(variable: str, record_id: int):
 
     if variable == "filing_status":
         return _FILING_STATUSES[(record_id + record_id // 10) % len(_FILING_STATUSES)]
+    if variable == "files_return_for_aca_ptc":
+        return True
     if variable == "tax_unit_itemizes":
         return record_id % 3 == 0
     if variable == "eitc_child_count":
@@ -397,6 +400,7 @@ def _nested_frame(persons=_PERSONS) -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(person[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    tables["tax_unit"]["would_file_taxes_voluntarily"] = False
     tables["household"] = pd.DataFrame(
         {
             "household_id": np.asarray([row[0] for row in _HOUSEHOLDS], "int64"),
@@ -563,7 +567,7 @@ def _household_with_target_rows(target_frame, target_rows) -> pd.DataFrame:
     """
 
     household = target_frame.table("household").copy()
-    for name in target_rows.names:
+    for name in target_rows.row_names:
         positions, values = target_rows.row(name)
         column = np.zeros(len(household), dtype=np.float64)
         column[positions] = values
@@ -757,6 +761,9 @@ def _real_engine_frame() -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(persons[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    tables["tax_unit"]["would_file_taxes_voluntarily"] = tables["tax_unit"][
+        "tax_unit_id"
+    ].eq(11)
     tables["household"] = pd.DataFrame(
         {
             "household_id": np.asarray([1, 2, 3, 4], "int64"),

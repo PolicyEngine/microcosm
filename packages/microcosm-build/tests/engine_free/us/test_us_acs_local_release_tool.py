@@ -924,12 +924,13 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "weighted take-up rate in its state and CMS FPL band",
         "static price-response inputs",
         # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
-        # R2's solve fits no state ACA row until microcosm#1994.
+        # since microcosm#1994 R2's solve fits the same rows with aca on.
         "microcosm#1905",
         "CMS 2024 OEP FPL band",
         "APTC recipient residual binds",
         "reads no IRS SOI premium tax credit table",
-        "R2's solve fits no state ACA row",
+        "R2's solve fits the same CMS 2024 APTC recipient rows",
+        "a run without it fits no state ACA row",
         "microcosm#1994",
         "reported_has_subsidized_marketplace_health_coverage_at_interview",
         "probability residual / anchored weight",
@@ -4112,7 +4113,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
         "held_back_columns.json": {"total": 0},
         "reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
         "materialize_rss.json": {
-            "soi_mode": "totals",
+            "soi_mode": "state",
             "materialize_peak_rss_gb": 1.0,
             "hh_chunk": 1,
         },
@@ -4552,7 +4553,7 @@ _UNSET = object()
 
 
 def _package_args_before_evidence(
-    module, tmp_path: Path, *, max_households=_UNSET, soi_mode="totals"
+    module, tmp_path: Path, *, max_households=_UNSET, soi_mode="state"
 ):
     """The package stage's inputs up to (not including) the qa/consumer evidence.
 
@@ -4684,7 +4685,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
         )
     )
     (ckpt / "gate_summary.json").write_text(json.dumps({"gates": {}}))
-    (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": "totals"}))
+    (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": "state"}))
     (ckpt / "run_identity.json").write_text(
         json.dumps(
             {
@@ -4728,7 +4729,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# SOI target surface: state (Build O contract) by default; totals and full opt-in
+# SOI target surface: state (Build O contract) by default; the others opt-in
 # ---------------------------------------------------------------------------
 
 
@@ -4746,26 +4747,28 @@ def _materialize_argv(tmp_path: Path, *extra: str) -> list[str]:
     ]
 
 
-def test_soi_mode_defaults_to_state_and_totals_and_full_are_explicit_opt_ins(
+def test_soi_mode_defaults_to_state_and_the_other_modes_are_explicit_opt_ins(
     tmp_path: Path,
 ) -> None:
     """Max's ruling of 2026-09-22: the ACS local default is Build O's
-    state-geography SOI contract; ``totals`` and ``full`` are reachable only by
-    asking for them."""
+    state-geography SOI contract; the other modes are reachable only by asking
+    for them. There is no ``totals`` mode (microcosm#1994): it kept no SOI
+    row."""
 
     module = _load_tool_module()
-    assert module.SOI_MODES == ("state", "totals", "full", "state_cd", "state_county")
+    assert module.SOI_MODES == ("state", "full", "state_cd", "state_county")
     assert module.DEFAULT_SOI_MODE == module.SOI_MODE_STATE == "state"
     assert module._parse_args(_materialize_argv(tmp_path)).soi_mode == "state"
-    for mode in ("totals", "full", "state_cd"):
+    for mode in ("full", "state_cd"):
         assert (
             module._parse_args(_materialize_argv(tmp_path, "--soi-mode", mode)).soi_mode
             == mode
         )
     signature = inspect.signature(module.state_admin_specs)
     assert signature.parameters["soi_mode"].default == "state"
-    with pytest.raises(SystemExit):
-        module._parse_args(_materialize_argv(tmp_path, "--soi-mode", "ful"))
+    for refused in ("ful", "totals"):
+        with pytest.raises(SystemExit):
+            module._parse_args(_materialize_argv(tmp_path, "--soi-mode", refused))
 
 
 _HT2_BROAD = "irs_soi.historic_table_2.state_broad_totals.v1"
@@ -4818,38 +4821,36 @@ def test_state_soi_surface_is_build_o_contract_by_record_set_and_geography() -> 
     assert not state(_spec("soi_fiscal_distribution", record_set=""))
 
 
-def test_soi_surface_predicate_drops_soi_fiscal_distribution_only_in_totals() -> None:
+def test_full_soi_surface_keeps_every_role_but_no_row_without_a_state() -> None:
     module = _load_tool_module()
-    totals = module.soi_surface_predicate("totals")
     full = module.soi_surface_predicate("full")
 
-    band = _spec("soi_fiscal_distribution")
-    assert not totals(band)
-    assert full(band)
-    for role in ("aca_ptc_returns", "aca_spending", None):
-        assert totals(_spec(role)) and full(_spec(role)), role
-    # Neither mode reaches past the state surface.
-    for mode_predicate in (totals, full):
-        assert not mode_predicate(_spec("aca_spending", state=False))
-        assert not mode_predicate(_spec("soi_fiscal_distribution", state=False))
+    for role in ("soi_fiscal_distribution", "aca_ptc_returns", "aca_spending", None):
+        assert full(_spec(role)), role
+        # The mode does not reach past the state surface.
+        assert not full(_spec(role, state=False)), role
 
 
-def test_unknown_soi_mode_is_refused_before_the_feed_is_read(tmp_path: Path) -> None:
-    """A typo must never fall through to either surface (the old predicate
-    treated every value other than ``full`` as totals)."""
+@pytest.mark.parametrize("soi_mode", ["ful", "totals"])
+def test_unknown_soi_mode_is_refused_before_the_feed_is_read(
+    tmp_path: Path, soi_mode: str
+) -> None:
+    """A typo, or the ``totals`` mode the tool no longer has (microcosm#1994),
+    must never fall through to a surface (the old predicate treated every
+    value other than ``full`` as ``totals``)."""
 
     module = _load_tool_module()
     missing_feed = tmp_path / "never-read.jsonl"
     for call in (
-        lambda: module.soi_surface_predicate("ful"),
-        lambda: module.state_admin_specs(missing_feed, ["soi"], soi_mode="ful"),
-        lambda: module.release_refresh_recipe("ful"),
+        lambda: module.soi_surface_predicate(soi_mode),
+        lambda: module.state_admin_specs(missing_feed, ["soi"], soi_mode=soi_mode),
+        lambda: module.release_refresh_recipe(soi_mode),
     ):
         with pytest.raises(ValueError, match="soi_mode must be one of"):
             call()
 
 
-@pytest.mark.parametrize("soi_mode", ["state", "totals", "full"])
+@pytest.mark.parametrize("soi_mode", ["state", "full"])
 def test_release_refresh_recipe_reproduces_its_soi_mode(
     tmp_path: Path, soi_mode: str
 ) -> None:
@@ -4885,7 +4886,7 @@ def test_package_refuses_a_checkpoint_without_a_known_soi_mode(
     assert not (args.out / "releases").exists(), "a refusal leaves no release"
 
 
-@pytest.mark.parametrize("recorded", ["state", "totals", "full"])
+@pytest.mark.parametrize("recorded", ["state", "full"])
 def test_package_records_the_materialized_soi_mode_not_the_parser_default(
     tmp_path: Path, monkeypatch, recorded: str
 ) -> None:
@@ -4926,14 +4927,17 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     specs), less the 102 state premium tax credit rows that the CMS 2024 rows
     supersede since microcosm#1720 (4,635 specs), built only from the
     Historic Table 2 state tables at state geography; no mode keeps a state
-    SOI premium tax credit row; ``totals`` holds no SOI spec; ``full`` adds
-    the ``soi_fiscal_distribution`` specs to
-    ``totals`` and contains ``state``.
+    SOI premium tax credit row; ``full`` contains ``state``, and every SOI
+    spec it keeps has the role ``soi_fiscal_distribution``. With the ``aca``
+    family (microcosm#1994) every mode also keeps the 51 state CMS 2024 APTC
+    recipient rows, and the ``snap`` family keeps the 51 state rows of the
+    FNS average monthly SNAP persons since microcosm#1850 (4,737 specs in
+    ``state``).
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
     no CI lane carries, so this runs only when ``MICROCOSM_US_CHRONICLE_FACTS``
-    points at it (the convention of the #969 state-surface arm). Three
-    registry compiles; about 3 GB peak RSS.
+    points at it (the convention of the #969 state-surface arm). Two registry
+    compiles; about 3 GB peak RSS.
     """
 
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
@@ -4943,12 +4947,10 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         )
 
     module = _load_tool_module()
-    families = ["snap", "medicaid", "soi"]
+    families = ["snap", "medicaid", "soi", module.ACA_FAMILY]
     state_registry, _ = module.state_admin_specs(feed, families)
-    totals_registry, _ = module.state_admin_specs(feed, families, soi_mode="totals")
     full_registry, _ = module.state_admin_specs(feed, families, soi_mode="full")
     state_specs = state_registry.specs
-    totals_names = {spec.name for spec in totals_registry.specs}
     full_by_name = {spec.name: spec for spec in full_registry.specs}
 
     # Build P's ACS local contract: 102 SNAP + 51 Medicaid + 3,819 SOI admin
@@ -4961,15 +4963,26 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # year 2023 splits the top band of taxable interest at $1 million: 102
     # state rows more (8 December 2026). Since microcosm#1720 the CMS 2024
     # rows supersede the 102 state premium tax credit rows (returns and
-    # amounts), as in the national build (d3800); the local families have no
-    # cms_aca yet (microcosm#1994).
+    # amounts), as in the national build (d3800); the aca family keeps the 51
+    # state CMS 2024 APTC recipient rows (microcosm#1994). Since
+    # microcosm#1850 the snap family also keeps the 51 state rows of the FNS
+    # average monthly SNAP persons: 153 SNAP rows.
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4482}
+    assert families_count == {
+        "usda_snap": 153,
+        "cms_medicaid": 51,
+        "irs_soi": 4482,
+        "cms_aca": 51,
+    }
+    for registry in (state_registry, full_registry):
+        aca = [spec for spec in registry.specs if spec.family == "cms_aca"]
+        assert len(aca) == 51
+        assert {spec.metadata["target_role"] for spec in aca} == {"aca_ptc_recipients"}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     ptc_measures = {"premium_tax_credit_returns", "premium_tax_credit_amount"}
-    for registry in (state_registry, totals_registry, full_registry):
+    for registry in (state_registry, full_registry):
         assert not [
             spec.name
             for spec in registry.specs
@@ -4989,26 +5002,19 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     assert {spec.name for spec in state_specs} <= set(full_by_name)
     # The compiler defers the district file's SALT and premium-tax-credit
     # measures (they read the right IRS column since the re-pin, and would be
-    # new district targets), so `totals` kept only the 51 states' Historic
-    # Table 2 premium-tax-credit rows, returns and amounts; since the CMS 2024
-    # rows supersede those (microcosm#1720), `totals` keeps no SOI row
-    # (microcosm#1994 decides what it keeps). `full` nests its district rows
-    # in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI specs.
-    totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
-    assert totals_soi == []
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_469
-
-    assert not [
-        spec
-        for spec in totals_registry.specs
-        if spec.metadata.get("target_role") == "soi_fiscal_distribution"
-    ]
-    assert totals_names < set(full_by_name)
-    added = [full_by_name[name] for name in set(full_by_name) - totals_names]
-    assert added
-    assert {(spec.family, spec.metadata.get("target_role")) for spec in added} == {
-        ("irs_soi", "soi_fiscal_distribution")
+    # new district targets), and since microcosm#1720 the CMS 2024 rows
+    # supersede the 51 states' Historic Table 2 premium-tax-credit rows,
+    # returns and amounts. So every SOI spec that `full` keeps has the role
+    # soi_fiscal_distribution, and its other specs are the SNAP, Medicaid and
+    # CMS 2024 APTC recipient rows (microcosm#1994). `full` nests its district
+    # rows in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI
+    # specs.
+    full_soi = [spec for spec in full_registry.specs if spec.family == "irs_soi"]
+    assert len(full_soi) == 25_469
+    assert {spec.metadata.get("target_role") for spec in full_soi} == {
+        "soi_fiscal_distribution"
     }
+    assert len(full_registry.specs) - len(full_soi) == 153 + 51 + 51
 
 
 def _aca_spec(name, role, state, value, *, level="state", groupby="state"):
@@ -5082,10 +5088,10 @@ def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
     """On the real feed: the ACA stage reads the CMS APTC recipient table, 51
     states, and no other: no SOI table since microcosm#1905, and no bronze
     table, so the stage stops after the ratio's clip as the fiscal lane does
-    (microcosm#1720). R2's ``state`` surface holds no ACA row: since
-    microcosm#1720 the CMS 2024 rows supersede the 102 state SOI premium tax
-    credit rows that its solve fitted before, and the local families have no
-    cms_aca (microcosm#1994).
+    (microcosm#1720). Since microcosm#1720 the CMS 2024 rows supersede the
+    102 state SOI premium tax credit rows that R2's solve fitted before, and
+    since microcosm#1994 the ``aca`` family has R2's ``state`` surface fit
+    the stage's table, row for row and value for value, and no other ACA row.
 
     Feed-gated like the surface contract test above: two registry compiles.
     """
@@ -5102,14 +5108,15 @@ def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
     aptc = tables["cms_aca_aptc_recipients_by_state"]
     assert len(aptc) == 51
     assert aptc["state_fips"].is_unique
-    registry, _ = module.state_admin_specs(feed, ["snap", "medicaid", "soi"])
-    surface_aca = {
-        spec.name
+    registry, _ = module.state_admin_specs(feed, [module.ACA_FAMILY])
+    surface_aca = [
+        spec
         for spec in registry.specs
         if spec.family == "cms_aca"
         or str(spec.metadata.get("target_role", "")).startswith("aca_")
-    }
-    assert surface_aca == set()
+    ]
+    assert [spec.name for spec in surface_aca] == list(aptc["source_record_id"])
+    assert [spec.value for spec in surface_aca] == list(aptc["target"])
 
 
 def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):
@@ -5189,7 +5196,7 @@ def _finalize_args(module, tmp_path: Path):
     )
     # Every checkpoint materialize writes records its SOI mode; package
     # refuses one that does not.
-    (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": "totals"}))
+    (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": "state"}))
     # Both engine passes record their reviewed default fills, which the
     # reviewed-fill consumer gate grades (microcosm#1022); none applied here.
     for name in module.REVIEWED_FILL_MANIFESTS:

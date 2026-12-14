@@ -21,10 +21,8 @@ import pandas as pd
 import pytest
 
 from microcosm.build import worker_pool as worker_pool_module
-from microcosm.build.us_runtime.target_rows import (
-    target_rows_from_household_columns,
-)
 from microcosm.calibrate import TargetSpec
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -208,7 +206,7 @@ def test_target_compilation_shares_the_base_tables(builder, monkeypatch) -> None
     )
 
     assert compilation["dropped_target_names"] == []
-    assert "income_tax" in target_rows.names
+    assert "income_tax" in target_rows.row_names
     _assert_target_frame_shares_the_base_tables(target_frame, base_frame, base_tables)
 
 
@@ -253,7 +251,7 @@ def test_pooled_target_compilation_shares_the_base_tables(
     # The units ran in the pool, not in the serial loop.
     assert compilation["target_compilation_workers"]["units"] is not None
     assert compilation["dropped_target_names"] == []
-    assert "income_tax" in target_rows.names
+    assert "income_tax" in target_rows.row_names
     _assert_target_frame_shares_the_base_tables(target_frame, base_frame, base_tables)
 
 

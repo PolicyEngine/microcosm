@@ -380,6 +380,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
 )
@@ -588,6 +589,14 @@ from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
     snap_caseload_composition_holdout_unavailable,
     write_snap_caseload_composition_holdout,
 )
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SIPP_2023_REFERENCE_DECEMBER,
+    SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
+    SnapFillAssetPropensity,
+    measure_snap_fill_asset_propensity,
+    snap_bbce_no_asset_test_state_fips,
+    us_snap_unit_fill_propensity,
+)
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
     ssi_social_security_holdout_from_sim,
     ssi_social_security_holdout_unavailable,
@@ -627,10 +636,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
-from microcosm.build.us_runtime.target_rows import (
-    TargetRowAssembler,
-    TargetRows,
-    household_values,
+from microcosm.build.us_runtime.target_row_cache import (
     read_target_rows,
     write_target_rows,
 )
@@ -665,6 +671,7 @@ from microcosm.calibrate.diagnostics import (
     target_surface_payload,
     write_calibration_diagnostics,
 )
+from microcosm.calibrate.target_rows import TargetRowAssembler, household_values
 from microcosm.data import compatibility_recertification as recert
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
@@ -942,7 +949,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 13: the base simulation runs over household batches and its compilation
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 13
+# 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 14
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -3604,7 +3612,7 @@ def _sample_supported_targets(
     specs: Sequence[TargetSpec],
     household: pd.DataFrame,
     *,
-    target_rows: TargetRows,
+    target_rows: StoredTargetRows,
     minimum_source_households: int = US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS,
 ) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
     """The targets a sample build calibrates to, and the record of the rest.
@@ -3633,9 +3641,7 @@ def _sample_supported_targets(
             "column, so a sample build cannot count the source households that "
             "support each state target."
         )
-    if not np.array_equal(
-        target_rows.household_ids, household["household_id"].to_numpy()
-    ):
+    if not np.array_equal(target_rows.record_ids, household["household_id"].to_numpy()):
         raise ValueError(
             "The stored target rows list the households in another household "
             "order than the materialized household table, so a sample build "
@@ -4261,6 +4267,8 @@ def _target_frame_checkpoint_identity(
     identity: dict[str, object] = {
         "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
+        # Invalidate any v14 development checkpoint predating PTC-only filers.
+        "soi_population": recert.SOI_FILER_VARIABLE,
         "kind": "us_fiscal_refresh_target_frame",
         "country": "us",
         "base_dataset_sha256": str(base_dataset_sha256),
@@ -4327,7 +4335,7 @@ def _target_frame_checkpoint_digest(identity: Mapping[str, object]) -> str:
 def _write_target_frame_checkpoint(
     path: Path,
     *,
-    rows: TargetRows,
+    rows: StoredTargetRows,
     household_weights: Weights,
     identity: Mapping[str, object],
     compilation: Mapping[str, object],
@@ -4339,7 +4347,7 @@ def _write_target_frame_checkpoint(
     never sees a partial file. Its attributes hold the schema version, the
     identity and its SHA-256, the compilation record and the commit of the
     build that wrote it; the group ``rows`` holds ``rows``
-    (:func:`~microcosm.build.us_runtime.target_rows.write_target_rows`) and
+    (:func:`~microcosm.build.us_runtime.target_row_cache.write_target_rows`) and
     the group ``weights`` the household weights' kind and values.
     """
 
@@ -4404,7 +4412,7 @@ def _read_target_frame_checkpoint(
     identity: Mapping[str, object],
     target_specs: tuple,
     gate_congressional_district_targets: bool = True,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]] | None:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]] | None:
     """The cached target rows for ``base_frame``, or ``None`` on a miss.
 
     A missing file, a file in another schema version and a file written for
@@ -4458,8 +4466,8 @@ def _read_target_frame_checkpoint(
         stored_compilation = json.loads(str(h5.attrs.get("compilation_json", "{}")))
         stored_build_commit = h5.attrs.get("build_commit")
     household_ids = base_frame.table("household")["household_id"].to_numpy()
-    if rows.household_ids.dtype != household_ids.dtype or not np.array_equal(
-        rows.household_ids, household_ids
+    if rows.record_ids.dtype != household_ids.dtype or not np.array_equal(
+        rows.record_ids, household_ids
     ):
         raise RuntimeError(
             f"Target cache file {path} holds rows for other households, or "
@@ -4489,7 +4497,7 @@ def _read_target_frame_checkpoint(
         strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        (*target_frame.table("household").columns, *rows.names),
+        (*target_frame.table("household").columns, *rows.row_names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
@@ -7098,9 +7106,13 @@ def _with_snap_state_take_up_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    fill_propensity: SnapFillAssetPropensity | None = None,
     input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
+
+    ``fill_propensity``, measured from the build's SIPP rows, orders the fill
+    by household liquid assets (microcosm#1712 part 2).
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7128,6 +7140,46 @@ def _with_snap_state_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         benefit_month_share=benefit_month_share,
+        fill_propensity=(
+            None
+            if fill_propensity is None
+            else us_snap_unit_fill_propensity(frame, fill_propensity)
+        ),
+        fill_propensity_record=(
+            None if fill_propensity is None else fill_propensity.record()
+        ),
+    )
+
+
+def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
+    """The installed engine's ``gov.hhs.tanf.non_cash.asset_limit`` at ``instant``.
+
+    Read with policyengine-core's parameter-file loader from the installed
+    package, so this imports no ``policyengine_us`` module (which would build a
+    module-global tax-benefit system).
+    """
+    from policyengine_core.parameters import load_parameter_file
+
+    spec = importlib.util.find_spec("policyengine_us")
+    if spec is None or not spec.submodule_search_locations:
+        raise RuntimeError("policyengine-us is not installed.")
+    root = Path(next(iter(spec.submodule_search_locations)))
+    path = (
+        root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash" / "asset_limit.yaml"
+    )
+    node = load_parameter_file(str(path), "asset_limit")(instant)
+    return {state: float(node[state]) for state in node._children}
+
+
+def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
+    """The SNAP fill's liquid-asset propensity from the build's SIPP rows."""
+    return measure_snap_fill_asset_propensity(
+        sipp_december_person_rows.source_table(
+            SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS, ssuid_as_text=True
+        ),
+        no_asset_test_state_fips=snap_bbce_no_asset_test_state_fips(
+            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER)
+        ),
     )
 
 
@@ -10744,8 +10796,17 @@ _signed_component = recert.signed_component
 def _soi_component_row(
     values: np.ndarray, source_name: str, *, indicator: bool
 ) -> np.ndarray:
+    """One SOI target row per tax unit: the summed amount, or a return flag.
+
+    A return counts when its component is positive, except for a
+    net-income-(less-loss) concept, whose IRS count is every return with an
+    entry on the line, net income or net loss (HT2 N00900 = Table 1.4
+    col 31 + col 33, microcosm#1228).
+    """
     component = _signed_component(values, source_name)
     if indicator:
+        if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+            return (component != 0).astype(np.float64)
         return (component > 0).astype(np.float64)
     return component
 
@@ -10817,6 +10878,9 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
+        # Recertification reads this from build.target_compilation, even
+        # when checkpoint storage is disabled or the rows came from a hit.
+        "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
         "dropped_target_names": dropped,
@@ -10826,7 +10890,7 @@ def _compile_materialized_target_registry(
 
 
 def _refuse_targets_filtered_by_stored_rows(
-    registry: TargetRegistry, rows: TargetRows
+    registry: TargetRegistry, rows: StoredTargetRows
 ) -> None:
     """Refuse the registry's targets whose filter is a stored row.
 
@@ -10866,7 +10930,7 @@ def _load_or_materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = True,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """The target frame, the target values as sparse rows, registry and record.
 
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
@@ -10953,21 +11017,6 @@ def _load_or_materialize_target_frame(
     return target_frame, target_rows, registry, compilation
 
 
-def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
-    """The rows as the calibration kernel reads them, over the same matrix.
-
-    A target whose measure names a row reads it by household ID, on the pool
-    and on the subsets the L0 and exact-k refits calibrate on; any other
-    target is compiled from the frame's columns (decision 1.1 · 3).
-    """
-
-    return StoredTargetRows(
-        matrix=target_rows.matrix,
-        record_ids=target_rows.household_ids,
-        row_names=target_rows.names,
-    )
-
-
 def _base_simulation_household_columns(
     frame: Frame,
     target_specs: tuple,
@@ -10991,6 +11040,13 @@ def _base_simulation_household_columns(
     n_households = frame.n("household")
     columns: dict[str, np.ndarray] = {}
 
+    soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
+    if soi_specs:
+        recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
+        soi_filers = np.asarray(
+            _calculate_array(simulation, recert.SOI_FILER_VARIABLE), dtype=bool
+        )
+
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
     taxable_income_tax_unit = _calculate_array(simulation, "taxable_income")
     agi_tax_unit = _calculate_array(simulation, "adjusted_gross_income")
@@ -11001,8 +11057,7 @@ def _base_simulation_household_columns(
         else None
     )
     needs_itemizer_mask = any(
-        spec.family == "irs_soi" and spec.metadata.get("itemized_only") == "true"
-        for spec in target_specs
+        spec.metadata.get("itemized_only") == "true" for spec in soi_specs
     )
     tax_unit_itemizes = (
         np.asarray(_calculate_array(simulation, "tax_unit_itemizes"), dtype=bool)
@@ -11268,15 +11323,13 @@ def _base_simulation_household_columns(
                 f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
             )
 
-    for spec in target_specs:
-        if spec.family != "irs_soi":
-            continue
+    for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
             continue
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = soi_filers & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]
@@ -12279,7 +12332,7 @@ def _materialize_target_frame_and_rows(
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
     target values, then each requested JCT reform's change in household
     ``income_tax``, from the reform cache where it holds them.
@@ -12437,7 +12490,7 @@ def _materialize_target_frame_and_rows(
         strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        (*target_frame.table("household").columns, *rows.names),
+        (*target_frame.table("household").columns, *rows.row_names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
@@ -15979,7 +16032,7 @@ def _state_income_tax_target_sum(result) -> float:
 
 
 def _exported_target_values(
-    target_rows: TargetRows, target_frame: Frame, targets: Sequence
+    target_rows: StoredTargetRows, target_frame: Frame, targets: Sequence
 ) -> tuple[float, ...]:
     """Each target's weighted total, as calibration compiles the target.
 
@@ -16061,6 +16114,30 @@ def _assert_export_matches_calibration(
                 f"calibration final estimate {expected:.6g} by more than "
                 f"{tolerance:.6g}"
             )
+    # The caller treats any exception as a gate failure, even on a clean audit.
+    try:
+        try:
+            from tools.us_export_audit_shadow import log_export_audit
+        except ModuleNotFoundError:  # Direct invocation from the tools directory.
+            from us_export_audit_shadow import log_export_audit
+
+        log_export_audit(
+            targets,
+            exported_values,
+            result.diagnostics,
+            POST_EXPORT_RELATIVE_TOLERANCE,
+            POST_EXPORT_ABSOLUTE_TOLERANCE,
+        )
+    except Exception:
+        # A broken log sink must never change the audit result either.
+        try:
+            import logging
+
+            logging.getLogger("microcosm.us.export_audit").debug(
+                "Export diagnostic unavailable"
+            )
+        except Exception:
+            pass
     if failures:
         raise RuntimeError("Post-export sanity failed: " + "; ".join(failures))
 
@@ -21629,6 +21706,7 @@ _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
             *SIPP_HEAD_START_SOURCE_COLUMNS,
             *SIPP_VEHICLE_SOURCE_COLUMNS,
             *SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+            *SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
         }
     )
 )
@@ -23299,6 +23377,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         expected_sha256=SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
         expected_size_bytes=SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
     )
+    # Measured while the SIPP rows are in memory; the SNAP take-up stage, which
+    # runs after the last SIPP stage, reads only this small table.
+    snap_fill_propensity = _snap_fill_asset_propensity(sipp_december_person_rows)
     base_frame = with_us_scf_wealth_inputs(
         base_frame,
         seed=args.seed,
@@ -23821,6 +23902,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        fill_propensity=snap_fill_propensity,
         input_run_workers=first_input_run_request,
     )
     snap_state_take_up_gate = shadow_gate(
@@ -24360,11 +24442,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibration_diagnostics.json (every run, gate-failed ones included) and
     # both manifests.
     calibration_runtime = _calibration_runtime()
-    # The kernel's view of the stored target rows, over the same matrix, for
-    # whichever solve runs. Built here, not inside the solve calls, so no call
-    # whose result outlives the constraint-matrix drop below names a function
-    # that reads the matrix.
-    stored_target_rows = _stored_target_rows(target_rows)
     ladder_outcome = None
     exact_k_puf_tail_gate: GateResult | None = None
     if args.exact_k is None:
@@ -24395,7 +24472,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ladder_outcome = calibrate_exact_k_ladder(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
             seed=args.seed,
@@ -24473,7 +24550,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             epochs=args.epochs,
             learning_rate=args.learning_rate,
             max_weight_ratio=args.max_weight_ratio,
@@ -24503,7 +24580,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate_l0_refit(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             epochs=args.epochs,
             refit_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -24552,7 +24629,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # on the whole pool whose targets read every stored row in stored order,
     # none of them zero), without_constraint_matrix below drops the last
     # reference.
-    del target_frame, target_rows, stored_target_rows
+    del target_frame, target_rows
     if telemetry is not None:
         telemetry.stage(
             "take_up_final_diagnostics",

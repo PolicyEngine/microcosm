@@ -720,6 +720,57 @@ def test_committed_transport_assignment_runs_on_its_committed_support() -> None:
                 geography.assign_atomic(households, changed, supports)
 
 
+def test_nz_geo_person_carries_each_households_region_in_person_order() -> None:
+    """Run the packaged NZ mapping with distinct region and territorial codes."""
+    from microcosm.build.transport import compose
+    from microcosm.build.transport.person_location_kernels import (
+        GEOGRAPHY_PERSON_LOCATION,
+    )
+    from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+    from microcosm.graph import Owned
+    from test_support.microcosm_frame.kernels import _context
+
+    spec = load_transport_spec("nz")
+    rows = compose.transport_graph_document(spec)["nodes"]
+    (row,) = (row for row in rows if row["id"] == "nz.geo.person")
+    config = compose.TransportGraphConfig(
+        engine_refs={}, create_outputs=(Owned("person", "age", "int64"),)
+    )
+    node = compose._node(spec, row, config, {})
+    assert (node.population, node.kernel) == ("nz.open", GEOGRAPHY_PERSON_LOCATION.ref)
+
+    # Frame requires sorted household IDs. Person IDs and memberships each
+    # follow a different order, with two people in household 30.
+    households = pd.DataFrame(
+        {
+            "household_id": [10, 20, 30],
+            "household_region_code": ["12", "01", "03"],
+            "ta_code": ["061", "001", "011"],
+        }
+    )
+    persons = pd.DataFrame(
+        {
+            "person_id": [8, 2, 9, 4],
+            "person_household_id": [30, 10, 30, 20],
+            "age": [45, 23, 11, 36],
+        }
+    )
+    frame = Frame(
+        {"person": persons, "household": households},
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.ones(len(households)), WeightKind.DESIGN)},
+    )
+    # The frame carries membership alongside the node's explicit person slice.
+    context = _context(frame, node, weighted_entities=("household",))
+    result = GEOGRAPHY_PERSON_LOCATION.run(context)
+    regions = result.columns["person", "region_code"]
+    assert regions.index.tolist() == [8, 2, 9, 4]
+    assert regions.tolist() == ["03", "12", "03", "01"]
+    assert isinstance(regions.dtype, pd.StringDtype)
+    assert "household_region_code" in context.tables["household"]
+    assert json.loads(node.params["columns"])["household_region_code"] == "region_code"
+
+
 @pytest.fixture(scope="module")
 def staged_joint() -> tuple[dict, dict, list[dict], dict, dict]:
     source_name = os.environ.get("NZ_AS_AREA_SOURCES")

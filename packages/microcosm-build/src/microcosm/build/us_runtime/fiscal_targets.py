@@ -112,6 +112,9 @@ from microcosm.calibrate import (
     calibration_variable_label,
 )
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+from microcosm.data.compatibility_recertification import (
+    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
+)
 
 __all__ = [
     "US_FISCAL_MACRO_REALISM_BANDS",
@@ -131,7 +134,9 @@ __all__ = [
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
+    "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
     "SOI_VARIABLE_MAP",
+    "UnregisteredSoiNetIncomeLessLossFamilyError",
     "US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND",
     "US_SOI_FISCAL_TARGET_SPECS",
     "US_SOI_FISCAL_TARGET_REFERENCES",
@@ -205,6 +210,29 @@ _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = us_fiscal_target_regi
     "soi_base_variable_overrides"
 )
 
+#: The return line each net-income-(less-loss) concept reports, stamped on its
+#: specs as ``soi_source_concept``.
+_SOI_NET_INCOME_LESS_LOSS_SOURCE_CONCEPTS: dict[str, str] = {
+    "business_net_income_less_loss": (
+        "form_1040_schedule_1_line_3_net_income_less_loss"
+    ),
+    "partnership_and_s_corp_net_income_less_loss": (
+        "schedule_e_line_32_net_income_less_loss"
+    ),
+    "rent_and_royalty_net_income_less_loss": (
+        "schedule_e_line_26_net_income_less_loss"
+    ),
+}
+#: The SOI record-set families reviewed to publish the net-income-(less-loss)
+#: columns under the ``schedule_c_income_*``, ``partnership_scorp_income_*``
+#: and ``rental_royalty_income_*`` ids. A fact with one of those ids from any
+#: other family refuses the compile, because the same id could name a one-sided
+#: column there (microcosm#1035 is the capital-gains case of one id naming two
+#: IRS measures).
+_SOI_NET_INCOME_LESS_LOSS_FAMILIES = frozenset(
+    {"historic_table_2", "congressional_district"}
+)
+
 _SOI_EITC_CHILD_COUNT_LAYOUT_DIMENSIONS = frozenset(
     {
         "us.tax.earned_income_credit_qualifying_children",
@@ -228,10 +256,10 @@ _SOI_TOTAL_UPRATED_DECOMPOSITION_MEASURES = (
 #: bands (microcosm#940), as ``us/cross_grain_declarations.json`` declares it.
 _SOI_STATE_AGI_BANDS = us_state_agi_band_partition()
 #: Lowest AGI edge a state Historic Table 2 band may have to bind
-#: (microcosm#940). The SOI slice materializer counts every tax unit in the
-#: band, filer or not, so a return count is the same concept as a tax-unit
-#: count only where filing is near universal; the national size-of-AGI
-#: classes use the same floor for the same reason (microcosm#958).
+#: (microcosm#940). SOI counts and amounts use ``files_return_for_aca_ptc``,
+#: including PTC-only filers (microcosm#1644). Keep this floor and the
+#: national size-of-AGI floor (microcosm#958) until we measure a build
+#: with the filer mask.
 US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND = _SOI_STATE_AGI_BANDS.binding_lower_bound
 _SOI_STATE_AGI_BAND_MEASURES = frozenset(_SOI_STATE_AGI_BANDS.measures)
 #: The period-stripped record set prefix of a state's AGI bands.
@@ -515,7 +543,6 @@ def compile_us_fiscal_target_registry(
     state_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
-    supersede_stale_soi_ptc_with_cms_aca: bool = True,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     population_ladder: object | None = None,
 ) -> TargetRegistry:
@@ -649,8 +676,7 @@ def compile_us_fiscal_target_registry(
     # The derived CHIP and APTC rows are new targets: their values are their
     # sources.
     registry = _with_typed_adjustments(registry)
-    if supersede_stale_soi_ptc_with_cms_aca:
-        registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     # One call reconciles the SOI country, state and district rows, and the
     # state AGI bands, which are shares of the state total as it binds: a band
     # follows its state total onto the newer national level.
@@ -4650,16 +4676,19 @@ def _soi_record_set_family(record_set_id: str) -> str:
     ``irs_soi.ty2023.congressional_district_2022.all_returns`` is
     ``congressional_district``.
     """
+    family = _soi_record_set_family_token(record_set_id)
+    if family.startswith("congressional_district"):
+        return "congressional_district"
+    return family
+
+
+def _soi_record_set_family_token(record_set_id: str) -> str:
+    """The literal table token, including any district plan vintage."""
     parts = record_set_id.split(".")
     if parts[0] != "irs_soi":
         return ""
     rest = parts[2:] if len(parts) > 1 and _is_period_token(parts[1]) else parts[1:]
-    if not rest:
-        return ""
-    family = rest[0]
-    if family.startswith("congressional_district"):
-        return "congressional_district"
-    return family
+    return rest[0] if rest else ""
 
 
 def _is_soi_congressional_district_record_set(fact: object) -> bool:
@@ -4804,10 +4833,6 @@ def _soi_reference_from_fact(
         congressional_district_geoid = _congressional_district_geoid(fact)
         if congressional_district_geoid is None:
             return None
-    # A running count through one week of a filing season is a part of a
-    # year, and binds no target (microcosm#1760).
-    if _is_partial_year_soi_record_set(fact):
-        return None
     measure_id = _measure_id(fact)
     # The filer count (individuals on returns) compiles at every level like
     # every other SOI measure, so its district rows nest in its Historic
@@ -4830,6 +4855,12 @@ def _soi_reference_from_fact(
     if override is not None:
         variable, is_count = override
     if variable is None:
+        return None
+    if variable in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+        _require_soi_net_income_less_loss_family(fact, measure_id=measure_id)
+    # A running count through one week of a filing season is a part of a
+    # year, and binds no target (microcosm#1760).
+    if _is_partial_year_soi_record_set(fact):
         return None
 
     lower, upper = _agi_bounds(fact)
@@ -4889,6 +4920,9 @@ def _soi_reference_from_fact(
         "soi_return_universe": soi_return_universe,
         **_soi_layout_filter_metadata(fact),
     }
+    source_concept = _SOI_NET_INCOME_LESS_LOSS_SOURCE_CONCEPTS.get(variable)
+    if source_concept is not None:
+        metadata["soi_source_concept"] = source_concept
     base_variables = _soi_base_variables(variable)
     if len(base_variables) == 1:
         metadata["base_variable"] = base_variables[0]
@@ -4927,6 +4961,45 @@ def _soi_measure_mode(variable: str, *, is_count: bool) -> str:
     if is_count:
         return "indicator_sum"
     return "sum"
+
+
+#: The district file's family token, with or without its plan vintage
+#: (``congressional_district_2022``); nothing else that starts the same way.
+_SOI_CONGRESSIONAL_DISTRICT_FAMILY = re.compile(r"congressional_district(_\d{4})?")
+
+
+class UnregisteredSoiNetIncomeLessLossFamilyError(ValueError):
+    """A net-income-(less-loss) measure id arrived from an unreviewed family."""
+
+
+def _soi_source_family(record_set_id: str) -> str:
+    """Recognize only reviewed district tokens for signed income columns."""
+    family = _soi_record_set_family_token(record_set_id)
+    if _SOI_CONGRESSIONAL_DISTRICT_FAMILY.fullmatch(family):
+        return "congressional_district"
+    return family
+
+
+def _require_soi_net_income_less_loss_family(fact: object, *, measure_id: str) -> None:
+    """Refuse a net-income-(less-loss) id from a family nobody reviewed.
+
+    Historic Table 2 and the congressional-district file publish these ids as
+    one signed column per return line (microcosm#1228). Table 1.4 splits the
+    same lines into one-sided "net income" and "net loss" columns, so the same
+    id from it, or from any new family, could name a different measure.
+    """
+    record_set_id = _str_at(fact, "layout", "record_set_id")
+    family = _soi_source_family(record_set_id)
+    if family in _SOI_NET_INCOME_LESS_LOSS_FAMILIES:
+        return
+    raise UnregisteredSoiNetIncomeLessLossFamilyError(
+        f"SOI measure {measure_id!r} from record set {record_set_id!r} (family "
+        f"{family or '<none>'!r}) binds a signed net-income-(less-loss) "
+        "concept, which only these families are reviewed to publish: "
+        f"{sorted(_SOI_NET_INCOME_LESS_LOSS_FAMILIES)}. Review what the "
+        "column counts and register the family, or map the id to a "
+        "one-sided concept (microcosm#1228)."
+    )
 
 
 def _soi_display_variable(variable: str) -> str:

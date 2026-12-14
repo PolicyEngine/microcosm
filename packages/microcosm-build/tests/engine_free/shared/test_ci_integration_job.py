@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -306,27 +305,32 @@ def test_each_shard_uploads_the_junit_reports_record_file_seconds_reads() -> Non
 
 
 def _run_with_stand_in_uv(
-    tmp_path: Path, script: Path, arguments: tuple[str, ...], listing_status: int
+    tmp_path: Path,
+    script: Path,
+    arguments: tuple[str, ...],
+    listing_status: int,
+    listing_output: str = "a/test_one.py\nb/test_two.py\n",
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run a copy of a runner script with a stand-in ``uv`` first on ``PATH``.
 
-    The stand-in records each call. Asked for ``list-job``, it prints two test
-    files and exits with ``listing_status``; any other call exits 0. The copy
-    drops ``/usr/bin/time -v``, which macOS's ``time`` lacks.
+    The stand-in records each call. Asked for ``list-job``, it prints
+    ``listing_output`` and exits with ``listing_status``; other calls exit 0.
+    The copy drops ``/usr/bin/time -v``, which macOS's ``time`` lacks.
     """
 
     uv = tmp_path / "uv"
     uv.write_text(
         "#!/bin/sh\n"
         'printf \'%s\\n\' "$*" >> "$0.calls"\n'
-        "case \"$*\" in *list-job*) printf 'a/test_one.py\\nb/test_two.py\\n'; "
+        'case "$*" in *list-job*) printf \'%s\' "$LISTING"; '
         f"exit {listing_status} ;; esac\n"
         "exit 0\n",
         encoding="utf-8",
     )
     uv.chmod(0o755)
     source = script.read_text(encoding="utf-8")
-    assert source.count("/usr/bin/time -v uv ") == 1
+    if script != _INTEGRATION_SCRIPT:
+        assert source.count("/usr/bin/time -v uv ") == 1
     copy = tmp_path / script.name
     copy.write_text(source.replace("/usr/bin/time -v uv ", "uv "), encoding="utf-8")
     bash = shutil.which("bash")
@@ -334,7 +338,7 @@ def _run_with_stand_in_uv(
     run = subprocess.run(
         [bash, str(copy), *arguments],
         cwd=tmp_path,
-        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', os.defpath)}"},
+        env={"PATH": str(tmp_path), "LISTING": listing_output},
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
@@ -405,3 +409,37 @@ def test_a_runner_script_stops_when_its_listing_fails(
 
     assert run.returncode == 2, run.stdout + run.stderr
     assert [call for call in calls if "pytest" in call] == []
+
+
+@pytest.mark.parametrize("listing_output", ["", "a/test_one.py\n"])
+def test_integration_runner_stops_when_its_listing_fails(
+    tmp_path: Path, listing_output: str
+) -> None:
+    """A failed listing must stop the runner even after printing a file."""
+    run, calls = _run_with_stand_in_uv(
+        tmp_path,
+        _INTEGRATION_SCRIPT,
+        (),
+        listing_status=2,
+        listing_output=listing_output,
+    )
+
+    assert run.returncode == 2, run.stdout + run.stderr
+    assert calls == [
+        "sync --all-packages --locked --extra uk",
+        "run --no-sync python tools/ci_test_plan.py list-job integration-uk",
+    ]
+
+
+def test_integration_runner_runs_only_the_listed_files(tmp_path: Path) -> None:
+    run, calls = _run_with_stand_in_uv(
+        tmp_path, _INTEGRATION_SCRIPT, (), listing_status=0
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls == [
+        "sync --all-packages --locked --extra uk",
+        "run --no-sync python tools/ci_test_plan.py list-job integration-uk",
+        "run --no-sync pytest a/test_one.py b/test_two.py "
+        "--run-integration -q -s -p no:cacheprovider",
+    ]
