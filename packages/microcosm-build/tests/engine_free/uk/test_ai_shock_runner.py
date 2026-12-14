@@ -1,8 +1,8 @@
 """AI shock runner: pure summary math, grid construction, dataclass I/O.
 
 Everything here runs without policyengine_uk installed or real data — the
-runner's pure parts are the unit under test. The single engine-facing smoke
-test is skipped when policyengine_uk is unavailable.
+runner's pure parts are the unit under test. The engine-facing smoke test is
+in ``tests/engine/uk/test_ai_shock_runner_engine.py``.
 """
 
 from __future__ import annotations
@@ -201,7 +201,7 @@ def test_write_grid_json_and_csv(tmp_path):
 
 
 # ----------------------------------------------------------------------
-# Engine-facing path (skip without policyengine_uk)
+# Exposure attachment (engine-free parts of the engine-facing path)
 # ----------------------------------------------------------------------
 
 
@@ -237,12 +237,3 @@ def test_attach_exposure_from_major_group_uses_crosswalk():
     assert persons["ai_exposure"].iloc[0] == pytest.approx(table.loc["2", "c_aioe"])
     assert persons["ai_exposure"].iloc[1] == pytest.approx(table.loc["9", "c_aioe"])
     assert np.isfinite(persons["ai_complementarity"]).all()
-
-
-def test_engine_smoke():
-    pytest.importorskip("policyengine_uk")
-    # A full engine run needs a real UK H5 dataset (licensed, not in repo);
-    # the importable surface is asserted instead.
-    from microcosm.build.uk_runtime.ai_shock_runner import run_ai_shock_analysis
-
-    assert callable(run_ai_shock_analysis)
