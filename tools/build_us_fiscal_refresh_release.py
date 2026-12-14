@@ -672,7 +672,7 @@ from microcosm.calibrate.diagnostics import (
     write_calibration_diagnostics,
 )
 from microcosm.calibrate.target_rows import TargetRowAssembler, household_values
-from microcosm.data import compatibility_recertification as recert
+from microcosm.data import us_engine_variables
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
@@ -4261,7 +4261,7 @@ def _target_frame_checkpoint_identity(
         "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         # Invalidate any v14 development checkpoint predating PTC-only filers.
-        "soi_population": recert.SOI_FILER_VARIABLE,
+        "soi_population": us_engine_variables.SOI_FILER_VARIABLE,
         "kind": "us_fiscal_refresh_target_frame",
         "country": "us",
         "base_dataset_sha256": str(base_dataset_sha256),
@@ -7335,9 +7335,9 @@ PostExportKey = tuple[str, int, str | None]
 #: detector, not a proof of household locality (microcosm#956).
 #: ``test_us_post_export_scoring.py`` exercises the post-export Medicaid
 #: refusal on a written fixture H5, and ``test_us_input_batch_loops.py`` the
-#: input-stage refusals. Shared with the recertification tool
-#: (microcosm#1585).
-US_POPULATION_AGGREGATE_VARIABLES = recert.POPULATION_AGGREGATE_VARIABLES
+#: input-stage refusals. Shared with the household batches through
+#: ``microcosm.data.us_engine_variables`` (microcosm#1585).
+US_POPULATION_AGGREGATE_VARIABLES = us_engine_variables.POPULATION_AGGREGATE_VARIABLES
 
 #: The pass that target compilation's refusals name, and how its
 #: population-aggregate refusal ends.
@@ -10739,7 +10739,7 @@ def _assert_supported_ledger_filter_metadata(
     )
 
 
-_signed_component = recert.signed_component
+_signed_component = us_engine_variables.signed_component
 
 
 def _soi_component_row(
@@ -10827,8 +10827,9 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
-        # Recertification reads this from build.target_compilation, even
-        # when checkpoint storage is disabled or the rows came from a hit.
+        # Says which population the SOI rows count (filing units only from
+        # version 14, microcosm#1644), so it is recorded even when checkpoint
+        # storage is disabled or the rows came from a hit.
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
@@ -10991,9 +10992,10 @@ def _base_simulation_household_columns(
 
     soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
     if soi_specs:
-        recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
+        us_engine_variables.require_soi_filer_inputs(system, frame.table("tax_unit"))
         soi_filers = np.asarray(
-            _calculate_array(simulation, recert.SOI_FILER_VARIABLE), dtype=bool
+            _calculate_array(simulation, us_engine_variables.SOI_FILER_VARIABLE),
+            dtype=bool,
         )
 
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
@@ -11330,7 +11332,7 @@ def _base_simulation_household_columns(
     return columns
 
 
-_engine_known_periods = recert.engine_known_periods
+_engine_known_periods = us_engine_variables.engine_known_periods
 
 
 def _refuse_reform_moving_behavioral_responses(

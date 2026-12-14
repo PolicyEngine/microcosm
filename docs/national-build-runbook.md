@@ -667,8 +667,10 @@ data check: certification ran them, and the build manifest's `build_checks`
 record says so. Upload still runs the full release contract, data checks
 included, for a build without that record (an older build, or a US build
 whose certification refused at its final checks), for a UK dense (local-area) build,
-and for a US source enrichment or compatibility recertification
-([the release contract](release-contract.md)).
+and for a US source enrichment ([the release contract](release-contract.md)).
+Upload refuses a US compatibility recertification before any check: Microcosm
+no longer publishes them
+([the recertification page](us-compatibility-recertification.md)).
 
 ```bash
 # check the release contract, run the simulation and list what would be
@@ -701,7 +703,8 @@ The UK builder's `--publish` uploads from the build's own commit.
 contract lists every refusal in order, in
 [Step 2](release-contract.md#step-2-upload-and-promotion)):
 
-1. The build is not a smoke run's output; for a build without a
+1. The build is not a US compatibility recertification; it is not a smoke
+   run's output; for a build without a
    `build_checks` record, its reform validation is complete and its
    progress uploads arrived, unless overridden; and neither
    `HF_HUB_OFFLINE` nor `TRANSFORMERS_OFFLINE` is set.
@@ -715,16 +718,14 @@ contract lists every refusal in order, in
    and the build manifest agree, the certification record matches the
    release, the build and the dataset, every listed file's bytes match its
    SHA-256, and the repository is the one the release manifest names.
-5. For a compatibility recertification, that its parent build is published;
-   for an annual build, that its base build is published.
+5. For an annual build, that its base build is published.
 6. A basic simulation (`microcosm.build.release_simulation`) of each of the
    build's dataset files (each projected year's file for an annual build):
    a baseline for the year the file stores, on 2,000 households drawn at
    random with a seed fixed in the code, their weights scaled to the file's
    total weight. It runs in a throwaway `uv` environment with the model
    package, policyengine-core and Python (major and minor) versions the
-   build records; a compatibility recertification uses the versions its
-   loader receipt tested. It computes the weighted totals of
+   build records. It computes the weighted totals of
    `household_net_income` and `income_tax`, plus `universal_credit`,
    `child_benefit`, `state_pension`, `pension_credit` and `housing_benefit`
    for the UK, and `snap`, `ssi`, `eitc`, `refundable_ctc` and
