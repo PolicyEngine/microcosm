@@ -376,7 +376,6 @@ def test_zero_weeks_by_full_spm_roster_in_report_tool(tmp_path):
         {
             "household_id": [7, 6, 5, 4, 3, 2, 1],
             "household_weight": [13, 5, 11, 7, 100, 3, 2],
-            "household_spine": ["acs_2024_1yr"] + ["asec_puf"] * 6,
         }
     )
     path = tmp_path / "release.h5"
@@ -411,7 +410,7 @@ def test_zero_weeks_by_full_spm_roster_in_report_tool(tmp_path):
     assert multi["fallback_spm_units"] == 1
 
 
-def test_missing_native_id_affects_the_whole_asec_frame(tmp_path):
+def test_missing_native_id_flags_only_its_own_unit(tmp_path):
     person = pd.DataFrame(
         {
             "person_household_id": [1, 2, 2],
@@ -428,17 +427,15 @@ def test_missing_native_id_affects_the_whole_asec_frame(tmp_path):
     with pd.HDFStore(path, "w") as store:
         store["person"] = person
         store["household"] = pd.DataFrame(
-            {
-                "household_id": [1, 2],
-                "household_weight": [3, 7],
-                "household_spine": ["asec_puf", "asec_puf"],
-            }
+            {"household_id": [1, 2], "household_weight": [3, 7]}
         )
     work = population_structure_holdout_from_h5(path, period=2024)[
         "zero_weeks_worked_18_59"
     ]
+    # Only unit 2 has a member without a native SPM_ID.
+    assert work["one_person"]["fallback_spm_units"] == 0
+    assert work["multi_person"]["fallback_spm_units"] == 1
     for group in ("one_person", "multi_person"):
-        assert work[group]["fallback_spm_units"] == 1
         assert work[group]["unknown_work_records"] == 1
         assert work[group]["numerator_records"] == 0
         assert work[group]["share"] is None
@@ -473,20 +470,32 @@ def test_zero_weeks_requires_valid_work_and_positive_weight():
     assert row["share"] is None
 
 
-def test_only_visible_fallbacks_are_counted_without_native_ids():
+def test_only_visibly_missing_native_ids_count_as_fallbacks():
     fixture = _fixture()
-    person = pd.DataFrame({"person_support_channel": ["asec"] * 5 + ["acs"]})
-    payload = population_structure_holdout_payload(
-        **fixture,
+    common = dict(
         period=2024,
         spm_unit_id=fixture["household_id"],
-        spm_id_fallback=holdout_module._spm_id_fallback(person, pd.DataFrame()),
         worked_last_year=np.array([True, True, True, False, False, True]),
     )
-    work = payload["zero_weeks_worked_18_59"]
+    # Without the SPM_ID column there is no evidence either way.
+    no_column = holdout_module._spm_id_fallback(pd.DataFrame({"age": fixture["age"]}))
+    assert no_column is None
+    work = population_structure_holdout_payload(
+        **fixture, **common, spm_id_fallback=no_column
+    )["zero_weeks_worked_18_59"]
+    assert work["one_person"]["fallback_spm_units"] is None
+    assert work["multi_person"]["fallback_spm_units"] is None
+
+    # A missing ID flags its own unit: the 30-year-old's, not the 40-year-old's.
+    person = pd.DataFrame({"SPM_ID": [1, 1, 2, 3, 3, np.nan]})
+    work = population_structure_holdout_payload(
+        **fixture,
+        **common,
+        spm_id_fallback=holdout_module._spm_id_fallback(person),
+    )["zero_weeks_worked_18_59"]
     assert work["one_person"]["fallback_spm_units"] == 1
     assert work["one_person"]["share"] == 0
-    assert work["multi_person"]["fallback_spm_units"] is None
+    assert work["multi_person"]["fallback_spm_units"] == 0
     assert work["multi_person"]["share"] == 1
 
 

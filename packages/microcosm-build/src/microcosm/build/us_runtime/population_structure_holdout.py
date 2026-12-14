@@ -46,15 +46,7 @@ import pandas as pd
 # The CPS A_MARITL -> ACS B12002 status table lives in the shared constants
 # module; it stays importable from here under its name.
 from microcosm.build.cps_constants import A_MARITL_STATUS
-from microcosm.build.us_runtime.spm_universe_source import (
-    ACS_ARM,
-    ASEC_ARM,
-    ASEC_NATIVE_UNIT_COLUMN,
-    HOUSEHOLD_SPINE_COLUMN,
-    HOUSEHOLD_SUPPORT_CHANNEL_COLUMN,
-    SPM_UNIVERSE_CHANNEL_ARMS,
-)
-from microcosm.build.us_runtime.support_provenance import PERSON_SUPPORT_CHANNEL_COLUMN
+from microcosm.build.us_runtime.spm_universe_source import ASEC_NATIVE_UNIT_COLUMN
 
 SOCIAL_SECURITY_COMPONENTS = (
     "social_security_retirement",
@@ -587,8 +579,9 @@ def population_structure_holdout_payload(
                 "survey. Use its one_person and multi_person shares."
             ),
             "fallback_note": (
-                "Distinct units with evidence of household fallback among these "
-                "adults, including those with unknown work. Null when unobservable."
+                "Distinct SPM units of these adults, unknown work included, with "
+                "a member whose native SPM_ID is missing, so the build used the "
+                "household partition. Null when the file has no SPM_ID column."
             ),
             **zero_weeks_by_spm_size(
                 age=age,
@@ -666,40 +659,17 @@ def population_structure_holdout_payload(
     return payload
 
 
-def _spm_id_fallback(
-    person: pd.DataFrame, household: pd.DataFrame
-) -> np.ndarray | None:
-    """Identify visible household fallbacks without comparing renumbered IDs.
+def _spm_id_fallback(person: pd.DataFrame) -> np.ndarray | None:
+    """Flag people whose native ``SPM_ID`` is visibly missing.
 
-    ACS always takes the household partition. A single absent native ID in
-    the pooled ASEC frame switches that entire frame to households. Without
-    source labels, only units with a visibly missing native ID are identifiable.
-    An omitted raw column alone tells us nothing about the original partition.
+    The builder takes the household partition when a native ID is missing.
+    Which source spine a row came from is provenance this module may not
+    read (``test_us_spine_blindness``), so only visibly missing IDs count.
+    A file without the column gives no evidence either way.
     """
-    missing = (
-        person[ASEC_NATIVE_UNIT_COLUMN].isna().to_numpy()
-        if ASEC_NATIVE_UNIT_COLUMN in person
-        else None
-    )
-    labels = household.get(
-        HOUSEHOLD_SPINE_COLUMN, household.get(HOUSEHOLD_SUPPORT_CHANNEL_COLUMN)
-    )
-    if labels is not None:
-        arms = labels.map(SPM_UNIVERSE_CHANNEL_ARMS).set_axis(household["household_id"])
-        source = person["person_household_id"].map(arms)
-    else:
-        labels = person.get("person_spine", person.get(PERSON_SUPPORT_CHANNEL_COLUMN))
-        if labels is None:
-            return missing
-        source = labels.map(SPM_UNIVERSE_CHANNEL_ARMS)
-    acs = source.eq(ACS_ARM).to_numpy(dtype=bool, na_value=False)
-    if missing is None:
-        # Without the raw column only the ACS fallback is observable.
-        return np.where(acs, 1.0, np.nan) if acs.any() else None
-    asec = source.eq(ASEC_ARM).to_numpy(dtype=bool, na_value=False)
-    if missing[asec].any():
-        return acs | asec | missing
-    return acs | missing
+    if ASEC_NATIVE_UNIT_COLUMN not in person.columns:
+        return None
+    return person[ASEC_NATIVE_UNIT_COLUMN].isna().to_numpy()
 
 
 def population_structure_holdout_from_h5(
@@ -711,8 +681,6 @@ def population_structure_holdout_from_h5(
         "person_marital_unit_id",
         "person_spm_unit_id",
         ASEC_NATIVE_UNIT_COLUMN,
-        "person_spine",
-        PERSON_SUPPORT_CHANNEL_COLUMN,
         "worked_last_year",
         "WKSWORK",
         "age",
@@ -727,8 +695,6 @@ def population_structure_holdout_from_h5(
     household_columns = [
         "household_id",
         "household_weight",
-        HOUSEHOLD_SPINE_COLUMN,
-        HOUSEHOLD_SUPPORT_CHANNEL_COLUMN,
     ]
 
     def read(store: pd.HDFStore, name: str, columns: list[str]) -> pd.DataFrame:
@@ -767,7 +733,7 @@ def population_structure_holdout_from_h5(
         spm_unit_id=optional("person_spm_unit_id"),
         worked_last_year=optional("worked_last_year"),
         wkswork=optional("WKSWORK"),
-        spm_id_fallback=_spm_id_fallback(person, household),
+        spm_id_fallback=_spm_id_fallback(person),
         components={
             name: pd.to_numeric(person[name]).fillna(0.0).to_numpy(dtype=np.float64)
             for name in SOCIAL_SECURITY_COMPONENTS
