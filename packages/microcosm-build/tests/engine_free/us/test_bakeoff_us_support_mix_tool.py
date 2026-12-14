@@ -41,7 +41,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from microcosm.build.us_runtime.target_rows import target_rows_from_household_columns
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
