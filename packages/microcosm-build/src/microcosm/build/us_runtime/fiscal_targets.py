@@ -112,9 +112,7 @@ from microcosm.calibrate import (
     calibration_variable_label,
 )
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
-from microcosm.data.compatibility_recertification import (
-    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
-)
+from microcosm.data.us_engine_variables import SOI_NET_INCOME_LESS_LOSS_VARIABLES
 
 __all__ = [
     "US_FISCAL_MACRO_REALISM_BANDS",

@@ -529,7 +529,7 @@ def _child_materialize(conn, h5: str, household_ids, specs) -> None:
     """
     import traceback
 
-    from microcosm.build.us_runtime.target_rows import household_values
+    from microcosm.calibrate.target_rows import household_values
 
     try:
         tool = _tool_module()

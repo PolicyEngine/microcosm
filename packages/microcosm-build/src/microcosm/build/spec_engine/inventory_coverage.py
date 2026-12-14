@@ -470,6 +470,10 @@ EXPECTED_HASHES = {
     # subclass and passes interpolation="linear" to predict. Imputed values
     # change by floating-point rounding, and wherever a leaf holds more rows
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The US runtime stage functions building their results with
+    # Frame.with_columns and Frame.replace_tables, in place of copying every
+    # table, move both again: the attested us_runtime modules' bytes change; no
+    # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's

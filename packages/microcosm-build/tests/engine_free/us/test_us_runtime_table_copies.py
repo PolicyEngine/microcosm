@@ -102,18 +102,13 @@ _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 #: Functions that still copy every table of a frame, with the reason each one
 #: stays. The graph kernel copies a frame it has just loaded from its source
 #: files and builds its result with the validating constructor; it is a graph
-#: kernel rather than a stage function and outside this change. The CPS
-#: educational attainment step, added by microcosm#297, is a stage function
-#: that tracker task 2.2 · 2 (microcosm#1927) moves to ``Frame.with_columns``.
+#: kernel rather than a stage function and outside this change.
 _ALLOWED_TABLE_COPIES = {
     "graph_kernels.USPostTransferCreateKernel.run",
-    "educational_attainment.with_us_cps_educational_attainment",
 }
 #: Functions that may still pass every table of a frame to the ``Frame``
-#: constructor: the CPS educational attainment step, as above.
-_ALLOWED_TABLE_REBUILDS = {
-    "educational_attainment.with_us_cps_educational_attainment",
-}
+#: constructor: none.
+_ALLOWED_TABLE_REBUILDS: set[str] = set()
 
 
 def _enclosing_names(tree: ast.Module) -> Iterator[tuple[ast.AST, str]]:
