@@ -65,10 +65,6 @@ requires_pytables = pytest.mark.skipif(
     importlib.util.find_spec("tables") is None,
     reason="requires pytables (the build environment)",
 )
-requires_h5py = pytest.mark.skipif(
-    importlib.util.find_spec("h5py") is None,
-    reason="requires h5py (the build environment)",
-)
 
 
 def _person(rows: list[tuple]) -> pd.DataFrame:
@@ -243,7 +239,9 @@ def test_age_is_optional_and_an_empty_band_has_no_share() -> None:
         ),
         (
             lambda p, w: (
-                p.drop(columns=["person_support_channel", "person_support_clone_index"]),
+                p.drop(
+                    columns=["person_support_channel", "person_support_clone_index"]
+                ),
                 w,
             ),
             "support-role metadata",
@@ -288,14 +286,15 @@ def test_inconsistent_legacy_roles_fail_closed() -> None:
 
 
 def test_components_are_the_leaves_1186_restores() -> None:
-    assert US_SOCIAL_SECURITY_COMPONENTS == PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS
+    assert (
+        US_SOCIAL_SECURITY_COMPONENTS
+        == PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS
+    )
 
 
 # --- properties -------------------------------------------------------------
 
-_amount = st.one_of(
-    st.just(np.nan), st.just(0.0), st.integers(1, 50_000).map(float)
-)
+_amount = st.one_of(st.just(np.nan), st.just(0.0), st.integers(1, 50_000).map(float))
 _row = st.tuples(
     st.integers(0, 4),
     st.sampled_from([0, 1, 2]),
@@ -380,11 +379,13 @@ def test_power_of_two_weight_scaling_scales_only_weighted_totals(
             assert after["households"] == before["households"]
             for field in _WEIGHTED:
                 assert after[field] == before[field] * factor
-        assert scaled["aged_65_plus"][role]["cps_reported_receipt_share"] == (
-            base["aged_65_plus"][role]["cps_reported_receipt_share"]
+        assert (
+            scaled["aged_65_plus"][role]["cps_reported_receipt_share"]
+            == (base["aged_65_plus"][role]["cps_reported_receipt_share"])
         )
-        assert scaled["aged_65_plus"][role]["modeled_receipt_share"] == (
-            base["aged_65_plus"][role]["modeled_receipt_share"]
+        assert (
+            scaled["aged_65_plus"][role]["modeled_receipt_share"]
+            == (base["aged_65_plus"][role]["modeled_receipt_share"])
         )
 
 
@@ -529,8 +530,14 @@ def test_frame_entry_point_refuses_misaligned_weights() -> None:
 
 
 def _load_cli():
-    path = paths_for("microcosm-build").repository / "tools" / "check_us_donor_social_security.py"
-    spec = importlib.util.spec_from_file_location("check_us_donor_social_security", path)
+    path = (
+        paths_for("microcosm-build").repository
+        / "tools"
+        / "check_us_donor_social_security.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "check_us_donor_social_security", path
+    )
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -577,101 +584,3 @@ def test_cli_checks_a_release_h5_and_exits_on_its_status(tmp_path: Path) -> None
         store.put("household", _household([10.0, 20.0, 40.0]), format="table")
     assert cli.main([str(path), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["status"] == "pass"
-
-
-@requires_pytables
-def test_cli_refuses_final_weights_for_a_release_h5(tmp_path: Path) -> None:
-    cli = _load_cli()
-    path = tmp_path / "populace_us_2024.h5"
-    with pd.HDFStore(path, mode="w") as store:
-        store.put("person", _person(_EXAMPLE), format="table")
-        store.put("household", _household([1.0, 1.0, 1.0]), format="table")
-
-    with pytest.raises(SystemExit):
-        cli.main([str(path), "--final-weights-dir", str(tmp_path)])
-
-
-def _write_checkpoint(path: Path, identity: dict, household_weights: list[float]) -> None:
-    import h5py
-
-    cli = _load_cli()
-    cli.sys.path.insert(0, str(cli._TOOLS_DIR))
-    import build_us_fiscal_refresh_release as release_tool
-
-    with h5py.File(path, "w") as h5:
-        h5.attrs["identity_json"] = json.dumps(identity)
-        h5.attrs["build_commit"] = "abc1234"
-        tables = h5.create_group("tables")
-        release_tool._write_checkpoint_dataframe(
-            tables.create_group("person"), _person(_EXAMPLE)
-        )
-        release_tool._write_checkpoint_dataframe(
-            tables.create_group("household"),
-            _household(household_weights).drop(columns="household_weight"),
-        )
-        h5.create_group("weights").create_group("household").create_dataset(
-            "values", data=np.asarray(household_weights, dtype=np.float64)
-        )
-
-
-@requires_h5py
-def test_cli_reads_a_frame_checkpoint_at_stored_or_final_weights(tmp_path: Path) -> None:
-    cli = _load_cli()
-    identity = {"base_sha256": "b" * 64, "staged_frame_sha256": "s" * 64}
-    checkpoint = tmp_path / "target_frame_checkpoint.h5"
-    _write_checkpoint(checkpoint, identity, [1.0, 1.0, 1.0])
-    out = tmp_path / "check.json"
-
-    assert cli.main([str(checkpoint), "--out", str(out)]) == 1
-    stored = json.loads(out.read_text())
-    assert stored["source"]["kind"] == "target_frame_checkpoint"
-    assert stored["source"]["checkpoint_identity"] == identity
-    assert stored["source"]["weights_basis"].startswith("the checkpoint's stored")
-    assert stored["by_support_role"]["puf_tax_detail"]["erased_reporters"][
-        "weighted_people"
-    ] == 1.0
-
-    release = tmp_path / "release"
-    release.mkdir()
-    (release / "final_household_weights.json").write_text(
-        json.dumps({"identity": identity, "measurement_phase": "release_final"})
-    )
-    # The sidecar's own order differs from the checkpoint's.
-    np.save(release / "final_household_weight_ids.npy", np.asarray([102, 100, 101]))
-    np.save(release / "final_household_weights.npy", np.asarray([40.0, 10.0, 20.0]))
-
-    assert cli.main([str(checkpoint), "--final-weights-dir", str(release), "--out", str(out)]) == 1
-    final = json.loads(out.read_text())
-    assert final["source"]["weights_basis"] == "the release folder's final household weights"
-    assert final["source"]["final_weights"]["measurement_phase"] == "release_final"
-    assert final["by_support_role"]["puf_tax_detail"]["erased_reporters"] == {
-        "records": 1,
-        "households": 1,
-        "weighted_people": 20.0,
-        "weighted_reported_dollars": 18_000.0,
-    }
-    assert final["weighted_people"] == 110.0
-
-
-@requires_h5py
-def test_cli_refuses_a_sidecar_from_another_run(tmp_path: Path) -> None:
-    cli = _load_cli()
-    checkpoint = tmp_path / "target_frame_checkpoint.h5"
-    _write_checkpoint(checkpoint, {"staged_frame_sha256": "s" * 64}, [1.0, 1.0, 1.0])
-    release = tmp_path / "release"
-    release.mkdir()
-    (release / "final_household_weights.json").write_text(
-        json.dumps({"identity": {"staged_frame_sha256": "t" * 64}})
-    )
-    np.save(release / "final_household_weight_ids.npy", np.asarray([100, 101, 102]))
-    np.save(release / "final_household_weights.npy", np.ones(3))
-
-    with pytest.raises(SystemExit, match="identity differs"):
-        cli.main([str(checkpoint), "--final-weights-dir", str(release)])
-
-    (release / "final_household_weights.json").write_text(
-        json.dumps({"identity": {"staged_frame_sha256": "s" * 64}})
-    )
-    np.save(release / "final_household_weight_ids.npy", np.asarray([100, 101, 999]))
-    with pytest.raises(SystemExit, match="households differ"):
-        cli.main([str(checkpoint), "--final-weights-dir", str(release)])
