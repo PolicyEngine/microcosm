@@ -1088,8 +1088,8 @@ It takes twelve inputs, one more than the rerun:
 
 The pool has no income-2022 education archive to seed the tool's LKWEEKS cache
 from, so the runner seeds it from this input of its own. No flag names it.
-`census_cps_2025.h5` and `asecpub26csv.zip` must reach the inputs volume before
-the check; `upload-commands` hashes them with the rest:
+`census_cps_2025.h5`, `asecpub26csv.zip` and the pinned facts file must reach
+the inputs volume before the check; `upload-commands` hashes them with the rest:
 
 ```bash
 python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" --shell \

@@ -2893,7 +2893,8 @@ def tree_pin_rows(plan: Plan, repo_root: Path | str) -> list[dict[str, object]]:
         if not isinstance(pinned, str):
             row["problem"] = f"no readable {pin.key} in the pinned tree"
         else:
-            row["sha256"] = pinned
+            # Not ``sha256``, which in a tree file's row is the file's own hash.
+            row["pinned_sha256"] = pinned
             if pinned != planned:
                 row["problem"] = (
                     f"the plan's commit pins {pinned} for this input, not the "
@@ -4040,6 +4041,11 @@ def summarize(plan: Plan) -> dict[str, object]:
             name: {"path": item.path, "sha256": item.sha256}
             for name, item in sorted(plan.tool.tree_files.items())
         }
+    if plan.tool.tree_pins:
+        summary["tree_pins"] = [
+            {"input": pin.input, "path": pin.path, "key": pin.key}
+            for pin in plan.tool.tree_pins
+        ]
     if plan.tool.home_seeds:
         summary["home_seeds"] = [
             {"input": seed.input, "path": f"~/{seed.path}", "sha256": seed.sha256}

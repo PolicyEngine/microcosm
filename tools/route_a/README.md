@@ -431,7 +431,8 @@ first and set what its blockers name:
   once the change is reviewed. `LOCATION_RULE` decides which file that is:
   `legacy` passes the 118th-to-119th crosswalk, the plan of the pinned feed's
   district rows since microcosm#2014, and `block_v1` passes the 117th-to-119th
-  one.
+  one. The default digest is the published run's 117th-plan file, so either
+  rule needs the setting at a newer commit.
 - **Interpreter.** A fresh worktree syncs with
   `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
   the newest installed CPython, and the lock's torch wheels stop at 3.14. The
@@ -461,8 +462,9 @@ first and set what its blockers name:
   Publisher preflight starts no emitter.
 - **Location rule.** `LOCATION_RULE` sets how the base locates households
   (microcosm#1047, #696).
-  - `legacy`, the default, keeps the published run's command: a congressional
-    district drawn from SOI return counts, then a block within it.
+  - `legacy`, the default, draws a congressional district from SOI return
+    counts, then a block within it. This is the published run's command, except
+    that it passes the 118th-to-119th crosswalk (see "A build from main").
   - `block_v1` draws one 2020 census block per household within its CPS ASEC
     source geography, and takes every other geography from that block. The
     base then drops `--ledger-facts`, `--assign-congressional-districts` and
@@ -847,6 +849,7 @@ Use [the prepared rerun sequence](../../docs/us-route-a-rerun-20261018.md)
 and [its settings template](../../docs/us-route-a-rerun-20261018.env.example).
 For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
-commit. Historical defaults remain unchanged. `BASE_LEDGER_FACTS` and its SHA
-can intentionally retain the old base-only feed while the release uses main's
-new pin. An actual machine-local `route_a.env` must stay outside Git.
+commit. Historical defaults remain unchanged. That rerun kept the old feed for
+its base with `BASE_LEDGER_FACTS` and its SHA. At commits with microcosm#2014 a
+`legacy` base cannot: it reads only the pinned feed's district rows, and
+`--resolve` reports another digest as a blocker. An actual machine-local `route_a.env` must stay outside Git.

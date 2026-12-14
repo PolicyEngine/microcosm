@@ -203,8 +203,9 @@ esac
 # (consumer_facts_builde_aging_v5.jsonl, a5d34d4a...) gave the same 436-row
 # distribution through main's congressional_district_distribution_from_ledger_facts;
 # after the vintage crosswalk, 73 weights differ by at most 2.2e-16 relative.
-# Both stages default to this feed. Explicit BASE_LEDGER_FACTS and its SHA can
-# retain a different base feed while the release follows its committed pin.
+# Both stages default to this feed. BASE_LEDGER_FACTS names another path to the
+# same file: since microcosm#2014 the legacy draw reads only the pinned feed's
+# district rows, so check_commit refuses a legacy base with another digest.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -504,6 +505,9 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     pinned_feed=$(git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | \
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
+  fi
+  if [ "$LOCATION_RULE" = legacy ] && [ "$BASE_LEDGER_FACTS_SHA" != "$FEED_SHA" ]; then
+    COMMIT_BLOCKERS+=("BASE_LEDGER_FACTS_SHA $BASE_LEDGER_FACTS_SHA is not FEED_SHA $FEED_SHA: the legacy base reads only the district rows of the feed the commit pins; unset BASE_LEDGER_FACTS and BASE_LEDGER_FACTS_SHA")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
     "the base compares each CLI pin with this registry's entry for its year when there is one" \
