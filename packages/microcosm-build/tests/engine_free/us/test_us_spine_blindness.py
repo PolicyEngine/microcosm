@@ -581,6 +581,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "snap_fill_asset_propensity.py",
         "snap_state_take_up.py",
         "snap_take_up.py",
+        # Read-only donor check for the microcosm#1178 Social Security erasure;
+        # resolves operator roles through support_role_series and treats no one.
+        "social_security_erasure_check.py",
         "source_coverage.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
