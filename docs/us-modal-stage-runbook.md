@@ -1102,7 +1102,7 @@ python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" --shell \
   "asec_education_2024_zip=$EDU/asecpub25csv.zip" \
   "asec_education_2025_zip=$EDU/asecpub26csv.zip" \
   "asec_weeks_unemployed_zip=$HOME/.cache/microcosm/cps/asec_2023/asecpub23csv.zip" \
-  "base_ledger_facts=$BASE_LEDGER_FACTS" "block_ladder_npz=$LADDER" \
+  "base_ledger_facts=$FEED" "block_ladder_npz=$LADDER" \
   > upload-route-a-base.sh && bash upload-route-a-base.sh
 ```
 

@@ -224,7 +224,11 @@ A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
 of that commit that carries them. A commit that is not on `origin/main` needs
 `REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
 is resumed by running the command again, and refused for another commit or
-thread count. A release that was stopped and resumed reads the target frame
+thread count. Both sides read one `CROSSWALK_SHA`, and with
+`LOCATION_RULE=legacy` the driver names another crosswalk since microcosm#2113.
+To compare commits on either side of that change, set `LOCATION_RULE=block_v1`,
+or change `CROSSWALK_SHA` after the before side has finished and pass
+`--reuse-before`. A release that was stopped and resumed reads the target frame
 it saved before stopping, and its `calibration_diagnostics.json` records
 under `build.target_compilation.target_materialization_batching` that it
 simulated nothing, where an uninterrupted run records its simulations; the
@@ -851,5 +855,6 @@ For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
 commit. Historical defaults remain unchanged. That rerun kept the old feed for
 its base with `BASE_LEDGER_FACTS` and its SHA. At commits with microcosm#2014 a
-`legacy` base cannot: it reads only the pinned feed's district rows, and
-`--resolve` reports another digest as a blocker. An actual machine-local `route_a.env` must stay outside Git.
+`legacy` base cannot: it reads only district rows of tax year 2023, which the
+old feed does not have, so a run that builds one refuses a digest other than
+`FEED_SHA`. An actual machine-local `route_a.env` must stay outside Git.
