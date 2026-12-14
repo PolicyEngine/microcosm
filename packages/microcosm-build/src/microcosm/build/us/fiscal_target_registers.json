@@ -15,7 +15,9 @@
         "exclusion_vintage_bypasses lists the reviewed exceptions to the vintage scope check.",
         "The 19 Historic Table 2 entries moved from their tax year 2022 cells to the tax year",
         "2023 cells when the feed moved to tax year 2023 (microcosm#1760): each reason is about",
-        "the support of the base data, which does not depend on the tax year."
+        "the support of the base data, which does not depend on the tax year.",
+        "The two Historic Table 2 national CTC totals that SOI Table 1.3's filing-status partition",
+        "supersedes (microcosm#880) are keyed on their tax year 2023 cells and widened to every vintage below."
       ],
       "key": "source_record_id",
       "value": "reason",
@@ -211,6 +213,14 @@
         {
           "source_record_id": "irs_soi.ty2023.historic_table_2.us.1m_plus.medical_dental_expense_amount",
           "reason": "Current 2024 base microdata have zero medical-expense deduction amount support in this SOI AGI bin."
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.all.ctc_claims",
+          "reason": "SOI Table 1.3's four bound TY2023 filing statuses supersede the Historic Table 2 national nonrefundable child and other dependent credit count and amount, which they partition. Both materialize the same all-tax-unit CTC vector, so keeping this total would impose a competing aggregate on that partition. Exclude this national all-AGI cell at every vintage to prevent fallback; state totals and AGI bins retain their existing policy (microcosm#880)."
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.all.ctc_amount",
+          "reason": "SOI Table 1.3's four bound TY2023 filing statuses supersede the Historic Table 2 national nonrefundable child and other dependent credit count and amount, which they partition. Both materialize the same all-tax-unit CTC vector, so keeping this total would impose a competing aggregate on that partition. Exclude this national all-AGI cell at every vintage to prevent fallback; state totals and AGI bins retain their existing policy (microcosm#880)."
         }
       ]
     },
@@ -237,13 +247,22 @@
         "  row calibrated (-52% in experiments/replacement_scorecard/",
         "  incumbent_48b9d479.md). The pinned feed carries both, latest-vintage",
         "  fallback selected ty2020, and #1016 kept it as the one reviewed vintage",
-        "  bypass until decision d179 ruled to enforce #451 at every vintage."
+        "  bypass until decision d179 ruled to enforce #451 at every vintage.",
+        "- the two Historic Table 2 national CTC totals (claims and amount): SOI Table 1.3's",
+        "  four bound filing-status cells partition the same all-tax-unit credit, so no",
+        "  vintage of the national total may bind beside them (microcosm#880)."
       ],
       "key": "source_record_id",
       "value": null,
       "entries": [
         {
           "source_record_id": "irs_soi.ty2023.form_w2_social_security_tips.box_7_social_security_tips.return_count"
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.all.ctc_amount"
+        },
+        {
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.all.ctc_claims"
         },
         {
           "source_record_id": "irs_soi.ty2023.table_1_4.all.other_income_net_income_amount"

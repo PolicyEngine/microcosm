@@ -326,8 +326,10 @@ class TestShippedManifest:
         # filing-season and state_2023 IRS SOI families bind no target since.
         # 30 until the re-pin to Chronicle 00151520 (microcosm#1760), where
         # irs_soi.table_4_3 binds no target beside Table 1.4.
-        # 29, plus the two FNS persons families (microcosm#1843).
-        assert len(manifest.compiled_families) == 31
+        # 29, plus the two FNS persons families (microcosm#1843), plus
+        # census_acs.acs1_2024 and irs_soi.table_1_3, the household-type and
+        # filing-status families (microcosm#880).
+        assert len(manifest.compiled_families) == 33
         # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074),
         # plus those two IRS SOI families and census_pep.v2025, the state age
         # rows (microcosm#1528). At the re-pin to Chronicle 00151520,

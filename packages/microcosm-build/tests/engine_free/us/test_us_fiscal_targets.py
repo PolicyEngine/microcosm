@@ -487,7 +487,7 @@ def test_acs_congressional_district_age_targets_are_always_compiled() -> None:
 
 
 def test_zero_support_ledger_facts_are_reviewed_exclusions() -> None:
-    assert len(US_FISCAL_TARGET_SUPPORT_EXCLUSIONS) == 48
+    assert len(US_FISCAL_TARGET_SUPPORT_EXCLUSIONS) == 50
     assert all(
         source_record_id.startswith(("census_stc.", "hhs_acf_tanf.", "irs_soi."))
         for source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS
@@ -757,8 +757,9 @@ def test_exclusion_vintage_scope_registers_are_consistent() -> None:
     """Each all-vintage entry is a register key, and each bypass is another
     vintage of exactly one register key that is not all-vintage scoped (else
     it could never be selected) and says why it may calibrate. The all-vintage
-    set is the four #564 other-income rows plus the #451 tips return count
-    (decision d179), and no bypass remains."""
+    set holds the four #564 other-income rows, the #451 tips return count
+    (decision d179), and the two #880 superseded national CTC totals; no
+    bypass remains."""
     period_free = fiscal_targets._period_free_source_record_id
     assert US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS <= set(
         US_FISCAL_TARGET_SUPPORT_EXCLUSIONS
@@ -769,6 +770,7 @@ def test_exclusion_vintage_scope_registers_are_consistent() -> None:
             for measure in _OTHER_INCOME_TABLE_1_4_MEASURES
         ),
         _W2_TIPS_RETURN_COUNT.format(year=2023),
+        *fiscal_targets.US_SOI_SUPERSEDED_CTC_TOTAL_EXCLUSIONS,
     }
     assert US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES == {}
     for source_record_id, reason in US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES.items():
@@ -1169,7 +1171,12 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     ty2023 copy of the tips table; the district file reads the right IRS
     columns for SALT and the premium tax credit, so the source-column guard
     drops no fact (microcosm#1038); and the 14 deferred district measures
-    drop 436 translated district facts each."""
+    drop 436 translated district facts each.
+
+    Since the merge of microcosm#880 (microcosm#1610) the all-vintage rule
+    also names the two Historic Table 2 US credit rows of tax year 2023
+    (count and amount), which SOI Table 1.3's four filing statuses
+    supersede."""
     _, _, receipt = pinned_feed_national_state_surface
     rules = receipt["rules"]
     m_chip_ids = rules["m_chip_state_chip_enrollment"]["source_record_ids"]
@@ -1190,6 +1197,7 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
                 for measure in _OTHER_INCOME_TABLE_1_4_MEASURES
             ),
             _W2_TIPS_RETURN_COUNT.format(year=2020),
+            *fiscal_targets.US_SOI_SUPERSEDED_CTC_TOTAL_EXCLUSIONS,
         ]
     )
     assert rules["allowlisted_vintage_bypass"]["source_record_ids"] == []
@@ -1336,20 +1344,32 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     ``us/cross_grain_declarations.json`` declares ties the state rows to the
     US row, as for the household rows.
 
+    The household-type and filing-status targets of microcosm#880, on their
+    feed, took it to 27,414 (full c7dff374022b) and 6,427 (67d31ef2ad83): the
+    8 ACS household-type rows and the 16 Table 1.3 cells come in, and the 2
+    Historic Table 2 US credit rows that Table 1.3 supersedes go out, with no
+    other target moved.
+
     Measured again for microcosm#1228 (the signed net-income rows): the
     six measures change bindings and labels on 312 Historic Table 2 rows
     in both surfaces and 2,548 district rows in full. Every value holds,
     as do the counts of 27,392 (full c473fea63762) and 6,405
-    (national_state 660a176b4ddf)."""
+    (national_state 660a176b4ddf).
+
+    Measured again for the merge of microcosm#880 and microcosm#1228:
+    on the feed of microcosm#880, the six signed measures change bindings
+    and labels on 312 Historic Table 2 rows in both surfaces and 2,548
+    district rows in full. Every value holds, as do the counts of 27,414
+    (full df1df788a141) and 6,427 (national_state 780b1e80222b)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_392
+    assert len(registry.specs) == 27_414
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "c473fea63762"
-    assert len(surface.specs) == 6_405
-    assert surface.version == "660a176b4ddf"
+    assert TargetRegistry(full, country="us").version == "df1df788a141"
+    assert len(surface.specs) == 6_427
+    assert surface.version == "780b1e80222b"
     chip = [
         spec
         for spec in surface.specs
@@ -1884,8 +1904,12 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     gives the earned income credit the level of Table 2.5, and a filter of
     ``all`` no longer keys a family apart, so the two credit families compare
     with Table 2.5 and the two taxable-interest families with their Table
-    4.3 control: 72. Some quantities still carry two national rows a few
-    percent apart, so the bound is the larger of them."""
+    4.3 control: 72. The merge of microcosm#880 (microcosm#1610) supersedes
+    the two Historic Table 2 US credit rows (count and amount) with SOI Table
+    1.3's four filing statuses, which partition them, so the two state credit
+    families have no national row of their own key: 70. They are compared
+    with the sum of the four statuses instead. Some quantities still carry two
+    national rows a few percent apart, so the bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1899,11 +1923,44 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 72
+    assert len(compared) == 70
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
         if total > max(national[key])
+    } == {}
+
+    # The four Table 1.3 statuses of each credit measure, keyed as the state
+    # rows of all statuses are: the status left out of the filing status and
+    # the filters.
+    status_cells: dict[tuple[object, ...], list[float]] = {}
+    for spec in surface.specs:
+        record_set = spec.metadata.get("ledger_layout_record_set_id", "")
+        if spec.family != "irs_soi" or not record_set.startswith(
+            "irs_soi.ty2023.table_1_3."
+        ):
+            continue
+        key = quantity(spec)
+        all_statuses = (
+            *key[:4],
+            "All",
+            key[5],
+            tuple(item for item in key[6] if item[0] != "ledger_filter_filing_status"),
+        )
+        status_cells.setdefault(all_statuses, []).append(spec.value)
+    credit = {
+        key: total
+        for key, total in states.items()
+        if key not in national and key[0] == "ctc"
+    }
+    assert sorted(key[1] for key in credit) == ["indicator_sum", "sum"]
+    assert {key: len(status_cells.get(key, ())) for key in credit} == {
+        key: 4 for key in credit
+    }
+    assert {
+        key[:2]: total / math.fsum(status_cells[key])
+        for key, total in credit.items()
+        if total > math.fsum(status_cells[key])
     } == {}
 
 
@@ -2506,7 +2563,9 @@ def test_us_fiscal_target_references_cover_reference_program_surface() -> None:
         for target in complete_coverage_targets()
         if isinstance(target, dict)
     }
-    assert REFERENCE_PROGRAM_TARGET_ROLES <= roles
+    # The CTC total requirement now checks the four Table 1.3 status cells;
+    # no single cell carries the retired national-total target role.
+    assert REFERENCE_PROGRAM_TARGET_ROLES - {"ctc_total"} <= roles
 
 
 def test_medicaid_chip_enrollment_reference_uses_medicaid_and_chip_support() -> None:
@@ -5380,8 +5439,11 @@ def test_cms_aca_direct_country_aptc_recipients_reconciliation() -> None:
 
 
 def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:
-    amount_source_record_id = "irs_soi.ty2022.historic_table_2.us.all.ctc_amount"
-    returns_source_record_id = "irs_soi.ty2022.historic_table_2.us.all.ctc_claims"
+    status = "married_filing_jointly_surviving_spouse"
+    amount_record_set = "irs_soi.ty2023.table_1_3.filing_status_ctc_amount"
+    returns_record_set = "irs_soi.ty2023.table_1_3.filing_status_ctc_returns"
+    amount_source_record_id = f"{amount_record_set}.{status}.ctc_amount"
+    returns_source_record_id = f"{returns_record_set}.{status}.ctc_claims"
     registry = compile_us_fiscal_target_registry(
         [
             *packaged_reference_facts(),
@@ -5389,17 +5451,19 @@ def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:
                 source_record_id=amount_source_record_id,
                 source_name="irs_soi",
                 measure_id="ctc_amount",
-                value=82_863_353_000,
-                period_value=2022,
-                dimensions={"income_range": "all", "filing_status": "all"},
+                value=40_000_000_000,
+                period_value=2023,
+                layout_record_set_id=amount_record_set,
+                dimensions={"income_range": "all", "filing_status": status},
             ),
             _dynamic_ledger_fact(
                 source_record_id=returns_source_record_id,
                 source_name="irs_soi",
                 measure_id="ctc_claims",
-                value=38_068_980,
-                period_value=2022,
-                dimensions={"income_range": "all", "filing_status": "all"},
+                value=22_000_000,
+                period_value=2023,
+                layout_record_set_id=returns_record_set,
+                dimensions={"income_range": "all", "filing_status": status},
             ),
         ],
         allow_unaged_dollar_targets=True,
@@ -5408,7 +5472,7 @@ def test_soi_ctc_targets_expose_allowed_nonrefundable_basis() -> None:
     specs = {spec.name: spec for spec in registry.specs}
     amount = specs[amount_source_record_id]
     assert amount.family == "irs_soi"
-    assert amount.metadata["target_role"] == "ctc_total"
+    assert amount.metadata["target_role"] == "soi_fiscal_distribution"
     assert amount.metadata["variable"] == "ctc"
     assert amount.metadata["materializer"] == "irs_soi_slice"
     assert amount.metadata["measure_mode"] == "sum"

@@ -30,6 +30,9 @@ from microcosm.build.us_runtime.fsa_student_loan_targets import (
     FSA_BALANCE_UPPER_BOUND_KEY,
     FSA_MATERIALIZER,
 )
+from microcosm.build.us_runtime.household_type_targets import (
+    HOUSEHOLD_TYPE_MATERIALIZER,
+)
 
 #: Restated constraints, a third class distinct from both the supported and
 #: the identity ledger filter keys (``SUPPORTED_LEDGER_FILTER_METADATA_KEYS``
@@ -723,9 +726,23 @@ def _restated_ledger_filter_refusal(
     attest was stamped from a ``>=`` / ``<`` constraint row
     (:data:`AGE_BOUND_STAMP_SOURCE_KEY`): a dimension-stamped bound carries no
     operator, and ``age < 10`` and ``age <= 10`` select different people.
+
+    The ACS household-type keys (``household_type``, ``own_children`` and
+    ``statistic``, microcosm#880) are accepted only on a spec of the
+    household-type materializer, only as exact values equal to the compiled
+    metadata of that name, and ``statistic`` only as ``estimate``.
     """
 
     concept, side = _restated_ledger_filter_concept(key)
+    if concept in {"household_type", "own_children", "statistic"}:
+        if metadata.get("materializer") != HOUSEHOLD_TYPE_MATERIALIZER:
+            return key
+        compiled = metadata.get(concept)
+        if side is not None or compiled != value:
+            return f"{key}={value} disagrees with compiled {concept}={compiled}"
+        if concept == "statistic" and value != "estimate":
+            return f"{key}={value} is not an ACS estimate"
+        return None
     rule = RESTATED_LEDGER_FILTER_CONCEPTS.get(concept) if concept else None
     if rule is None:
         return key

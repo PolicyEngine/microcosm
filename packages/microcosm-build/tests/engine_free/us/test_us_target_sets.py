@@ -136,9 +136,16 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: rows and its US row bind both surfaces, tied by the subset relation that
 #: ``us/cross_grain_declarations.json`` declares for them, as for the
 #: household rows.
+#: Measured again for the household-type and filing-status targets of
+#: microcosm#880 (27,392 ``30585d8d26ed`` and 6,405 ``d6c696d8162c`` before),
+#: on their feed, Chronicle 00151520 with their pairs. Their rows are all US
+#: rows, in both surfaces: the 8 ACS household-type rows and the 16 Table 1.3
+#: cells come in, and the 2 Historic Table 2 US credit rows that Table 1.3
+#: supersedes go out (22 more), and no other target moves
+#: (``experiments/us-feed-00151520-household-filing-status-880``).
 PINNED_NATIONAL = {
-    "full": (27_392, "30585d8d26ed"),
-    "national_state": (6_405, "d6c696d8162c"),
+    "full": (27_414, "c7dff374022b"),
+    "national_state": (6_427, "67d31ef2ad83"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -188,6 +195,8 @@ PINNED_NATIONAL = {
 #: level. ``state_county`` is not measured again: that needs the pinned
 #: county facts. Its pins are those from before microcosm#1850; its surface
 #: now has 51 rows more, and its version moves.
+#: The targets of microcosm#880 are US rows, which no local mode binds: they
+#: move none of these pins.
 PINNED_LOCAL = {
     "state": (4_686, "aa036d13e8f6"),
     "full": (25_673, "a580291fa873"),
@@ -241,8 +250,10 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # Table 2 US rows of the earned income credit leave), and 346 before one
     # national row held each column (9 US rows leave), and 337 before the CMS
     # ACA rows superseded the two US SOI premium tax credit rows in the local
-    # compile too (microcosm#1720).
-    ("irs_soi", "country"): 335,
+    # compile too (microcosm#1720), and 335 before microcosm#880 (the 16
+    # Table 1.3 cells come in, and the 2 Historic Table 2 US credit rows that
+    # they supersede go out).
+    ("irs_soi", "country"): 349,
     # 2 before the US row of the SNAP persons (microcosm#1850).
     ("usda_snap", "country"): 3,
 }
@@ -280,6 +291,8 @@ PINNED_LOCAL_LEVELS_LEFT_OUT_DEFAULT = {
 PINNED_NATIONAL_STATE_CENSUS = {
     ("bea", "country"): 2,
     ("cbo", "country"): 5,
+    # The ACS household-type rows of microcosm#880.
+    ("census_households", "country"): 8,
     ("census_population", "country"): 18,
     ("census_population", "state"): 918,
     ("cms_aca", "country"): 2,
@@ -291,7 +304,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 335,
+    ("irs_soi", "country"): 349,
     ("irs_soi", "state"): 4_482,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,

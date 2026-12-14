@@ -7,6 +7,11 @@ which variable a fact binds, in what mode, over which universe, whether it
 binds at all — is a consumer decision and lives here. This is the procedure
 for the US pipeline, in the order that avoids the known failure modes.
 
+The default US build also binds national ACS 2024 household composition and
+IRS SOI Table 1.3 filing-status constraints. See [the household and filing-status
+guide](us-household-type-targets.md) for the cells, exclusions, group-quarters
+treatment and the existing SOI tax-unit universe.
+
 ## What may never become a target
 
 Before minting anything, apply the rule (doctrine, Max 2026-08-02):
@@ -47,8 +52,10 @@ mode and the local build's `state` mode are not the same set today
 (microcosm#1728). The pinned
 `census_acs.acs1_2023` family remains a reviewed `survey_derived` exclusion
 because all of its facts are state-grain, while the compiler admits ACS only at
-congressional-district geography
-(`tools/build_us_target_parity_manifest.py::_FAMILY_EXCLUSIONS`).
+congressional-district geography for population-age cells
+(`tools/build_us_target_parity_manifest.py::_FAMILY_EXCLUSIONS`). The separate
+ACS 2024 household-type branch binds national B11001 and B11003 estimates;
+see [the household-type target family](us-household-type-targets.md).
 
 **Corollary: deviations from official poverty metrics are never inherently
 problematic.** A model that corrects benefit underreporting should, all
@@ -344,11 +351,17 @@ borrower is a person whose federal balance is positive.
 
 ACS population margins are raw survey quantities, so the doctrine above
 admits them. The compiler still admits `census_acs` only at
-congressional-district geography, with one exception:
+congressional-district geography, with two exceptions:
 `_acs_attainment_reference_from_fact` binds the ACS 1-year S1501 state
 attainment record sets
 (`census_acs.acs1_<year>.s1501.state_attainment_25_plus.<st>`, Chronicle
-package `census/acs_s1501_state_2024`).
+package `census/acs_s1501_state_2024`), and
+`_household_type_reference_from_fact` binds the national ACS 2024 B11001 and
+B11003 household-type estimates (`census_acs.acs1_2024.b11001.national` and
+`census_acs.acs1_2024.b11003.national`, microcosm#880; see [the household-type
+target family](us-household-type-targets.md)). The household-type branch runs
+first and takes only its four record sets, so the two branches read disjoint
+facts.
 
 - **Which rows.** The population-25-and-over detail rows, one per state and
   class, for the 50 states and DC. The universe totals stay unbound, because
@@ -398,9 +411,13 @@ package `census/acs_s1501_state_2024`).
   like FSA's.
 - **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
   adds them, regenerate the parity manifest:
-  `tools/build_us_target_parity_manifest.py` already declares
-  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion, unless another
-  2024 ACS table in the feed compiles by default.
+  `tools/build_us_target_parity_manifest.py` declares
+  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion only while no
+  other 2024 ACS table in the feed compiles by default. The pinned feed's
+  B11001 and B11003 household-type cells (microcosm#880) compile by default,
+  so the family is `compiled` and shares its id with the S1501 cells: its
+  presence alone cannot show whether S1501 targets compiled, and its cell
+  review lists only the household-type cells.
 
 ## 4. Keep the exclusion register honest
 

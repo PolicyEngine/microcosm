@@ -16,6 +16,10 @@ from microcosm.build.us_runtime.asec_pool import (
     load_asec_h5_tables,
     pool_asec_sources,
 )
+from microcosm.build.us_runtime.household_type_targets import (
+    household_type_household_values,
+)
+from microcosm.frame import Frame
 
 pytest.importorskip("microunit")
 pytest.importorskip("tables")
@@ -61,6 +65,7 @@ def _write_asec(
         tuple[int, int] | tuple[int, int, int] | tuple[int, int, int, int]
     ],
     include_relationship_recode: bool = True,
+    household_kinds: dict[int, int] | None = None,
     spm_missing_households: tuple[int, ...] = (),
 ) -> None:
     person_rows = []
@@ -81,6 +86,7 @@ def _write_asec(
                 "HSUP_WGT": household_weight,
                 "GESTFIPS": state_fips,
                 "H_TENURE": 1 + (household_id % 2),
+                "HRHTYPE": (household_kinds or {}).get(household_id, 1),
             }
         )
         if n_people >= 2:
@@ -208,8 +214,55 @@ def test_build_pooled_asec_unit_frame_runs_unit_assignment_on_pooled_source(
     assert np.array_equal(frame.table("household")["household_id"], np.array([1, 2]))
     assert frame.table("household")["state_fips"].tolist() == [6, 36]
     assert frame.table("household")["H_TENURE"].tolist() == [2, 2]
+    assert frame.table("household")["HRHTYPE"].tolist() == [1, 1]
     assert "state_fips" not in frame.table("person")
     assert "H_TENURE" not in frame.table("person")
+    assert "HRHTYPE" not in frame.table("person")
+
+
+def test_pool_preserves_native_group_quarters_through_unit_assignment(
+    tmp_path: Path,
+) -> None:
+    current = tmp_path / "asec_2024.h5"
+    prior = tmp_path / "asec_2023.h5"
+    # Deliberately unsorted ids, repeated across years, and group quarters
+    # with valid householders. Native ASEC GQ need not be one-person records.
+    _write_asec(
+        current,
+        households=[(20, 1), (10, 3), (30, 1)],
+        household_kinds={20: 6, 10: 9, 30: 10},
+    )
+    _write_asec(prior, households=[(10, 1)], household_kinds={10: 7})
+    sources = [AsecSource(2024, current), AsecSource(2023, prior)]
+    pooled = pool_asec_sources(sources, anchor_year=2024)
+    assert pooled.person["HRHTYPE"].tolist() == [6, 9, 9, 9, 10, 7]
+
+    frame, metadata = build_pooled_asec_unit_frame(sources, target_year=2024)
+    assert frame.table("household")["HRHTYPE"].tolist() == [9, 6, 10, 7]
+    assert "HRHTYPE" not in frame.table("person")
+    assert (frame.weights_for("household").values > 0).all()
+    assert frame.n("person") == 6
+    assert metadata["weighted_person_population"] == pytest.approx(500)
+    # Unit construction precedes the CPS-carried stage's direct age/sex
+    # mapping. Supply only those two model inputs needed by the materializer.
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = tables["person"].assign(
+        age=lambda p: p.A_AGE, is_female=lambda p: p.A_SEX.eq(2)
+    )
+    frame = Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+    for kind in ("all", "householder_living_alone", "nonfamily"):
+        np.testing.assert_array_equal(
+            household_type_household_values(frame, {"household_type": kind}),
+            [0, 1, 0, 1],
+        )
+
+
+@pytest.mark.parametrize("kind", [0, 11, 1.5, "unknown"])
+def test_pool_rejects_invalid_native_household_type(tmp_path: Path, kind) -> None:
+    source = tmp_path / "asec.h5"
+    _write_asec(source, households=[(1, 1)], household_kinds={1: kind})
+    with pytest.raises(ValueError, match="HRHTYPE"):
+        pool_asec_sources([AsecSource(2024, source)])
 
 
 def test_build_pooled_asec_unit_frame_aligns_household_weights_by_remapped_id(
@@ -368,24 +421,26 @@ def _characterization_case(
 
 
 #: case -> (person table, household weights, metadata) SHA-256 digests.
+#: The person and unit-frame digests carry the household HRHTYPE column
+#: (microcosm#880); without that column they are the digests main pinned.
 _POOL_PINS: dict[str, tuple[str, str, str]] = {
     "one_year": (
-        "0278b890a6dc699a135276d645e7ed714ac692c499a45c8509abb57c24cb4dfd",
+        "3dd28f650f015a2bce781728f3a0185d2df4a845e3847ed3d2887e85afcfd02c",
         "a8c7ec1d3d8d58a6d675db3ec855924abbd382ebfb66183a4cfa2da1a28c6f63",
         "de95aaa57ccd801bcc3bafcec780ed60754b90ca81853989024dbec01d171a98",
     ),
     "two_years_first_anchor": (
-        "43b9af6d48ca3b107cbefbc6c435c67b0339c224840cc0f586b6b651beaedbce",
+        "68d1c2f2f6aaccaf2a5ea7493beaa6384c9c89d9b627936a1bb82d874b7b2711",
         "7767babdd4997ff2622b9ee675e621d71fe3d4cb4017bc4910e6411db1517c61",
         "92a0ffbb8455906e34ec838290da8cc2086f563ae41478649122575bf66d1c7e",
     ),
     "three_years_declared_shares_middle_anchor": (
-        "2260d57a478e73f0d23d2bec6415ec150ed137306ecc80bd66f8e965ed75a10e",
+        "4b2a5e2117bb76af5e2da5ad3fe90445c59fe87352028a3ae332ddde2c6e3312",
         "81ecca8f80fe738fd263eb02b42530107476076d00a4c759227b104162aac2a2",
         "c9e6d7f60dc051f91d191a870eaff2c20904fa2755c36dd3b87f07bc05f686b4",
     ),
     "three_years_max_households_newest_anchor": (
-        "09ad92af0295a4337861dce911d286654bdc1489d990dcbb84dbc451b623107d",
+        "2053ff7fe4595ed393298e8ab30e5aef9ff17991c8a5c3e2be8ee843a39e9e5b",
         "400149d3d882a1928d689fdbd1858382508277aa7b283acbce56f3029bbb44b9",
         "13f77ab03fada60531138fa69094ecd82337d1a64d6a2c1e73c70fd031db8920",
     ),
@@ -393,7 +448,7 @@ _POOL_PINS: dict[str, tuple[str, str, str]] = {
 
 #: (unit frame, metadata) SHA-256 digests of the 2023-2025 pool at 2024.
 _UNIT_FRAME_PINS: tuple[str, str] = (
-    "a9aac8dd7673f5abd8a7995bb1e48c15aad41ff9cc556f3b2756ebfd10080966",
+    "ca1213c7f8bf09244b9af16b06c900e6512a316fe13605d8d68b2b517d207e49",
     "d59baf01d4b39c1f50621f35cbdf61e3969e347ec96de2ac3bcc7f44869b0d17",
 )
 

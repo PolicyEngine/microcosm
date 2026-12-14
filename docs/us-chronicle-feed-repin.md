@@ -139,6 +139,82 @@ ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
 
+## The 2026-12-11 merge: household type and filing status at `00151520` (microcosm#880)
+
+microcosm#1610 binds the ACS 2024 1-year household-type estimates (B11001 and
+B11003) and the IRS SOI tax year 2023 Table 1.3 filing-status cells
+(microcosm#880). It first pinned them on the Chronicle branch
+`feed/us-41b2fb2-household-880` at `60266a3` (tag
+`microcosm-us-feed-880-v1`): `41b2fb2b` plus the five source packages,
+publisher files and manifests of PolicyEngine/chronicle#430. Chronicle main
+carries those packages since chronicle#430 merged (`b428468d`, an ancestor of
+`00151520`), so the merge with main keeps main's commit, `00151520`, and adds
+the eight pairs to main's scope. The `60266a3` pin was never main's, and it
+leaves.
+
+- **Scope.** 767 pairs (main's 759 and 8) and 82 package runs (77 and 5), over
+  the same ten build years. The eight pairs, each emitted by its package at
+  its build year:
+
+  | Record sets | Period | Build year | Added rows |
+  |---|---|---:|---:|
+  | `census_acs.acs1_2024.b11001.{national,state}` | calendar year 2024 | 2024 | 954 |
+  | `census_acs.acs1_2024.b11003.{national,state}` | calendar year 2024 | 2024 | 2,120 |
+  | `irs_soi.ty2023.table_1_3.filing_status_{returns,agi,ctc_returns,ctc_amount}` | tax year 2023 | 2023 | 20 |
+
+  The ACS packages keep estimates and margins of error for the United States
+  and 52 state-level geographies (50 states, DC and Puerto Rico).
+- **Build.** From a clean checkout at `00151520`, with no network, one
+  `chronicle build-bundle --year Y --source <package>` per package of the
+  scope, each bundle deleted once its rows were kept, and the rows selected
+  and sorted by `tools/build_us_chronicle_feed.py`'s own functions: 67,441
+  rows, 292,688,999 bytes, all on `chronicle.consumer_fact.v5`,
+  `facts_sha256` `3fe3b9dd…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_880.jsonl`.
+  The county facts do not move.
+- **The rows.** Without the eight pairs' rows, the feed is main's feed byte for
+  byte and in order: 64,347 rows, `6742db93…`. The 3,094 added rows have the
+  keys of the `60266a3` build: 3,074 ACS estimates and margins of error and
+  Table 1.3's 20 cells. No row of main's feed changes.
+  `experiments/us-feed-00151520-household-filing-status-880/` records every
+  added key with its source and period, and the three B4923C anchors,
+  unchanged; `test_us_esi_premiums.py` follows it as the last report of its
+  chain. `experiments/us-feed-household-filing-status-880/` is the report of
+  the `60266a3` pin, which the chain no longer passes.
+- **Parity resources.** Regenerated on the new feed: 33 compiled families and
+  68 reviewed exclusions over 100 feed families (31, 68 and 98 before).
+  `census_acs.acs1_2024` and `irs_soi.table_1_3` compile, each with a review
+  of every cell: 8 of the 3,074 ACS cells and 16 of the 20 Table 1.3 cells
+  bind. The others are state cells, Puerto Rico, margins of error, redundant
+  partition cells and child-age splits, and Table 1.3's all-status cells: its
+  all-status return count and AGI repeat the national totals that Table 1.1
+  binds (Table 1.2 gives the same values), and its all-status credit count
+  and amount follow from the four bound statuses within publisher rounding
+  (the amount differs by one published $1,000 unit). `irs_soi.historic_table_2`
+  gains a review of its two tax year 2023 US credit cells (claims and amount),
+  which the four Table 1.3 statuses partition, so they are superseded at every
+  vintage (`us/fiscal_target_registers.json`). The existing
+  `census_acs.acs1_2023` exclusion stays. See [household-type
+  targets](us-household-type-targets.md).
+- **The compile.** From `tools/compare_us_target_registries.py`: main's code
+  (`8796cfaa83`) on main's feed against this code on this feed, at the build
+  year 2024
+  (`experiments/us-feed-00151520-household-filing-status-880/registry_comparison.json`).
+  24 targets join, the 8 national ACS household-type estimates and the 16
+  Table 1.3 cells, and 2 leave, the Historic Table 2 US credit count and
+  amount; the other 27,390 targets keep their names and values.
+  `full` binds 27,414 targets and `national_state` 6,427. At `8796cfaa83`,
+  main's own declarations compiled neither registry: the 51 state SNAP persons
+  rows of microcosm#1843 had no control and no declared relation to their US
+  row, so the target invariants (I2) refused them. Both were compiled with the
+  subset relation that `us/cross_grain_declarations.json` declares, so both
+  hold the 52 SNAP persons rows. Main has declared that relation since
+  (`4ee5bad250`) and pins 27,392, its side of this comparison, and 6,405.
+  In `national_state` the two state credit families of Historic Table 2 have
+  no US row of their own key now, so `test_us_fiscal_targets.py` checks their
+  sums against the sum of the four Table 1.3 statuses: on this feed the
+  states' amount is 0.989 of it and their count 0.986.
+
 ## The 2026-12-10 re-pin: Chronicle 00151520 (microcosm#1760)
 
 Max asked on microcosm#1760 for a re-pin that brings the packages of
@@ -872,15 +948,21 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `e24e290e131a067b82c04b591c5d1378b341dcad` (Chronicle main, the merge of chronicle#461) |
-| Feed file | `consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows, 258,044,749 bytes |
-| `facts_sha256` | `db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86` |
+| Chronicle commit | `00151520f356529d93725ccda1167d9fa2cb6454` (Chronicle main, the merge of chronicle#471) |
+| Feed file | `consumer_facts_us_0015152_880.jsonl`, 67,441 rows, 292,688,999 bytes |
+| `facts_sha256` | `3fe3b9dda7cfded27e861decdcce1c406e4e28f9dc77274698876bdf717aa9cc` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
-| Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
+| Scope | 767 (record set, period) pairs; 82 package runs over build years 2020 to 2029 |
 | Consumer artifact | none: refused at this commit, see below |
 
-The previous pins were `e24e290e131a067b82c04b591c5d1378b341dcad` with the
-scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
+The previous pins were `00151520f356529d93725ccda1167d9fa2cb6454` without
+the eight pairs of microcosm#880 (main's, `consumer_facts_us_0015152.jsonl`,
+64,347 rows, 276,426,680 bytes, `facts_sha256` `6742db93…`, 759 pairs, 77
+runs), `e24e290e131a067b82c04b591c5d1378b341dcad` with the Census Vintage
+2025 age groups (`consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows,
+258,044,749 bytes, `facts_sha256` `db8c24db…`, 705 pairs, 72 runs), the same
+commit with the scope of tax year 2023 alone
+(`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
 246,432,477 bytes, `facts_sha256` `b49adecb…`, 654 pairs, 71 runs), the same
 commit with the scope of tax year 2022 (`consumer_facts_us_e24e290.jsonl`,
 62,290 rows, 255,780,715 bytes, `facts_sha256` `26655814…`, 705 pairs, 72
@@ -907,7 +989,7 @@ without them (a file of the same name, 62,268 rows, 255,695,534 bytes,
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023_age.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_880.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

@@ -14,7 +14,11 @@ Historic Table 2's QBI ids, the restamp register is empty (no fact of that
 feed is restamped), and ``deferred_district_measures`` is new. The support
 exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
-year 2023 cells. microcosm#1228 binds six HT2 and district measures to
+year 2023 cells. Both support exclusion registers took the two national
+Historic Table 2 credit cells (``ctc_claims`` and ``ctc_amount``) that SOI
+Table 1.3's four filing statuses supersede (microcosm#880); without those two
+entries the registers are the ones pinned before.
+microcosm#1228 binds six HT2 and district measures to
 three signed concepts and includes SSTB income in both business legs,
 changing the two measure maps and the SOI variable map.
 
@@ -64,10 +68,10 @@ PINNED_REGISTERS = {
         "7fad4f1eea00c49b3624797bdad437c0861f222a60ce0b87897a4d112b856a75"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS"): (
-        "91ea81c11459b013713ba441f3bc884483eeeca450f92f6ce355c51cc249da35"
+        "461e7d6618cdce8d6f1d1b81e0e0b0be74b52115d699b7bbba1fa016951709d8"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS"): (
-        "8bf5ae5682a618737d7d2868e72a2f0433b3febc6d63741cbaa4a59074019444"
+        "8f508542d38a82b9ff74270ca482bfa18f0a8f8b361aed12d7b99589712a6853"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES"): (
         "42adf0d3280d340b19fe97e4e275dfe458029cfa2c8f287e44f0099b444fed47"
@@ -143,30 +147,40 @@ PINNED_REGISTERS = {
 #: (27,339 and 27,469 before): its 51 state rows and its US row join under
 #: each flag set, tied by the subset relation that
 #: ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for the household-type and filing-status targets of
+#: microcosm#880 (27,391 and 27,521 before), on its feed, Chronicle 00151520
+#: with their pairs: 22 rows more under each flag set. The 8 national ACS
+#: household-type rows and the 16 Table 1.3 cells come in, and the 2 Historic
+#: Table 2 US credit rows that Table 1.3 supersedes go out.
 #: Measured again for microcosm#1228 (the signed net-income rows): the six
 #: measures change bindings and labels on 312 Historic Table 2 rows and
 #: 2,548 district rows. All four compiles keep every target and value
 #: (27,391 targets, or 27,521 with student loans).
+#: Measured again for the merge of microcosm#880 and microcosm#1228:
+#: on the feed of microcosm#880, the six signed measures change bindings
+#: and labels on 312 Historic Table 2 rows and 2,548 district rows. All
+#: four compiles keep every value and the counts of 27,413 targets, or
+#: 27,543 with student loans.
 PINNED_COMPILES = {
     "unaged": (
-        27_391,
-        "c20e53fadcfd",
-        "3c5a6ce979d54225072439b34ebec13e6c9c26663d8b8f278ab092309dbfeaaf",
+        27_413,
+        "4a48ab93fb58",
+        "062cf44346fcb4c6c70a03a51143f0c979a5fd0c861fff96001613ecdcbc15c4",
     ),
     "aged": (
-        27_391,
-        "7ae584bc7438",
-        "3a1dc0d486d83017177947149c9d9c11943598b36682f2027ea012063533c113",
+        27_413,
+        "300c6a1ba3ae",
+        "1fff6ddfe55130b00028fc6bcda72752a0e98b663c6369aee13309717628ed18",
     ),
     "unaged_student_loans": (
-        27_521,
-        "5e383b91e6fd",
-        "f54ef0ed3de7b917c2212d0b02f567e2a62a1a0da0e262798056f1d2289eb33d",
+        27_543,
+        "c34ef0a04fe6",
+        "37317d44fee67cd6b5df69f86f38cf80dfcd1197cadf7d7854524a48853ac966",
     ),
     "aged_student_loans": (
-        27_521,
-        "4ed6e0d0fc73",
-        "83e97e1617f302d4e81da0133ec9dfddce959d48415d4fa9325e4c23259a062f",
+        27_543,
+        "4738368bdd63",
+        "c641ccd425873c320597290a1ed78f7be0035854d9e3cc57ed36e18b1df1cadd",
     ),
 }
 COMPILE_FLAGS = {
@@ -182,8 +196,11 @@ COMPILE_FLAGS = {
 #: receipt names the excluded cells and the deferred district rows of tax year
 #: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
 #: the receipt names the filing-season rows that the partial-year rule drops.
+#: Measured again for the merge of microcosm#880 (``2f524a3e…`` before): the
+#: all-vintage rule names the two Historic Table 2 US credit rows that Table
+#: 1.3 supersedes.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "2f524a3e27deb49fd1f2b7ffcc872f7657a4a9a2dfa3ca8e32ca0a928b238e68"
+    "b9221d38a8cae7654cf6a82e191a589650df12424490eaa215323fb5626175ab"
 )
 
 #: The register sections of the file, and the names the code gives them.

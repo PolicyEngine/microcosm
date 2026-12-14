@@ -35,7 +35,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 _ROOT = _TEST_PATHS.repository
 _CHRONICLE_COMMIT = "00151520f356529d93725ccda1167d9fa2cb6454"
-_FACTS_SHA256 = "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5"
+_FACTS_SHA256 = "3fe3b9dda7cfded27e861decdcce1c406e4e28f9dc77274698876bdf717aa9cc"
 _SCHEMA_SHA256 = "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970"
 
 
@@ -58,7 +58,7 @@ def test_pin_records_the_rebuilt_bare_feed() -> None:
     assert pin.source_repo == "PolicyEngine/chronicle"
     assert pin.source_commit == _CHRONICLE_COMMIT
     assert pin.scope == "us_fiscal_targets"
-    assert pin.fact_row_count == 64347
+    assert pin.fact_row_count == 67441
     assert pin.facts_sha256 == _FACTS_SHA256
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
     assert pin.consumer_fact_schema_sha256 == _SCHEMA_SHA256
@@ -220,8 +220,9 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     # families of chronicle#472 and chronicle#473 join, while two us-data
     # families leave the source-absent list.
     # 29 and 70 there; the two FNS persons families compile since
-    # microcosm#1843.
-    assert manifest["reference"]["compiled_families"] == "31"
+    # microcosm#1843. 31, plus census_acs.acs1_2024 and irs_soi.table_1_3,
+    # the household-type and filing-status families (microcosm#880).
+    assert manifest["reference"]["compiled_families"] == "33"
     assert manifest["reference"]["reviewed_exclusions"] == "68"
 
 
@@ -265,16 +266,19 @@ def test_scope_names_every_pinned_pair_once() -> None:
     # 654 pairs. The 51 Census Vintage 2025 state age-group pairs joined them at
     # the same commit (microcosm#1528). The re-pin to Chronicle 00151520 added
     # the 54 fenced record sets of the 2024 period of the packages of
-    # chronicle#472 and chronicle#473 (microcosm#1760).
-    assert len(scope["pairs"]) == 759 == raw["pair_count"]
+    # chronicle#472 and chronicle#473 (microcosm#1760): 759 pairs. The eight
+    # household-type and filing-status pairs joined at the same commit
+    # (microcosm#880).
+    assert len(scope["pairs"]) == 767 == raw["pair_count"]
     # 62 package runs, plus the B4923C package in its three years (#454),
     # plus the six packages/ed_fsa packages at build year 2026 (#1074). The
     # move to tax year 2023 took six TY2022 runs out and five TY2023 runs in,
     # and the Census Vintage 2025 state age-group package joined at 2024 (#1528).
     # The five packages of chronicle#472 and chronicle#473 joined at 00151520:
     # SSA Table 5.J1 and the two HUD packages at 2024, the two FNS packages at
-    # 2025 (microcosm#1760).
-    assert sum(len(p) for p in scope["runs"].values()) == 77
+    # 2025 (microcosm#1760). Then the four ACS household-type packages at 2024
+    # and SOI Table 1.3 at 2023 (#880).
+    assert sum(len(p) for p in scope["runs"].values()) == 82
     assert set(scope["runs"]) == {
         2020,
         2021,
@@ -301,6 +305,55 @@ def test_scope_names_every_pinned_pair_once() -> None:
         "tax_year",
     }
     assert raw["rule"].strip()
+
+
+def test_household_filing_scope_matches_the_publisher_periods() -> None:
+    scope = _load_tool("build_us_chronicle_feed").load_scope(
+        _load_tool("build_us_chronicle_feed").default_scope_path()
+    )
+    for table in ("b11001", "b11003"):
+        for geography in ("national", "state"):
+            pair = (
+                f"census_acs.acs1_2024.{table}.{geography}",
+                "calendar_year",
+                "2024",
+            )
+            assert scope["pairs"][pair] == (
+                f"packages/census/acs1_{table}_{geography}_2024",
+                2024,
+            )
+    for measure in ("returns", "agi", "ctc_returns", "ctc_amount"):
+        pair = (
+            f"irs_soi.ty2023.table_1_3.filing_status_{measure}",
+            "tax_year",
+            "2023",
+        )
+        assert scope["pairs"][pair] == ("packages/irs_soi/table_1_3", 2023)
+
+
+def test_household_filing_parity_accounts_for_every_new_cell() -> None:
+    families = _us_resource("target_parity_manifest.json")["families"]
+    for family, row_count, bound_count in (
+        ("census_acs.acs1_2024", 3074, 8),
+        ("irs_soi.table_1_3", 20, 16),
+    ):
+        entry = families[family]
+        assert entry["status"] == "compiled"
+        cells = entry["cell_review"]
+        assert len(cells) == row_count
+        assert len({cell["source_record_id"] for cell in cells}) == row_count
+        assert sum(cell["status"] == "compiled" for cell in cells) == bound_count
+        excluded = [cell for cell in cells if cell["status"] == "reviewed_exclusion"]
+        assert len(excluded) == row_count - bound_count
+        assert all(cell["reason"].strip() for cell in excluded)
+    assert families["census_acs.acs1_2023"]["status"] == "reviewed_exclusion"
+    older_ctc_cells = families["irs_soi.historic_table_2"]["cell_review"]
+    assert {cell["source_record_id"] for cell in older_ctc_cells} == {
+        "irs_soi.ty2023.historic_table_2.us.all.ctc_claims",
+        "irs_soi.ty2023.historic_table_2.us.all.ctc_amount",
+    }
+    assert all(cell["status"] == "reviewed_exclusion" for cell in older_ctc_cells)
+    assert all("supersede" in cell["reason"].lower() for cell in older_ctc_cells)
 
 
 @pytest.mark.parametrize(

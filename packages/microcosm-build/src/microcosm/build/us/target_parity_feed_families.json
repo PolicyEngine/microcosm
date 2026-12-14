@@ -1,6 +1,6 @@
 {
- "feed": "consumer_facts_us_0015152.jsonl",
- "feed_sha256": "6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5",
+ "feed": "consumer_facts_us_0015152_880.jsonl",
+ "feed_sha256": "3fe3b9dda7cfded27e861decdcce1c406e4e28f9dc77274698876bdf717aa9cc",
  "families": {
   "bea_nipa.business_current_transfer_receipts": 1,
   "bea_nipa.defined_contribution_actual_contributions": 1,
@@ -42,6 +42,7 @@
   "cbo.revenues": 1,
   "census.popproj2023": 86,
   "census_acs.acs1_2023": 468,
+  "census_acs.acs1_2024": 3074,
   "census_pep.national_resident_population_age": 19,
   "census_pep.v2024": 918,
   "census_pep.v2025": 816,
@@ -79,6 +80,7 @@
   "irs_soi.state_2023": 4,
   "irs_soi.table_1_1": 160,
   "irs_soi.table_1_2": 7,
+  "irs_soi.table_1_3": 20,
   "irs_soi.table_1_4": 3440,
   "irs_soi.table_2_1": 39,
   "irs_soi.table_2_5": 472,
