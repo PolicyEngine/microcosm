@@ -494,13 +494,21 @@ def build_sipp_2023_financial_asset_donor(
     donor["age"] = raw["TAGE"]
     donor["is_female"] = raw["ESEX"].eq(2.0).astype(np.float64)
     donor["is_married"] = raw["EMS"].eq(1.0).astype(np.float64)
+    # The December household is SSUID with the December ERESIDENCEID: people
+    # keep their SSUID when they move (2023 SIPP Users' Guide, section 3.5.2).
+    december_household = [raw["SSUID"], raw[SIPP_RESIDENCE_COLUMN]]
     under_18 = raw["TAGE"].lt(18.0)
     under_6 = raw["TAGE"].lt(6.0)
-    donor["count_under_18"] = under_18.groupby(raw["SSUID"]).transform("sum")
-    donor["count_under_6"] = under_6.groupby(raw["SSUID"]).transform("sum")
-    donor["household_size"] = raw["PNUM"].groupby(raw["SSUID"]).transform("count")
+    donor["count_under_18"] = under_18.groupby(
+        december_household, dropna=False
+    ).transform("sum")
+    donor["count_under_6"] = under_6.groupby(
+        december_household, dropna=False
+    ).transform("sum")
+    donor["household_size"] = (
+        raw["PNUM"].groupby(december_household, dropna=False).transform("count")
+    )
     received_snap = raw[SIPP_SNAP_RECEIPT_COLUMN].eq(SIPP_SNAP_RECEIPT_YES)
-    december_household = [raw["SSUID"], raw[SIPP_RESIDENCE_COLUMN]]
     donor["snap_reported"] = (
         received_snap.groupby(december_household, dropna=False)
         .transform("max")

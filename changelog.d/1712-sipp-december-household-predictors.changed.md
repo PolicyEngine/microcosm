@@ -1,0 +1,1 @@
+The SIPP financial-asset donor groups its household size and child counts by the December household (SSUID with ERESIDENCEID), so members of a sample unit that split across December residences no longer count each other.

@@ -223,6 +223,39 @@ def test_donor_snap_flag_keys_on_the_december_residence(tmp_path) -> None:
     assert donor.loc[donor["age"].eq(42), "snap_reported"].iloc[0] == 0.0
 
 
+def test_donor_household_predictors_key_on_the_december_residence(tmp_path) -> None:
+    # The same split sample unit: the parent at residence 1, the four-year-old
+    # at residence 2. Household size and the child counts describe the
+    # December household, so neither person counts the other.
+    raw = _raw_sipp()
+    december_household_001 = raw["SSUID"].eq("001") & raw["MONTHCODE"].eq(12)
+    raw.loc[december_household_001 & raw["PNUM"].eq(101), "ERESIDENCEID"] = 1.0
+    raw.loc[december_household_001 & raw["PNUM"].eq(102), "ERESIDENCEID"] = 2.0
+    path = tmp_path / "pu2023.csv"
+    raw.to_csv(path, sep="|", index=False)
+    donor = build_sipp_2023_financial_asset_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+        ),
+        max_train_samples=None,
+    )
+
+    parent = donor.loc[donor["age"].eq(42)].iloc[0]
+    assert parent["household_size"] == 1.0
+    assert parent["count_under_18"] == 0.0
+    assert parent["count_under_6"] == 0.0
+    child = donor.loc[donor["age"].eq(4)].iloc[0]
+    assert child["household_size"] == 1.0
+    assert child["count_under_18"] == 1.0
+    assert child["count_under_6"] == 1.0
+    # Household 002 shares one December residence and keeps its counts.
+    age_67 = donor.loc[donor["age"].eq(67)].iloc[0]
+    assert age_67["household_size"] == 2.0
+    assert age_67["count_under_18"] == 1.0
+    assert age_67["count_under_6"] == 0.0
+
+
 def test_donor_keeps_december_rows_and_matches_archived_transforms(tmp_path) -> None:
     raw = _raw_sipp()
     path = tmp_path / "pu2023.csv"
