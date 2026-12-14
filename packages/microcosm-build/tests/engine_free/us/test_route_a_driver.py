@@ -477,6 +477,39 @@ def test_matching_feed_and_crosswalk_pins_are_notes_not_blockers(
     assert not [line for line in blockers if "CD vintage crosswalk" in line], blockers
 
 
+@pytest.mark.parametrize("location_rule", sorted(_CROSSWALK_RELS))
+def test_a_legacy_base_refuses_a_facts_file_of_its_own(
+    tmp_path: Path, location_rule: str
+) -> None:
+    """The legacy base draws districts from the facts file, and reads only the
+    district rows of the file the commit pins. block_v1 passes no facts file."""
+
+    main, sha = _tiny_main(
+        tmp_path,
+        {_FEED_PIN_REL: json.dumps({"facts_sha256": "c" * 64}, indent=2) + "\n"},
+    )
+    settings = {
+        "MAIN": str(main),
+        "FEED_SHA": "c" * 64,
+        "LOCATION_RULE": location_rule,
+    }
+    refused = {}
+    for base_facts in ("a" * 64, "c" * 64):
+        result = run_driver_settings(
+            tmp_path,
+            {**settings, "BASE_LEDGER_FACTS_SHA": base_facts},
+            _report_lines(f"\ncheck_commit {sha} {sha}\n"),
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        refused[base_facts] = [
+            line
+            for line in result.stdout.decode().splitlines()
+            if line.startswith("BLOCKER BASE_LEDGER_FACTS_SHA ")
+        ]
+    assert len(refused["a" * 64]) == (1 if location_rule == "legacy" else 0)
+    assert refused["c" * 64] == []
+
+
 def _emitter_stub(
     where: Path, answer: str, status: int = 0, name: str = "emitter-stub"
 ) -> Path:

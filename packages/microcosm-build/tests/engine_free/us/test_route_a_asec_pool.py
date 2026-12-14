@@ -55,10 +55,16 @@ from microcosm.build.us_runtime.asec_sources import (
     ASEC_DEFAULT_POOL_INCOME_YEARS,
     ASEC_SOURCE_ARTIFACTS,
 )
+from microcosm.build.us_runtime.congressional_district_geography import (
+    SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
+    congressional_district_distribution_from_ledger_facts,
+)
 from microcosm.build.us_runtime.congressional_district_vintage import (
     DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN,
     congressional_district_crosswalk_source_plan,
+    congressional_district_plan_prefix,
     load_congressional_district_vintage_crosswalk,
+    translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.education_assistance_source import (
     ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
@@ -322,6 +328,32 @@ def test_the_default_pool_crosswalk_is_on_the_pinned_facts_file_s_plan() -> None
     assert (row["path"], row.get("problem")) == (str(in_tree), None)
 
 
+def test_the_default_pool_crosswalk_carries_a_district_row_into_the_draw() -> None:
+    # The base's congressional_district_assignment step, up to the draw, on one
+    # made-up return count of the record set and district plan it reads.
+    crosswalk = load_congressional_district_vintage_crosswalk(
+        ROOT / DEFAULT_POOL_TOOL.tree_files["cd_vintage_crosswalk"].path
+    )
+    plan = DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN
+    returns = {
+        "value": 1000.0,
+        "period": {"type": "tax_year", "value": 2023},
+        "geography": {
+            "level": "congressional_district",
+            "id": f"{congressional_district_plan_prefix(plan)}0101",
+        },
+        "layout": {"record_set_id": SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID},
+        "observed_measure": {"source_measure_id": "return_count", "unit": "count"},
+        "source": {"source_name": "irs_soi"},
+        "source_record_id": "made-up-row",
+    }
+    distribution = congressional_district_distribution_from_ledger_facts(
+        translate_congressional_district_facts_to_current_vintage([returns], crosswalk)
+    )
+    assert set(distribution["state_fips"]) == {"01"}
+    assert distribution["sampling_weight"].sum() == pytest.approx(1000.0)
+
+
 def test_the_template_names_the_facts_file_main_pins() -> None:
     pinned = json.loads((ROOT / FEED_PIN_REL).read_text())["facts_sha256"]
     facts = _template_plan().inputs["base_ledger_facts"]
@@ -441,8 +473,7 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
     # Everything else is the legacy command: the same inputs, pool and order,
     # and the ladder both draws sample. The crosswalks differ: the legacy draw
     # reads the pinned facts file's district rows, so it takes the crosswalk of
-    # their plan, and block_v1 keeps the 117th Congress's, which its release
-    # checks name.
+    # their plan. block_v1 reads no district row, and keeps the 117th's.
     crosswalk = "--congressional-district-vintage-crosswalk"
     location = {"--location-rule": 1, "--location-seed": 1, crosswalk: 1}
     assert _without(block_v1, location) == _without(
