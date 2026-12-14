@@ -11,7 +11,10 @@ same bytes. The target-parity resources (`us/target_parity_manifest.json`,
 `tools/build_us_target_parity_manifest.py` refuses to regenerate them against
 any other feed, and `test_us_chronicle_feed.py` fails if the parity resources,
 the generator and the pin disagree, or if the scope file changes without a
-new pin.
+new pin. The Modal base's plan template
+(`docs/us-modal-stage-route-a-rerun-base-plan.json`) names the pinned file too:
+a re-pin moves its `base_ledger_facts` entry, and `test_route_a_asec_pool.py`
+fails until it does.
 
 ## The county facts pin (microcosm#922)
 

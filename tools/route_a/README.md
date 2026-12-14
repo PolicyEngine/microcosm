@@ -428,7 +428,10 @@ first and set what its blockers name:
   `FEED_SHA` to the digest and `FEED_BYTES` to the file's size.
 - **Crosswalk.** When the packaged congressional-district vintage crosswalk
   changed, the blocker gives the commit's digest. Set `CROSSWALK_SHA` to it
-  once the change is reviewed.
+  once the change is reviewed. `LOCATION_RULE` decides which file that is:
+  `legacy` passes the 118th-to-119th crosswalk, the plan of the pinned feed's
+  district rows since microcosm#2014, and `block_v1` passes the 117th-to-119th
+  one.
 - **Interpreter.** A fresh worktree syncs with
   `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
   the newest installed CPython, and the lock's torch wheels stop at 3.14. The
