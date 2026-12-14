@@ -625,9 +625,14 @@ alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
 total, 65+ and under 65 (SSA Monthly Statistical Snapshot, December 2024,
 Table 1), beneficiaries per component against Table 2's benefit types, and the
-number of people carrying more than one positive component. The release
-calibrates to none of these, and when the step cannot make a measurement it
-records the report as unavailable instead of refusing the release.
+number of people carrying more than one positive component. It also reports
+the share of adults aged 18–59 who worked zero weeks last year in one-person
+and multi-person SPM units. The shares exclude adults with unknown work
+status and the report counts them separately.
+`tools/benchmark_us_zero_weeks.py --person <income-year> <person.csv>`
+tabulates the comparison from a complete local CPS ASEC person file.
+The release calibrates to none of these, and when the step cannot make a
+measurement it records the report as unavailable instead of refusing the release.
 `tools/report_us_population_structure.py <h5>` writes the same report for an
 already published release.
 Before a release rerun, run the small-H5 guard sweep described in
@@ -942,9 +947,22 @@ bindings whose declared outputs may feed calibration; see
 The zero solver requires independent, non-increasing row residuals and verifies
 the returned answers after its fixed iterations. Its receipt counts the final
 verification. The local differential driver validates call and output identities
-before execution and uses canonical RFC 6901 oracle pointers. The packaged NZ
-spec remains inactive; the approved golden-08 evaluation assembly, real WFF
-inputs and law certification remain deferred.
+before execution and uses canonical RFC 6901 oracle pointers. The golden-08
+differential case
+(`packages/microcosm-build/tests/golden/nz_golden08_differential_case.json`)
+declares the packaged reg 17 base rate, reg 18 cutout, sole-parent gross rate
+and S0 Accommodation Supplement calls for one synthetic family. The pinned
+Axiom engine matched all five oracle amounts within tolerance, including the
+exact NZ$303 weekly payment (see #1606). To run all eight engine cases in
+`test_nz_golden08_case.py`, use `axiom_rules_engine` with its dense extension
+and set `POPULACE_RULESPEC_NZ` to the pinned RuleSpec tree. After a change
+to the NZ spec or the generator, regenerate the case with
+`uv run --no-sync python tools/generate_nz_golden08_case.py` and review the
+diff. The extract changes only with its pinned oracle files or the extractor:
+rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
+--requests <requests.json> --full-responses <full-responses.json>` from local
+copies of the two pinned files, then regenerate the case. The packaged NZ spec
+remains inactive; real WFF inputs and law certification remain deferred.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)

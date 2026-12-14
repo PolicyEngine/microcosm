@@ -92,13 +92,11 @@ production's declared ACS plan draws them. These tests pin that:
   subset and of every target after the passive subset (around the year in
   the tax-unit family, which draws no passive subset). It rebuilds those,
   loads the passive subset (the year) right after a miss and after an
-  earlier one, and draws every later target (two in declared batch 5) on
-  the loaded raw draw, on rows where the export changes it. So does, in
-  each batch with two or more targets after the passive subset (declared
-  batch 5), a retry from a bank that lacks only their checkpoints, as when
-  a run stops right after writing the passive subset's: it rebuilds no
-  earlier target and draws each later target, in turn, on the loaded raw
-  passive draw, on rows where the export changes it;
+  earlier one, and draws every later target on the loaded raw draw. Where
+  two or more targets follow the passive subset, a prefix retry rebuilds
+  only those targets. Two alternate layouts of the same person batch
+  exercise both retries, and an alternate tax-unit layout moves a gain
+  between the year and the HSA deduction;
 - the ACS local lane's run of the declared batch that holds
   ``partnership_income`` draws every later target on the raw partnership
   draws, in memory and banked, while the export zeroes some of them in each
@@ -804,6 +802,10 @@ def test_mixed_bank_draws_rebuilt_targets_on_a_loaded_raw_draw(
 
 #: One planned batch: its entity, its (production) family name and its targets.
 _Batch = tuple[str, str, tuple[str, ...]]
+#: The whole batch and the fixture targets it shares, both in draw order.
+_RuntimeBatch = tuple[str, str, tuple[str, ...], tuple[str, ...]]
+_MixedReach = dict[_RuntimeBatch, tuple[str, dict[str, int]]]
+_PrefixReach = dict[_RuntimeBatch, dict[str, int]]
 
 
 class _PlanRecordedError(Exception):
@@ -1229,39 +1231,12 @@ def _assert_resume_after_the_pension(
     )
 
 
-def test_production_draws_the_fixture_targets_in_the_fixture_order(
+def _run_batch_layouts(
+    runtime_batches: Sequence[_RuntimeBatch],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The fixture's cases exist only where production chains the year ahead
-    # of the HSA deduction and the components ahead of the farm rent and the
-    # estate flag. Each batch is one chain; separate batches never condition
-    # on each other.
-    plans = _production_batches()
-    runtime_batches: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
-    for plan, batches in plans.items():
-        for entity, batch, targets in batches:
-            for chain in RAW_PRIOR_FIXTURE_FAMILIES.get(entity, {}).values():
-                shared = [target for target in chain if target in targets]
-                if not shared:
-                    continue
-                drawn = sorted(shared, key=targets.index)
-                assert drawn == shared, (
-                    f"the {plan} plans {drawn} in that order in {entity} batch "
-                    f"{batch!r}; the fixture chains {list(chain)}"
-                )
-                # The transfer's model-target order for the whole batch is
-                # the batch's order.
-                assert acs_transfer_module._model_target_names(targets) == targets
-                if len(shared) > 1:
-                    runtime_batches.add((entity, batch, targets, tuple(shared)))
-
-    # Stacked gap fill passes regime-evidence targets, so its plans were read
-    # at the transfer's first fit, after the widening.
-    assert any(
-        _regime_evidence(direction.target_families, stage="early_gap_fill")
-        for direction in stacked_gap_fill_plan()
-    )
+) -> tuple[list[str], Counter[str], _MixedReach, _PrefixReach]:
+    """Run each layout and retain its evidence even when plans reuse a name."""
 
     # The transfer draws each such batch whole at runtime, under its
     # production name, in memory and banked. The donor gets a supplemental
@@ -1275,14 +1250,15 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
     # Per loaded target, the rows where a last-target retry fed it to the
     # rebuilt fit with a value other than the one the cold run exported.
     loaded_unlike_export: Counter[str] = Counter()
-    # Per batch, the target a mixed retry loaded between rebuilt ones and,
+    # Per layout, the target a mixed retry loaded between rebuilt ones and,
     # per rebuilt target it fed, the rows where it fed a value other than the
     # one the cold run exported.
-    mixed_reach: dict[str, tuple[str, dict[str, int]]] = {}
-    # Per batch, the same rows for the retry that loads every target through
+    mixed_reach: _MixedReach = {}
+    # Per layout, the same rows for the retry that loads every target through
     # the passive subset and rebuilds only the targets after it.
-    prefix_reach: dict[str, dict[str, int]] = {}
-    for number, (entity, batch, targets, shared) in enumerate(sorted(runtime_batches)):
+    prefix_reach: _PrefixReach = {}
+    for number, layout in enumerate(runtime_batches):
+        entity, batch, targets, shared = layout
         recipient, donor = acs_raw_prior_fixture()
         observed: pd.Series | None = None
         if _OBSERVED_PENSION in targets[:-1]:
@@ -1384,16 +1360,14 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                 unlike = int((step.priors[prior].to_numpy() != export).sum())
                 loaded_unlike_export[prior] += unlike
 
-        # A retry from a mixed bank: the copy lacks the checkpoints of the
-        # first target, of the target right before the passive subset and of
-        # every target after the passive subset (the same around the
-        # second-to-last target where the batch draws none), as when earlier
-        # checkpoints are torn or corrupt and the run stopped after writing
-        # the passive subset's. The retry rebuilds the first target, loads
-        # any between, rebuilds the one before the passive subset, then loads
-        # the passive subset right after that miss and feeds it to every
-        # target it rebuilds later: two of them in declared batch 5.
-        cut = order.index(_PASSIVE) if _PASSIVE in order else len(order) - 2
+        # Drop the first checkpoint, the one before the passive subset (the
+        # origination year for tax units), and every one after it. The mixed
+        # retry must load that target after a miss and feed it to later fits.
+        cut = (
+            order.index(_PASSIVE)
+            if _PASSIVE in order
+            else order.index(ORIGINATION_YEAR)
+        )
         assert 1 < cut < len(order) - 1, order
         between = order[cut]
         steps = _resume_whole_batch(
@@ -1405,7 +1379,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
             root=tmp_path / f"mixed_{number}",
             monkeypatch=monkeypatch,
         )
-        mixed_reach[f"{entity} batch {batch!r}"] = (
+        mixed_reach[layout] = (
             between,
             _fed_unlike_export(steps, between, exported),
         )
@@ -1424,9 +1398,48 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                 root=tmp_path / f"prefix_{number}",
                 monkeypatch=monkeypatch,
             )
-            prefix_reach[f"{entity} batch {batch!r}"] = _fed_unlike_export(
-                steps, _PASSIVE, exported
-            )
+            prefix_reach[layout] = _fed_unlike_export(steps, _PASSIVE, exported)
+
+    return observed_runs, loaded_unlike_export, mixed_reach, prefix_reach
+
+
+def test_production_draws_the_fixture_targets_in_the_fixture_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The fixture's cases exist only where production chains the year ahead
+    # of the HSA deduction and the components ahead of the farm rent and the
+    # estate flag. Each batch is one chain; separate batches never condition
+    # on each other.
+    plans = _production_batches()
+    runtime_batches: set[_RuntimeBatch] = set()
+    for plan, batches in plans.items():
+        for entity, batch, targets in batches:
+            for chain in RAW_PRIOR_FIXTURE_FAMILIES.get(entity, {}).values():
+                shared = [target for target in chain if target in targets]
+                if not shared:
+                    continue
+                drawn = sorted(shared, key=targets.index)
+                assert drawn == shared, (
+                    f"the {plan} plans {drawn} in that order in {entity} batch "
+                    f"{batch!r}; the fixture chains {list(chain)}"
+                )
+                # The transfer's model-target order for the whole batch is
+                # the batch's order.
+                assert acs_transfer_module._model_target_names(targets) == targets
+                if len(shared) > 1:
+                    runtime_batches.add((entity, batch, targets, tuple(shared)))
+
+    # Stacked gap fill passes regime-evidence targets, so its plans were read
+    # at the transfer's first fit, after the widening.
+    assert any(
+        _regime_evidence(direction.target_families, stage="early_gap_fill")
+        for direction in stacked_gap_fill_plan()
+    )
+
+    observed_runs, loaded_unlike_export, mixed_reach, prefix_reach = _run_batch_layouts(
+        sorted(runtime_batches), tmp_path, monkeypatch
+    )
 
     # Post-PUF batch 3 draws the pension ahead of later targets, so the
     # observed case ran, in memory, banked and resumed from the bank.
@@ -1457,16 +1470,11 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         "fresh fit with a value the export changes; rows per loaded target: "
         f"{loaded_unlike_export}"
     )
-    # Each mixed retry fed the target it loaded between rebuilt ones (the
-    # passive subset, or the tax-unit family's year) to the later rebuilt
-    # fits, on some rows, with a raw draw the export changes there, and in
-    # some retry the loaded passive subset reached two or more rebuilt
-    # targets on such rows. So a retry that handed on that loaded target as
-    # the export changes it, after a miss or after a fresh fit, would fail
-    # the resume check above.
+    # Every layout must feed a loaded raw draw that differs from the export
+    # to a later fit. At least one mixed retry must load the passive subset.
     assert all(sum(rows.values()) for _loaded, rows in mixed_reach.values()), (
         "a mixed retry never fed its loaded target to a rebuilt fit with a "
-        "value the export changes; per batch (loaded, rows per rebuilt "
+        "value the export changes; per layout (loaded, rows per rebuilt "
         f"target): {mixed_reach}"
     )
     assert any(
@@ -1474,7 +1482,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         for loaded, rows in mixed_reach.values()
     ), (
         "no mixed retry fed the loaded passive subset to a rebuilt target with "
-        "a value the export changes; per batch (loaded, rows per rebuilt "
+        "a value the export changes; per layout (loaded, rows per rebuilt "
         f"target): {mixed_reach}"
     )
     # When any batch leaves two or more targets after the passive subset, a
@@ -1485,7 +1493,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
             for rows in prefix_reach.values()
         ), (
             "no retry that rebuilt only the targets after the passive subset fed "
-            "it to two or more of them with a value the export changes; per batch "
+            "it to two or more of them with a value the export changes; per layout "
             f"(rows per rebuilt target): {prefix_reach}"
         )
 
@@ -1511,6 +1519,47 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                     f"the {name} no longer chains {list(expected_in_batch)} in one "
                     f"{entity} batch; revisit the fixture"
                 )
+
+
+def test_retries_keep_both_layouts_of_the_same_person_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ((entity, batch, targets),) = [
+        row
+        for row in _production_batches()["declared ACS plan"]
+        if row[0] == "person" and _PASSIVE in row[2]
+    ]
+    # Put farm rent and the partnership component after the passive subset
+    # so both layouts need the prefix retry. Only the line-32 order differs.
+    shared = (SELF_EMPLOYMENT_COMPONENTS[0], FARM_RENT, _PARTNERSHIP)
+    assert set(shared) <= set(targets)
+    layouts = [
+        (entity, batch, (shared[0], *line_32, _PASSIVE, *shared[1:]), shared)
+        for line_32 in (_LINE_32, _LINE_32[::-1])
+    ]
+    _, _, mixed, prefix = _run_batch_layouts(layouts, tmp_path, monkeypatch)
+    assert mixed.keys() == set(layouts)
+    assert prefix.keys() == set(layouts)
+
+
+def test_mixed_retry_loads_the_year_when_gain_precedes_hsa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ((entity, batch, targets),) = [
+        row
+        for row in _production_batches()["declared ACS plan"]
+        if row[0] == "tax_unit" and ORIGINATION_YEAR in row[2]
+    ]
+    gain = "unrecaptured_section_1250_gain"
+    order = list(targets)
+    order.remove(gain)
+    order.insert(order.index(HSA), gain)
+    shared = (MORTGAGE_BALANCE, ORIGINATION_YEAR, HSA)
+    layout = (entity, batch, tuple(order), shared)
+    _, _, mixed, _ = _run_batch_layouts([layout], tmp_path, monkeypatch)
+    loaded, rows = mixed[layout]
+    assert loaded == ORIGINATION_YEAR
+    assert rows[HSA] > 0
 
 
 #: The leaf the ACS local lane keeps at zero where ACS ``SEMP`` counts it.

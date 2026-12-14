@@ -309,6 +309,11 @@ _TENURE_CODES: Mapping[str, float] = {
 #: can never be mistaken for, or written as, a frame column.
 _EXTENSION_FEATURE_PREFIX = "__acs_transfer_"
 
+_AVAILABILITY_PATTERN_DTYPE = np.uint64
+_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS = np.iinfo(
+    _AVAILABILITY_PATTERN_DTYPE
+).bits
+
 
 @dataclass(frozen=True)
 class AcsPersonPredictorExtension:
@@ -321,7 +326,8 @@ class AcsPersonPredictorExtension:
     the row's feature missing, as for the shared combined analogs); on the
     recipient it is the ``recipient_source`` column. With ``replaces=None``
     the feature follows the shared optional predictors; otherwise it stands
-    in, at the same position, for that shared combined predictor.
+    in, at the same position, for that shared combined predictor. Each family
+    can have up to 64 optional predictors, including the shared ones.
     """
 
     feature: str
@@ -2887,7 +2893,7 @@ def _fit_family_patterns(
     family_seed = _family_seed(seed, entity=entity, family=family)
 
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -3095,7 +3101,7 @@ def _fit_family_patterns_banked(
     pattern_records: list[AcsTransferPattern] = []
     fit_records: list[FitWeightRecord] = []
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -3398,11 +3404,18 @@ def _availability_patterns(
     surface: _FeatureSurface,
     *,
     eligible: np.ndarray,
+    family: str,
 ) -> list[tuple[tuple[str, ...], np.ndarray]]:
-    codes = np.zeros(len(surface.recipient), dtype=np.uint16)
+    if len(surface.optional) > _AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS:
+        raise ValueError(
+            f"ACS transfer family {family!r} has {len(surface.optional)} optional "
+            "predictors, but availability patterns support at most "
+            f"{_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS}."
+        )
+    codes = np.zeros(len(surface.recipient), dtype=_AVAILABILITY_PATTERN_DTYPE)
     for bit, predictor in enumerate(surface.optional):
         observed = np.isfinite(_as_float_array(surface.recipient[predictor]))
-        codes |= observed.astype(np.uint16) << bit
+        codes |= observed.astype(_AVAILABILITY_PATTERN_DTYPE) << np.uint64(bit)
 
     patterns: list[tuple[tuple[str, ...], np.ndarray]] = []
     for code in np.unique(codes[eligible]):
