@@ -38,10 +38,12 @@ package; each is separately resumable):
                 applies the recorded assignment), run the
                 household-chunked
                 engine pass under the nullable-artifact contract (input-schema
-                projection + reviewed-null fill), add PUMA-ladder population
-                marginals (state + congressional district; with ``age``, the
-                states at the Vintage 2025 totals and each state's districts
-                scaled to match), assign the CD
+                projection + reviewed-null fill), add the population
+                marginals (state and congressional district, and county when
+                ``--geographies`` names it: each state at the sum of its
+                Census Vintage 2025 age groups, with or without ``age``, and
+                the PUMA ladder's shares of it below; decision 4 of
+                microcosm#1760), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -494,9 +496,12 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: The ``--families`` member that binds the Census Vintage 2025 state age
 #: groups (microcosm#1528): single years 0 to 5, then 6 to 11, 12 to 17, 18 to
 #: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
-#: at July 1, 2024. With it, each state's population target becomes the same
-#: estimates' state total and the state's district targets scale with it, so
-#: a state's age groups, its total and its districts all agree.
+#: at July 1, 2024; in ``full`` and ``state_cd`` it also turns on the ACS
+#: district age bands (``FAMILY_OF_CLAUSE``, microcosm#1731). Each state's
+#: population target is the same estimates' state total, and its districts'
+#: are the ladder's shares of it, with or without the family (decision 4 of
+#: microcosm#1760), so a state's age groups, its total and its districts
+#: agree.
 AGE_FAMILY = "age"
 #: The ``--families`` member that binds the CMS 2024 Marketplace open
 #: enrollment APTC recipients of each state and DC (microcosm#1994): the
@@ -6367,6 +6372,35 @@ def calibration_evidence(
     }
 
 
+def checkpoint_families(args) -> str:
+    """The ``--families`` the checkpoint was materialized with, for calibrate's records.
+
+    ``materialize_rss.json`` lists them, and package's refresh recipe reads
+    the same list. The records keep the comma-joined string ``--families``
+    takes, so a run that passes one flag at every stage records the bytes it
+    did before (microcosm#2055). A receipt that names no families gives this
+    run's ``--families``: the receipt has named them since microcosm#528 and
+    calibrate refuses a checkpoint from before microcosm#1720, so only a
+    checkpoint without its receipt takes the flag. A run whose ``--families``
+    differs is told so, not refused: an omitted flag and a typed default
+    look alike.
+    """
+
+    recorded = _load_json(Path(args.checkpoint_dir) / "materialize_rss.json").get(
+        "families"
+    )
+    if recorded is None:
+        return args.families
+    families = recorded if isinstance(recorded, str) else ",".join(recorded)
+    if families != args.families:
+        log(
+            f"calibrate: the checkpoint was materialized with --families "
+            f"{families}; the records name those, not this run's --families "
+            f"{args.families} (microcosm#2055)."
+        )
+    return families
+
+
 def do_calibrate(args) -> None:
     # The checkout's code identity as this stage starts, before it loads or
     # solves anything. The write reads it again and refuses if the commit or
@@ -6375,6 +6409,9 @@ def do_calibrate(args) -> None:
     from microcosm.calibrate import write_calibration_diagnostics
 
     identity = _verify_run_identity(args)
+    # microcosm#2055: the records name the checkpoint's families, read before
+    # anything is solved.
+    families = checkpoint_families(args)
     # Refuse a pre-#1019 checkpoint before hours of solving, not at export.
     _recorded_take_up(identity)
     # Likewise a checkpoint materialized from a pre-#1020, pre-#1021 or
@@ -6584,7 +6621,7 @@ def do_calibrate(args) -> None:
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -6657,7 +6694,7 @@ def do_calibrate(args) -> None:
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -12322,12 +12359,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_FAMILIES,
         help=(
             "Comma-separated admin target families: snap, medicaid, soi, "
-            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528) "
+            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, and in full "
+            "and state_cd the ACS district age bands; microcosm#1528, "
+            "microcosm#1731) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
-            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            "The state population targets are the Vintage 2025 age groups' "
+            "totals whatever the families (microcosm#1760)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

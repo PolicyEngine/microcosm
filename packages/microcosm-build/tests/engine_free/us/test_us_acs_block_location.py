@@ -1289,6 +1289,85 @@ def test__release__block_v1_limitations_state_the_rule(tmp_path: Path) -> None:
             assert legacy[key] == block[key]
 
 
+def test__release__block_v1_district_limitation_names_its_population_source(
+    tmp_path: Path,
+) -> None:
+    """A block_v1 run's district limitation says where its marginals' levels
+    come from (microcosm#2055). With the materialize receipt's
+    ``state_population`` from the compile's Census estimate (decision 4 of
+    microcosm#1760) it gives the Census wording; without the receipt, or with
+    the ladder's source, the ladder's. Either way it keeps the block rule's
+    own wording."""
+
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime.target_nesting import (
+        PEP_STATE_AGE_ESTIMATES,
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    release = _load_release_tool()
+    estimate = PEP_STATE_AGE_ESTIMATES[0][1]
+    source = f"US Census Bureau {estimate} population estimates (PEP), state"
+    receipt = release.state_population_receipt(
+        SimpleNamespace(
+            population_specs=[
+                SimpleNamespace(
+                    family=POPULATION_FAMILY,
+                    source=source,
+                    metadata={
+                        "target_role": POPULATION_TOTAL_ROLE,
+                        "geography_level": "state",
+                    },
+                )
+            ],
+            compiled_registry=None,
+            age_receipt={"states": 51},
+        )
+    )
+    summary = _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64)
+
+    def district(materialize_rss):
+        return {
+            entry["id"]: entry
+            for entry in release.finalize_reviewed_limitations(
+                summary, {}, {}, materialize_rss=materialize_rss
+            )
+        }["cd_population_marginal_vintage_2020"]
+
+    assert estimate == "Vintage 2025"
+    assert receipt["source"] == source
+    census = district({"state_population": receipt})
+    assert census["reason"].startswith(
+        "Congressional-district population marginals keep each "
+        "119th-boundary district's 2020 Census share of its state's "
+        "population from the PUMA ladder and scale it to the state's "
+        f"Census estimate ({source}; microcosm#1760): "
+    )
+    assert census["reason"].endswith(" Boundaries are 2020-census-drawn.")
+    entries = [census]
+    for materialize_rss in (
+        None,
+        {"state_population": {"source": release.LADDER_POPULATION_SOURCE}},
+    ):
+        ladder = district(materialize_rss)
+        assert ladder["reason"].startswith(
+            "Congressional-district population marginals use "
+            "119th-boundary / 2020-apportionment Census populations from "
+            "the PUMA ladder; the build period is 2024. "
+        )
+        assert "Census estimate" not in ladder["reason"]
+        assert ladder["reason"].endswith(
+            " Boundaries are 2020-census-drawn (honest v1)."
+        )
+        entries.append(ladder)
+    for entry in entries:
+        assert entry["location_rule"] == "block_v1"
+        assert entry["household_district_plan"] == "119th_congress"
+        assert "district of its one 2020 census block" in entry["reason"]
+
+
 def test__release__block_v1_refresh_recipe_parses_as_block_v1(tmp_path: Path) -> None:
     release = _load_release_tool()
     builder = _load_legacy_builder()

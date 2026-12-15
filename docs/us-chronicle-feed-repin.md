@@ -107,10 +107,12 @@ the county pin in the same change.
 
 The two pins move together: a change that re-pins the main feed at a
 Chronicle commit also rebuilds the county facts at that commit and re-pins
-them, so a US build reads one Chronicle base. Both are at `e24e290e` since the
-re-pin of 7 December 2026, and were at `13294b93` from 30 November 2026
-(below); the county facts built at each have the bytes of the `3e9d3a0`
-build, so only their commit and scope digest moved.
+them, so a US build reads one Chronicle base. Both are at `00151520` since the
+re-pin of 10 December 2026, were at `e24e290e` from 7 December 2026 and at
+`13294b93` from 30 November 2026 (below); the county facts built at each have
+the bytes of the `3e9d3a0` build, so only their commit and scope digest moved.
+The district re-pin of microcosm#1731 rebuilt the main feed at the same
+commit with a larger scope, and the county facts did not move.
 
 ## A re-pin onto a newer row contract
 
@@ -934,15 +936,22 @@ the first labelled US export.
 
 | Field | Value |
 |---|---|
-| Chronicle commit | `e24e290e131a067b82c04b591c5d1378b341dcad` (Chronicle main, the merge of chronicle#461) |
-| Feed file | `consumer_facts_us_e24e290_ty2023_age.jsonl`, 60,834 rows, 258,044,749 bytes |
-| `facts_sha256` | `db8c24db6121415a945363fb2c0f755d450f5ad14978b50283fd4e5d12636c86` |
+| Chronicle commit | `00151520f356529d93725ccda1167d9fa2cb6454` (Chronicle main; the district re-pin of microcosm#1731, above) |
+| Feed file | `consumer_facts_us_0015152_districts.jsonl`, 82,695 rows, 363,355,411 bytes |
+| `facts_sha256` | `0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0` |
 | Consumer fact schema | `chronicle.consumer_fact.v5`, schema file sha256 `acd33a09…` |
-| Scope | 705 (record set, period) pairs; 72 package runs over build years 2020 to 2029 |
-| Consumer artifact | none: refused at this commit, see below |
+| Scope | 1,200 (record set, period) pairs; 79 package runs over build years 2020 to 2029 |
+| Consumer artifact | none: built with `--skip-artifact`, a bare feed (`manifest_sha256` and `artifact_schema_version` are null; see below) |
 
-The previous pins were `e24e290e131a067b82c04b591c5d1378b341dcad` with the
-scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
+The previous pins were `00151520f356529d93725ccda1167d9fa2cb6454` without the
+district tables (`consumer_facts_us_0015152.jsonl`, 64,347 rows, 276,426,680
+bytes, `facts_sha256` `6742db93…`, 759 pairs, 77 runs),
+`e24e290e131a067b82c04b591c5d1378b341dcad` with the Vintage 2025 state age
+groups and the scope of tax year 2023 (`consumer_facts_us_e24e290_ty2023_age.jsonl`,
+60,834 rows, 258,044,749 bytes, `facts_sha256` `db8c24db…`, 705 pairs, 72
+runs), the same commit with the
+scope of tax year 2023 and no age groups
+(`consumer_facts_us_e24e290_ty2023.jsonl`, 60,018 rows,
 246,432,477 bytes, `facts_sha256` `b49adecb…`, 654 pairs, 71 runs), the same
 commit with the scope of tax year 2022 (`consumer_facts_us_e24e290.jsonl`,
 62,290 rows, 255,780,715 bytes, `facts_sha256` `26655814…`, 705 pairs, 72
@@ -969,7 +978,7 @@ without them (a file of the same name, 62,268 rows, 255,695,534 bytes,
 this document describes the 2026-09-18 rebuild unless it says otherwise.
 
 The feed is too large for the repository. Its home on the build machine is
-`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023_age.jsonl`,
+`~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_0015152_districts.jsonl`,
 beside the previous pins; `tools/build_us_target_parity_manifest.py` reads it
 there by default. A holder of the Chronicle commit regenerates it byte for
 byte with the commands below.

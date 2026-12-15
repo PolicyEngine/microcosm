@@ -328,20 +328,30 @@ college housing and the nursing-home residents that Census counts in the
 18-to-24 and 75-and-over groups, and no household member has to stand in for
 them.
 
-## Reproduce the previous surface
+## Runs without the age family
 
-`--families snap,medicaid,soi` builds the surface from before microcosm#1528:
-no age targets, and state and district populations from the 2020 ladder.
+`--families snap,medicaid,soi` leaves out the families that came after it:
+the 765 state age groups and, in `full` and `state_cd`, the 7,848 district
+age bands of the clause `age_cd`, which go with `age` (microcosm#1731), and
+the 51 CMS APTC recipient rows of `aca` (microcosm#1994). It does not build
+the surface from before microcosm#1528. The compile holds the age groups
+whatever the families (decision 4 of microcosm#1760): each state's
+population target is the sum of its age groups, and each district's and
+county's is the PUMA ladder's share of it, so the population targets are the
+same with or without the family. No option rebuilds the 2020 ladder's
+totals. For the same reason materialize, which always passes the ladder to
+the compile, refuses a feed without the age groups, whatever its families.
 `materialize_rss.json` records each checkpoint's families, and the package
 stage's refresh recipe names them with `--families`; a record that names no
 families reads as `snap,medicaid,soi`, the default until microcosm#1528.
 Command lines stored before microcosm#1528, such as the release recipes in
 `experiments/us-acs-local-hours-rebuild-20260922/`, name no `--families`, so
-they take the new default: they add age targets on this feed and refuse a feed
-without the age groups. To replay one, add `--families snap,medicaid,soi` and,
-when the command names no `--soi-mode`, the build's recorded mode. That
-experiment's recipes name none and its manifest records `totals`
-([the SOI surface note](us-acs-local-soi-target-surface.md) gives the command).
+they take the new default. Adding `--families snap,medicaid,soi` gives such
+a command its families but not its population targets, which are those
+above. That experiment's recipes name no `--soi-mode` either, and its
+manifest records `totals`, a mode that microcosm#1994 removed; [the SOI
+surface note](us-acs-local-soi-target-surface.md) gives the command for the
+compiler of its day.
 
 ## What the family leaves out
 

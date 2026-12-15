@@ -8807,6 +8807,77 @@ def test_calibrate_records_the_code_it_read_when_it_started(
     assert events == ["git", "prepare", "git", "write"]
 
 
+def _calibrate_records_families(module, tmp_path: Path, monkeypatch, receipt):
+    """Run ``do_calibrate`` with the default ``--families`` on a checkpoint
+    whose ``materialize_rss.json`` lists ``receipt`` (no file for ``None``);
+    return the families its two records name."""
+
+    import microcosm.calibrate as calibrate_package
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    args, _ = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE, _STARTED_CODE]
+    )
+    assert args.families == module.DEFAULT_FAMILIES
+    if receipt is not None:
+        (args.checkpoint_dir / "materialize_rss.json").write_text(
+            json.dumps({"soi_mode": "state", "families": receipt})
+        )
+    builds = []
+
+    def record_diagnostics(*a, **k):
+        builds.append(k["build"])
+        return SimpleNamespace(status="available", schema_version=8, sha256="d")
+
+    monkeypatch.setattr(
+        calibrate_package, "write_calibration_diagnostics", record_diagnostics
+    )
+
+    module.do_calibrate(args)
+
+    summary = json.loads((args.checkpoint_dir / "calibration_summary.json").read_text())
+    (build,) = builds
+    return summary["families"], build["families"]
+
+
+def test_calibrate_records_the_families_the_checkpoint_was_materialized_with(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A checkpoint materialized with ``snap,medicaid,soi`` and calibrated
+    with the default ``--families`` records ``snap,medicaid,soi`` in the
+    summary and the diagnostics, and the stage says that its flag differs
+    (microcosm#2055)."""
+
+    module = _load_tool_module()
+
+    recorded = _calibrate_records_families(
+        module, tmp_path, monkeypatch, ["snap", "medicaid", "soi"]
+    )
+
+    assert recorded == ("snap,medicaid,soi", "snap,medicaid,soi")
+    out = capsys.readouterr().out
+    assert "materialized with --families snap,medicaid,soi;" in out
+    assert f"not this run's --families {module.DEFAULT_FAMILIES}" in out
+
+
+def test_calibrate_records_its_own_families_without_a_receipt_that_names_them(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A receipt that lists the flag's families gives the same bytes and no
+    message; a checkpoint with no receipt records this run's flag."""
+
+    module = _load_tool_module()
+    default = module.DEFAULT_FAMILIES
+
+    same = _calibrate_records_families(
+        module, tmp_path / "same", monkeypatch, default.split(",")
+    )
+    absent = _calibrate_records_families(module, tmp_path / "absent", monkeypatch, None)
+
+    assert same == absent == (default, default)
+    assert "materialized with --families" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("now", ["regraded", "refused"])
 def test_a_completed_resume_ships_only_evidence_this_code_computes(
     tmp_path: Path, monkeypatch, now

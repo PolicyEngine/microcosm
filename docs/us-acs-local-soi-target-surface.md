@@ -158,10 +158,17 @@ deductions, and their 429 district rows nest in them in `full` and
 **Since microcosm#1528** the `age` family is in `--families` by default, and
 the pinned feed's scope lists the Census Vintage 2025 state age rows (816
 rows, at the same Chronicle commit). With the family `state` calibrates to
-5,734 targets: the 765 Census Vintage 2025 state age groups join the 4,482
-admin specs, and the 487 population marginals take Census Vintage 2025 levels
-([the state age groups note](us-acs-local-state-age.md)). With
-`--families snap,medicaid,soi` the counts above are unchanged.
+5,989 targets on the pinned feed: the 765 Census Vintage 2025 state age
+groups join the 4,737 admin specs and the 487 population marginals, which are
+at Census Vintage 2025 levels with or without the family (decision 4 of
+microcosm#1760; [the state age groups note](us-acs-local-state-age.md)). On
+the 4,482 admin specs of the last table that was 5,734. The 255 rows since
+are the filer count's 51 state rows, the 102 that tax year 2023 adds by
+splitting the top band of taxable interest at $1 million (both
+microcosm#1760), and the 51 state rows each of the SNAP persons
+(microcosm#1850) and of the returns with itemized deductions
+(microcosm#1731). With `--families snap,medicaid,soi` the counts above are
+unchanged.
 
 **Since microcosm#1994** the `aca` family is in `--families` by default too.
 Its clause keeps the 51 state CMS 2024 Marketplace APTC recipient rows
@@ -1012,10 +1019,12 @@ record one of the four modes, before any release directory exists.
   microcosm#1038; after it, `totals` no longer carried the 487 district-file
   premium-tax-credit return rows that run calibrated to, and microcosm#1994
   removed the mode.
-  To reproduce a build that ran as `full` after `b7922b089`, pass
-  `--families snap,medicaid,soi --soi-mode full`. Both builds predate the
-  `age` family, which `--families` now includes by default
-  ([the state age groups note](us-acs-local-state-age.md)).
+  To rerun a build that ran as `full` after `b7922b089` with its families
+  and mode, pass `--families snap,medicaid,soi --soi-mode full`. Both builds
+  predate the `age` family, which `--families` now includes by default. On
+  the current compiler the second command keeps the Census Vintage 2025
+  population targets, not that build's 2020 ladder totals, whatever the
+  families ([the state age groups note](us-acs-local-state-age.md)).
 - A checkpoint materialized under an earlier default records its own mode and
   packages as that mode.
 - `--soi-mode` only matters when `soi` is in `--families`. `state_cd` is

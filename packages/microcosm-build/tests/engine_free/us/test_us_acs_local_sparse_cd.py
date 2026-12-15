@@ -1640,6 +1640,9 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
         mass_parametrization="projection",
         seed=0,
         target_family_loss_multipliers={},
+        # The parser always gives it; calibrate reads it when the checkpoint
+        # has no receipt that names its families (microcosm#2055).
+        families="snap,medicaid,soi",
     )
     # A current materialization, so the stack's pre-solve refusals pass
     # and the stamp checks below are what refuse.
