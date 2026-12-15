@@ -48,9 +48,11 @@ from __future__ import annotations
 import datetime as _dt
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from itertools import combinations
 from typing import TYPE_CHECKING
+
+from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERANCE
 
 if TYPE_CHECKING:
     from microcosm.build.uk_runtime.stock_cells import (
@@ -76,6 +78,7 @@ __all__ = [
     "LandlordCoverage",
     "LedgerCheck",
     "NATIVE_SPLIT_BASIS",
+    "PRICE_INDEX",
     "PriceIndex",
     "SEGMENTS",
     "STOCK_TABLE",
@@ -101,18 +104,20 @@ FIELDS = ("geography", "uk_split", "stock_date", "price_year", "edition")
 TENURES = ("owner_occupied", "privately_rented", "social")
 #: The input name of the stock table, for an :class:`Adjustment`.
 STOCK_TABLE = "stock_table"
+#: Input name for accepting an index from another area as a proxy.
+PRICE_INDEX = "price_index"
 #: ONS's sector codes the routes read: the total economy and households.
 TOTAL_ECONOMY = "S.1"
 HOUSEHOLDS = "S.14"
 #: The name of the household sector's block in a comparison's ledger.
 HOUSEHOLD_BLOCK = "household_sector_land"
+_LET_HOMES = frozenset({"household_let_homes", "company_let_homes"})
 #: What a ledger block can hold. Two included blocks that share one are
 #: counting the same land twice.
 SEGMENTS = frozenset(
     {
         "owner_occupied_homes",
-        "household_let_homes",
-        "company_let_homes",
+        *_LET_HOMES,
         "non_resident_owned_homes",
         "housing_association_homes",
         "public_corporation_homes",
@@ -127,7 +132,9 @@ FLAG_CODES = (
     "mixed_vintages",
     "uk_splits_differ",
     "landlord_coverage_absent",
+    "household_comparison_missing",
     "land_counted_twice",
+    "ratio_undefined",
     "ratio_outside_tolerance",
     "above_upper_bound",
     "rescaled_land_above_value",
@@ -240,6 +247,10 @@ class PriceIndex:
 
     def carry(self, source: str, target: str) -> float:
         """The factor that moves a value in ``source`` prices to ``target``."""
+        if _blank(source) or _blank(target):
+            raise ValueError("The source and target price years must be stated.")
+        if self.geography not in _GEOGRAPHIES:
+            raise ValueError("The price index must cover England and Wales or the UK.")
         return float(self.levels[target]) / float(self.levels[source])
 
 
@@ -279,6 +290,16 @@ class LandlordCoverage:
     share: float
     basis: str
     covers: frozenset[str] = frozenset({"household_let_homes"})
+
+    @property
+    def effective_covers(self) -> frozenset[str]:
+        """Rental segments included by the share used in the calculation."""
+        share = float(self.share)
+        if share == 0:
+            return frozenset()
+        if share == 1:
+            return self.covers | _LET_HOMES
+        return self.covers
 
 
 @dataclass(frozen=True)
@@ -408,6 +429,8 @@ def _check_target(target: ComparisonBasis, index: PriceIndex) -> None:
         raise ValueError("The comparison's stock date must be an ISO date.")
     if _blank(index.name) or _blank(index.edition) or _blank(index.geography):
         raise ValueError("The price index must state its name, edition and area.")
+    if _blank(target.price_year):
+        raise ValueError("The comparison must state its target price year.")
     if not index.levels:
         raise ValueError("The price index has no levels.")
     for key, level in index.levels.items():
@@ -527,7 +550,32 @@ class _Mover:
                 raise ValueError(f"Two adjustments answer {key}.")
             self.adjustments[key] = adjustment
         self.used: set[tuple[str, str]] = set()
+        if index.geography not in _GEOGRAPHIES:
+            answer = self._gap(
+                PRICE_INDEX, "geography", f"is {index.geography!r}, outside the UK"
+            )
+            if answer.factor != 1.0:
+                raise ValueError("Accept a proxy price index with a factor of 1.")
+            # An explicit proxy uses the same changes in prices. Keep the
+            # supplied index's original geography in the comparison record.
+            self.index = replace(index, geography=target.geography)
         self.records: list[InputRecord] = []
+        self._base_year = target.price_year
+        self.to_target = 1.0
+
+    def amount(self, gbp: float, record: InputRecord) -> float:
+        """Compare in the first input's prices, before the common target carry.
+
+        Records describe the full move to the target. A manual price adjustment
+        already gives that move, so back out the common carry in that case.
+        """
+        if "price_year" in record.adjusted_fields:
+            return gbp * record.factor / self.to_target
+        carry = self.index.carry(record.basis.price_year, self._base_year)
+        return gbp * (record.split * carry * record.adjustment)
+
+    def target_amounts(self, amounts: Mapping[str, float]) -> dict[str, float]:
+        return {key: amount * self.to_target for key, amount in amounts.items()}
 
     def _gap(self, name: str, field_name: str, problem: str) -> Adjustment:
         adjustment = self.adjustments.get((name, field_name))
@@ -550,7 +598,7 @@ class _Mover:
         source states (the sector accounts' reference date). A stock date
         that differs from the comparison's or the source's is one gap, which
         one adjustment answers."""
-        if any(record.name == name for record in self.records):
+        if name == PRICE_INDEX or any(record.name == name for record in self.records):
             raise ValueError(f"Two inputs are named {name!r}.")
         adjusted: list[str] = []
         adjustment = 1.0
@@ -590,16 +638,19 @@ class _Mover:
             adjustment *= self._gap(name, "stock_date", problem).factor
             adjusted.append("stock_date")
 
-        if not basis.price_year or basis.price_year not in self.index.levels:
+        if _blank(basis.price_year) or basis.price_year not in self.index.levels:
             problem = (
                 "is missing"
-                if not basis.price_year
+                if _blank(basis.price_year)
                 else f"{basis.price_year!r} is not in {self.index.name}"
             )
             price_carry = self._gap(name, "price_year", problem).factor
             adjusted.append("price_year")
         else:
             price_carry = self.index.carry(basis.price_year, self.target.price_year)
+            if not self.records:
+                self._base_year = basis.price_year
+                self.to_target = price_carry
 
         problem = None
         if _blank(basis.edition):
@@ -679,8 +730,6 @@ def _split_flag(records: Sequence[InputRecord]) -> Flag | None:
         record.name: (record.split, record.split_basis)
         for record in records
         if record.basis.geography == UNITED_KINGDOM
-        and "uk_split" not in record.adjusted_fields
-        and "geography" not in record.adjusted_fields
     }
     if len(set(splits.values())) <= 1:
         return None
@@ -716,13 +765,25 @@ def _double_count_flags(blocks: Sequence[LandBlock]) -> list[Flag]:
     ]
 
 
-def _ratio(numerator: float, denominator: float | None) -> float | None:
-    if denominator is None or denominator <= 0:
+def _ratio(
+    name: str, numerator: float, denominator: float, flags: list[Flag]
+) -> float | None:
+    if denominator == 0:
+        flags.append(Flag("ratio_undefined", name, {"denominator": denominator}))
         return None
     return numerator / denominator
 
 
+def _above(amount: float, limit: float, *, abs_tol: float = 0.0) -> bool:
+    """An inclusive limit allows the shared UK relative rounding tolerance."""
+    return amount > limit and not math.isclose(
+        amount, limit, rel_tol=UK_FLOAT_RELATIVE_TOLERANCE, abs_tol=abs_tol
+    )
+
+
 def _tolerance_flags(ratios: Mapping[str, float], tolerance: float) -> list[Flag]:
+    # Subtracting one can lose precision at either endpoint. Allow rounding
+    # at the scale of one for dimensionless deviations, never for amounts.
     return [
         Flag(
             "ratio_outside_tolerance",
@@ -730,7 +791,7 @@ def _tolerance_flags(ratios: Mapping[str, float], tolerance: float) -> list[Flag
             {"ratio": ratio, "tolerance": tolerance},
         )
         for name, ratio in ratios.items()
-        if abs(ratio - 1.0) > tolerance
+        if _above(abs(ratio - 1), tolerance, abs_tol=UK_FLOAT_RELATIVE_TOLERANCE)
     ]
 
 
@@ -755,7 +816,7 @@ def _bring_ledger(
     edition: str,
     reference_date: str | None = None,
 ) -> tuple[dict[str, float], float | None]:
-    """Each included block's £ and the comparator's £ on the basis. Every
+    """Each included block and the comparator in the same base prices. Every
     one must come from ``edition`` (and state ``reference_date``, when
     given) whatever its series; a block from another source needs a
     recorded edition adjustment."""
@@ -771,7 +832,7 @@ def _bring_ledger(
             edition=edition,
             reference_date=reference_date,
         )
-        parts[figure.name] = figure.gbp * record.factor
+        parts[figure.name] = mover.amount(figure.gbp, record)
     comparator_gbp = None
     if comparator is not None:
         _finite(comparator.gbp, comparator.name)
@@ -782,7 +843,7 @@ def _bring_ledger(
             edition=edition,
             reference_date=reference_date,
         )
-        comparator_gbp = comparator.gbp * record.factor
+        comparator_gbp = mover.amount(comparator.gbp, record)
     return parts, comparator_gbp
 
 
@@ -812,20 +873,24 @@ def check_ledger(
     _check_blocks(blocks)
     mover = _Mover(target, index, adjustments)
     parts, comparator_gbp = _bring_ledger(mover, blocks, comparator, edition=edition)
-    total = sum(parts.values())
+    total = math.fsum(parts.values())
     used = mover.finish()
-    ratio = _ratio(total, comparator_gbp)
     flags = [
         flag
         for flag in (_vintage_flag(mover.records), _split_flag(mover.records))
         if flag is not None
     ]
     flags += _double_count_flags(blocks)
-    if ratio is not None:
-        flags += _tolerance_flags({"ledger_total_over_comparator": ratio}, tolerance)
+    ratio = None
+    if comparator_gbp is not None:
+        name = "ledger_total_over_comparator"
+        ratio = _ratio(name, total, comparator_gbp, flags)
+        if ratio is not None:
+            flags += _tolerance_flags({name: ratio}, tolerance)
+        comparator_gbp *= mover.to_target
     return LedgerCheck(
-        parts=parts,
-        total=total,
+        parts=mover.target_amounts(parts),
+        total=total * mover.to_target,
         comparator=comparator_gbp,
         ratio=ratio,
         inputs=tuple(mover.records),
@@ -876,8 +941,8 @@ def compare_land_levels(
 
     mover = _Mover(target, index, adjustments)
     stock_record = mover.bring(STOCK_TABLE, stock.basis, edition=target.stock_edition)
-    land_a = {t: float(stock.land[t]) * stock_record.factor for t in TENURES}
-    value = {t: float(stock.value[t]) * stock_record.factor for t in TENURES}
+    land_a = {t: mover.amount(float(stock.land[t]), stock_record) for t in TENURES}
+    value = {t: mover.amount(float(stock.value[t]), stock_record) for t in TENURES}
 
     ons_records: dict[str, InputRecord] = {}
 
@@ -890,7 +955,7 @@ def compare_land_levels(
             reference_date=accounts.reference_date,
         )
         ons_records[figure.name] = record
-        return figure.gbp * record.factor
+        return mover.amount(figure.gbp, record)
 
     def split_of(*figures: Figure) -> dict[str, dict[str, object]]:
         return {
@@ -923,8 +988,11 @@ def compare_land_levels(
     ]
 
     # Routes (a) and (b).
-    total_land_a = sum(land_a.values())
-    total_value = sum(value.values())
+    carry = mover.to_target
+    total_land_a = math.fsum(land_a.values())
+    total_value = math.fsum(value.values())
+    buildings = math.fsum(float(stock.value[t]) - float(stock.land[t]) for t in TENURES)
+    buildings = mover.amount(buildings, stock_record)
     ons_land = lud[TOTAL_ECONOMY]
     ons_dwellings = dwellings[TOTAL_ECONOMY]
     if ons_land + ons_dwellings <= 0:
@@ -938,47 +1006,49 @@ def compare_land_levels(
         rescale = None
         land_b = {t: ons_ratio * value[t] for t in TENURES}
     for tenure in TENURES:
-        if land_b[tenure] > value[tenure] * (1 + 1e-12):
+        if _above(land_b[tenure], value[tenure]):
             flags.append(
                 Flag(
                     "rescaled_land_above_value",
                     tenure,
-                    {"land": land_b[tenure], "value": value[tenure]},
+                    {"land": land_b[tenure] * carry, "value": value[tenure] * carry},
                 )
             )
     routes: dict[str, float | None] = {
-        "stock_value": total_value,
-        "route_a_land": total_land_a,
-        "route_a_implied_buildings": total_value - total_land_a,
-        "ons_land_under_dwellings": ons_land,
-        "ons_dwellings": ons_dwellings,
+        "stock_value": total_value * carry,
+        "route_a_land": total_land_a * carry,
+        "route_a_implied_buildings": buildings * carry,
+        "ons_land_under_dwellings": ons_land * carry,
+        "ons_dwellings": ons_dwellings * carry,
         "ons_land_ratio": ons_ratio,
-        "route_b_land": total_land_b,
+        "route_b_land": total_land_b * carry,
         "route_b_rescale": rescale,
     }
     by_tenure = {
-        "value": value,
-        "route_a_land": land_a,
-        "route_b_land": land_b,
+        "value": mover.target_amounts(value),
+        "route_a_land": mover.target_amounts(land_a),
+        "route_b_land": mover.target_amounts(land_b),
     }
 
     ratios: dict[str, float] = {}
-    for name, numerator, denominator in (
-        ("route_a_over_ons", total_land_a, ons_land),
-        ("route_b_over_ons", total_land_b, ons_land),
-        ("route_a_over_route_b", total_land_a, total_land_b),
-        (
-            "route_a_implied_buildings_over_ons_dwellings",
-            total_value - total_land_a,
-            ons_dwellings,
-        ),
-    ):
-        ratio = _ratio(numerator, denominator)
+
+    def compare_ratio(name: str, numerator: float, denominator: float) -> None:
+        ratio = _ratio(name, numerator, denominator, flags)
         if ratio is not None:
             ratios[name] = ratio
 
+    compare_ratio("route_a_over_ons", total_land_a, ons_land)
+    compare_ratio("route_b_over_ons", total_land_b, ons_land)
+    compare_ratio("route_a_over_route_b", total_land_a, total_land_b)
+    compare_ratio(
+        "route_a_implied_buildings_over_ons_dwellings", buildings, ons_dwellings
+    )
+
     # (c) The household sector.
     share = 0.0 if landlord_coverage is None else float(landlord_coverage.share)
+    rental_segments = (
+        frozenset() if landlord_coverage is None else landlord_coverage.effective_covers
+    )
     if landlord_coverage is None:
         flags.append(
             Flag(
@@ -987,69 +1057,93 @@ def compare_land_levels(
                 {"counted": "owner-occupied land alone"},
             )
         )
+    missing = []
+    if e44n is None:
+        missing.append("E44N")
+    if HOUSEHOLDS not in dwellings:
+        missing.append("S.14 dwellings")
+    if missing:
+        flags.append(
+            Flag(
+                "household_comparison_missing", "household_sector", {"missing": missing}
+            )
+        )
     household_land = {
         route: land[TENURES[0]] + share * land[TENURES[1]]
         for route, land in (("route_a", land_a), ("route_b", land_b))
     }
     household_value = value[TENURES[0]] + share * value[TENURES[1]]
+    value_bound = (
+        None
+        if e44n is None or HOUSEHOLDS not in dwellings
+        else dwellings[HOUSEHOLDS] + e44n
+    )
     household: dict[str, float | None] = {
         "landlord_share": None if landlord_coverage is None else share,
-        "land_route_a": household_land["route_a"],
-        "land_route_b": household_land["route_b"],
-        "value": household_value,
-        "ons_land_under_dwellings": lud.get(HOUSEHOLDS),
-        "ons_dwellings": dwellings.get(HOUSEHOLDS),
-        "ons_household_land_e44n": e44n,
-        "ons_dwellings_plus_e44n": (
-            None
-            if e44n is None or HOUSEHOLDS not in dwellings
-            else dwellings[HOUSEHOLDS] + e44n
+        "land_route_a": household_land["route_a"] * carry,
+        "land_route_b": household_land["route_b"] * carry,
+        "value": household_value * carry,
+        "ons_land_under_dwellings": (
+            lud[HOUSEHOLDS] * carry if HOUSEHOLDS in lud else None
         ),
+        "ons_dwellings": (
+            dwellings[HOUSEHOLDS] * carry if HOUSEHOLDS in dwellings else None
+        ),
+        "ons_household_land_e44n": None if e44n is None else e44n * carry,
+        "ons_dwellings_plus_e44n": None if value_bound is None else value_bound * carry,
     }
     if HOUSEHOLDS in lud:
-        for route in ("route_a", "route_b"):
-            ratio = _ratio(household_land[route], lud[HOUSEHOLDS])
-            if ratio is not None:
-                ratios[f"household_{route}_over_ons_household_land"] = ratio
-    # Each bound is on England and Wales already, carried there by the
-    # splits its detail names; what keeps it a bound is the land it holds
-    # beyond that under homes.
+        for route, amount in household_land.items():
+            compare_ratio(
+                f"household_{route}_over_ons_household_land", amount, lud[HOUSEHOLDS]
+            )
+
+    # Bounds apply to amounts, including zero. Their ratios are descriptive
+    # and do not take part in the two-sided tolerance check.
     bounds: dict[str, float] = {}
-    bound_details: dict[str, dict[str, object]] = {}
-    if accounts.household_land is not None and e44n is not None:
-        for route in ("route_a", "route_b"):
-            ratio = _ratio(household_land[route], e44n)
-            if ratio is not None:
-                name = f"household_{route}_land_over_e44n"
-                bounds[name] = ratio
-                bound_details[name] = {
-                    "bound": (
-                        "E44N, carried to England and Wales by its split, still "
-                        "holds households' land beyond that under dwellings, such "
-                        "as land under other buildings and farmland"
-                    ),
-                    "splits": split_of(accounts.household_land),
-                }
-    if accounts.household_land is not None and HOUSEHOLDS in accounts.dwellings:
-        ratio = _ratio(household_value, household["ons_dwellings_plus_e44n"])
+
+    def check_bound(
+        name: str, amount: float, limit: float, label: str, *figures: Figure
+    ) -> None:
+        ratio = _ratio(name, amount, limit, flags)
         if ratio is not None:
-            name = "household_value_over_ons_dwellings_plus_e44n"
             bounds[name] = ratio
-            bound_details[name] = {
-                "bound": (
-                    "households' dwellings plus E44N, each carried to England "
-                    "and Wales by its split; E44N still holds households' land "
-                    "beyond that under dwellings, such as land under other "
-                    "buildings and farmland"
-                ),
-                "splits": split_of(
-                    accounts.dwellings[HOUSEHOLDS], accounts.household_land
-                ),
-            }
-    for name, ratio in bounds.items():
-        if ratio > 1.0:
+        if _above(amount, limit):
             flags.append(
-                Flag("above_upper_bound", name, {"ratio": ratio, **bound_details[name]})
+                Flag(
+                    "above_upper_bound",
+                    name,
+                    {
+                        "amount": amount * carry,
+                        "limit": limit * carry,
+                        "ratio": ratio,
+                        "bound": label,
+                        "splits": split_of(*figures),
+                    },
+                )
+            )
+
+    if accounts.household_land is not None and e44n is not None:
+        for route, amount in household_land.items():
+            check_bound(
+                f"household_{route}_land_over_e44n",
+                amount,
+                e44n,
+                "E44N, carried to England and Wales by its split, still holds "
+                "households' land beyond that under dwellings, such as land "
+                "under other buildings and farmland",
+                accounts.household_land,
+            )
+        if value_bound is not None:
+            check_bound(
+                "household_value_over_ons_dwellings_plus_e44n",
+                household_value,
+                value_bound,
+                "Households' dwellings plus E44N, each carried to England and "
+                "Wales by its split. E44N also holds households' land beyond "
+                "that under dwellings, such as land under other buildings and farmland",
+                accounts.dwellings[HOUSEHOLDS],
+                accounts.household_land,
             )
 
     # The ledger: the household sector's land, each route, with the blocks.
@@ -1058,7 +1152,7 @@ def compare_land_levels(
         own = LandBlock(
             Figure(
                 HOUSEHOLD_BLOCK,
-                household_land["route_a"],
+                household_land["route_a"] * carry,
                 Basis(
                     ENGLAND_AND_WALES,
                     target.stock_date,
@@ -1067,26 +1161,26 @@ def compare_land_levels(
                     UkSplit.native(),
                 ),
             ),
-            frozenset({"owner_occupied_homes"})
-            | (frozenset() if landlord_coverage is None else landlord_coverage.covers),
+            frozenset({"owner_occupied_homes"}) | rental_segments,
         )
         everything = [own, *ledger_blocks]
         flags += _double_count_flags(everything)
-        others = sum(ledger_parts.values())
+        others = math.fsum(ledger_parts.values())
         totals = {route: household_land[route] + others for route in household_land}
         ledger = {
-            "parts": {HOUSEHOLD_BLOCK: dict(household_land), **ledger_parts},
+            "parts": {
+                HOUSEHOLD_BLOCK: mover.target_amounts(household_land),
+                **mover.target_amounts(ledger_parts),
+            },
             "covers": {block.name: sorted(block.covers) for block in everything},
             "included": [block.name for block in everything if block.included],
-            "total_route_a": totals["route_a"],
-            "total_route_b": totals["route_b"],
-            "comparator": comparator_gbp,
+            "total_route_a": totals["route_a"] * carry,
+            "total_route_b": totals["route_b"] * carry,
+            "comparator": None if comparator_gbp is None else comparator_gbp * carry,
         }
         if comparator_gbp is not None:
             for route, total in totals.items():
-                ratio = _ratio(total, comparator_gbp)
-                if ratio is not None:
-                    ratios[f"ledger_{route}_over_comparator"] = ratio
+                compare_ratio(f"ledger_{route}_over_comparator", total, comparator_gbp)
 
     flags += _tolerance_flags(ratios, tolerance)
     ratios.update(bounds)
@@ -1103,6 +1197,16 @@ def compare_land_levels(
         "ons_reference_date": accounts.reference_date,
         "stock_variant": stock.variant,
         "stock_edition": stock.basis.edition,
+        "landlord_coverage": (
+            None
+            if landlord_coverage is None
+            else {
+                "share": share,
+                "basis": landlord_coverage.basis,
+                "covers": sorted(landlord_coverage.covers),
+                "effective_covers": sorted(rental_segments),
+            }
+        ),
         "tolerance": tolerance,
     }
     return LandLevelComparison(

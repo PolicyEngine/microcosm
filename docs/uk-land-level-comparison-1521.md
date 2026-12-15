@@ -31,8 +31,11 @@ in England and Wales on the target's basis:
   an upper bound, and its dwellings (E46V) plus E44N against the same
   homes' value, which needs no cost level.
 
-The ratios of each route to ONS, of (a) to (b), and of the implied
-buildings to ONS's dwellings come back with the £ figures.
+The result includes the ratios of each route to ONS, of (a) to (b), and
+of the implied buildings to ONS's dwellings. The direct value check needs
+both households' dwellings (`S.14`) and E44N. If either is absent,
+`household_comparison_missing` lists the missing inputs and the other checks
+still run. A separate `S.14` land-under-dwellings figure is optional.
 
 `check_ledger(blocks, edition=…, …)` applies the same basis rules to any
 set of ledger blocks, sums the included ones and sets the total beside a
@@ -41,13 +44,20 @@ sheet edition the ledger reads. `compare_land_levels` takes the same blocks
 through `ledger_blocks`, holds them to the accounts' edition and reference
 date, and adds the household sector's own block.
 
+Both functions compare amounts in common prices before applying the final
+index change to the reported amounts. Changing the target price year
+leaves the ratios and decisions unchanged. The interval from
+`1 - tolerance` to `1 + tolerance` includes both endpoints. The checks use
+`UK_FLOAT_RELATIVE_TOLERANCE` for rounding at those endpoints and at upper
+bounds. They compare amounts directly against each bound, including zero.
+
 ## Inputs
 
 | Input | Type | Holds |
 |---|---|---|
 | The stock table | `StockTableLand` | land and value by tenure (owner-occupied, privately rented, social) under one variant |
 | ONS's sector accounts | `SectorAccounts` | one balance sheet edition and its reference date; land under dwellings and dwellings (AN.111) by sector, with the total economy (`S.1`) required; households' land (E44N) |
-| A price index | `PriceIndex` | its name, edition, area and a level for each price year used |
+| A price index | `PriceIndex` | its name, edition, area (UK or England and Wales) and a positive level for each price year used |
 | The basis | `ComparisonBasis` | the stock date and price year every figure is set on; optionally the stock table build it must read |
 | Landlord coverage | `LandlordCoverage` | the share of privately rented land and value the households sector holds, its source and the homes it covers |
 | Ledger blocks | `LandBlock` | a figure, the segments of land it holds (`SEGMENTS`) and whether the total includes it |
@@ -62,11 +72,21 @@ ledger block and comparator must come from the ledger's edition, so a block
 from another source, such as the stock table or a build, comes in only by
 an edition adjustment with its reason.
 
+The result records the landlord share, source (`basis`), declared rental
+segments (`covers`) and segments used for overlap checks (`effective_covers`)
+under `basis["landlord_coverage"]`, even without a ledger. Both lists are
+sorted. A zero share adds no rental segments. A full share includes both
+`household_let_homes` and `company_let_homes` alongside any other declared
+segments. A partial share uses the declared segments. The household block
+always includes owner-occupied homes.
+
 ## Refusals and adjustments
 
 The comparison raises `ComparisonRefusedError`, naming the input and the
 field, when a field is missing or does not match. Empty or whitespace text
 counts as missing, for a split's basis and an adjustment's reason too.
+The target price year must be a nonblank index key. A blank source price
+year needs a recorded carry even if the index contains that key.
 
 - geography: neither England and Wales nor the UK;
 - split: a UK figure with a share of 1, or an England and Wales figure with
@@ -88,6 +108,10 @@ adjustment and each input's split, price carry and factor. An adjustment
 that answers no gap is refused, so the record holds only what the
 comparison needed.
 
+To use an index from another named area as a proxy, pass
+`Adjustment(PRICE_INDEX, "geography", 1.0, reason)`. The comparison applies
+the index changes as supplied and records the original area and reason.
+
 ## Flags
 
 Each check returns a `Flag(code, subject, detail)`, never prose.
@@ -95,11 +119,13 @@ Each check returns a `Flag(code, subject, detail)`, never prose.
 | Code | When |
 |---|---|
 | `mixed_vintages` | an input came in with another stock date or edition, by adjustment |
-| `uk_splits_differ` | UK figures use different splits |
+| `uk_splits_differ` | UK figures use different effective shares or bases, including splits supplied by adjustment and their reasons |
 | `landlord_coverage_absent` | no landlord coverage was given, so the household sector counts owner-occupied land alone |
+| `household_comparison_missing` | the direct household value check lacks E44N, `S.14` dwellings or both |
 | `land_counted_twice` | two included ledger blocks hold the same segment, such as household land that covers company-let homes beside corporate land (E43B) that holds them too |
+| `ratio_undefined` | a supplied denominator is zero, so the named ratio is absent from `ratios` or the standalone ledger's `ratio` is `None` |
 | `ratio_outside_tolerance` | a ratio of like figures is further from 1 than the tolerance the caller gives |
-| `above_upper_bound` | the household sector's land is above E44N, or its value above households' dwellings plus E44N, each carried to England and Wales by its split; E44N still holds households' land beyond that under dwellings, and the detail names each split used |
+| `above_upper_bound` | household land exceeds E44N or household value exceeds households' dwellings plus E44N. The detail gives the amount, limit, splits and ratio (`None` for a zero limit). A positive amount over zero also triggers `ratio_undefined` |
 | `rescaled_land_above_value` | route (b)'s factor would put a tenure's land above its value |
 
 ## What a real run needs

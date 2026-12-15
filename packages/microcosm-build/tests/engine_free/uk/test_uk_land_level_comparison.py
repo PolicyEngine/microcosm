@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 import pytest
-from hypothesis import assume, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime import land_level_comparison as llc
@@ -88,10 +88,10 @@ def _coverage(share: float = 0.5, covers=("household_let_homes",)):
     return llc.LandlordCoverage(share, "illustrative landlord share", frozenset(covers))
 
 
-def _compare(stock=None, accounts=None, target=TARGET, **kwargs):
+def _compare(stock=None, accounts=None, target=TARGET, *, index=INDEX, **kwargs):
     kwargs.setdefault("tolerance", 0.5)
     return llc.compare_land_levels(
-        stock or _stock(), accounts or _accounts(), INDEX, target, **kwargs
+        stock or _stock(), accounts or _accounts(), index, target, **kwargs
     )
 
 
@@ -201,21 +201,6 @@ def _numbers(out) -> dict[str, float]:
     return flat
 
 
-def _near_threshold(out, tolerance) -> bool:
-    """Whether a check sits within rounding of its threshold, where moving
-    the inputs and back could tip it either way."""
-    near_tolerance = any(
-        abs(abs(r - 1.0) - tolerance) < 1e-9 for r in out.ratios.values()
-    )
-    near_bound = any(abs(r - 1.0) < 1e-9 for r in out.ratios.values())
-    near_value = any(
-        abs(out.by_tenure["route_b_land"][t] - out.by_tenure["value"][t])
-        <= 1e-9 * out.by_tenure["value"][t]
-        for t in llc.TENURES
-    )
-    return near_tolerance or near_bound or near_value
-
-
 @settings(max_examples=150, deadline=None)
 @given(_land_inputs(), st.data())
 def test_moving_every_input_to_another_price_year_leaves_the_comparison_unchanged(
@@ -226,7 +211,6 @@ def test_moving_every_input_to_another_price_year_leaves_the_comparison_unchange
     base = llc.compare_land_levels(
         stock, accounts, index, TARGET, tolerance=tolerance, landlord_coverage=coverage
     )
-    assume(not _near_threshold(base, tolerance))
     years = {
         name: data.draw(st.sampled_from(_KEYS), label=name)
         for name in (llc.STOCK_TABLE, *ONS_INPUTS)
@@ -252,28 +236,47 @@ def test_moving_every_input_to_another_price_year_leaves_the_comparison_unchange
 @given(_land_inputs(), st.sampled_from(_KEYS))
 def test_a_new_price_year_scales_every_pound_and_no_ratio(inputs, price_year) -> None:
     stock, accounts, index, coverage = inputs
-    tolerance = 0.2
-    base = llc.compare_land_levels(
-        stock, accounts, index, TARGET, tolerance=tolerance, landlord_coverage=coverage
-    )
-    assume(not _near_threshold(base, tolerance))
-    moved = llc.compare_land_levels(
-        stock,
-        accounts,
-        index,
-        dataclasses.replace(TARGET, price_year=price_year),
-        tolerance=tolerance,
-        landlord_coverage=coverage,
-    )
+
+    def compare(target):
+        return _compare(
+            stock,
+            accounts,
+            target,
+            index=index,
+            tolerance=0.2,
+            landlord_coverage=coverage,
+            ledger_blocks=[_corporate()],
+            ledger_comparator=llc.Figure("illustrative total", 1500, _uk("2021-12")),
+        )
+
+    base = compare(TARGET)
+    moved = compare(dataclasses.replace(TARGET, price_year=price_year))
+    land = accounts.land_under_dwellings["S.1"].gbp
+    dwellings = accounts.dwellings["S.1"].gbp
+    expected_b = sum(stock.value.values()) * land / (land + dwellings)
+    assert base.routes["route_b_land"] == pytest.approx(expected_b)
+    share = 0.0 if coverage is None else coverage.share
+    owner, rented = llc.TENURES[:2]
+    household_a = stock.land[owner] + share * stock.land[rented]
+    assert base.ledger["total_route_a"] == pytest.approx(household_a + 300 * 0.9)
+    if sum(stock.land.values()):
+        household_b = household_a * expected_b / sum(stock.land.values())
+        assert base.household["land_route_b"] == pytest.approx(household_b)
+
     carry = index.carry(TARGET.price_year, price_year)
     for key in ("stock_value", "route_a_land", "route_b_land", "ons_dwellings"):
         assert moved.routes[key] == pytest.approx(base.routes[key] * carry, rel=1e-9)
     for key in ("ons_land_ratio", "route_b_rescale"):
         if base.routes[key] is not None:
             assert moved.routes[key] == pytest.approx(base.routes[key], rel=1e-9)
-    for key, value in base.ratios.items():
-        assert moved.ratios[key] == pytest.approx(value, rel=1e-9), key
-    assert moved.flag_codes() == base.flag_codes()
+    for key in ("land_route_a", "land_route_b", "value"):
+        assert moved.household[key] == pytest.approx(base.household[key] * carry)
+    for key in ("total_route_a", "total_route_b", "comparator"):
+        assert moved.ledger[key] == pytest.approx(base.ledger[key] * carry)
+    assert moved.ratios == base.ratios
+    assert [(f.code, f.subject) for f in moved.flags] == [
+        (f.code, f.subject) for f in base.flags
+    ]
 
 
 # ----------------------------------------------------------------------------
@@ -397,6 +400,41 @@ def test_whitespace_is_not_a_stated_basis() -> None:
         _compare(accounts=dataclasses.replace(_accounts(), edition="\t"))
 
 
+def test_a_blank_source_price_year_needs_an_adjustment_even_as_an_index_key() -> None:
+    index = dataclasses.replace(INDEX, levels={**INDEX.levels, " ": 50.0})
+    stock = _stock(basis=_ew(" "))
+    with pytest.raises(llc.ComparisonRefusedError, match="price_year"):
+        _compare(stock, index=index)
+    answer = llc.Adjustment(llc.STOCK_TABLE, "price_year", 1.2, "illustrative carry")
+    out = _compare(stock, index=index, adjustments=[answer])
+    assert out.adjustments == (answer,)
+    assert out.routes["stock_value"] == pytest.approx(1300 * answer.factor)
+
+
+def test_a_blank_target_price_year_is_refused_even_as_an_index_key() -> None:
+    index = dataclasses.replace(INDEX, levels={**INDEX.levels, "": 120.0})
+    with pytest.raises(ValueError, match="price year"):
+        _compare(index=index, target=dataclasses.replace(TARGET, price_year=""))
+
+
+def test_an_index_from_another_area_requires_a_recorded_proxy() -> None:
+    stock = _stock(basis=_ew("2021-12"))
+    proxy = dataclasses.replace(INDEX, geography="france")
+    with pytest.raises(llc.ComparisonRefusedError, match="price_index: geography"):
+        _compare(stock, index=proxy)
+    local = _compare(stock, index=dataclasses.replace(INDEX, geography=EW))
+    assert local.routes == _compare(stock).routes
+    answer = llc.Adjustment(llc.PRICE_INDEX, "geography", 1.0, "illustrative proxy")
+    out = _compare(stock, index=proxy, adjustments=[answer])
+    assert out.routes == local.routes
+    assert out.basis["price_index"]["geography"] == proxy.geography
+    assert out.adjustments == (answer,)
+    with pytest.raises(ValueError, match="factor of 1"):
+        _compare(
+            stock, index=proxy, adjustments=[dataclasses.replace(answer, factor=2)]
+        )
+
+
 def test_the_index_and_the_basis_are_checked_before_any_input() -> None:
     with pytest.raises(ValueError, match="not in"):
         _compare(target=dataclasses.replace(TARGET, price_year="1999"))
@@ -494,6 +532,18 @@ def test_differing_uk_splits_are_flagged() -> None:
     assert flag.detail[DWELLINGS_S1]["share"] == 0.9
 
 
+def test_an_adjusted_uk_split_contributes_to_the_split_check() -> None:
+    accounts = _accounts(bases={LUD_S1: _uk(uk_split=None)})
+    answer = llc.Adjustment(LUD_S1, "uk_split", 0.8, "illustrative split")
+    out = _compare(accounts=accounts, adjustments=[answer])
+    assert out.routes["ons_land_under_dwellings"] == pytest.approx(800)
+    (flag,) = [f for f in out.flags if f.code == "uk_splits_differ"]
+    assert flag.detail[LUD_S1]["share"] == 0.8
+    assert answer.reason in flag.detail[LUD_S1]["basis"]
+    assert flag.detail[DWELLINGS_S1]["share"] == 0.9
+    assert llc.STOCK_TABLE not in flag.detail
+
+
 # ----------------------------------------------------------------------------
 # The household sector
 
@@ -525,6 +575,41 @@ def test_adding_landlord_coverage_never_lowers_the_household_sector(
     assert absent.household["landlord_share"] is None
 
 
+@pytest.mark.parametrize(
+    "missing", [{"E44N"}, {"S.14 dwellings"}, {"E44N", "S.14 dwellings"}]
+)
+def test_missing_household_comparators_are_named(missing) -> None:
+    accounts = _accounts()
+    dwellings = dict(accounts.dwellings)
+    if "S.14 dwellings" in missing:
+        del dwellings["S.14"]
+    accounts = dataclasses.replace(
+        accounts,
+        land_under_dwellings={"S.1": accounts.land_under_dwellings["S.1"]},
+        dwellings=dwellings,
+        household_land=None if "E44N" in missing else accounts.household_land,
+    )
+    out = _compare(accounts=accounts, landlord_coverage=_coverage())
+    (flag,) = [f for f in out.flags if f.code == "household_comparison_missing"]
+    assert set(flag.detail["missing"]) == missing
+    assert out.household["ons_dwellings_plus_e44n"] is None
+    assert "household_value_over_ons_dwellings_plus_e44n" not in out.ratios
+
+
+def test_landlord_coverage_is_recorded_even_without_a_ledger() -> None:
+    for source in ("illustrative A", "illustrative B"):
+        covers = frozenset({"household_let_homes", "company_let_homes"})
+        out = _compare(landlord_coverage=llc.LandlordCoverage(0.5, source, covers))
+        record = json.loads(json.dumps(out.to_dict(), allow_nan=False))
+        assert record["ledger"] is None
+        assert record["basis"]["landlord_coverage"] == {
+            "share": 0.5,
+            "basis": source,
+            "covers": sorted(covers),
+            "effective_covers": sorted(covers),
+        }
+
+
 def test_household_land_above_e44n_is_flagged_as_data() -> None:
     out = _compare(accounts=_accounts(e44n=500.0), landlord_coverage=_coverage(1.0))
     bounds = {f.subject: f for f in out.flags if f.code == "above_upper_bound"}
@@ -549,6 +634,48 @@ def test_household_land_above_e44n_is_flagged_as_data() -> None:
     assert "above_upper_bound" not in below.flag_codes()
 
 
+def test_zero_household_bounds_still_limit_the_amounts() -> None:
+    accounts = _accounts(e44n=0, dw_hh=0, lud_hh=0)
+    out = _compare(accounts=accounts, landlord_coverage=_coverage())
+    bounds = {
+        "household_route_a_land_over_e44n",
+        "household_route_b_land_over_e44n",
+        "household_value_over_ons_dwellings_plus_e44n",
+    }
+    undefined = bounds | {
+        "household_route_a_over_ons_household_land",
+        "household_route_b_over_ons_household_land",
+    }
+    assert {f.subject for f in out.flags if f.code == "above_upper_bound"} == bounds
+    assert {f.subject for f in out.flags if f.code == "ratio_undefined"} == undefined
+    assert undefined.isdisjoint(out.ratios)
+    json.dumps(out.to_dict(), allow_nan=False)
+
+    zero = _stock(land=(0, 0, 0), value=(0, 0, 0))
+    equal = _compare(stock=zero, accounts=accounts, landlord_coverage=_coverage())
+    assert "above_upper_bound" not in equal.flag_codes()
+    assert "ratio_undefined" in equal.flag_codes()
+
+
+def test_repricing_preserves_equality_at_the_household_bounds() -> None:
+    native = _ew(edition=EDITION)
+    accounts = _accounts(e44n=700, bases={E44N: native, DWELLINGS_S14: native})
+    target = dataclasses.replace(TARGET, price_year="2025")
+    for level in range(30, 181):
+        out = _compare(
+            accounts=accounts,
+            index=dataclasses.replace(INDEX, levels={"2024": 100, "2025": level}),
+            target=target,
+            landlord_coverage=_coverage(),
+            tolerance=0.1,
+        )
+        # Route (a) equals E44N, and the homes' value equals E44N plus dwellings.
+        # Only route (b) exceeds its bound.
+        assert {f.subject for f in out.flags if f.code == "above_upper_bound"} == {
+            "household_route_b_land_over_e44n"
+        }, level
+
+
 # ----------------------------------------------------------------------------
 # Ratios outside the tolerance
 
@@ -564,6 +691,65 @@ def test_a_ratio_is_flagged_exactly_when_it_leaves_the_tolerance() -> None:
     assert "route_a_over_ons" not in outside
     wide = _compare(tolerance=10.0, landlord_coverage=_coverage(0.5))
     assert "ratio_outside_tolerance" not in wide.flag_codes()
+
+
+def _illustrative_ledger(amount, comparator, level, tolerance=0.1):
+    basis = _ew(edition=EDITION)
+    block = llc.LandBlock(
+        llc.Figure("illustrative block", amount, basis), frozenset({"government_land"})
+    )
+    return llc.check_ledger(
+        [block],
+        comparator=llc.Figure("illustrative comparator", comparator, basis),
+        edition=EDITION,
+        tolerance=tolerance,
+        index=dataclasses.replace(INDEX, levels={"2024": 100, "2025": level}),
+        target=dataclasses.replace(TARGET, price_year="2025"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("amount", "outside"),
+    [
+        (110, False),
+        (90, False),
+        (math.nextafter(110, math.inf), False),
+        (math.nextafter(90, 0), False),
+        (110.000001, True),
+        (89.999999, True),
+    ],
+)
+def test_the_ledger_tolerance_is_inclusive_after_repricing(amount, outside) -> None:
+    original = _illustrative_ledger(amount, 100, 100)
+    moved = _illustrative_ledger(amount, 100, 82)
+    assert moved.ratio == original.ratio
+    assert moved.ratio == pytest.approx(amount / 100)
+    assert moved.flag_codes() == original.flag_codes()
+    assert ("ratio_outside_tolerance" in moved.flag_codes()) == outside
+
+
+def test_a_lower_tolerance_boundary_close_to_zero_is_inclusive() -> None:
+    for level in (82, 100):
+        check = _illustrative_ledger(1, 1_000_000, level, tolerance=0.999999)
+        assert check.ratio == 0.000001
+        assert not check.flags
+
+
+def test_a_zero_ledger_comparator_flags_each_undefined_ratio() -> None:
+    check = _illustrative_ledger(110, 0, 100)
+    assert check.ratio is None
+    assert [(f.code, f.subject) for f in check.flags] == [
+        ("ratio_undefined", "ledger_total_over_comparator")
+    ]
+    out = _compare(
+        landlord_coverage=_coverage(),
+        ledger_blocks=[_corporate()],
+        ledger_comparator=llc.Figure("illustrative comparator", 0, _uk()),
+    )
+    assert {f.subject for f in out.flags if f.code == "ratio_undefined"} == {
+        "ledger_route_a_over_comparator",
+        "ledger_route_b_over_comparator",
+    }
 
 
 # ----------------------------------------------------------------------------
@@ -592,13 +778,13 @@ def test_double_counting_is_flagged_exactly_when_overlapping_blocks_are_included
 ) -> None:
     included = [b for b in blocks if b.included]
     expected = {
-        (a.name, b.name)
+        (a.name, b.name): a.covers & b.covers
         for i, a in enumerate(included)
         for b in included[i + 1 :]
         if a.covers & b.covers
     }
     pairs = llc.overlapping_blocks(blocks)
-    assert {(a, b) for a, b, _ in pairs} == expected
+    assert {(a, b): shared for a, b, shared in pairs} == expected
     check = llc.check_ledger(
         blocks, index=INDEX, target=TARGET, tolerance=0.1, edition=EDITION
     )
@@ -606,6 +792,19 @@ def test_double_counting_is_flagged_exactly_when_overlapping_blocks_are_included
     assert len(twice) == len(expected)
     assert ("land_counted_twice" in check.flag_codes()) == bool(expected)
     assert check.total == pytest.approx(sum(b.figure.gbp * 0.9 for b in included))
+
+    if blocks:
+        out = _compare(landlord_coverage=_coverage(), ledger_blocks=blocks)
+        household = {"owner_occupied_homes", "household_let_homes"}
+        for block in included:
+            if shared := household & block.covers:
+                expected[llc.HOUSEHOLD_BLOCK, block.name] = shared
+        assert {
+            tuple(f.detail["blocks"]): set(f.detail["segments"])
+            for f in out.flags
+            if f.code == "land_counted_twice"
+        } == expected
+        assert out.ledger["total_route_a"] == pytest.approx(700 + check.total)
 
 
 def _corporate(included: bool = True) -> llc.LandBlock:
@@ -635,6 +834,28 @@ def test_household_land_plus_corporate_land_holding_the_same_homes() -> None:
     excluded = _compare(landlord_coverage=every_let, ledger_blocks=[_corporate(False)])
     assert "land_counted_twice" not in excluded.flag_codes()
     assert excluded.ledger["total_route_a"] == pytest.approx(800)
+
+
+def test_zero_landlord_share_covers_no_lets_even_when_named() -> None:
+    coverage = _coverage(0.0, covers=("company_let_homes",))
+    out = _compare(landlord_coverage=coverage, ledger_blocks=[_corporate()])
+    assert out.ledger["total_route_a"] == pytest.approx(600 + 300 * 0.9)
+    assert "land_counted_twice" not in out.flag_codes()
+    assert out.ledger["covers"][llc.HOUSEHOLD_BLOCK] == ["owner_occupied_homes"]
+    record = out.to_dict()["basis"]["landlord_coverage"]
+    assert record["covers"] == ["company_let_homes"]
+    assert record["effective_covers"] == []
+
+
+def test_full_landlord_share_includes_company_lets_by_default() -> None:
+    company = dataclasses.replace(_corporate(), covers=frozenset({"company_let_homes"}))
+    coverage = llc.LandlordCoverage(1.0, "illustrative")
+    out = _compare(landlord_coverage=coverage, ledger_blocks=[company])
+    (flag,) = [f for f in out.flags if f.code == "land_counted_twice"]
+    assert flag.detail["segments"] == ["company_let_homes"]
+    record = out.to_dict()["basis"]["landlord_coverage"]
+    assert record["covers"] == ["household_let_homes"]
+    assert record["effective_covers"] == ["company_let_homes", "household_let_homes"]
 
 
 def test_the_ledger_total_is_compared_on_the_same_basis() -> None:
