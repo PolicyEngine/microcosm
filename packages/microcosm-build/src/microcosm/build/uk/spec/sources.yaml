@@ -108,6 +108,224 @@ sources:
   loader: kernel:build_uk_frs_spine
   vintages:
   - vintage:uk_frs_2024_25
+- id: frs_2022_23_accounts
+  role: frs_raw_table
+  sha256: 2e43182bc49c545906426708369f629572f0440b416c445a346169a65eaff87b
+  byte_size: 2692352
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_adult
+  role: frs_raw_table
+  sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+  byte_size: 51634252
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+  vintage_authorities:
+  - id: uk_frs_2022_23
+    kind: survey_period
+    value: 2022
+- id: frs_2022_23_benefits
+  role: frs_raw_table
+  sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+  byte_size: 6756324
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_benunit
+  role: frs_raw_table
+  sha256: 1939203399d69cba4d8273863e08e97c9bb28eabae6dc2e044f5f0bdabcd47be
+  byte_size: 16640220
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_care
+  role: frs_raw_table
+  sha256: 98a96ab8ade0fb77d5b72b2f690fdb7dc1e47bc3dbaeb435477e0b8152815397
+  byte_size: 598556
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_child
+  role: frs_raw_table
+  sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+  byte_size: 4066162
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_chldcare
+  role: frs_raw_table
+  sha256: ec942021aff2e5d74d0a8684798cc4a23924ec08ba847ff3a8eb243d31d4ba17
+  byte_size: 392652
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_extchild
+  role: frs_raw_table
+  sha256: 092204e3d8b48d0d57e59d7db8a1418ed43a123702c80e3cd4428a1ec751bc2b
+  byte_size: 27556
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_househol
+  role: frs_raw_table
+  sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+  byte_size: 18030691
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_job
+  role: frs_raw_table
+  sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+  byte_size: 16125356
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_maint
+  role: frs_raw_table
+  sha256: 517e3ff20c36e2dd0f1c71c57ee4e4fb34da291d9524478e7c66aee0e70c3aa0
+  byte_size: 22166
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_mortgage
+  role: frs_raw_table
+  sha256: ce5a5ae778095605e8ca05b0467f4a90ffddb16dff41b148572350f6c3b6f6e3
+  byte_size: 946641
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_oddjob
+  role: frs_raw_table
+  sha256: 7244a0553717485918d57d419d903a59bf7920fbd5c557a3b7d8a52ee2715d83
+  byte_size: 8102
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_penprov
+  role: frs_raw_table
+  sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+  byte_size: 768810
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2022_23_pension
+  role: frs_raw_table
+  sha256: 010d211a2efef91bfd13a9be5fa6952d730cf285e9f59228a3b4f939544f5d70
+  byte_size: 1899915
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2022_23
+- id: frs_2023_24_accounts
+  role: frs_raw_table
+  sha256: fcbbbf4635113362a8da9ea66beb772405cd05329eed42b9179747e3d2bdc20f
+  byte_size: 1807868
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_adult
+  role: frs_raw_table
+  sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+  byte_size: 35333455
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+  vintage_authorities:
+  - id: uk_frs_2023_24
+    kind: survey_period
+    value: 2023
+- id: frs_2023_24_benefits
+  role: frs_raw_table
+  sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+  byte_size: 4836121
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_benunit
+  role: frs_raw_table
+  sha256: 521519052d246063a2419885938afe726173a3d52378f153b6da170eb893ecf3
+  byte_size: 21225182
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_care
+  role: frs_raw_table
+  sha256: 32511da3d0c656407f51552252e61908897ba38101c893799865430c50f4574f
+  byte_size: 412707
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_child
+  role: frs_raw_table
+  sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+  byte_size: 2922828
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_chldcare
+  role: frs_raw_table
+  sha256: bc58d92c59998b0b41ea29e796037cb114700ea17cebce92feee74e92162997f
+  byte_size: 273834
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_extchild
+  role: frs_raw_table
+  sha256: f26d9e9eb0540e30272200c45563f5018f0f8b83a4b093e6b2cd28077171e636
+  byte_size: 18674
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_househol
+  role: frs_raw_table
+  sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+  byte_size: 12402689
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_job
+  role: frs_raw_table
+  sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+  byte_size: 10865897
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_maint
+  role: frs_raw_table
+  sha256: c70fffb8cd48bab0baf061919e39d6b1846c913461d719266c29f64e98762ea4
+  byte_size: 15437
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_mortgage
+  role: frs_raw_table
+  sha256: 52ba952607df08be37186b0df67e4f16fdbd8cacd1cd54e82c412771b86e44b0
+  byte_size: 631780
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_oddjob
+  role: frs_raw_table
+  sha256: f9016a554fccbc751c1a1b49ebca19a70005271ab027181bd89396f5579123bd
+  byte_size: 5162
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_penprov
+  role: frs_raw_table
+  sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+  byte_size: 517620
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
+- id: frs_2023_24_pension
+  role: frs_raw_table
+  sha256: 2fa4db2132f6eaa9b3cce11ee08239644b4b2f59f07ecce2ba250932b39790db
+  byte_size: 1225847
+  loader: kernel:build_uk_frs_spine
+  vintages:
+  - vintage:uk_frs_2023_24
 - id: uk_ew_output_area_2021_support
   role: uk_atomic_area_support
   sha256: 1b0dec268be0141f03ec05dc3b55c13733cc2bb20be5e403d76d73c8e27dc797
@@ -428,6 +646,366 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: accounts
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: accounts_v2.tab
+    sha256: 2e43182bc49c545906426708369f629572f0440b416c445a346169a65eaff87b
+    size_bytes: 2692352
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benefits_v2.tab
+    sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+    size_bytes: 6756324
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benunit
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benunit_v2.tab
+    sha256: 1939203399d69cba4d8273863e08e97c9bb28eabae6dc2e044f5f0bdabcd47be
+    size_bytes: 16640220
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: care
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: care_v2.tab
+    sha256: 98a96ab8ade0fb77d5b72b2f690fdb7dc1e47bc3dbaeb435477e0b8152815397
+    size_bytes: 598556
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: chldcare
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: chldcare_v2.tab
+    sha256: ec942021aff2e5d74d0a8684798cc4a23924ec08ba847ff3a8eb243d31d4ba17
+    size_bytes: 392652
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: extchild
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: extchild_v2.tab
+    sha256: 092204e3d8b48d0d57e59d7db8a1418ed43a123702c80e3cd4428a1ec751bc2b
+    size_bytes: 27556
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: maint
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: maint_v2.tab
+    sha256: 517e3ff20c36e2dd0f1c71c57ee4e4fb34da291d9524478e7c66aee0e70c3aa0
+    size_bytes: 22166
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: mortgage
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: mortgage_v2.tab
+    sha256: ce5a5ae778095605e8ca05b0467f4a90ffddb16dff41b148572350f6c3b6f6e3
+    size_bytes: 946641
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: oddjob
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: oddjob_v2.tab
+    sha256: 7244a0553717485918d57d419d903a59bf7920fbd5c557a3b7d8a52ee2715d83
+    size_bytes: 8102
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: penprov_v2.tab
+    sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+    size_bytes: 768810
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: pension
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: pension_v2.tab
+    sha256: 010d211a2efef91bfd13a9be5fa6952d730cf285e9f59228a3b4f939544f5d70
+    size_bytes: 1899915
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: accounts
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: accounts_v2.tab
+    sha256: fcbbbf4635113362a8da9ea66beb772405cd05329eed42b9179747e3d2bdc20f
+    size_bytes: 1807868
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benefits_v2.tab
+    sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+    size_bytes: 4836121
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benunit
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benunit_v2.tab
+    sha256: 521519052d246063a2419885938afe726173a3d52378f153b6da170eb893ecf3
+    size_bytes: 21225182
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: care
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: care_v2.tab
+    sha256: 32511da3d0c656407f51552252e61908897ba38101c893799865430c50f4574f
+    size_bytes: 412707
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: chldcare
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: chldcare_v2.tab
+    sha256: bc58d92c59998b0b41ea29e796037cb114700ea17cebce92feee74e92162997f
+    size_bytes: 273834
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: extchild
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: extchild_v2.tab
+    sha256: f26d9e9eb0540e30272200c45563f5018f0f8b83a4b093e6b2cd28077171e636
+    size_bytes: 18674
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: maint
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: maint_v2.tab
+    sha256: c70fffb8cd48bab0baf061919e39d6b1846c913461d719266c29f64e98762ea4
+    size_bytes: 15437
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: mortgage
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: mortgage_v2.tab
+    sha256: 52ba952607df08be37186b0df67e4f16fdbd8cacd1cd54e82c412771b86e44b0
+    size_bytes: 631780
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: oddjob
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: oddjob_v2.tab
+    sha256: f9016a554fccbc751c1a1b49ebca19a70005271ab027181bd89396f5579123bd
+    size_bytes: 5162
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: penprov_v2.tab
+    sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+    size_bytes: 517620
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: pension
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: pension_v2.tab
+    sha256: 2fa4db2132f6eaa9b3cce11ee08239644b4b2f59f07ecce2ba250932b39790db
+    size_bytes: 1225847
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -705,6 +1283,78 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -787,6 +1437,66 @@ stages:
     - lone_parent_non_dependent_children_households
     - multi_family_households
     reciprocity_mismatch_tolerance: 3
+    grid_reverse_codes:
+    - code: 1
+      reverse: 1
+    - code: 2
+      reverse: 2
+    - code: 3
+      reverse: 7
+    - code: 4
+      reverse: 8
+    - code: 5
+      reverse: 9
+    - code: 6
+      reverse: 10
+    - code: 7
+      reverse: 3
+    - code: 8
+      reverse: 4
+    - code: 9
+      reverse: 5
+    - code: 10
+      reverse: 6
+    - code: 11
+      reverse: 11
+    - code: 12
+      reverse: 12
+    - code: 13
+      reverse: 13
+    - code: 14
+      reverse: 14
+    - code: 15
+      reverse: 16
+    - code: 16
+      reverse: 15
+    - code: 17
+      reverse: 17
+    - code: 18
+      reverse: 18
+    - code: 20
+      reverse: 20
+    truncated_reverse_rule:
+      vintages:
+      - '2022_23'
+      from_person: 6
+      doubly_cut_pairs: 'a pair numbered from_person or above whose cells both read SPOUSE stays a couple only where both are adults of one benefit unit; otherwise both cells are blanked'
+    blank_cells: 'after the parent-child rule, which settles a blank facing CHILD or PARENT by age, take the reverse of the pair''s other code'
+    parent_child_conflicts:
+      codes:
+      - 3
+      - 7
+      minimum_age_gap: 12
+      settles_against:
+      - 0
+      - 11
+      - 12
+      - 13
+      - 15
+      - 16
+      - 17
+      - 18
+      rule: 'a conflicting pair where one side records CHILD or PARENT and the other side records one of the codes settles_against (a sibling, a grandparent or grandchild, another relative or a non-relative, or nothing): the link stands, and both cells say so, where the parent is at least minimum_age_gap years older than the child; otherwise the declaring cell takes the reverse of the other side''s code. A pair where both sides record CHILD or PARENT keeps the claim whose ages fit, and is blanked where neither does. Every other conflicting pair, step, foster, in-law and partner links among them, is left to the reciprocity guard'
     documentation:
       frs_codes: "UK Data Service SN 9563 (DOI 10.5255/UKDA-SN-9563-1), FRS 2024-25 question instructions, Household Grid: Relationship; HRP definition in the FRS background information and methodology"
       ons_definitions: "ONS Families and households in the UK: 2025, Measuring the data and Glossary (family, dependent and non-dependent children, one-family, two or more unrelated adults, multi-family households)"
@@ -818,6 +1528,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -837,7 +1571,7 @@ stages:
   notes: "Ports FRS employment derivations. empstati codes 1-11 each map to the status their UKDS SN 9563 adult-table data-dictionary label names, as uk-data#526 does: 11 (Other Inactive) is OTHER_INACTIVE and only 9 (Permanently sick/disabled) is LONG_TERM_DISABLED. People outside adult.tab are CHILD; an adult with a blank or unknown code refuses the build. SOC2020 codes the SOC 2020 major group as 1000-9000 (0 undefined) and maps to policyengine-uk's SOC2020MajorGroup names (occupation_constants); it is the main job, or the last job for an adult not in work, since the FRS asks the employment questions of everyone who has ever worked (2024-25 question instructions, details of employment, p. 183; PDF p. 184). People outside adult.tab are NONE, and an adult with a blank or unknown SOC2020 code refuses the build (microcosm#1490). mjobsect, sic and soc2020 are direct-indexed and fail loudly if absent."
 - stage: frs_council_tax
   survey: Family Resources Survey 2024-25
-  source: 'Department for Work and Pensions Family Resources Survey 2024-25, UK Data Service SN 9563, DOI 10.5255/UKDA-SN-9563-1; local licensed 2024_25 tabs.; the Scottish Government''s CTAXBASE 2025 Band D equivalents and CTAS 2026 average Band D council tax by council area, and Scotland''s CTAXBASE 2024 chargeable dwellings and its second homes and empty properties at September 2024 (Second homes and empty properties in September 2025), via the vendored facts (scotgov_band_d_liability_facts.json)'
+  source: 'Department for Work and Pensions Family Resources Survey 2024-25, UK Data Service SN 9563, DOI 10.5255/UKDA-SN-9563-1; local licensed 2024_25 tabs.'
   grain: household
   artifacts:
   - role: frs_table
@@ -852,11 +1586,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
-  - role: scotgov_band_d_liability_facts
-    kind: public_aggregate_reference
-    resource: scotgov_band_d_liability_facts.json
-    format: json
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
     runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -870,31 +1623,8 @@ stages:
     - ctband
     - adulth == 1
     donor_filter: raw ctreb != 1 and ctannual > 0
-    missing: raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb != 1
+    missing: "raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb != 1; a vintage whose HOUSEHOL tab lacks CTPAID (2022-23, 2023-24) takes it from WHYNOCT, which the FRS asks exactly when no council tax is paid and no reduction is received: 3 where WHYNOCT gives a reason, else 1, blank where CTREB is 1 and in Northern Ireland (frs_spine.ctpaid_from_whynoct; María's ruling of 1 Dec 2026, microcosm#1765)"
     value: 'council tax before council tax reduction: CTANNUAL net of the Scottish water and sewerage charges ((CWATAMT1 + CSEWAMT1) x 52, at 0.65 where CTREB is 1; CWATAMTD where CWATAMT1 is not positive), plus CTREBAMT x 52 where CTREB is 1 and CTREBAMT > 0; a CTREB 1 household without a positive CTREBAMT takes the larger of its netted CTANNUAL and its cell mean'
-  - kind: verify_vendored_fact_resource
-    artifact_role: scotgov_band_d_liability_facts
-    resource: scotgov_band_d_liability_facts.json
-    feed_pin: chronicle_feed.json
-    record_sets:
-    - scotgov.ctaxbase2025.band_d_equivalents.y2024
-    - scotgov.ctas2026.band_d.fy2024
-    - scotgov.ctaxbase2024.chargeable_dwellings.scotland
-    - scotgov.second_homes_empty_properties_2025.second_homes.y2024
-    - scotgov.second_homes_empty_properties_2025.empty_properties.y2024
-    source_vintage: 'CTAXBASE 2025 Band D equivalents at September 2024; CTAS 2026 average Band D for 2024-25; CTAXBASE 2024 chargeable dwellings, and second homes and empty properties (6 months +) from Second homes and empty properties in September 2025, in Scotland at September 2024'
-    mapped_build_period: 2024
-    period_mapping: september_base_within_and_band_d_of_the_build_tax_year
-    require_before_source_read: true
-    runtime_sha256_required: true
-    fail_on_mismatch: true
-  - kind: level_scottish_council_tax
-    output: council_tax
-    households: raw gvtregno == 12 (Scotland)
-    level: 'the sum over Scotland''s 32 council areas of CTAXBASE 2025''s Band D equivalent dwellings before council tax reduction at September 2024 times CTAS 2026''s average Band D council tax for 2024-25, times Scotland''s main-residence share at September 2024: one less its second homes and its empty homes liable for council tax (empty more than 6 months) over its CTAXBASE 2024 chargeable dwellings, in dwellings, since no published table splits Band D equivalents by class'
-    stored: the Scottish households' council_tax after impute_cell_means, at the spine design weights
-    factor: level / stored, one factor on every Scottish household's council_tax; a frame with no Scottish bill to level keeps its bills as derived
-    weights: spine_design_weights
   - kind: derive
     output: council_tax_bill_provenance
     formula: 'first match: not_levied where raw gvtregno == 13 (Northern Ireland, which pays domestic rates), whatever branch its bill takes; else the branch derive_council_tax takes: missing where the bill is missing (raw ctannual < 0 or NaN, or ctannual == 0 with ctpaid == 1 and ctreb != 1); observed_gross where ctreb == 1 and ctrebamt > 0 (the reported reduction added back); unknown_reduction where ctreb == 1 (the larger of the netted ctannual and the cell mean); else observed_gross (the netted ctannual, kept at zero where ctannual == 0 and ctpaid != 1, as with ctpaid 2 and 3)'
@@ -903,7 +1633,7 @@ stages:
   - council_tax_bill_provenance
   nonnegative_outputs:
   - council_tax
-  notes: 'Re-reads raw househol.tab because spine council_tax_reported clips missing values. FRS 2024-25 CTANNUAL is the bill after discounts and council tax reduction, and the engine reads council_tax before the reduction, so a household reporting a reduction gets its CTREBAMT added back and the cells pool non-recipients only (uk-data#496/#499, microcosm#1095). Scottish water and sewerage charges are netted before cell means at the shares DWP''s CTANNUAL carries (the gross charges in full for non-recipients, 65% for reduction recipients); no-donor cells impute zero. A household where someone pays council tax (CTPAID 1) with no reported reduction and a zero CTANNUAL owes a bill, so it takes its cell mean as a missing bill does (microcosm#1278). The dead ct_mean.replace(-1, ...) branch is intentionally dropped. It also derives council_tax_bill_provenance, the branch each bill takes (not_levied in Northern Ireland, whatever its branch); it is dropped at the release boundary, and council_tax_localise alone reads it. Last, the Scottish bills are levelled with one factor to the Scottish Government''s own measure of the 2024-25 liability before council tax reduction (S2(a) of the November event-data plan, microcosm#1095; María''s signature of 2026-11-09): the sum over the 32 council areas of CTAXBASE 2025''s Band D equivalent dwellings before council tax reduction at September 2024, the middle of 2024-25, times CTAS 2026''s average Band D council tax for 2024-25, over the Scottish households'' bills at the spine design weights. Band D equivalents count dwellings after discounts and exemptions, as the bills do. The bound Scottish band stock (scotgov.council_tax_stock) already gives the household mix, so the level moves the bills'' amounts and no weight; obr.council_tax_scotland stays a held-out diagnostic. A frame with no Scottish bill to level keeps its bills as derived, and the stage receipt says so. The liability counts every chargeable dwelling, including about 21,600 second homes and 43,500 empty homes liable for council tax (empty more than 6 months) in September 2024, which no FRS household occupies (Scottish Government, Second Homes and Empty Properties in September 2025, from the councils'' CTAXBASE returns). So the level is the liability times Scotland''s main-residence share at September 2024: one less those dwellings over CTAXBASE 2024''s 2.60 million chargeable dwellings, about 97.5% (B11 of the November event-data plan''s PR3; Vahid''s second review of microcosm#1550; María''s signature of 2026-11-11). The share is taken in dwellings, since no published table splits Band D equivalents by class, and the stage receipt records the counts and the share. It nets out less than these dwellings'' whole liability: councils can charge second homes and long-term empty homes a premium of up to double the rate, and homes empty 6 months or less, also liable, are not counted.'
+  notes: 'Re-reads raw househol.tab because spine council_tax_reported clips missing values. FRS 2024-25 CTANNUAL is the bill after discounts and council tax reduction, and the engine reads council_tax before the reduction, so a household reporting a reduction gets its CTREBAMT added back and the cells pool non-recipients only (uk-data#496/#499, microcosm#1095). Scottish water and sewerage charges are netted before cell means at the shares DWP''s CTANNUAL carries (the gross charges in full for non-recipients, 65% for reduction recipients); no-donor cells impute zero. A household where someone pays council tax (CTPAID 1) with no reported reduction and a zero CTANNUAL owes a bill, so it takes its cell mean as a missing bill does (microcosm#1278). The dead ct_mean.replace(-1, ...) branch is intentionally dropped. It also derives council_tax_bill_provenance, the branch each bill takes (not_levied in Northern Ireland, whatever its branch); it is dropped at the release boundary, and council_tax_localise alone reads it. Scotland''s bills are levelled to the Scottish Government''s measure of the 2024-25 liability later, once, by stage scottish_council_tax_level, after the FRS years are aged (microcosm#1765).'
 - stage: frs_disability
   survey: Family Resources Survey 2024-25
   source: Department for Work and Pensions Family Resources Survey 2024-25, UK Data Service SN 9563, DOI 10.5255/UKDA-SN-9563-1; local licensed 2024_25 tabs. plus policyengine-uk DWP parameters.
@@ -958,6 +1688,54 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -1009,6 +1787,30 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   operations:
   - kind: read_tables
     format: tab
@@ -1123,6 +1925,126 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: child_v2.tab
+    sha256: aa8021773cc0418220dc9a0b15c52abf6aaf02b6970ec8762ea336160ee59925
+    size_bytes: 4066162
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: benefits_v2.tab
+    sha256: 5131b0b93889d5b2cd6671c0316944d4a4fe00822c75c286ec5c7ec347c194bc
+    size_bytes: 6756324
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: penprov_v2.tab
+    sha256: 05129610162ff08c0d4de4194951a3d2f18ba5c4bd99e81db5d150debbe91394
+    size_bytes: 768810
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: child
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: child_v2.tab
+    sha256: d6f356841434877cdbf1b06f5d3f2f60a670c5541b794c17a1a1a607ad292529
+    size_bytes: 2922828
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: benefits
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: benefits_v2.tab
+    sha256: 6e9bc1f8d527f427508fa38252cab89b5f77718ea1a461a1b9651755ce5e3946
+    size_bytes: 4836121
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: penprov
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: penprov_v2.tab
+    sha256: 90db3f8d857e26ac01b189a45581c5027fd014fc238df28867c535746adbece4
+    size_bytes: 517620
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   - role: employer_rate_bands
     kind: public_aggregate_reference
     resource: ashe_employer_pension_contribution_rates.json
@@ -1259,6 +2181,78 @@ stages:
     tax_year_start: 2024
     ukds_study_number: 9563
     doi: 10.5255/UKDA-SN-9563-1
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: adult_v2.tab
+    sha256: a2b719ae29e3dadcb052f6da2a024d0090e36688f047317aff71b7a37cdbec1e
+    size_bytes: 51634252
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: job_v2.tab
+    sha256: fadd8b6736875eeca7991e2f72e53579ee6eac17d063e025c0bef344f56dc2fc
+    size_bytes: 16125356
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2022_23'
+    locator: househol_v2.tab
+    sha256: 3ea802e555e49b708fd819b80227bce1121f4209db4e4d0be030adf3b04b5560
+    size_bytes: 18030691
+    runtime_sha256_required: true
+    tax_year_start: 2022
+    ukds_study_number: 9252
+    doi: 10.5255/UKDA-SN-9252-3
+  - role: frs_table
+    table: adult
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: adult_v2.tab
+    sha256: 15b90d76d21222b355cfd9010fab3a53cc9bc6f507689770730c8d74c46a71ad
+    size_bytes: 35333455
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: job
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: job_v2.tab
+    sha256: 57dc55ba4bbcfa7a7f76ec7e7c6ab1ad1a794a3ff9935311825d817bf4a36ce5
+    size_bytes: 10865897
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
+  - role: frs_table
+    table: househol
+    kind: licensed_microdata
+    format: tab
+    vintage: '2023_24'
+    locator: househol_v2.tab
+    sha256: 0b31904148ac39c4a664740f26b7e5b931e603f2a1dcad685e40a9ec3fcdd877
+    size_bytes: 12402689
+    runtime_sha256_required: true
+    tax_year_start: 2023
+    ukds_study_number: 9367
+    doi: 10.5255/UKDA-SN-9367-2
   - role: earnings_index
     kind: public_aggregate_reference
     resource: hmrc_uprating_engine_pins.json
@@ -1292,8 +2286,8 @@ stages:
     seed: 0
     salt: employment_income_other_spells
     earnings_index: gov.economic_assumptions.indices.obr.average_earnings
-    earnings_index_from: '2023-01-01'
-    earnings_index_to: '2024-01-01'
+    earnings_index_from: "1 January of the year before each FRS year's survey year (2023-01-01 for FRS 2024-25)"
+    earnings_index_to: "1 January of each FRS year's survey year (2024-01-01 for FRS 2024-25)"
     maximum_uprating_months: 24
   outputs:
   - employment_income_annual_share
@@ -1311,6 +2305,165 @@ stages:
   - contributory_benefits_annual_share
   rewrites: []
   notes: 'Describes each FRS adult''s 12 months before the interview beside the current income columns, which it never changes, so the HMRC income-band measures can read annual income while poverty, benefits and the published engine tax keep current income. HMRC counts income received over a tax year: a person who started, left or changed a job, or had a gap, sits in another HMRC band than current pay puts them in, or in none. Outputs: the share of the year paid at today''s employee pay and annual pay from other spells (chiefly a recent leaver''s last job), the same pair for self-employment, and the shares of the year a private pension started on retiring and contributory JSA, ESA and Incapacity Benefit started on leaving work were in payment; an annual amount is the current amount times its share plus the other spells. The State Pension needs none: policyengine-uk''s months_since_state_pension_age gives its share. Months come from CURRJOBM and JOB.WRKPREV for people in work (a person in work is never a leaver), the SAMESIT/SDEMP calendar only where it records a change, and LSTYR, LSTWRK1/2 or RETIRE1 for people out of work who worked in the last 12 months (NUMJOB2 and their last-job JOB rows); a leaving date 12 months or more before the interview gives none. A leaver''s pay is the last job''s usual gross pay (JOB.UGROSS, asked of people out of work who last worked in the previous 12 months, in respect of that job), scaled to the DV concept by the weighted job-level UGRSPAY/UGROSS ratio on current employees who report both and uprated by the pinned OBR average earnings index for the months since leaving; otherwise a donor''s weekly pay, drawn by GROSS4 weight from current employees in their first 24 months in the job within age band x sex x full- or part-time cells (sex dropped below 30 donors), on an identity-keyed uniform (seed 0, salt employment_income_other_spells). Self-employment keeps the whole year where SEJBLONG is one or more, (SEJBMTHS + 1)/12 under a year and at most the calendar''s self-employed months where self-employment is the activity today (the calendar records the main activity only, so a side business beside a job keeps its whole year); a ceased self-employed last job pays SEINCAMT (else PROFIT1, a loss as zero) for its SELWKS weeks; SEINCAM2 is already uprated to the interview by the FRS, so it is not uprated again. The receipt gives each source''s support as a band of distinct households, ratios only where three or more households carry them, and the exact zeros its stage gate reads.'
+- stage: frs_year_aging
+  survey: Family Resources Survey, each pooled survey year
+  source: 'Microcosm record ager (microcosm#1765) on policyengine-uk parameter levels pinned in frs_record_aging_engine_pins.json; the FRS spine''s own records, no publisher input'
+  grain: household+benunit+person
+  artifacts:
+  - role: record_aging_declaration
+    kind: public_aggregate_reference
+    resource: frs_record_aging.json
+    format: json
+    runtime_sha256_required: true
+  - role: record_aging_series
+    kind: public_aggregate_reference
+    resource: frs_record_aging_engine_pins.json
+    format: json
+    runtime_sha256_required: true
+  operations:
+  - kind: age_records_to_anchor
+    declaration: 'frs_record_aging.json'
+    pins: 'frs_record_aging_engine_pins.json'
+    entities:
+      person: person_id
+      benunit: benunit_id
+      household: household_id
+    row_year: 'each row''s FRS survey year, read off the vintage field of its id'
+    to_year: 'the anchor vintage''s survey year'
+    instant: '1 January of each survey year'
+    single_year: 'a frame of one FRS year is returned unchanged'
+    reason: 'Aging rewrites existing money columns in place: no rows move, no weights change, and a frame of one FRS year is returned unchanged.'
+  outputs: []
+  rewrites:
+  - rent_paid_as_boarder
+  - rent_paid_as_lodger
+  - employment_income
+  - self_employment_income
+  - trading_loss
+  - loss_relief
+  - ni_class_4_losses_brought_forward
+  - private_pension_income
+  - annuity_and_trust_income
+  - individual_savings_account_interest_income
+  - savings_interest_income
+  - dividend_income
+  - other_investment_income
+  - owned_company_income_share
+  - property_income
+  - maintenance_income
+  - spousal_maintenance_income
+  - miscellaneous_income
+  - private_transfer_income
+  - lump_sum_income
+  - student_loan_repayments
+  - statutory_sick_pay
+  - statutory_maternity_pay
+  - statutory_paternity_pay
+  - student_loans
+  - access_fund
+  - education_grants
+  - healthy_start_vouchers
+  - free_school_breakfasts
+  - free_school_fruit_veg
+  - free_school_meals
+  - council_tax_benefit_reported
+  - maintenance_expenses
+  - childcare_expenses
+  - personal_pension_contributions
+  - employee_pension_contributions
+  - pension_contributions_via_salary_sacrifice
+  - frs_bonus_amount
+  - frs_company_car_contribution
+  - child_benefit_reported
+  - income_support_reported
+  - housing_benefit_reported
+  - attendance_allowance_reported
+  - dla_sc_reported
+  - dla_m_reported
+  - iidb_reported
+  - carers_allowance_reported
+  - sda_reported
+  - afcs_reported
+  - ssmg_reported
+  - pension_credit_reported
+  - child_tax_credit_reported
+  - working_tax_credit_reported
+  - state_pension_reported
+  - winter_fuel_allowance_reported
+  - incapacity_benefit_reported
+  - universal_credit_reported
+  - pip_m_reported
+  - pip_dl_reported
+  - jsa_contrib_reported
+  - jsa_income_reported
+  - esa_contrib_reported
+  - esa_income_reported
+  - bsp_reported
+  - war_widows_pension_reported
+  - widowed_parents_allowance_reported
+  - adult_ema
+  - child_ema
+  - disabled_students_allowance_eligible_expenses
+  - hmrc_spi_pay
+  - hmrc_spi_unemployment_benefit_income
+  - hmrc_spi_incapacity_benefit_income
+  - ossben_identifiable_subset
+  - srp_regular_code5
+  - employer_pension_contributions
+  - employment_income_other_spells
+  - self_employment_income_other_spells
+  - frs_benunit_capital
+  - council_tax_reported
+  - council_tax_rebate
+  - water_and_sewerage_charges
+  - domestic_rates
+  - rent
+  - subrent
+  - mortgage_interest_repayment
+  - mortgage_capital_repayment
+  - structural_insurance_payments
+  - housing_service_charges
+  - external_child_payments
+  - council_tax
+  notes: 'Moves each pooled FRS year''s money to the anchor year''s prices and rates, record by record (microcosm#1765), after the last FRS stage that reads a year''s own rules and before the geographic clones, so every later stage sees one frame in the anchor year''s money. Each row reads its survey year off the vintage field of its id. Each declared money column is multiplied by its series'' level at 1 January of the anchor''s survey year over its level at 1 January of the row''s survey year: private income by the OBR series policyengine-uk projects it with, each benefit by its own uprating (the September CPI uprating, the triple lock, Universal Credit''s standard allowance, or a rate frozen over the pinned years), rent by social or private rents by tenure, water by nation, council tax by each nation''s official average Band D (Northern Ireland''s rates by CPI), and amounts with no pinned rate of their own by CPI. frs_record_aging.json declares every column the FRS stages write before it, per table, as aged or exempt (ids, codes, flags, counts, hours and shares), and the ager refuses any other column; its series'' levels are policyengine-uk parameters pinned per survey year in frs_record_aging_engine_pins.json. A frame of one FRS year is returned unchanged, so a one-year build''s values do not move. The evidence gives the years, each table''s column series and each (series, year) factor; no row count.'
+- stage: scottish_council_tax_level
+  survey: Family Resources Survey, each pooled survey year
+  source: 'the Scottish Government''s CTAXBASE 2025 Band D equivalents and CTAS 2026 average Band D council tax by council area, and Scotland''s CTAXBASE 2024 chargeable dwellings and its second homes and empty properties at September 2024 (Second homes and empty properties in September 2025), via the vendored facts (scotgov_band_d_liability_facts.json)'
+  grain: household
+  artifacts:
+  - role: 'scotgov_band_d_liability_facts'
+    kind: 'public_aggregate_reference'
+    resource: 'scotgov_band_d_liability_facts.json'
+    format: 'json'
+    runtime_sha256_required: true
+  operations:
+  - kind: verify_vendored_fact_resource
+    artifact_role: 'scotgov_band_d_liability_facts'
+    resource: 'scotgov_band_d_liability_facts.json'
+    feed_pin: 'chronicle_feed.json'
+    record_sets:
+    - 'scotgov.ctaxbase2025.band_d_equivalents.y2024'
+    - 'scotgov.ctas2026.band_d.fy2024'
+    - 'scotgov.ctaxbase2024.chargeable_dwellings.scotland'
+    - 'scotgov.second_homes_empty_properties_2025.second_homes.y2024'
+    - 'scotgov.second_homes_empty_properties_2025.empty_properties.y2024'
+    source_vintage: 'CTAXBASE 2025 Band D equivalents at September 2024; CTAS 2026 average Band D for 2024-25; CTAXBASE 2024 chargeable dwellings, and second homes and empty properties (6 months +) from Second homes and empty properties in September 2025, in Scotland at September 2024'
+    mapped_build_period: 2024
+    period_mapping: 'september_base_within_and_band_d_of_the_build_tax_year'
+    require_before_source_read: true
+    runtime_sha256_required: true
+    fail_on_mismatch: true
+  - kind: level_scottish_council_tax
+    output: 'council_tax'
+    households: 'region == SCOTLAND'
+    level: 'the sum over Scotland''s 32 council areas of CTAXBASE 2025''s Band D equivalent dwellings before council tax reduction at September 2024 times CTAS 2026''s average Band D council tax for 2024-25, times Scotland''s main-residence share at September 2024: one less its second homes and its empty homes liable for council tax (empty more than 6 months) over its CTAXBASE 2024 chargeable dwellings, in dwellings, since no published table splits Band D equivalents by class'
+    stored: 'the Scottish households'' council_tax as frs_council_tax derives it and frs_year_aging ages it, at the spine design weights'
+    factor: 'level / stored, one factor on every Scottish household''s council_tax; a frame with no Scottish bill to level keeps its bills as derived; it runs once, after the FRS years are aged, so a build that pools FRS years levels every year''s bills together (microcosm#1765)'
+    weights: 'spine_design_weights'
+  outputs: []
+  rewrites:
+  - council_tax
+  notes: 'Levels Scotland''s council tax bills once, right after frs_year_aging, so a build that pools FRS years levels every year''s bills together in the anchor year''s money; a one-year build levels the bills frs_council_tax derives, as that stage did before (microcosm#1765). The Scottish bills are levelled with one factor to the Scottish Government''s own measure of the 2024-25 liability before council tax reduction (S2(a) of the November event-data plan, microcosm#1095; María''s signature of 2026-11-09): the sum over the 32 council areas of CTAXBASE 2025''s Band D equivalent dwellings before council tax reduction at September 2024, the middle of 2024-25, times CTAS 2026''s average Band D council tax for 2024-25, over the Scottish households'' bills at the spine design weights. Band D equivalents count dwellings after discounts and exemptions, as the bills do. The bound Scottish band stock (scotgov.council_tax_stock) already gives the household mix, so the level moves the bills'' amounts and no weight; obr.council_tax_scotland stays a held-out diagnostic. A frame with no Scottish bill to level keeps its bills as derived, and the stage receipt says so. The liability counts every chargeable dwelling, including about 21,600 second homes and 43,500 empty homes liable for council tax (empty more than 6 months) in September 2024, which no FRS household occupies (Scottish Government, Second Homes and Empty Properties in September 2025, from the councils'' CTAXBASE returns). So the level is the liability times Scotland''s main-residence share at September 2024: one less those dwellings over CTAXBASE 2024''s 2.60 million chargeable dwellings, about 97.5% (B11 of the November event-data plan''s PR3; Vahid''s second review of microcosm#1550; María''s signature of 2026-11-11). The share is taken in dwellings, since no published table splits Band D equivalents by class, and the stage receipt records the counts and the share. It nets out less than these dwellings'' whole liability: councils can charge second homes and long-term empty homes a premium of up to double the rate, and homes empty 6 months or less, also liable, are not counted.'
 - stage: geographic_expand
   survey: Family Resources Survey 2024-25
   source: Microcosm structural operator (microcosm#931); the FRS spine's own households, no publisher input
@@ -2225,6 +3378,18 @@ stages:
     - main_source
     - has_pay
     - has_trade
+  - kind: redraw_dominant_spi_identity_draws
+    leaves: "the stage-1 leaves drawn at identity-keyed uniforms, those without an FRS analogue"
+    unit: "one source household's copies in one geographic clone"
+    share: "the copies' drawn mass of a leaf (the absolute draw times the prior weight) over the clone's drawn mass of that leaf, without the reserved band carriers"
+    maximum_copy_share: 0.5
+    minimum_carrying_copies: 20
+    tries: 8
+    salt: "spi_stage1:<target>:quantile:redraw<n>"
+    rows: "the eligible recipients of a dominant copy: drawn recipients other than reserved band carriers, whose leaves the band pool draws again; their sign uniforms and the located leaves' uniforms stay, and the forest draws each joint vector again whole"
+    fallback: "after the last try a copy still dominant keeps the draw at which its largest share was smallest; the rule never refuses"
+    reason: "an identity-drawn leaf carries nothing of the twin, so one copy's extreme draw there is chance alone, and it can carry a column's input mass on its own"
+    receipt: "the copies drawn again and the copies still dominant after the rule, in distinct source households (rounded), and the leaves that made a copy dominant; no share, value or id"
   - kind: resample_band_donor_leaves
     carrier_column: person_is_spi_income_band_carrier
     band_column: spi_income_band_donor_lower_bound
@@ -6604,7 +7769,7 @@ stages:
       seed: 0
   outputs:
   - would_claim_uc_at_legacy_closure
-  notes: Ports uk-data#534 (a draft, at c67077a66; uk-data#492) at the spine's design weights (microcosm#1095). policyengine-uk 2.128.0 (pe-uk#2119) moves a family off a legacy benefit DWP has closed (tax credits from 2025-26) and takes its other legacy awards away; the family then claims Universal Credit if would_claim_uc or would_claim_uc_at_legacy_closure is true, and the engine's default for the second, true, put every such family on Universal Credit. The stage runs after uc_take_up, the last writer of would_claim_uc (uc_capital_coherence is the last writer of universal_credit_reported), and before pension_credit_take_up and CGT cloning, so every SPI benefit unit draws on its own final receipts and every clone carries its source's draw. A benefit unit whose claimant or partner reports Universal Credit, a unit whose would_claim_uc is true, and a unit whose claimant and partner report none of the six legacy means-tested benefits (child_tax_credit, working_tax_credit, housing_benefit, esa_income, income_support and jsa_income, each read as the claimant's or partner's <benefit>_reported above 0, is_claimant_or_partner) is true, the engine's default. Only the claimant's and partner's reports count, since policyengine-uk 2.146.0 (pe-uk#2549) closes an award through its owners, so an award another member claims in their own right closes on its own and does not move the family. Every other unit is drawn at (r - p) / (1 - p), clipped to [0, 1], where r is DWP's claimed / (claimed + did not claim) for the unit's combination of legacy benefits (the all-households rate where DWP reports none; households still in progress are left out) and p is the combination's share of Great Britain's such units whose would_claim_uc is true, at the stage's household weights mapped to benefit units (uk-data#534's p is unweighted, as its draw precedes calibration; María's rulings of 2026-10-16 and 2026-10-17); the probability applies to the combination's units in Northern Ireland too, since DWP's rates cover Great Britain. So, in expectation, the weighted share of Great Britain's drawn units claiming at the closure in each combination is DWP's rate wherever p is at most r; where p exceeds it the probability is 0 and the receipt flags the combination (rate_unreachable), never p itself. Two limits carry over from uk-data#534. The drawn cohort includes units on the Pension Credit route, whose legacy benefits policyengine-uk does not close, and DWP's rates count every household sent a notice, entitled to Universal Credit or not. The uniform reads an identity-keyed stream on benunit_id.
+  notes: 'Ports uk-data#534 (a draft, at c67077a66; uk-data#492) at the spine''s design weights (microcosm#1095). policyengine-uk 2.128.0 (pe-uk#2119) moves a family off a legacy benefit DWP has closed (tax credits from 2025-26) and takes its other legacy awards away; the family then claims Universal Credit if would_claim_uc or would_claim_uc_at_legacy_closure is true, and the engine''s default for the second, true, put every such family on Universal Credit. The stage runs after uc_take_up, the last writer of would_claim_uc (uc_capital_coherence is the last writer of universal_credit_reported), and before pension_credit_take_up and CGT cloning, so every SPI benefit unit draws on its own final receipts and every clone carries its source''s draw. A benefit unit whose claimant or partner reports Universal Credit, a unit whose would_claim_uc is true, and a unit whose claimant and partner report none of the six legacy means-tested benefits (child_tax_credit, working_tax_credit, housing_benefit, esa_income, income_support and jsa_income, each read as the claimant''s or partner''s <benefit>_reported above 0, is_claimant_or_partner) is true, the engine''s default. Only the claimant''s and partner''s reports count, since policyengine-uk 2.146.0 (pe-uk#2549) closes an award through its owners, so an award another member claims in their own right closes on its own and does not move the family. Every other unit is drawn at (r - p) / (1 - p), clipped to [0, 1], where r is DWP''s claimed / (claimed + did not claim) for the unit''s combination of legacy benefits (the all-households rate where DWP reports none; households still in progress are left out) and p is the combination''s share of Great Britain''s such units whose would_claim_uc is true, at the stage''s household weights mapped to benefit units (uk-data#534''s p is unweighted, as its draw precedes calibration; María''s rulings of 2026-10-16 and 2026-10-17); the probability applies to the combination''s units in Northern Ireland too, since DWP''s rates cover Great Britain. So, in expectation, the weighted share of Great Britain''s drawn units claiming at the closure in each combination is DWP''s rate wherever p is at most r; where p exceeds it the probability is 0 and the receipt flags the combination (rate_unreachable), never p itself. Two limits carry over from uk-data#534. The drawn cohort includes units on the Pension Credit route, whose legacy benefits policyengine-uk does not close, and DWP''s rates count every household sent a notice, entitled to Universal Credit or not. The uniform reads an identity-keyed stream on benunit_id. In a pooled spine every FRS year''s units take the same rates: the extract is cumulative and has no point for each survey year, so an older year''s legacy receipt is read as the anchor year''s is (María''s ruling of 1 December 2026, microcosm#1765).'
 - stage: pension_credit_take_up
   survey: Family Resources Survey 2024-25
   source: 'DWP Income-related benefits: estimates of take-up, financial year ending 2024 (Pension Credit caseload take-up by component), applied to PolicyEngine-UK pre-take-up Pension Credit entitlement after the SPI income chain.'

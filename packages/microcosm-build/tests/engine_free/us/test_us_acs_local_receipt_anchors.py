@@ -25,6 +25,11 @@ from microcosm.build.us_runtime.acs_pums import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column, with_optional_acs_spine
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 pytest.importorskip("microunit")  # sanctioned tax-unit constructor (us extra)
 
@@ -46,6 +51,7 @@ def _household(serialno: str, persons: int, **overrides: object) -> dict:
         "NP": persons,
         "ADJHSG": 1_000_000,
         "TEN": 3,
+        "BDSP": 2,
         "RNTP": 1_000,
         "GRNTP": 1_200,
         "TAXAMT": None,
@@ -101,7 +107,9 @@ def _person(serialno: str, sporder: int, relationship: int, **overrides) -> dict
 _HOUSEHOLDS = [
     _household("A", 3, WGTP=10, FS=1),
     _household("B", 2, WGTP=20, FS=2),
-    _household("C", 1, WGTP=0, TYPEHUGQ=3, TEN=None, RNTP=None, GRNTP=None, FS=None),
+    _household(
+        "C", 1, WGTP=0, TYPEHUGQ=3, TEN=None, BDSP=None, RNTP=None, GRNTP=None, FS=None
+    ),
     _household("D", 3, WGTP=30, FS=1),
     _household("E", 1, WGTP=40, FS=2),
     _household("F", 2, WGTP=50, FS=1),
@@ -818,3 +826,30 @@ def test_gate_requires_origin_tags_and_readable_sources(pooled, anchored) -> Non
         _with_spm_unit(pooled, spm_unit), receipt=anchored[1]
     )
     assert "['receives_snap'] are absent" in gate.failures[0]
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the anchored fixture, measured before the
+#: anchor stopped copying every table. microcosm#2052 maps the ACS bedroom
+#: count onto the fixture's households, which moves it; main's code, which
+#: copies every table, gives the same value.
+_ANCHORED_RESULT_SHA256 = (
+    "2840e01f84fdf04e4a82b4bb080590e68778aa8f6811dafdcc0fa14cdd098447"
+)
+
+
+def test_snap_anchor_result_shares_the_inputs_unchanged_columns(transferred) -> None:
+    frame = with_receipts(transferred)
+    result, _ = with_acs_local_snap_receipt_anchor(frame)
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_snap_anchor_result_contents_are_unchanged(transferred) -> None:
+    result, _ = with_acs_local_snap_receipt_anchor(with_receipts(transferred))
+
+    assert frame_contents_sha256(result) == _ANCHORED_RESULT_SHA256

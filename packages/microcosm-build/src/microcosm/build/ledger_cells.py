@@ -19,6 +19,10 @@ a state total beside a row of another source can all bind one cell.
   surfaces keep should stand for one that a surface drops. Then the smallest
   fact id chooses, so feed order never does.
 
+A country may pass its own cell (``cell``): a key that a country reads
+from a spec, such as what its materializer builds, where and when. A spec
+with no such key is not read. The default is :func:`ledger_cell`.
+
 Two spellings of one population are one cell. A filter whose value
 restricts nothing (``all``, or empty; :func:`restricts_nothing`) is not part
 of a cell, so a fact that states ``income_range=all`` and a fact that leaves
@@ -144,21 +148,24 @@ def ledger_cell(spec: TargetSpec) -> LedgerCell | None:
 
 def ledger_cell_conflicts(
     specs: Iterable[TargetSpec],
+    *,
+    cell: Callable[[TargetSpec], LedgerCell | None] | None = None,
 ) -> tuple[LedgerCellConflict, ...]:
     """Each cell whose targets give different values, in cell order.
 
-    A spec with no cell is not read.
+    A spec with no cell is not read. ``cell`` gives a spec's cell; the
+    default is :func:`ledger_cell`.
     """
 
     specs = tuple(specs)
     conflicts = []
-    for cell, positions in sorted(_positions_by_cell(specs).items()):
+    for key, positions in sorted(_positions_by_cell(specs, cell).items()):
         cell_specs = [specs[index] for index in positions]
         if values_agree(spec.value for spec in cell_specs):
             continue
         conflicts.append(
             LedgerCellConflict(
-                cell=cell,
+                cell=key,
                 facts=tuple(sorted({_fact(spec) for spec in cell_specs})),
                 specs=tuple(sorted(spec.name for spec in cell_specs)),
             )
@@ -170,13 +177,15 @@ def one_target_per_ledger_cell(
     specs: Iterable[TargetSpec],
     *,
     prefer: Callable[[TargetSpec], Any] | None = None,
+    cell: Callable[[TargetSpec], LedgerCell | None] | None = None,
 ) -> tuple[TargetSpec, ...]:
     """The specs with one target for each cell, in their order.
 
     Where the targets of one cell give one value, the one of the smallest
     ``prefer`` key stays, then of the smallest fact id and spec name, and
     :data:`ALSO_GIVEN_BY_KEY` names the other facts of the cell. A spec with
-    no cell stays as it is.
+    no cell stays as it is. ``cell`` gives a spec's cell; the default is
+    :func:`ledger_cell`.
 
     Raises:
         LedgerCellConflictError: If the targets of a cell give different
@@ -185,7 +194,7 @@ def one_target_per_ledger_cell(
     """
 
     specs = tuple(specs)
-    conflicts = ledger_cell_conflicts(specs)
+    conflicts = ledger_cell_conflicts(specs, cell=cell)
     if conflicts:
         named = "; ".join(
             _describe(conflict) for conflict in conflicts[:_CONFLICTS_NAMED]
@@ -197,7 +206,7 @@ def one_target_per_ledger_cell(
         )
     kept: dict[int, TargetSpec] = {}
     dropped: set[int] = set()
-    for positions in _positions_by_cell(specs).values():
+    for positions in _positions_by_cell(specs, cell).values():
         if len(positions) < 2:
             continue
         first, *others = sorted(
@@ -285,12 +294,16 @@ def one_row_per_cell[Row](
     return tuple((rows[index], kept[index]) for index in sorted(kept))
 
 
-def _positions_by_cell(specs: tuple[TargetSpec, ...]) -> dict[LedgerCell, list[int]]:
+def _positions_by_cell(
+    specs: tuple[TargetSpec, ...],
+    cell: Callable[[TargetSpec], LedgerCell | None] | None = None,
+) -> dict[LedgerCell, list[int]]:
+    key_of = ledger_cell if cell is None else cell
     by_cell: dict[LedgerCell, list[int]] = {}
     for index, spec in enumerate(specs):
-        cell = ledger_cell(spec)
-        if cell is not None:
-            by_cell.setdefault(cell, []).append(index)
+        key = key_of(spec)
+        if key is not None:
+            by_cell.setdefault(key, []).append(index)
     return by_cell
 
 
@@ -333,6 +346,10 @@ def values_agree(values: Iterable[float]) -> bool:
 
 def _describe(conflict: LedgerCellConflict) -> str:
     cell = dict(conflict.cell)
+    if "ledger_measure_concept" not in cell:
+        # A cell that a country passes: its fields that hold a value.
+        fields = ", ".join(f"{key}={value}" for key, value in conflict.cell if value)
+        return f"{fields}, from facts {list(conflict.facts[:3])}"
     filters = ", ".join(
         f"{key.removeprefix(LEDGER_FILTER_PREFIX)}={value}"
         for key, value in conflict.cell

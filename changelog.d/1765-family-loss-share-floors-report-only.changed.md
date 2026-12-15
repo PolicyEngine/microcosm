@@ -1,0 +1,1 @@
+The UK local solve's family loss-share floors are now report-only. The solve's receipt still records each floored family's share of the loss and whether it meets its floor, but a family under its floor no longer stops the solve: the fit gate judges the family's rows. `assert_uk_family_loss_share_floors` is now `uk_family_loss_share_floor_receipt` (#1765).

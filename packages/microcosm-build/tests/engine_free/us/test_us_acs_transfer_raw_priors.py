@@ -39,10 +39,13 @@ year ahead of ``health_savings_account_ald``, and the components ahead of
 ``farm_rent_income`` and ``estate_income_would_be_qualified``, in the order
 production's declared ACS plan draws them. These tests pin that:
 
-- the outputs are byte-identical to what e89769879c (main before #1667)
-  produced on this fixture, in memory and banked. At e89769879c the in-memory
-  path fitted every target and then predicted, while the banked path already
-  drew target by target;
+- the outputs are byte-identical to the digests recorded on this fixture with
+  scikit-learn 1.9.1 and quantile-forest 1.5.0 (microcosm#1691), in memory
+  and banked. Before that they were recorded with quantile-forest 1.4.2
+  (microcosm#1893), and until then they were what e89769879c (main before
+  #1667) produced under scikit-learn 1.8.0,
+  where the in-memory path fitted every target and then predicted, while the
+  banked path already drew target by target;
 - they equal ``FitThenPredictQRF``'s outputs, the real model run the old
   in-memory way, on every platform;
 - every prior the chain feeds forward is byte-equal to the earlier raw draw,
@@ -89,13 +92,11 @@ production's declared ACS plan draws them. These tests pin that:
   subset and of every target after the passive subset (around the year in
   the tax-unit family, which draws no passive subset). It rebuilds those,
   loads the passive subset (the year) right after a miss and after an
-  earlier one, and draws every later target (two in declared batch 5) on
-  the loaded raw draw, on rows where the export changes it. So does, in
-  each batch with two or more targets after the passive subset (declared
-  batch 5), a retry from a bank that lacks only their checkpoints, as when
-  a run stops right after writing the passive subset's: it rebuilds no
-  earlier target and draws each later target, in turn, on the loaded raw
-  passive draw, on rows where the export changes it;
+  earlier one, and draws every later target on the loaded raw draw. Where
+  two or more targets follow the passive subset, a prefix retry rebuilds
+  only those targets. Two alternate layouts of the same person batch
+  exercise both retries, and an alternate tax-unit layout moves a gain
+  between the year and the HSA deduction;
 - the ACS local lane's run of the declared batch that holds
   ``partnership_income`` draws every later target on the raw partnership
   draws, in memory and banked, while the export zeroes some of them in each
@@ -104,19 +105,27 @@ production's declared ACS plan draws them. These tests pin that:
   the snapped year, the zeroed components or the zeroed partnership earnings
   alone draws different later targets.
 
-QRF draws are bitwise reproducible only within one platform (see
-``docs/graph-qrf-cross-platform.md``), so e89769879c's digests are kept per
-operating system and machine. The two ``*_reproduces_pre_1667_bytes`` tests
-run only where both the platform and the installed versions of the libraries
-that compute the draws (``_RECORDED_DEPENDENCIES``) match the recording, and
-skip elsewhere. Only macOS arm64 is recorded. Every other test runs on every
-platform.
+scikit-learn 1.9 changed the imputed farm rent, the estate-income flag and
+the tax unit's mortgage balance, origination year and HSA deduction on this
+fixture (the sign classifier's ``HistGradientBoostingClassifier`` bins its
+inputs at new edges, scikit-learn PR 29641, and some tree splits moved), so
+the digests were recorded again. quantile-forest 1.5.0 then moved 22 of the
+1,200 farm rents, 23 of the 600 mortgage balances and 4 of the 600 HSA
+deductions by floating-point rounding alone (at most 4.4e-16 of the value,
+none between zero and non-zero), so they were recorded once more.
+QRF draws are bitwise reproducible only
+within one platform (see ``docs/graph-qrf-cross-platform.md``), so the
+digests are kept per operating system and machine. The two
+``*_reproduces_the_recorded_bytes`` tests run only where both the platform and
+the installed versions of the libraries that compute the draws
+(``_RECORDED_DEPENDENCIES``) match the recording, and skip elsewhere. Those
+versions must be the ones ``uv.lock`` holds, so a lock change that moves one of
+them fails here until the digests are recorded again. Only macOS arm64 is
+recorded. Every other test runs on every platform.
 
 A change that is meant to move these outputs records new digests from its own
-code, says why the outputs move, and renames what here says the digests come
-from e89769879c (this text, ``_PRE_1667_DIGESTS``, ``_pre_1667_digests`` and
-the ``*_reproduces_pre_1667_bytes`` tests). Any other change must leave them
-passing.
+code, says why the outputs move, and updates what this text says the digests
+come from. Any other change must leave them passing.
 """
 
 from __future__ import annotations
@@ -153,6 +162,7 @@ from microcosm.build.us_runtime.us_late_producer_registry import (
     CANONICAL_US_LATE_TRANSFER_GROUPS,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.locked_versions import locked_versions
 from test_support.microcosm_build.qrf_chain_doubles import (
     FitThenPredictQRF,
     table_bytes_digest,
@@ -176,16 +186,17 @@ from test_support.microcosm_build.qrf_raw_priors import (
 )
 
 # ---------------------------------------------------------------------------
-# e89769879c's output digests, by platform
+# The recorded output digests, by platform
 # ---------------------------------------------------------------------------
 
-#: ``table_bytes_digest`` of each output table, from e89769879c's
-#: ``transfer_acs_inputs`` on this fixture, in memory and banked alike.
-_PRE_1667_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
+#: ``table_bytes_digest`` of each output table, from ``transfer_acs_inputs``
+#: with scikit-learn 1.9.1 and quantile-forest 1.5.0 on this fixture, in memory
+#: and banked alike.
+_RECORDED_DIGESTS: dict[tuple[str, str], dict[str, str]] = {
     ("Darwin", "arm64"): {
-        "person": "b395e4936e76c677c6100cc0391d4ea1008717e614a4fb7cbffcf6ca93ea265c",
+        "person": "b01028e55f2410eacbd196f1b967d89682d35015eb6f4d37be2dbf3adcf4079b",
         "household": "548c8ba27511a28ea1b2a9717a296730aa4dc677f2010ad423e928d2d5172499",
-        "tax_unit": "3434b12b368aaa7221793b95e8d66a056a9e1565b4a152570a08013ea3dc50f3",
+        "tax_unit": "07e8ae692d9c6f80610bfd1573978a48329c4dc5847b78aef2b860026a8f91e6",
     },
 }
 
@@ -194,31 +205,42 @@ _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.8.0",
-    "quantile-forest": "1.4.2",
+    "scikit-learn": "1.9.1",
+    "quantile-forest": "1.5.0",
 }
 
 #: The component the estate flag follows in the fixture.
 _PARTNERSHIP = "partnership_self_employment_net_earnings"
 
 
-def _pre_1667_digests() -> dict[str, str]:
+def _recorded_digests() -> dict[str, str]:
     """This platform's recorded digests, or a skip where they do not apply."""
 
     here = (platform.system(), platform.machine())
-    recorded = _PRE_1667_DIGESTS.get(here)
+    recorded = _RECORDED_DIGESTS.get(here)
     if recorded is None:
         pytest.skip(
-            f"e89769879c's digests were recorded on {sorted(_PRE_1667_DIGESTS)}, "
+            f"The digests were recorded on {sorted(_RECORDED_DIGESTS)}, "
             f"not {here}; the in-process comparisons cover this platform."
         )
     installed = {name: version(name) for name in _RECORDED_DEPENDENCIES}
     if installed != _RECORDED_DEPENDENCIES:
         pytest.skip(
-            f"e89769879c's digests were recorded with {_RECORDED_DEPENDENCIES}, "
+            f"The digests were recorded with {_RECORDED_DEPENDENCIES}, "
             f"not {installed}; the in-process comparisons cover these versions."
         )
     return recorded
+
+
+def test_the_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record the digests again.
+
+    Where the installed versions differ from ``_RECORDED_DEPENDENCIES`` the
+    digest tests skip, so without this check a lock change would leave them
+    skipping on every platform.
+    """
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 # ---------------------------------------------------------------------------
@@ -335,20 +357,20 @@ def recorded_banked(
 
 
 # ---------------------------------------------------------------------------
-# Identity with main before #1667
+# Identity with the recorded digests
 # ---------------------------------------------------------------------------
 
 
-def test_raw_prior_transfer_reproduces_pre_1667_bytes(
+def test_raw_prior_transfer_reproduces_the_recorded_bytes(
     production: AcsTransferResult,
 ) -> None:
-    assert _table_digests(production) == _pre_1667_digests()
+    assert _table_digests(production) == _recorded_digests()
 
 
-def test_banked_raw_prior_transfer_reproduces_pre_1667_bytes(
+def test_banked_raw_prior_transfer_reproduces_the_recorded_bytes(
     banked: tuple[AcsTransferResult, AcsTransferResult],
 ) -> None:
-    expected = _pre_1667_digests()
+    expected = _recorded_digests()
     cold, resumed = banked
 
     assert _table_digests(cold) == expected
@@ -780,6 +802,10 @@ def test_mixed_bank_draws_rebuilt_targets_on_a_loaded_raw_draw(
 
 #: One planned batch: its entity, its (production) family name and its targets.
 _Batch = tuple[str, str, tuple[str, ...]]
+#: The whole batch and the fixture targets it shares, both in draw order.
+_RuntimeBatch = tuple[str, str, tuple[str, ...], tuple[str, ...]]
+_MixedReach = dict[_RuntimeBatch, tuple[str, dict[str, int]]]
+_PrefixReach = dict[_RuntimeBatch, dict[str, int]]
 
 
 class _PlanRecordedError(Exception):
@@ -1205,39 +1231,12 @@ def _assert_resume_after_the_pension(
     )
 
 
-def test_production_draws_the_fixture_targets_in_the_fixture_order(
+def _run_batch_layouts(
+    runtime_batches: Sequence[_RuntimeBatch],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The fixture's cases exist only where production chains the year ahead
-    # of the HSA deduction and the components ahead of the farm rent and the
-    # estate flag. Each batch is one chain; separate batches never condition
-    # on each other.
-    plans = _production_batches()
-    runtime_batches: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
-    for plan, batches in plans.items():
-        for entity, batch, targets in batches:
-            for chain in RAW_PRIOR_FIXTURE_FAMILIES.get(entity, {}).values():
-                shared = [target for target in chain if target in targets]
-                if not shared:
-                    continue
-                drawn = sorted(shared, key=targets.index)
-                assert drawn == shared, (
-                    f"the {plan} plans {drawn} in that order in {entity} batch "
-                    f"{batch!r}; the fixture chains {list(chain)}"
-                )
-                # The transfer's model-target order for the whole batch is
-                # the batch's order.
-                assert acs_transfer_module._model_target_names(targets) == targets
-                if len(shared) > 1:
-                    runtime_batches.add((entity, batch, targets, tuple(shared)))
-
-    # Stacked gap fill passes regime-evidence targets, so its plans were read
-    # at the transfer's first fit, after the widening.
-    assert any(
-        _regime_evidence(direction.target_families, stage="early_gap_fill")
-        for direction in stacked_gap_fill_plan()
-    )
+) -> tuple[list[str], Counter[str], _MixedReach, _PrefixReach]:
+    """Run each layout and retain its evidence even when plans reuse a name."""
 
     # The transfer draws each such batch whole at runtime, under its
     # production name, in memory and banked. The donor gets a supplemental
@@ -1251,14 +1250,15 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
     # Per loaded target, the rows where a last-target retry fed it to the
     # rebuilt fit with a value other than the one the cold run exported.
     loaded_unlike_export: Counter[str] = Counter()
-    # Per batch, the target a mixed retry loaded between rebuilt ones and,
+    # Per layout, the target a mixed retry loaded between rebuilt ones and,
     # per rebuilt target it fed, the rows where it fed a value other than the
     # one the cold run exported.
-    mixed_reach: dict[str, tuple[str, dict[str, int]]] = {}
-    # Per batch, the same rows for the retry that loads every target through
+    mixed_reach: _MixedReach = {}
+    # Per layout, the same rows for the retry that loads every target through
     # the passive subset and rebuilds only the targets after it.
-    prefix_reach: dict[str, dict[str, int]] = {}
-    for number, (entity, batch, targets, shared) in enumerate(sorted(runtime_batches)):
+    prefix_reach: _PrefixReach = {}
+    for number, layout in enumerate(runtime_batches):
+        entity, batch, targets, shared = layout
         recipient, donor = acs_raw_prior_fixture()
         observed: pd.Series | None = None
         if _OBSERVED_PENSION in targets[:-1]:
@@ -1360,16 +1360,14 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                 unlike = int((step.priors[prior].to_numpy() != export).sum())
                 loaded_unlike_export[prior] += unlike
 
-        # A retry from a mixed bank: the copy lacks the checkpoints of the
-        # first target, of the target right before the passive subset and of
-        # every target after the passive subset (the same around the
-        # second-to-last target where the batch draws none), as when earlier
-        # checkpoints are torn or corrupt and the run stopped after writing
-        # the passive subset's. The retry rebuilds the first target, loads
-        # any between, rebuilds the one before the passive subset, then loads
-        # the passive subset right after that miss and feeds it to every
-        # target it rebuilds later: two of them in declared batch 5.
-        cut = order.index(_PASSIVE) if _PASSIVE in order else len(order) - 2
+        # Drop the first checkpoint, the one before the passive subset (the
+        # origination year for tax units), and every one after it. The mixed
+        # retry must load that target after a miss and feed it to later fits.
+        cut = (
+            order.index(_PASSIVE)
+            if _PASSIVE in order
+            else order.index(ORIGINATION_YEAR)
+        )
         assert 1 < cut < len(order) - 1, order
         between = order[cut]
         steps = _resume_whole_batch(
@@ -1381,7 +1379,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
             root=tmp_path / f"mixed_{number}",
             monkeypatch=monkeypatch,
         )
-        mixed_reach[f"{entity} batch {batch!r}"] = (
+        mixed_reach[layout] = (
             between,
             _fed_unlike_export(steps, between, exported),
         )
@@ -1400,9 +1398,48 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                 root=tmp_path / f"prefix_{number}",
                 monkeypatch=monkeypatch,
             )
-            prefix_reach[f"{entity} batch {batch!r}"] = _fed_unlike_export(
-                steps, _PASSIVE, exported
-            )
+            prefix_reach[layout] = _fed_unlike_export(steps, _PASSIVE, exported)
+
+    return observed_runs, loaded_unlike_export, mixed_reach, prefix_reach
+
+
+def test_production_draws_the_fixture_targets_in_the_fixture_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The fixture's cases exist only where production chains the year ahead
+    # of the HSA deduction and the components ahead of the farm rent and the
+    # estate flag. Each batch is one chain; separate batches never condition
+    # on each other.
+    plans = _production_batches()
+    runtime_batches: set[_RuntimeBatch] = set()
+    for plan, batches in plans.items():
+        for entity, batch, targets in batches:
+            for chain in RAW_PRIOR_FIXTURE_FAMILIES.get(entity, {}).values():
+                shared = [target for target in chain if target in targets]
+                if not shared:
+                    continue
+                drawn = sorted(shared, key=targets.index)
+                assert drawn == shared, (
+                    f"the {plan} plans {drawn} in that order in {entity} batch "
+                    f"{batch!r}; the fixture chains {list(chain)}"
+                )
+                # The transfer's model-target order for the whole batch is
+                # the batch's order.
+                assert acs_transfer_module._model_target_names(targets) == targets
+                if len(shared) > 1:
+                    runtime_batches.add((entity, batch, targets, tuple(shared)))
+
+    # Stacked gap fill passes regime-evidence targets, so its plans were read
+    # at the transfer's first fit, after the widening.
+    assert any(
+        _regime_evidence(direction.target_families, stage="early_gap_fill")
+        for direction in stacked_gap_fill_plan()
+    )
+
+    observed_runs, loaded_unlike_export, mixed_reach, prefix_reach = _run_batch_layouts(
+        sorted(runtime_batches), tmp_path, monkeypatch
+    )
 
     # Post-PUF batch 3 draws the pension ahead of later targets, so the
     # observed case ran, in memory, banked and resumed from the bank.
@@ -1433,16 +1470,11 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         "fresh fit with a value the export changes; rows per loaded target: "
         f"{loaded_unlike_export}"
     )
-    # Each mixed retry fed the target it loaded between rebuilt ones (the
-    # passive subset, or the tax-unit family's year) to the later rebuilt
-    # fits, on some rows, with a raw draw the export changes there, and in
-    # some retry the loaded passive subset reached two or more rebuilt
-    # targets on such rows. So a retry that handed on that loaded target as
-    # the export changes it, after a miss or after a fresh fit, would fail
-    # the resume check above.
+    # Every layout must feed a loaded raw draw that differs from the export
+    # to a later fit. At least one mixed retry must load the passive subset.
     assert all(sum(rows.values()) for _loaded, rows in mixed_reach.values()), (
         "a mixed retry never fed its loaded target to a rebuilt fit with a "
-        "value the export changes; per batch (loaded, rows per rebuilt "
+        "value the export changes; per layout (loaded, rows per rebuilt "
         f"target): {mixed_reach}"
     )
     assert any(
@@ -1450,7 +1482,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         for loaded, rows in mixed_reach.values()
     ), (
         "no mixed retry fed the loaded passive subset to a rebuilt target with "
-        "a value the export changes; per batch (loaded, rows per rebuilt "
+        "a value the export changes; per layout (loaded, rows per rebuilt "
         f"target): {mixed_reach}"
     )
     # When any batch leaves two or more targets after the passive subset, a
@@ -1461,7 +1493,7 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
             for rows in prefix_reach.values()
         ), (
             "no retry that rebuilt only the targets after the passive subset fed "
-            "it to two or more of them with a value the export changes; per batch "
+            "it to two or more of them with a value the export changes; per layout "
             f"(rows per rebuilt target): {prefix_reach}"
         )
 
@@ -1487,6 +1519,47 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
                     f"the {name} no longer chains {list(expected_in_batch)} in one "
                     f"{entity} batch; revisit the fixture"
                 )
+
+
+def test_retries_keep_both_layouts_of_the_same_person_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ((entity, batch, targets),) = [
+        row
+        for row in _production_batches()["declared ACS plan"]
+        if row[0] == "person" and _PASSIVE in row[2]
+    ]
+    # Put farm rent and the partnership component after the passive subset
+    # so both layouts need the prefix retry. Only the line-32 order differs.
+    shared = (SELF_EMPLOYMENT_COMPONENTS[0], FARM_RENT, _PARTNERSHIP)
+    assert set(shared) <= set(targets)
+    layouts = [
+        (entity, batch, (shared[0], *line_32, _PASSIVE, *shared[1:]), shared)
+        for line_32 in (_LINE_32, _LINE_32[::-1])
+    ]
+    _, _, mixed, prefix = _run_batch_layouts(layouts, tmp_path, monkeypatch)
+    assert mixed.keys() == set(layouts)
+    assert prefix.keys() == set(layouts)
+
+
+def test_mixed_retry_loads_the_year_when_gain_precedes_hsa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ((entity, batch, targets),) = [
+        row
+        for row in _production_batches()["declared ACS plan"]
+        if row[0] == "tax_unit" and ORIGINATION_YEAR in row[2]
+    ]
+    gain = "unrecaptured_section_1250_gain"
+    order = list(targets)
+    order.remove(gain)
+    order.insert(order.index(HSA), gain)
+    shared = (MORTGAGE_BALANCE, ORIGINATION_YEAR, HSA)
+    layout = (entity, batch, tuple(order), shared)
+    _, _, mixed, _ = _run_batch_layouts([layout], tmp_path, monkeypatch)
+    loaded, rows = mixed[layout]
+    assert loaded == ORIGINATION_YEAR
+    assert rows[HSA] > 0
 
 
 #: The leaf the ACS local lane keeps at zero where ACS ``SEMP`` counts it.

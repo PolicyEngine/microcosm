@@ -36,7 +36,7 @@ Release gates may *fail* a certification on a held-out poverty regression;
 
 For raw survey margins, prefer an administrative source when one covers the
 same cell and concept — e.g. congressional-district income binds from
-`irs_soi.congressional_district_2022`, while ACS (the
+`irs_soi.congressional_district_2023`, while ACS (the
 `census_acs` source) supplies CD population and structure. Every US calibrated
 artifact compiles the same national + state + congressional-district target
 registry (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);
@@ -123,16 +123,22 @@ ACS-local release within 0.12% of Colorado's SOI returns and AGI while
 holding 24% of Colorado's SOI AGI above $1M. IRS SOI Historic Table 2
 publishes each state's returns and AGI in ten AGI classes, including
 $500k–$1M and $1M+ separately. `_soi_reference_from_fact` rescues those
-bands from the cross-period refusal and `_rebase_soi_state_agi_bands`
-binds them:
+bands from the cross-period refusal. Since microcosm#1760 they are the
+members of a declared partition of the state total,
+`historic_table_2_state_agi_bands` in `us/cross_grain_declarations.json`,
+which the one call over the SOI levels runs (`_state_agi_band_partitions`;
+[US target nesting](us-target-nesting.md), "Rows 1 to 3 in the one call"):
 
 - **Which rows.** `return_count` and `adjusted_gross_income` from the
   per-state HT2 AGI record sets (`irs_soi.<ty>.historic_table_2.state_agi.<st>`),
   all filing statuses, bands from
-  `US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND` ($100,000) up. The floor is the
-  national size-of-AGI floor for the same reason: the SOI slice materializer
-  counts every tax unit in a band, filer or not. The HT2 `us` rows never
-  qualify; the national AGI shape belongs to Table 1.1.
+  `US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND` ($100,000) up. SOI counts and
+  amounts use `files_return_for_aca_ptc` (microcosm#1644). This includes
+  units that file only to claim a positive ACA premium tax credit. Taking
+  up coverage with a zero credit does not by itself count as filing.
+  The state floor and the national size-of-AGI floor
+  (microcosm#958) stay in place until we measure a build with the filer mask.
+  The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes
@@ -140,13 +146,16 @@ binds them:
   state's HT2 all-returns total
   (`irs_soi.<ty>.historic_table_2.state_broad.<st>.all.<measure>`) as the
   registry binds it: the row latest-vintage selection kept and the
-  exclusions let through, read from the compiled registry, not from the
-  facts. A band's share of the total it calibrates beside is therefore the
-  share it records. A state whose total is excluded has no control and binds
+  exclusions let through, after it took its national control in the same
+  call. It is read from the compiled registry, not from the facts. A band's
+  share of the total it calibrates beside is therefore the share it
+  records. A state whose total is excluded has no control and binds
   no bands of that measure; two bound totals for one state and measure
   raise. Congressional-district `<st>_total` rows never anchor a state.
-- **Periods.** The value lands at the control's period and ages with the
-  state total: AGI on the CBO AGI series, counts never. The bands therefore
+- **Periods.** A band takes its state total's period keys
+  (`target_nesting.members_take_parent_periods`), so the value lands at the
+  control's period and ages with the state total: AGI on the CBO AGI series,
+  counts never. The bands therefore
   stay the same share of the state total they bind beside, at every stage.
   The control may be older than the bands (TY2023 bands on the TY2022 state
   total): the newest published shares scale onto the level the state total
@@ -168,8 +177,16 @@ binds them:
 - **The floor holds at every period.** A state band below $100k, or for a
   single filing status, is refused even in its own tax year, so a same-year
   vintage can never bind raw sub-floor levels.
-- **Receipts.** Every rebased row carries `state_agi_band_share`,
-  `uprating_factor` and the control's record id.
+- **Receipts.** Every band carries the operator's keys: `cross_grain_parent`
+  (its state total), `cross_grain_control`
+  (`historic_table_2_state_agi_bands#<n>`), `cross_grain_factor` and
+  `cross_grain_value_before`. It also carries its factor as
+  `uprating_factor`, and the index keys of its state total. Where the state
+  total took a national control, those are the control's
+  (`national_control_<measure>` and its record id); otherwise the index is
+  the partition and the record id is the state total's. The key
+  `state_agi_band_share` went in microcosm#1760: a band's share is its value
+  over its parent's.
 - **Release gate.** `US_FISCAL_TARGET_COVERAGE_REQUIREMENTS` carries one
   requirement per state and measure,
   `irs_state_agi_top_tail_<st>_<measure>` (102 in all), each matching that

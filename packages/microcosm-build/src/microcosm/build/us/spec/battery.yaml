@@ -816,6 +816,11 @@ metric_registry:
   column: takes_up_nm_premium_assistance_if_eligible
   clone_index: 0
   metric: boolean_incidence
+- entity: tax_unit
+  family: take_up
+  column: takes_up_unsubsidized_aca_marketplace
+  clone_index: 0
+  metric: boolean_incidence
 joint_metric_registry:
 - entity: person
   family: source_operator_immigration

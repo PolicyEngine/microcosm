@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.asec_sources import ASEC_DEFAULT_POOL_INCOME_YEARS
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 __all__ = [
     "ASEC_EDUCATION_ASSISTANCE_ARCHIVES",
@@ -541,6 +542,7 @@ def load_asec_education_assistance_sources(
     return result
 
 
+@fragmentation_warnings_silenced()
 def fill_asec_education_assistance_source(
     person: pd.DataFrame,
     source: pd.DataFrame,
@@ -560,7 +562,7 @@ def fill_asec_education_assistance_source(
         raise ValueError(
             f"ASEC education-assistance sidecar missing column(s): {missing_source}."
         )
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     person_years = pd.to_numeric(result["source_year"], errors="coerce")
     if person_years.isna().any() or (person_years != np.floor(person_years)).any():
         raise ValueError("ASEC education-assistance person source_year is invalid.")

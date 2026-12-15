@@ -12,12 +12,15 @@ from microcosm.build.us_runtime import (
     compile_us_fiscal_target_registry,
     congressional_district_distribution_from_ledger_facts,
     load_congressional_district_vintage_crosswalk,
+    target_nesting,
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.congressional_district_vintage import (
     congressional_district_vintage_sources,
 )
+from microcosm.build.us_runtime.cross_grain_declarations import DISTRICT_SOI
 from microcosm.build.us_runtime.fiscal_targets import US_FISCAL_TARGET_REFERENCES
+from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 
 
 def test_translate_cd_facts_conserves_values_and_records_lineage() -> None:
@@ -292,6 +295,8 @@ def test_load_cd_vintage_crosswalk_from_csv_normalizes_weights(tmp_path) -> None
 
 
 def test_compile_us_fiscal_targets_can_use_translated_current_cd_surface() -> None:
+    # The district file's own state row is the parent of its district rows,
+    # and it equals their sum, so the nesting keeps the translated values.
     facts = [
         *_packaged_reference_facts(),
         _soi_cd_fact(
@@ -305,6 +310,13 @@ def test_compile_us_fiscal_targets_can_use_translated_current_cd_surface() -> No
             60.0,
             geography_id="5001700US0653",
             source_row_id="ca_53",
+        ),
+        _soi_cd_fact(
+            "adjusted_gross_income",
+            160.0,
+            geography_id="0400000US06",
+            source_row_id="ca_total",
+            geography_level="state",
         ),
     ]
     crosswalk = [
@@ -626,7 +638,13 @@ def test__given_state_fact_universe_differs_from_source_cds__then_proxy_is_not_a
     assert set(by_geography) == {"5001900US0601"}
 
 
-def test__given_state_proxy_cd_targets__then_compiler_uses_current_cd_surface() -> None:
+def test__given_state_proxy_cd_targets__then_the_compile_keeps_them_off() -> None:
+    """The translation fills the current seats of a state with one seat on the
+    source plan (Montana on the 117th plan) from its state total. Each filled
+    seat is a population share of the state row, not a district figure, so
+    the compile keeps them off and the state row binds the state
+    (``target_nesting``: ``at_large_on_source_plan``)."""
+
     # Given
     facts = [
         *_packaged_reference_facts(),
@@ -662,24 +680,39 @@ def test__given_state_proxy_cd_targets__then_compiler_uses_current_cd_surface() 
     ]
 
     # When
-    registry = compile_us_fiscal_target_registry(
-        facts,
-        congressional_district_vintage_crosswalk=crosswalk,
-        allow_unaged_dollar_targets=True,
+    translated = translate_congressional_district_facts_to_current_vintage(
+        facts, crosswalk, crosswalk_basis="block_population"
     )
+    receipts = target_nesting.start_nesting_receipts()
+    try:
+        registry = compile_us_fiscal_target_registry(
+            facts,
+            congressional_district_vintage_crosswalk=crosswalk,
+            allow_unaged_dollar_targets=True,
+        )
+    finally:
+        target_nesting.stop_nesting_receipts()
 
     # Then
-    cd_specs = {
-        spec.metadata["congressional_district_geoid"]: spec
-        for spec in registry.specs
-        if spec.metadata.get("source_measure_id") == "adjusted_gross_income"
-        and spec.metadata.get("ledger_geography_level") == "congressional_district"
-        and str(spec.metadata.get("ledger_geography_id")).startswith("5001900US30")
+    filled = {
+        str(fact["geography"]["id"]): fact["value"]
+        for fact in translated
+        if str(fact["geography"]["id"]).startswith("5001900US30")
     }
-    assert set(cd_specs) == {"3001", "3002"}
-    assert cd_specs["3001"].metadata["ledger_geography_id"] == "5001900US3001"
-    assert cd_specs["3001"].value == pytest.approx(40.0)
-    assert cd_specs["3002"].value == pytest.approx(60.0)
+    assert filled == {
+        "5001900US3001": pytest.approx(40.0),
+        "5001900US3002": pytest.approx(60.0),
+    }
+    assert not [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("ledger_geography_level") == "congressional_district"
+        and str(spec.metadata.get("ledger_geography_id")).startswith("5001900US30")
+    ]
+    district = target_nesting.last_pass_receipt(receipts, DISTRICT_SOI)
+    # California has one seat in this crosswalk too.
+    assert district["at_large_on_source_plan"] == ["06", "30"]
+    assert district["dropped"] == {"at_large_on_source_plan": 3}
 
 
 def test_cd_distribution_accepts_translated_current_cd_facts() -> None:
@@ -756,6 +789,9 @@ def _soi_cd_fact(
         },
         "layout": {
             "record_set_id": SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
+            "record_set_spec_id": soi_record_set_spec_id(
+                SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID
+            ),
             "groupby_dimension": "irs_soi.congressional_district",
             "groupby_dimension_label": "Congressional district",
             "groupby_value_id": source_row_id,
@@ -796,6 +832,7 @@ def _non_soi_cd_fact(
     source_record_id = f"census_acs.congressional_district.{source_row_id}.{measure_id}"
     fact["lineage"] = {"source_record_id": source_record_id}
     fact["layout"]["record_set_id"] = "census_acs.congressional_district"
+    del fact["layout"]["record_set_spec_id"]
     fact["observed_measure"]["source_name"] = "census_acs"
     fact["observed_measure"]["source_table"] = "ACS congressional district"
     fact["observed_measure"]["source_measure_id"] = measure_id

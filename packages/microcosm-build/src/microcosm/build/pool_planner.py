@@ -43,15 +43,39 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
 The plan is run metadata (decision 1.1 · 1): :meth:`PooledStagePlan.record`
 goes in the run's resource plan (tracker task 1.8 · 4).
 
+Some stages plan when they start, not when their command starts
+(:attr:`PooledStage.plans_at_stage_start`; tracker task 2.6 · 5, Anthony,
+9 December 2026): the release tool's target compilation and its five
+population-wide input runs (:data:`STAGES_PLANNED_WHEN_THEY_START`), whose
+parent's footprint when they start is known only then. For them
+(:func:`plan_pooled_stage_at_start`):
+
+- P is the figure the caller gives (:class:`ParentAtStart`): the parent's
+  footprint when the stage starts plus what it sets aside beside it, in
+  place of the cost model's figure; W is as above.
+- Workers as above, at most ``units_at_once`` under the planner's count, and
+  at most ``units`` (the stage's units) whatever the setting; a stage of one
+  unit runs in its parent.
+- With no room for one worker, or a footprint that cannot be read, a stage
+  whose :attr:`PooledStage.without_room` is :data:`SERIAL` runs in its parent
+  and the plan says why (:attr:`PooledStagePlan.reason`); one whose value is
+  :data:`REFUSE` is refused.
+- Each worker is capped at ``max(W, max(budget - P, 0) / workers)``.
+
+They stay out of :data:`POOLED_STAGES`, which Route A plans when each command
+starts (tracker task 2.6 · 4). While the cost model holds no pooled reading
+for them, their plans are those of the formulas they replace.
+
 The module imports only the standard library, and its planning functions take
 the budget and the model as arguments, so Route A's driver and supervisor can
 load this file, :mod:`~microcosm.build.host_resources` and
 :mod:`~microcosm.build.stage_cost_model` from their files, without numpy, as
 ``tools/load_host_resources.py`` loads ``host_resources``; the types named
 in its signatures are for type checkers only.
-:func:`plan_pooled_stages_from_environment`, which reads the machine and the
-packaged model itself, and :meth:`PooledStagePlan.pool_settings` import
-through the ``microcosm.build`` package.
+:func:`plan_pooled_stages_from_environment` and
+:func:`plan_pooled_stage_at_start_from_environment`, which read the machine
+and the packaged model themselves, and :meth:`PooledStagePlan.pool_settings`
+import through the ``microcosm.build`` package.
 """
 
 from __future__ import annotations
@@ -70,18 +94,26 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AUTO",
+    "INPUT_RUN_STAGES",
+    "INTERIM",
     "MARGIN",
     "MEASURED",
-    "INTERIM",
     "PLANNER",
     "POOLED_STAGES",
     "POST_EXPORT_SCORING",
+    "REFUSE",
     "SERIAL",
+    "STAGES_PLANNED_WHEN_THEY_START",
+    "SUPPLIED",
+    "TARGET_COMPILATION",
+    "ParentAtStart",
     "PlannedPeak",
     "PoolPlanError",
     "PooledStage",
     "PooledStagePlan",
     "plan_pooled_stage",
+    "plan_pooled_stage_at_start",
+    "plan_pooled_stage_at_start_from_environment",
     "plan_pooled_stages",
     "plan_pooled_stages_from_environment",
     "requested_workers",
@@ -95,8 +127,12 @@ MARGIN: Final = Fraction(1, 4)
 
 #: A stage setting's value for the planner's count, as unset or blank.
 AUTO: Final = "auto"
-#: A stage setting's value for running the stage in its parent alone.
+#: A stage setting's value for running the stage in its parent alone, and
+#: a :attr:`PooledStage.without_room` that runs it there when no worker fits.
 SERIAL: Final = "serial"
+#: A :attr:`PooledStage.without_room` that refuses the stage when no worker
+#: fits.
+REFUSE: Final = "refuse"
 #: :attr:`PooledStagePlan.chosen_by` when the planner chose the count.
 PLANNER: Final = "planner"
 
@@ -104,6 +140,9 @@ PLANNER: Final = "planner"
 #: :data:`MARGIN`, or the stage's interim figure.
 MEASURED: Final = "measured"
 INTERIM: Final = "interim"
+#: Where the parent's planned peak came from for a stage that plans when it
+#: starts: the figure its caller gave (:class:`ParentAtStart`).
+SUPPLIED: Final = "supplied"
 
 #: The cost model's batch bands (``stage_cost_model.BATCH_BANDS`` and
 #: ``SMALL_BATCH_HOUSEHOLDS``, which a test holds these to): batches of up to
@@ -121,6 +160,10 @@ _MEMORY_BUDGET_VARIABLE: Final = "MICROCOSM_MEMORY_BUDGET"
 #: The core limit's option, named in the plan's line
 #: (``host_resources.MAX_CORES_OPTION``, which a test holds this to).
 _MAX_CORES_OPTION: Final = "--max-cores"
+#: The budget's option, named where a stage that plans when it starts runs in
+#: its parent: the release tool, which runs those stages, takes it
+#: (``host_resources.MEMORY_BUDGET_OPTION``, which a test holds this to).
+_MEMORY_BUDGET_OPTION: Final = "--memory-budget"
 
 
 class PoolPlanError(ValueError):
@@ -172,7 +215,8 @@ class PooledStage:
         max_units_per_worker: Units a worker runs before a fresh worker takes
             its place; ``None`` keeps each worker for the whole run.
         interim_parent_peak_bytes: The parent's planned peak while no run has
-            measured it.
+            measured it; ``None`` for a stage that plans when it starts, whose
+            caller gives the parent's figure.
         interim_worker_peak_bytes: One worker's planned peak while no run has
             measured it, for each batch band (``up_to_2000`` and
             ``over_2000``).
@@ -181,6 +225,17 @@ class PooledStage:
             covers, when it covers more than the parent's footprint while the
             workers run; the printed plan and a refusal say so beside a
             measured figure. ``None`` when it covers only that.
+        plans_at_stage_start: The stage plans when it starts
+            (:func:`plan_pooled_stage_at_start`), from its parent's figure
+            then, not when its command starts.
+        without_room: With no room for one worker, or a parent footprint
+            that cannot be read, under the planner's count: :data:`REFUSE`
+            the stage, or run it in its parent (:data:`SERIAL`).
+        unit_name: What one of the stage's units is, such as ``household
+            batch``, where a plan of one unit says why it runs in its parent.
+        setting_counts: What a count in :attr:`workers_setting` counts, where
+            a setting that is not one is refused, when several stages share
+            the setting; ``None`` for ``<description> workers``.
     """
 
     name: str
@@ -189,10 +244,14 @@ class PooledStage:
     description: str
     workers_setting: str
     max_units_per_worker: int | None
-    interim_parent_peak_bytes: int
+    interim_parent_peak_bytes: int | None
     interim_worker_peak_bytes: Mapping[str, int]
     interim_source: str
     measured_parent_peak: str | None = None
+    plans_at_stage_start: bool = False
+    without_room: str = REFUSE
+    unit_name: str = "unit"
+    setting_counts: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -202,15 +261,33 @@ class PooledStage:
             "description",
             "workers_setting",
             "interim_source",
+            "unit_name",
         ):
             value = getattr(self, name)
             if not isinstance(value, str) or not value:
                 raise ValueError(f"A pooled stage's {name} must be text.")
-        covers = self.measured_parent_peak
-        if covers is not None and (not isinstance(covers, str) or not covers):
+        for name in ("measured_parent_peak", "setting_counts"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError(
+                    f"Pooled stage {self.name!r}: {name} must be text or None, "
+                    f"got {value!r}."
+                )
+        if not isinstance(self.plans_at_stage_start, bool):
             raise ValueError(
-                f"Pooled stage {self.name!r}: measured_parent_peak must be text "
-                f"or None, got {covers!r}."
+                f"Pooled stage {self.name!r}: plans_at_stage_start must be true "
+                f"or false, got {self.plans_at_stage_start!r}."
+            )
+        if self.without_room not in (REFUSE, SERIAL):
+            raise ValueError(
+                f"Pooled stage {self.name!r}: without_room must be {REFUSE!r} or "
+                f"{SERIAL!r}, got {self.without_room!r}."
+            )
+        if self.plans_at_stage_start != (self.interim_parent_peak_bytes is None):
+            raise ValueError(
+                f"Pooled stage {self.name!r}: a stage that plans when it starts "
+                "takes its parent's figure from its caller and has no interim "
+                "parent figure; any other stage needs one."
             )
         interim = dict(self.interim_worker_peak_bytes)
         if set(interim) != set(_BATCH_BANDS):
@@ -218,8 +295,13 @@ class PooledStage:
                 f"Pooled stage {self.name!r} needs an interim worker peak for "
                 f"each batch band {_BATCH_BANDS}, got {sorted(interim)}."
             )
+        parent = (
+            ()
+            if self.interim_parent_peak_bytes is None
+            else (("interim_parent_peak_bytes", self.interim_parent_peak_bytes),)
+        )
         for label, value in (
-            ("interim_parent_peak_bytes", self.interim_parent_peak_bytes),
+            *parent,
             *((f"interim worker peak ({band})", interim[band]) for band in interim),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
@@ -278,6 +360,154 @@ POOLED_STAGES: Final[Mapping[str, PooledStage]] = {
     stage.name: stage for stage in (POST_EXPORT_SCORING,)
 }
 
+#: Where the interim worker figures of the stages that plan when they start
+#: come from.
+_STAGE_START_INTERIM_SOURCE: Final = (
+    "post-export scoring's interim worker figures (tracker decision 1.4 · 6, "
+    "as Anthony amended it on 30 November and 1 December 2026), until a build "
+    "measures the stage's own (Anthony, 7 December 2026)"
+)
+
+
+def _stage_planned_when_it_starts(
+    name: str, description: str, unit_name: str
+) -> PooledStage:
+    """A stage of the release tool that runs policyengine-us over household
+    batches in the pool and plans when it starts. Its workers are replaced
+    only when over their cap (Anthony, 5 December 2026); with no room for
+    one worker it runs in the build process, as it did before it had a pool;
+    it reads the setting every such stage shares (Anthony, 7 December 2026)."""
+    return PooledStage(
+        name=name,
+        pipeline="us_fiscal_refresh",
+        run_kind="release",
+        description=description,
+        workers_setting="MICROCOSM_BUILD_ENGINE_WORKERS",
+        max_units_per_worker=None,
+        interim_parent_peak_bytes=None,
+        interim_worker_peak_bytes=POST_EXPORT_SCORING.interim_worker_peak_bytes,
+        interim_source=_STAGE_START_INTERIM_SOURCE,
+        plans_at_stage_start=True,
+        without_room=SERIAL,
+        unit_name=unit_name,
+        setting_counts="pool workers for the build's policyengine-us runs",
+    )
+
+
+#: The release tool's target compilation and its export audit's
+#: (``microcosm.build.us_runtime.target_compilation_pool``, tracker task
+#: 2.3 · 1). The cost model's ``target_compilation`` entry is the release
+#: stage's whole, read from its telemetry stage (which holds the pool's
+#: workers when it ran one); this one is the pool's.
+TARGET_COMPILATION: Final = _stage_planned_when_it_starts(
+    "pooled_target_compilation", "target compilation", "unit"
+)
+
+#: The release tool's population-wide input runs
+#: (``microcosm.build.us_runtime.input_run_pool``, tracker task 2.3 · 2), by
+#: run name, the name each run's record has; a whole-frame rerun after
+#: calibration plans as its run.
+INPUT_RUN_STAGES: Final[Mapping[str, PooledStage]] = {
+    stage.name: stage
+    for stage in (
+        _stage_planned_when_it_starts(
+            "december_ssi_amounts", "the December SSI run", "household batch"
+        ),
+        _stage_planned_when_it_starts(
+            "aca_source_inputs", "the ACA source-input run", "household batch"
+        ),
+        _stage_planned_when_it_starts(
+            "medicaid_eligibility", "the Medicaid eligibility run", "household batch"
+        ),
+        _stage_planned_when_it_starts(
+            "snap_eligibility", "the SNAP eligibility run", "household batch"
+        ),
+        _stage_planned_when_it_starts(
+            "other_health_insurance_premiums",
+            "the other-health-insurance premium run",
+            "household batch",
+        ),
+    )
+}
+
+#: Every stage that plans when it starts, by name. Route A's supervisor plans
+#: :data:`POOLED_STAGES` when each command starts (tracker task 2.6 · 4), so
+#: these are kept apart from them.
+STAGES_PLANNED_WHEN_THEY_START: Final[Mapping[str, PooledStage]] = {
+    TARGET_COMPILATION.name: TARGET_COMPILATION,
+    **INPUT_RUN_STAGES,
+}
+
+
+@dataclass(frozen=True)
+class ParentAtStart:
+    """The parent's planned peak for a stage that plans when it starts: its
+    memory footprint then, and what it sets aside beside it while the
+    workers run.
+
+    Attributes:
+        footprint_bytes: The parent's memory footprint when the stage starts
+            (``process_memory_bytes``); ``None`` where it cannot be read.
+        reserved: What the parent adds to its footprint while the workers
+            run, as ``(what it is for, bytes)`` pairs, such as target
+            compilation's target rows.
+    """
+
+    footprint_bytes: int | None
+    reserved: tuple[tuple[str, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        footprint = self.footprint_bytes
+        if footprint is not None and (
+            isinstance(footprint, bool)
+            or not isinstance(footprint, int)
+            or footprint < 0
+        ):
+            raise ValueError(
+                "A parent's footprint is a whole number of bytes, at least 0, or "
+                f"None, got {footprint!r}."
+            )
+        reserved = tuple(tuple(part) for part in self.reserved)
+        for part in reserved:
+            if (
+                len(part) != 2
+                or not isinstance(part[0], str)
+                or not part[0]
+                or isinstance(part[1], bool)
+                or not isinstance(part[1], int)
+                or part[1] < 0
+            ):
+                raise ValueError(
+                    "Each part a parent sets aside is (text, a whole number of "
+                    f"bytes at least 0), got {part!r}."
+                )
+        object.__setattr__(self, "reserved", reserved)
+
+    @property
+    def bytes(self) -> int | None:
+        """The footprint plus every part set aside; ``None`` when the
+        footprint cannot be read."""
+        if self.footprint_bytes is None:
+            return None
+        return self.footprint_bytes + sum(size for _, size in self.reserved)
+
+    def describe(self) -> str:
+        """The parts, for a sentence: ``this process's footprint 20.00 GiB,
+        1.00 GiB for the target rows and 1.00 GiB for results waiting``."""
+        assert self.footprint_bytes is not None
+        parts = [f"this process's footprint {_gib(self.footprint_bytes)}"]
+        parts += [f"{_gib(size)} for {label}" for label, size in self.reserved]
+        if len(parts) == 1:
+            return parts[0]
+        return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+    def record(self) -> dict[str, object]:
+        return {
+            "footprint_bytes": self.footprint_bytes,
+            "reserved_bytes": dict(self.reserved),
+            "bytes": self.bytes,
+        }
+
 
 # --------------------------------------------------------------------------- #
 # The figures                                                                  #
@@ -291,7 +521,9 @@ class PlannedPeak:
     Attributes:
         bytes: The peak the plan uses.
         source: :data:`MEASURED` (the cost model's figure plus
-            :data:`MARGIN`) or :data:`INTERIM` (the stage's interim figure).
+            :data:`MARGIN`), :data:`INTERIM` (the stage's interim figure) or,
+            for the parent of a stage that plans when it starts,
+            :data:`SUPPLIED` (its caller's figure, :class:`ParentAtStart`).
         measured_bytes: The cost model's figure; ``None`` for an interim one.
         run_id: The run the figure came from; ``None`` for an interim one.
         measure: How the run measured it (``footprint`` or ``rss``); ``None``
@@ -434,9 +666,10 @@ def requested_workers(stage: PooledStage, value: str) -> int | str | None:
             count = 0
         if count > 0:
             return count
+    counts = stage.setting_counts or f"{stage.description} workers"
     raise PoolPlanError(
         f"{stage.workers_setting} must be {AUTO}, {SERIAL} or a positive whole "
-        f"number of {stage.description} workers, got {value!r}."
+        f"number of {counts}, got {value!r}."
     )
 
 
@@ -451,7 +684,10 @@ class PooledStagePlan:
 
     Attributes:
         stage: The stage.
-        serial: Run the stage in its parent alone (the setting's ``serial``).
+        serial: Run the stage in its parent alone: the setting's
+            ``serial``, or, for a stage that plans when it starts, one unit,
+            or no room for one worker under the planner's count
+            (:attr:`reason`).
         workers: The most pool workers; ``None`` when serial. A stage starts
             no more workers than it has units.
         chosen_by: :data:`PLANNER`, or ``<setting>=<value>``.
@@ -461,12 +697,21 @@ class PooledStagePlan:
         maximum_batch_size: The largest household batch the stage plans for,
             ``0`` for a whole-file batch, ``None`` when not known.
         sample_fraction: The run's sample fraction (1.0 at full size).
-        parent_peak: The parent's planned peak.
+        parent_peak: The parent's planned peak; ``None`` for a stage that
+            plans when it starts whose parent's footprint cannot be read.
         worker_peak: One worker's planned peak.
         memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
             serial.
         max_units_per_worker: Units a worker runs before it is replaced;
             ``None`` when serial.
+        reason: Why a stage that plans when it starts runs in its parent
+            when its setting did not say ``serial``; ``None`` otherwise.
+        max_units_ahead: The most units running or waiting with a result at
+            once; ``None`` for no limit, or when serial.
+        parent_at_start: The parent's figure a stage that plans when it
+            starts was planned from; ``None`` for the other stages.
+        units: The stage's units, when its caller gave them; ``None``
+            otherwise.
 
     Workers inherit this process's environment, thread variables included.
     """
@@ -478,10 +723,23 @@ class PooledStagePlan:
     budget: ResourceBudget
     maximum_batch_size: int | None
     sample_fraction: float
-    parent_peak: PlannedPeak
+    parent_peak: PlannedPeak | None
     worker_peak: PlannedPeak
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
+    reason: str | None = None
+    max_units_ahead: int | None = None
+    parent_at_start: ParentAtStart | None = None
+    units: int | None = None
+
+    @property
+    def room_bytes(self) -> int | None:
+        """The budget less the parent's planned peak (below 0 when the
+        parent is over it); ``None`` when the parent's footprint cannot be
+        read."""
+        if self.parent_peak is None:
+            return None
+        return self.budget_bytes - self.parent_peak.bytes
 
     @property
     def total_memory_bytes(self) -> int:
@@ -501,8 +759,8 @@ class PooledStagePlan:
     @property
     def planned_peak_bytes(self) -> int | None:
         """The parent's planned peak plus every worker's; ``None`` when
-        serial."""
-        if self.workers is None:
+        serial or when the parent's footprint cannot be read."""
+        if self.workers is None or self.parent_peak is None:
             return None
         return self.parent_peak.bytes + self.workers * self.worker_peak.bytes
 
@@ -517,6 +775,7 @@ class PooledStagePlan:
             workers=self.workers,
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=self.max_units_per_worker,
+            max_units_ahead=self.max_units_ahead,
             # New units and worker starts wait while free memory, less what
             # busy workers may still grow by, is below one worker's planned
             # peak (tracker task 2.6 · 3).
@@ -526,14 +785,20 @@ class PooledStagePlan:
     def record(self) -> dict[str, object]:
         """The plan as run metadata: the stage's block of the run's resource
         plan (tracker task 1.8 · 4), which records the machine's memory and
-        cores, the memory budget and the core limit once, beside it."""
-        return {
+        cores, the memory budget and the core limit once, beside it. A
+        stage that plans when it starts records its own run's figures in its
+        stage's record, so its plan also records why it runs in its parent,
+        its units, the units at once, the parent's figure, the room and the
+        budget."""
+        record: dict[str, object] = {
             "stage": self.stage.name,
             "mode": SERIAL if self.serial else "pooled",
             "chosen_by": self.chosen_by,
             "workers": self.workers,
             "maximum_batch_size": self.maximum_batch_size,
-            "parent_peak_bytes": self.parent_peak.bytes,
+            "parent_peak_bytes": (
+                None if self.parent_peak is None else self.parent_peak.bytes
+            ),
             "worker_peak_bytes": self.worker_peak.bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
@@ -541,12 +806,29 @@ class PooledStagePlan:
             "figures": {
                 "margin": str(MARGIN),
                 "sample_fraction": self.sample_fraction,
-                "parent": self.parent_peak.record(),
+                "parent": (
+                    None if self.parent_peak is None else self.parent_peak.record()
+                ),
                 "worker": self.worker_peak.record(),
             },
         }
+        if self.parent_at_start is not None:
+            record.update(
+                reason=self.reason,
+                units=self.units,
+                max_units_ahead=self.max_units_ahead,
+                parent_at_start=self.parent_at_start.record(),
+                room_bytes=self.room_bytes,
+                budget=self.budget.record(),
+            )
+        return record
 
     def _figures(self) -> str:
+        if self.parent_at_start is not None:
+            if self.worker_peak.source == MEASURED:
+                return f"measured figure plus {_margin()}"
+            return f"interim figure, {self.stage.interim_source}"
+        assert self.parent_peak is not None
         sources = {self.parent_peak.source, self.worker_peak.source}
         if sources == {INTERIM}:
             return f"interim figures, {self.stage.interim_source}"
@@ -566,17 +848,15 @@ class PooledStagePlan:
             cores += f", {_MAX_CORES_OPTION} {self.budget.max_cores}"
         machine = f"{cores}, {_gib(self.total_memory_bytes)} of memory"
         if self.serial:
+            if self.reason is not None:
+                return f"{title} runs in this process: {self.reason}"
             return f"{title} runs in this process alone ({self.chosen_by}; {machine})."
+        if self.parent_at_start is not None:
+            return self._describe_at_start(title, machine)
         planned, budget = self.planned_peak_bytes, self.budget_bytes
-        assert planned is not None
+        assert planned is not None and self.parent_peak is not None
         against = "above" if planned > budget else "within"
-        batches = self.maximum_batch_size
-        if batches is None:
-            batch_size = "batch size not known"
-        elif batches == 0:
-            batch_size = "one batch of the whole file"
-        else:
-            batch_size = f"batches of up to {batches:,} households"
+        batch_size = _batch_size_text(self.maximum_batch_size)
         return (
             f"{title}: up to {self.workers} pool worker"
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}; {machine}). "
@@ -592,11 +872,65 @@ class PooledStagePlan:
                 if self.max_units_per_worker is not None
                 else "."
             )
-            + " New units and worker starts wait while this machine's free "
+            + self._hold_text()
+        )
+
+    def _hold_text(self) -> str:
+        return (
+            " New units and worker starts wait while this machine's free "
             "memory, less what busy workers may still grow by to reach "
             f"{_gib(self.worker_peak.bytes)} each, is below "
             f"{_gib(self.worker_peak.bytes)}."
         )
+
+    def _describe_at_start(self, title: str, machine: str) -> str:
+        """The line for a stage that plans when it starts."""
+        parent = self.parent_at_start
+        assert parent is not None and self.workers is not None
+        workers = f"up to {self.workers} pool worker{'' if self.workers == 1 else 's'}"
+        if self.units is not None:
+            workers = f"{self.units:,} {_plural(self.stage.unit_name, self.units)} on {workers}"
+        if parent.footprint_bytes is None:
+            room = (
+                "This process's footprint cannot be read, so no room within the "
+                f"budget of {_gib(self.budget_bytes)} is planned"
+            )
+        else:
+            parts = parent.describe()
+            room = (
+                f"{parts[:1].upper()}{parts[1:]} leave "
+                f"{_gib(max(self.room_bytes or 0, 0))} of the budget of "
+                f"{_gib(self.budget_bytes)} ({self.budget.memory_budget.describe()})"
+            )
+        ahead = (
+            ""
+            if self.max_units_ahead is None
+            else f"; at most {self.max_units_ahead} units at once"
+        )
+        return (
+            f"{title}: {workers} ({self.chosen_by}; {machine}). {room}; "
+            f"{_gib(self.worker_peak.bytes)} per worker for "
+            f"{_batch_size_text(self.maximum_batch_size)} ({self._figures()}), "
+            f"each capped at {_gib(self.memory_cap_bytes or 0)}, run with this "
+            "process's thread settings and replaced only when over the cap"
+            f"{ahead}." + self._hold_text()
+        )
+
+
+def _batch_size_text(batches: int | None) -> str:
+    if batches is None:
+        return "batch size not known"
+    if batches <= 0:
+        return "one batch of the whole file"
+    return f"batches of up to {batches:,} households"
+
+
+def _plural(noun: str, count: int) -> str:
+    """``noun`` for ``count`` of it: ``household batch`` and ``household
+    batches``."""
+    if count == 1:
+        return noun
+    return f"{noun}es" if noun.endswith(("ch", "sh", "s", "x")) else f"{noun}s"
 
 
 def _peak_text(peak: PlannedPeak) -> str:
@@ -657,7 +991,14 @@ def plan_pooled_stage(
             stage that is not a pooled stage's, a measured peak of 0 bytes,
             or a parent and one worker that do not fit within the budget when
             the setting names no count and not ``serial``.
+        ValueError: For a stage that plans when it starts.
     """
+    if stage.plans_at_stage_start:
+        raise ValueError(
+            f"{stage.description[:1].upper()}{stage.description[1:]} plans when "
+            "it starts, from its parent's figure then: plan it with "
+            "plan_pooled_stage_at_start."
+        )
     requested = requested_workers(stage, environment.get(stage.workers_setting, ""))
     entries = _entries(
         model,
@@ -667,6 +1008,7 @@ def plan_pooled_stage(
     )
     band = _batch_band(maximum_batch_size)
     searched_key = {"sample_fraction": float(sample_fraction), "band": band}
+    assert stage.interim_parent_peak_bytes is not None
     parent = _planned_peak(
         stage,
         entries,
@@ -800,4 +1142,223 @@ def plan_pooled_stages_from_environment(
         environment=environment,
         maximum_batch_size=maximum_batch_size,
         sample_fraction=sample_fraction,
+    )
+
+
+def _positive_or_none(value: int | None, name: str) -> int | None:
+    if value is not None and (
+        isinstance(value, bool) or not isinstance(value, int) or value < 1
+    ):
+        raise ValueError(f"{name} is a positive whole number or None, got {value!r}.")
+    return value
+
+
+def _no_room_at_start(
+    stage: PooledStage,
+    budget: ResourceBudget,
+    parent: ParentAtStart,
+    worker: PlannedPeak,
+) -> str:
+    """Why a stage that plans when it starts has no room for one worker, as
+    a clause: the footprint cannot be read, or the parent's figure leaves
+    less than one worker's planned peak of the budget."""
+    if parent.bytes is None:
+        return (
+            "this process's memory footprint cannot be read here, so no room "
+            f"for pool workers can be planned. Set {stage.workers_setting} to a "
+            "number of workers to use the pool anyway."
+        )
+    room = int(budget.memory_budget_bytes) - parent.bytes
+    return (
+        f"there is no room for one pool worker of {_gib(worker.bytes)} within "
+        f"the memory budget of {_gib(budget.memory_budget_bytes)} "
+        f"({budget.memory_budget.describe()}, of "
+        f"{_gib(budget.total_memory_bytes)}): {parent.describe()} leave "
+        f"{_gib(max(room, 0))}. Set {stage.workers_setting} to a number of "
+        f"workers to use the pool anyway, or give a larger "
+        f"{_MEMORY_BUDGET_OPTION}."
+    )
+
+
+def plan_pooled_stage_at_start(
+    stage: PooledStage,
+    *,
+    parent: ParentAtStart,
+    budget: ResourceBudget,
+    model: StageCostModel,
+    environment: Mapping[str, str] = os.environ,
+    maximum_batch_size: int | None = None,
+    sample_fraction: float = 1.0,
+    units: int | None = None,
+    units_at_once: int | None = None,
+) -> PooledStagePlan:
+    """Plan ``stage``, which plans when it starts, within ``budget``.
+
+    The parent's planned peak is ``parent``'s figure, the parent's footprint
+    now plus what it sets aside beside it, in place of the cost model's;
+    one worker's is ``model``'s, as :func:`plan_pooled_stage` reads it, or
+    the stage's interim figure. With R, the budget less the parent's figure,
+    and W, one worker's:
+
+    - :data:`SERIAL` in the stage's setting runs it in its parent.
+    - A stage of one unit (``units``) runs in its parent, and the plan says
+      why.
+    - The planner's count is ``min(max(1, cores - 1), floor(R / W))``, at
+      most ``units_at_once``; a count in the setting is used as given. Either
+      is at most ``units``.
+    - With no room for one worker, or a footprint that cannot be read, under
+      the planner's count, a stage whose :attr:`PooledStage.without_room` is
+      :data:`SERIAL` runs in its parent and the plan says why; one whose
+      value is :data:`REFUSE` is refused.
+    - Each worker is capped at ``max(W, max(R, 0) / workers)``; at most
+      ``min(2 × workers, units_at_once)`` units run or wait with a result at
+      once, when ``units_at_once`` is given.
+
+    Raises:
+        PoolPlanError: For a setting that is not one, a model entry for the
+            stage that is not a pooled stage's, a measured peak of 0 bytes,
+            or no room for one worker in a stage that refuses then.
+        ValueError: For a stage that plans when its command starts, or units
+            that are not a positive whole number.
+    """
+    if not stage.plans_at_stage_start:
+        raise ValueError(
+            f"{stage.description[:1].upper()}{stage.description[1:]} plans when "
+            "its command starts: plan it with plan_pooled_stage."
+        )
+    units = _positive_or_none(units, "A stage's units")
+    units_at_once = _positive_or_none(units_at_once, "A stage's units at once")
+    requested = requested_workers(stage, environment.get(stage.workers_setting, ""))
+    entries = _entries(
+        model,
+        stage,
+        sample_fraction=sample_fraction,
+        maximum_batch_size=maximum_batch_size,
+    )
+    band = _batch_band(maximum_batch_size)
+    worker = _planned_peak(
+        stage,
+        entries,
+        "worker_peak",
+        stage.interim_worker_peak_bytes[band],
+        sample_fraction=float(sample_fraction),
+        band=band,
+    )
+    parent_bytes = parent.bytes
+    common = {
+        "stage": stage,
+        "budget": budget,
+        "maximum_batch_size": maximum_batch_size,
+        "sample_fraction": float(sample_fraction),
+        "parent_peak": (
+            None
+            if parent_bytes is None
+            else PlannedPeak(bytes=parent_bytes, source=SUPPLIED)
+        ),
+        "worker_peak": worker,
+        "parent_at_start": parent,
+        "units": units,
+    }
+
+    def in_parent(chosen_by: str, reason: str | None) -> PooledStagePlan:
+        return PooledStagePlan(
+            serial=True,
+            workers=None,
+            chosen_by=chosen_by,
+            memory_cap_bytes=None,
+            max_units_per_worker=None,
+            reason=reason,
+            **common,
+        )
+
+    if requested == SERIAL:
+        return in_parent(f"{stage.workers_setting}={SERIAL}", None)
+    chosen_by = PLANNER if requested is None else f"{stage.workers_setting}={requested}"
+    if units == 1:
+        return in_parent(
+            chosen_by,
+            f"it has one {stage.unit_name}, so no other could run beside it.",
+        )
+    room = (
+        None if parent_bytes is None else int(budget.memory_budget_bytes) - parent_bytes
+    )
+    if requested is None:
+        memory_term = 0 if room is None or room <= 0 else room // worker.bytes
+        if memory_term < 1:
+            reason = _no_room_at_start(stage, budget, parent, worker)
+            if stage.without_room == REFUSE:
+                title = stage.description[:1].upper() + stage.description[1:]
+                raise PoolPlanError(f"{title} cannot run on this machine: {reason}")
+            return in_parent(PLANNER, reason)
+        workers = min(max(1, int(budget.cores) - 1), memory_term)
+        if units_at_once is not None:
+            workers = min(workers, units_at_once)
+    else:
+        assert isinstance(requested, int)
+        workers = requested
+    if units is not None:
+        workers = min(workers, units)
+    return PooledStagePlan(
+        serial=False,
+        workers=workers,
+        chosen_by=chosen_by,
+        memory_cap_bytes=max(worker.bytes, max(room or 0, 0) // workers),
+        max_units_per_worker=stage.max_units_per_worker,
+        max_units_ahead=(
+            None if units_at_once is None else min(2 * workers, units_at_once)
+        ),
+        **common,
+    )
+
+
+def plan_pooled_stage_at_start_from_environment(
+    stage: PooledStage,
+    environment: Mapping[str, str] = os.environ,
+    *,
+    parent: ParentAtStart,
+    total_memory_bytes: int | None = None,
+    usable_cores: int | None = None,
+    maximum_batch_size: int | None = None,
+    sample_fraction: float = 1.0,
+    model: StageCostModel | None = None,
+    units: int | None = None,
+    units_at_once: int | None = None,
+) -> PooledStagePlan:
+    """:func:`plan_pooled_stage_at_start` with this machine's budget
+    (``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES`` from
+    ``environment``) and the packaged cost model, unless ``model`` is given.
+    ``total_memory_bytes`` and ``usable_cores`` replace the machine's
+    readings, for tests.
+
+    Raises:
+        PoolPlanError: As :func:`plan_pooled_stage_at_start`, and for a budget
+            setting the machine cannot give or a cost model that cannot be
+            read. The stage's own setting is read first.
+    """
+    from microcosm.build import host_resources, stage_cost_model
+
+    requested_workers(stage, environment.get(stage.workers_setting, ""))
+    try:
+        budget = host_resources.resource_budget(
+            environment,
+            total_memory_bytes=total_memory_bytes,
+            usable_cores=usable_cores,
+        )
+    except host_resources.HostResourcesError as error:
+        raise PoolPlanError(str(error)) from None
+    if model is None:
+        try:
+            model = stage_cost_model.load_stage_cost_model()
+        except stage_cost_model.StageCostModelError as error:
+            raise PoolPlanError(str(error)) from None
+    return plan_pooled_stage_at_start(
+        stage,
+        parent=parent,
+        budget=budget,
+        model=model,
+        environment=environment,
+        maximum_batch_size=maximum_batch_size,
+        sample_fraction=sample_fraction,
+        units=units,
+        units_at_once=units_at_once,
     )

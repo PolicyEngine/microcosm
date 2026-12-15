@@ -35,7 +35,9 @@ from microcosm.build.uk_runtime.frs_council_tax import (
     SCOTTISH_SECOND_HOMES_RECORD_SET,
     ScottishCouncilTaxLevel,
     UKFRSCouncilTaxStageTransform,
+    UKScottishCouncilTaxLevelStageTransform,
     assert_frs_council_tax_stage_parameters,
+    assert_scottish_council_tax_level_stage_parameters,
     council_tax_provenance_evidence,
     derive_council_tax,
     derive_council_tax_provenance,
@@ -245,11 +247,11 @@ def test_missing_raw_cells_refuse(column) -> None:
         _derive(raw)
 
 
-def _committed_stage() -> SourceStageSpec:
+def _committed_stage(name: str = "frs_council_tax") -> SourceStageSpec:
     manifest = SourceManifest.from_mapping(
         json.loads((UK_PACKAGE / "source_stages.json").read_text(encoding="utf-8"))
     )
-    return next(stage for stage in manifest.stages if stage.stage == "frs_council_tax")
+    return next(stage for stage in manifest.stages if stage.stage == name)
 
 
 def test_committed_manifest_declares_the_implemented_rule() -> None:
@@ -280,25 +282,25 @@ def test_manifest_drift_from_the_implemented_rule_refuses(parameter, value) -> N
 @pytest.mark.parametrize(
     ("operation", "parameter", "value"),
     [
-        (2, "record_sets", [SCOTTISH_BAND_D_EQUIVALENTS_RECORD_SET]),
-        (2, "mapped_build_period", 2025),
-        (3, "level", "Band D equivalents after council tax reduction"),
-        (3, "weights", "calibrated_weights"),
+        (0, "record_sets", [SCOTTISH_BAND_D_EQUIVALENTS_RECORD_SET]),
+        (0, "mapped_build_period", 2025),
+        (1, "level", "Band D equivalents after council tax reduction"),
+        (1, "weights", "calibrated_weights"),
     ],
 )
 def test_scottish_level_declaration_drift_refuses(operation, parameter, value) -> None:
-    stage = _committed_stage()
+    stage = _committed_stage("scottish_council_tax_level")
     operations = [
         {"kind": item.kind, **dict(item.parameters)} for item in stage.operations
     ]
     operations[operation][parameter] = value
     drifted = SourceStageSpec.from_mapping({**stage.__dict__, "operations": operations})
     with pytest.raises(ValueError, match=parameter):
-        assert_frs_council_tax_stage_parameters(drifted)
+        assert_scottish_council_tax_level_stage_parameters(drifted)
 
 
 def test_a_stage_without_the_band_d_resource_refuses() -> None:
-    stage = _committed_stage()
+    stage = _committed_stage("scottish_council_tax_level")
     artifacts = [
         dict(artifact)
         for artifact in stage.artifacts
@@ -311,7 +313,7 @@ def test_a_stage_without_the_band_d_resource_refuses() -> None:
         {**stage.__dict__, "artifacts": artifacts, "operations": operations}
     )
     with pytest.raises(ValueError, match="scotgov_band_d_liability_facts"):
-        assert_frs_council_tax_stage_parameters(missing)
+        assert_scottish_council_tax_level_stage_parameters(missing)
 
 
 def _area(index: int) -> str:
@@ -851,17 +853,20 @@ def test_the_evidence_refuses_what_it_cannot_receipt(values) -> None:
 
 
 def test_the_packaged_stage_declares_the_bill_and_then_its_provenance() -> None:
-    """The packaged stage is the reviewed one: the cell-mean imputation, the
-    Scottish level's resource check and level, and then the provenance's
-    derive, verbatim, writing the bill and the flag."""
+    """The packaged stage is the reviewed one: the cell-mean imputation and
+    then the provenance's derive, verbatim, writing the bill and the flag.
+    Scotland's level moved to its own stage (microcosm#1765)."""
     stage = _committed_stage()
 
     assert [operation.kind for operation in stage.operations] == [
         "read_tables",
         "impute_cell_means",
+        "derive",
+    ]
+    level = _committed_stage("scottish_council_tax_level")
+    assert [operation.kind for operation in level.operations] == [
         "verify_vendored_fact_resource",
         "level_scottish_council_tax",
-        "derive",
     ]
     impute, derive = stage.operations[1], stage.operations[-1]
     assert {"kind": impute.kind, **dict(impute.parameters)} == (
@@ -906,14 +911,10 @@ def test_the_stage_writes_the_bill_and_the_flag_and_receipts_the_flag(
             for artifact in committed.artifacts
         ),
     )
-    scottish = (raw["gvtregno"] == SCOTLAND_GVTREGNO).to_numpy()
     bills = _derive(raw).to_numpy()
-    # Unit weights: this level doubles the Scottish bills' total.
-    stored = float(bills[scottish].sum())
-    level = ScottishCouncilTaxLevel(
-        total=2.0 * stored, receipt={"level_gbp": 2.0 * stored}
-    )
-    transform = UKFRSCouncilTaxStageTransform(tmp_path, stage=stage, level=level)
+    # The committed stage pins every FRS vintage's tab; the synthetic tab
+    # stands for the anchor's (microcosm#1765).
+    transform = UKFRSCouncilTaxStageTransform(tmp_path, stage=stage, vintage="2024_25")
     assert transform.output_columns() == FRS_COUNCIL_TAX_OUTPUT_COLUMNS
     with pytest.raises(RuntimeError, match="completed stage run"):
         transform.checkpoint_metadata()
@@ -921,19 +922,14 @@ def test_the_stage_writes_the_bill_and_the_flag_and_receipts_the_flag(
     result = transform(_frame(raw["household_id"].to_numpy()))
 
     household = result.table("household")
-    council_tax = household["council_tax"].to_numpy()
-    np.testing.assert_allclose(council_tax[scottish], 2.0 * bills[scottish])
-    assert council_tax[~scottish].tolist() == bills[~scottish].tolist()
+    # The stage writes the bills as derived; Scotland's are levelled later,
+    # by scottish_council_tax_level (microcosm#1765).
+    assert household["council_tax"].tolist() == bills.tolist()
     flag = household[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN]
     assert flag.dtype == pd.StringDtype(storage="python")
-    # The Scottish level scales the bills, never the branch each bill took.
     assert flag.to_list() == [case.provenance for case in _CASES]
     expected = council_tax_provenance_evidence(result, flag)
-    assert transform.last_receipt["levelled"] is True
-    assert transform.last_receipt["factor"] == pytest.approx(2.0)
-    assert transform.checkpoint_metadata() == {
-        "evidence": {**expected, "scottish_level": transform.last_receipt}
-    }
+    assert transform.checkpoint_metadata() == {"evidence": expected}
     assert expected == {
         "stage": "frs_council_tax",
         "bill_provenance_sources": {
@@ -941,3 +937,188 @@ def test_the_stage_writes_the_bill_and_the_flag_and_receipts_the_flag(
             for value in FRS_COUNCIL_TAX_BILL_PROVENANCE_VALUES
         },
     }
+
+
+def test_an_older_vintage_takes_ctpaid_from_whynoct(tmp_path) -> None:
+    """FRS 2022-23 and 2023-24 ask no CTPAID; the tab reader derives it from
+    WHYNOCT, which the FRS asks exactly when no council tax is paid and no
+    reduction is received (María's ruling of 1 Dec 2026, microcosm#1765). A
+    zero bill with no reason given then takes the cell mean, as with CTPAID
+    1; one with a reason given stays zero, as with CTPAID 3."""
+
+    raw = _raw(
+        ctannual=[1200.0, 1400.0, 0.0, 0.0, 0.0, 0.0],
+        ctreb=[2, 2, 2, 2, 1, 2],
+        gvtregno=[1, 1, 1, 1, 1, NORTHERN_IRELAND_GVTREGNO],
+    ).drop(columns=["ctpaid"])
+    raw["whynoct"] = [np.nan, np.nan, np.nan, 5, np.nan, np.nan]
+    path = tmp_path / "househol_v2.tab"
+    raw.rename(columns={"household_id": "sernum"}).to_csv(path, sep="\t", index=False)
+    committed = _committed_stage()
+    stage = replace(
+        committed,
+        artifacts=tuple(
+            {
+                **artifact,
+                "locator": path.name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "size_bytes": path.stat().st_size,
+            }
+            if artifact.get("table") == "househol"
+            and artifact.get("vintage") == "2022_23"
+            else artifact
+            for artifact in committed.artifacts
+        ),
+    )
+    transform = UKFRSCouncilTaxStageTransform(tmp_path, stage=stage, vintage="2022_23")
+
+    household = transform(_frame(raw["household_id"].to_numpy())).table("household")
+
+    # The cell mean of the two paying non-recipients is 1,300.
+    assert household["council_tax"].tolist() == [
+        1200.0,
+        1400.0,
+        1300.0,
+        0.0,
+        1300.0,
+        0.0,
+    ]
+    assert household[FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN].tolist() == [
+        OBSERVED,
+        OBSERVED,
+        MISSING,
+        OBSERVED,
+        FRS_COUNCIL_TAX_BILL_UNKNOWN_REDUCTION,
+        FRS_COUNCIL_TAX_BILL_NOT_LEVIED,
+    ]
+
+
+def test_the_stage_runs_once_per_year_on_a_pool_the_root_has_scaled(
+    tmp_path,
+) -> None:
+    """In a pooled build the stage runs once per FRS year, through the pool's
+    wrapper, on a pool whose weights the root has scaled: each year reads its
+    own tab, mints its ids at its ordinal and checks a frame whose mass is its
+    own, and the joined frame keeps the pool's mass log (microcosm#1765)."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        FRS_YEARS_EVIDENCE,
+        UKFRSPooledStageTransform,
+        concat_frs_years,
+        frs_weighted_persons,
+        frs_year_scales,
+        mint_frs_frame_ids,
+        scale_pooled_frs_weights,
+        uk_frs_pool,
+    )
+    from microcosm.build.uk_runtime.national_frame import validate_uk_national_frame
+
+    pool = uk_frs_pool(("2022_23", "2024_25"))
+    tabs = {
+        "2024_25": ("househol.tab", _raw(ctannual=[1200.0, 0.0], ctpaid=[1, 3])),
+        "2022_23": (
+            "househol_v2.tab",
+            _raw(ctannual=[900.0, 0.0]).drop(columns=["ctpaid"]),
+        ),
+    }
+    tabs["2022_23"][1]["whynoct"] = [np.nan, 5]
+    raw_dirs = {}
+    for vintage, (name, raw) in tabs.items():
+        raw_dirs[vintage] = tmp_path / vintage
+        raw_dirs[vintage].mkdir()
+        path = raw_dirs[vintage] / name
+        raw.rename(columns={"household_id": "sernum"}).to_csv(
+            path, sep="\t", index=False
+        )
+
+    def pinned(artifact):
+        vintage = artifact.get("vintage")
+        if artifact.get("table") != "househol" or vintage not in tabs:
+            return artifact
+        path = raw_dirs[vintage] / tabs[vintage][0]
+        return {
+            **artifact,
+            "locator": path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "size_bytes": path.stat().st_size,
+        }
+
+    committed = _committed_stage()
+    stage = replace(
+        committed, artifacts=tuple(pinned(artifact) for artifact in committed.artifacts)
+    )
+    years = {vintage: _frame(np.array([1, 2])) for vintage in pool.vintages}
+    scales = frs_year_scales(
+        pool, {vintage: frs_weighted_persons(f) for vintage, f in years.items()}
+    )
+    pooled = scale_pooled_frs_weights(
+        concat_frs_years(
+            {
+                vintage: mint_frs_frame_ids(f, pool=pool, vintage=vintage)
+                for vintage, f in years.items()
+            },
+            pool,
+        ),
+        pool,
+        scales,
+    )
+    transform = UKFRSPooledStageTransform(
+        "frs_council_tax",
+        lambda raw_dir, vintage, ordinal: UKFRSCouncilTaxStageTransform(
+            raw_dir, stage=stage, vintage=vintage, vintage_ordinal=ordinal
+        ),
+        pool=pool,
+        raw_dirs=raw_dirs,
+    )
+
+    result = transform(pooled)
+
+    validate_uk_national_frame(result)
+    assert result.mass_log == pooled.mass_log
+    # The anchor's rows first, in id order; each year's bills from its own
+    # tab, 2022-23's zero bill kept by its WHYNOCT reason.
+    assert result.table("household")["council_tax"].tolist() == [
+        1200.0,
+        0.0,
+        900.0,
+        0.0,
+    ]
+    assert sorted(transform.checkpoint_metadata()["evidence"][FRS_YEARS_EVIDENCE]) == [
+        "2022_23",
+        "2024_25",
+    ]
+
+
+def test_the_scottish_level_stage_levels_scotlands_bills_once_on_the_frame() -> None:
+    """Scotland's bills take one factor, the liability over their total at the
+    spine design weights, once, after the FRS years are aged; every other
+    bill and every weight stays as it is (microcosm#1765)."""
+
+    stage = _committed_stage("scottish_council_tax_level")
+    assert_scottish_council_tax_level_stage_parameters(stage)
+    frame = _frame(np.array([1, 2, 3, 4]))
+    household = frame.table("household").copy()
+    household["region"] = ["SCOTLAND", "SCOTLAND", "LONDON", "NORTHERN_IRELAND"]
+    household["council_tax"] = [1000.0, 1500.0, 2000.0, 0.0]
+    frame = frame.replace_tables(household=household)
+    # Unit weights: this level doubles the Scottish bills' total.
+    level = ScottishCouncilTaxLevel(total=5000.0, receipt={"level_gbp": 5000.0})
+    transform = UKScottishCouncilTaxLevelStageTransform(stage=stage, level=level)
+    with pytest.raises(RuntimeError, match="completed stage run"):
+        transform.checkpoint_metadata()
+
+    result = transform(frame)
+
+    assert result.table("household")["council_tax"].tolist() == pytest.approx(
+        [2000.0, 3000.0, 2000.0, 0.0]
+    )
+    assert np.array_equal(
+        result.weights_for("household").values, frame.weights_for("household").values
+    )
+    evidence = transform.checkpoint_metadata()["evidence"]
+    assert evidence["stage"] == "scottish_council_tax_level"
+    assert evidence["scottish_level"]["levelled"] is True
+    assert evidence["scottish_level"]["factor"] == pytest.approx(2.0)
+    with pytest.raises(ValueError, match="received stage"):
+        UKScottishCouncilTaxLevelStageTransform(stage=_committed_stage(), level=level)(
+            frame
+        )

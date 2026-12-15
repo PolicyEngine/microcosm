@@ -97,6 +97,7 @@ def test_probe_runs_every_stage_on_a_subsample(
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
     assert {row["stage"] for row in passes} == {
         "reform_coverage_smoke",
@@ -1486,6 +1487,7 @@ def test_a_stage_whose_dry_run_fails_fails_alone(
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
     smoke = report["stages"]["reform_coverage_smoke"]
     assert smoke["status"] == "error"
@@ -1645,7 +1647,11 @@ def test_a_held_out_report_whose_dry_run_fails_is_recorded(
         stages=("demographics",),
     )
     record = report["stages"]["open_scorer"]
-    assert record["registered_consumers"] == ["demographics", "medicare_irmaa_holdout"]
+    assert record["registered_consumers"] == [
+        "demographics",
+        "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
+    ]
     assert record["unregistered_consumers"] == {
         "ssi_social_security_holdout": "ValueError: fixture held-out dry run refused"
     }

@@ -23,10 +23,17 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   simulations and their household batching). The stage calls them first on
   the donor households, to measure what the donor rows already deliver, then
   on the ACS households. In the ACS view a missing take-up cell reads
-  ``True``, neither variable depends on its own flag, and the Medicaid pass
-  sees the SSI flags just assigned, because SSI receipt is a Medicaid
-  eligibility category (``is_ssi_recipient_for_medicaid``), exactly as the
-  fiscal lane assigns SSI before Medicaid.
+  ``True``, and the Medicaid pass sees the SSI flags just assigned, because
+  SSI receipt is a Medicaid eligibility category
+  (``is_ssi_recipient_for_medicaid``), exactly as the fiscal lane assigns SSI
+  before Medicaid. From policyengine-us 2.180.7 ``is_medicaid_eligible``
+  reads the children's Medicaid take-up: the adult group's child-coverage
+  test (42 CFR 435.119(c)) counts a child's ``medicaid_enrolled``. The
+  pre-pass can therefore count a caretaker as eligible only through a child
+  whose cell reads ``True`` there; if the stage then assigns that child no
+  take-up and the child has no other listed coverage, the final pass finds
+  the caretaker ineligible (reviewed limitation
+  ``acs_local_ssi_medicaid_take_up``, unmeasured, microcosm#2035).
 - **Residual targets.** The donor H5's flags were drawn against the full SSA
   and CMS counts, and pool assembly then scaled every donor weight by
   ``1 - acs_share``. The donor rows therefore already deliver part of each
@@ -123,7 +130,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     _normalize_targets,
     _stable_source_draw,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -684,20 +691,6 @@ def _assignment_sha256(
     return hashlib.sha256(hashed.tobytes()).hexdigest()
 
 
-def _with_person(frame: Frame, person: pd.DataFrame) -> Frame:
-    return Frame(
-        {
-            entity: person if entity == "person" else frame.table(entity)
-            for entity in frame.entities
-        },
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def with_acs_local_ssi_medicaid_take_up(
     frame: Frame,
     *,
@@ -836,8 +829,10 @@ def with_acs_local_ssi_medicaid_take_up(
 
     # Engine pre-pass over the ACS households only. ``select`` gives the view
     # its own DataFrame objects, so columns assigned here stay on it: its
-    # missing take-up cells read True, as the engine default would, and
-    # neither variable reads its flag.
+    # missing take-up cells read True, as the engine default would. From
+    # policyengine-us 2.180.7 is_medicaid_eligible reads the children's
+    # Medicaid flags through the adult group's child-coverage test, so this
+    # pass can count a caretaker the final pass drops (module docstring).
     view = frame.select(acs)
     view_person = view.table("person")
     if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):
@@ -892,10 +887,10 @@ def with_acs_local_ssi_medicaid_take_up(
         full_ssi[acs] = ssi_assigned
         full_medicaid = np.zeros(len(person), dtype=bool)
         full_medicaid[acs] = medicaid_assigned
-        updated = person.copy()
+        updated = copy_for_pandas_writes(person)
         updated[_SSI] = _filled(person[_SSI], ssi_missing, full_ssi)
         updated[_MEDICAID] = _filled(person[_MEDICAID], medicaid_missing, full_medicaid)
-        result = _with_person(frame, updated)
+        result = frame.replace_tables(person=updated)
 
     final = result.table("person").loc[acs]
     final_ssi, final_ssi_present, _ = _boolean_cells(final[_SSI])
@@ -1013,7 +1008,7 @@ def with_recorded_acs_local_ssi_medicaid_take_up(
             "The recorded ACS SSI/Medicaid take-up does not cover this frame's "
             "ACS persons in order."
         )
-    updated = person.copy()
+    updated = copy_for_pandas_writes(person)
     final: dict[str, np.ndarray] = {}
     for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS:
         values = np.asarray(recorded[column].to_numpy(), dtype=bool)
@@ -1034,7 +1029,7 @@ def with_recorded_acs_local_ssi_medicaid_take_up(
         raise ValueError(
             "The recorded ACS SSI/Medicaid take-up does not reproduce its digest."
         )
-    return _with_person(frame, updated)
+    return frame.replace_tables(person=updated)
 
 
 def _residual_failure(

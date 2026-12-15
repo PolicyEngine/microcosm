@@ -3193,6 +3193,106 @@ def test_transfer_without_an_extension_is_byte_identical() -> None:
         )
 
 
+def _interest_extensions(
+    count: int,
+) -> tuple[acs_transfer_module.AcsPersonPredictorExtension, ...]:
+    return tuple(
+        _interest_extension(feature=f"__acs_transfer_interest_{index}")
+        for index in range(count)
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [
+        (
+            4,
+            [
+                ("pattern_00_737823dc", 3930916119, 1),
+                ("pattern_01_9ff918b5", 2611663780, 1),
+                ("pattern_02_5e7dd311", 2556688186, 4),
+            ],
+        ),
+        (
+            16,
+            [
+                ("pattern_00_44a1607d", 786043072, 1),
+                ("pattern_01_bc94d902", 1543115789, 1),
+                ("pattern_02_e86c9acb", 714810684, 4),
+            ],
+        ),
+    ],
+)
+def test_availability_patterns_preserve_uint16_names_and_seeds(
+    width: int, expected: list[tuple[str, int, int]]
+) -> None:
+    # Main's uint16 encoding, with four shared predictors and seed 17.
+    result = _extension_transfer(
+        target_families={"person": {"dividends": ("qualified_dividend_income",)}},
+        person_predictor_extensions=_interest_extensions(width - 4),
+    )
+    patterns = result.imputed_inputs[0].patterns
+    assert len(patterns[-1].observed_optional_predictors) == width
+    assert [(p.name, p.seed, p.recipient_rows) for p in patterns] == expected
+
+
+@pytest.mark.parametrize("width", [17, 20, 64])
+def test_availability_patterns_retain_optional_predictors_above_bit_15(
+    width: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    # All four shared predictors are present. Only the final extension varies
+    # in availability, so the two patterns differ by exactly one high bit.
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": 0.0,
+            "self_employment_income_before_lsr": 0.0,
+            "last_source": [np.nan, 1.0, 1.0, 1.0, 1.0, 1.0],
+        },
+    )
+    extensions = (
+        *_interest_extensions(width - 5),
+        _interest_extension(recipient_source="last_source"),
+    )
+
+    def transfer(bank: AcsTransferTargetBankStore | None = None) -> AcsTransferResult:
+        return transfer_acs_inputs(
+            recipient,
+            _donor_frame(),
+            target_families={"person": {"dividends": ("qualified_dividend_income",)}},
+            person_predictor_extensions=extensions,
+            n_estimators=1,
+            target_bank=bank,
+        )
+
+    ordinary = transfer()
+    patterns = ordinary.imputed_inputs[0].patterns
+    optional = patterns[-1].observed_optional_predictors
+    assert len(optional) == width
+    assert optional[-1] == extensions[-1].feature
+    assert [p.observed_optional_predictors for p in patterns] == [
+        optional[:-1],
+        optional,
+    ]
+    assert [p.recipient_rows for p in patterns] == [1, 5]
+    assert patterns[0].seed != patterns[1].seed
+
+    root = tmp_path / "bank"
+    _assert_transfer_results_exact(transfer(_bank_store(root)), ordinary)
+    resumed = _bank_store(root)
+    _assert_transfer_results_exact(transfer(resumed), ordinary)
+    assert resumed.receipt()["targets"]["0"]["source"] == "checkpoint"
+
+
+def test_availability_patterns_reject_more_than_64_optional_predictors() -> None:
+    with pytest.raises(
+        ValueError, match="family 'dividends' has 65 optional predictors.*at most 64"
+    ):
+        _extension_transfer(person_predictor_extensions=_interest_extensions(61))
+
+
 def test_an_extension_changes_only_the_family_it_names() -> None:
     baseline = _extension_transfer()
     extended = _extension_transfer(person_predictor_extensions=(_interest_extension(),))

@@ -124,7 +124,11 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -206,6 +210,11 @@ _PERSON_ID_COLUMN = "person_id"
 #: a support clone and its source, so carried pointers resolve against it.
 _PERSON_HOUSEHOLD_ID_COLUMN = "person_household_id"
 
+#: The household key this stage's parent pointers resolve within. The stage
+#: runs before the PUF support clone, on CPS rows whose PH_SEQ ``asec_pool``
+#: has made unique, and the count and the parent ids must share one key.
+_PRE_CLONE_HOUSEHOLD_COLUMN = "PH_SEQ"
+
 #: The raw CPS ASEC column that marks a CPS-lineage row. ACS rows do not carry
 #: it; the multispine pool's ``cps_source`` scope reads the same column
 #: (``multispine_pool._CPS_SOURCE_EVIDENCE_COLUMN``).
@@ -269,15 +278,27 @@ def us_eligibility_inputs_stage_spec() -> SourceStageSpec:
     return stage_map[US_ELIGIBILITY_INPUTS_STAGE_NAME]
 
 
-def _parent_pointers(frame: pd.DataFrame) -> tuple[np.ndarray, list[np.ndarray]]:
+def _parent_pointers(
+    frame: pd.DataFrame, *, household_column: str
+) -> tuple[np.ndarray, list[np.ndarray]]:
     """The household key and the two numeric parent line pointers.
 
     Shared by the count and the id resolution so the two can never read
     the pointers differently — the release gate asserts the identity
     between them, and one normalization is what makes it hold.
+    ``household_column`` names the household the line pointers resolve
+    within (see :func:`_own_children_in_household`). ``PH_SEQ`` is read as
+    a number, as it always was. Any other key is a frame membership id and
+    is compared by its own value, as the other post-clone pointer resolvers
+    compare ``person_household_id``: reading it as a number would merge the
+    ids ``"01"`` and ``"1"`` and give an id such as ``"household-a"`` no
+    household at all.
     """
 
-    household = pd.to_numeric(frame["PH_SEQ"], errors="coerce").to_numpy()
+    if household_column == _PRE_CLONE_HOUSEHOLD_COLUMN:
+        household = pd.to_numeric(frame[household_column], errors="coerce").to_numpy()
+    else:
+        household = frame[household_column].to_numpy()
     pointers = [
         pd.to_numeric(frame[column], errors="coerce").to_numpy()
         for column in _PARENT_POINTER_COLUMNS
@@ -285,16 +306,28 @@ def _parent_pointers(frame: pd.DataFrame) -> tuple[np.ndarray, list[np.ndarray]]
     return household, pointers
 
 
-def _own_children_in_household(frame: pd.DataFrame) -> np.ndarray:
+def _own_children_in_household(
+    frame: pd.DataFrame, *, household_column: str
+) -> np.ndarray:
     """Count each person's own children in the household via parent pointers.
 
     PEPAR1/PEPAR2 carry the A_LINENO of the person's first and second
-    parent within the same PH_SEQ household (or -1 when absent) — the
-    retired enhanced-CPS pipeline's ``children_per_parent`` construction.
+    parent within the same household (or -1 when absent) — the retired
+    enhanced-CPS pipeline's ``children_per_parent`` construction.
+
+    ``household_column`` is the household the pointers resolve within, and
+    every caller names it. This stage runs before the PUF support clone and
+    passes ``PH_SEQ``, which ``asec_pool`` has made unique per household by
+    then. A caller that runs on the assembled or cloned frame must pass the
+    frame's ``person_household_id``, because ``PH_SEQ`` repeats there: a
+    support clone keeps its source's ``PH_SEQ`` and line numbers in a
+    household of its own, and spine assembly offsets ids but not ``PH_SEQ``,
+    so pooled ASEC and ACS rows, both numbered from 1, can share one. A
+    ``PH_SEQ`` key would count the children of every household sharing it.
     """
 
-    counts: dict[tuple[float, float], int] = {}
-    household_key, pointers = _parent_pointers(frame)
+    counts: dict[tuple[object, float], int] = {}
+    household_key, pointers = _parent_pointers(frame, household_column=household_column)
     for pointer in pointers:
         for household, parent_line in zip(household_key, pointer, strict=True):
             if parent_line > 0:
@@ -333,7 +366,9 @@ def _parent_person_ids(frame: pd.DataFrame) -> dict[str, np.ndarray]:
             f"table's {_PERSON_ID_COLUMN!r} column; the stage aligns its "
             "output on it, so it is present before the derivation runs."
         )
-    household_key, pointers = _parent_pointers(frame)
+    household_key, pointers = _parent_pointers(
+        frame, household_column=_PRE_CLONE_HOUSEHOLD_COLUMN
+    )
     line_number = pd.to_numeric(frame["A_LINENO"], errors="coerce").to_numpy()
     person_id = pd.to_numeric(frame[_PERSON_ID_COLUMN], errors="raise").to_numpy(
         dtype=np.int64
@@ -412,7 +447,7 @@ def derive_us_eligibility_inputs_from_manifest(
     def _numeric(column: str) -> pd.Series:
         return pd.to_numeric(frame[column], errors="coerce")
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     difficulty_any = np.column_stack(
         [
             (_numeric(column) == 1).to_numpy()
@@ -430,7 +465,9 @@ def derive_us_eligibility_inputs_from_manifest(
     result["is_full_time_college_student"] = (
         (_numeric("A_HSCOL") == 2) & (_numeric("A_FTPT") == 1)
     ).to_numpy()
-    result["own_children_in_household"] = _own_children_in_household(frame)
+    result["own_children_in_household"] = _own_children_in_household(
+        frame, household_column=_PRE_CLONE_HOUSEHOLD_COLUMN
+    )
     for column, values in _parent_person_ids(frame).items():
         result[column] = values
     result["veterans_benefits"] = np.maximum(
@@ -561,6 +598,7 @@ def _parent_ids_from_carried_pointers(
     return resolved
 
 
+@fragmentation_warnings_silenced()
 def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> Frame:
     """Run the ``eligibility_inputs`` manifest stage over a US frame.
 
@@ -620,19 +658,9 @@ def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> 
         carried = _parent_ids_from_carried_pointers(person)
         if carried is None:
             return frame
-        tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-        for column, values in carried.items():
-            tables["person"][column] = values
-        return Frame(
-            tables,
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        return frame.with_columns("person", **carried)
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_eligibility_inputs_stage_spec(),
@@ -663,25 +691,18 @@ def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> 
             "is a derivation defect."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
     bool_columns = ("is_disabled", "is_blind", "is_full_time_college_student")
+    output_columns: dict[str, np.ndarray] = {}
     for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS:
         if column in bool_columns:
-            tables["person"][column] = aligned[column].to_numpy(dtype=bool)
+            output_columns[column] = aligned[column].to_numpy(dtype=bool)
         elif column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS:
-            tables["person"][column] = pd.to_numeric(
+            output_columns[column] = pd.to_numeric(
                 aligned[column], errors="raise"
             ).to_numpy(dtype=np.int64)
         else:
-            tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+            output_columns[column] = aligned[column].to_numpy(dtype=np.float64)
+    return frame.with_columns("person", **output_columns)
 
 
 def _pointed_at_counts(

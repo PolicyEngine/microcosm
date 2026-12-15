@@ -9,7 +9,7 @@ chunks. These tests cover:
 - how many workers run and their limits
   (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`);
 - the chunk files: a round trip, and the refusal of a file whose bytes changed;
-- the target matrix and the carrier-check counts of a pooled run against a
+- the target matrix and the district split counts of a pooled run against a
   serial run, at one and three workers, byte for byte, with the fake engine of
   ``test_us_acs_local_sparse_cd.py`` installed in each worker;
 - that each worker's engines run over the households of its own chunks only,
@@ -362,7 +362,7 @@ def _pooled_plan(workers: int):
 
 def _layout_specs(sparse_tests, fixtures) -> tuple:
     return (
-        *sparse_tests._parented_surface_specs(fixtures),
+        *sparse_tests._cd_surface_specs(fixtures),
         fixtures._variable(
             sparse_tests._UNCOMPILED_TARGET, base_variable="unmodelled_benefit"
         ),
@@ -371,7 +371,7 @@ def _layout_specs(sparse_tests, fixtures) -> tuple:
 
 def _surface_result(materialized) -> dict:
     """What a run hands on, without its run metadata: the compiled target
-    names, the CSR matrix and the carrier-check counts, keys in order."""
+    names, the CSR matrix and the district split counts, keys in order."""
 
     matrix = materialized.matrix
     return {
@@ -381,7 +381,7 @@ def _surface_result(materialized) -> dict:
         "data": matrix.data,
         "indices": matrix.indices,
         "indptr": matrix.indptr,
-        "carrier_check": materialized.carrier_check,
+        "district_split_check": materialized.district_split_check,
     }
 
 
@@ -448,21 +448,24 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
     monkeypatch, tmp_path
 ) -> None:
     """One and three workers give the serial run's compiled target names, CSR
-    matrix and carrier-check counts, byte for byte.
+    matrix and district split counts, byte for byte.
 
     The fake engine's values are fractional, so float32 rounding is compared,
     and the surface is ``test_us_acs_local_sparse_cd.py``'s: district rows
-    split from carriers under state parents, a district row without a state,
-    a target that does not compile, and chunk 0's direct check of one district
-    row per carrier.
+    split from their state parents after the engine pass, a district row
+    without a state, a target that does not compile, and chunk 0's direct check
+    of one district row of each concept (microcosm#1760).
     """
 
     runs = _PooledRuns(monkeypatch, tmp_path)
     serial = runs.serial()
     serial_engines = len(runs.ledger.constructions)
     assert [stat["households"] for stat in serial.chunk_stats] == list(_CHUNK_SIZES)
-    assert serial.carrier_check["all_equal"] is True
-    assert serial.carrier_check["parent_blocks_checked"] == 3 * len(_CHUNK_SIZES)
+    assert serial.district_split_check["all_equal"] is True
+    assert (
+        serial.district_split_check["district_rows_split"]
+        == runs.sparse_tests._DISTRICT_ROWS
+    )
     assert np.any(serial.matrix.data % 1 != 0)
 
     pooled = {}

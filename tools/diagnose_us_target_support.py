@@ -22,8 +22,9 @@ frame's household columns (``tables/household/columns``) and weights
 (``weights/household/values``). A target's row is read as the column it was
 built from, with zeros where the row stores no value. The tool reads the
 rows with h5py and numpy alone: the module that writes them,
-``microcosm.build.us_runtime.target_rows``, is in a package whose import builds
-the policyengine-us tax-benefit system wherever the engine is installed.
+``microcosm.build.us_runtime.target_row_cache``, is in a package whose import
+builds the policyengine-us tax-benefit system wherever the engine is
+installed.
 
 The checkpoint's compiled values are verified consistent with the release
 before any decomposition is reported: household ids must be integral, match

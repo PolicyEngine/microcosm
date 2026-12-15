@@ -1,0 +1,1 @@
+Stage a shared publication consumer for draft transport donor-profile evidence, with exact build/export bindings and synthetic refusal coverage. Mandatory release identities remain unset pending producer binding and explicit legacy BE migration; published reads and US/UK graphless publication are unchanged.
