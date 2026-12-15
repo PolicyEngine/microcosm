@@ -30,6 +30,7 @@ from importlib import resources as importlib_resources
 import numpy as np
 
 from microcosm.build.derived_resource import payload_sha256
+from microcosm.build.uk_runtime.stock_cell_declarations import POOLING
 from microcosm.build.weighted_quantiles import check_knots
 
 __all__ = [
@@ -116,10 +117,9 @@ def _array(values, what: str) -> np.ndarray:
 class StockCellValues:
     """The value block: one row per cell with homes, aligned arrays.
 
-    ``means_level`` and ``knots_level`` are the pooling level (0 the cell's
-    own MSOA × band, then authority, region and nation × band) each cell reads
-    its means and its value knots from. They are None for a block built
-    without them.
+    ``means_level`` and ``knots_level`` index ``POOLING.levels`` for each
+    cell's means and value knots. The loader reads both columns. Callers
+    constructing blocks directly can omit them.
     """
 
     msoa: np.ndarray
@@ -185,7 +185,7 @@ def load_uk_stock_cells_value(payload: bytes | None = None) -> StockCellValues:
     levels = {}
     for name in ("means_level", "knots_level"):
         level = _array([row[column[name]] for row in rows], name)
-        if np.any(level < 0) or np.any(level != np.round(level)):
+        if not np.isin(level, np.arange(len(POOLING.levels))).all():
             raise ValueError(f"A cell's {name} is not a pooling level.")
         levels[name] = level.astype(np.int64)
     shares = data["constituency_shares"]
