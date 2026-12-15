@@ -1647,8 +1647,13 @@ def test_an_owner_reads_its_cells_knots_and_every_other_falls_back_to_v2() -> No
     on_cells, knot, rank = _expected_on_cells(
         household, drawn, weights, resources, reads_cell
     )
-    assert _bits(result.value[reads_cell]).tolist() == _bits(on_cells[reads_cell]).tolist()
-    assert _bits(result.slice_point[reads_cell]).tolist() == _bits(rank[reads_cell]).tolist()
+    assert (
+        _bits(result.value[reads_cell]).tolist() == _bits(on_cells[reads_cell]).tolist()
+    )
+    assert (
+        _bits(result.slice_point[reads_cell]).tolist()
+        == _bits(rank[reads_cell]).tolist()
+    )
     v2, _ = _expected(household, drawn, weights, resources)
     falls_back = result.rewritten & ~reads_cell
     assert falls_back.sum() == 2
@@ -1681,18 +1686,16 @@ def test_a_band_the_survey_did_not_give_reads_the_constituency() -> None:
     reads its constituency even where its placeholder's cell exists, and the
     owner left alone in the cell takes the whole cell's slice."""
 
-    household, drawn, weights = _household(
-        observed=[row[0] != 2 for row in _ROWS]
-    )
+    household, drawn, weights = _household(observed=[row[0] != 2 for row in _ROWS])
     resources = _cell_resources()
     result = ahv.localise_area_home_values(
         household, weights, drawn, resources=resources
     )
     ids = household["household_id"].to_numpy()
     by_id = dict(zip(ids.tolist(), result.source.tolist(), strict=True))
-    assert by_id[2] == ahv.HOME_VALUE_SOURCES.index(
-        "constituency_band_not_observed"
-    ) + 1
+    assert (
+        by_id[2] == ahv.HOME_VALUE_SOURCES.index("constituency_band_not_observed") + 1
+    )
     assert by_id[4] == 1
     v2, _ = _expected(household, drawn, weights, resources)
     row = ids == 2
@@ -1701,10 +1704,15 @@ def test_a_band_the_survey_did_not_give_reads_the_constituency() -> None:
     on_cells, _, _ = _expected_on_cells(
         household, drawn, weights, resources, reads_cell
     )
-    assert _bits(result.value[reads_cell]).tolist() == _bits(on_cells[reads_cell]).tolist()
-    assert result.evidence()["sources_by_home_value_source"][
-        "constituency_band_not_observed"
-    ] == "<3"
+    assert (
+        _bits(result.value[reads_cell]).tolist() == _bits(on_cells[reads_cell]).tolist()
+    )
+    assert (
+        result.evidence()["sources_by_home_value_source"][
+            "constituency_band_not_observed"
+        ]
+        == "<3"
+    )
 
 
 def test_geographic_clone_zero_takes_the_one_clone_values_off_the_cells() -> None:
@@ -1815,9 +1823,9 @@ def _cell_owner_rows(data, *, count, regions):
     household, drawn, weights = _household(tuple(rows), band=band, observed=observed)
     household["msoa_code"] = pd.array(msoa, dtype="string")
     household["household_clone_index"] = np.asarray(clone, dtype=np.int64)
-    household["household_id"] = household["household_id"] + household[
-        "household_clone_index"
-    ] * 10**9
+    household["household_id"] = (
+        household["household_id"] + household["household_clone_index"] * 10**9
+    )
     return household, drawn, weights
 
 
@@ -2004,7 +2012,10 @@ def test_a_moved_copy_reads_its_new_cell_and_a_copy_whose_key_held_keeps_its_hom
     table = household.assign(
         main_residence_value=result.value,
         property_wealth=result.value + 10_000.0,
-        **{RANK_BASIS_COLUMN: result.rank_basis, SLICE_POINT_COLUMN: result.slice_point},
+        **{
+            RANK_BASIS_COLUMN: result.rank_basis,
+            SLICE_POINT_COLUMN: result.slice_point,
+        },
     )
     uprated = uprate_household_property_by_region(
         table, _REGIONAL, denominator_column=RANK_BASIS_COLUMN
@@ -2117,9 +2128,10 @@ def test_the_release_keeps_the_band_flag_and_drops_the_kept_point() -> None:
         UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
     )
 
-    assert "council_tax_band_observed" not in UK_RELEASE_EXPORT_DROPPED_COLUMNS[
-        "household"
-    ]
+    assert (
+        "council_tax_band_observed"
+        not in UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"]
+    )
     assert "household.council_tax_band_observed" in UK_ALLOWED_EXTRA_EXPORT_COLUMNS
     household, drawn, weights = _household()
     frame = _frame(

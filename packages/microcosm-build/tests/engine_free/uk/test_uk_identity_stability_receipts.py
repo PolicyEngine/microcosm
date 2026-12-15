@@ -116,7 +116,8 @@ def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
     return household.assign(
         msoa_code=pd.array(
             [
-                pd.NA if pd.isna(code) or str(code).startswith("N")
+                pd.NA
+                if pd.isna(code) or str(code).startswith("N")
                 else f"{str(code)[0]}02{str(code)[3:]}"
                 for code in codes
             ],

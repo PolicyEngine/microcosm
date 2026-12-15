@@ -67,9 +67,7 @@ def toy_cells_payload(
     block holds one cell of :data:`TOY_UNUSED_MSOA`.
     """
 
-    entries = dict(cells) or {
-        (TOY_UNUSED_MSOA, "A"): [0.0] * (len(grid) - 1) + [1.0]
-    }
+    entries = dict(cells) or {(TOY_UNUSED_MSOA, "A"): [0.0] * (len(grid) - 1) + [1.0]}
     private_count = dict(private_count or {})
     owner_share = dict(owner_share or {})
     rows = []

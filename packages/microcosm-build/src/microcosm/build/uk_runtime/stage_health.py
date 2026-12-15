@@ -6408,9 +6408,7 @@ def _home_values_on_knots_failure(
         # reference.
         package = files("microcosm.build.uk")
         knots = load_value_knots(package.joinpath(resources["knots"]).read_bytes())
-        cells = load_home_value_cells(
-            package.joinpath(resources["cells"]).read_bytes()
-        )
+        cells = load_home_value_cells(package.joinpath(resources["cells"]).read_bytes())
         read = read_home_values(
             point[rows],
             constituency_code=codes[rows],

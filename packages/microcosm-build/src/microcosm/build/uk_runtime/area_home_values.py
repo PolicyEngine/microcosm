@@ -59,7 +59,6 @@ from microcosm.build.uk_runtime.geographic_clones import (
     ladder_clone_index_column,
 )
 from microcosm.build.uk_runtime.property_localisation import (
-    OWNER_RANK_BASIS,
     RANK_BASIS_COLUMN,
     SLICE_POINT_COLUMN,
     ValueKnots,
@@ -167,7 +166,8 @@ CELLS_LEVEL = "msoa_council_tax_band"
 #: The knots' level the fallback reads at.
 KNOTS_LEVEL = "constituency"
 #: The rank basis of the owners that read their cell, beside the
-#: constituency rank of the owners that fall back (``OWNER_RANK_BASIS``).
+#: constituency rank of the owners that fall back
+#: (``property_localisation.OWNER_RANK_BASIS``).
 CELL_RANK_BASIS = "weighted_slice_within_msoa_band_cell_and_clone"
 #: The household columns of the key: the assigned MSOA, the band and whether
 #: the survey gave the band.
