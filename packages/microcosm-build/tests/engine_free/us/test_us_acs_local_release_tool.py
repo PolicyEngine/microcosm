@@ -915,15 +915,16 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "SPM_SNAPSUB",
         "PAP > 0 is not TANF receipt",
         "microcosm#591",
-        # microcosm#1062 review C2: the one-unit partition's roommate case.
+        # microcosm#1062 review C2: the roommate case, which the microcosm#1023
+        # split now gives a unit of its own, and the 36s it keeps.
         "Known limitation",
         "buys and prepares food apart",
         "microcosm#1023",
         "microcosm#1061",
         "microcosm#1353",
         "roommate or housemate (RELSHIPP 34)",
-        "once a split is restored",
-        "one-unit roommate error",
+        "a 36 the split keeps",
+        "remaining error is unmeasured",
     ):
         assert fragment in anchor["reason"], fragment
     assert "acs_snap_receipt_anchor" in (by_id["acs_take_up_engine_defaults"]["reason"])

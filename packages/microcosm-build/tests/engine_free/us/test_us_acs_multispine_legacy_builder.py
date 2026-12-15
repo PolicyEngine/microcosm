@@ -3280,6 +3280,44 @@ def test_reviewed_limitations_document_the_acs_spm_role() -> None:
     assert limitation["counts"]["housing_units_classified_only_by_role"] == 1
     assert limitation["validation"] == "experiments/acs-spm-role-asec-validation.md"
     assert limitation["calibration_blocker"] is False
+    assert "split_validation" not in limitation
+
+
+def test_reviewed_limitations_document_the_acs_spm_role_on_the_split() -> None:
+    """microcosm#1061: a role derived on the split partition says so, with the
+    split-off units and the 15-to-17-year-olds who head them."""
+
+    builder = _load_builder_module()
+    frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
+    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    receipt = {
+        **_spm_role_receipt(persons=1),
+        "partition": "household, with each split-off person alone",
+        "split_off_spm_units": 4,
+        "split_off_persons_aged_15_to_17": 1,
+    }
+    result = builder.AcsMultispineResult(
+        frame=frame,
+        provenance={
+            "geography_ladder": {"applied": True, "seed": 3},
+            "spm_independence_role": receipt,
+        },
+    )
+
+    limitation = builder._reviewed_limitations(
+        result, transfer_coverage={}, input_null_audit=[]
+    )[-1]
+
+    assert limitation["id"] == "acs_spm_independence_role_split_partition"
+    assert limitation["partition"] == receipt["partition"]
+    assert limitation["counts"]["split_off_spm_units"] == 4
+    assert limitation["counts"]["split_off_persons_aged_15_to_17"] == 1
+    assert "independent minor" in limitation["treatment"]
+    assert "microcosm#1023" in limitation["reason"]
+    assert limitation["split_validation"] == (
+        "experiments/acs-spm-role-split-heads-receipt.json"
+    )
+    assert limitation["calibration_blocker"] is False
 
 
 def test_reviewed_limitations_discloses_withheld_native_inputs() -> None:
