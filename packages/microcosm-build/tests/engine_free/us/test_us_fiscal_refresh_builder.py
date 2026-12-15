@@ -3350,6 +3350,7 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
     columns = builder._SIPP_2023_DONOR_SOURCE_COLUMNS
 
     assert len(columns) == len(set(columns))
+    assert {"THTOTINC", "TPTRNINC", "RHPOV"} <= set(columns)
     for donor_columns in (
         builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
@@ -9722,11 +9723,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_read_sipp_december_person_rows,
     )
 
+    snap_propensity = object()
+
     def fake_snap_fill_asset_propensity(person_rows):
         captured["snap_fill_propensity_measured_from_shared_rows"] = (
             person_rows is captured["sipp_person_rows_reference"]()
         )
-        return None
+        return snap_propensity
 
     monkeypatch.setattr(
         builder, "_snap_fill_asset_propensity", fake_snap_fill_asset_propensity
@@ -10338,6 +10341,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         input_run_workers=None,
         fill_propensity=None,
     ):
+        assert fill_propensity is snap_propensity
         captured["snap_input_run_request"] = input_run_workers
         return frame, {}
 

@@ -596,7 +596,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
     SnapFillAssetPropensity,
     measure_snap_fill_asset_propensity,
-    snap_bbce_no_asset_test_state_fips,
+    snap_bbce_measurement_state_fips,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
@@ -7119,7 +7119,7 @@ def _with_snap_state_take_up_outputs(
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
 
     ``fill_propensity``, measured from the build's SIPP rows, orders the fill
-    by household liquid assets (microcosm#1712 part 2).
+    by reported unit income relative to poverty and household liquid assets.
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7158,8 +7158,8 @@ def _with_snap_state_take_up_outputs(
     )
 
 
-def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
-    """The installed engine's ``gov.hhs.tanf.non_cash.asset_limit`` at ``instant``.
+def _engine_bbce_limits(instant: str, parameter: str) -> dict[str, float]:
+    """Read a state table under the installed engine's ``gov.hhs.tanf.non_cash``.
 
     Read with policyengine-core's parameter-file loader from the installed
     package, so this imports no ``policyengine_us`` module (which would build a
@@ -7171,21 +7171,29 @@ def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
     if spec is None or not spec.submodule_search_locations:
         raise RuntimeError("policyengine-us is not installed.")
     root = Path(next(iter(spec.submodule_search_locations)))
-    path = (
-        root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash" / "asset_limit.yaml"
-    )
-    node = load_parameter_file(str(path), "asset_limit")(instant)
+    root = root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash"
+    path = root / f"{parameter}.yaml"
+    node = load_parameter_file(str(path), path.stem)(instant)
     return {state: float(node[state]) for state in node._children}
 
 
+def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "asset_limit")
+
+
+def _engine_bbce_gross_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "income_limit/gross")
+
+
 def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
-    """The SNAP fill's liquid-asset propensity from the build's SIPP rows."""
+    """The SNAP fill's joint income and asset propensity from the build's SIPP rows."""
     return measure_snap_fill_asset_propensity(
         sipp_december_person_rows.source_table(
             SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS, ssuid_as_text=True
         ),
-        no_asset_test_state_fips=snap_bbce_no_asset_test_state_fips(
-            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER)
+        measurement_state_fips=snap_bbce_measurement_state_fips(
+            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER),
+            _engine_bbce_gross_limits(SIPP_2023_REFERENCE_DECEMBER),
         ),
     )
 
@@ -21720,7 +21728,7 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
-# Every column the five donor tables built from the full SIPP 2023 file use.
+# Shared columns for the SIPP 2023 donor tables and SNAP fill measurement.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
     sorted(
         {

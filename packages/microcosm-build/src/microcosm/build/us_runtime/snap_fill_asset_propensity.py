@@ -1,61 +1,41 @@
-"""SNAP take-up fill propensity by household liquid assets (microcosm#1712 part 2).
+"""SNAP fill order by reported SPM-unit income and household liquid assets.
 
-The ``snap_state_take_up`` fill draws recipients from modeled-eligible SPM units
-at one rate per state, so a unit with $40,000 in the bank is picked as readily as
-one with $100. Survey receipt says otherwise. In the 2023 SIPP, among
-households in the states whose broad-based categorical eligibility has no asset
-test (where the gradient is take-up, not the resource limit), receipt falls
-steeply with liquid assets within every income band: below 100% of poverty, 68%
-of households under $250 report SNAP against 19% at $3,000 to $10,000 and 9%
-at $50,000 or more (weighted, with this module's household and state
-definitions).
+The 2023 SIPP December household is SSUID with ERESIDENCEID (Users' Guide,
+section 3.4). Take its state, weight and household fields from the first PNUM,
+sum members' bank, stock and bond assets and count receipt if any member
+reports SNAP during the year. Use only states with no BBCE asset test and a
+gross limit of at least 200% in December 2022, the survey reference December.
 
-This module measures that gradient from the build's own SIPP December rows and
-turns it into a relative propensity for each liquid-asset band. The take-up
-stage divides each unit's stable draw by its band's propensity, so the fill and
-the count calibration reach low-asset units first. The counts the stage
-calibrates to are unchanged.
+Measure joint receipt on households of one or two. Eligible households this
+small get at least the minimum benefit (policyengine-us 2.180.7,
+``gov.usda.snap.min_allotment.maximum_household_size``, 7 CFR 273.10(e)(2)(ii)(C)).
+Larger eligible households can receive zero, so their receipt near the limit
+understates take-up among positive-benefit units. Record their income
+gradient for comparison only. Above the common gross limit the elderly or
+disabled exemption selects a different population. Leave that band neutral.
 
-Measurement:
-
-- **Household.** The December SIPP household: ``SSUID`` with ``ERESIDENCEID``
-  (2023 SIPP Users' Guide, section 3.4). Liquid assets are the members'
-  ``TVAL_BANK + TVAL_STMF + TVAL_BOND``; receipt is any member with
-  ``RSNAP_YRYN == 1`` (SNAP in at least one month of the reference year); the
-  income ratio is the household's ``THINCPOV``; the weight is the minimum-PNUM
-  member's ``WPFINWGT``. The state is that member's ``TEHC_ST``.
-- **States.** Those whose BBCE has no asset test in December of the SIPP
-  reference year, 2022 (Users' Guide, section 1.5.3), read from the engine's
-  ``gov.hhs.tanf.non_cash.asset_limit`` (an infinite limit).
-- **Income standardization.** Households under 200% of poverty, in three
-  bands (<100%, 100-130%, 130-200%). Each asset band's propensity is its
-  observed receipt over the receipt its households would have at their income
-  band's rate, so the factor carries the asset gradient and not the income
-  mix of each asset band. The CPS side then needs only the unit's assets.
-- **Sparse bands.** An asset band with fewer than ``min_households`` donor
-  households gets a propensity of 1, recorded as such.
-
-Receiver: an SPM unit takes its household's liquid assets, the sum of the
-members' ``bank_account_assets + stock_assets + bond_assets`` that the
-``scf_wealth`` stage imputed. That household grain matches the SCF half of the
-draw and the fix microcosm#1215 proposes. In households that take the SIPP
-draw it doesn't match the SIPP measure yet: ``scf_wealth`` draws one SIPP
-person's own ``TVAL_*`` and puts it on one member (#1215), so those households
-carry one person's assets, which can sit in a lower band than the SIPP
-household's, and get that band's factor. That holds until #1215 lands.
+SIPP's monthly THTOTINC less members' TPTRNINC removes means-tested cash
+transfers (including SSI, TANF, GA and Veterans Pension). The frame uses
+annual reported income, which can still include Veterans Pension within
+veterans' benefits. Assets remain at household grain, including the existing
+single-person SIPP asset imputation limitation (#1215).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass
 
 import numpy as np
 import pandas as pd
 
+from microcosm.build.us_runtime.population_structure_holdout import (
+    SOCIAL_SECURITY_COMPONENTS,
+)
+from microcosm.build.us_runtime.spm_composition import spm_independence_role
 from microcosm.calibrate.geography_constants import US_STATE_POSTAL_TO_NUMERIC_FIPS
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -64,11 +44,14 @@ __all__ = [
     "SNAP_FILL_ASSET_BAND_EDGES",
     "SNAP_FILL_ASSET_BAND_LABELS",
     "SNAP_FILL_INCOME_BAND_EDGES",
+    "SNAP_FILL_INCOME_BAND_LABELS",
     "SNAP_FILL_MIN_HOUSEHOLDS",
+    "SNAP_FILL_INCOME_COLUMNS",
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
-    "snap_bbce_no_asset_test_state_fips",
+    "snap_bbce_measurement_state_fips",
     "us_snap_unit_fill_propensity",
+    "us_snap_unit_income_ratio",
 ]
 
 #: December of the 2023 SIPP's reference year: its questions refer to January
@@ -82,7 +65,9 @@ SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS: tuple[str, ...] = (
     "ERESIDENCEID",
     "WPFINWGT",
     "TEHC_ST",
-    "THINCPOV",
+    "THTOTINC",
+    "TPTRNINC",
+    "RHPOV",
     "RSNAP_YRYN",
     "TVAL_BANK",
     "TVAL_STMF",
@@ -107,9 +92,9 @@ SNAP_FILL_ASSET_BAND_LABELS: tuple[str, ...] = (
     "10k_to_50k",
     "50k_plus",
 )
-#: Income-to-poverty bands the measurement standardizes within, left-closed.
-#: Households at or above 200% of poverty are left out.
-SNAP_FILL_INCOME_BAND_EDGES: tuple[float, ...] = (-math.inf, 1.0, 1.3, 2.0)
+#: Reported income as a share of the poverty threshold, left-closed.
+SNAP_FILL_INCOME_BAND_EDGES = (-math.inf, 1.0, 1.3, 2.0, math.inf)
+SNAP_FILL_INCOME_BAND_LABELS = ("under_100", "100_to_130", "130_to_200", "200_plus")
 SNAP_FILL_MIN_HOUSEHOLDS = 30
 
 _RECEIPT_YES = 1.0
@@ -118,94 +103,123 @@ _LIQUID_FRAME_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
 
 
 @dataclass(frozen=True)
+class _Receipt:
+    households: int
+    weight: float
+    rate: float | None
+
+
+@dataclass(frozen=True)
 class SnapFillAssetPropensity:
-    """Relative SNAP take-up propensity for each household liquid-asset band."""
+    """One joint table in income-major, then asset-major order."""
 
     factors: tuple[float, ...]
-    donor_households: tuple[int, ...]
-    observed_receipt: tuple[float, ...]
-    expected_receipt: tuple[float, ...]
+    cells: tuple[_Receipt, ...]
+    small: tuple[_Receipt, ...]
+    large: tuple[_Receipt, ...]
     state_fips: tuple[int, ...]
-    min_households: int = SNAP_FILL_MIN_HOUSEHOLDS
-    asset_band_edges: tuple[float, ...] = SNAP_FILL_ASSET_BAND_EDGES
-    asset_band_labels: tuple[str, ...] = SNAP_FILL_ASSET_BAND_LABELS
-    income_band_edges: tuple[float, ...] = SNAP_FILL_INCOME_BAND_EDGES
-    reference_december: str = SIPP_2023_REFERENCE_DECEMBER
-    neutral_bands: tuple[str, ...] = field(default_factory=tuple)
+    min_households: int
+    reference_rate: float | None
 
     def __post_init__(self) -> None:
-        n = len(self.asset_band_labels)
-        if len(self.asset_band_edges) != n + 1:
-            raise ValueError("SNAP fill asset bands need one more edge than labels.")
-        for name in (
-            "factors",
-            "donor_households",
-            "observed_receipt",
-            "expected_receipt",
-        ):
-            if len(getattr(self, name)) != n:
-                raise ValueError(f"SNAP fill propensity {name} must have {n} values.")
-        if not all(math.isfinite(f) and f > 0.0 for f in self.factors):
+        n = len(SNAP_FILL_INCOME_BAND_LABELS) * len(SNAP_FILL_ASSET_BAND_LABELS)
+        if len(self.factors) != n or len(self.cells) != n:
+            raise ValueError(f"SNAP fill propensity needs {n} joint cells.")
+        if not all(math.isfinite(f) and f > 0 for f in self.factors):
             raise ValueError(
                 "SNAP fill propensity factors must be positive and finite."
             )
 
-    def factor_for(self, liquid_assets: np.ndarray) -> np.ndarray:
-        """Each value's band factor; negative or missing assets read as zero."""
-        values = np.nan_to_num(np.asarray(liquid_assets, dtype=np.float64), nan=0.0)
-        values = np.maximum(values, 0.0)
-        bands = np.searchsorted(self.asset_band_edges, values, side="right") - 1
-        bands = np.clip(bands, 0, len(self.factors) - 1)
-        return np.asarray(self.factors, dtype=np.float64)[bands]
+    def factor_for(
+        self, liquid_assets: np.ndarray, income_ratio: np.ndarray
+    ) -> np.ndarray:
+        """Look up both attributes once. Missing or negative assets read as zero."""
+        assets = np.nan_to_num(liquid_assets, nan=0.0)
+        a = _bands(assets, SNAP_FILL_ASSET_BAND_EDGES)
+        i = _bands(income_ratio, SNAP_FILL_INCOME_BAND_EDGES)
+        return np.asarray(self.factors)[i * len(SNAP_FILL_ASSET_BAND_LABELS) + a]
 
     def record(self) -> dict[str, object]:
-        """The diagnostics record: what the stage divided draws by, and why."""
+        """The joint probabilities, denominators and comparison-only gradients."""
+        bands = []
+        for index, (cell, factor) in enumerate(
+            zip(self.cells, self.factors, strict=True)
+        ):
+            i, a = divmod(index, len(SNAP_FILL_ASSET_BAND_LABELS))
+            bands.append(
+                {
+                    "income_band": SNAP_FILL_INCOME_BAND_LABELS[i],
+                    "asset_band": SNAP_FILL_ASSET_BAND_LABELS[a],
+                    "factor": factor,
+                    "donor_households": cell.households,
+                    "weight": cell.weight,
+                    "observed_receipt": cell.rate,
+                    "fallback": _fallback(i, cell, self.min_households),
+                }
+            )
         return {
             "basis": (
-                "2023 SIPP December households under 200% of poverty in states "
-                "whose BBCE has no asset test; receipt by liquid-asset band over "
-                "receipt expected at each household's income-band rate"
+                "2023 SIPP December one- and two-person households in BBCE states "
+                "with no asset test and a gross limit of at least 200%. Weighted "
+                "annual SNAP receipt in each joint cell divided by receipt across "
+                "supported cells below 200%. Sparse and zero-receipt cells use "
+                "the lesser of 1 and the smallest positive measured factor. "
+                "At 200% and above use 1 because gross-test exemptions differ."
             ),
-            "reference_december": self.reference_december,
+            "income": (
+                "SIPP (THTOTINC - sum(TPTRNINC)) / RHPOV for December. "
+                "SPM units use annual reported income and 2024 Census poverty "
+                "thresholds. Veterans Pension may remain in veterans' benefits."
+            ),
+            "reference_december": SIPP_2023_REFERENCE_DECEMBER,
+            "weight": "WPFINWGT of the member with the lowest PNUM",
+            "receipt": "any member with RSNAP_YRYN == 1",
+            "minimum_benefit_size_parameter": (
+                "gov.usda.snap.min_allotment.maximum_household_size"
+            ),
+            "reference_rate": self.reference_rate,
             "state_fips": list(self.state_fips),
             "min_households": self.min_households,
-            "neutral_bands": list(self.neutral_bands),
-            "bands": [
+            "bands": bands,
+            "income_gradients": [
                 {
-                    "band": label,
-                    "lower": self.asset_band_edges[index],
-                    "upper": (
-                        None
-                        if math.isinf(self.asset_band_edges[index + 1])
-                        else self.asset_band_edges[index + 1]
-                    ),
-                    "factor": self.factors[index],
-                    "donor_households": self.donor_households[index],
-                    "observed_receipt": self.observed_receipt[index],
-                    "expected_receipt": self.expected_receipt[index],
+                    "income_band": label,
+                    "one_or_two": asdict(small),
+                    "three_or_more_comparison_only": asdict(large),
                 }
-                for index, label in enumerate(self.asset_band_labels)
+                for label, small, large in zip(
+                    SNAP_FILL_INCOME_BAND_LABELS, self.small, self.large, strict=True
+                )
             ],
         }
 
 
-def snap_bbce_no_asset_test_state_fips(
-    asset_limit_by_state: Mapping[str, float],
-) -> tuple[int, ...]:
-    """FIPS codes of the 50 states and DC whose BBCE asset limit is infinite.
+def _bands(values: np.ndarray, edges: tuple[float, ...]) -> np.ndarray:
+    return np.searchsorted(edges[1:-1], values, side="right")
 
-    ``asset_limit_by_state`` is the engine's
-    ``gov.hhs.tanf.non_cash.asset_limit`` at one instant, keyed by postal code.
-    A non-BBCE state carries negative infinity and a state with an asset test a
-    finite limit; both are left out. Territories are outside the SIPP frame.
-    """
+
+def _fallback(i: int, cell: _Receipt, minimum: int) -> str | None:
+    if i == len(SNAP_FILL_INCOME_BAND_LABELS) - 1:
+        return "above_gross_limit"
+    if cell.households < minimum:
+        return "sparse"
+    if not cell.rate:
+        return "zero_receipt"
+    return None
+
+
+def snap_bbce_measurement_state_fips(
+    asset_limit_by_state: Mapping[str, float],
+    gross_limit_by_state: Mapping[str, float],
+) -> tuple[int, ...]:
+    """The 50 states and DC with no BBCE asset test and gross limit >= 200%."""
     return tuple(
         sorted(
             int(US_STATE_POSTAL_TO_NUMERIC_FIPS[postal])
             for postal, limit in asset_limit_by_state.items()
             if postal in US_STATE_POSTAL_TO_NUMERIC_FIPS
-            and math.isinf(limit)
-            and limit > 0
+            and limit == math.inf
+            and gross_limit_by_state[postal] >= 2.0
         )
     )
 
@@ -213,19 +227,10 @@ def snap_bbce_no_asset_test_state_fips(
 def measure_snap_fill_asset_propensity(
     december_person_rows: pd.DataFrame,
     *,
-    no_asset_test_state_fips: Collection[int],
+    measurement_state_fips: Collection[int],
     min_households: int = SNAP_FILL_MIN_HOUSEHOLDS,
 ) -> SnapFillAssetPropensity:
-    """Measure the liquid-asset propensity from SIPP December person rows.
-
-    ``december_person_rows`` holds one row per person with the columns in
-    :data:`SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS` (``SSUID`` as text, the
-    rest numeric or numeric text).
-
-    Raises:
-        ValueError: If a column is missing, the state list is empty, or no
-            donor household remains under 200% of poverty in those states.
-    """
+    """Estimate a joint income and asset table from the shared SIPP rows."""
     missing = [
         column
         for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS
@@ -233,11 +238,15 @@ def measure_snap_fill_asset_propensity(
     ]
     if missing:
         raise ValueError(f"SNAP fill propensity SIPP rows lack columns {missing}.")
-    states = {int(state) for state in no_asset_test_state_fips}
+    if min_households < 1:
+        raise ValueError("SNAP fill propensity requires a positive sample minimum.")
+    states = {int(state) for state in measurement_state_fips}
     if not states:
-        raise ValueError("SNAP fill propensity needs at least one no-asset-test state.")
+        raise ValueError("SNAP fill propensity needs at least one measurement state.")
 
-    rows = december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS].copy()
+    rows = copy_for_pandas_writes(
+        december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS]
+    )
     for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS:
         if column != "SSUID":
             rows[column] = pd.to_numeric(rows[column], errors="coerce")
@@ -248,94 +257,186 @@ def measure_snap_fill_asset_propensity(
     reference = rows.sort_values([*key, "PNUM"]).groupby(key, dropna=False).head(1)
     households = (
         rows.groupby(key, dropna=False)
-        .agg(liquid=("liquid", "sum"), receipt=("receipt", "max"))
+        .agg(
+            liquid=("liquid", "sum"),
+            receipt=("receipt", "max"),
+            transfers=("TPTRNINC", "sum"),
+            members=("PNUM", "size"),
+        )
         .join(
-            reference.set_index(key)[["THINCPOV", "TEHC_ST", "WPFINWGT"]],
+            reference.set_index(key)[["THTOTINC", "RHPOV", "TEHC_ST", "WPFINWGT"]],
             how="left",
         )
     )
     households = households.loc[
         households["TEHC_ST"].isin(states)
-        & households["THINCPOV"].lt(SNAP_FILL_INCOME_BAND_EDGES[-1])
-        & households["WPFINWGT"].gt(0.0)
+        & households["RHPOV"].gt(0)
+        & households["WPFINWGT"].gt(0)
+        & np.isfinite(households["WPFINWGT"])
+        & np.isfinite(households["RHPOV"])
+        & np.isfinite(households["THTOTINC"])
     ]
-    if households.empty:
+    ratio = (households["THTOTINC"] - households["transfers"]) / households["RHPOV"]
+    income = _bands(ratio.to_numpy(), SNAP_FILL_INCOME_BAND_EDGES)
+    asset = _bands(households["liquid"].to_numpy(), SNAP_FILL_ASSET_BAND_EDGES)
+    small = households["members"].to_numpy() <= 2
+    if not (small & (ratio.to_numpy() < 2)).any():
         raise ValueError(
-            "SNAP fill propensity has no SIPP household under 200% of poverty "
-            "in the no-asset-test states."
+            "SNAP fill propensity has no SIPP household in the measurement sample."
         )
 
     weight = households["WPFINWGT"].to_numpy(dtype=np.float64)
-    receipt = households["receipt"].to_numpy(dtype=np.float64)
-    income_band = (
-        np.searchsorted(
-            SNAP_FILL_INCOME_BAND_EDGES,
-            households["THINCPOV"].to_numpy(dtype=np.float64),
-            side="right",
-        )
-        - 1
-    )
-    band_rate = np.zeros(len(SNAP_FILL_INCOME_BAND_EDGES) - 1)
-    for band in range(len(band_rate)):
-        in_band = income_band == band
-        if weight[in_band].sum() > 0:
-            band_rate[band] = (weight[in_band] * receipt[in_band]).sum() / weight[
-                in_band
-            ].sum()
-    expected = band_rate[income_band]
-    asset_band = np.clip(
-        np.searchsorted(
-            SNAP_FILL_ASSET_BAND_EDGES,
-            np.maximum(households["liquid"].to_numpy(dtype=np.float64), 0.0),
-            side="right",
-        )
-        - 1,
-        0,
-        len(SNAP_FILL_ASSET_BAND_LABELS) - 1,
-    )
+    received = weight * households["receipt"].to_numpy(dtype=bool)
 
-    factors: list[float] = []
-    counts: list[int] = []
-    observed_rates: list[float] = []
-    expected_rates: list[float] = []
-    neutral: list[str] = []
-    for band, label in enumerate(SNAP_FILL_ASSET_BAND_LABELS):
-        in_band = asset_band == band
-        count = int(in_band.sum())
-        band_weight = weight[in_band].sum()
-        observed = (
-            float((weight[in_band] * receipt[in_band]).sum() / band_weight)
-            if band_weight > 0
-            else 0.0
+    def receipt(mask: np.ndarray) -> _Receipt:
+        total = float(weight[mask].sum())
+        return _Receipt(
+            int(mask.sum()),
+            total,
+            float(received[mask].sum()) / total if total else None,
         )
-        expected_rate = (
-            float((weight[in_band] * expected[in_band]).sum() / band_weight)
-            if band_weight > 0
-            else 0.0
-        )
-        counts.append(count)
-        observed_rates.append(observed)
-        expected_rates.append(expected_rate)
-        if count < min_households or observed <= 0.0 or expected_rate <= 0.0:
+
+    incomes = range(len(SNAP_FILL_INCOME_BAND_LABELS))
+    assets = range(len(SNAP_FILL_ASSET_BAND_LABELS))
+    cells = tuple(
+        receipt(small & (income == i) & (asset == a)) for i in incomes for a in assets
+    )
+    # Normalize on supported cells only. An unstable donor rate cannot change
+    # even the scale of the draw for units in the measured cells.
+    supported = [
+        cell for cell in cells[: -len(assets)] if cell.households >= min_households
+    ]
+    total = sum(cell.weight for cell in supported)
+    rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
+    positive = [cell.rate / rate for cell in supported if cell.rate]
+    floor = min([1.0, *positive])
+    factors = []
+    for index, cell in enumerate(cells):
+        fallback = _fallback(index // len(assets), cell, min_households)
+        if fallback == "above_gross_limit":
             factors.append(1.0)
-            neutral.append(label)
+        elif fallback:
+            factors.append(floor)
         else:
-            factors.append(observed / expected_rate)
+            factors.append(cell.rate / rate)
+
     return SnapFillAssetPropensity(
         factors=tuple(factors),
-        donor_households=tuple(counts),
-        observed_receipt=tuple(observed_rates),
-        expected_receipt=tuple(expected_rates),
+        cells=cells,
+        small=tuple(receipt(small & (income == i)) for i in incomes),
+        large=tuple(receipt(~small & (income == i)) for i in incomes),
         state_fips=tuple(sorted(states)),
         min_households=min_households,
-        neutral_bands=tuple(neutral),
+        reference_rate=rate,
     )
+
+
+# Disjoint reported money income leaves. Keep losses signed. In particular,
+# farm_income and passive_partnership_s_corp_income classify sums already here.
+SNAP_FILL_INCOME_COLUMNS = (
+    "employment_income_before_lsr",
+    "self_employment_income_before_lsr",
+    "sstb_self_employment_income_before_lsr",
+    "farm_operations_income",
+    "farm_rent_income",
+    "partnership_income",
+    "s_corp_income",
+    "estate_income",
+    "rental_income",
+    "taxable_interest_income",
+    "tax_exempt_interest_income",
+    "qualified_dividend_income",
+    "non_qualified_dividend_income",
+    "taxable_private_pension_income",
+    "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
+    "taxable_ira_distributions",
+    "taxable_401k_distributions",
+    "taxable_403b_distributions",
+    "taxable_sep_distributions",
+    "unemployment_compensation",
+    "alimony_income",
+    "child_support_received",
+    "veterans_benefits",
+    "workers_compensation",
+    "disability_benefits",
+)
+
+
+# U.S. Census Bureau, Poverty Thresholds for 2024 by Size of Family and
+# Number of Related Children Under 18 Years.
+# https://www2.census.gov/programs-surveys/cps/tables/time-series/historical-poverty-thresholds/thresh24.xlsx
+# Every pooled row represents 2024 dollars.
+# Only the under-65 singleton row is available pending the Census workbook.
+_POVERTY_THRESHOLDS_2024 = np.array([[16_320]])
+_POVERTY_THRESHOLDS_2024.flags.writeable = False
+
+
+def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
+    """Annual reported money income over a fixed threshold, in SPM-unit order.
+
+    The household head is the reference person where present. In secondary
+    SPM units use the first adult in frame order (first member if none).
+    Approximate related children by dependent minors in the SPM unit, excluding
+    unrelated minors where the relationship input is available.
+    """
+    person = frame.table("person")
+    units = pd.Index(frame.table("spm_unit")["spm_unit_id"])
+    pos = units.get_indexer(person["person_spm_unit_id"])
+    size = np.bincount(pos, minlength=len(units))
+    if (size == 0).any():
+        raise ValueError("SNAP fill requires members for every SPM unit.")
+
+    # The US dataset constructor migrates the frame's four Social Security
+    # component columns to *_reported. Read those same inputs exactly once.
+    sources = [
+        f"{name}_reported" if f"{name}_reported" in person else name
+        for name in SOCIAL_SECURITY_COMPONENTS
+    ]
+    income = np.zeros(len(person))
+    for column in (*SNAP_FILL_INCOME_COLUMNS, *sources):
+        if column in person:
+            income += (
+                pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
+            )
+    total = np.bincount(pos, weights=income, minlength=len(units))
+
+    age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
+    if not np.isfinite(age).all():
+        raise ValueError("SNAP fill needs age for every person.")
+    adult = (age >= 18) | ((age >= 15) & spm_independence_role(person)[0])
+    head = np.zeros(len(person), dtype=bool)
+    if "is_household_head" in person:
+        head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
+    child = ~adult & ~head
+    if "is_related_to_head_or_spouse" in person:
+        child &= (
+            person["is_related_to_head_or_spouse"].fillna(False).to_numpy(dtype=bool)
+        )
+    children = np.bincount(pos[child], minlength=len(units))
+
+    # Within each priority level reduce ties to the first person. No sorting
+    # or copying of the full person table is necessary.
+    priority = np.where(head, 0, np.where(adult, 1, 2))
+    first = np.full(len(units), 3 * len(person))
+    np.minimum.at(first, pos, priority * len(person) + np.arange(len(person)))
+    older = age[first % len(person)] >= 65
+    size = np.minimum(size, 9)
+    children = np.minimum(children, size - 1)
+    row = size - 1 + np.where((size <= 2) & older, 9, 0)
+    if (row >= len(_POVERTY_THRESHOLDS_2024)).any():
+        raise ValueError(
+            "SNAP fill needs the complete 2024 Census poverty threshold table "
+            "for older or multi-person units."
+        )
+    return total / _POVERTY_THRESHOLDS_2024[row, children]
 
 
 def us_snap_unit_fill_propensity(
     frame: Frame, propensity: SnapFillAssetPropensity
 ) -> np.ndarray:
-    """Each SPM unit's propensity, from its household's liquid assets.
+    """Each unit's joint factor, in the frame's SPM-unit order.
 
     Raises:
         ValueError: If the frame is not US-schema or the person table lacks
@@ -365,4 +466,4 @@ def us_snap_unit_fill_propensity(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
-    return propensity.factor_for(unit_liquid)
+    return propensity.factor_for(unit_liquid, us_snap_unit_income_ratio(frame))
