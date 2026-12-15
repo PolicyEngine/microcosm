@@ -50,7 +50,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_assembled_support_metadata,
     support_gate_source_channel_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -276,7 +280,7 @@ def derive_us_relationship_inputs_from_manifest(
             f"household; invalid household(s): {crowded[:5].tolist()}."
         )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result["is_household_head"] = is_head
     for column, values in us_marital_status_inputs(marital_status).items():
         result[column] = values
@@ -310,6 +314,7 @@ def _relationship_surface_carries_signal(frame: Frame) -> bool:
     )
 
 
+@fragmentation_warnings_silenced()
 def with_us_relationship_inputs(
     frame: Frame,
     *,
@@ -324,7 +329,7 @@ def with_us_relationship_inputs(
         return frame
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_relationship_inputs_stage_spec(),
@@ -342,16 +347,12 @@ def with_us_relationship_inputs(
                 f"for {column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=bool)
+            for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+        },
     )
 
 

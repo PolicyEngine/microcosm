@@ -415,26 +415,16 @@ def with_household_us_puma_ladder(
 ) -> Frame:
     """Return ``frame`` with the household PUMA ladder assigned."""
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["household"] = assign_us_puma_ladder(
-        tables["household"],
-        ladder,
-        seed=seed,
-        assign_tract=assign_tract,
-        expected_congressional_district_vintage=(
-            expected_congressional_district_vintage
-        ),
-    )
-    for link_name in frame.links:
-        tables[link_name] = frame.link(link_name).copy()
-    weights = {entity: frame.weights_for(entity) for entity in frame.weighted_entities}
-    return Frame(
-        tables,
-        frame.schema,
-        weights,
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.replace_tables(
+        household=assign_us_puma_ladder(
+            frame.table("household"),
+            ladder,
+            seed=seed,
+            assign_tract=assign_tract,
+            expected_congressional_district_vintage=(
+                expected_congressional_district_vintage
+            ),
+        )
     )
 
 

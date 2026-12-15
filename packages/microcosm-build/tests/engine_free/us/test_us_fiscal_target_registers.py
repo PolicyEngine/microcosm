@@ -23,7 +23,10 @@ its digest moved, and so do the compiles that bind their district rows.
 The SOI return-measure map gained two entries with microcosm#1731, the
 returns with itemized deductions of Historic Table 2 and the district file
 (column N04470) and the number of returns of Table 2.1: its digest moved,
-and so do the compiles, which bind those rows.
+and so do the compiles, which bind those rows. microcosm#1228 binds six
+HT2 and district measures to three signed concepts and includes SSTB
+income in both business legs, changing the two measure maps and the SOI
+variable map; the return-measure map carries both changes.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -53,15 +56,15 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "df27609fc66510eb3f6bee034d83d8e6d2412c789c5e20ac5a8f02dd0048e192"
+        "04706dcfb37e1108e137906871852ff1a00a3c8977a39e8e384decd19871628a"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
-    # (7f1b84c2... before).
+    # (7f1b84c2... before), beside the signed measures of microcosm#1228.
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "86e59e0957c0431172751038c0524b49ef5cb0b83078f132e927a323bc47ad99"
+        "bb0e67fa7392fafc1a8290bcc8d9a603c743bcf3b0bc766b059323bbc6dcfc69"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "fdadeab36c1c42177bc57d8987395e6628944c182c8cb30a63cf92e564ac121e"
+        "fe04d4884888b6181ab80244a43aa4a2099b51dbcb441b0ed4606794291a392a"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
@@ -177,26 +180,30 @@ PINNED_REGISTERS = {
 #: with microcosm#1994 merged in (34,684 and 34,814 before): its 51 state
 #: rows and its US row join under each flag set, tied by the subset relation
 #: that ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for the merge of main with microcosm#1228 (the signed
+#: net-income rows): the six measures bind their signed concepts on 312
+#: Historic Table 2 rows and 2,548 district rows. All four compiles keep their
+#: counts (34,736 targets, or 34,866 with student loans).
 PINNED_COMPILES = {
     "unaged": (
         34_736,
-        "277f6892e69f",
-        "4a87f5689b70351dfed84d4e31e0dadb3f4f30c85189fde94d5e397fd563bc85",
+        "520b96a267cf",
+        "58bd998aefae4a632f9ff675c2b40760089014aa4a9562ed27feabdca5f4d0bb",
     ),
     "aged": (
         34_736,
-        "6fb0c50124f8",
-        "e829097e0b93f80e5db0c6aaf1447de94efb644ab5df89342a00c9efc66194e0",
+        "6a38330aa901",
+        "a23af71e94c3ae299b0cd598932b14366d7d84aa0ac59f840ad5019573d00240",
     ),
     "unaged_student_loans": (
         34_866,
-        "c5390b1520b8",
-        "fac158706b26695278d70dc1c86a2299ec64bae561e7f1478cfefda40caf3280",
+        "baf35888b979",
+        "8b2d20d829c85383fde75dc70d68c645dfa46bba57fda4cd36137a196d0ba3bb",
     ),
     "aged_student_loans": (
         34_866,
-        "c03eccee502d",
-        "a70fe0929bd67cf20bf785cf181a61e23e18d0121448950f8fb1798a4be42851",
+        "45d591deeb4a",
+        "15a28afb717b12fe0551de0f90846ce65cbc275c0896e700a83ed5a01f9e7230",
     ),
 }
 COMPILE_FLAGS = {

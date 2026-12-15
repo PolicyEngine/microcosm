@@ -157,9 +157,14 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: surfaces, tied by the subset relation that
 #: ``us/cross_grain_declarations.json`` declares for them, as for the
 #: household rows.
+#: Measured again for the merge of main with the signed net-income rows of
+#: microcosm#1228 (``ef276eab3bd5`` and ``62682ebfc88f`` before): the six
+#: measures bind their signed concepts on 312 Historic Table 2 rows (306 state
+#: rows and 6 US rows), and ``full`` on 2,548 district rows too. No count
+#: moves.
 PINNED_NATIONAL = {
-    "full": (34_737, "ef276eab3bd5"),
-    "national_state": (6_457, "62682ebfc88f"),
+    "full": (34_737, "36bc9233a7d7"),
+    "national_state": (6_457, "3e4b17120342"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -228,10 +233,15 @@ PINNED_NATIONAL = {
 #: level. ``state_county`` is not measured again: that needs the pinned
 #: county facts. Its pins are those from before the returns with itemized
 #: deductions; its surface now has 102 rows more, and its version moves.
+#: Measured again for the merge of main with microcosm#1228 (``4498ae7ad877``
+#: and ``321f8670c08b`` before): the six signed measures bind their signed
+#: concepts on 306 state rows in every mode, and on 2,548 district rows in
+#: ``full`` and ``state_cd``. No count moves. ``state_county`` is not measured
+#: again; its pin is owed.
 PINNED_LOCAL = {
-    "state": (4_737, "4498ae7ad877"),
-    "full": (33_017, "321f8670c08b"),
-    "state_cd": (33_017, "321f8670c08b"),
+    "state": (4_737, "71bbc70a0e35"),
+    "full": (33_017, "1c26298c1ecb"),
+    "state_cd": (33_017, "1c26298c1ecb"),
     "state_county": (14_116, "e4a55cd33508"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
@@ -253,10 +263,12 @@ STATE_AGE_GROUPS = 765
 #: ``dfdfec16f1cc`` and ``c02d9936085e`` before; ``state_county`` owed).
 #: Measured again for microcosm#1850, as above (5,451 ``e365c161cfd6`` and
 #: 41,579 ``1db51922b488`` before; ``state_county`` owed).
+#: Measured again for the merge of main with microcosm#1228, as above
+#: (``184248f390e8`` and ``8ec9208d499a`` before; ``state_county`` owed).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_502, "184248f390e8"),
-    "full": (41_630, "8ec9208d499a"),
-    "state_cd": (41_630, "8ec9208d499a"),
+    "state": (5_502, "19540593d3a0"),
+    "full": (41_630, "a30000c0659c"),
+    "state_cd": (41_630, "a30000c0659c"),
     "state_county": (14_881, "d82bfb76ea45"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
@@ -403,11 +415,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: before the population rows (microcosm#1994): 6,040 targets. That
 #: registry's version is not pinned: without the 51 rows it is the
 #: registry with the age clause, row for row.
+#: Measured again for the merge of main with microcosm#1228 (``ff5ca92e4800``
+#: and ``0a217ea657bc`` before): the 306 state rows of the six signed measures
+#: bind their signed concepts. No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_224, "ff5ca92e4800")
-PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "0a217ea657bc")
+PINNED_LOCAL_WITH_POPULATION = (5_224, "6b54872b03cb")
+PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "5b1679e322d0")
 PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 6_040
 
 

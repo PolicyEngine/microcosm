@@ -144,6 +144,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.categorical",
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
+        # The pool imports the bedroom draw, which reads the donor vintage
+        # from the ACS PUMS loader.
+        "microcosm.build.us_runtime.acs_bedrooms",
+        "microcosm.build.us_runtime.acs_pums",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",
@@ -191,7 +195,7 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # ACA take-up propensity and subsidy-depth diagnostics module.
         "microcosm.build.us_runtime.aca_take_up",
         # us_runtime.household_batches imports
-        # microcosm.data.compatibility_recertification, and with it the
+        # microcosm.data.us_engine_variables, and with it the
         # microcosm.data package, whose __init__ imports contract, loader,
         # registry and release, and through them the rest.
         "microcosm.data",
@@ -199,9 +203,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1881: release imports the build checks, which judge
         # whether upload repeats the release contract's data checks.
         "microcosm.data.build_checks",
-        # microcosm#1570: compatibility_recertification reads a parent's
-        # files from where build_folder_manifests.referenced_build says.
+        # microcosm#1570: the contract reads a referenced build's files from
+        # where build_folder_manifests.referenced_build says, and the build
+        # checks refresh a build's checksum ledger with it.
         "microcosm.data.build_folder_manifests",
+        # The contract and release refuse a US compatibility recertification,
+        # which Microcosm no longer publishes, with the text this module keeps.
         "microcosm.data.compatibility_recertification",
         "microcosm.data.contract",
         "microcosm.data.denied_pools",
@@ -214,9 +221,15 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # record with the module that composes it.
         "microcosm.data.release_certification",
         "microcosm.data.releases_record",
+        # Publication preparation imports its donor-evidence validator.
+        "microcosm.data.transport_evidence",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
         "microcosm.data.us_critical_targets",
+        # us_runtime.household_batches reads the population-aggregate formulas
+        # and their walker from us_engine_variables, where they moved when
+        # Microcosm stopped making US compatibility recertifications.
+        "microcosm.data.us_engine_variables",
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",

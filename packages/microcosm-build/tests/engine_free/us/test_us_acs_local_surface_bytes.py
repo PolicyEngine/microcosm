@@ -112,7 +112,11 @@ average month (microcosm#1713): the SNAP household rows carry
 The count and the registry and role digests of every mode were measured
 again for the SNAP persons of microcosm#1850, merged in with microcosm#1994:
 each mode keeps the 51 state rows of the FNS average monthly SNAP persons,
-so it has 51 targets more. microcosm#1994 retired ``totals``.
+so it has 51 targets more. microcosm#1994 retired ``totals``. The registry
+digests of every mode were measured again for the merge of main with the
+signed net-income rows of microcosm#1228: the six measures bind their signed
+concepts on 306 state rows, and in ``full`` and ``state_cd`` on 2,548
+district rows. No count, role, receipt or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -157,7 +161,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
+            "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
         ),
         "target_roles_sha256": (
             "d1522f043c0c40b0e2c78a3d6b38e68ced83a0567909b417b4fd1ad40a0737b3"
@@ -172,7 +176,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "f9b1d9fddb7766a2a2e5ee7813958a09817ef3a8ed9b66320e5b4329740074cd"
+            "9890062f1d4e4235cbf33607443a3da58e12841bb158a124863965bad2918fb7"
         ),
         "target_roles_sha256": (
             "048c393c7844181f78fa7388895d20bd9fd6324a1bea90b2db70a260710d4930"
@@ -187,7 +191,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1a2ed6f70f7f5009a78598e1af08b2c1a68245748f902a5903d51b7d3af5ca44"
+            "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
         ),
         "target_roles_sha256": (
             "604e64cc99449eeda18d15621e8c843fce600119568619103952c6c53d540738"

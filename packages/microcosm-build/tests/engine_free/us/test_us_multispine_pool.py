@@ -1046,11 +1046,11 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
-            "pre_clone_source_and_acs_native_engine_input": 1,
+            "pre_clone_source_and_acs_native_engine_input": 2,
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1248,
+            "declared_absent_engine_input": 1247,
             "unprovisioned_source_input": 1,
         }
     )
@@ -2056,6 +2056,406 @@ def test_real_preclone_prefix_runs_before_physical_clone(
         assert cps_spm_units.groupby(spm_source_id)[column].first().to_dict() == (
             expected_by_source
         )
+
+
+@pytest.mark.parametrize("stacked", [False, True])
+@pytest.mark.parametrize("native_bedrooms", [0, 99])
+def test_pool_bedroom_callback_projects_by_id_and_clones_native_and_drawn_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    native_bedrooms: int,
+    stacked: bool,
+) -> None:
+    from microcosm.build.us_runtime import acs_bedrooms
+    from microcosm.build.us_runtime.stacked_spine import (
+        assemble_stacked_spine,
+        validate_stacked_spine_frame,
+    )
+
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+    donor = _bedroom_donor()
+    calls: list[tuple[str, object]] = []
+
+    class Classifier:
+        def __init__(self, **kwargs):
+            assert kwargs["seed"] == multispine_pool_module.POOL_RANDOM_SEED
+
+        def fit(self, training, **kwargs):
+            pd.testing.assert_frame_equal(training, donor)
+            return self
+
+        def predict_from_uniforms(self, features, uniforms):
+            calls.append(("predict", features.copy()))
+            assert features["rent_rank"].eq(0.5).all()
+            assert features["rent_missing"].eq(False).all()
+            return pd.DataFrame(
+                {"bedrooms": features["state_fips"].map({6: 2, 36: 5})},
+                index=features.index,
+            )
+
+    monkeypatch.setattr(acs_bedrooms, "CategoricalClassifier", Classifier)
+    real_housing = multispine_pool_module.with_us_housing_inputs
+    real_bedrooms = acs_bedrooms.with_cps_bedrooms
+
+    def housing(frame, **kwargs):
+        calls.append(("housing", frame.n("household")))
+        return real_housing(frame, **kwargs)
+
+    def bedrooms(frame, observed_donor, **kwargs):
+        calls.append(("bedrooms", frame.n("household")))
+        assert observed_donor is donor
+        assert frame.table("person")["PERIDNUM"].notna().all()
+        assert frame.table("household")["tenure_type"].eq("RENTED").all()
+        heads = frame.table("person").loc[lambda rows: rows.is_household_head]
+        assert set(heads["pre_subsidy_rent"]) == {1_000.0, 1_001.0}
+        produced = real_bedrooms(frame, observed_donor, **kwargs)
+        tables = {entity: produced.table(entity) for entity in produced.entities}
+        # Frame requires sorted household IDs. Reverse only the pandas labels
+        # so an index-based merge would give the two states each other's draw.
+        household = tables["household"]
+        tables["household"] = household.set_axis(household.index[::-1])
+        return Frame(
+            tables,
+            produced.schema,
+            {"household": produced.weights_for("household")},
+            produced.strata,
+            mass_log=produced.mass_log,
+            metadata=produced.metadata,
+        )
+
+    monkeypatch.setattr(multispine_pool_module, "with_us_housing_inputs", housing)
+    monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
+    asec = _real_pre_clone_source_frame()
+    acs = _bedroom_acs_source(native_bedrooms)
+    if stacked:
+        assembled = assemble_stacked_spine(
+            asec, acs, sample_fraction=1.0, sample_seed=14
+        ).frame
+    else:
+        assembled = assemble_spines(
+            {"asec": asec, "acs": acs},
+            household_mass_shares={"asec": 0.5, "acs": 0.5},
+        )
+    before = assembled.table("household").copy(deep=True)
+
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled,
+        acs_rent_donor=_rent_donor(),
+        acs_bedroom_donor=donor,
+    )
+
+    if stacked:
+        validate_stacked_spine_frame(
+            prepared.frame, boundary="stacked pool source preparation output"
+        )
+    assert [name for name, _ in calls] == ["housing", "bedrooms", "predict"]
+    household = prepared.frame.table("household")
+    cps_ids = prepared.frame.table("person").loc[
+        lambda rows: rows.PERIDNUM.astype("string").str.strip().ne("").fillna(False),
+        "person_household_id",
+    ]
+    cps = household.household_id.isin(cps_ids)
+    assert household.loc[cps].set_index("state_fips")["bedrooms"].to_dict() == {
+        6: 2.0,
+        36: 5.0,
+    }
+    pd.testing.assert_series_equal(
+        household.loc[~cps, "bedrooms"], before.loc[~cps, "bedrooms"]
+    )
+    assert household.loc[~cps & household.TYPEHUGQ.eq(2), "bedrooms"].isna().all()
+    assert set(housing_inputs_module.US_HOUSING_HOUSEHOLD_OUTPUT_COLUMNS) == {
+        "tenure_type"
+    }
+    receipt = next(
+        row
+        for row in prepared.receipt["suboperators"]
+        if row["family"] == "housing_inputs"
+    )
+    assert receipt["output_columns"]["household"] == ["bedrooms", "tenure_type"]
+    assert receipt["kernel_receipt"]["bedrooms"] == {
+        "eligible_households": 2,
+        "excluded_households": 0,
+        "drawn_households": 2,
+        "complete_households": 2,
+        "observed_support": [2, 5],
+        "passed": True,
+    }
+
+    cloned = clone_us_frame_for_puf_support(prepared.frame)
+    inherited = cloned.table("household").groupby(
+        [support_channel_column("household"), support_source_id_column("household")]
+    )["bedrooms"]
+    assert inherited.nunique(dropna=False).eq(1).all()
+    assert (
+        cloned.table("household")
+        .loc[lambda rows: rows.TYPEHUGQ.eq(2), "bedrooms"]
+        .isna()
+        .all()
+    )
+    assert len(calls) == 3
+
+
+def test_pool_without_bedroom_donor_keeps_original_housing_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError(
+            "a caller without a bedroom donor must retain its old path"
+        )
+
+    monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", unexpected)
+    assembled = assemble_spines(
+        {"asec": _real_pre_clone_source_frame(), "acs": _bedroom_acs_source(0)},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled, acs_rent_donor=_rent_donor()
+    )
+    receipt = next(
+        row
+        for row in prepared.receipt["suboperators"]
+        if row["family"] == "housing_inputs"
+    )
+    assert receipt["output_columns"]["household"] == ["tenure_type"]
+    pd.testing.assert_series_equal(
+        prepared.frame.table("household")["bedrooms"],
+        assembled.table("household")["bedrooms"],
+    )
+
+
+def test_pool_bedrooms_run_after_existing_housing_gate_short_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+    assembled = assemble_spines(
+        {"asec": _real_pre_clone_source_frame(), "acs": _bedroom_acs_source(0)},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled, acs_rent_donor=_rent_donor()
+    )
+    calls: list[str] = []
+
+    def passed_gate(frame):
+        calls.append("housing_gate")
+        return GateResult("fixture_housing", True)
+
+    def unexpected_rent(*args, **kwargs):
+        raise AssertionError("the existing housing gate already passes")
+
+    def bedrooms(frame, donor, **kwargs):
+        calls.append("bedrooms")
+        tables = {entity: frame.table(entity) for entity in frame.entities}
+        tables["household"] = tables["household"].assign(bedrooms=2.0)
+        return Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+            mass_log=frame.mass_log,
+            metadata=frame.metadata,
+        )
+
+    monkeypatch.setattr(
+        housing_inputs_module, "us_housing_inputs_signal_gate", passed_gate
+    )
+    monkeypatch.setattr(
+        housing_inputs_module, "impute_us_pre_subsidy_rent", unexpected_rent
+    )
+    monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
+    result = prepare_multispine_source_inputs_for_clone(
+        prepared.frame,
+        acs_rent_donor=_rent_donor(),
+        acs_bedroom_donor=_bedroom_donor(),
+    )
+    assert calls == ["housing_gate", "bedrooms"]
+    assert result.frame.table("household")["bedrooms"].notna().sum() == 3
+
+
+@pytest.mark.parametrize("excluded", ["tenure", "state", "age", "head", "gq"])
+def test_pool_bedroom_cohort_requires_housing_and_classifier_eligibility(
+    monkeypatch: pytest.MonkeyPatch,
+    excluded: str,
+) -> None:
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+    real_housing = multispine_pool_module.with_us_housing_inputs
+    observed: list[np.ndarray] = []
+
+    def housing(frame, **kwargs):
+        produced = real_housing(frame, **kwargs)
+        person = produced.table("person")
+        household = produced.table("household")
+        excluded_id = household.iloc[1]["household_id"]
+        if excluded == "tenure":
+            household.loc[household.household_id.eq(excluded_id), "tenure_type"] = (
+                "UNKNOWN"
+            )
+        elif excluded == "state":
+            household.loc[household.household_id.eq(excluded_id), "state_fips"] = np.nan
+        elif excluded == "age":
+            person.loc[person.person_household_id.eq(excluded_id), "age"] = np.nan
+        elif excluded == "head":
+            person.loc[
+                person.person_household_id.eq(excluded_id), "is_household_head"
+            ] = False
+        else:
+            household.loc[household.household_id.eq(excluded_id), "TYPEHUGQ"] = 2
+        return produced
+
+    def bedrooms(frame, donor, *, seed, household_mask):
+        observed.append(household_mask.copy())
+        tables = {entity: frame.table(entity) for entity in frame.entities}
+        tables["household"] = tables["household"].assign(
+            bedrooms=np.where(household_mask, 2.0, np.nan)
+        )
+        return Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+            mass_log=frame.mass_log,
+            metadata=frame.metadata,
+        )
+
+    monkeypatch.setattr(multispine_pool_module, "with_us_housing_inputs", housing)
+    monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
+    assembled = assemble_spines(
+        {"asec": _real_pre_clone_source_frame(), "acs": _bedroom_acs_source(99)},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    prepared = prepare_multispine_source_inputs_for_clone(
+        assembled,
+        acs_rent_donor=_rent_donor(),
+        acs_bedroom_donor=_bedroom_donor(),
+    )
+    assert len(observed) == 1
+    np.testing.assert_array_equal(observed[0], [True, False])
+    household = prepared.frame.table("household")
+    assert household["bedrooms"].notna().sum() == 2
+    assert set(household["bedrooms"].dropna()) == {2.0, 99.0}
+
+
+def test_pool_bedroom_draws_match_assembled_resume_before_cloning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+    observed: list[pd.Series] = []
+
+    def bedrooms(frame, donor, *, seed, household_mask):
+        household = frame.table("household")
+        ids = household[support_source_id_column("household")]
+        assert ids.is_unique
+        observed.append(ids.copy())
+        tables = {entity: frame.table(entity) for entity in frame.entities}
+        tables["household"] = household.assign(bedrooms=ids.map({1: 2.0, 2: 5.0}))
+        return Frame(
+            tables,
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            frame.strata,
+            mass_log=frame.mass_log,
+            metadata=frame.metadata,
+        )
+
+    monkeypatch.setattr(multispine_pool_module, "with_cps_bedrooms", bedrooms)
+
+    def prepare_clone(frame):
+        return prepare_multispine_source_inputs_for_clone(
+            frame,
+            acs_rent_donor=_rent_donor(),
+            acs_bedroom_donor=_bedroom_donor(),
+        )
+
+    def impute(person: pd.DataFrame) -> None:
+        person["transferred"] = person["age"]
+        # CPS preparation supplies dividends only for CPS rows. Stand in
+        # for the ACS transfer before the whole-pool QBI check.
+        dividends = "non_qualified_dividend_income"
+        person[dividends] = person[dividends].fillna(0.0)
+
+    def operators():
+        order: list[str] = []
+        return {
+            **_fixture_pool_operators(order),
+            "impute": _operator("impute", order, impute),
+        }
+
+    checkpoints: list[MultispinePoolCheckpoint] = []
+    cold = run_multispine_pool_path(
+        _real_pre_clone_source_frame(),
+        _bedroom_acs_source(99),
+        prepare_clone=prepare_clone,
+        **operators(),
+        agreement_gate=lambda _frame: GateResult("fixture", True),
+        checkpoint=checkpoints.append,
+    )
+    resumed = run_multispine_pool_path(
+        None,
+        None,
+        prepare_clone=prepare_clone,
+        **operators(),
+        agreement_gate=lambda _frame: GateResult("fixture", True),
+        resume=next(item for item in checkpoints if item.stage == "assembled"),
+    )
+    assert len(observed) == 2
+    pd.testing.assert_series_equal(observed[0], observed[1])
+    assert resumed.stage_receipts == cold.stage_receipts
+    for entity in cold.frame.entities:
+        pd.testing.assert_frame_equal(
+            resumed.frame.table(entity), cold.frame.table(entity)
+        )
+    pd.testing.assert_series_equal(resumed.frame.strata, cold.frame.strata)
+    np.testing.assert_array_equal(
+        resumed.frame.weights_for("household").values,
+        cold.frame.weights_for("household").values,
+    )
+
+
+def test_pool_bedrooms_with_no_eligible_cps_households_preserve_nulls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from microcosm.build.us_runtime import acs_bedrooms
+
+    monkeypatch.setattr(housing_inputs_module, "QRF", _RowSensitiveRentQRF)
+    real_housing = multispine_pool_module.with_us_housing_inputs
+
+    def housing(frame, **kwargs):
+        produced = real_housing(frame, **kwargs)
+        produced.table("household")["state_fips"] = np.nan
+        return produced
+
+    def unexpected_classifier(*args, **kwargs):
+        raise AssertionError("an empty recipient cohort must not fit a classifier")
+
+    monkeypatch.setattr(multispine_pool_module, "with_us_housing_inputs", housing)
+    monkeypatch.setattr(acs_bedrooms, "CategoricalClassifier", unexpected_classifier)
+    assembled = assemble_spines(
+        {"asec": _real_pre_clone_source_frame(), "acs": _bedroom_acs_source(0)},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    result = prepare_multispine_source_inputs_for_clone(
+        assembled,
+        acs_rent_donor=_rent_donor(),
+        acs_bedroom_donor=_bedroom_donor(),
+    )
+    pd.testing.assert_series_equal(
+        result.frame.table("household")["bedrooms"],
+        assembled.table("household")["bedrooms"],
+    )
+    receipt = next(
+        row
+        for row in result.receipt["suboperators"]
+        if row["family"] == "housing_inputs"
+    )
+    assert receipt["kernel_receipt"]["bedrooms"] == {
+        "eligible_households": 0,
+        "excluded_households": 2,
+        "drawn_households": 0,
+        "complete_households": 0,
+        "observed_support": [],
+        "passed": True,
+    }
 
 
 def test_terminal_guard_rejects_stale_weeks_after_real_hours_projection() -> None:

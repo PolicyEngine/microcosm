@@ -66,7 +66,9 @@ merged in with microcosm#1994, the national compile gives 34,737 targets
 (`ef276eab3bd5`) and `national_state` 6,457 (`62682ebfc88f`), and the local
 compile 43,350 (`6c1fb30ebd5e`), still the national compile's targets, then
 the 765 age groups and the 7,848 district bands (measured on 11 December
-2026).
+2026). The merge of main with the signed net-income rows of
+microcosm#1228 moved the three versions and no count: `36bc9233a7d7`,
+`3e4b17120342` and `154d6789c1f1` (15 December 2026).
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the
