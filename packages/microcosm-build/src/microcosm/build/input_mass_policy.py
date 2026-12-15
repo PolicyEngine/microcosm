@@ -60,18 +60,24 @@ from microcosm.build.reviewed_exclusions import (
 __all__ = [
     "INPUT_MASS_PARITY_GATE_NAME",
     "INPUT_MASS_REFERENCE_SCHEMA_VERSION",
+    "NO_COMPARISON_TERMS",
     "SINCE_BASELINE_LEFT_REASONS",
     "CarrierWithholding",
+    "ComparisonTerms",
     "CurrentBuildReference",
     "InputMassParityPolicy",
     "InputMassReference",
     "InputMassReferenceDescriptor",
+    "SplitTerm",
+    "SummedTerm",
+    "TermCarriers",
     "coerce_input_mass_reference_registry",
     "continue_since_baseline",
     "current_build_input_mass_parity_gate",
     "excess_drops",
     "input_mass_reference_evidence_sha256",
     "load_input_mass_reference",
+    "split_counts_both",
     "thin_columns",
     "thin_reference_columns",
     "validate_input_mass_reference_for_descriptor",
@@ -591,6 +597,334 @@ class InputMassParityPolicy:
 
 
 @dataclass(frozen=True)
+class SummedTerm:
+    """Columns the gate grades as one total, under the first one's name.
+
+    When a country's targets bind columns only as their sum, a reference's
+    split between them is an artifact of its own weight solve, and a column
+    graded alone measures that artifact (microcosm#2088). On each side where
+    ``column`` is present it carries the sum of ``columns`` (``column``
+    first). A side that lost ``column`` stays without it, so the gate still
+    refuses the loss. With ``members_alone`` the other columns keep their own
+    totals and are graded alone as well; without it they leave both sides,
+    and only the sum is graded.
+    """
+
+    column: str
+    columns: tuple[str, ...]
+    members_alone: bool
+
+    def __post_init__(self) -> None:
+        columns = self.columns
+        if (
+            isinstance(columns, str)
+            or not isinstance(columns, tuple | list)
+            or len(columns) < 2
+            or len(set(columns)) != len(columns)
+            or not all(_is_column_name(name) for name in columns)
+        ):
+            raise ValueError(
+                f"summed term {self.column!r} must sum two or more distinct, "
+                f"trimmed column names; got {columns!r}."
+            )
+        object.__setattr__(self, "columns", tuple(columns))
+        if self.columns[0] != self.column:
+            raise ValueError(
+                f"summed term {self.column!r} must list its own column first; "
+                f"got {list(self.columns)}."
+            )
+        if type(self.members_alone) is not bool:
+            raise ValueError(
+                f"summed term {self.column!r} members_alone must be true or "
+                f"false; got {self.members_alone!r}."
+            )
+
+    def declaration(self) -> dict[str, object]:
+        return {"columns": list(self.columns), "members_alone": self.members_alone}
+
+
+@dataclass(frozen=True)
+class SplitTerm:
+    """A column a later build split in two, compared on the reference's terms.
+
+    A reference built before the split holds both parts in ``column`` and no
+    record of ``split_column``. Against it, the candidate's ``column`` counts
+    its ``split_column`` too, so both sides measure the same mass. Once any
+    reference record holds ``split_column``, each column is compared on its
+    own. A candidate that lost ``column`` stays without it, so the gate still
+    refuses the loss (Schedule E line 32, microcosm#1261; pensions,
+    microcosm#1068).
+    """
+
+    column: str
+    split_column: str
+
+    def __post_init__(self) -> None:
+        if (
+            not _is_column_name(self.column)
+            or not _is_column_name(self.split_column)
+            or self.column == self.split_column
+        ):
+            raise ValueError(
+                "split term must name two distinct, trimmed columns; got "
+                f"{self.column!r} and {self.split_column!r}."
+            )
+
+
+@dataclass(frozen=True)
+class TermCarriers:
+    """Whether a record holds a split term's column: what a total can't tell.
+
+    A weighted total can't tell records that cancel from no records at all,
+    so the split rule reads these. ``candidate`` maps a column to whether a
+    candidate record under a nonzero weight holds it nonzero (the gate
+    guards the mass the weighted build keeps). ``reference`` maps a column to
+    whether a reference record, at any weight, holds it nonzero (one such
+    record shows the reference carries the split). A column absent from a
+    mapping was not measured: it reads as not held, and its total is not
+    checked against it.
+    """
+
+    candidate: Mapping[str, bool]
+    reference: Mapping[str, bool]
+
+
+def _is_column_name(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+
+
+def _nonzero_total(total: float) -> bool:
+    return math.isfinite(float(total)) and float(total) != 0.0
+
+
+def split_counts_both(
+    term: SplitTerm,
+    candidate_totals: Mapping[str, float],
+    reference_totals: Mapping[str, float],
+    carriers: TermCarriers,
+) -> bool:
+    """Whether the candidate's ``term.column`` counts ``term.split_column`` too.
+
+    It does when the candidate measures ``term.column`` and a record under a
+    nonzero weight carries it, and no reference record carries
+    ``term.split_column``.
+
+    Raises:
+        ValueError: If a measured column's nonzero total has no carrier. A
+            record carries every nonzero total, so the carriers then came
+            from frames other than the ones the totals came from.
+    """
+
+    total = candidate_totals.get(term.column, 0.0)
+    if (
+        term.column in carriers.candidate
+        and _nonzero_total(total)
+        and not carriers.candidate[term.column]
+    ):
+        raise ValueError(
+            f"{term.column}: the candidate totals {total:.6g} but no candidate "
+            "record with nonzero weight carries it; read the carriers from the "
+            "frames the totals came from."
+        )
+    split_total = reference_totals.get(term.split_column, 0.0)
+    if (
+        term.split_column in carriers.reference
+        and _nonzero_total(split_total)
+        and not carriers.reference[term.split_column]
+    ):
+        raise ValueError(
+            f"{term.split_column}: the reference totals {split_total:.6g} but no "
+            "reference record carries it; read the carriers from the frames the "
+            "totals came from."
+        )
+    return (
+        term.column in candidate_totals
+        and bool(carriers.candidate.get(term.column, False))
+        and not carriers.reference.get(term.split_column, False)
+    )
+
+
+@dataclass(frozen=True)
+class ComparisonTerms:
+    """The terms on which a country's gate compares columns, declared.
+
+    Summed terms apply to both sides first; split terms then align the
+    candidate to the reference. Each term's column, and each column a sum
+    counts, appears in one term only.
+    """
+
+    summed: tuple[SummedTerm, ...] = ()
+    split: tuple[SplitTerm, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "summed", tuple(self.summed))
+        object.__setattr__(self, "split", tuple(self.split))
+        named: list[str] = [
+            *(name for term in self.summed for name in term.columns),
+            *(name for term in self.split for name in (term.column, term.split_column)),
+        ]
+        repeated = sorted({name for name in named if named.count(name) > 1})
+        if repeated:
+            raise ValueError(
+                f"comparison terms name these columns more than once: {repeated}."
+            )
+
+    @property
+    def columns(self) -> frozenset[str]:
+        """Every column a term names."""
+
+        return frozenset(
+            [
+                *(name for term in self.summed for name in term.columns),
+                *(
+                    name
+                    for term in self.split
+                    for name in (term.column, term.split_column)
+                ),
+            ]
+        )
+
+    @classmethod
+    def from_declaration(cls, payload: object) -> ComparisonTerms:
+        """Read ``{"summed": {column: {"columns", "members_alone"}}, "split":
+        {column: split_column}}``, as a gate declaration states it."""
+
+        if payload is None:
+            return cls()
+        if not isinstance(payload, Mapping) or not set(payload) <= {
+            "summed",
+            "split",
+        }:
+            raise ValueError(
+                "comparison_terms must be an object with 'summed' and/or 'split'."
+            )
+        summed = payload.get("summed", {})
+        split = payload.get("split", {})
+        if not isinstance(summed, Mapping) or not isinstance(split, Mapping):
+            raise ValueError("comparison_terms 'summed' and 'split' must be objects.")
+        terms: list[SummedTerm] = []
+        for column, entry in summed.items():
+            if not isinstance(entry, Mapping) or set(entry) != {
+                "columns",
+                "members_alone",
+            }:
+                raise ValueError(
+                    f"summed term {column!r} must be exactly {{'columns', "
+                    f"'members_alone'}}; got {entry!r}."
+                )
+            terms.append(
+                SummedTerm(
+                    column=column,
+                    columns=tuple(entry["columns"]),
+                    members_alone=entry["members_alone"],
+                )
+            )
+        return cls(
+            summed=tuple(terms),
+            split=tuple(
+                SplitTerm(column=column, split_column=split_column)
+                for column, split_column in split.items()
+            ),
+        )
+
+    def declaration(self) -> dict[str, object]:
+        """The declared shape :meth:`from_declaration` reads."""
+
+        return {
+            "summed": {term.column: term.declaration() for term in self.summed},
+            "split": {term.column: term.split_column for term in self.split},
+        }
+
+    def summed_totals(self, totals: Mapping[str, float]) -> dict[str, float]:
+        """``totals`` with each summed column carrying its columns' sum.
+
+        A summed column absent from ``totals`` stays absent, and the other
+        columns of its sum do not create it. A non-finite total stays
+        non-finite, so the gate's own refusal reads it.
+        """
+
+        out = dict(totals)
+        for term in self.summed:
+            if term.column in totals:
+                out[term.column] = sum(
+                    float(totals.get(name, 0.0)) for name in term.columns
+                )
+            if not term.members_alone:
+                for name in term.columns[1:]:
+                    out.pop(name, None)
+        return out
+
+    def counts(
+        self,
+        candidate_totals: Mapping[str, float],
+        reference_totals: Mapping[str, float],
+        carriers: TermCarriers | None,
+    ) -> dict[str, list[str]]:
+        """The ``<column>_counts`` details: the columns a compared mass measures.
+
+        Read on summed totals (:meth:`summed_totals`).
+        """
+
+        details = {
+            f"{term.column}_counts": list(term.columns)
+            for term in self.summed
+            if term.column in reference_totals
+        }
+        for term in self.split:
+            if split_counts_both(
+                term, candidate_totals, reference_totals, self._carriers(carriers)
+            ):
+                details[f"{term.column}_counts"] = [term.column, term.split_column]
+        return details
+
+    def on_reference_terms(
+        self,
+        candidate_totals: Mapping[str, float],
+        reference_totals: Mapping[str, float],
+        carriers: TermCarriers | None,
+    ) -> dict[str, float]:
+        """The candidate's totals with each split term on the reference's terms.
+
+        Read on summed totals (:meth:`summed_totals`).
+        """
+
+        aligned = dict(candidate_totals)
+        for term in self.split:
+            if split_counts_both(
+                term, candidate_totals, reference_totals, self._carriers(carriers)
+            ):
+                aligned[term.column] += aligned.get(term.split_column, 0.0)
+        return aligned
+
+    def apply(
+        self,
+        candidate_totals: Mapping[str, float],
+        reference_totals: Mapping[str, float],
+        carriers: TermCarriers | None,
+    ) -> tuple[dict[str, float], dict[str, float], dict[str, list[str]]]:
+        """Both sides on these terms, and the ``<column>_counts`` details."""
+
+        candidate = self.summed_totals(candidate_totals)
+        reference = self.summed_totals(reference_totals)
+        return (
+            self.on_reference_terms(candidate, reference, carriers),
+            reference,
+            self.counts(candidate, reference, carriers),
+        )
+
+    def _carriers(self, carriers: TermCarriers | None) -> TermCarriers:
+        if carriers is None:
+            raise ValueError(
+                "split comparison terms need both sides' carriers (TermCarriers)."
+            )
+        return carriers
+
+
+#: No comparison terms: every column is compared on its own.
+NO_COMPARISON_TERMS = ComparisonTerms()
+
+
+@dataclass(frozen=True)
 class CarrierWithholding:
     """A country's disclosure rule on carriers, declared to the gate.
 
@@ -695,6 +1029,8 @@ def continue_since_baseline(
     candidate_totals: Mapping[str, float],
     reference: InputMassReference,
     thin: frozenset[str],
+    *,
+    reference_totals: Mapping[str, float] | None = None,
 ) -> dict[str, Any] | None:
     """Continue the reference's change since the baseline, or None without one.
 
@@ -706,18 +1042,20 @@ def continue_since_baseline(
     driven down and then dropped, or carried to zero under a reviewed
     exclusion, does not vanish from the record. The last ratio is one the
     reference's own certification already recorded, so the list adds no
-    figure.
+    figure. ``reference_totals`` are the reference's totals on the
+    comparison's terms (the record's own by default).
     """
 
     chain = reference.since_baseline
     if not chain:
         return None
+    totals = reference.totals if reference_totals is None else reference_totals
     ratios: dict[str, float] = {}
     left: dict[str, dict[str, Any]] = {
         column: dict(entry) for column, entry in chain["left"].items()
     }
     for column, ratio in chain["ratios"].items():
-        reference_total = reference.totals.get(column)
+        reference_total = totals.get(column)
         candidate_total = candidate_totals.get(column)
         if reference_total is None or candidate_total is None:
             reason = "absent"
@@ -763,6 +1101,8 @@ def current_build_input_mass_parity_gate(
     structural_columns: Iterable[str] = (),
     candidate_carriers: Mapping[str, int] | None = None,
     withholding: CarrierWithholding | None = None,
+    terms: ComparisonTerms = NO_COMPARISON_TERMS,
+    term_carriers: TermCarriers | None = None,
     reference_class: type[InputMassReference] = InputMassReference,
     descriptor_class: type[InputMassReferenceDescriptor] = (
         InputMassReferenceDescriptor
@@ -785,6 +1125,12 @@ def current_build_input_mass_parity_gate(
     carriers (``candidate_carriers`` and the reference's own, less the
     structural columns); without it nothing is withheld and the details
     carry no withholding keys.
+
+    ``terms`` are the country's declared comparison terms: summed columns
+    on both sides, then split columns on the reference's terms (read with
+    ``term_carriers``). Every check reads the totals on these terms, and
+    the details name each column whose mass measures more than one
+    (``<column>_counts``). A term may not name a structural column.
     """
 
     if not isinstance(reference, reference_class):
@@ -802,6 +1148,14 @@ def current_build_input_mass_parity_gate(
         records, now=evaluated_on
     )
     skipped = frozenset(str(column) for column in structural_columns)
+    structural_terms = sorted(terms.columns & skipped)
+    if structural_terms:
+        raise ValueError(
+            f"comparison terms name structural columns: {structural_terms}."
+        )
+    candidate_totals, reference_on_terms, term_counts = terms.apply(
+        candidate_totals, reference.totals, term_carriers
+    )
 
     def _carriers(carriers: Mapping[str, int] | None) -> Mapping[str, int] | None:
         if carriers is None:
@@ -821,7 +1175,7 @@ def current_build_input_mass_parity_gate(
     }
     judged_reference = {
         column: total
-        for column, total in reference.totals.items()
+        for column, total in reference_on_terms.items()
         if column not in unjudged
     }
     base = input_mass_parity_gate(
@@ -838,7 +1192,7 @@ def current_build_input_mass_parity_gate(
     # less the structural columns (microcosm#931) and the columns too thin on
     # the reference side to judge.
     candidate = without_structural_columns(candidate_totals, skipped)
-    reference_totals = without_structural_columns(reference.totals, skipped)
+    reference_totals = without_structural_columns(reference_on_terms, skipped)
     judged_candidate = without_structural_columns(judged_candidate, skipped)
     judged_reference = without_structural_columns(judged_reference, skipped)
     all_drops = excess_drops(
@@ -885,7 +1239,9 @@ def current_build_input_mass_parity_gate(
             )
             | unjudged
         )
-    since_baseline = continue_since_baseline(candidate, reference, thin)
+    since_baseline = continue_since_baseline(
+        candidate, reference, thin, reference_totals=reference_on_terms
+    )
     failures = [
         _withheld_failure(message, thin, withholding) for message in base.failures
     ]
@@ -934,6 +1290,8 @@ def current_build_input_mass_parity_gate(
                 for name, drift in dict(base.details["worst_drifts"]).items()
                 if name not in thin
             },
+            # Names only: the columns a compared mass measures.
+            **term_counts,
             **withheld_details,
             "maximum_relative_drop": policy.maximum_relative_drop,
             # Names only: a column's drift is in worst_drifts unless it is thin.
