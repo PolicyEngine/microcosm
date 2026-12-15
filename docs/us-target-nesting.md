@@ -499,9 +499,9 @@ gives its measures for nine AGI classes too. The compile binds three of
 them, for all filing statuses: $100,000 to $200,000, $200,000 to $500,000,
 and $500,000 or more, each with its returns and its AGI
 (`fiscal_targets._soi_district_agi_class_status`). That is the floor from
-which it binds the state bands of Historic Table 2: a return count matches a
-tax-unit count only where nearly every unit files (microcosm#1644), so the
-classes below the floor leave the compile, as the state bands below it do.
+which it binds the state bands of Historic Table 2, kept until a build with
+the filer mask of microcosm#1644 is measured, so the classes below the floor
+leave the compile, as the state bands below it do.
 
 - **The parent.** Each district row of a class keeps its share of its
   state. Its parent is the state's Historic Table 2 band of the class, at
@@ -810,11 +810,8 @@ and pair, as the Schedule A items above do.
   1.0111 and sum to 0.9982 of the control on the pinned feed.
 - **The district rows.** The 429 district rows (436 less the seven at-large)
   nest in their state rows, after those took the Table 2.1 level. In
-  `state_cd` they train: the scored-only register cites microcosm#1644 (no
-  filer condition in the mask of the SOI rows) for the counts of every tax
-  unit, the return count and the filer count, and not for the counts of
-  returns with an item, such as the district file's four Schedule A counts,
-  which carry the same itemizer mask and train.
+  `state_cd` they train, as the district file's four Schedule A counts do:
+  the scored-only register does not list the measure.
 - **At materialize.** The rows are columns of the SOI slice materializer: the
   tax units with positive `itemized_taxable_income_deductions` among those
   with `tax_unit_itemizes`. The amount rows read both engine variables

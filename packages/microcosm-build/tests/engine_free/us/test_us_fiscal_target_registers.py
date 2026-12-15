@@ -93,10 +93,11 @@ PINNED_REGISTERS = {
         "1dff447042ae91dfb3a16693fdda31824e93483892484f8e887d8aef60281a07"
     ),
     # No literal before it: the district rows that never train (microcosm#1731).
-    # The return count's reason says since that its AGI-class rows train
-    # (e6657f2e... before).
+    # The return count's reason said that its AGI-class rows train
+    # (e6657f2e... before). Eight measures left it when microcosm#1230 and
+    # microcosm#2098 closed their gaps (c4568c3c... before).
     ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
-        "c4568c3cf4c11402f1d150f0925ace2e35c2361fefb9bb9990be6db4be6b0a21"
+        "7db81d21fdad891cf5f633e61c15fab4a68113450c1311a5c29b93c95775209b"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (

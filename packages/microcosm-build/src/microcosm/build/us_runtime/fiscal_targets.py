@@ -5220,8 +5220,9 @@ def _soi_district_agi_class_status(
     file, at congressional-district geography, in a bounded AGI class. Such a
     class is ``"binding"`` when its lower edge is at or above
     :data:`US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND`, the floor of the state
-    bands it nests in, and ``"below_floor"`` otherwise: below the floor a
-    count of tax units is not a count of returns (the reason of the floor).
+    bands it nests in, and ``"below_floor"`` otherwise, as the state bands
+    below the floor are, until a build with the filer mask is measured
+    (microcosm#1644).
     """
     if measure_id not in _SOI_STATE_AGI_BAND_MEASURES:
         return None

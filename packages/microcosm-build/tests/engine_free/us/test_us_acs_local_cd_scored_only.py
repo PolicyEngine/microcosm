@@ -30,14 +30,18 @@ _TEST_PATHS = paths_for("microcosm-build")
 #: A register in the packaged form: measure id -> (reason, references).
 REGISTER = {
     "income_tax_liability_amount": ("line 22", ("microcosm#1539",)),
-    "return_count": ("filer or not", ("microcosm#1644",)),
-    "schedule_c_income_amount": ("signed net", ("microcosm#1228", "microcosm#1230")),
+    "net_capital_gains_returns": (
+        "line 7",
+        ("docs/us-soi-capital-gains-concepts.md",),
+    ),
+    "wages_salaries_amount": ("line 1z", ("microcosm#1191",)),
 }
 MEASURES = (
     "adjusted_gross_income",
-    "schedule_c_income_amount",
-    "schedule_c_income_returns",
-    "return_count",
+    "net_capital_gains_returns",
+    "net_capital_gains_amount",
+    "income_tax_liability_amount",
+    "wages_salaries_returns",
 )
 DISTRICTS = (("0601", 70.0, 50.0), ("0602", 30.0, 50.0))
 
@@ -56,34 +60,37 @@ def module():
     return _load_tool_module()
 
 
-def _records() -> list[dict]:
-    """California's state row and two district rows of each measure, and a
-    district population row. The Schedule C amount and the return count are
-    on the register; the Schedule C returns share the amount's concept
-    family but are not."""
+def _records(state: str = "06") -> list[dict]:
+    """A state's row and two district rows of each measure, and a district
+    population row, in California unless ``state`` names another state. The
+    capital gains returns and the income tax amount are on the register; the
+    capital gains amount shares the returns' concept family but is not. The
+    register's wages amount has no row, and the wage returns share its family
+    but are not on the register."""
 
     records = []
     for measure in MEASURES:
-        parent = f"state_06_{measure}"
+        parent = f"state_{state}_{measure}"
         records.append(
             {
                 "name": parent,
                 "value": 100.0,
                 "family": "irs_soi",
                 "geography_level": "state",
-                "state_fips": "06",
+                "state_fips": state,
                 "source_measure_id": measure,
             }
         )
         for district, value, population in DISTRICTS:
+            geoid = state + district[2:]
             records.append(
                 {
-                    "name": f"cd_{district}_{measure}",
+                    "name": f"cd_{geoid}_{measure}",
                     "value": value,
                     "family": "irs_soi",
                     "geography_level": "congressional_district",
-                    "state_fips": "06",
-                    "congressional_district_geoid": district,
+                    "state_fips": state,
+                    "congressional_district_geoid": geoid,
                     "source_measure_id": measure,
                     "cross_grain_parent": parent,
                     "cd_population": population,
@@ -92,21 +99,21 @@ def _records() -> list[dict]:
             )
     records.append(
         {
-            "name": "pop_cd_0601",
+            "name": f"pop_cd_{state}01",
             "value": 50.0,
             "family": "ladder_population",
             "geography_level": "congressional_district",
-            "congressional_district_geoid": "0601",
+            "congressional_district_geoid": f"{state}01",
         }
     )
     return records
 
 
-def _scored_names() -> set[str]:
+def _scored_names(state: str = "06") -> set[str]:
     return {
-        f"cd_{district}_{measure}"
+        f"cd_{state}{district[2:]}_{measure}"
         for district, _value, _population in DISTRICTS
-        for measure in ("schedule_c_income_amount", "return_count")
+        for measure in ("net_capital_gains_returns", "income_tax_liability_amount")
     }
 
 
@@ -130,14 +137,21 @@ def test_the_pass_gives_the_listed_district_rows_the_scored_only_role(
     assert {
         record["name"] for record in records if record.get("role") == ROLE_SCORED_ONLY
     } == _scored_names()
-    assert by_name["cd_0601_return_count"]["holdout_unit"] == "06|return"
     assert (
-        by_name["cd_0602_schedule_c_income_amount"]["holdout_unit"]
-        == "06|schedule_c_income"
+        by_name["cd_0601_income_tax_liability_amount"]["holdout_unit"]
+        == "06|income_tax_liability"
+    )
+    assert (
+        by_name["cd_0602_net_capital_gains_returns"]["holdout_unit"]
+        == "06|net_capital_gains"
     )
     # The state rows of a listed measure, and the district rows of a measure
     # off the register, are left for the draw.
-    for name in ("state_06_return_count", "cd_0601_schedule_c_income_returns"):
+    for name in (
+        "state_06_income_tax_liability_amount",
+        "cd_0601_net_capital_gains_amount",
+        "cd_0601_wages_salaries_returns",
+    ):
         assert "role" not in by_name[name]
     assert receipt == {
         "register": "scored_only_district_measures",
@@ -145,52 +159,56 @@ def test_the_pass_gives_the_listed_district_rows_the_scored_only_role(
         "scored_only_units": 2,
         "measures": {
             "income_tax_liability_amount": {
-                "targets": 0,
-                "units": 0,
+                "targets": 2,
+                "units": 1,
                 "reason": "line 22",
                 "references": ["microcosm#1539"],
             },
-            "return_count": {
+            "net_capital_gains_returns": {
                 "targets": 2,
                 "units": 1,
-                "reason": "filer or not",
-                "references": ["microcosm#1644"],
+                "reason": "line 7",
+                "references": ["docs/us-soi-capital-gains-concepts.md"],
             },
-            "schedule_c_income_amount": {
-                "targets": 2,
-                "units": 1,
-                "reason": "signed net",
-                "references": ["microcosm#1228", "microcosm#1230"],
+            "wages_salaries_amount": {
+                "targets": 0,
+                "units": 0,
+                "reason": "line 1z",
+                "references": ["microcosm#1191"],
             },
         },
-        "measures_without_rows": ["income_tax_liability_amount"],
+        "measures_without_rows": ["wages_salaries_amount"],
     }
     json.dumps(receipt)
 
 
 def test_the_draw_never_sees_a_scored_only_row(module) -> None:
+    # California's units of the listed measures hash above 0.5, the largest
+    # fraction the district draw takes; Colorado's income tax unit hashes
+    # below it.
     cd_surface = module.cd_surface
-    records = _records()
+    records = _records("08")
+    scored = _scored_names("08")
     cd_surface.assign_scored_only_roles(records, REGISTER)
-    before = [dict(record) for record in records if record["name"] in _scored_names()]
+    before = [dict(record) for record in records if record["name"] in scored]
     receipt = cd_surface.assign_target_roles(records, fraction=0.5)
-    reference = _records()
+    reference = _records("08")
     unscored = cd_surface.assign_target_roles(reference, fraction=0.5)
 
-    assert [record for record in records if record["name"] in _scored_names()] == before
+    assert [record for record in records if record["name"] in scored] == before
     # The draw is per unit, so every other row gets the role it gets without
     # the pass.
     for record, other in zip(records, reference, strict=True):
-        if record["name"] not in _scored_names():
+        if record["name"] not in scored:
             assert record == other
-    # The return count's unit leaves the draw; the Schedule C unit stays,
-    # through the returns, which are not on the register. At this fraction
-    # the draw holds the return count's unit when the pass has not run.
-    assert "06|return" in unscored["held_unit_keys"]
+    # The income tax unit leaves the draw; the capital gains unit stays,
+    # through the amount, which is not on the register. At this fraction
+    # the draw holds the income tax unit when the pass has not run.
+    assert "08|income_tax_liability" in unscored["held_unit_keys"]
     assert receipt["eligible_targets"] == unscored["eligible_targets"] - 4
     assert receipt["eligible_units"] == unscored["eligible_units"] - 1
     assert receipt["held_units"] == unscored["held_units"] - 1
-    assert "06|return" not in receipt["held_unit_keys"]
+    assert "08|income_tax_liability" not in receipt["held_unit_keys"]
     assert receipt["held_targets"] == sum(
         record["role"] == ROLE_HOLDOUT for record in records
     )
@@ -247,18 +265,20 @@ def test_the_scored_only_rows_are_scored_against_the_pro_rata_baseline(
         "n_targets",
     ]
     assert scored["report_only"] is True
-    assert scored["measures"]["return_count"]["references"] == ["microcosm#1644"]
+    assert scored["measures"]["income_tax_liability_amount"]["references"] == [
+        "microcosm#1539"
+    ]
     assert scored["n_targets"] == 4
     assert scored["calibrated"]["mean_abs_rel_error"] == pytest.approx(0.0)
     assert scored["pro_rata_baseline"]["mean_abs_rel_error"] == pytest.approx(
         (20 / 70 + 20 / 30) / 2
     )
     assert scored["calibrated_beats_pro_rata_share"] == 1.0
-    assert set(scored["by_family"]) == {"return", "schedule_c_income"}
+    assert set(scored["by_family"]) == {"income_tax_liability", "net_capital_gains"}
     assert {row["name"] for row in scored["targets"]} == _scored_names()
     assert {row["unit"] for row in scored["targets"]} == {
-        "06|return",
-        "06|schedule_c_income",
+        "06|income_tax_liability",
+        "06|net_capital_gains",
     }
     json.dumps(scored)
     # Apart from the random holdout, which holds nothing here.
@@ -269,106 +289,13 @@ def test_the_scored_only_rows_are_scored_against_the_pro_rata_baseline(
 def test_a_listed_district_row_without_a_state_parent_is_refused(module) -> None:
     records = _records()
     orphan = next(
-        record for record in records if record["name"] == "cd_0602_return_count"
+        record
+        for record in records
+        if record["name"] == "cd_0602_income_tax_liability_amount"
     )
     orphan["cross_grain_parent"] = ""
     with pytest.raises(ValueError, match="names no state parent"):
         module.cd_surface.assign_scored_only_roles(records, REGISTER)
-
-
-def _class_record(district, value, population, measure, lower, upper, parent):
-    record = {
-        "name": f"cd_{district}_{measure}_{lower}",
-        "value": value,
-        "family": "irs_soi",
-        "geography_level": "congressional_district",
-        "state_fips": "06",
-        "congressional_district_geoid": district,
-        "source_measure_id": measure,
-        "agi_lower_bound": lower,
-        "agi_upper_bound": upper,
-        "cd_population": population,
-        "state_population": 100.0,
-    }
-    if parent is not None:
-        record["cross_grain_parent"] = parent
-    return record
-
-
-def test_the_agi_class_rows_of_the_filer_mask_entry_train(module) -> None:
-    """The entry for the filer mask (microcosm#1644) names a measure's district
-    rows over every return. The compile binds the district file's AGI classes
-    only from $100,000 up, where nearly every tax unit files, so the district
-    rows of those classes train (microcosm#1731). The top class, whose control
-    is the sum of two state bands, names no single parent, and is not refused.
-    A class row of an entry with another gap stays scored only."""
-
-    records = _records()
-    for district, value, population in DISTRICTS:
-        records += [
-            _class_record(
-                district, value, population, "return_count", "100000.0",
-                "200000.0", "state_06_return_count_100k",
-            ),
-            _class_record(
-                district, value, population, "return_count", "500000.0", "inf", None
-            ),
-            _class_record(
-                district, value, population, "schedule_c_income_amount",
-                "100000.0", "200000.0", "state_06_schedule_c_100k",
-            ),
-        ]  # fmt: skip
-    receipt = module.cd_surface.assign_scored_only_roles(records, REGISTER)
-
-    by_name = {record["name"]: record for record in records}
-    for district, _value, _population in DISTRICTS:
-        assert "role" not in by_name[f"cd_{district}_return_count_100000.0"]
-        assert "role" not in by_name[f"cd_{district}_return_count_500000.0"]
-        assert by_name[f"cd_{district}_return_count"]["role"] == ROLE_SCORED_ONLY
-        assert (
-            by_name[f"cd_{district}_schedule_c_income_amount_100000.0"]["role"]
-            == ROLE_SCORED_ONLY
-        )
-    assert receipt["measures"]["return_count"]["targets"] == 2
-    assert receipt["measures"]["schedule_c_income_amount"]["targets"] == 4
-
-
-def test_a_district_record_names_its_agi_class(module) -> None:
-    """``target_record`` writes a district row's AGI class, which the pass
-    reads; a state band and a district row over every return keep their keys."""
-
-    from microcosm.calibrate import TargetSpec
-
-    def spec(level, lower, upper):
-        return TargetSpec(
-            name=f"{level}_{lower}",
-            entity="household",
-            measure="m",
-            value=1.0,
-            source="test",
-            family="irs_soi",
-            metadata={
-                "ledger_geography_level": level,
-                "state_fips": "06",
-                "source_measure_id": "return_count",
-                "agi_lower_bound": lower,
-                "agi_upper_bound": upper,
-            },
-        )
-
-    record = module.cd_surface.target_record(
-        spec("congressional_district", "500000.0", "inf")
-    )
-    assert (record["agi_lower_bound"], record["agi_upper_bound"]) == (
-        "500000.0",
-        "inf",
-    )
-    for level, lower, upper in (
-        ("state", "100000.0", "200000.0"),
-        ("congressional_district", "-inf", "inf"),
-    ):
-        record = module.cd_surface.target_record(spec(level, lower, upper))
-        assert "agi_lower_bound" not in record and "agi_upper_bound" not in record
 
 
 def test_the_packaged_register_is_read_when_none_is_given(module) -> None:
@@ -380,9 +307,9 @@ def test_the_packaged_register_is_read_when_none_is_given(module) -> None:
     assert set(receipt["measures"]) == set(
         US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
     )
-    # The packaged register also lists the Schedule C returns.
+    # The packaged register also lists the wage returns.
     assert receipt["scored_only_targets"] == 6
-    assert receipt["measures"]["schedule_c_income_returns"]["targets"] == 2
+    assert receipt["measures"]["wages_salaries_returns"]["targets"] == 2
     for entry in receipt["measures"].values():
         assert entry["reason"]
         assert entry["references"]

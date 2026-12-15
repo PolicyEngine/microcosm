@@ -264,12 +264,8 @@ def _expected_admin_record(name, mode):
                 "state_population": 100.0,
             }
         )
-        # The return count is a scored-only district measure (microcosm#1731,
-        # the register's entry for microcosm#1644), so its district rows are
-        # scored only and the draw never sees them. Historical default 10% CD
-        # holdout: the AGI block hashes below .1 under the committed CD salt.
-        if measure == "return_count":
-            record["role"] = "scored_only"
+        # Historical default 10% CD holdout: the AGI block hashes below .1,
+        # and the returns block above it, under the committed CD salt.
         if measure == "adjusted_gross_income":
             record["role"] = "holdout"
     return record

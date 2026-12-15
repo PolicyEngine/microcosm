@@ -2,16 +2,15 @@
 
 The compile binds the IRS SOI congressional-district file's AGI classes from
 the $100,000 floor of the state bands up, for all filing statuses
-(``fiscal_targets._soi_district_agi_class_status``): below the floor a count of
-tax units is not a count of returns, the reason of the floor
-(microcosm#1644). In the one call over the SOI levels
-(``target_nesting.nest_soi_levels``), a district row of a class keeps its share
-of its state: its parent is the state's Historic Table 2 band of the class, at
-the value that the partition of the state's all-returns row leaves it, in a
-second call of the operator. The district file's top class ($500,000 or more)
-has no band of its own, since Historic Table 2 splits it at $1,000,000: its
-control is the sum of the two bands that make it up, and its rows name both in
-``cross_grain_parents``. These small cases pin that rule.
+(``fiscal_targets._soi_district_agi_class_status``). The floor stays until a
+build with the filer mask of microcosm#1644 is measured. In the one call over
+the SOI levels (``target_nesting.nest_soi_levels``), a district row of a class
+keeps its share of its state: its parent is the state's Historic Table 2 band
+of the class, at the value that the partition of the state's all-returns row
+leaves it, in a second call of the operator. The district file's top class
+($500,000 or more) has no band of its own, since Historic Table 2 splits it at
+$1,000,000: its control is the sum of the two bands that make it up, and its
+rows name both in ``cross_grain_parents``. These small cases pin that rule.
 """
 
 from __future__ import annotations

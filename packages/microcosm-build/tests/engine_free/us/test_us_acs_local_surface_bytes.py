@@ -116,7 +116,12 @@ so it has 51 targets more. microcosm#1994 retired ``totals``. The registry
 digests of every mode were measured again for the merge of main with the
 signed net-income rows of microcosm#1228: the six measures bind their signed
 concepts on 306 state rows, and in ``full`` and ``state_cd`` on 2,548
-district rows. No count, role, receipt or population digest moves.
+district rows. No count, role, receipt or population digest moves. The role
+digests of ``full`` and ``state_cd``, and the receipt digest of ``state_cd``,
+were measured again when eight measures left the scored-only register
+(microcosm#1731): their district rows train in ``state_cd``, and no record
+writes the AGI class bounds that only the scored-only pass read. No count,
+registry or population digest moves, and ``state`` keeps its bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -164,7 +169,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
             "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
         ),
         "target_roles_sha256": (
-            "d1522f043c0c40b0e2c78a3d6b38e68ced83a0567909b417b4fd1ad40a0737b3"
+            "0cdfc19136b8b5de1e386ecdc7adad2ec29b3a51dcf909ee33d9d4233acd53b6"
         ),
         "receipts_sha256": (
             "443c964ade34e5e25904e0333f7f65d6004dc54e9a184bb92c271483d3dee781"
@@ -194,10 +199,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
             "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
         ),
         "target_roles_sha256": (
-            "604e64cc99449eeda18d15621e8c843fce600119568619103952c6c53d540738"
+            "9dc50d5865957d8e51f24f2027d43616697998ed4eecdad62b190828c0df3643"
         ),
         "receipts_sha256": (
-            "b279161ddc9dad825ba5e6a1d1999d1294acbf2cd57f15af51e4f84fea2c08e5"
+            "96ef464a7006a22b5247e684f14c8dfb8f9d72bd61d2096227a02e7188543610"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

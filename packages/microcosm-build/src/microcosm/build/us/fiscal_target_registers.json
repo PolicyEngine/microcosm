@@ -411,68 +411,6 @@
           ]
         },
         {
-          "measure_id": "partnership_scorp_income_amount",
-          "reason": "IRS column A26270 is partnership and S corporation net income less loss (Schedule E line 32), a signed amount. The row binds partnership_and_s_corp_income, and the materializer takes the positive part of each tax unit's total, so where losses are concentrated a district's share of the IRS net is not its share of the model's positive part (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "partnership_scorp_income_returns",
-          "reason": "IRS column N26270 counts every return with partnership or S corporation net income or loss. The row counts tax units whose total is positive (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "rental_royalty_income_amount",
-          "reason": "IRS column A25870 is rental and royalty net income less loss (Schedule E line 26). The row binds rent_and_royalty_net_income, which keeps its sign but adds farm rental income, which line 26 leaves out (microcosm#1228). microcosm#1230 rebinds the rows.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "rental_royalty_income_returns",
-          "reason": "IRS column N25870 counts every return with rental or royalty net income or loss. The row counts tax units whose total is positive (microcosm#1228). microcosm#1230 rebinds the rows.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "return_count",
-          "reason": "SOI counts the returns filed. The row counts every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644). A return count matches a tax-unit count only where nearly every unit files, so the compile binds the district file's AGI classes only from $100,000 up, as it binds the state bands: those district rows train (fiscal_targets.py, _soi_district_agi_class_status).",
-          "references": [
-            "microcosm#1644"
-          ]
-        },
-        {
-          "measure_id": "schedule_c_income_amount",
-          "reason": "IRS column A00900 is business or professional net income less loss (Schedule 1 line 3), a signed amount. The row binds business_net_profits, the positive part of each tax unit's self-employment income, so where losses are concentrated a district's share of the IRS net is not its share of the model's positive part (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "schedule_c_income_returns",
-          "reason": "IRS column N00900 counts every return with business or professional net income or loss. The row counts tax units with a positive amount (microcosm#1228). microcosm#1230 rebinds the rows to signed concepts.",
-          "references": [
-            "microcosm#1228",
-            "microcosm#1230"
-          ]
-        },
-        {
-          "measure_id": "tax_filer_individual_count",
-          "reason": "SOI counts the individuals on the returns filed. The row counts the individuals of every modeled tax unit in the district, filer or not: the mask of the SOI rows has no filer condition (microcosm#1644).",
-          "references": [
-            "microcosm#1644"
-          ]
-        },
-        {
           "measure_id": "wages_salaries_amount",
           "reason": "IRS column A00200 is the salaries and wages of Form 1040 line 1z, from W-2 box 1, which leaves out traditional 401(k) and 403(b) elective deferrals. The row binds the gross employment_income; the wage the engine taxes is irs_employment_income, employment_income less pre_tax_contributions (microcosm#1191).",
           "references": [

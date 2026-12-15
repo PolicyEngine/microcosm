@@ -568,11 +568,18 @@ its reason and the issues, pull requests or documents that hold the question:
 
 | Measures | References | What the row and the household measure count |
 |---|---|---|
-| `schedule_c_income_*`, `partnership_scorp_income_*`, `rental_royalty_income_*` (amounts and returns) | microcosm#1228, microcosm#1230 | The IRS amount is a net of income less loss, and its returns count every return with an entry. The row binds the positive part of each tax unit's total, and counts the tax units with a positive total. Rental and royalty keeps its sign, but adds farm rental income, which the IRS line leaves out |
 | `income_tax_liability_*` | microcosm#1539 | Form 1040 line 22 (A06500) against `income_tax`, which nets the refundable credits and adds the net investment income tax |
-| `return_count`, `tax_filer_individual_count` | microcosm#1644 | The returns filed, or the people on them, against every modeled tax unit, or its people, filer or not |
 | `net_capital_gains_returns` | [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
 | `wages_salaries_*` (amount and returns) | microcosm#1191 | The wages of Form 1040 line 1z (A00200, from W-2 box 1), which leave out traditional 401(k) and 403(b) elective deferrals, against the gross `employment_income`; the wage the engine taxes is `irs_employment_income`, net of `pre_tax_contributions`. The returns are those with a line-1z wage, the row the tax units with a positive gross wage |
+
+The Schedule C, partnership and S corporation, and rental and royalty
+amounts and returns left the register when microcosm#1230 bound their rows
+to the signed concepts that the IRS columns count (microcosm#1228). The
+return count and the individuals on returns left it when microcosm#2098
+masked every SOI row to the tax units that file (microcosm#1644). Their
+district rows train. Who files is still open for refundable credits
+(microcosm#1133), and it bears on how many tax units the model counts, not
+on what the rows count.
 
 **The role.** In materialize, before the draw, `assign_scored_only_roles`
 (`tools/us_acs_local_cd_surface.py`) gives each district row of a listed
@@ -588,23 +595,6 @@ build bind the same district rows and train them.
 rows in the form of `cd_holdout`, against the same pro-rata baseline, with
 the register's measures, reasons and references at its head. It is
 report-only, and it stays apart from the random holdout's score.
-
-**The AGI classes of the return count** (microcosm#1731). The compile binds
-the district file's AGI classes from $100,000 up, returns and AGI: the floor
-from which it binds the state bands, because a return count matches a
-tax-unit count only where nearly every unit files (microcosm#1644). That is
-the gap that the register's entry for the return count names, so the
-district rows of these classes train. `assign_scored_only_roles` leaves a
-district row of an AGI class from the floor up as it is when microcosm#1644
-is its measure's only reference (`_trains_as_agi_class`); `target_record`
-writes a district row's class bounds for it. The rows of the return count
-over all returns stay scored only. A class row of a measure with another gap
-would stay scored only too, but the compile binds classes for the return
-count and AGI only, and AGI is not in the register. The rows of the top
-class, $500,000 or more, have two state parents (`cross_grain_parents`, the
-bands $500,000 to $1 million and $1 million or more) and no single one; the
-pro-rata baseline needs one, so a scored-only row of the top class would be
-refused, as a district row with no state parent is.
 
 ## Effective sample size and weight by origin
 
