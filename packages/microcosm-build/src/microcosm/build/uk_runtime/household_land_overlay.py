@@ -1,73 +1,27 @@
-"""A land value for each owner household's main home, as an overlay (microcosm#1521).
+"""Look up land under owner households' main homes after the solve (#1521).
 
-Workstream 4 of the land value tax plan: each owner household in England and
-Wales takes its main home's land from the stock cell table (microcosm#1524,
-:mod:`microcosm.build.uk_runtime.stock_cells`). The cell is the household's
-assigned MSOA × its own council tax band, on the rule the area home values
-(G8, method v3) key home values by: the cell is read where
-``council_tax_band_observed`` holds and the (MSOA, band) cell holds
-owner-occupied homes (private homes × owner share above zero). The lookup
-runs last, on a frame whose weights are already solved, so no land row enters
-the weight solve and a change to the land model reruns this lookup, not a
-build.
+For England and Wales owners with a positive home value, follow G8's proposed
+(MSOA, council tax band) key rule. Use the cell when the household reported
+its band and the cell has owner-occupied homes. Multiply the household's home
+value by the cell's land share for the central estimate and by its decile's
+share for land at the rank. Each share is land per home divided by mean
+value. At a common price basis, the weighted central estimate reproduces the
+cell's owner-occupied land when weights reproduce its owner count and the
+weighted mean home value matches the cell mean.
 
-Two values per household:
+G8 supplies the keyed rank in ``main_residence_value_slice_point``. Only
+cell rows use it. Deciles come from the pool for the cell's means, which
+can differ from the pool for G8's knots. An empty decile uses the nearest
+filled one, choosing the lower on a tie. A cell with no filled decile uses
+its central share.
 
-- **Central** (``main_residence_land_value``): the cell's land per home scaled
-  to the household's own home value by the cell's land share,
-  ``λ_cell × value``, with ``λ_cell = land per home ÷ mean value``. The share
-  is a ratio, so it holds at whatever price basis the frame's home values
-  carry, and since ``λ_cell`` lies in [0, 1] the land never exceeds the
-  home's value: no cap binds.
-- **Land at the rank** (``main_residence_land_value_at_rank``): the residual
-  read at the household's value decile in its cell instead of over the
-  cell's pooled means: ``λ_decile × value``, with ``λ_decile =
-  max(0, decile value − κ × decile cost) ÷ decile value`` from the structure
-  block's rank bins. The decile is ``floor(10 × rank)``, where ``rank`` is
-  the household's keyed point in its cell as the area home values (G8)
-  computed it (``main_residence_value_slice_point``), so the home value and
-  its land are read at the same rank. The point is a rank in the cell only
-  where G8 read the cell, so it is read on those rows alone. A decile with no
-  sold home reads the nearest filled decile of the same cell (the lower one
-  on a tie); a cell with no filled decile reads its central share. The
-  deciles are those of the pool the cell reads its means from, and G8's knots
-  those of the pool it reads its knots from; where the two pools differ, the
-  same rank falls in two pools, and the summary counts those rows.
+For other eligible owners, use the regional share for both estimates and
+record why G8 used a constituency point. Prefer the MSOA's region, falling
+back to the household's region for an unknown MSOA. Outside England and Wales
+the engine retains its own fallback (see :data:`COVERED_SOURCES`).
 
-Who gets land from it:
-
-- England and Wales owners (owned outright or with a mortgage) with a
-  positive home value. Others take no main-home land from this module:
-  renters and social tenants (their landlord's land is workstream 8's), owners
-  without a home value, and every household outside England and Wales
-  (Scotland is workstream 7; Northern Ireland follows scoping D11). Rows
-  outside England and Wales are marked so that the engine's own fallback, not
-  a zero, applies to them (:data:`COVERED_SOURCES`).
-- An England and Wales owner whose cell G8 does not read takes its region's
-  land share from the same table, the owner-occupied stock's land over its
-  value across the region's cells, in the region of its MSOA (its own region
-  where the table does not know the MSOA). Its source names G8's reason, the
-  first that holds: its band is not observed (``region_band_not_observed``),
-  the table has no (MSOA, band) cell (``region_cell_missing``), or the cell
-  holds no owner-occupied home (``region_cell_without_owner_homes``). Its
-  home value was read at a point in its constituency, not in a cell, so its
-  rank is not read and land at the rank is the regional share too. The plan
-  names the regional share, regenerated from the stock table, as the
-  fallback for the inputs Microcosm does not build; the same share serves
-  here.
-
-Weighted land sums to the cell's land wherever the weights of the households
-read at the cell reproduce the cell's owner-occupied count and their values
-its mean value: weighted land is ``λ_cell`` × weighted value, so its gap from
-the cell's land is the home values' gap from the cell's value, which the area
-home values' own checks bound.
-
-The module is pure: it takes the loaded value and structure blocks and a
-frame, and names no resource or loader. The leaf that wires it into a build
-loads them (``stock_cells.load_uk_stock_cells_value`` and
-``load_uk_stock_cells_structure``), and, since the structure block is a
-post-solve resource, that leaf joins the reviewed readers of
-``test_uk_solve_scope.py``. It must never run inside the solve.
+Callers supply both stock blocks. Only a post-solve step may load the
+structure block. See docs/uk-household-land-overlay-1521.md for wiring.
 """
 
 from __future__ import annotations
@@ -165,7 +119,7 @@ COVERED_SOURCES = frozenset(
 
 @dataclass(frozen=True)
 class OverlayColumns:
-    """The frame's household columns the overlay reads."""
+    """Household inputs. ``rank`` names the keyed slice point supplied by G8."""
 
     tenure: str = "tenure_type"
     region: str = "region"
@@ -400,9 +354,8 @@ def main_residence_land(
     source[~england_wales] = SOURCE_OUTSIDE_ENGLAND_WALES
     source[england_wales & owner & ~(home_value > 0)] = SOURCE_NO_HOME_VALUE
 
-    # G8's key rule (area home values v3): the cell where the band is
-    # observed and the cell holds owner-occupied homes, else the first reason
-    # that holds, the band's taking precedence.
+    # Mirror G8's cell key until the shared lookup lands. A drawn band
+    # takes precedence over either reason a cell might be unusable.
     msoa = _string_column(households, columns.msoa)
     band = _string_column(households, columns.band)
     position = cells.keys.get_indexer(pd.MultiIndex.from_arrays([msoa, band]))
@@ -423,7 +376,8 @@ def main_residence_land(
 
     cell = position[matched]
     share[matched] = cells.land_share[cell]
-    rank = households[columns.rank].to_numpy(dtype=float)[matched]
+    # Only these rows carry a cell rank. Other points may be absent.
+    rank = households.loc[matched, columns.rank].to_numpy(dtype=float, na_value=np.nan)
     if not np.all(np.isfinite(rank) & (rank >= 0.0) & (rank <= 1.0)):
         raise ValueError(
             f"{columns.rank} must lie in [0, 1] on every row read at its cell: "

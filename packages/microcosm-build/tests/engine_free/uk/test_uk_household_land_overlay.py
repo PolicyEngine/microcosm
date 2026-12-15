@@ -1,10 +1,8 @@
 """The household main-home land overlay (microcosm#1521, workstream 4).
 
-Every test but the last group reads synthetic stock cells and invented
-households only: the codes in ``_SYNTHETIC_*`` are illustrative and name no
-real area. The last group reads the committed stock cell resources to check
-that the overlay reads the rank bins and the cost level as the builder wrote
-them; it asserts identities between committed files and states no figure.
+These tests use synthetic stock cells and invented households. The codes in
+``_SYNTHETIC_*`` are illustrative. Tests against the synthetic stock cell
+builder live in test_uk_stock_cells_tool.py.
 """
 
 from __future__ import annotations
@@ -142,7 +140,9 @@ def _cells(
                 "band": band
                 if not msoa.startswith("W")
                 else draw(st.sampled_from("ABCDEFGHI")),
-                "private": draw(st.floats(2.5, 5_000)),
+                "private": draw(st.floats(2.5, 5_000))
+                if positive_owners or draw(st.booleans())
+                else 0.0,
                 "owner_share": draw(
                     st.floats(0.05, 1.0) if positive_owners else st.floats(0.0, 1.0)
                 ),
@@ -203,7 +203,7 @@ def _households_for(draw, cells: list[dict]) -> pd.DataFrame:
             region = draw(st.sampled_from(["SCOTLAND", "NORTHERN_IRELAND"]))
         rank = st.floats(0.0, 1.0)
         if not read_at_cell:
-            rank = st.one_of(rank, st.just(float("nan")), st.floats(1.5, 3.0))
+            rank = st.one_of(rank, st.just(pd.NA), st.floats(1.5, 3.0))
         rows.append(
             {
                 "tenure": draw(st.sampled_from(_OWNER_TENURES + _OTHER_TENURES)),
@@ -317,7 +317,7 @@ def test_the_cell_is_read_on_g8s_key_rule_and_its_rank_only_there(data) -> None:
     values read its home value at the cell; every other owner takes its
     region's share, flagged with G8's reason, and its rank, a point in its
     constituency or none, is never read: the frame gives such rows ranks
-    outside [0, 1] and NaN, which the overlay would refuse on a cell row."""
+    outside [0, 1] and missing ranks, which the overlay would refuse on a cell row."""
 
     cells, kappa = data.draw(_cells())
     households = data.draw(_households_for(cells))
@@ -348,8 +348,8 @@ def test_a_cells_weighted_land_is_its_land_when_weights_reproduce_its_count(
 ) -> None:
     """Owners whose weights sum to the cell's owner-occupied count, and whose
     values average to its mean value at those weights, carry the cell's land:
-    count × land per home. Weighted land is the land share × weighted value,
-    so in general its gap from the cell's land is the values' gap."""
+    count × land per home. Any gap in total home value scales by the cell's
+    land share to give the gap in total land."""
 
     cells, kappa = data.draw(_cells(positive_owners=True))
     value_block, structure = _synthetic_blocks(cells, kappa=kappa)
@@ -360,14 +360,11 @@ def test_a_cells_weighted_land_is_its_land_when_weights_reproduce_its_count(
         weights = np.array(
             data.draw(st.lists(st.floats(0.01, 10.0), min_size=size, max_size=size))
         )
-        weights *= count / weights.sum() if count > 0 else 0.0
+        weights *= count / weights.sum()
         values = np.array(
             data.draw(st.lists(st.floats(0.05, 5.0), min_size=size, max_size=size))
         )
-        if count > 0:
-            values *= cell["mean_value"] * count / float(np.sum(weights * values))
-        else:
-            values *= cell["mean_value"]
+        values *= cell["mean_value"] * count / float(np.sum(weights * values))
         rows = [
             {
                 "tenure": "OWNED_OUTRIGHT",
@@ -397,9 +394,9 @@ def test_land_at_the_rank_sums_to_the_builders_land_at_the_rank(data) -> None:
     deciles, each decile's weight a tenth of the cell's count and its values
     averaging to the decile's mean value, carry the builder's land at the
     rank: count × the residual read at each decile and averaged
-    (``residual_land.residual_along_rank``). Where some deciles are empty the
-    totals differ: the builder averages the filled deciles alone, while the
-    overlay reads an empty decile's nearest filled one."""
+    (``residual_land.residual_along_rank``). With gaps the totals can differ.
+    The builder averages the filled deciles alone, while the overlay uses
+    the nearest filled decile for each gap."""
 
     cells, kappa = data.draw(_cells(all_bins_filled=True, positive_owners=True))
     value_block, structure = _synthetic_blocks(cells, kappa=kappa)
@@ -539,16 +536,38 @@ def test_the_rank_reads_its_decile_and_an_empty_decile_reads_the_nearest() -> No
     # Ranks 0.35 and 0.45 fall in the empty deciles 3 and 4, whose nearest
     # filled deciles are 2 and 5. Rank 0.65 falls in decile 6, as near 5 as 7,
     # and reads the lower, 5. Ranks 0.999 and 1 read decile 9, empty, so 8.
-    ranks = [0.0, 0.25, 0.35, 0.45, 0.65, 0.999, 1.0]
+    # Identical home values in arbitrary order must use G8's supplied ranks.
+    ranks = [1.0, 0.25, 0.35, 0.45, 0.65, 0.999, 0.0]
     result = overlay.main_residence_land(
         _households([_owner(r) for r in ranks]), shares
     )
-    read = [0, 2, 2, 5, 5, 8, 8]
+    read = [8, 2, 2, 5, 5, 8, 0]
     assert result.frame[overlay.RANK_BIN_COLUMN].tolist() == read
     expected = [(values[d] - 50_000.0) / values[d] * 250_000.0 for d in read]
     assert result.frame[overlay.LAND_AT_RANK_COLUMN].tolist() == pytest.approx(expected)
     assert result.summary.rank_bin_moved == 5
     assert result.summary.rank_cell_unbinned == 0
+
+
+def test_empty_deciles_can_change_the_average_land_at_the_rank() -> None:
+    # Only bins 0 and 2 have sales. The builder weights them equally.
+    values = np.full(_BINS, np.nan)
+    costs = np.full(_BINS, np.nan)
+    values[[0, 2]] = [100.0, 200.0]
+    costs[[0, 2]] = 100.0
+    shares = overlay.overlay_cells(*_one_cell(values, costs))
+    # Bin 1 ties and reads bin 0. All higher bins read bin 2.
+    rows = [_owner((i + 0.5) / _BINS, 100.0 if i < 2 else 200.0) for i in range(_BINS)]
+    result = overlay.main_residence_land(_households(rows), shares)
+    assert result.frame[overlay.LAND_AT_RANK_COLUMN].mean() == pytest.approx(80.0)
+    filled = np.isfinite(values)
+    builder = residual_land.residual_along_rank(
+        np.nan_to_num(values[None, :]),
+        np.nan_to_num(costs[None, :]),
+        filled[None, :].astype(float),
+        shares.kappa,
+    )
+    assert builder[0] == pytest.approx(50.0)
 
 
 def test_a_cell_with_no_filled_decile_reads_its_central_share_at_the_rank() -> None:
@@ -657,7 +676,7 @@ def test_an_owner_g8_does_not_read_at_its_cell_takes_its_regions_share() -> None
         # A drawn band whose cell exists, with a point a cell decile would read.
         _row("E02999901", "C", observed=False, rank=0.95),
         # The cell holds no owner-occupied home.
-        _row("E02999901", "D", rank=float("nan")),
+        _row("E02999901", "D", rank=pd.NA),
         # No cell for the band.
         _row("E02999901", "Z", rank=5.0),
         # A drawn band without a cell: the band's reason comes first.
@@ -770,7 +789,7 @@ def test_a_band_observed_column_that_is_not_complete_and_boolean_is_refused(
         overlay.main_residence_land(households, overlay.overlay_cells(*_two_regions()))
 
 
-@pytest.mark.parametrize("rank", [float("nan"), -0.01, 1.01])
+@pytest.mark.parametrize("rank", [pd.NA, float("nan"), -0.01, 1.01])
 def test_a_matched_owner_without_a_rank_in_the_unit_interval_is_refused(rank) -> None:
     bins = np.linspace(100_000.0, 1_000_000.0, _BINS)
     shares = overlay.overlay_cells(*_one_cell(bins, np.zeros(_BINS)))
@@ -782,7 +801,7 @@ def test_missing_columns_and_misaligned_blocks_are_refused() -> None:
     bins = np.linspace(100_000.0, 1_000_000.0, _BINS)
     value_block, structure = _one_cell(bins, np.zeros(_BINS))
     shares = overlay.overlay_cells(value_block, structure)
-    for column in ("msoa_code", "council_tax_band_observed"):
+    for column in ("msoa_code", "council_tax_band_observed", SLICE_POINT_COLUMN):
         with pytest.raises(ValueError, match="needs the columns"):
             overlay.main_residence_land(
                 _households([_owner(0.5)]).drop(columns=[column]), shares
@@ -909,11 +928,12 @@ def test_the_main_home_and_the_other_property_part_count_each_homes_land_once(
 
 
 # ----------------------------------------------------------------------------
-# The loader's rank bins and the committed resources
+# The loader's rank bins
 
 
 def _structure_payload(**changes) -> bytes:
     payload = {
+        "illustrative": True,
         "kind": "uk_stock_cells_structure",
         "schema_version": 1,
         "columns": [
@@ -954,81 +974,3 @@ def test_the_loader_reads_the_rank_bins_and_refuses_misaligned_ones() -> None:
     ):
         with pytest.raises(ValueError, match=match):
             stock_cells.load_uk_stock_cells_structure(_structure_payload(**changes))
-
-
-@pytest.fixture(scope="module")
-def committed():
-    value = stock_cells.load_uk_stock_cells_value()
-    structure = stock_cells.load_uk_stock_cells_structure(value=value)
-    authorities = stock_cells.load_uk_la_land_shares()
-    return value, structure, authorities
-
-
-def _assert_authority_land(value, authorities, per_home, social_land, variant):
-    """Each authority's land is its cells' private homes × ``per_home`` plus
-    its social homes × ``social_land``, as the committed ``variant`` holds."""
-    private = (
-        pd.Series(value.private_count * per_home)
-        .groupby(value.authority_of_rows())
-        .sum()
-    )
-    social = {code: value.social[code][0] * social_land(code) for code in value.social}
-    for i, code in enumerate(authorities.codes):
-        assert private.get(code, 0.0) + social[code] == pytest.approx(
-            authorities.land[variant][i], rel=1e-6, abs=2
-        ), (variant, code)
-
-
-def test_the_overlay_reads_the_committed_rank_bins_as_the_builder_did(
-    committed,
-) -> None:
-    """Owners spread evenly over each cell's filled deciles carry the builder's
-    land at the rank: by authority, the cells' private homes × the decile
-    residuals' mean, plus the social homes at the central level, is the
-    committed ``land_at_rank`` variant."""
-
-    value, structure, authorities = committed
-    shares = overlay.overlay_cells(value, structure)
-    assert shares.rank_bins == structure.value_by_rank_bin.shape[1] == _BINS
-    assert np.all((shares.land_share >= 0) & (shares.land_share <= 1))
-    filled = np.isfinite(shares.land_share_by_rank_bin)
-    assert np.array_equal(filled, np.isfinite(structure.value_by_rank_bin))
-    assert np.all(shares.land_share_by_rank_bin[filled] <= 1)
-    residual = np.where(
-        filled, shares.land_share_by_rank_bin * structure.value_by_rank_bin, 0.0
-    )
-    per_home = residual.sum(axis=1) / np.maximum(filled.sum(axis=1), 1)
-    _assert_authority_land(
-        value,
-        authorities,
-        per_home,
-        lambda code: structure.social[code][3],
-        "land_at_rank",
-    )
-    assert authorities.kappa["land_at_rank"] == pytest.approx(shares.kappa)
-    # The value block states each cell's pools, so the summary can count the
-    # rows whose rank falls in two pools.
-    for level in (value.means_level, value.knots_level):
-        assert level is not None and level.shape == value.msoa.shape
-        assert level.dtype == np.int64 and np.all(level >= 0)
-    assert shares.rank_pool_differs is not None
-    # The central share gives the cell's own land per home back.
-    assert shares.land_share * value.mean_value == pytest.approx(
-        structure.land_per_home, rel=1e-9, abs=0.02
-    )
-
-
-def test_the_overlay_at_tpas_own_costs_is_the_committed_kappa_1_variant(
-    committed,
-) -> None:
-    value, structure, authorities = committed
-    shares = overlay.overlay_cells(value, structure, kappa=1.0)
-    _assert_authority_land(
-        value,
-        authorities,
-        shares.land_per_home,
-        lambda code: max(0.0, value.social[code][1] - structure.social[code][2]),
-        "kappa_1",
-    )
-    assert set(shares.region_land_share) == set(value.msoa_region.values())
-    assert all(0 <= share <= 1 for share in shares.region_land_share.values())
