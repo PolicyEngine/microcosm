@@ -194,17 +194,17 @@ PINNED_NATIONAL = {
 #: Measured again for microcosm#1850 (4,635 ``00ca78db03e7`` and 25,622
 #: ``8c1c9532369d`` before): the ``snap`` clause keeps the 51 state rows of
 #: the FNS average monthly SNAP persons and leaves out their US row by
-#: level. ``state_county`` is not measured again: that needs the pinned
-#: county facts. Its pins are those from before microcosm#1850; its surface
-#: now has 51 rows more, and its version moves.
-#: Measured again for microcosm#1228 and microcosm#1539, as for the national
-#: surfaces (``aa036d13e8f6`` and ``a580291fa873`` before): no count moves.
-#: ``state_county`` is not measured again, and its version moves too.
+#: level. Measured again for microcosm#1228 and microcosm#1539, as for the
+#: national surfaces (``aa036d13e8f6`` and ``a580291fa873`` before): no
+#: count moves. ``state_county`` needs the pinned county facts, which CI
+#: does not carry: measured with them on 15 December 2026, after
+#: microcosm#1850, microcosm#1228 and microcosm#1539 (14,116
+#: ``e4a55cd33508`` before microcosm#1850).
 PINNED_LOCAL = {
     "state": (4_686, "33c321d9b3f8"),
     "full": (25_673, "a6a428f4eb44"),
     "state_cd": (25_673, "a6a428f4eb44"),
-    "state_county": (14_167, "e4a55cd33508"),
+    "state_county": (14_167, "6a2cfca873c9"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -215,12 +215,13 @@ STATE_AGE_GROUPS = 765
 #: microcosm#1850, as above (5,400 ``c08a7f6ff7b2`` and 26,387
 #: ``d8a34bce28ac`` before; ``state_county`` not again). Measured again for
 #: microcosm#1228 and microcosm#1539, as above (``b324084cafb9`` and
-#: ``0dc288d7b841`` before; ``state_county`` not again).
+#: ``0dc288d7b841`` before), and ``state_county`` with the pinned county
+#: facts on 15 December 2026 (14,881 ``d82bfb76ea45`` before microcosm#1850).
 PINNED_LOCAL_WITH_AGE = {
     "state": (5_451, "adf6b5bf947c"),
     "full": (26_438, "0cb1b8098f3f"),
     "state_cd": (26_438, "0cb1b8098f3f"),
-    "state_county": (14_932, "d82bfb76ea45"),
+    "state_county": (14_932, "12bc4c3feb24"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's

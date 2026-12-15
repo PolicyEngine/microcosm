@@ -139,12 +139,12 @@ SOI rows of tax year 2023 until the SNAP persons rows of microcosm#1850
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,392 | `c473fea63762` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,405 | `660a176b4ddf` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `1f20a0ed1bcf` (without population), `0440a3bf3856` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 25,673 compiled | `da588f083cb8` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,673 compiled | `da588f083cb8` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,686 + 9,481 county rows = 14,167 compiled | `344f9f158676` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 27,392 | `6e33ee1745a4` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,405 | `f99aec47ad30` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `33c321d9b3f8` (without population), `c62222dd1acb` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 25,673 compiled | `a6a428f4eb44` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,673 compiled | `a6a428f4eb44` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,686 + 9,481 county rows = 14,167 compiled | `6a2cfca873c9` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -352,6 +352,16 @@ with its population rows from `1a03d4ea6c4a` to `0440a3bf3856`. `full` and
 `state_cd` go from `a580291fa873` to `da588f083cb8`, and `state_county` from
 `7ca419e3b2e9` to `344f9f158676`.
 
+Then microcosm#1539 bound SOI's income tax after credits rows (A06500
+and N06500) to Form 1040 line 22 (merged 15 December 2026). Their
+bindings move, and no target name, value or count moves. Measured on
+15 December 2026: national `full` goes from `c473fea63762` to `6e33ee1745a4`
+and `national_state` from `660a176b4ddf` to `f99aec47ad30`. Local `state`
+goes from `1f20a0ed1bcf` to `33c321d9b3f8`, and with its population rows
+from `0440a3bf3856` to `c62222dd1acb`. `full` and `state_cd` go from
+`da588f083cb8` to `a6a428f4eb44`, and `state_county` from `344f9f158676`
+to `6a2cfca873c9`.
+
 Then microcosm#1973 added the `ssa` clause to the local modes (see "SSA's
 state SSI rows" below). It is off by default, so no count or version in the
 table above moves. With `--families` naming it, each local mode gains SSA's
@@ -381,10 +391,10 @@ after the rows of the other three clauses:
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,451 compiled + 487 population = **5,938** | `cd0f1fce296f` (without population), `e8ea4867f2d3` (with population) |
-| `full` | 26,438 compiled | `623b52d5c055` |
-| `state_cd` | 26,438 compiled | `623b52d5c055` |
-| `state_county` | 5,451 + 9,481 county rows = 14,932 compiled | `7972e4a0e3bf` |
+| `state` | 5,451 compiled + 487 population = **5,938** | `adf6b5bf947c` (without population), `f9da523120ca` (with population) |
+| `full` | 26,438 compiled | `0cb1b8098f3f` |
+| `state_cd` | 26,438 compiled | `0cb1b8098f3f` |
+| `state_county` | 5,451 + 9,481 county rows = 14,932 compiled | `12bc4c3feb24` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
@@ -393,7 +403,9 @@ again on 11 December 2026 for the SNAP persons rows of microcosm#1850
 (`c08a7f6ff7b2`, `9b05e4bf4816` and `d8a34bce28ac` before), and
 `state_county` on 12 December 2026 (`d82bfb76ea45` before), and again
 on 14 December 2026 for microcosm#1230 (`b324084cafb9`, `23632378682b`,
-`0dc288d7b841` and `06a9a6dd1249` before).
+`0dc288d7b841` and `06a9a6dd1249` before), and on 15 December 2026 for
+microcosm#1539 (`cd0f1fce296f`, `e8ea4867f2d3`, `623b52d5c055` and
+`7972e4a0e3bf` before).
 `test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487

@@ -146,7 +146,9 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table. Measured
 #: again for the signed net income rows of microcosm#1230 (14 December 2026):
 #: only ``target_registry_sha256`` moves (``f3cef36ded1a`` and
-#: ``11e31ce00242`` before).
+#: ``11e31ce00242`` before). ``main`` measured it again for the income tax
+#: after credits rows of microcosm#1539 (15 December 2026; ``d271214a6a3a``
+#: and ``7b2b639f2247`` before), and again only that digest moves.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_160,
