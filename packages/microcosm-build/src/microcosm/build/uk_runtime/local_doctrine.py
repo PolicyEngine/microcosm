@@ -96,6 +96,7 @@ UK_LOCAL_MAX_WEIGHT_RATIO = 10.0
 #: dilutes the HMRC top-income bands, which is where the national misses
 #: remain (microcosm#1123). ``grain_equal`` and ``uniform`` stay receipted
 #: overrides; the other row-metadata rules too.
+#:
 UK_LOCAL_TARGET_WEIGHT_RULE = "nation_grain_family_equal_sqrt_count"
 
 #: The grain a local row's loss share is taken in, where it is not its own.
@@ -201,14 +202,17 @@ UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2022_23", "2023_24", "2024_25")
 #: (microcosm#1124): the row's target family, its geography and its value
 #: basis. They are computed in :mod:`microcosm.build.uk_runtime.target_weights`
 #: from one row-aligned carrier, and each is a declared function of that
-#: metadata, never a per-target vector. ``nation_grain_family_equal_sqrt_count``
-#: is the doctrine's rule; the others are receipted overrides, which a release
-#: candidate refuses like any rule but the default.
+#: metadata, never a per-target vector. The ``nation_nested_loss_family_*``
+#: rules also read the national row's contract target, for its loss family.
+#: ``nation_grain_family_equal_sqrt_count`` is the doctrine's rule; the others
+#: are receipted overrides, which a release candidate refuses like any rule
+#: but the default.
 UK_LOCAL_ROW_METADATA_RULES = (
     "grain_family_equal",
     "grain_family_equal_sqrt_count",
     "nation_grain_family_equal",
     "nation_grain_family_equal_sqrt_count",
+    "nation_nested_loss_family_sqrt_count",
 )
 #: The closed target-weighting vocabulary of the UK local solve.
 UK_LOCAL_TARGET_WEIGHT_RULES = ("uniform", "grain_equal", *UK_LOCAL_ROW_METADATA_RULES)

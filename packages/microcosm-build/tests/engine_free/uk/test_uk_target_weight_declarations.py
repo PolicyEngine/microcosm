@@ -27,6 +27,7 @@ from microcosm.build.uk_runtime.national_doctrine import (
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.target_weights import (
+    UK_LOCAL_LOSS_FAMILY_RULES,
     UK_LOCAL_NATION_LEVEL_RULES,
     UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS,
     uk_rule_loss_weights,
@@ -142,7 +143,25 @@ def test_the_doctrine_rules_are_shared_rules() -> None:
     ].to_json() == {"rule": "level_equal", "parameters": {}}
 
 
-@pytest.mark.parametrize("rule", UK_LOCAL_ROW_METADATA_RULES)
+#: The row-metadata rules that existed at the move; the loss-family rules
+#: came after it, so they have no verbatim copy to be held to.
+_MOVED_RULES = tuple(
+    rule
+    for rule in UK_LOCAL_ROW_METADATA_RULES
+    if rule not in UK_LOCAL_LOSS_FAMILY_RULES
+)
+
+
+def test_the_moved_rules_are_the_rules_of_before() -> None:
+    assert _MOVED_RULES == (
+        "grain_family_equal",
+        "grain_family_equal_sqrt_count",
+        "nation_grain_family_equal",
+        "nation_grain_family_equal_sqrt_count",
+    )
+
+
+@pytest.mark.parametrize("rule", _MOVED_RULES)
 @pytest.mark.parametrize(("seed", "n_areas"), [(0, 1), (1, 7), (2, 40)])
 def test_the_row_metadata_rules_give_the_vector_of_before(rule, seed, n_areas) -> None:
     rows = _synthetic_rows(seed, n_areas)

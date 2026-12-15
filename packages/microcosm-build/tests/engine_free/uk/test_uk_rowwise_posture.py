@@ -62,6 +62,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "grain_family_equal_sqrt_count",
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
+        "nation_nested_loss_family_sqrt_count",
     )
     assert posture.gate_scope == tuple(UK_LOCAL_GATE_SCOPE)
     assert (posture.gate_posture, posture.gate_policy_suffix) == (

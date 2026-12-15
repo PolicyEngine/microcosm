@@ -109,6 +109,7 @@ def test_vocabulary_admits_the_row_metadata_rules_as_overrides() -> None:
         "grain_family_equal_sqrt_count",
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
+        "nation_nested_loss_family_sqrt_count",
     )
     assert (
         UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule
