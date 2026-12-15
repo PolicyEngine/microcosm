@@ -9,6 +9,10 @@ random target records: the same roles and units on every record, the same
 receipts, populations, training target sets and scores, with the same key
 order. ``test_us_acs_local_surface_bytes.py`` checks the same on the pinned
 feed and ladder.
+
+The county pass's cap of one held family per state (microcosm#1982) came
+after the move. The reference applies it as a step of its own,
+``county_cap_held_units``, after the copied county pass.
 """
 
 from __future__ import annotations
@@ -21,7 +25,8 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from microcosm.build.target_holdouts import TargetHoldoutError
+from microcosm.build.holdout import hash_holdout_uniform
+from microcosm.build.target_holdouts import HeldUnitCap, TargetHoldoutError
 from microcosm.build.us_runtime.local_target_construction import (
     COUNTY_HOLDOUT,
     DISTRICT_HOLDOUT,
@@ -165,6 +170,11 @@ def test_the_declaration_holds_the_tool_constants() -> None:
         reference.DEFAULT_COUNTY_HOLDOUT_FRACTION,
         reference.MAX_CD_HOLDOUT_FRACTION,
     )
+    # Only the county pass is capped (microcosm#1982).
+    assert county.held_unit_cap == HeldUnitCap(
+        "state_fips", reference.COUNTY_MAX_HELD_FAMILIES_PER_STATE
+    )
+    assert district.held_unit_cap is None
     assert set(us_local_target_construction()) == {
         "version",
         "country",
@@ -208,12 +218,152 @@ def test_roles_and_receipts_match(tool, seed: int, fraction: float) -> None:
     assert [tool.cd_surface.cd_holdout_unit_key(record) for record in new] == [
         reference.cd_holdout_unit_key(record) for record in old
     ]
-    old_county = reference.county_assign_target_roles(old, fraction=fraction, **kwargs)
+    old_county = reference.county_cap_held_units(
+        old,
+        reference.county_assign_target_roles(old, fraction=fraction, **kwargs),
+        **kwargs,
+    )
     new_county = tool.county_surface.assign_target_roles(
         new, fraction=fraction, **kwargs
     )
     assert _dumps(new_county) == _dumps(old_county)
     assert _dumps(new) == _dumps(old)
+
+
+def test_a_run_without_county_rows_keeps_its_county_receipt(tool) -> None:
+    # The modes without county rows draw no county unit, so the cap leaves
+    # their county receipt as it was: test_us_acs_local_surface_bytes.py pins
+    # it on the pinned feed.
+    old = [record for record in _records(0) if record["geography_level"] != "county"]
+    new = copy.deepcopy(old)
+    old_receipt = reference.county_assign_target_roles(old)
+    new_receipt = tool.county_surface.assign_target_roles(new)
+    assert new_receipt["eligible_units"] == 0
+    assert _dumps(new_receipt) == _dumps(old_receipt)
+    assert _dumps(new) == _dumps(old)
+
+
+def test_the_random_records_exercise_the_county_cap(tool) -> None:
+    returned = 0
+    for seed in SEEDS:
+        receipt = tool.county_surface.assign_target_roles(_records(seed), fraction=0.5)
+        returned += len(receipt["held_unit_cap"]["returned_unit_keys"])
+    assert returned > 0
+
+
+# The county rows of each state in the 5 December 2026 County Files build: one
+# row per county in each of its three held-out families (the ACS households,
+# and the SOI returns and AGI). Hawaii's SOI families have one row fewer.
+COUNTY_ROWS_5_DECEMBER_2026 = {
+    "01": 67, "02": 30, "04": 15, "05": 75, "06": 58, "08": 64, "09": 9,
+    "10": 3, "11": 1, "12": 67, "13": 159, "15": 4, "16": 44, "17": 102,
+    "18": 92, "19": 99, "20": 105, "21": 120, "22": 64, "23": 16, "24": 24,
+    "25": 14, "26": 83, "27": 87, "28": 82, "29": 115, "30": 56, "31": 93,
+    "32": 17, "33": 10, "34": 21, "35": 33, "36": 62, "37": 100, "38": 53,
+    "39": 88, "40": 77, "41": 36, "42": 67, "44": 5, "45": 46, "46": 66,
+    "47": 95, "48": 254, "49": 29, "50": 14, "51": 133, "53": 39, "54": 55,
+    "55": 72, "56": 23,
+}  # fmt: skip
+
+
+def _county_rows_5_december_2026() -> list[dict]:
+    """County role records laid out as the 5 December 2026 build's.
+
+    Each state also has a county population row, which the pass skips.
+    """
+
+    records = []
+    for state, counties in COUNTY_ROWS_5_DECEMBER_2026.items():
+        for family, measure, rows in (
+            ("acs_households", "B11001_001E", counties + (state == "15")),
+            ("irs_soi", "adjusted_gross_income", counties),
+            ("irs_soi", "return_count", counties),
+        ):
+            for row in range(rows):
+                records.append(
+                    {
+                        "name": f"county.{state}.{measure}.{row}",
+                        "geography_level": "county",
+                        "family": family,
+                        "source_measure_id": measure,
+                        "state_fips": state,
+                        "cross_grain_parent": f"state.{state}.{measure}",
+                    }
+                )
+        records.append(
+            {
+                "name": f"county.{state}.population",
+                "geography_level": "county",
+                "family": "census_population_ladder",
+                "state_fips": state,
+            }
+        )
+    return records
+
+
+def test_the_county_cap_on_the_5_december_2026_build(tool) -> None:
+    salt = reference.COUNTY_HOLDOUT_SALT
+    draws = {
+        unit: round(hash_holdout_uniform(unit, salt=salt), 4)
+        for unit in (
+            "36|acs_households",
+            "36|return",
+            "36|adjusted_gross_income",
+            "53|adjusted_gross_income",
+            "53|acs_households",
+        )
+    }
+    assert draws == {
+        "36|acs_households": 0.0289,
+        "36|return": 0.0439,
+        "36|adjusted_gross_income": 0.0676,
+        "53|adjusted_gross_income": 0.0481,
+        "53|acs_households": 0.0952,
+    }
+    records = _county_rows_5_december_2026()
+    receipt = tool.county_surface.assign_target_roles(records)
+    cap = receipt["held_unit_cap"]
+    assert (receipt["eligible_units"], receipt["eligible_targets"]) == (153, 9_430)
+    # Before the cap the draw held 18 blocks and 1,052 rows, as on 5 December.
+    assert receipt["held_units"] + len(cap["returned_unit_keys"]) == 18
+    assert receipt["held_targets"] + cap["returned_targets"] == 1_052
+    assert (receipt["held_units"], receipt["held_targets"]) == (15, 889)
+    assert cap == {
+        "per": "state_fips",
+        "max_held_units": 1,
+        "returned_unit_keys": [
+            "36|adjusted_gross_income",
+            "36|return",
+            "53|acs_households",
+        ],
+        "returned_targets": 163,
+    }
+    assert {"36|acs_households", "53|adjusted_gross_income"} <= set(
+        receipt["held_unit_keys"]
+    )
+    states = [unit.split("|")[0] for unit in receipt["held_unit_keys"]]
+    assert len(states) == len(set(states))
+
+    # The same roles in any order of the records.
+    shuffled = _county_rows_5_december_2026()
+    order = np.random.default_rng(5).permutation(len(shuffled))
+    shuffled = [shuffled[index] for index in order]
+    assert tool.county_surface.assign_target_roles(shuffled) == receipt
+    roles = {record["name"]: record["role"] for record in records}
+    assert {record["name"]: record["role"] for record in shuffled} == roles
+
+    # Still nested as the fraction rises, with at most one family per state.
+    before: set[str] = set()
+    for fraction in (0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5):
+        held = set(
+            tool.county_surface.assign_target_roles(
+                _county_rows_5_december_2026(), fraction=fraction
+            )["held_unit_keys"]
+        )
+        assert before <= held
+        states = [unit.split("|")[0] for unit in held]
+        assert len(states) == len(set(states))
+        before = held
 
 
 def _refusal(call):
@@ -415,7 +565,9 @@ def test_training_sets_and_scores_match(tool, seed: int) -> None:
     tool._attach_pro_rata_populations(new, populations)
     old_receipt = reference.cd_assign_target_roles(old, fraction=0.5)
     new_receipt = tool.cd_surface.assign_target_roles(new, fraction=0.5)
-    old_county = reference.county_assign_target_roles(old, fraction=0.5)
+    old_county = reference.county_cap_held_units(
+        old, reference.county_assign_target_roles(old, fraction=0.5)
+    )
     tool.county_surface.assign_target_roles(new, fraction=0.5)
 
     n_households = 17

@@ -506,6 +506,46 @@ class TestRunConditions:
         with pytest.raises(ValueError, match="does not apply on this run"):
             run.record_phase(gate_phase_report_from_payload(carried, gates=manifest))
 
+    def test_carried_outcomes_must_agree_with_the_runs_conditions(self, tmp_path):
+        manifest = self._conditional()
+        registry = {"exported_nonzero": _binding("exported_nonzero")}
+        (ran,) = evaluate_entries(
+            manifest,
+            ["t_exact_k"],
+            EvidenceContext(),
+            registry=registry,
+            conditions={"exact_k": True, "frozen_support": True},
+        )
+        (exempt,) = evaluate_entries(
+            manifest,
+            ["t_exact_k"],
+            EvidenceContext(),
+            registry=registry,
+            conditions={"exact_k": False, "frozen_support": True},
+        )
+        without = _run(
+            tmp_path,
+            manifest,
+            registry,
+            conditions={"exact_k": False, "frozen_support": True},
+        )
+        with_exact_k = _run(
+            tmp_path,
+            manifest,
+            registry,
+            conditions={"exact_k": True, "frozen_support": True},
+        )
+
+        with pytest.raises(ValueError, match="does not apply on this run"):
+            without.carry_outcomes([ran])
+        with pytest.raises(ValueError, match="applies on this run"):
+            with_exact_k.carry_outcomes([exempt])
+        assert dict(without.stage_outcomes) == {}
+        assert dict(with_exact_k.stage_outcomes) == {}
+        # An outcome that agrees with the run is held.
+        assert without.carry_outcomes([exempt]) == (exempt,)
+        assert with_exact_k.carry_outcomes([ran]) == (ran,)
+
     def test_the_report_and_attestation_record_the_conditions(self, tmp_path):
         run = _run(
             tmp_path,
