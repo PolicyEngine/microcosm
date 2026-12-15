@@ -189,10 +189,10 @@ Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. The `state_county` surface, the
-rows of `state` and then the county rows, goes from 14,218 to 14,983 by the
-sum of its rows; it needs the county facts and was not measured again for
-the returns with itemized deductions (microcosm#1731) or the SNAP persons
-rows (microcosm#1850), before which it went from 14,116 to 14,881. `full`
+rows of `state` and then the county rows, goes from 14,218 to 14,983
+(measured on the pinned county facts on 15 December 2026; from 14,116 to
+14,881 before the returns with itemized deductions, microcosm#1731, and
+the SNAP persons rows, microcosm#1850). `full`
 and `state_cd`, which give the same rows, gain the 7,848 district bands of
 the clause `age_cd` too: from 33,017 to 41,630 on the district feed (from
 32,966 to 41,579 before the SNAP persons rows, from 32,486 to 41,099 before

@@ -18,8 +18,9 @@ state CMS 2024 APTC recipient rows after the age groups, before the county
 mode's county rows and the population rows, so each default surface without
 them is the pinned surface with the age clause, row for row. Its counts
 (``PINNED_LOCAL_DEFAULT``) were measured on the pinned feed with the SNAP
-persons rows of microcosm#1850, except the county mode's, which needs the
-county facts. The default surfaces' versions are not pinned: each is the
+persons rows of microcosm#1850, and the county mode's on the pinned county
+facts too (15 December 2026). The default surfaces' versions are not
+pinned: each is the
 pinned surface with the age clause, then the 51 rows of the stage's table.
 """
 
@@ -224,35 +225,40 @@ PINNED_NATIONAL = {
 #: state rows gains their 51 state rows, and ``full`` and ``state_cd`` their
 #: 429 district rows. ``totals`` binds no state row and keeps its version.
 #: ``state_county`` gains the 51 state rows too; it needs the county facts and
-#: was not measured again, so its pin is owed.
+#: was not measured again.
 #: Measured again for the merge of main with the SNAP households counted by
 #: average month (microcosm#1713; ``d1cbcea18b34``, ``b36bca3f10f8`` and
 #: ``80394b530c45`` before): the SNAP household rows carry
 #: ``indicator_months``, so every version moves, ``totals`` too, and no count
-#: does. ``state_county`` was not measured again; its pin is owed.
+#: does. ``state_county`` was not measured again.
 #: microcosm#1994 retired the ``totals`` mode (153 targets, ``b5a7da7d26ee``,
 #: at its last measure here) and binds the CMS rows with the ``aca`` clause,
 #: which these families leave off.
 #: Measured again for microcosm#1850 (4,686 ``89b6a07c5964`` and 32,966
 #: ``d2811d39823c`` before): the ``snap`` clause keeps the 51 state rows of
 #: the FNS average monthly SNAP persons and leaves out their US row by
-#: level. ``state_county`` is not measured again: that needs the pinned
-#: county facts. Its pins are those from before the returns with itemized
-#: deductions; its surface now has 102 rows more, and its version moves.
+#: level. ``state_county`` was not measured again: that needs the pinned
+#: county facts.
 #: Measured again for the merge of main with microcosm#1228 (``4498ae7ad877``
 #: and ``321f8670c08b`` before): the six signed measures bind their signed
 #: concepts on 306 state rows in every mode, and on 2,548 district rows in
-#: ``full`` and ``state_cd``. No count moves. ``state_county`` is not measured
-#: again; its pin is owed.
+#: ``full`` and ``state_cd``. No count moves. ``state_county`` was not
+#: measured again.
 #: Measured again for the merge of main with microcosm#2121, as for the
 #: national surfaces (``71bbc70a0e35`` and ``1c26298c1ecb`` before): the
 #: income tax after credits rows take Form 1040 line 22 in every mode. No
 #: count moves.
+#: ``state_county`` measured again at the same merge, on the pinned county
+#: facts (14,116 ``e4a55cd33508`` before, from before the returns with
+#: itemized deductions): the rows of ``state``, then the 9,481 county rows. It
+#: gains the 102 state rows of the returns with itemized deductions and of the
+#: SNAP persons (microcosm#1731 and microcosm#1850), and its version moves
+#: with every change since.
 PINNED_LOCAL = {
     "state": (4_737, "a24d72d888f1"),
     "full": (33_017, "ece77ef55c43"),
     "state_cd": (33_017, "ece77ef55c43"),
-    "state_county": (14_116, "e4a55cd33508"),
+    "state_county": (14_218, "052265c3064e"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -268,20 +274,22 @@ STATE_AGE_GROUPS = 765
 #: and, after the age groups, the 7,848 ACS district age bands of the clause
 #: ``age_cd``; the other modes leave the bands out and keep their versions.
 #: Measured again for the returns with itemized deductions, as above (5,400
-#: ``c08a7f6ff7b2`` and 41,099 ``52ac9271cb0d`` before; ``state_county`` owed).
+#: ``c08a7f6ff7b2`` and 41,099 ``52ac9271cb0d`` before; not ``state_county``).
 #: Measured again for microcosm#1713, as above (``6978fa6976ef``,
-#: ``dfdfec16f1cc`` and ``c02d9936085e`` before; ``state_county`` owed).
+#: ``dfdfec16f1cc`` and ``c02d9936085e`` before; not ``state_county``).
 #: Measured again for microcosm#1850, as above (5,451 ``e365c161cfd6`` and
-#: 41,579 ``1db51922b488`` before; ``state_county`` owed).
+#: 41,579 ``1db51922b488`` before; not ``state_county``).
 #: Measured again for the merge of main with microcosm#1228, as above
-#: (``184248f390e8`` and ``8ec9208d499a`` before; ``state_county`` owed).
+#: (``184248f390e8`` and ``8ec9208d499a`` before; not ``state_county``).
 #: Measured again for the merge of main with microcosm#2121, as above
-#: (``19540593d3a0`` and ``a30000c0659c`` before).
+#: (``19540593d3a0`` and ``a30000c0659c`` before), and ``state_county`` on
+#: the pinned county facts (14,881 ``d82bfb76ea45`` before, from before the
+#: returns with itemized deductions).
 PINNED_LOCAL_WITH_AGE = {
     "state": (5_502, "5bddc33d7522"),
     "full": (41_630, "b68dfd419f9b"),
     "state_cd": (41_630, "b68dfd419f9b"),
-    "state_county": (14_881, "d82bfb76ea45"),
+    "state_county": (14_983, "b6c65fb00596"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's
@@ -291,15 +299,15 @@ STATE_APTC_RECIPIENT_ROWS = 51
 #: since microcosm#1994: each mode's surface with the age clause, row for row,
 #: with the 51 state APTC recipient rows after the age groups (and before the
 #: county mode's county rows). Measured on the pinned feed with the SNAP
-#: persons rows of microcosm#1850 (see the module docstring), except
-#: ``state_county``, whose count is the one from before them and from before
-#: the returns with itemized deductions (microcosm#1731): it needs the county
-#: facts, and its pin is owed.
+#: persons rows of microcosm#1850 (see the module docstring), and
+#: ``state_county`` on the pinned county facts for the merge of main with
+#: microcosm#2121 (14,932 before, from before the SNAP persons rows and the
+#: returns with itemized deductions).
 PINNED_LOCAL_DEFAULT = {
     "state": 5_553,
     "full": 41_681,
     "state_cd": 41_681,
-    "state_county": 14_932,
+    "state_county": 15_034,
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -372,8 +380,10 @@ PINNED_LOCAL_LEVELS_LEFT_OUT_DEFAULT = {
 #: it on (microcosm#1973): SSA's state SSI rows, 51 recipient counts and 51
 #: payment totals, and, left out by level in every local mode, the SSA
 #: country rows (six OASDI and SSI payment totals and three age bands). These
-#: are the SSA cells of ``PINNED_NATIONAL_STATE_CENSUS``; no local surface
-#: with the clause on has been measured on the feed.
+#: are the SSA cells of ``PINNED_NATIONAL_STATE_CENSUS``. The local surfaces
+#: with the clause on were measured on the feed for the merge of main with
+#: microcosm#2121: 5,655 targets in ``state``, 41,783 in ``full`` and
+#: ``state_cd``, and 15,136 in ``state_county`` on the pinned county facts.
 PINNED_LOCAL_SSA_STATE_ROWS = {"ssi_recipients": 51, "ssi_state_payments": 51}
 PINNED_LOCAL_SSA_LEVELS_LEFT_OUT = {("ssa", "country"): 9}
 #: The national_state surface by family and level: every compiled family's
@@ -1453,9 +1463,9 @@ def test_pinned_feed_ssa_clause_adds_the_state_ssi_rows(
     ``aca`` clause, and the SSA country rows are left out by level. In the
     county mode the SSA rows come before the county rows, as the clause order
     says; that part runs when ``MICROCOSM_US_CHRONICLE_COUNTY_FACTS`` names the
-    pinned county facts file. Written without the feed at hand: the counts are
-    the SSA cells of the national census, not a measurement of these
-    surfaces."""
+    pinned county facts file. The counts are the SSA cells of the national
+    census; the test passed on the pinned feed and county facts on 15 December
+    2026."""
 
     feed, registry = pinned_compile
     default_families = local_tool.DEFAULT_FAMILIES.split(",")

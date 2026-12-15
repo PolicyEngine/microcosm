@@ -146,7 +146,8 @@ average month (microcosm#1713), the 52 SNAP household rows carry
 Since the SNAP persons rows of microcosm#1850, merged in with
 microcosm#1994, every mode binds their 51 state rows and the national
 modes their US row too (34,685, 6,405, 4,686 and 32,966 before; see
-below). `state_county` was not measured again (see below). The last
+below). `state_county` was measured on the pinned county facts at the
+merge of main with microcosm#2121 (see below). The last
 three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
@@ -161,7 +162,7 @@ three columns give the counts on
 | `local` | `state` | 4,737 compiled + 487 population = **5,224** | `a24d72d888f1` (without population), `9a1eed07ca05` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 by that sum, not measured | not measured (`e4a55cd33508` before the returns with itemized deductions and the SNAP persons rows) | 4,635 | 4,584 | 4,380 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `052265c3064e` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -406,16 +407,18 @@ rows in every local mode and leaves out the US row by level. Local
 `state` goes from 4,686 (`89b6a07c5964`) to 4,737 (`4498ae7ad877`), and with its
 population rows from 5,173 (`462cea0a1421`) to 5,224 (`ff5ca92e4800`). `full`
 and `state_cd` go from 32,966 (`d2811d39823c`) to 33,017 (`321f8670c08b`).
-`state_county` was not measured again, since that needs the pinned county
-facts: its row above is from before the returns with itemized deductions
-and microcosm#1850, and its surface now has their 102 state rows more.
+`state_county` was not measured then, since that needs the pinned county
+facts.
 The merge of main with the signed net-income rows of microcosm#1228 (15
 December 2026) moved every measured version in the table and no count:
 the six measures now bind their signed concepts on their Historic Table 2
 and district rows. The merge of main with microcosm#2121 (15 December
 2026) moved every measured version in the table again, and no count: the
 income tax after credits rows (A06500 and N06500) take Form 1040 line 22
-(microcosm#1539).
+(microcosm#1539). At that merge `state_county` was measured on the pinned
+county facts: 14,218 (`052265c3064e`; 14,116 `e4a55cd33508` before, from before
+the returns with itemized deductions and microcosm#1850), the rows of
+`state` and then the 9,481 county rows.
 
 Then microcosm#1973 added the `ssa` clause to the local modes (see "SSA's
 state SSI rows" below). It is off by default, so no count or version in the
@@ -451,7 +454,7 @@ district age bands after them (microcosm#1731):
 | `state` | 5,502 compiled + 487 population = **5,989** | `5bddc33d7522` (without population), `3da4c6aa754c` (with population) |
 | `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
 | `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
-| `state_county` | 5,502 + 9,481 county rows = 14,983 by that sum, not measured | not measured (`d82bfb76ea45` before the returns with itemized deductions and the SNAP persons rows) |
+| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `b6c65fb00596` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
@@ -467,8 +470,10 @@ except `state_county` (`e365c161cfd6`, `8593ec737157` and `1db51922b488`
 before), and again on 15 December 2026 for the merge of main with the
 signed net-income rows of microcosm#1228, except `state_county`
 (`184248f390e8`, `0a217ea657bc` and `8ec9208d499a` before), and again for
-the merge of main with microcosm#2121, except `state_county`
-(`19540593d3a0`, `5b1679e322d0` and `a30000c0659c` before).
+the merge of main with microcosm#2121 (`19540593d3a0`, `5b1679e322d0` and
+`a30000c0659c` before), when `state_county` was measured on the pinned
+county facts too (14,881 `d82bfb76ea45` before, from before the returns
+with itemized deductions and the SNAP persons rows).
 `test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487
@@ -503,7 +508,7 @@ recipient rows to each local mode, after the rows of the other four clauses
 | `state` | 5,553 compiled + 487 population = **6,040** |
 | `full` | 41,681 compiled |
 | `state_cd` | 41,681 compiled |
-| `state_county` | 5,553 + 9,481 county rows = 15,034 by that sum, not measured |
+| `state_county` | 5,553 + 9,481 county rows = 15,034 compiled |
 
 They are the rows of the ACS ACA take-up stage's table
 (`cms_aca_aptc_recipients_by_state`), name for name and value for value: the
@@ -516,8 +521,9 @@ the Marketplace enrollment (`aca_enrollment`), stay with the national build
 with no level record. Each mode leaves out the compile's 2 US rows of
 `cms_aca` by level. The counts were measured on the pinned feed on 11
 December 2026, with the SNAP persons rows of microcosm#1850 and the
-returns with itemized deductions, except `state_county`'s, which needs
-the county facts. The registry versions are
+returns with itemized deductions, and `state_county`'s on the pinned
+county facts on 15 December 2026, at the merge of main with
+microcosm#2121. The registry versions are
 not pinned: each surface is the surface with the `age` clause, then the 51
 rows. `test_us_target_sets.py` pins the counts, and that each surface
 without the 51 rows is the surface with the `age` clause, row for row
