@@ -56,10 +56,6 @@ def _load_tail_fixtures():
 _TAIL = _load_tail_fixtures()
 
 
-
-
-
-
 def _source_row(
     ssuid: str,
     pnum: int,
@@ -159,6 +155,7 @@ def _frame(n: int = 20) -> Frame:
             "person_id": ids,
             "person_household_id": ids,
             "person_tax_unit_id": ids + 100,
+            "tax_unit_role_input": "HEAD",
             "person_spm_unit_id": ids + 200,
             "person_family_id": ids + 300,
             "person_marital_unit_id": ids + 400,
@@ -260,5 +257,6 @@ def _clear_fake_instances() -> None:
     _FakeQRF.instances.clear()
     _FakeQRF.predict_receivers.clear()
     _FakeQRF.predict_start_offsets.clear()
+
 
 __all__ = [name for name in globals() if not name.startswith("__")]

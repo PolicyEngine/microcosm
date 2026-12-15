@@ -1,6 +1,6 @@
 """Fakes a spawned pool worker applies, for pooled target compilation tests.
 
-Pooled target compilation (``_materialize_target_frame`` with a
+Pooled target compilation (``_materialize_target_frame_and_rows`` with a
 ``target_compilation_workers`` request, in
 ``tools/build_us_fiscal_refresh_release.py``) runs its base pass and its JCT
 reform passes in spawned workers, each of which loads the release tool from

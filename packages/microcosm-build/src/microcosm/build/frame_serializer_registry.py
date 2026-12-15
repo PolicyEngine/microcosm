@@ -80,7 +80,10 @@ FRAME_TABLE_SERIALIZERS = (
             "write_streamed_nullable_us_h5",
         ),
         backend="pandas.HDFStore fixed, written in row ranges",
-        routes=("US ACS calibrated release",),
+        routes=(
+            "US ACS calibrated release",
+            "US ACS local-area staging H5 (legacy two-spine builder)",
+        ),
         version_owner="US_MULTISPINE_POOL_H5_MATERIALIZER_VERSION",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
     ),
@@ -138,10 +141,16 @@ FRAME_TABLE_SERIALIZERS = (
             "tools/_legacy/build_us_acs_multispine_base.py",
             "_write_dataset",
         ),
-        backend="pandas.HDFStore fixed",
+        backend=(
+            "pandas.HDFStore fixed, written in row ranges through "
+            "write_streamed_nullable_us_h5"
+        ),
         routes=("preserved directly executable legacy two-spine builder",),
         version_owner="legacy schema-4 publication contract",
         nullable_boolean_storage="numpy_bool_or_object_pd_na_v1",
+        # Since tracker task 2.5 · 3 the file is opened by
+        # write_streamed_nullable_us_h5, not by _write_dataset itself.
+        direct_hdf_open=False,
     ),
     FrameSerializerSpec(
         serializer_id="acs_local_lean_checkpoint",

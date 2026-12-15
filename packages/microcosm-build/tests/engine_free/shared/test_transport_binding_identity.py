@@ -470,8 +470,12 @@ def test_the_closure_never_resolves_an_imported_name_by_case(
 ) -> None:
     """``from microcosm.fit import QRF`` must not resolve to ``qrf.py``."""
 
+    import microcosm.build.transport.binding_identity as identity
     from microcosm.build.gate_battery import DEFAULT_REGISTRY
 
+    # Python itself ignores case on macOS and Windows when this is set.
+    monkeypatch.delenv("PYTHONCASEOK", raising=False)
+    monkeypatch.setattr(identity, "_RESOLVED", {})
     assert DEFAULT_REGISTRY
     for binding in DEFAULT_REGISTRY.values():
         _, sources = describe(binding)
@@ -489,8 +493,6 @@ def test_the_closure_never_resolves_an_imported_name_by_case(
             "    return QRF\n"
         ),
     }
-    # Python itself ignores case on macOS and Windows when this is set.
-    monkeypatch.delenv("PYTHONCASEOK", raising=False)
     importlib, _ = _probe_package(tmp_path, monkeypatch, files)
     try:
         module = importlib.import_module("g5b_rel.gates_mod")

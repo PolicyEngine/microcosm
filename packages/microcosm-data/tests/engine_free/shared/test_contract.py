@@ -9,7 +9,6 @@ fails with each violation named.
 
 import copy
 import hashlib
-import inspect
 import json
 import re
 import shutil
@@ -186,7 +185,7 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
     "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
-    "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
+    "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
 )
 # The input-mass evidence digest covers the reference build's own totals, so
 # it is not pinned (microcosm#1095); a fixture value stands in.
@@ -2948,34 +2947,24 @@ def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None
     ]
 
 
-def test_the_record_requirement_can_be_lifted_for_a_published_parent(
+def test_the_contract_refuses_a_compatibility_recertification(
     release_dir: Path,
 ) -> None:
-    """A compatibility recertification replays its parent's contract, and a
-    parent published before either format of certification carries neither.
-    A record that is present is still checked."""
-
-    assert "require_certification_record" in (
-        inspect.signature(validate_release_dir).parameters
-    )
-
-    def failures_without_the_requirement(directory: Path) -> list[str]:
-        try:
-            validate_release_dir(directory, require_certification_record=False)
-        except ReleaseContractError as refusal:
-            return list(refusal.failures)
-        return []
-
+    """Microcosm no longer publishes US compatibility recertifications: the
+    contract refuses one, with that one failure, and names policyengine.py's
+    compatibility check, which replaces them."""
     national = _as_us_build_folder_release(release_dir)
-    assert failures_without_the_requirement(national) == []
+    write_us_release_certification(national)
+    _rewrite_release_manifest(
+        national,
+        lambda manifest: manifest.update(release_type="compatibility_recertification"),
+    )
 
-    write_us_release_certification(
-        national, lambda record: record.update(build=OTHER_US_BUILD)
-    )
-    assert any(
-        "is not the build the manifests name" in failure
-        for failure in failures_without_the_requirement(national)
-    )
+    with pytest.raises(ReleaseContractError) as excinfo:
+        validate_release_dir(national)
+
+    assert len(excinfo.value.failures) == 1
+    assert "scripts/bundle.py check-compatibility" in excinfo.value.failures[0]
 
 
 def test_a_us_build_folder_release_must_declare_its_source_coverage(

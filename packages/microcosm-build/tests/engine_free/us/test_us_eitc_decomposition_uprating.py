@@ -19,6 +19,12 @@ coarsen the Table 2.5 bins):
 * when every group grows by the same factor, each total row equals the sum of
   its uprated bins. Otherwise the two can differ, by design: a total row keeps
   the all-AGI child split while its bins keep each group's.
+
+Only the filing-season rows give a newer total of each AGI group, and they
+count a part of a year, so the packaged register drops them (fix 3 of
+microcosm#1760, ``partial_year_record_sets``). These tests read them as a
+newer full-year total would be read, with that register empty; the last test
+reads the packaged register.
 """
 
 from __future__ import annotations
@@ -27,11 +33,16 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime import fiscal_targets
+from microcosm.build.us_runtime.fiscal_target_registers import (
+    us_fiscal_target_register,
+)
 from test_support.microcosm_build.us_fiscal_targets import (
     _soi_eitc_child_fact,
     _soi_eitc_child_total_facts,
     _soi_eitc_filing_season_agi_fact,
     _soi_eitc_filing_season_total_fact,
+    _soi_eitc_table_2_5_total_fact,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
 )
@@ -57,6 +68,15 @@ _SETTINGS = settings(
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
+
+
+@pytest.fixture(autouse=True)
+def filing_season_rows_as_a_full_year(monkeypatch):
+    """The uprating with a newer total of each AGI group, which only the
+    filing-season rows give: the register of partial-year record sets is
+    empty here."""
+
+    monkeypatch.setattr(fiscal_targets, "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS", {})
 
 
 def _bins(cuts: tuple[float, ...]) -> list[tuple[float | None, float | None]]:
@@ -312,3 +332,45 @@ def test_uniform_growth_keeps_total_rows_equal_to_their_bins(case) -> None:
         total = by_name[_total_name(split, measure)].value
         bins = sum(by_name[_bin_name(split, measure, bounds)].value for bounds in rows)
         assert total == pytest.approx(bins, rel=1e-9)
+
+
+def test_the_packaged_register_drops_the_filing_season_rows(monkeypatch) -> None:
+    """With the packaged register the filing-season rows bind no target, and
+    the Table 2.5 total of all returns is the active total (fix 3 of
+    microcosm#1760). Every cell takes one factor, that total over the total
+    rows of the splits, so each total row still equals its bins."""
+
+    monkeypatch.setattr(
+        fiscal_targets,
+        "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
+        us_fiscal_target_register("partial_year_record_sets"),
+    )
+    measure, active_measure, _ = _KINDS["amount"]
+    low, high = (None, 25_000.0), (25_000.0, None)
+    total_id = (
+        "irs_soi.ty2023.table_2_5.eitc_all_returns.total."
+        "total_earned_income_credit_amount"
+    )
+    by_name = _compile(
+        [
+            *_decomposition_facts(
+                kind="amount",
+                source={"one_qualifying_child": {low: 100, high: 300}},
+                active={low: 500, high: 900},
+            ),
+            _soi_eitc_table_2_5_total_fact(2023, measure_id=active_measure, value=800),
+        ]
+    )
+
+    assert not [name for name in by_name if "filing_season" in name]
+    total = by_name[_total_name("one_qualifying_child", measure)]
+    bins = [
+        by_name[_bin_name("one_qualifying_child", measure, bounds)]
+        for bounds in (low, high)
+    ]
+    for spec in (total, *bins):
+        assert spec.metadata["uprating_index"] == "total_eitc_amount"
+        assert spec.metadata["uprating_index_source_record_id"] == total_id
+        assert spec.metadata["uprating_factor"] == "2"
+    assert total.value == 800
+    assert [spec.value for spec in bins] == [200, 600]

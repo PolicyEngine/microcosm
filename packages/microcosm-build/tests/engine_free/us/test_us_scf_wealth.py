@@ -244,6 +244,42 @@ def test_recipient_business_income_sums_schedule_c_e_and_f_leaves() -> None:
     assert (bare["business_farm_rental_income"] == 0.0).all()
 
 
+def _source_and_support_clone_person_rows() -> pd.DataFrame:
+    """A two-child household and its PUF support clone.
+
+    The clone keeps its source's ``PH_SEQ`` and line numbers but sits in its
+    own ``person_household_id``, as ``clone_us_frame_for_puf_support`` leaves
+    it.
+    """
+
+    source = _person_rows(1)
+    source["PEPAR1"] = source["PEPAR1"].astype("int64")
+    child = source.iloc[[1]].copy()
+    child["A_LINENO"] = 3
+    child["person_id"] = 3
+    source = pd.concat([source, child], ignore_index=True)
+    source["PH_SEQ"] = 7
+    source.loc[source["A_LINENO"] > 1, "PEPAR1"] = 1
+    clone = source.copy()
+    clone["person_household_id"] = 2
+    clone["person_id"] = clone["person_id"] + 100
+    return pd.concat([source, clone], ignore_index=True)
+
+
+def test_head_child_count_stays_inside_its_own_household_after_the_clone() -> None:
+    person = _source_and_support_clone_person_rows()
+    features = _household_head_predictor_table(person)
+    heads = person["A_LINENO"].to_numpy() == 1
+    # Each head has two children in its own household. Keying on PH_SEQ,
+    # which the clone shares with its source, would count four.
+    np.testing.assert_array_equal(
+        features.loc[heads, "own_children_in_household"].to_numpy(), [2.0, 2.0]
+    )
+    np.testing.assert_array_equal(
+        features.loc[~heads, "own_children_in_household"].to_numpy(), np.zeros(4)
+    )
+
+
 def test_asset_draw_uses_nine_predictors_and_net_worth_the_shared_eight(
     monkeypatch,
 ) -> None:
@@ -277,8 +313,10 @@ def test_blend_audit_names_the_scf_predictors(sipp_scf_blend_case) -> None:
     assert audit["scf_predictors"] == list(SCF_FINANCIAL_ASSET_PREDICTORS)
 
 
-@pytest.mark.parametrize("stale", ["missing", "shared_eight", "superset"])
-def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
+@pytest.mark.parametrize(
+    "stale", ["missing", "shared_eight", "superset", "schema_version_1"]
+)
+def test_with_inputs_redraws_a_blend_made_with_other_predictors_or_audit_version(
     monkeypatch, stale: str
 ) -> None:
     person = _person_rows(60)
@@ -286,11 +324,17 @@ def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
     for offset, column in enumerate(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, start=1):
         person[column] = np.where(head_mask, np.arange(len(person)) + offset, 0.0)
     person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-        "schema_version": 1,
+        "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
         "seed": 23,
         "time_period": TIME_PERIOD,
         "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
     }
+    if stale == "schema_version_1":
+        # Version 1 drew on the PH_SEQ-keyed child count, which overcounts a
+        # cloned household's children, under the same predictor names.
+        person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY].update(
+            schema_version=1, scf_predictors=list(SCF_FINANCIAL_ASSET_PREDICTORS)
+        )
     if stale == "shared_eight":
         person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]["scf_predictors"] = list(
             SCF_WEALTH_PREDICTORS
@@ -319,7 +363,7 @@ def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
             index=recipient.index,
         )
         result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-            "schema_version": 1,
+            "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
             "seed": seed,
             "time_period": time_period,
             "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
@@ -468,7 +512,10 @@ def test_seeded_household_source_share_is_50_50_within_tolerance(
     assert audit["scf_probability"] == FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY
     assert audit["scf_household_count"] > 0
     assert audit["sipp_household_count"] > 0
-    assert 0.4 <= audit["scf_household_share"] <= 0.6
+    # SNAP-reporting households always take SIPP, so the fair draw shows
+    # among the others.
+    assert audit["snap_reported_household_count"] > 0
+    assert 0.4 <= audit["scf_share_among_households_not_reporting_snap"] <= 0.6
 
     household_ids = np.arange(1, 401)
     selected = financial_asset_source_is_scf(
@@ -507,11 +554,17 @@ def test_blend_uses_one_complete_source_vector_and_reference_person_carry(
     assert isinstance(scf, pd.DataFrame)
     assert isinstance(sipp, pd.DataFrame)
     head_mask = _household_head_mask(person)
+    head_reports_snap = recipient_household_snap_reported(person)[head_mask].astype(
+        bool
+    )
     selected_scf = financial_asset_source_is_scf(
         person.loc[head_mask, "person_household_id"],
         seed=int(sipp_scf_blend_case["seed"]),
         time_period=TIME_PERIOD,
+        sipp_required=head_reports_snap,
     )
+    assert head_reports_snap.any()
+    assert not selected_scf[head_reports_snap].any()
     source_mask = np.zeros(len(person), dtype=bool)
     source_mask[np.flatnonzero(head_mask)] = selected_scf
     expected = sipp.copy()
@@ -696,7 +749,7 @@ def test_with_inputs_sipp_donor_heals_scf_only_surface_and_preserves_audit(
             index=recipient.index,
         )
         result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
-            "schema_version": 1,
+            "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
             "seed": seed,
             "time_period": time_period,
             "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
@@ -1814,6 +1867,117 @@ def test_read_converts_only_the_republished_extract(
             "other": "unpinned_file_read_as_is",
         }[case],
     }
+
+
+def test_snap_reporters_take_sipp_and_other_households_keep_their_draw() -> None:
+    household_ids = np.arange(1, 401)
+    reports_snap = household_ids % 5 == 0
+
+    unforced = financial_asset_source_is_scf(
+        household_ids, seed=23, time_period=TIME_PERIOD
+    )
+    forced = financial_asset_source_is_scf(
+        household_ids,
+        seed=23,
+        time_period=TIME_PERIOD,
+        sipp_required=reports_snap,
+    )
+
+    assert not forced[reports_snap].any()
+    np.testing.assert_array_equal(forced[~reports_snap], unforced[~reports_snap])
+    with pytest.raises(ValueError, match="sipp_required must align"):
+        financial_asset_source_is_scf(
+            household_ids,
+            seed=23,
+            time_period=TIME_PERIOD,
+            sipp_required=reports_snap[:-1],
+        )
+
+
+def test_signal_gate_refuses_a_blend_that_gave_a_snap_reporter_scf(
+    sipp_scf_blend_case: dict[str, object],
+) -> None:
+    person = sipp_scf_blend_case["person"]
+    blended = sipp_scf_blend_case["blended"]
+    assert isinstance(person, pd.DataFrame)
+    assert isinstance(blended, pd.DataFrame)
+    audit = dict(blended.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY])
+    # A checkpoint drawn before #1712 counted SNAP reporters among SCF draws.
+    audit["scf_household_count"] += 1
+    audit["sipp_household_count"] -= 1
+    base = _us_frame(person)
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS:
+        tables["person"][column] = blended[column].to_numpy(dtype=np.float64)
+    tables["person"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = audit
+    net_worth = np.linspace(10_000.0, 250_000.0, len(tables["household"]))
+    net_worth[:24] *= -1.0
+    tables["household"]["net_worth"] = net_worth
+    frame = Frame(
+        tables,
+        base.schema,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+    )
+
+    gate = us_scf_wealth_signal_gate(frame, require_sipp_blend=True)
+
+    assert not gate.passed
+    assert any("source counts do not match" in failure for failure in gate.failures)
+
+
+# Version 2 is also what main wrote, with own children counted per household
+# but without the SNAP condition.
+@pytest.mark.parametrize("stale_version", [1, 2])
+def test_with_inputs_redraws_a_blend_audited_before_snap_conditioning(
+    monkeypatch, stale_version: int
+) -> None:
+    person = _person_rows(60)
+    head_mask = _household_head_mask(person)
+    for offset, column in enumerate(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, start=1):
+        person[column] = np.where(head_mask, np.arange(len(person)) + offset, 0.0)
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+        "schema_version": stale_version,
+        "seed": 23,
+        "time_period": TIME_PERIOD,
+        "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+        "scf_predictors": list(SCF_FINANCIAL_ASSET_PREDICTORS),
+    }
+    net_worth = np.linspace(10_000.0, 100_000.0, 60)
+    net_worth[:6] *= -1.0
+    frame = _us_frame(person, household_extra={"net_worth": net_worth})
+    calls: list[int] = []
+
+    def fake_blend(recipient, scf_donor, sipp_donor, *, seed, time_period, **_):
+        del scf_donor, sipp_donor
+        calls.append(seed)
+        result = pd.DataFrame(
+            {
+                column: np.where(head_mask, 7.0, 0.0)
+                for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+            },
+            index=recipient.index,
+        )
+        result.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = {
+            "schema_version": _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
+            "seed": seed,
+            "time_period": time_period,
+            "scf_probability": FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+        }
+        return result
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", fake_blend
+    )
+    out = with_us_scf_wealth_inputs(
+        frame,
+        seed=23,
+        time_period=TIME_PERIOD,
+        scf_donor=pd.DataFrame(),
+        sipp_donor=pd.DataFrame(),
+    )
+
+    assert calls == [23]
+    assert (out.table("person").loc[head_mask, "bank_account_assets"] == 7.0).all()
 
 
 @pytest.mark.parametrize("case", sorted(_PIN_BY_READ_CASE))

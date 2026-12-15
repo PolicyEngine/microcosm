@@ -30,10 +30,12 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
 Row mappings:
 
 - :data:`US_FISCAL_TARGET_LOSS_ROW_MAPPING` reads the ledger compiler's
-  target metadata: ``measure_mode`` and ``source_measure_id`` for the basis,
-  and ``ledger_geography_level``, ``state_fips``, the filter and the other
+  target metadata: ``ledger_measure_unit`` for the basis (``measure_mode``
+  and ``source_measure_id`` for a row with no ledger unit), and
+  ``ledger_geography_level``, ``state_fips``, the filter and the other
   semantic metadata for the concept key. It is the national release's
-  mapping, moved here unchanged. Its district key does read two labels the
+  mapping, moved here unchanged, except that since microcosm#1760 a ledger
+  row's unit gives its basis. Its district key does read two labels the
   ledger compiler stamps on every row, ``ledger_fact_label`` and
   ``ledger_layout_groupby_value_label``, which name the district, so each
   compiled district row is its own group under it (measured in
@@ -42,9 +44,8 @@ Row mappings:
   ACS local-area surface explicitly and refuses any row it cannot classify:
   a row must be a ledger-compiled row (any family; on the surface, SNAP,
   Medicaid and SOI) or a Census ladder population row. Ledger rows take the
-  national basis rule, which must agree with their ``ledger_measure_unit``
-  unless :data:`ACS_LOCAL_LEDGER_BASIS_OVERRIDES` names the measure. The Census ladder
-  population rows (``pop_state_*``, ``pop_cd_*``), which carry no ledger
+  basis of their ``ledger_measure_unit``, as under the national mapping. The
+  Census ladder population rows (``pop_state_*``, ``pop_cd_*``), which carry no ledger
   metadata, are counts, as the national release's Census population targets
   are. Each state's ``pop_cd_*`` rows share one concept budget. District SOI
   rows take the national district key without the metadata that names the
@@ -258,7 +259,20 @@ class TargetLossRowMapping:
 
 
 def fiscal_target_value_basis(spec) -> str:
+    """``"count"`` or ``"amount"``: a ledger row's unit, else the name rules.
+
+    A ledger-compiled row's ``ledger_measure_unit`` is its basis. The name
+    rules classify the rows that carry no ledger unit. On the pinned feed they
+    agree with the unit of every ledger row but one measure: the filer count
+    (``tax_filer_individual_count``, individuals on returns) is a count in
+    ``sum`` mode with no "return" in its id, so they would file it as an
+    amount (microcosm#1760).
+    """
+
     metadata = spec.metadata
+    unit_basis = LEDGER_MEASURE_UNIT_BASIS.get(metadata.get("ledger_measure_unit", ""))
+    if unit_basis is not None:
+        return unit_basis
     measure_mode = metadata.get("measure_mode", "")
     source_measure_id = metadata.get("source_measure_id", "")
     if measure_mode in {
@@ -357,27 +371,12 @@ ACS_LOCAL_PER_DISTRICT_METADATA = frozenset(
 US_ACS_LOCAL_CONCEPT_METADATA_EXCLUSIONS = (
     US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS | ACS_LOCAL_PER_DISTRICT_METADATA
 )
-#: Ledger measures whose national basis rule disagrees with their ledger unit,
-#: and the basis the ACS local mapping gives them, with the reason. Any other
-#: disagreement is refused.
-ACS_LOCAL_LEDGER_BASIS_OVERRIDES: Mapping[str, tuple[str, str]] = {
-    "tax_filer_individual_count": (
-        COUNT_BASIS,
-        "Individuals on returns (ledger unit count). The national rule files it "
-        "as an amount: its measure_mode is sum and its id has no 'return'. Only "
-        "district rows carry it (the compiler drops it at state and national "
-        "geography); on the pinned feed only the --soi-mode full surface has "
-        "them (445 rows).",
-    ),
-}
-#: The ledger's unit for a measure, and the basis that unit implies.
+#: The ledger's unit for a measure, and the basis that unit implies. Both row
+#: mappings read it (:func:`fiscal_target_value_basis`).
 LEDGER_MEASURE_UNIT_BASIS: Mapping[str, str] = {
     "count": COUNT_BASIS,
     "usd": AMOUNT_BASIS,
 }
-#: The metadata the national basis rule reads; a ledger row lacking either
-#: would fall to "amount" by default, so the ACS local mapping refuses it.
-_LEDGER_BASIS_KEYS = ("measure_mode", "source_measure_id")
 
 
 def acs_local_population_geography(spec) -> tuple[str, str] | None:
@@ -415,43 +414,27 @@ def acs_local_population_geography(spec) -> tuple[str, str] | None:
 
 
 def acs_local_target_value_basis(spec) -> str:
-    """The basis of one ACS local target, classified explicitly."""
+    """The basis of one ACS local target, classified explicitly.
+
+    A Census ladder population row is a count. A ledger row takes the basis
+    of its ``ledger_measure_unit``, as under the national mapping. Any other
+    row, or a unit with no basis, is refused.
+    """
 
     if acs_local_population_geography(spec) is not None:
         return COUNT_BASIS
-    metadata = spec.metadata
-    unit = metadata.get("ledger_measure_unit")
+    unit = spec.metadata.get("ledger_measure_unit")
     if unit is None:
         raise ValueError(
             f"{spec.name} ({spec.family}): the ACS local loss weights classify "
             "ledger-compiled rows and Census ladder population rows only; "
             "this row is neither (it has no ledger_measure_unit)."
         )
-    expected = LEDGER_MEASURE_UNIT_BASIS.get(unit)
-    if expected is None:
+    basis = LEDGER_MEASURE_UNIT_BASIS.get(unit)
+    if basis is None:
         raise ValueError(
             f"{spec.name}: ledger_measure_unit {unit!r} has no loss basis "
             f"(known: {sorted(LEDGER_MEASURE_UNIT_BASIS)})."
-        )
-    missing = [key for key in _LEDGER_BASIS_KEYS if key not in metadata]
-    if missing:
-        raise ValueError(
-            f"{spec.name}: a ledger row needs {missing} to take the national "
-            "loss basis."
-        )
-    override = ACS_LOCAL_LEDGER_BASIS_OVERRIDES.get(metadata["source_measure_id"])
-    if override is not None:
-        if override[0] != expected:
-            raise ValueError(
-                f"{spec.name}: the basis override {override[0]!r} disagrees "
-                f"with its ledger_measure_unit {unit!r}."
-            )
-        return override[0]
-    basis = fiscal_target_value_basis(spec)
-    if basis != expected:
-        raise ValueError(
-            f"{spec.name}: the national loss basis says {basis!r} but its "
-            f"ledger_measure_unit {unit!r} says {expected!r}."
         )
     return basis
 

@@ -39,6 +39,11 @@ Britain, July 2022 to June 2026, by legacy benefits and move status, vendored
 from the pinned Chronicle feed (``dwp_move_to_uc_facts.json``); households
 still in progress are left out. Each unit's draw reads an identity-keyed
 uniform.
+
+In a pooled spine every FRS year's units take the same rates: the extract is
+cumulative and has no point for each survey year, so an older year's legacy
+receipt is read as the anchor year's is (María's ruling of 1 December 2026,
+microcosm#1765).
 """
 
 from __future__ import annotations

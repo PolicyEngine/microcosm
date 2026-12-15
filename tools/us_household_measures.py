@@ -236,10 +236,11 @@ MEASURE_DEFINITIONS: Mapping[str, Mapping[str, Any]] = {
 #: Copied from ``microcosm.build.us_runtime.reform_validation`` (a test holds
 #: them equal): importing that package builds the policyengine-us system.
 US_RELEASE_SPM_SELECTION: Mapping[str, object] = {"geography_kind": "county"}
-#: Copied from ``microcosm.data.compatibility_recertification`` (a test holds
-#: them equal); the fiscal-refresh builder aliases this list.
+#: Copied from ``microcosm.data.us_engine_variables`` (a test holds them
+#: equal); the fiscal-refresh builder aliases this list.
 POPULATION_AGGREGATE_VARIABLES = (
     "household_income_decile",
+    "medicaid_slcsp_relative_cost_index",
     "medicaid_slcsp_state_average_cost_index",
     "medicaid_slcsp_state_denominator",
     "spm_unit_income_decile",
@@ -572,7 +573,7 @@ class EngineRun:
 
 
 def _known(simulation: Any, names: Sequence[str]) -> set[tuple[str, str]]:
-    from microcosm.data.compatibility_recertification import engine_known_periods
+    from microcosm.data.us_engine_variables import engine_known_periods
 
     return engine_known_periods(simulation, names)
 

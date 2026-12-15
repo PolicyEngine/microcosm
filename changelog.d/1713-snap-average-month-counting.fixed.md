@@ -1,0 +1,1 @@
+Count SNAP households by average month in both the take-up fill and the household target: each SPM unit counts by the share of the year's months with a positive benefit, instead of December eligibility in the fill and any positive annual benefit in the target (#1713).

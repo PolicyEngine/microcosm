@@ -142,7 +142,7 @@ def test_scored_slices_do_not_accumulate_engine_variable_objects(
     frame = _tiny_frame(measure_values=(100.0, 300.0))
     specs = tuple(_tiny_registry().specs)
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _fixture_materialize
+        module.release, "_materialize_target_frame_and_rows", _fixture_materialize
     )
 
     def score(slice_index):
@@ -168,7 +168,7 @@ def test_scored_slices_do_not_accumulate_engine_variable_objects(
         return _fixture_materialize(frame, specs, **kwargs)
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", leaking_materialize
+        module.release, "_materialize_target_frame_and_rows", leaking_materialize
     )
     try:
         for index, name in enumerate(names):

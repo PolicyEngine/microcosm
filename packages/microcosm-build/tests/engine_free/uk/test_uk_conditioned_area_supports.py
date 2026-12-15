@@ -28,7 +28,6 @@ from microcosm.build.atomic_support_conditioning import (
     apportion_weights,
     zero_mass_cells,
 )
-from microcosm.build.spec_engine import load_bundle
 from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.uk_runtime.atomic_area_conditioning import (
     BAND_INPUT_COLUMN,
@@ -55,6 +54,7 @@ from microcosm.build.uk_runtime.atomic_area_support import (
 )
 from microcosm.build.uk_runtime.chronicle_feed import load_uk_chronicle_feed
 from microcosm.build.uk_runtime.country_adapter import uk_atomic_support_register
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_build.uk_atomic_support_fixtures import toy_support_payloads
 from test_support.paths import paths_for
 
@@ -226,7 +226,7 @@ def provenance() -> dict:
 
 @pytest.fixture(scope="module")
 def bundle():
-    return compile_spec(load_bundle("uk"))
+    return compile_spec(packaged_bundle("uk"))
 
 
 @pytest.fixture(scope="module")

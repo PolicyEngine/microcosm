@@ -9,7 +9,7 @@ def test_policyengine_2_145_3_contract_and_aca_ptc_neutralization() -> None:
 
     from microcosm.build.us_runtime.reform_coverage_smoke import _build_reform
 
-    assert version("policyengine-us") == "2.145.3"
+    assert version("policyengine-us") == "2.180.7"
     variable = CountryTaxBenefitSystem().variables[_OUTPUT]
     assert variable.is_input_variable()
     assert variable.entity.key == "tax_unit"

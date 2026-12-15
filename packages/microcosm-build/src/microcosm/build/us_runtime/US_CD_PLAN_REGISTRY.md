@@ -20,7 +20,7 @@ Receipt (artifact SHA-256, sources, per-plan totals, every check's result):
 | Plan id | Districts | Source | Apportionment |
 |---|---|---|---|
 | `117th_congress` | 2021–2023; the geography of the IRS SOI congressional-district tables for tax years 2020–2022 | Census 2020 Block Assignment Files, `CD` layer; North Carolina carried from its 2019 plan (below) | 2010 |
-| `118th_congress` | 2023–2025 | Census 118th Congressional District block equivalency file | 2020 |
+| `118th_congress` | 2023–2025; the geography of the IRS SOI congressional-district table for tax year 2023 | Census 118th Congressional District block equivalency file | 2020 |
 | `119th_congress` | 2025–2027; the block ladder's primary plan | Census 119th Congressional District block equivalency file | 2020 |
 | `120th_congress` | the 2026 elections (the 120th Congress), including the 2025–26 mid-decade redraws | Census 120th Congressional District block equivalency file (published 2026-08-31); Missouri from its 2022 map (below) | 2020 |
 
@@ -135,6 +135,19 @@ byte-reproducible from the pinned sources: two independent national builds
 produced the same SHA-256. On the machine used for this PR (an Apple-silicon
 laptop, measured with `/usr/bin/time -l`), a national build took about two
 minutes with a 2.4 GB peak resident set; the receipt does not record this.
+
+### A registry of some plans
+
+`--plans` builds the registry of the plans it lists, for example
+`--plans 118th_congress,119th_congress`. Those two need only Census files: the
+117th plan's North Carolina file comes from the General Assembly, and the
+build reads it only when the 117th plan is listed. A check that needs two
+plans runs only when both are listed, and a substitution needs its donor plan
+listed. The artifact of some plans is not the pinned artifact, so its SHA-256
+differs. `check_cd_plan_registry_plans_against_receipt` accepts it when its
+blocks, population and population source files, and each listed plan's
+sources and summary, equal the pinned receipt's. The 118th -> 119th crosswalk
+was built from such a registry, and its provenance records the check.
 
 ## Use
 

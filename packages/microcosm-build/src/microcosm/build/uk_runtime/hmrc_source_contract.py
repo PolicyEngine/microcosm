@@ -113,6 +113,7 @@ _EXPECTED_OPERATION_KINDS = (
     "strict_read_private_table",
     "draw_spi_donor_ages_by_population",
     "fit_weighted_qrf_stage1",
+    "redraw_dominant_spi_identity_draws",
     "resample_band_donor_leaves",
     "floor_spi_employment_pay_at_minimum_wage",
     "fit_weighted_qrf_stage2",

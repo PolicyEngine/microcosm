@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_country_bundles.py."""
 
 # ruff: noqa: F403, F405
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_build.spec_engine_country_bundles import *
 from test_support.paths import paths_for
 
@@ -127,11 +128,11 @@ def test_country_bundle_loads_once_and_compiles_through_the_shared_core(
 
 
 def test_country_bundles_exercise_distinct_support_and_geography_kinds() -> None:
-    am = compile_spec(load_bundle("am"))
-    be = compile_spec(load_bundle("be"))
-    ca = compile_spec(load_bundle("ca"))
-    nz = compile_spec(load_bundle("nz"))
-    uk = compile_spec(load_bundle("uk"))
+    am = compile_spec(packaged_bundle("am"))
+    be = compile_spec(packaged_bundle("be"))
+    ca = compile_spec(packaged_bundle("ca"))
+    nz = compile_spec(packaged_bundle("nz"))
+    uk = compile_spec(packaged_bundle("uk"))
 
     assert am.resource("spine")["support_roles"] == [
         {"id": "populace_us_donor_base", "kind": "none"}

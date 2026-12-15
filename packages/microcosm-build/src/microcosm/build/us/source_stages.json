@@ -937,6 +937,7 @@
             "SSUID",
             "PNUM",
             "MONTHCODE",
+            "ERESIDENCEID",
             "WPFINWGT",
             "TAGE",
             "ESEX",
@@ -950,6 +951,7 @@
             "TINC_STMF",
             "TINC_BOND",
             "TINC_RENT",
+            "RSNAP_YRYN",
             "TJB1_MSUM",
             "TJB2_MSUM",
             "TJB3_MSUM",
@@ -1134,7 +1136,8 @@
             "is_married",
             "count_under_18",
             "count_under_6",
-            "household_size"
+            "household_size",
+            "snap_reported"
           ],
           "predictor_mapping": {
             "employment_income": "12 * sum(TJB1_MSUM..TJB7_MSUM)",
@@ -1149,7 +1152,8 @@
             "is_married": "EMS == 1",
             "count_under_18": "household count(TAGE < 18)",
             "count_under_6": "household count(TAGE < 6)",
-            "household_size": "household count(PNUM)"
+            "household_size": "household count(PNUM)",
+            "snap_reported": "December household (SSUID, ERESIDENCEID) any(RSNAP_YRYN == 1)"
           },
           "targets": {
             "bank_account_assets": "TVAL_BANK",
@@ -2293,6 +2297,14 @@
           "format": "published_estimate",
           "vintage": "fiscal_year_2024",
           "locator": "USDA FNS SNAP average monthly households by state (usda_snap.fy2024.state_average_monthly_households.*)"
+        },
+        {
+          "kind": "public_microdata",
+          "format": "pipe_delimited_csv",
+          "vintage": "2023",
+          "locator": "Census SIPP 2023 public-use file, December rows (SSUID, PNUM, MONTHCODE, ERESIDENCEID, WPFINWGT, TEHC_ST, THINCPOV, RSNAP_YRYN, TVAL_BANK, TVAL_STMF, TVAL_BOND): SNAP receipt by household liquid-asset band, for the fill propensity; immutable mirror revision 21280dca5995e978d706740a8a4b9b7860cfd7b6",
+          "sha256": "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2",
+          "size_bytes": 3726010471
         }
       ],
       "operations": [
@@ -2304,7 +2316,7 @@
         {
           "kind": "assign_binary_from_rate",
           "output": "takes_up_snap_if_eligible",
-          "draw": "stable_spm_unit_draw",
+          "draw": "snap_fill_draw",
           "rate_key": "snap",
           "rate_column": "snap_take_up_rate",
           "reported_true_anchor": "snap_reported_receipt"
@@ -2318,14 +2330,14 @@
           "preserve_true_anchors": true,
           "preserve_true_anchor": "snap_reported_receipt",
           "domain": "is_snap_eligible",
-          "weight": "spm_unit_weight",
-          "draw": "stable_spm_unit_draw"
+          "weight": "snap_month_weight",
+          "draw": "snap_fill_draw"
         }
       ],
       "outputs": [
         "takes_up_snap_if_eligible"
       ],
-      "notes": "Anchored count-calibration to FNS state caseloads (microcosm #372), following the medicaid_take_up pattern at SPM-unit grain. Reported recipients always take up; the fill draws at an in-build state rate (FNS average-monthly household count over weighted modeled-eligible units, an assignment prior, never cited as provenance) and is greedily calibrated to the FNS FY2024 state counts among eligible non-anchored units. Caseload semantics are fiscal-year average-monthly stocks - the same rows the snap_households weight-calibration targets compile from, so the seed and the calibration objective agree. CPS receipt underreporting is strongly state-dependent, so the national snap_take_up fill leaves the worst-underreporting states short of taker households no reweighting can recover. The assign operation deliberately carries no eligibility mask: off-domain units keep a draw-based propensity so eligibility-expanding reforms do not inherit a hard-coded zero response. States whose FNS count meets or exceeds modeled eligible weight saturate (all eligible units take up) and are recorded as saturated in diagnostics, not failed. Persons caseloads are deliberately untargeted: the SNAP assistance unit is often a subset of the SPM unit, so member counts overcount FNS participants by roughly half."
+      "notes": "Anchored count-calibration to FNS state caseloads (microcosm #372), following the medicaid_take_up pattern at SPM-unit grain. Reported recipients always take up; the fill draws at an in-build state rate (FNS average-monthly household count over weighted modeled-eligible units, an assignment prior, never cited as provenance) and is greedily calibrated to the FNS FY2024 state counts among eligible non-anchored units. Caseload semantics are fiscal-year average-monthly stocks - the same rows the snap_households weight-calibration targets compile from, so the seed and the calibration objective agree. The flag is one value for the year, so each unit counts by its weight times the share of the year's months with a positive snap_if_takes_up (snap_month_weight, microcosm #1713); units with no such month are outside the domain. CPS receipt underreporting is strongly state-dependent, so the national snap_take_up fill leaves the worst-underreporting states short of taker households no reweighting can recover. The assign operation deliberately carries no eligibility mask: off-domain units keep a draw-based propensity so eligibility-expanding reforms do not inherit a hard-coded zero response. The fill draw is the stable draw divided by a relative take-up propensity for the unit's household liquid-asset band (snap_fill_draw, microcosm #1712 part 2), measured in-build from the 2023 SIPP December households under 200% of poverty in the states whose BBCE has no asset test, as receipt in each asset band over the receipt expected at its households' income-band rates; it is an assignment order, never cited as a sourced rate, and the counts calibrated to are unchanged. States whose FNS count meets or exceeds modeled eligible weight saturate (all eligible units take up) and are recorded as saturated in diagnostics, not failed. The stage fills to household counts only; FNS average monthly persons is a weight-calibration target (snap_persons, microcosm #1843) over the SNAP-unit members of these units, so it moves weight between taker units rather than choosing them."
     },
     {
       "stage": "relationship_inputs",
@@ -3020,7 +3032,8 @@
           "tax_unit_id": "tax_unit_id",
           "aggregates": [
             "has_marketplace_health_coverage_at_interview",
-            "reported_has_subsidized_marketplace_health_coverage_at_interview"
+            "reported_has_subsidized_marketplace_health_coverage_at_interview",
+            "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
           ],
           "operation": "any"
         },
@@ -3065,6 +3078,48 @@
           "require_draw": true
         },
         {
+          "kind": "assign_binary_from_rate",
+          "output": "takes_up_unsubsidized_aca_marketplace",
+          "draw": "stable_tax_unit_draw",
+          "require_draw": true,
+          "rate_key": "aca_unsubsidized",
+          "rate_column": "aca_unsubsidized_take_up_rate",
+          "eligibility": "is_aca_unsubsidized_eligible",
+          "reported_true_anchor": "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+        },
+        {
+          "kind": "calibrate_binary_assignment",
+          "variable": "takes_up_unsubsidized_aca_marketplace",
+          "targets": [
+            "cms_aca_unsubsidized_consumers_by_state"
+          ],
+          "targets_asset": "microcosm.build.us_runtime.data/cms_aca_oep_2024_fpl_bands.json",
+          "preserve_true_anchors": true,
+          "preserve_true_anchor": "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+          "domain": "is_aca_unsubsidized_eligible",
+          "weight": "aca_unsubsidized_person_weight",
+          "draw": "stable_tax_unit_draw",
+          "require_draw": true
+        },
+        {
+          "kind": "derive_aca_price_response_inputs",
+          "on_domain": "is_aca_ptc_eligible",
+          "takes_up_subsidized": "takes_up_aca_if_eligible",
+          "takes_up_unsubsidized": "takes_up_unsubsidized_aca_marketplace",
+          "subsidized_anchor": "reported_has_subsidized_marketplace_health_coverage_at_interview",
+          "unsubsidized_anchor": "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+          "state_column": "state_fips",
+          "fpl_band_column": "aca_fpl_band",
+          "weight": "tax_unit_weight",
+          "unsubsidized_weight": "aca_unsubsidized_person_weight",
+          "base_draw": "stable_tax_unit_draw",
+          "fill_draw": "aca_fill_draw",
+          "slcsp": "aca_ptc_slcsp",
+          "ptc": "assigned_aca_ptc",
+          "magi": "aca_magi",
+          "fpg": "aca_fpg"
+        },
+        {
           "kind": "compute_ratio",
           "output": "selected_marketplace_plan_benchmark_ratio",
           "numerator": [
@@ -3072,7 +3127,7 @@
             "assigned_aca_ptc"
           ],
           "denominator": "slcsp",
-          "where": "takes_up_aca_if_eligible"
+          "where": "is_aca_ptc_eligible and takes_up_aca_if_eligible"
         },
         {
           "kind": "support_clip",
@@ -3087,7 +3142,7 @@
           "targets": [
             "cms_aca_bronze_aptc_consumers_by_state"
           ],
-          "domain": "takes_up_aca_if_eligible and assigned_aca_ptc > 0",
+          "domain": "is_aca_ptc_eligible and takes_up_aca_if_eligible and assigned_aca_ptc > 0",
           "weight": "tax_unit_weight",
           "draw": "stable_tax_unit_draw",
           "require_draw": true
@@ -3095,10 +3150,19 @@
       ],
       "outputs": [
         "takes_up_aca_if_eligible",
-        "selected_marketplace_plan_benchmark_ratio"
+        "takes_up_unsubsidized_aca_marketplace",
+        "selected_marketplace_plan_benchmark_ratio",
+        "aca_take_up_draw",
+        "aca_take_up_reference_probability",
+        "aca_take_up_reference_net_premium_share",
+        "aca_take_up_reference_coshare"
       ],
       "nonnegative_outputs": [
-        "selected_marketplace_plan_benchmark_ratio"
+        "selected_marketplace_plan_benchmark_ratio",
+        "aca_take_up_draw",
+        "aca_take_up_reference_probability",
+        "aca_take_up_reference_net_premium_share",
+        "aca_take_up_reference_coshare"
       ],
       "notes": "Anchored CMS 2024 OEP FPL-band propensity calibration (microcosm#74, #168, #232; decision d3800). Eligible Census ASEC NOW_MRKS == 1 reporters are preserved as subsidized Marketplace anchors; remaining state CMS 2024 OEP APTC recipient counts fill in propensity-adjusted draw order (aca_fill_draw = stable_tax_unit_draw / aca_fpl_propensity) targeting each state's CMS 2024 OEP FPL-band enrollment mix without overriding CMS calibration with stale TY2022 IRS SOI PTC averages. When PolicyEngine-US separates observed Marketplace coverage from simulated take-up, this stage should write the simulated take-up input while reported coverage remains a CPS-carried person-level input."
     },

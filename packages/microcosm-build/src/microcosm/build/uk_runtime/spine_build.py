@@ -7,15 +7,17 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 from microcosm.build.artifact_files import file_artifact
 from microcosm.build.country_spec import (
@@ -111,12 +113,20 @@ from microcosm.build.uk_runtime.country_adapter import (
 )
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
 from microcosm.build.uk_runtime.etb_vat import UKETBVATStageTransform
+from microcosm.build.uk_runtime.frs_aging import (
+    UKFRSYearAgingStageTransform,
+    check_uk_frs_aging,
+)
 from microcosm.build.uk_runtime.frs_annual_income import (
     UKFRSAnnualIncomeStageTransform,
+    load_earnings_growth,
 )
 from microcosm.build.uk_runtime.frs_council_tax import (
     FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
+    SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME,
     UKFRSCouncilTaxStageTransform,
+    UKScottishCouncilTaxLevelStageTransform,
+    load_scottish_council_tax_level,
 )
 from microcosm.build.uk_runtime.frs_disability import UKFRSDisabilityStageTransform
 from microcosm.build.uk_runtime.frs_education import UKFRSEducationStageTransform
@@ -131,12 +141,25 @@ from microcosm.build.uk_runtime.frs_legacy_proxies import (
     UKFRSLegacyProxiesStageTransform,
 )
 from microcosm.build.uk_runtime.frs_person_draws import UKFRSPersonDrawsStageTransform
+from microcosm.build.uk_runtime.frs_pool import (
+    UKFRSPool,
+    UKFRSPooledSpineTransform,
+    UKFRSPooledStageTransform,
+    UKFRSPooledYearRuleTransform,
+    parse_frs_years,
+    raw_dirs_by_vintage,
+    uk_frs_pool,
+)
 from microcosm.build.uk_runtime.frs_relationships import (
     UKFRSRelationshipsStageTransform,
 )
-from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+from microcosm.build.uk_runtime.frs_release import (
+    load_uk_frs_release,
+    uk_frs_anchor_vintage,
+)
 from microcosm.build.uk_runtime.frs_spine import (
     FRS_AREA_CONDITIONING_COLUMNS,
+    FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
     uk_frs_spine_seed_frame,
 )
@@ -151,6 +174,7 @@ from microcosm.build.uk_runtime.geographic_identity import (
 )
 from microcosm.build.uk_runtime.graph import (
     UK_SPINE_ASSEMBLED_FINAL_STAGE,
+    uk_frs_year_source,
     uk_registry,
     uk_spine_graph,
     uk_spine_operation_inventory,
@@ -175,7 +199,11 @@ from microcosm.build.uk_runtime.lcfs_consumption import (
 from microcosm.build.uk_runtime.legacy_closure_take_up import (
     UKLegacyClosureTakeUpStageTransform,
 )
-from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
+from microcosm.build.uk_runtime.local_doctrine import (
+    UK_LOCAL_CLONE_COUNT,
+    UK_LOCAL_FRS_YEARS,
+    UK_NATIONAL_FRS_YEARS,
+)
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     write_uk_national_frame,
@@ -320,6 +348,83 @@ _RELEASE_CANDIDATE_CLONES_REFUSAL = (
     "(--n-clones 1) or, on a geography-first roster, at the dense release's "
     f"{UK_LOCAL_CLONE_COUNT} (--n-clones {UK_LOCAL_CLONE_COUNT}; microcosm#931)."
 )
+
+
+def _release_candidate_recipe_refusal(
+    vintages: Sequence[str], clones: int
+) -> str | None:
+    """Why a release-candidate spine cannot pool ``vintages`` at ``clones``
+    geographic clones, or ``None`` where it can (microcosm#1765).
+
+    A release candidate is one release line's recipe: the national line's
+    FRS years at one clone, or the local line's years at the dense release's
+    K on a geography-first roster (:func:`_release_candidate_clones_refusal`).
+    While both lines read the same years, K alone tells them apart, as before
+    pooling. Any other pair is refused before a stage runs; the refusal names
+    years and clone counts only.
+    """
+    years = tuple(vintages)
+    if years == UK_NATIONAL_FRS_YEARS == UK_LOCAL_FRS_YEARS:
+        return _release_candidate_clones_refusal(clones)
+    if years == UK_NATIONAL_FRS_YEARS and clones == 1:
+        return None
+    if years == UK_LOCAL_FRS_YEARS and clones == UK_LOCAL_CLONE_COUNT:
+        return _release_candidate_clones_refusal(clones)
+    return (
+        "--release-candidate builds a release line's recipe: the national FRS "
+        f"years {list(UK_NATIONAL_FRS_YEARS)} at --n-clones 1, or the local FRS "
+        f"years {list(UK_LOCAL_FRS_YEARS)} at --n-clones {UK_LOCAL_CLONE_COUNT} "
+        f"on a geography-first roster; this spine asks for {list(years)} at "
+        f"{clones} (microcosm#1765)."
+    )
+
+
+def _check_static_stage_inputs(pool: UKFRSPool, stage_names: Sequence[str]) -> None:
+    """Load the committed inputs later stages read, before any stage runs
+    (microcosm#1765): for a pool, the ager's declaration and pins
+    (:func:`~microcosm.build.uk_runtime.frs_aging.check_uk_frs_aging`) and
+    each pooled year's earnings window; for any build that levels Scotland's
+    council tax, the level's facts. Each is the stage's own refusal, raised
+    here instead of after the stages before it."""
+
+    if "frs_year_aging" in stage_names:
+        check_uk_frs_aging(pool)
+    if "frs_annual_income_spells" in stage_names:
+        for vintage in pool.vintages:
+            load_earnings_growth(pool.survey_year(vintage))
+    if SCOTTISH_COUNCIL_TAX_LEVEL_STAGE_NAME in stage_names:
+        load_scottish_council_tax_level()
+
+
+def _frs_pool(args: argparse.Namespace) -> UKFRSPool:
+    """The FRS years a spine request pools: ``--frs-years``, the anchor
+    alone by default (microcosm#1765)."""
+
+    pool = getattr(args, "frs_pool", None)
+    if pool is None:
+        years = getattr(args, "frs_years", None)
+        pool = uk_frs_pool(parse_frs_years(years) if years else None)
+    return pool
+
+
+class _FRSRawDirAction(argparse.Action):
+    """``--frs-raw-dir PATH`` is the anchor year's tab directory, as before
+    pooling; ``--frs-raw-dir VINTAGE=PATH``, once per year, another pooled
+    year's (microcosm#1765)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        text = str(values)
+        name, separator, path = text.partition("=")
+        if separator and _FRS_YEAR_NAME.fullmatch(name):
+            pairs = list(getattr(namespace, "frs_raw_dirs", None) or [])
+            pairs.append((name, Path(path)))
+            namespace.frs_raw_dirs = pairs
+        else:
+            namespace.frs_raw_dir = Path(text)
+
+
+#: A pooled FRS year as ``--frs-raw-dir`` names it: a vintage or survey year.
+_FRS_YEAR_NAME = re.compile(r"\d{4}(?:_\d{2})?")
 
 
 def _release_candidate_clones_refusal(clones: int) -> str | None:
@@ -502,8 +607,23 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--frs-raw-dir",
-        type=Path,
-        help="Directory containing the 14 licensed FRS 2024-25 tab files.",
+        action=_FRSRawDirAction,
+        help=(
+            "Directory containing the licensed FRS tab files of the anchor year "
+            "(2024-25). A pooled build names each other year's directory as "
+            "VINTAGE=PATH, once per year (microcosm#1765)."
+        ),
+    )
+    parser.add_argument(
+        "--frs-years",
+        nargs="+",
+        default=None,
+        help=(
+            "The pinned FRS vintages (2022_23) or survey years (2022) the "
+            "spine pools, the anchor among them (default: the anchor alone; "
+            "microcosm#1765). Each year is read with its own rules and holds "
+            "an equal share of the anchor year's weighted persons."
+        ),
     )
     parser.add_argument(
         "--spine-h5",
@@ -705,8 +825,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("sample seed must be a non-negative integer.")
     if args.smoke and args.release_candidate:
         parser.error("non-release smoke builds refuse --release-candidate.")
+    args.frs_raw_dirs = list(getattr(args, "frs_raw_dirs", None) or [])
+    try:
+        args.frs_pool = _frs_pool(args)
+    except ValueError as error:
+        parser.error(str(error))
     if args.release_candidate:
-        refusal = _release_candidate_clones_refusal(args.n_clones)
+        refusal = _release_candidate_recipe_refusal(
+            args.frs_pool.vintages, args.n_clones
+        )
         if refusal is not None:
             parser.error(refusal)
     if _is_sampled(args) and args.checkpoint_dir is not None:
@@ -778,10 +905,26 @@ def _sample_token(args: argparse.Namespace) -> str:
 def _validate_args(args: argparse.Namespace) -> None:
     # The parser refuses the pair too; the full build sets release_candidate
     # on a spine request it has already parsed, so the refusal holds here.
+    pool = _frs_pool(args)
     if args.release_candidate:
-        refusal = _release_candidate_clones_refusal(args.n_clones)
+        refusal = _release_candidate_recipe_refusal(pool.vintages, args.n_clones)
         if refusal is not None:
             raise ValueError(refusal)
+    if args.synthetic_fixture_dir is not None and not pool.is_single_year:
+        raise ValueError(
+            "--synthetic-fixture-dir holds one FRS year; it refuses --frs-years "
+            f"{list(pool.vintages)} (microcosm#1765)."
+        )
+    # Each pooled household's survey year is the time period less its vintage
+    # ordinal (geographic_expand), which holds only while the time period is
+    # the anchor's survey year: refused here, before any stage runs.
+    time_period = load_uk_frs_release().time_period
+    if not pool.is_single_year and time_period != str(pool.anchor_year):
+        raise ValueError(
+            f"A pooled spine needs the build's time period, {time_period}, to "
+            f"be the anchor FRS year's survey year, {pool.anchor_year}: each "
+            "pooled household's survey year is read off it (microcosm#1765)."
+        )
     if args.synthetic_fixture_dir is not None:
         if not args.synthetic_fixture_dir.is_dir():
             raise ValueError(
@@ -797,6 +940,15 @@ def _validate_args(args: argparse.Namespace) -> None:
         raise ValueError(
             f"--frs-raw-dir must be an existing directory: {args.frs_raw_dir}"
         )
+    else:
+        raw_dirs = raw_dirs_by_vintage(
+            args.frs_raw_dir, getattr(args, "frs_raw_dirs", None) or [], pool
+        )
+        for vintage, path in raw_dirs.items():
+            if not path.is_dir():
+                raise ValueError(
+                    f"--frs-raw-dir {vintage}= must be an existing directory: {path}"
+                )
     if args.spine_h5.suffix != ".h5":
         raise ValueError("--spine-h5 must end with '.h5'.")
     _require_memory_floor(args)
@@ -851,6 +1003,10 @@ def _logbook_run_config(
     }
     if args.n_clones != 1:
         run_config["geographic_clones"] = args.n_clones
+    # So are pooled FRS years (microcosm#1765); one year's digest is as before.
+    pool = _frs_pool(args)
+    if not pool.is_single_year:
+        run_config["frs_years"] = list(pool.vintages)
     return run_config
 
 
@@ -989,14 +1145,66 @@ def _synthetic_fixture_input(source: Path, name: str) -> Path:
     return path
 
 
-def _artifact_pins(stages) -> dict[str, dict[str, object]]:
+def _artifacts_read(
+    stage, frs_vintages: Collection[str] | None = None
+) -> list[Mapping[str, Any]]:
+    """The stage's artifacts a build reads (microcosm#1765).
+
+    A stage declares its raw FRS tabs once per pinned vintage; a build reads
+    those of its own vintages, the anchor's by default. A stage that declares
+    a single vintage (a fixture's synthetic tabs) is read whole.
+    """
+
+    frs = [a for a in stage.artifacts if a.get("role") == FRS_TABLE_ROLE]
+    if len({str(a.get("vintage")) for a in frs}) <= 1:
+        return list(stage.artifacts)
+    vintages = {uk_frs_anchor_vintage()} if frs_vintages is None else set(frs_vintages)
+    return [
+        artifact
+        for artifact in stage.artifacts
+        if artifact.get("role") != FRS_TABLE_ROLE
+        or str(artifact.get("vintage")) in vintages
+    ]
+
+
+def _artifact_key(artifact: Mapping[str, Any], *, by_vintage: bool) -> str | None:
+    """A pinned artifact's name in the build's records: its table or file,
+    an FRS tab's under its vintage when the build reads several vintages."""
+
+    key = artifact.get("table", artifact.get("filename"))
+    if key is None:
+        return None
+    if by_vintage and artifact.get("role") == FRS_TABLE_ROLE:
+        return f"{artifact['vintage']}/{key}"
+    return str(key)
+
+
+def _reads_several_vintages(artifacts: Iterable[Mapping[str, Any]]) -> bool:
+    return (
+        len(
+            {
+                str(artifact.get("vintage"))
+                for artifact in artifacts
+                if artifact.get("role") == FRS_TABLE_ROLE
+            }
+        )
+        > 1
+    )
+
+
+def _artifact_pins(
+    stages, frs_vintages: Collection[str] | None = None
+) -> dict[str, dict[str, object]]:
+    read = {stage.stage: _artifacts_read(stage, frs_vintages) for stage in stages}
+    by_vintage = _reads_several_vintages(
+        artifact for artifacts in read.values() for artifact in artifacts
+    )
     pins = {}
     for stage in stages:
-        for artifact in stage.artifacts:
-            key = artifact.get("table", artifact.get("filename"))
+        for artifact in read[stage.stage]:
+            key = _artifact_key(artifact, by_vintage=by_vintage)
             if key is None:
                 continue
-            key = str(key)
             pin = {
                 "locator": str(artifact["locator"]),
                 "sha256": str(artifact["sha256"]),
@@ -1010,14 +1218,18 @@ def _artifact_pins(stages) -> dict[str, dict[str, object]]:
     return dict(sorted(pins.items()))
 
 
-def _stage_artifact_pins(stage) -> dict[str, dict[str, object]]:
+def _stage_artifact_pins(
+    stage, frs_vintages: Collection[str] | None = None
+) -> dict[str, dict[str, object]]:
+    read = _artifacts_read(stage, frs_vintages)
+    by_vintage = _reads_several_vintages(read)
     return {
-        str(artifact.get("table", artifact.get("filename"))): {
+        str(_artifact_key(artifact, by_vintage=by_vintage)): {
             "locator": str(artifact["locator"]),
             "sha256": str(artifact["sha256"]),
             "size_bytes": int(artifact["size_bytes"]),
         }
-        for artifact in stage.artifacts
+        for artifact in read
         if "table" in artifact or "filename" in artifact
     }
 
@@ -1047,7 +1259,10 @@ def _resource_pins(stages, spec) -> dict[str, str]:
 
 
 def uk_spine_package_pins(
-    stage_names: Sequence[str], *, spec=None
+    stage_names: Sequence[str],
+    *,
+    spec=None,
+    frs_vintages: Sequence[str] | None = None,
 ) -> dict[str, dict[str, object]]:
     """The pins a spine that ran ``stage_names`` records of the current
     package (microcosm#931): ``resource_pins``, each committed resource those
@@ -1057,6 +1272,8 @@ def uk_spine_package_pins(
     (:func:`_build_sidecar`) records, through the same helpers, so a spine
     built from this package records exactly these. ``spec`` is the packaged
     UK spec by default; a name it does not declare raises ``KeyError``.
+    ``frs_vintages`` are the FRS years the spine pooled, the anchor alone by
+    default (microcosm#1765).
     """
 
     spec = load_country_spec("uk") if spec is None else spec
@@ -1065,7 +1282,7 @@ def uk_spine_package_pins(
     return {
         "resource_pins": _resource_pins(stages, spec),
         "stage_artifact_pins": {
-            stage.stage: _stage_artifact_pins(stage) for stage in stages
+            stage.stage: _stage_artifact_pins(stage, frs_vintages) for stage in stages
         },
     }
 
@@ -1130,8 +1347,13 @@ def uk_spine_package_pin_failures(
         for name in stages
         if name not in declared
     ]
+    # A pooled spine records its FRS years (microcosm#1765); one without the
+    # record pooled the anchor alone.
+    vintages = sidecar.get("frs_vintages") if isinstance(sidecar, Mapping) else None
     expected = uk_spine_package_pins(
-        [name for name in stages if name in declared], spec=spec
+        [name for name in stages if name in declared],
+        spec=spec,
+        frs_vintages=[str(v) for v in vintages] if isinstance(vintages, list) else None,
     )
     resources = sidecar.get("resource_pins")
     if isinstance(resources, Mapping):
@@ -1457,6 +1679,7 @@ def _build_sidecar(
     stochastic_contract_sha256: str,
     frs_vintage: str,
     sampling: dict[str, object] | None,
+    frs_vintages: Sequence[str] = (),
     non_release: bool = False,
     release_posture: str = "development",
     synthetic_fixture: Mapping[str, object] | None = None,
@@ -1495,7 +1718,8 @@ def _build_sidecar(
         "input_artifact_pins": input_artifact_pins,
         "hmrc_replay": hmrc_replay,
         "stage_artifact_pins": {
-            stage.stage: _stage_artifact_pins(stage) for stage in stages
+            stage.stage: _stage_artifact_pins(stage, frs_vintages or None)
+            for stage in stages
         },
         "stage_records": [
             {
@@ -1513,6 +1737,9 @@ def _build_sidecar(
         },
         "declared_seeds": _declared_seeds(stages),
         "source_vintages": {"frs": frs_vintage},
+        # The pooled FRS years, when the spine pooled more than its anchor
+        # (microcosm#1765); one year's sidecar is as before.
+        **({"frs_vintages": list(frs_vintages)} if len(frs_vintages) > 1 else {}),
         "sampling": sampling,
         "non_release": non_release,
         "release_posture": release_posture,
@@ -1828,6 +2055,59 @@ class _GraphSourceTransform:
         if transform is None:
             raise AttributeError(name)
         return getattr(transform, name)
+
+
+def _frs_survey_year(vintage: str) -> int:
+    """A pinned FRS vintage's survey year, whose rules its stages read
+    (microcosm#1765)."""
+
+    return load_uk_frs_release(vintage).survey_year
+
+
+def _frs_year_rules(make, *, stage: str, pool: UKFRSPool):
+    """A stage with year rules (microcosm#1765): for one FRS year, the
+    stage's own transform at its year rule, as before pooling
+    (``make(None)``); for a pool, one transform per year at its survey year
+    (:class:`~microcosm.build.uk_runtime.frs_pool.UKFRSPooledYearRuleTransform`),
+    whose module the stage's node binds."""
+
+    if pool.is_single_year:
+        return make(None)
+    return UKFRSPooledYearRuleTransform(stage, make, pool=pool)
+
+
+class _FRSYearsTransform(_GraphSourceTransform):
+    """Build a stage that reads raw FRS tabs from the node's declared sources.
+
+    For one FRS year it is the stage's own transform over the anchor's tabs,
+    as before pooling: ``make(raw_dir, vintage, 0)``, or ``make(raw_dir,
+    vintage)`` for the ``root``. For a pool it is
+    :class:`~microcosm.build.uk_runtime.frs_pool.UKFRSPooledStageTransform`
+    (the root's :class:`~microcosm.build.uk_runtime.frs_pool.UKFRSPooledSpineTransform`),
+    which builds the stage's own transform once per year, from each year's
+    source (microcosm#1765). The stage's node binds frs_pool, so the pooling
+    code is hashed with the stage.
+    """
+
+    def __init__(
+        self, make, *, stage: str, pool: UKFRSPool, root: bool = False
+    ) -> None:
+        def factory(sources):
+            if pool.is_single_year:
+                if root:
+                    return make(sources["frs"], pool.anchor)
+                return make(sources["frs"], pool.anchor, 0)
+            raw_dirs = {
+                vintage: Path(sources[uk_frs_year_source(vintage, anchor=pool.anchor)])
+                for vintage in pool.vintages
+            }
+            if root:
+                return UKFRSPooledSpineTransform(
+                    make, pool=pool, raw_dirs=raw_dirs, stage=stage
+                )
+            return UKFRSPooledStageTransform(stage, make, pool=pool, raw_dirs=raw_dirs)
+
+        super().__init__(factory)
 
 
 class _ProfiledKernel(Kernel):
@@ -2306,6 +2586,7 @@ def prepare_uk_spine_execution(
         sample_fraction=args.sample_fraction,
         sample_seed=args.sample_seed,
         geographic_clones=clones,
+        frs_years=_frs_pool(args).vintages,
     )
     stage_names = _uk_spine_stage_names(spec)
     if (
@@ -2385,6 +2666,7 @@ def prepare_uk_spine_execution(
     # The area stages' supports, held to the register before any stage runs
     # (C-22, microcosm#931), and the spine's geography block, whose pins the
     # stages hold the files they read to.
+    _check_static_stage_inputs(_frs_pool(args), stage_names)
     atomic_supports = _registered_atomic_supports(args, stage_names)
     geography = _spine_geography(args, stage_names, atomic_supports)
     support_pins = None if geography is None else geography["support_pins"]
@@ -2393,6 +2675,7 @@ def prepare_uk_spine_execution(
     engine = _rules_engine(clones=clones)
     stochastic_contract = load_uk_take_up_contract()
     frs_release = load_uk_frs_release()
+    pool = _frs_pool(args)
     hmrc_spine_transform = _GraphSourceTransform(
         lambda sources: UKSPIIncomeSpineStageTransform(
             sources["spi"],
@@ -2402,51 +2685,84 @@ def prepare_uk_spine_execution(
         )
     )
     implementations = {
-        "frs_spine": _GraphSourceTransform(
-            lambda sources: UKFRSSpineStageTransform(
-                sources["frs"],
+        "frs_spine": _FRSYearsTransform(
+            lambda raw_dir, vintage: UKFRSSpineStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_spine"],
-            )
+                vintage=vintage,
+                survey_year=_frs_survey_year(vintage),
+            ),
+            stage="frs_spine",
+            pool=pool,
+            root=True,
         ),
-        "frs_employment": _GraphSourceTransform(
-            lambda sources: UKFRSEmploymentStageTransform(
-                sources["frs"],
+        "frs_employment": _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSEmploymentStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_employment"],
-            )
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+            ),
+            stage="frs_employment",
+            pool=pool,
         ),
-        "frs_council_tax": _GraphSourceTransform(
-            lambda sources: UKFRSCouncilTaxStageTransform(
-                sources["frs"],
+        "frs_council_tax": _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSCouncilTaxStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_council_tax"],
-            )
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+            ),
+            stage="frs_council_tax",
+            pool=pool,
         ),
-        "frs_disability": UKFRSDisabilityStageTransform(
-            stage=stages_by_name["frs_disability"],
+        "frs_disability": _frs_year_rules(
+            lambda survey_year: UKFRSDisabilityStageTransform(
+                stage=stages_by_name["frs_disability"], survey_year=survey_year
+            ),
+            stage="frs_disability",
+            pool=pool,
         ),
-        "frs_relationships": _GraphSourceTransform(
-            lambda sources: UKFRSRelationshipsStageTransform(
-                sources["frs"],
+        "frs_relationships": _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSRelationshipsStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_relationships"],
-            )
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+            ),
+            stage="frs_relationships",
+            pool=pool,
         ),
-        "frs_education": _GraphSourceTransform(
-            lambda sources: UKFRSEducationStageTransform(
-                sources["frs"],
+        "frs_education": _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSEducationStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_education"],
-            )
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+            ),
+            stage="frs_education",
+            pool=pool,
         ),
-        "frs_legacy_proxies": _GraphSourceTransform(
-            lambda sources: UKFRSLegacyProxiesStageTransform(
-                sources["frs"],
+        "frs_legacy_proxies": _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSLegacyProxiesStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_legacy_proxies"],
                 engine=engine,
-            )
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+                survey_year=_frs_survey_year(vintage),
+            ),
+            stage="frs_legacy_proxies",
+            pool=pool,
         ),
-        "frs_education_grant_split": (
-            UKFRSEducationGrantSplitStageTransform(
+        "frs_education_grant_split": _frs_year_rules(
+            lambda survey_year: UKFRSEducationGrantSplitStageTransform(
                 stage=stages_by_name["frs_education_grant_split"],
                 engine=engine,
-            )
+                survey_year=survey_year,
+            ),
+            stage="frs_education_grant_split",
+            pool=pool,
         ),
         "frs_take_up": UKFRSTakeUpStageTransform(
             contract=stochastic_contract,
@@ -2557,18 +2873,42 @@ def prepare_uk_spine_execution(
                 etb_tab_path=sources["etb"],
             )
         )
-    implementations["frs_hmrc_spine_leaves"] = _GraphSourceTransform(
-        lambda sources: UKFRSHMRCSpineLeavesStageTransform(
-            sources["frs"],
+    implementations["frs_hmrc_spine_leaves"] = _FRSYearsTransform(
+        lambda raw_dir, vintage, ordinal: UKFRSHMRCSpineLeavesStageTransform(
+            raw_dir,
             stage=stages_by_name["frs_hmrc_spine_leaves"],
             sampled_rung=_is_sampled(args),
-        )
+            vintage=vintage,
+            vintage_ordinal=ordinal,
+        ),
+        stage="frs_hmrc_spine_leaves",
+        pool=pool,
     )
     if "frs_annual_income_spells" in stage_names:
-        implementations["frs_annual_income_spells"] = _GraphSourceTransform(
-            lambda sources: UKFRSAnnualIncomeStageTransform(
-                sources["frs"],
+        implementations["frs_annual_income_spells"] = _FRSYearsTransform(
+            lambda raw_dir, vintage, ordinal: UKFRSAnnualIncomeStageTransform(
+                raw_dir,
                 stage=stages_by_name["frs_annual_income_spells"],
+                vintage=vintage,
+                vintage_ordinal=ordinal,
+                survey_year=_frs_survey_year(vintage),
+            ),
+            stage="frs_annual_income_spells",
+            pool=pool,
+        )
+    # Each pooled FRS year's money, aged to the anchor year's on the pooled
+    # frame before the clones; one FRS year is returned unchanged
+    # (microcosm#1765).
+    if "frs_year_aging" in stage_names:
+        implementations["frs_year_aging"] = UKFRSYearAgingStageTransform(
+            stage=stages_by_name["frs_year_aging"], pool=pool
+        )
+    # Scotland's bills, levelled once to the Scottish liability after the
+    # years are aged (microcosm#1765).
+    if "scottish_council_tax_level" in stage_names:
+        implementations["scottish_council_tax_level"] = (
+            UKScottishCouncilTaxLevelStageTransform(
+                stage=stages_by_name["scottish_council_tax_level"]
             )
         )
     if "geographic_expand" in stage_names:
@@ -2851,6 +3191,13 @@ def prepare_uk_spine_execution(
         graph_sources = _synthetic_graph_sources(args.synthetic_fixture_dir)
     else:
         graph_sources = {"frs": args.frs_raw_dir}
+        # A pooled build reads each older FRS year from a source of its own
+        # (microcosm#1765).
+        for vintage, path in raw_dirs_by_vintage(
+            args.frs_raw_dir, getattr(args, "frs_raw_dirs", None) or [], pool
+        ).items():
+            if vintage != pool.anchor:
+                graph_sources[uk_frs_year_source(vintage, anchor=pool.anchor)] = path
         was_person_stages = {
             "was_lisa",
             "isa_subscriptions",
@@ -3004,7 +3351,7 @@ def _main(argv: list[str] | None = None) -> int:
         graph = prepared.graph
         stage_names = prepared.stage_names
         stages = list(prepared.stages)
-        artifact_pins = _artifact_pins(stages)
+        artifact_pins = _artifact_pins(stages, _frs_pool(args).vintages)
         resource_pins = _resource_pins(stages, spec)
         input_artifact_pins = _input_artifact_pins(stages)
         overlapping_pin_roles = set(artifact_pins) & set(input_artifact_pins)
@@ -3228,6 +3575,7 @@ def _main(argv: list[str] | None = None) -> int:
             stochastic_contract_sha256=stochastic_contract.resource_sha256,
             frs_vintage=frs_release.vintage,
             sampling=sampling,
+            frs_vintages=_frs_pool(args).vintages,
             non_release=args.smoke,
             release_posture=(
                 "non_release_smoke"

@@ -116,7 +116,7 @@ SOURCE_ABSENT_CLASSIFICATION = "source_absent"
 #:   geography inside the one US target surface. Artifact record count may
 #:   change L0, never whether these constraints compile (microcosm#449). The
 #:   entry is vintage-free (``us_target_family_vintage_free_id``): it holds for
-#:   ``irs_soi.congressional_district_2022`` on the pinned feed and for the
+#:   ``irs_soi.congressional_district_2023`` on the pinned feed and for the
 #:   next IRS release after a repin, and every declared vintage must compile.
 RED_LINE_COMPILED_FAMILIES = (
     "ssa_ssi_monthly.ssi_federal_payment_recipients",
@@ -177,7 +177,7 @@ def us_target_family_vintage_free_id(family_id: str) -> str:
     """A target-family id without the IRS data vintage its concept may carry.
 
     The SOI congressional-district package names its data year, so its family
-    is ``irs_soi.congressional_district_2022`` on the pinned feed and would be
+    is ``irs_soi.congressional_district_2023`` on the pinned feed and would be
     ``irs_soi.congressional_district_2024`` after a repin to the next release.
     Both map to ``irs_soi.congressional_district``, the id the red line and the
     manifest notes key on. Every other family id is returned unchanged.
