@@ -723,13 +723,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
+    "03f7d6f6cf95566c3e30c6874d567927acb3f5bf24398861c6f639931ba870a3"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
+    "068f428159600b423fb53e6568005cbb6fbb3185b29cea1278fc0a32c787653a"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
+    "96a8f4392140ee2524d74e1c614b55f69980d95a6e4651a35b978c6ba65adba6"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1368,10 +1368,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "cadea561fa37937588bd7e7ffbcac669b1a560e9c76932d22e564ce8184c553d"
+            "b017002631a355fbcd71369332027712bc49c6d4fc3d1c1eeec34dddba58cf99"
         ),
         "policy_sha256": (
-            "a46739d9ab8aef032b885ca2aab528c4e53f90b2a803efe2a9702a0264e10783"
+            "da255b27c78127ea93bd6c5aec11bd8dbdfbb016ba25bc0782829cc281ebfc54"
         ),
     },
     "calibration_seam": {
