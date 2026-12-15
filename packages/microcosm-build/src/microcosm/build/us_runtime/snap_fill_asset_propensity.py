@@ -11,8 +11,11 @@ small get at least the minimum benefit (policyengine-us 2.180.7,
 ``gov.usda.snap.min_allotment.maximum_household_size``, 7 CFR 273.10(e)(2)(ii)(C)).
 Larger eligible households can receive zero, so their receipt near the limit
 understates take-up among positive-benefit units. Record their income
-gradient for comparison only. Above the common gross limit the elderly or
-disabled exemption selects a different population. Leave that band neutral.
+gradient for comparison only. Above the common gross limit only elderly or
+disabled households, who face no gross test, are eligible, so SIPP receipt
+there mixes eligibility with take-up. That band takes the smallest of the
+three lower-income factors for its asset band. This is an assumption: take-up
+above 200% is no higher than at any lower income with the same assets.
 
 SIPP's monthly THTOTINC less members' TPTRNINC removes means-tested cash
 transfers (including SSI, TANF, GA and Veterans Pension). The frame uses
@@ -51,6 +54,7 @@ __all__ = [
     "SNAP_FILL_INCOME_BAND_LABELS",
     "SNAP_FILL_MIN_HOUSEHOLDS",
     "SNAP_FILL_INCOME_COLUMNS",
+    "SNAP_FILL_PERSON_INPUT_COLUMNS",
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
     "snap_bbce_measurement_state_fips",
@@ -168,7 +172,10 @@ class SnapFillAssetPropensity:
                 "annual SNAP receipt in each joint cell divided by receipt across "
                 "supported cells below 200%. Sparse and zero-receipt cells use "
                 "the lesser of 1 and the smallest positive measured factor. "
-                "At 200% and above use 1 because gross-test exemptions differ."
+                "At 200% and above, each asset band takes the smallest of its "
+                "three lower-income factors. This is an assumption, because "
+                "only elderly or disabled households are eligible there, so "
+                "SIPP receipt mixes eligibility with take-up."
             ),
             "income": (
                 "SIPP (THTOTINC - sum(TPTRNINC)) / RHPOV for December. "
@@ -315,14 +322,17 @@ def measure_snap_fill_asset_propensity(
     positive = [cell.rate / rate for cell in supported if cell.rate]
     floor = min([1.0, *positive])
     factors = []
-    for index, cell in enumerate(cells):
-        fallback = _fallback(index // len(assets), cell, min_households)
-        if fallback == "above_gross_limit":
-            factors.append(1.0)
-        elif fallback:
+    for index, cell in enumerate(cells[: -len(assets)]):
+        if _fallback(index // len(assets), cell, min_households):
             factors.append(floor)
         else:
             factors.append(cell.rate / rate)
+    # Above the gross limit, never rank a unit ahead of a lower-income unit
+    # with the same assets (an assumption; see the module docstring).
+    below = len(incomes) - 1
+    factors.extend(
+        min(factors[i * len(assets) + a] for i in range(below)) for a in assets
+    )
 
     return SnapFillAssetPropensity(
         factors=tuple(factors),
@@ -366,12 +376,43 @@ SNAP_FILL_INCOME_COLUMNS = (
 
 
 # U.S. Census Bureau, Poverty Thresholds for 2024 by Size of Family and
-# Number of Related Children Under 18 Years.
+# Number of Related Children Under 18 Years (sheet1 of thresh24.xlsx, sha256
+# c05b68dd1d4ff31eccc11e61bcb6c0038b82c128f4215cf8b40b14439b698522):
 # https://www2.census.gov/programs-surveys/cps/tables/time-series/historical-poverty-thresholds/thresh24.xlsx
-# Every pooled row represents 2024 dollars.
-# Only the under-65 singleton row is available pending the Census workbook.
-_POVERTY_THRESHOLDS_2024 = np.array([[16_320]])
+# The build period is 2024, so every pooled row is in 2024 dollars.
+# Rows 0-8 are units of one to nine or more people with a reference person
+# under 65 (the size alone sets the row from three people up). Rows 9 and 10
+# are one and two people with a reference person aged 65 or older. Columns
+# count related children from none to eight or more. A unit cannot have as
+# many children as people, so those cells are NaN and must never be read.
+_NA = math.nan
+_POVERTY_THRESHOLDS_2024 = np.array(
+    [
+        [16_320, _NA, _NA, _NA, _NA, _NA, _NA, _NA, _NA],
+        [21_006, 21_621, _NA, _NA, _NA, _NA, _NA, _NA, _NA],
+        [24_537, 25_249, 25_273, _NA, _NA, _NA, _NA, _NA, _NA],
+        [32_355, 32_884, 31_812, 31_922, _NA, _NA, _NA, _NA, _NA],
+        [39_019, 39_586, 38_374, 37_436, 36_863, _NA, _NA, _NA, _NA],
+        [44_879, 45_057, 44_128, 43_238, 41_915, 41_131, _NA, _NA, _NA],
+        [51_638, 51_961, 50_849, 50_075, 48_631, 46_948, 45_100, _NA, _NA],
+        [57_753, 58_263, 57_215, 56_296, 54_992, 53_337, 51_614, 51_177, _NA],
+        [69_473, 69_810, 68_882, 68_102, 66_822, 65_062, 63_469, 63_075, 60_645],
+        [15_045, _NA, _NA, _NA, _NA, _NA, _NA, _NA, _NA],
+        [18_961, 21_540, _NA, _NA, _NA, _NA, _NA, _NA, _NA],
+    ],
+    dtype=np.float64,
+)
 _POVERTY_THRESHOLDS_2024.flags.writeable = False
+del _NA
+
+#: Person inputs the income ratio must find. A missing one would silently read
+#: as zero and move units into lower income bands.
+SNAP_FILL_PERSON_INPUT_COLUMNS = (
+    *SNAP_FILL_INCOME_COLUMNS,
+    "age",
+    "is_household_head",
+    "is_related_to_head_or_spouse",
+)
 
 
 def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
@@ -380,40 +421,49 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     The household head is the reference person where present. In secondary
     SPM units use the first adult in frame order (first member if none).
     Approximate related children by dependent minors in the SPM unit, excluding
-    unrelated minors where the relationship input is available.
+    unrelated minors.
+
+    Raises:
+        ValueError: If the person table lacks any of
+            ``SNAP_FILL_PERSON_INPUT_COLUMNS`` or a Social Security component
+            (plain or ``_reported``), or a unit has no members.
     """
     person = frame.table("person")
-    units = pd.Index(frame.table("spm_unit")["spm_unit_id"])
-    pos = units.get_indexer(person["person_spm_unit_id"])
-    size = np.bincount(pos, minlength=len(units))
-    if (size == 0).any():
-        raise ValueError("SNAP fill requires members for every SPM unit.")
-
     # The US dataset constructor migrates the frame's four Social Security
     # component columns to *_reported. Read those same inputs exactly once.
     sources = [
         f"{name}_reported" if f"{name}_reported" in person else name
         for name in SOCIAL_SECURITY_COMPONENTS
     ]
+    missing = [
+        column
+        for column in (*SNAP_FILL_PERSON_INPUT_COLUMNS, *sources)
+        if column not in person
+    ]
+    if missing:
+        raise ValueError(
+            f"SNAP fill income needs the reported person inputs {missing}."
+        )
+    units = pd.Index(frame.table("spm_unit")["spm_unit_id"])
+    pos = units.get_indexer(person["person_spm_unit_id"])
+    if (pos < 0).any():
+        raise ValueError("SNAP fill found people outside every SPM unit.")
+    size = np.bincount(pos, minlength=len(units))
+    if (size == 0).any():
+        raise ValueError("SNAP fill requires members for every SPM unit.")
+
     income = np.zeros(len(person))
     for column in (*SNAP_FILL_INCOME_COLUMNS, *sources):
-        if column in person:
-            income += (
-                pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
-            )
+        income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
     total = np.bincount(pos, weights=income, minlength=len(units))
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(age).all():
         raise ValueError("SNAP fill needs age for every person.")
     adult = (age >= 18) | ((age >= 15) & spm_independence_role(person)[0])
-    head = np.zeros(len(person), dtype=bool)
-    if "is_household_head" in person:
-        head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
-    child = ~adult & ~head
-    if "is_related_to_head_or_spouse" in person:
-        related = person["is_related_to_head_or_spouse"]
-        child &= related.fillna(True).to_numpy(dtype=bool)
+    head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
+    related = person["is_related_to_head_or_spouse"].fillna(True)
+    child = ~adult & ~head & related.to_numpy(dtype=bool)
     children = np.bincount(pos[child], minlength=len(units))
 
     # Within each priority level reduce ties to the first person. No sorting
@@ -425,12 +475,10 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     size = np.minimum(size, 9)
     children = np.minimum(children, size - 1)
     row = size - 1 + np.where((size <= 2) & older, 9, 0)
-    if (row >= len(_POVERTY_THRESHOLDS_2024)).any():
-        raise ValueError(
-            "SNAP fill needs the complete 2024 Census poverty threshold table "
-            "for older or multi-person units."
-        )
-    return total / _POVERTY_THRESHOLDS_2024[row, children]
+    threshold = _POVERTY_THRESHOLDS_2024[row, children]
+    if not (np.isfinite(threshold) & (threshold > 0)).all():
+        raise ValueError("SNAP fill read an empty 2024 poverty threshold cell.")
+    return total / threshold
 
 
 def us_snap_unit_fill_propensity(

@@ -10,9 +10,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime.population_structure_holdout import (
+    SOCIAL_SECURITY_COMPONENTS,
+)
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
+    SNAP_FILL_INCOME_COLUMNS,
+    SNAP_FILL_PERSON_INPUT_COLUMNS,
     measure_snap_fill_asset_propensity,
     snap_bbce_measurement_state_fips,
     us_snap_unit_fill_propensity,
@@ -89,7 +94,7 @@ def test_joint_receipt_weights_and_sparse_fallback() -> None:
             np.array([-1, np.nan, 249.99, 250, 1000, 0, 0, 0]),
             np.array([0, 0, 0.99, 0, 0, 1, 1.3, 2]),
         ),
-        [1.5, 1.5, 1.5, 1, 0.5, 0.5, 0.5, 1],
+        [1.5, 1.5, 1.5, 1, 0.5, 0.5, 0.5, 0.5],
     )
     record = propensity.record()
     json.dumps(record, allow_nan=False)
@@ -101,6 +106,28 @@ def test_joint_receipt_weights_and_sparse_fallback() -> None:
     assert record["bands"][-1]["fallback"] == "above_gross_limit"
     with pytest.raises(ValueError, match="positive and finite"):
         replace(propensity, factors=(0.0,) * 24)
+
+
+def test_units_above_the_gross_limit_never_outrank_lower_income_units() -> None:
+    # Receipt .4 under 100% and .6 at 100-130%, so the factors are .8 and 1.2
+    # and the empty 130-200% cell takes the floor of .8. A factor of 1 above
+    # 200% would rank those units ahead of the measured under-100% units.
+    rows = _households(
+        [
+            *[_person("p", n, snap=1 if n < 2 else 2) for n in range(5)],
+            *[_person("q", n, ratio=1.1, snap=1 if n < 3 else 2) for n in range(5)],
+        ],
+        copies=1,
+    )
+    rows["SSUID"] = [f"h{i}" for i in range(len(rows))]
+    rows = _households(rows.to_dict("records"), copies=10)
+    propensity = _measure(rows)
+    factors = np.asarray(propensity.factors).reshape(4, 6)
+    np.testing.assert_allclose(factors[:3, 0], [0.8, 1.2, 0.8])
+    np.testing.assert_allclose(factors[3], factors[:3].min(axis=0))
+    assert factors[3, 0] == pytest.approx(0.8)
+    assert (factors[3] <= factors[:3]).all()
+    assert propensity.record()["bands"][18]["fallback"] == "above_gross_limit"
 
 
 def test_households_split_by_december_residence_and_sum_members() -> None:
@@ -179,6 +206,19 @@ def test_measurement_requires_both_state_limits() -> None:
     assert snap_bbce_measurement_state_fips(assets, gross) == (11,)
 
 
+def _with_reported_inputs(person: pd.DataFrame) -> pd.DataFrame:
+    """Add each required input a test leaves out: zero income, no head, related."""
+    defaults: dict[str, object] = dict.fromkeys(SNAP_FILL_INCOME_COLUMNS, 0.0)
+    defaults["is_household_head"] = False
+    defaults["is_related_to_head_or_spouse"] = True
+    for name in SOCIAL_SECURITY_COMPONENTS:
+        if f"{name}_reported" not in person:
+            defaults[name] = 0.0
+    return person.assign(
+        **{column: value for column, value in defaults.items() if column not in person}
+    )
+
+
 def _frame(person: pd.DataFrame) -> Frame:
     households = np.unique(person["person_household_id"])
     units = np.unique(person["person_spm_unit_id"])
@@ -228,11 +268,13 @@ def test_spm_units_take_their_household_liquid_assets() -> None:
         )
     )
     np.testing.assert_allclose(
-        us_snap_unit_fill_propensity(_frame(person), propensity), [2 / 3, 4 / 3, 4 / 3]
+        us_snap_unit_fill_propensity(_frame(_with_reported_inputs(person)), propensity),
+        [2 / 3, 4 / 3, 4 / 3],
     )
     with pytest.raises(ValueError, match="imputed asset columns"):
         us_snap_unit_fill_propensity(
-            _frame(person.drop(columns=["bond_assets"])), propensity
+            _frame(_with_reported_inputs(person.drop(columns=["bond_assets"]))),
+            propensity,
         )
 
 
@@ -268,7 +310,7 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
             "eitc": [999, 999],
         }
     )
-    frame = _frame(person).with_columns(
+    frame = _frame(_with_reported_inputs(person)).with_columns(
         "spm_unit",
         snap_gross_income=100_000,
         snap_net_income=80_000,
@@ -302,7 +344,7 @@ def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
         }
     )
     np.testing.assert_allclose(
-        us_snap_unit_income_ratio(_frame(person)),
+        us_snap_unit_income_ratio(_frame(_with_reported_inputs(person))),
         [
             9_000 / thresholds[10, 0],
             11_000 / thresholds[1, 1],
@@ -310,3 +352,108 @@ def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
             9_000 / thresholds[9, 0],
         ],
     )
+
+
+def test_thresholds_are_the_2024_census_table() -> None:
+    # Each unit's income equals its published threshold, so every ratio is 1.
+    units = [
+        ([30], 16_320),  # one person under 65
+        ([70], 15_045),  # one person 65 or older
+        ([30, 5], 21_621),  # two people, head under 65, one child
+        ([70, 10], 21_540),  # two people, head 65 or older, one child
+        ([70, 68], 18_961),  # two people, head 65 or older, no child
+        ([70, 40, 40], 24_537),  # three people, no child: head age is moot
+        ([40, 9, 7], 25_273),  # three people, two children
+        ([40, 38, 9, 7], 31_812),  # four people, two children
+        ([50, *[30] * 7, 9], 69_810),  # nine people, one child
+        ([45, *[9] * 9], 60_645),  # ten people, eight or more children
+    ]
+    rows = []
+    for unit, (ages, threshold) in enumerate(units, start=1):
+        for member, age in enumerate(ages):
+            rows.append(
+                {
+                    "person_household_id": unit,
+                    "person_spm_unit_id": unit * 10,
+                    "person_tax_unit_id": unit + 1_000,
+                    "person_family_id": unit + 3_000,
+                    "age": age,
+                    "is_household_head": member == 0,
+                    "is_related_to_head_or_spouse": True,
+                    "employment_income_before_lsr": threshold if member == 0 else 0,
+                }
+            )
+    person = pd.DataFrame(rows)
+    person["person_id"] = np.arange(len(person)) + 1
+    person["person_marital_unit_id"] = person["person_id"] + 4_000
+    np.testing.assert_allclose(
+        us_snap_unit_income_ratio(_frame(_with_reported_inputs(person))),
+        np.ones(len(units)),
+    )
+
+
+def test_threshold_cells_are_filled_exactly_where_a_unit_can_reach() -> None:
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    table = fill._POVERTY_THRESHOLDS_2024
+    assert table.shape == (11, 9)
+    sizes = [*range(1, 10), 1, 2]
+    for row, size in enumerate(sizes):
+        reachable = np.arange(9) < size
+        assert (np.isfinite(table[row]) == reachable).all(), row
+        assert (table[row, reachable] > 10_000).all(), row
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "employment_income_before_lsr",
+        "self_employment_income_before_lsr",
+        "taxable_ira_distributions",
+        "veterans_benefits",
+        "age",
+        "is_household_head",
+        "is_related_to_head_or_spouse",
+    ],
+)
+def test_unit_income_refuses_a_missing_person_input(column) -> None:
+    assert column in SNAP_FILL_PERSON_INPUT_COLUMNS
+    person = _with_reported_inputs(
+        pd.DataFrame(
+            {
+                "person_id": [1],
+                "person_household_id": [1],
+                "person_spm_unit_id": [10],
+                "person_tax_unit_id": [1_001],
+                "person_family_id": [3_001],
+                "person_marital_unit_id": [4_001],
+                "age": [40],
+            }
+        )
+    )
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(person)), [0])
+    with pytest.raises(ValueError, match=column):
+        us_snap_unit_income_ratio(_frame(person.drop(columns=[column])))
+
+
+def test_unit_income_needs_each_social_security_component_by_either_name() -> None:
+    person = _with_reported_inputs(
+        pd.DataFrame(
+            {
+                "person_id": [1],
+                "person_household_id": [1],
+                "person_spm_unit_id": [10],
+                "person_tax_unit_id": [1_001],
+                "person_family_id": [3_001],
+                "person_marital_unit_id": [4_001],
+                "age": [70],
+                "social_security_survivors_reported": [15_045.0],
+            }
+        )
+    )
+    assert "social_security_survivors" not in person
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(person)), [1])
+    with pytest.raises(ValueError, match="social_security_disability"):
+        us_snap_unit_income_ratio(
+            _frame(person.drop(columns=["social_security_disability"]))
+        )
