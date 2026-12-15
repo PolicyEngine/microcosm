@@ -99,7 +99,7 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # uc_housing_costs_claim after uc_limited_capability; and microcosm#1765
     # frs_year_aging after frs_annual_income_spells, and
     # scottish_council_tax_level after it; and microcosm#2040
-    # tv_licence_holding after pension_credit_take_up.
+    # tv_licence_holding just after pension_credit_take_up.
     assert len(expected) == 68
     assert "frs_brma" not in expected
     assert "regional_home_values" not in expected

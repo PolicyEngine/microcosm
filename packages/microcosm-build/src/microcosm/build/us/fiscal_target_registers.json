@@ -474,7 +474,15 @@
         },
         {
           "measure_id": "income_tax_liability_amount",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\" (A06500 in Historic Table 2 and the",
+            "district file): tax before credits less the nonrefundable credits, before",
+            "any refundable credit and without the Schedule 2 Part II taxes. No single",
+            "locked-engine variable carries it, so the release tool computes it from two",
+            "(soi_difference_concepts). The engine's income_tax differs: it nets",
+            "refundable credits and adds the net investment income tax (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_amount",
@@ -739,7 +747,11 @@
         },
         {
           "measure_id": "income_tax_liability_returns",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "N06500, returns with income tax after credits: the same concept as the",
+            "A06500 amount row (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_returns",
@@ -1004,10 +1016,6 @@
           "variable": "tax_exempt_interest_income"
         },
         {
-          "soi_variable": "income_tax",
-          "variable": "income_tax"
-        },
-        {
           "soi_variable": "income_tax_before_credits",
           "variable": "income_tax_before_credits"
         },
@@ -1182,6 +1190,74 @@
           "base_variables": [
             "rental_income",
             "farm_rent_income"
+          ]
+        }
+      ]
+    },
+    "soi_difference_concepts": {
+      "description": [
+        "SOI concepts that no single locked PolicyEngine-US variable carries (microcosm#1539).",
+        "Each maps to a minuend and a subtrahend, and a tax unit's value follows Form 1040's",
+        "rule for a line that subtracts one amount from another: the minuend less the",
+        "subtrahend, floored at zero, rounded to whole dollars",
+        "(fiscal_targets.soi_difference_concept_values). The release tool",
+        "(tools/build_us_fiscal_refresh_release.py) materializes that value. A concept here",
+        "is never also a soi_variables key."
+      ],
+      "key": "soi_variable",
+      "value": [
+        "minuend",
+        "subtrahend"
+      ],
+      "entries": [
+        {
+          "soi_variable": "income_tax_after_nonrefundable_credits",
+          "minuend": "income_tax_before_credits",
+          "subtrahend": "income_tax_non_refundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\", A06500 and N06500 in Historic Table 2 and the",
+            "district file. SOI's guides place it at Form 1040 line 22 for TY2021 through",
+            "TY2023, line 13 for TY2018 and line 56 for TY2017: income tax before credits",
+            "(A05800, line 18) less total tax credits (A07100, line 21), which leave out the",
+            "earned income credit and the refundable education credit, floored at zero. In the",
+            "TY2023 Historic Table 2 file, A05800 - A07100 falls short of A06500 by $1.48M of",
+            "$2,115.09B nationally, by at most $0.40M in any AGI class and by at most $0.31M",
+            "in any state or other area (TY2022: $1.75M of $2,105.35B, $0.38M and $0.33M),",
+            "as line 22's zero floor makes it. In 9 of the TY2023 file's 594 cells it exceeds",
+            "A06500 by more than the file's rounding, by at most $0.21M, which the floor",
+            "cannot produce (TY2022: no cell). So the concept comes before every refundable",
+            "credit and leaves out the Schedule 2 Part II taxes (line 23). The evidence is",
+            "experiments/1539-soi-income-tax-after-credits-receipts.md.",
+            "In policyengine-us 2.180.7 line 18 is income_tax_before_credits and line 21's",
+            "credits are income_tax_non_refundable_credits, read before the engine caps them",
+            "at the tax. The register reads the uncapped credits on purpose.",
+            "income_tax_capped_non_refundable_credits equals min(income_tax_before_credits,",
+            "income_tax_non_refundable_credits) only in exact arithmetic: the engine computes",
+            "it as credits - (credits - min(tax, credits)) in float32, so where the credits",
+            "exceed twice the tax, tax before credits less the capped credits can miss zero by",
+            "up to half a float32 step of the credits, and when it lands above zero it counts",
+            "a unit that owes nothing as a return with tax. max(tax - credits, 0) is positive",
+            "exactly when the engine's tax exceeds its credits. The engine also limits most",
+            "credits one by one to the tax that earlier credits leave (the *_credit_limit",
+            "variables), in float32, so credits that use up the tax can still leave a residue",
+            "of a few float32 steps of the tax. Rounding to whole dollars, which Form 1040's",
+            "instructions allow, clears any residue under $0.50, which is at least three",
+            "float32 steps wherever tax before credits is under $2.09M.",
+            "income_tax_before_refundable_credits adds the net investment income tax, the",
+            "recapture of investment credit, unreported payroll tax and the qualified",
+            "retirement penalty to tax before credits less the capped credits, and income_tax",
+            "then subtracts the refundable credits. The engine scenario test",
+            "test_us_soi_income_tax_concept pins those identities and the cap. Two gaps",
+            "between the engine and SOI's columns run in opposite directions. The engine has",
+            "no variable for the excess advance premium tax credit repayment (A05780, $7.57B",
+            "in TY2023, 0.36% of A06500), which SOI's income tax before credits includes with",
+            "the AMT (Schedule 2 line 3), so the engine's line 22 misses up to that amount.",
+            "And its nonrefundable credits leave out the general business credit, the",
+            "prior-year minimum tax credit, the adoption credit and the mortgage interest",
+            "credit, which A07100 includes. A07100 less the seven credits the TY2023 file",
+            "itemizes (A07300, A07180, A07230, A07240, A07225, A07262, A07265) leaves $12.90B,",
+            "0.61% of A06500 and an upper bound on those four, so the engine's line 22 can",
+            "exceed SOI's by up to that amount where its other credits match SOI's."
           ]
         }
       ]

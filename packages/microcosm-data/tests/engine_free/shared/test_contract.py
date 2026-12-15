@@ -1859,7 +1859,9 @@ def test_us_release_rejects_bad_critical_target_fit(release_dir: Path) -> None:
         validate_release_dir(release_dir)
 
     failures = "\n".join(excinfo.value.failures)
-    assert "federal income tax liability amount" in failures
+    assert (
+        "federal income tax after nonrefundable credits (Form 1040 line 22)" in failures
+    )
     assert "relative_error=-0.650806" in failures
 
 
