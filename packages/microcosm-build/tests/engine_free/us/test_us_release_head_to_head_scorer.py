@@ -1906,12 +1906,17 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
     assert payload["terminal_battery"]["head_to_head_comparable"] is True
 
 
+@pytest.mark.parametrize("workers", [1, 2])
 @pytest.mark.parametrize("population", ["filers", "all-tax-units"])
 def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
-    monkeypatch, tmp_path, capsys, population
+    monkeypatch, tmp_path, capsys, population, workers
 ):
     module = _load_head_to_head_module()
+    start_worker = module._initialize_slice_worker
     _parallel_fixture(module, monkeypatch)
+    started: list[tuple] = []
+    monkeypatch.setattr(module, "_initialize_slice_worker", start_worker)
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool(started))
     seen = []
     materialize = module.release._materialize_target_frame_and_rows
 
@@ -1932,11 +1937,15 @@ def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
         str(prefix),
         "--congressional-district-vintage-crosswalk",
         "/fixture/crosswalk.parquet",
+        "--workers",
+        str(workers),
     ]
     if population != "filers":
         args.extend(["--soi-population", population])
     assert module.main(args) == 0
-    assert seen == [population] * 4
+    # Two one-target chunks for each artifact, in this process or in a pool.
+    assert len(seen) >= 4 and set(seen) == {population}
+    assert len(started) == (2 if workers > 1 else 0)
     assert (
         json.loads(prefix.with_suffix(".json").read_text())["yardstick"][
             "soi_population"

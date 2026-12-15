@@ -505,33 +505,101 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     release._with_local_ssi_medicaid_take_up = release._with_local_aca_take_up = stage
     monkeypatch.setattr(check, "_release_tool", lambda: release)
     monkeypatch.setattr(check, "household_agi", agi)
-    assert (
-        check.main(
-            [
-                "--h5",
-                str(staging),
-                "--feed",
-                str(feed),
-                "--expect-feed-sha256",
-                hashlib.sha256(b"fixture").hexdigest(),
-                "--batch",
-                "1",
-                "--out",
-                str(out),
-                "--seed",
-                "42",
-                "--hh-chunk",
-                "2",
-            ]
-        )
-        == 0
-    )
+    arguments = [
+        "--h5",
+        str(staging),
+        "--feed",
+        str(feed),
+        "--expect-feed-sha256",
+        hashlib.sha256(b"fixture").hexdigest(),
+        "--batch",
+        "1",
+        "--out",
+        str(out),
+        "--seed",
+        "42",
+        "--hh-chunk",
+        "2",
+    ]
+    assert check.main(arguments) == 0
     assert calls == ["seed", ("ssi", (feed, ())), ("aca", (feed, ())), "agi"]
     report = json.loads(out.read_text())
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
     assert report["expect_feed_sha256"] == report["feed_sha256"]
     assert report["seed"] == 42
+
+    def replace_feed(path, compiled):
+        path.write_bytes(b"newer feed")
+        return "aca", compiled
+
+    release.acs_local_aca_take_up_targets = replace_feed
+    with pytest.raises(SystemExit, match="changed while this check was reading it"):
+        check.main(arguments)
+
+
+def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(check) -> None:
+    """R2 also compiles county facts and ladder populations; the pre-check does
+    not. Those rows must leave the take-up targets as they are."""
+    import build_us_fiscal_refresh_release as builder
+
+    release = check._release_tool()
+
+    def spec(name, value, level, **metadata):
+        metadata["ledger_geography_level"] = level
+        return SimpleNamespace(name=name, value=value, metadata=metadata)
+
+    # Two roles can fill one ACA table, and each table takes one row a state.
+    one_role_a_table = {
+        table: role for role, table in builder.US_ACA_TARGET_ROLE_TABLES.items()
+    }
+    roles = [builder.US_MEDICAID_ENROLLMENT_TARGET_ROLE, *one_role_a_table.values()]
+    main = [
+        spec(
+            f"{role}.{state}", 10.0 * state, "state", state_fips=state, target_role=role
+        )
+        for role in roles
+        for state in (1, 6)
+    ]
+    for band in builder.US_SSI_TAKE_UP_AGE_TARGETS:
+        main.append(
+            spec(
+                f"ssi.{band.key}",
+                5.0,
+                "country",
+                target_role=builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
+                age_lower_bound=band.minimum_age or 0,
+                age_upper_bound=(
+                    float("inf") if band.maximum_age is None else band.maximum_age + 1
+                ),
+            )
+        )
+    added = [
+        spec(f"{role}.county", 3.0, "county", state_fips=1, target_role=role)
+        for role in roles
+    ]
+    added += [
+        spec("ssi.county", 2.0, "county", state_fips=1, target_role="ssi_recipients"),
+        spec("population.state", 9.0, "state", state_fips=1, target_role="population"),
+    ]
+
+    def targets(specs):
+        compiled = (SimpleNamespace(specs=tuple(specs)), ({"state": "44"},))
+        ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
+            "unread", compiled=compiled
+        )
+        aca = release.acs_local_aca_take_up_targets("unread", compiled=compiled)
+        tables = aca["target_tables"]
+        return (
+            ssi_medicaid["ssi_band_targets"],
+            ssi_medicaid["medicaid_state_targets"].to_dict("records"),
+            ssi_medicaid["medicaid_substitutions"],
+            {name: table.to_dict("records") for name, table in tables.items()},
+        )
+
+    precheck = targets(main)
+    assert len(precheck[0]) == 3 and len(precheck[1]) == 2 and precheck[3]
+    assert targets([*main, *added]) == precheck
 
 
 def test_feed_pin_refuses_mismatch_before_staging_load(check, tmp_path):

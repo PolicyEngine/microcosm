@@ -670,6 +670,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         aca = release.acs_local_aca_take_up_targets(args.feed, compiled=compiled)
         del compiled, surface
+        if release._sha256(county_surface.feed_path(args.feed)) != feed_sha256:
+            raise SystemExit(
+                f"The feed {args.feed} changed while this check was reading it."
+            )
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
         frame, _ = release._with_local_ssi_medicaid_take_up(
             frame,

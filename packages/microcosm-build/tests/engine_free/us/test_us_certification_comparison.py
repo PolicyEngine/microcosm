@@ -247,10 +247,16 @@ def test_a_kept_scorecard_is_reused_only_when_it_scored_the_same_inputs(
         {"crosswalk": "4" * 64},
         {"age_targets": False},
         {"allow_unaged_dollar_targets": True},
+        {"soi_population": "all-tax-units"},
         {"microcosm_commit": "e" * 40},
     ):
         kept.write_text(json.dumps(scorecard(**changed)))
         assert reusable_scorecard(kept, expected=SCORECARD_IDENTITY) is None, changed
+    # A scorecard written before the choice was recorded names no population.
+    unrecorded = scorecard()
+    del unrecorded["yardstick"]["soi_population"]
+    kept.write_text(json.dumps(unrecorded))
+    assert reusable_scorecard(kept, expected=SCORECARD_IDENTITY) is None
     kept.write_text('{"schema_version"')
     assert reusable_scorecard(kept, expected=SCORECARD_IDENTITY) is None
 

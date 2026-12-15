@@ -12174,6 +12174,29 @@ def test_legacy_pe_flat_h5_loads_entity_frame(
     )
 
 
+@pytest.mark.parametrize("draws", [[[0.1, 0.2]], [0.1, 0.2, 0.3, 0.4, 0.5]])
+def test_legacy_pe_flat_h5_refuses_an_unreadable_aca_input(tmp_path, draws) -> None:
+    """Skipping the column would make the file look older than the price response."""
+    scorer = _load_scorer_module()
+    h5_path = tmp_path / "legacy.h5"
+    one = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+    columns = {
+        "person_id": [1, 2],
+        **{f"person_{entity}_id": [1, 1] for entity in one},
+        **{f"{entity}_id": [1] for entity in one},
+        "household_weight": [100.0],
+    }
+    with h5py.File(h5_path, "w") as h5:
+        for name, values in columns.items():
+            h5[f"{name}/{scorer.release.PERIOD}"] = np.asarray(values)
+    entities = {"aca_take_up_draw": "tax_unit"}
+    scorer._load_legacy_pe_flat_frame(h5_path, variable_entity_by_name=entities)
+    with h5py.File(h5_path, "a") as h5:
+        h5[f"aca_take_up_draw/{scorer.release.PERIOD}"] = np.asarray(draws)
+    with pytest.raises(ValueError, match="cannot be read: aca_take_up_draw"):
+        scorer._load_legacy_pe_flat_frame(h5_path, variable_entity_by_name=entities)
+
+
 def test_legacy_pe_flat_h5_drops_zero_weight_households(
     tmp_path,
 ) -> None:

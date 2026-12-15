@@ -292,7 +292,8 @@ def checked_crosswalk(recorded: Mapping[str, Any] | None, *, default: Path) -> P
 
 
 def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """What a scorecard scored: the two H5s, the registry's inputs and the code."""
+    """What a scorecard scored: the two H5s, the registry's inputs, the tax units
+    its IRS SOI rows count, and the code."""
 
     registry = payload["yardstick"]["fiscal_registry"]
     artifacts = payload["artifacts"]
@@ -305,6 +306,7 @@ def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "age_targets": registry["age_targets"],
         "allow_unaged_dollar_targets": registry["allow_unaged_dollar_targets"],
+        "soi_population": payload["yardstick"]["soi_population"],
         "microcosm_commit": registry["environment"]["microcosm_commit"],
     }
 

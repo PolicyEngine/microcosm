@@ -23,6 +23,7 @@ import pandas as pd
 from microcosm.calibrate import score_targets
 from microcosm.calibrate.diagnostics import write_calibration_diagnostics
 from microcosm.calibrate.solve import CalibrationResult
+from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
 
 
 def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
@@ -31,9 +32,9 @@ def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
         choices=("filers", "all-tax-units"),
         default="filers",
         help=(
-            "Score IRS SOI counts and amounts for filers (default). For older "
-            "artifacts missing voluntary filing or ACA take-up inputs, use "
-            "all-tax-units to include nonfilers in every SOI comparison."
+            "Score IRS SOI counts and amounts for filers (default). For an older "
+            "artifact without the voluntary filing flag or the ACA take-up flag, "
+            "use all-tax-units to include nonfilers in every SOI comparison."
         ),
     )
 
@@ -301,6 +302,15 @@ def _load_legacy_pe_flat_frame(
         table_columns[entity][name] = values
         if note == "inferred_by_unique_row_count":
             inferred_unknown_columns.setdefault(entity, []).append(name)
+
+    unread = {item["column"] for item in skipped_columns} & {*ACA_PRICE_RESPONSE_INPUTS}
+    if unread:
+        # The filing check reads a file with none of these as older than the
+        # price response, so a column that failed to load cannot be left out.
+        raise ValueError(
+            "legacy flat H5 has ACA price-response inputs that cannot be read: "
+            f"{', '.join(sorted(unread))}"
+        )
 
     missing_weight = "household_weight" not in table_columns["household"]
     if missing_weight:

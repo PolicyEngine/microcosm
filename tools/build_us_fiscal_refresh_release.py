@@ -26183,8 +26183,8 @@ def _score_against_comparison_build(
     the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
     Without it, the tool's own command scores in a separate process, under
     the tool's 20 GiB check of that process's own peak. A rerun reuses a
-    kept scorecard that scored the same two H5s, feed, crosswalk and target
-    options at this commit. The scorecard is copied
+    kept scorecard that scored the same two H5s, feed, crosswalk, target
+    options and filing units at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
     the returned record names the build compared with, the scorecard's
     digest and its losses; the certification record's ``comparison`` names
@@ -26210,6 +26210,7 @@ def _score_against_comparison_build(
         ),
         "age_targets": comparison.age_targets,
         "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
+        "soi_population": "filers",
         "microcosm_commit": certification.commit,
     }
     kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY
