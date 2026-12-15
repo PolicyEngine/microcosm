@@ -451,10 +451,12 @@ from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
 )
 from microcosm.build.us_runtime.input_mass import (
+    us_input_mass_on_summed_terms,
     us_input_mass_parity_gate,
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_on_reference_terms,
+    us_nonzero_shares_on_summed_terms,
 )
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
@@ -13445,12 +13447,17 @@ def _ecps_parity_gate(
 #                          -58.1% and Table 2.1 -63.6%), not a reference
 #                          defect. No exclusion, by adjudication.
 # microcosm#2088 addition (same doctrine, measured on the 5% household sample
-# of the build at d005d5cfe, 15 December 2026; reference = live-default 57k
-# c2065b64, +/-50%):
+# of the build at d005d5cfe, 15 December 2026; reference = c2065b64, the
+# release of 1 July 2026, the live default when Build H chose it; +/-50%):
 #   non_qualified_dividend_income ref $101.264B band [$50.632B, $151.896B]
 #                          SOI Table 1.4 ordinary less qualified dividends
 #                          ~$200.96B@2024 -> ABOVE the upper edge; cannot
 #                          pass truthfully -> excluded.
+# microcosm#2088 summed columns: the gate compares
+# long_term_capital_gains_before_response as long-term plus short-term gains
+# on both sides (US_INPUT_MASS_SUMMED_COLUMNS, us_runtime/input_mass.py),
+# because the targets bind only that sum. The short_term_capital_gains entry
+# stays, so the short-term column is not also graded alone.
 US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
     "rental_income": (
         "Identified by the ACTIVE registry: irs_soi ht2 "
@@ -13548,7 +13555,11 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "term gain/loss legs land as Ledger targets — a new target pins the "
         "dimension but does not itself validate the incumbent parity reference, "
         "so the entry is re-decided on that build's receipts, the farm-entry "
-        "pattern."
+        "pattern. The gate grades the pinned sum instead: "
+        "US_INPUT_MASS_SUMMED_COLUMNS compares "
+        "long_term_capital_gains_before_response as long-term plus short-term "
+        "gains on both sides (PolicyEngine/microcosm#2088), so this entry only "
+        "keeps the short-term column from being graded alone."
     ),
     "estate_income": (
         "Identified by SOI Table 1.4 estate/trust net income (income leg "
@@ -13592,8 +13603,8 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "Identified by SOI Pub 1304 Table 1.4 TY2023 (23in14ar.xls): ordinary "
         "dividends ($548.20B@2024) and qualified dividends ($347.24B@2024) are "
         "compiled national targets, so the solve pins non-qualified dividends "
-        "near their difference, ~$200.96B@2024. The live-default reference "
-        "(c2065b64) carries $101.264B on this column, near the TY2022 "
+        "near their difference, ~$200.96B@2024. The reference (c2065b64, the "
+        "release of 1 July 2026) carries $101.264B on this column, near the TY2022 "
         "difference that the 27 November build fit (Historic Table 2 TY2022: "
         "$457.4B less $346.6B, ~$110.8B@2024; that build exported +19.1% "
         "here). The +/-50% band's upper edge ($151.896B) sits BELOW the "
@@ -19154,11 +19165,17 @@ def _release_dry_run_checks(
             reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
         )
         input_variables = _engine_input_variables()
-        candidate_totals = us_input_mass_totals(base_frame, columns=input_variables)
+        # The preview reads each summed column as its sum on both sides, as the
+        # gate does (US_INPUT_MASS_SUMMED_COLUMNS, microcosm#2088).
+        candidate_totals = us_input_mass_on_summed_terms(
+            us_input_mass_totals(base_frame, columns=input_variables)
+        )
         reference_totals = (
             candidate_totals
             if reference_frame is None
-            else us_input_mass_totals(reference_frame, columns=input_variables)
+            else us_input_mass_on_summed_terms(
+                us_input_mass_totals(reference_frame, columns=input_variables)
+            )
         )
         check = export_input_mass_check(
             gate_failures=gate.failures,
@@ -19172,8 +19189,8 @@ def _release_dry_run_checks(
                 ),
             ),
             reference_totals=reference_totals,
-            candidate_nonzero_shares=us_nonzero_shares(
-                base_frame, columns=input_variables
+            candidate_nonzero_shares=us_nonzero_shares_on_summed_terms(
+                us_nonzero_shares(base_frame, columns=input_variables)
             ),
             reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
             relative_tolerance=args.input_mass_relative_tolerance,
