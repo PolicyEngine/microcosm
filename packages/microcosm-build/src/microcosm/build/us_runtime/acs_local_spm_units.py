@@ -104,7 +104,7 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -378,18 +378,14 @@ def split_acs_adult_nonrelative_spm_units(
             "must be alone in their tax unit."
         )
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    updated = person.copy()
+    # Only the person membership column and the spm_unit ids change; every
+    # other table and column keeps the input's memory, and the weights,
+    # strata, mass log and metadata are carried.
+    updated = copy_for_pandas_writes(person)
     updated[_SPM_MEMBERSHIP] = after
-    tables["person"] = updated
-    tables["spm_unit"] = pd.DataFrame({_SPM_ID: np.unique(after)})
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    result = frame.replace_tables(
+        person=updated,
+        spm_unit=pd.DataFrame({_SPM_ID: np.unique(after)}),
     )
 
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
