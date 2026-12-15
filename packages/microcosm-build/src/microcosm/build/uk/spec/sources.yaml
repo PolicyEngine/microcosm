@@ -3017,7 +3017,7 @@ stages:
     region_share_resource: hmrc_spi_table_3_11_regional_top_range_rows.json
     region_share_period: 2023
     region_share: 'each region-tier area''s Table 3.11 taxpayers N and total income Y from GBP 200,000; a Pareto tail from 200,000 with index a = m / (m - 200,000), m = Y / N; the area''s band taxpayers N x ((200,000 / lower) ** a - (200,000 / upper) ** a), the open band without the upper term; a region''s share is its band taxpayers over the twelve areas'' sum'
-    sex_age_share: 'SPI 2023-24 FACT-weighted national share of the band by sex and age band, composites at their drawn ages; a record without a sex is left out'
+    sex_age_share: 'SPI 2023-24 FACT-weighted national share of the band by sex, every record with a sex counted, composites included, times within the sex the FACT-weighted share by age band of the sex''s records that publish an age band (never a composite); a sex with fewer than 20 such records in the band adds the bands below it, nearest first, down to the first band, until it has that many; a record without a sex is left out'
     tape_preparation: 'as hmrc_spi_income_spine prepares the tape: its stage-1 seed and draw_spi_donor_ages_by_population'
     tape_preparation_seed: 42
     seed: 3

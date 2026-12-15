@@ -229,8 +229,14 @@ the band over the twelve areas' sum (vendored as
 `uk/hmrc_spi_table_3_11_regional_top_range_rows.json`). On those shares London
 holds 37% of the 200k-500k band's carriers and 56% of the 2m-and-over band's,
 and Wales and Northern Ireland together 3% and 0.4%. The tape gives each
-band's national FACT-weighted split by sex and age band, composites at their
-drawn ages. A cell's target share (region share times sex and age band share)
+band's national FACT-weighted split by sex, composites included, since HMRC
+forms each composite within one sex. Within a sex, the split by age band reads
+only the records that publish an age band. A composite publishes none, and the
+age the income stage draws for it follows its State Pension receipt, which a
+composite shows when any of its members had one; read at those ages, the
+composites would seat mostly pension-age carriers in the top bands. A sex with
+fewer than 20 such records in a band adds the bands below it, nearest first,
+until it has 20. A cell's target share (region share times sex and age band share)
 is divided by the candidates' household weight in the cell within the
 geographic clone, so each cell is seated in proportion to its target share,
 and within a cell each candidate by its household weight. The copy starts at

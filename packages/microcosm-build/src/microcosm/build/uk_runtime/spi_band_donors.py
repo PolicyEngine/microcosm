@@ -22,7 +22,14 @@ region-tier area's taxpayers and total income from GBP 200,000 and no finer
 split, so each area's incomes above the threshold are taken as a Pareto tail
 with the area's published mean, and a region's share of a band is its tail's
 taxpayers in the band over the twelve areas' sum. The tape gives each band's
-national split by sex and age band, composites at their drawn ages. A cell's
+national split by sex, composites included, as HMRC forms each composite
+within one sex. Within a sex, the split by age band reads only the records
+that publish an age band. A composite publishes none, and the age the income
+stage draws for it follows its State Pension receipt, which a composite shows
+when any of its members had one; read at those ages, the composites would seat
+mostly pension-age carriers in the top bands. A sex with too few records that
+publish an age band in a band adds the bands below it, nearest first
+(:data:`SPI_INCOME_BAND_AGE_SPLIT_MINIMUM_RECORDS`). A cell's
 target share of a band, the region's share times the sex and age band's, is
 divided by the candidates' household weight in the cell, so each cell is
 seated in proportion to its target share whatever the frame holds there, and
@@ -147,9 +154,10 @@ SPI_INCOME_BAND_FUNDING_STRATA: tuple[str, ...] = ("region",)
 SPI_INCOME_BAND_DONOR_SEED = 3
 #: The tape is prepared exactly as ``hmrc_spi_income_spine`` prepares it (its
 #: stage-1 seed and its ONS age draw), so the propensity table and the income
-#: stage's band pools read one set of donor ages. It matters for the records
-#: the tape publishes no age band for (the composites) and for State Pension
-#: recipients, whom the age draw keeps at or above State Pension age.
+#: stage's band pools read one set of donor records. The propensity reads a
+#: record's age band only where the tape publishes one, so the age draw, which
+#: places every State Pension recipient at or above State Pension age, does
+#: not move it (microcosm#1879).
 SPI_INCOME_BAND_DONOR_TAPE_SEED = 42
 SPI_INCOME_BAND_DONOR_TAPE_PREPARATION = (
     "as hmrc_spi_income_spine prepares the tape: its stage-1 seed and "
@@ -188,9 +196,19 @@ SPI_INCOME_BAND_REGION_SHARE = (
     "(200,000 / upper) ** a), the open band without the upper term; a region's "
     "share is its band taxpayers over the twelve areas' sum"
 )
+#: The fewest records that publish an age band from which one sex's age split
+#: in a band is read. A sex with fewer in the band adds the bands below it,
+#: nearest first, down to the first band. The income stage's band pools narrow
+#: to an age band at the same count (SPI_SPINE_BAND_DONOR_AGE_POOL_MINIMUM).
+SPI_INCOME_BAND_AGE_SPLIT_MINIMUM_RECORDS = 20
 SPI_INCOME_BAND_SEX_AGE_SHARE = (
-    f"SPI {SPI_DONOR_VINTAGE} FACT-weighted national share of the band by sex and "
-    "age band, composites at their drawn ages; a record without a sex is left out"
+    f"SPI {SPI_DONOR_VINTAGE} FACT-weighted national share of the band by sex, "
+    "every record with a sex counted, composites included, times within the sex "
+    "the FACT-weighted share by age band of the sex's records that publish an "
+    "age band (never a composite); a sex with fewer than "
+    f"{SPI_INCOME_BAND_AGE_SPLIT_MINIMUM_RECORDS} such records in the band adds "
+    "the bands below it, nearest first, down to the first band, until it has "
+    "that many; a record without a sex is left out"
 )
 SPI_INCOME_BAND_DONOR_PROPENSITY = (
     "target share of the band in the candidate's region, sex and age band (the "
@@ -670,17 +688,34 @@ def spi_income_band_sex_age_shares(
     donor: pd.DataFrame,
     *,
     lower_bounds: Sequence[int] = SPI_INCOME_BAND_DONOR_LOWER_BOUNDS,
+    minimum_records: int = SPI_INCOME_BAND_AGE_SPLIT_MINIMUM_RECORDS,
 ) -> pd.DataFrame:
     """The tape's national FACT-weighted share of each band by sex and age band.
 
     ``donor`` is the prepared tape (:func:`prepare_spi_donor_table`): ``age``
-    drawn within the published range (a composite's from the population),
-    ``gender``, ``FACT`` and ``total_income`` (TEI + TII as published). Every
-    record in the band counts, whatever its region; a record without a sex is
-    left out and the band's other shares renormalised.
+    drawn within the published range, ``is_composite``, ``gender``, ``FACT``
+    and ``total_income`` (TEI + TII as published). Every record in the band
+    counts, whatever its region.
+
+    A band's share of a sex is the FACT share of every record in the band
+    with that sex, composites included: HMRC forms each composite within one
+    sex. Within a sex, the split by age band reads only the records that
+    publish an age band. A composite publishes none, and its drawn age follows
+    its State Pension receipt, which a composite shows when any of its members
+    had one (microcosm#1879). A sex with fewer than ``minimum_records`` such
+    records in the band adds the bands below it, nearest first, down to the
+    first band, until it has that many; its age split is then that of the
+    records from the lowest band added up to the band's own upper bound. A
+    record without a sex is left out and the band's other shares renormalised.
     """
 
-    required = ("age", "gender", "FACT", "total_income")
+    if (
+        isinstance(minimum_records, bool)
+        or not isinstance(minimum_records, int)
+        or minimum_records <= 0
+    ):
+        raise ValueError("minimum_records must be a positive integer.")
+    required = ("age", "gender", "FACT", "total_income", "is_composite")
     missing = sorted(set(required) - set(donor.columns))
     if missing:
         raise ValueError(f"SPI band shares need donor columns {missing}.")
@@ -695,35 +730,63 @@ def spi_income_band_sex_age_shares(
             "weight": donor["FACT"].to_numpy(dtype=float),
         }
     )
+    sexed = frame["gender"].isin(_SPI_BAND_SEXES).to_numpy()
+    # Records whose age band the tape publishes: never a composite.
+    published_age = ~donor["is_composite"].to_numpy(dtype=bool)
+    record_band = frame["band"].to_numpy(dtype=float)
+    ascending = sorted(int(value) for value in lower_bounds)
     shares: list[dict[str, object]] = []
     for lower in lower_bounds:
-        in_band = frame["band"] == int(lower)
+        position = ascending.index(int(lower))
+        in_band = (frame["band"] == int(lower)).to_numpy()
         if not in_band.any():
             raise ValueError(
                 f"The SPI donor tape carries no record with total income from "
                 f"{lower}; the band cannot be reserved."
             )
-        weight = (
-            frame.loc[in_band & frame["gender"].isin(_SPI_BAND_SEXES)]
-            .groupby(["gender", "age_band"], sort=True)["weight"]
-            .sum()
+        sex_weight = (
+            frame.loc[in_band & sexed].groupby("gender", sort=True)["weight"].sum()
         )
-        weight = weight.loc[weight > 0.0]
-        total = math.fsum(weight.to_numpy(dtype=float))
-        if not total > 0.0:
+        sex_weight = sex_weight.loc[sex_weight > 0.0]
+        sex_total = math.fsum(sex_weight.to_numpy(dtype=float))
+        if not sex_total > 0.0:
             raise ValueError(
                 "The SPI donor tape carries no record with a sex and total "
                 f"income from {lower}; the band cannot be placed."
             )
-        shares.extend(
-            {
-                "gender": str(gender),
-                "age_band": int(age_band),
-                "band": int(lower),
-                "sex_age_share": float(value) / total,
-            }
-            for (gender, age_band), value in weight.items()
-        )
+        for gender, weight_of_sex in sex_weight.items():
+            aged = (
+                published_age
+                & (frame["gender"] == gender).to_numpy()
+                & (frame["weight"] > 0.0).to_numpy()
+            )
+            # Widen down from the band, nearest band first, until the sex has
+            # the minimum count of records that publish an age band.
+            start = position
+            while True:
+                pool = aged & np.isin(record_band, ascending[start : position + 1])
+                if int(pool.sum()) >= minimum_records or start == 0:
+                    break
+                start -= 1
+            age_weight = frame.loc[pool].groupby("age_band", sort=True)["weight"].sum()
+            age_total = math.fsum(age_weight.to_numpy(dtype=float))
+            if not age_total > 0.0:
+                raise ValueError(
+                    f"The SPI donor tape carries no {gender} record that publishes "
+                    f"an age band with total income from {ascending[0]}; the band "
+                    f"from {lower} cannot be placed by age."
+                )
+            sex_share = float(weight_of_sex) / sex_total
+            shares.extend(
+                {
+                    "gender": str(gender),
+                    "age_band": int(age_band),
+                    "band": int(lower),
+                    "sex_age_share": sex_share * (float(value) / age_total),
+                }
+                for age_band, value in age_weight.items()
+                if value > 0.0
+            )
     return pd.DataFrame(shares, columns=["gender", "age_band", "band", "sex_age_share"])
 
 

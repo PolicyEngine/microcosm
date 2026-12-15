@@ -483,6 +483,132 @@ def test_the_target_table_is_the_region_share_times_the_sex_and_age_share() -> N
         spi_income_band_propensity(thin, lower_bounds=BANDS)
 
 
+@settings(max_examples=300, deadline=None)
+@given(data=st.data())
+def test_the_age_split_reads_published_age_bands_and_widens_downward(data) -> None:
+    """Invented prepared tapes only (microcosm#1879). For any of them:
+
+    - a band's shares sum to one, and a sex's shares sum to the FACT share of
+      the band's records with that sex, composites included;
+    - no composite's drawn age moves any share;
+    - within a sex, the split by age band is the FACT split of the sex's
+      records that publish an age band, read from the band down to the
+      nearest lower band at which there are ``minimum_records`` of them, or
+      from the first band if there never are;
+    - a sex with no such record from the first band up refuses the band.
+    """
+
+    minimum = data.draw(st.integers(min_value=1, max_value=4))
+    edges = [*BANDS, 4_000_000]
+    ages = (20.0, 30.0, 50.0, 60.0, 67.0, 80.0)
+
+    def record(position: int) -> dict[str, object]:
+        return {
+            "total_income": float(
+                data.draw(st.integers(edges[position], edges[position + 1] - 1))
+            ),
+            "gender": data.draw(st.sampled_from(("MALE", "FEMALE", "UNKNOWN"))),
+            "is_composite": data.draw(st.booleans()),
+            "age": data.draw(st.sampled_from(ages)),
+            "FACT": data.draw(st.sampled_from((0.0, 1.0, 2.5, 40.0))),
+        }
+
+    rows = []
+    for position in range(len(BANDS)):
+        # Every band holds a weighted record with a sex, so none refuses as
+        # empty; whether it publishes an age band is drawn.
+        seed_row = record(position)
+        seed_row.update({"gender": "MALE", "FACT": 1.0})
+        rows.append(seed_row)
+    for _ in range(data.draw(st.integers(min_value=0, max_value=40))):
+        rows.append(record(data.draw(st.integers(0, len(BANDS) - 1))))
+    donor = pd.DataFrame(rows)
+    income = donor["total_income"].to_numpy()
+
+    expected: dict[tuple[int, str, int], float] | None = {}
+    for position, lower in enumerate(BANDS):
+        upper = edges[position + 1]
+        in_band = (income >= lower) & (income < upper)
+        sexed = donor.loc[in_band & donor["gender"].isin(["MALE", "FEMALE"])]
+        sex_weight = sexed.groupby("gender")["FACT"].sum()
+        sex_weight = sex_weight.loc[sex_weight > 0.0]
+        for gender, weight in sex_weight.items():
+            aged = (
+                ~donor["is_composite"]
+                & (donor["gender"] == gender)
+                & (donor["FACT"] > 0.0)
+            ).to_numpy()
+            start = position
+            while True:
+                pool = aged & (income >= edges[start]) & (income < upper)
+                if pool.sum() >= minimum or start == 0:
+                    break
+                start -= 1
+            if not pool.any():
+                expected = None
+                break
+            by_age = (
+                donor.loc[pool, "FACT"]
+                .groupby(age_band_lower_bound(donor.loc[pool, "age"].to_numpy()))
+                .sum()
+            )
+            for age_band, value in by_age.items():
+                expected[(lower, gender, int(age_band))] = (
+                    weight / sex_weight.sum() * value / by_age.sum()
+                )
+        if expected is None:
+            break
+
+    if expected is None:
+        with pytest.raises(ValueError, match="cannot be placed by age"):
+            spi_income_band_sex_age_shares(
+                donor, lower_bounds=BANDS, minimum_records=minimum
+            )
+        return
+    shares = spi_income_band_sex_age_shares(
+        donor, lower_bounds=BANDS, minimum_records=minimum
+    )
+    got = {
+        (int(row.band), str(row.gender), int(row.age_band)): float(row.sex_age_share)
+        for row in shares.itertuples()
+    }
+    assert set(got) == set(expected)
+    for key, value in expected.items():
+        assert got[key] == pytest.approx(value, rel=1e-12)
+    for position, lower in enumerate(BANDS):
+        band = shares.loc[shares["band"] == lower]
+        assert band["sex_age_share"].sum() == pytest.approx(1.0, rel=1e-12)
+        in_band = (income >= lower) & (income < edges[position + 1])
+        sexed = donor.loc[in_band & donor["gender"].isin(["MALE", "FEMALE"])]
+        sex_weight = sexed.groupby("gender")["FACT"].sum()
+        by_sex = band.groupby("gender")["sex_age_share"].sum()
+        for gender, value in by_sex.items():
+            assert value == pytest.approx(
+                sex_weight.loc[gender] / sex_weight.sum(), rel=1e-12
+            )
+    # Any drawn age for the composites gives the same shares.
+    moved = donor.copy()
+    composite = moved["is_composite"].to_numpy()
+    moved.loc[composite, "age"] = [
+        data.draw(st.sampled_from(ages)) for _ in range(int(composite.sum()))
+    ]
+    pd.testing.assert_frame_equal(
+        shares,
+        spi_income_band_sex_age_shares(
+            moved, lower_bounds=BANDS, minimum_records=minimum
+        ),
+    )
+
+
+def test_the_age_split_refuses_a_minimum_that_is_not_a_positive_count() -> None:
+    donor = prepare_spi_donor_table(_raw_tape(), seed=1)
+    for minimum in (0, -1, 2.5, True):
+        with pytest.raises(ValueError, match="minimum_records"):
+            spi_income_band_sex_age_shares(
+                donor, lower_bounds=BANDS, minimum_records=minimum
+            )
+
+
 @settings(max_examples=200, deadline=None)
 @given(data=st.data())
 def test_each_clones_cell_draws_its_target_share_and_by_weight_within(data) -> None:
@@ -1249,9 +1375,12 @@ def test_tape_is_prepared_as_the_income_stage_prepares_it() -> None:
     assert declared["tape_preparation_seed"] == SPI_INCOME_BAND_DONOR_TAPE_SEED
 
     # The stage's propensity table is the band shares of the tape prepared
-    # with that seed and the age model: a State Pension recipient the tape
-    # publishes no age band for (a composite) sits at or over State Pension
-    # age, never in a working-age band.
+    # with that seed and the age model. The age draw puts a State Pension
+    # recipient the tape publishes no age band for (a composite) at or over
+    # State Pension age, but a composite shows a State Pension when any of
+    # its members had one, so the age split never reads a composite
+    # (microcosm#1879): the 2023-24 tape's top bands, read at the composites'
+    # drawn ages, seated mostly pension-age carriers.
     raw = _raw_tape()
     composite = raw["AGERANGE"] == -1.0
     raw.loc[composite, "SRP"] = 9_000.0
@@ -1265,9 +1394,17 @@ def test_tape_is_prepared_as_the_income_stage_prepares_it() -> None:
         table, spi_income_band_propensity(prepared, lower_bounds=BANDS)
     )
     assert (prepared.loc[composite.to_numpy(), "age"] >= 66).all()
-    # The synthetic tape's non-composite rows are all aged 45 to 54, so the
-    # composites are the only mass in the 65-to-74 band.
-    assert set(table["age_band"]) == {45, 65}
+    # The synthetic tape's non-composite rows are all aged 45 to 54, so no
+    # band takes a share in the 65-to-74 band, which only the composites'
+    # drawn ages reach; the composites still count for their sex.
+    assert set(table["age_band"]) == {45}
+    top = table.loc[table["band"] == 2_000_000]
+    by_sex = top.groupby("gender")["target_share"].sum()
+    top_raw = prepared.loc[prepared["total_income"] >= 2_000_000]
+    expected = top_raw.groupby("gender")["FACT"].sum() / top_raw["FACT"].sum()
+    np.testing.assert_allclose(
+        by_sex.to_numpy(), expected.loc[by_sex.index].to_numpy(), rtol=1e-12
+    )
 
 
 def test_vendored_table_2_5_counts_feed_the_build_year_weights() -> None:
@@ -1503,13 +1640,17 @@ _SMALL_GATE_PARAMETERS = {
 #: pins, so no value or weight moved. The output identities re-pinned again
 #: for microcosm#1879's placement: a candidate's propensity is its cell's
 #: target share over the cell's candidate weight in its clone, so the seats
-#: moved; the inputs did not.
+#: moved; the inputs did not. Re-pinned once more for microcosm#1879's age
+#: split: a band's split by age band reads only the records that publish an
+#: age band, so the toy tape's top band, whose males are all composites, takes
+#: its male age split from the band below; the full seating moved, the capped
+#: and scaled seatings and the inputs did not.
 _ONE_CLONE_STAGE_17_INPUT_IDENTITIES = {
     200: "8e23955d78fa127d4266a1289e081bffa7e1ab0e1acb3a2d0306483eaaf60e63",
     60: "349b0c74e20a0e6faa3afb673fb17e5c5a61c3926e315886f6f6f979212c7465",
 }
 _ONE_CLONE_STAGE_17_IDENTITIES = {
-    "full_seating": "0bb6ebf66f6658e62b02a862190ac2711293b32e45df9cffc37e1e9ae15696c0",
+    "full_seating": "0377089917360050cd4b63a77980afd4bca3abec2eb8fa974a816a1fe839aa26",
     "capped_seating": "fd6b2e9f478a4c0200f1797099712b8a9c6acbd032a7a5a209e84a96a648f5df",
     "scaled_mass": "d6cbf106e27cb61a758cd652ae85332cd53f4abb09019feb824602bc6c4eadc1",
 }
