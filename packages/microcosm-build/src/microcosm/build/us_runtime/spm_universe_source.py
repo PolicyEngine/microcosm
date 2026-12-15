@@ -216,6 +216,7 @@ SPM_UNIVERSE_REFUSALS = (
     "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
     "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
     "SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN",
+    "SPM_UNIVERSE_MISSING_HOUSEHOLD_ID",
     "SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND",
     "SPM_UNIVERSE_MIXED_HOUSEHOLD",
     "SPM_UNIVERSE_GQ_MULTI_PERSON",
@@ -342,6 +343,7 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     kind = pd.Series(np.nan, index=household.index, dtype=float)
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
         raw = household[ACS_HOUSEHOLD_KIND_COLUMN]
+        kind.name = raw.name
         # Coercion would hide nonnumeric values on the ASEC arm as missing.
         off_arm = ~acs & raw.notna().to_numpy()
         _require(
@@ -351,8 +353,11 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
             f"{ACS_HOUSEHOLD_KIND_COLUMN} value "
             f"({raw[off_arm].head(_MAX_REPORTED_EXAMPLES).tolist()}).",
         )
-        # Converting off-arm NaT would put its integer sentinel in the ACS counts.
-        kind.iloc[acs] = pd.to_numeric(raw[acs], errors="coerce").astype(float)
+        # Numeric conversion can turn two nanoseconds into group-quarters code 2.
+        # Leave temporal values (NumPy, time-zone and Arrow dtypes, kinds "M"
+        # and "m") missing for the ACS validation below.
+        if getattr(raw.dtype, "kind", "") not in ("M", "m"):
+            kind.iloc[acs] = pd.to_numeric(raw[acs], errors="coerce").astype(float)
     unknown = acs & ~kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
         offending = _examples(household.loc[unknown, ACS_HOUSEHOLD_KIND_COLUMN])
@@ -672,6 +677,14 @@ def classify_spm_universe(
 
     unit_ids = np.asarray(unit_ids)
     household_ids = household[household_id_column]
+    person_household_ids = person[household_membership_column]
+    for label, ids in (("household", household_ids), ("person", person_household_ids)):
+        _require(
+            not ids.isna().any(),
+            "SPM_UNIVERSE_MISSING_HOUSEHOLD_ID",
+            f"The {label} table has missing household ids in {ids.name!r}.",
+        )
+
     channel, channel_source = _resolve_channel(
         household, declared_channel=declared_channel, channel_column=channel_column
     )
@@ -681,7 +694,6 @@ def classify_spm_universe(
     kind_keys = _kind_keys(arm, kind)
     _assert_one_kind_per_household(household_ids, kind_keys)
 
-    person_household_ids = person[household_membership_column]
     person_units = person[unit_membership_column]
     _assert_membership(
         person_household_ids,

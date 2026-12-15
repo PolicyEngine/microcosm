@@ -84,6 +84,7 @@ Every refusal is a named, fail-closed `ValueError`:
 | `SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND` | an ACS household with missing or invalid `TYPEHUGQ` (allowed codes 1–3), or an ASEC household with missing or invalid `HRHTYPE` when the column is present |
 | `SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND` | any non-null `TYPEHUGQ` on a non-ACS household, a non-null `HRHTYPE` on a non-ASEC household, or an `HRHTYPE` column on the person table |
 | `SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN` | duplicate `TYPEHUGQ` or `HRHTYPE` columns on the household or person table |
+| `SPM_UNIVERSE_MISSING_HOUSEHOLD_ID` | a household row has a missing id or a person row has a missing household membership id |
 | `SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND` | repeated rows for one ASEC household id carry different `HRHTYPE` codes |
 | `SPM_UNIVERSE_MIXED_HOUSEHOLD` | one household id resolving to more than one kind |
 | `SPM_UNIVERSE_GQ_MULTI_PERSON` | an ACS group-quarters placeholder with more than one native person |

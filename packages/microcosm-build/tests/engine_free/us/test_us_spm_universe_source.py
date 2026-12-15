@@ -110,12 +110,40 @@ def test_a_pooled_frame_declares_each_arm_from_its_own_rule():
         household=household, person=person, unit_ids=unit_ids
     )
     assert result.status.tolist() == [INCLUDED, OUTSIDE, INCLUDED]
+    assert result.household_kind.name == "TYPEHUGQ"
     assert result.provenance["households_by_arm"] == {ACS_ARM: 2, ASEC_ARM: 1}
     assert result.provenance["households_by_acs_record_type"] == {1: 1, 3: 1}
     assert result.provenance["acs_group_quarters_households"] == 1
     assert result.provenance["units_included"] == 2
     assert result.provenance["units_outside"] == 1
     assert result.provenance["units_unresolved"] == 0
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "category", "int64[pyarrow]"])
+def test_interleaved_arms_keep_acs_evidence_at_household_positions(dtype):
+    if dtype == "int64[pyarrow]":
+        pytest.importorskip("pyarrow")
+    household, person, unit_ids = _tables(
+        [
+            {"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
+            {"hid": 2, "unit": 2, "chan": _ACS_CHANNEL},
+            {"hid": 3, "unit": 3, "chan": _ASEC_CHANNEL, "spm_id": 31},
+            {"hid": 4, "unit": 4, "chan": _ACS_CHANNEL},
+        ]
+    )
+    index = pd.Index(["b", "a", "a", "b"], name="row")
+    household.index = index
+    household["TYPEHUGQ"] = pd.array([pd.NA, 3, pd.NA, 1], dtype=dtype)
+
+    result = classify_spm_universe(
+        household=household, person=person, unit_ids=unit_ids
+    )
+    pd.testing.assert_series_equal(
+        result.household_kind,
+        pd.Series([np.nan, 3.0, np.nan, 1.0], index=index, name="TYPEHUGQ"),
+    )
+    assert result.provenance["households_by_acs_record_type"] == {3: 1, 1: 1}
+    assert result.status.tolist() == [INCLUDED, OUTSIDE, INCLUDED, INCLUDED]
 
 
 def test_the_support_channel_column_is_read_when_no_spine_tag_is_present():
@@ -310,6 +338,31 @@ def test_refuses_non_null_datetime_typehugq_on_asec_households():
         _classify_asec_with_datetime_typehugq(pd.Timestamp("2024-01-01"))
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "datetime64[ns]",
+        "datetime64[ns, UTC]",
+        "timedelta64[ns]",
+        "timestamp[ns][pyarrow]",
+        "duration[ns][pyarrow]",
+    ],
+)
+def test_refuses_temporal_typehugq_on_acs_rows_of_a_mixed_frame(dtype):
+    if dtype.endswith("[pyarrow]"):
+        pytest.importorskip("pyarrow")
+    household, person, unit_ids = _tables(
+        [
+            {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL},
+            {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 11},
+        ]
+    )
+    # Two nanoseconds would become group-quarters code 2 under numeric coercion.
+    household["TYPEHUGQ"] = pd.Series([2, pd.NaT], dtype=dtype)
+    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
 def test_refuses_off_arm_typehugq_before_checking_acs_values():
     with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
         _classify(
@@ -375,6 +428,43 @@ def test_refuses_a_member_of_no_declared_household():
     person["person_household_id"] = [9]
     with _refuses("SPM_UNIVERSE_ORPHAN_MEMBER"):
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+@pytest.mark.parametrize("order", [[0, 1], [1, 0]], ids=["asec-first", "acs-first"])
+def test_refuses_missing_household_ids_in_either_arm_order(order):
+    household = pd.DataFrame(
+        {
+            "household_id": [np.nan, np.nan],
+            HOUSEHOLD_SPINE_COLUMN: [_ASEC_CHANNEL, _ACS_CHANNEL],
+            "HRHTYPE": [9, np.nan],
+            "TYPEHUGQ": [np.nan, 2],
+        }
+    )
+    person = pd.DataFrame(
+        {"person_household_id": [np.nan], "person_spm_unit_id": [1], "SPM_ID": [11]}
+    )
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID"):
+        classify_spm_universe(
+            household=household.iloc[order], person=person, unit_ids=np.asarray([1])
+        )
+
+
+def test_refuses_a_missing_household_id_even_without_members():
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+            extra_household_rows=[
+                {"household_id": np.nan, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL}
+            ],
+        )
+
+
+def test_refuses_a_missing_household_membership_id():
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 1}],
+            person_extra_columns={"person_household_id": [np.nan]},
+        )
 
 
 def test_refuses_a_unit_with_no_members():
@@ -673,6 +763,18 @@ def test_refuses_duplicate_hrhtype_and_typehugq_before_applying_arm_mask():
     household = pd.concat([household, household[["HRHTYPE", "TYPEHUGQ"]]], axis=1)
     with _refuses("SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN"):
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+def test_refuses_duplicate_person_hrhtype_before_off_arm_typehugq():
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11, "kind": "junk"}],
+        person_extra_columns={"HRHTYPE": [9]},
+    )
+    person.insert(0, "HRHTYPE", 9, allow_duplicates=True)
+    with _refuses("SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN") as exc:
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+    assert "person table" in str(exc.value)
+    assert "HRHTYPE" in str(exc.value)
 
 
 @pytest.mark.parametrize("kind", [0, 11, 9.5, np.nan, True, "9", "9.0", "9e0"])
