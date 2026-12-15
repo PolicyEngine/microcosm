@@ -1,7 +1,7 @@
 """Check a US frame for the microcosm#1178 Social Security erasure.
 
-Before microcosm#1186 (merged 980282520), the PUF-support finalizer replaced
-each PUF-support copy's CPS-reported Social Security with the PUF prediction,
+Before microcosm#1186 (merged 980282520), the PUF-support finalizer could
+replace CPS-reported Social Security with the PUF prediction,
 so a zero prediction erased a reporter's benefit. #1186 restores the reported
 components after PUF placement
 (``puf_support._preserve_cps_reported_social_security``). A finished H5
@@ -27,17 +27,22 @@ erased and short reporters.
   Coverage allows a relative shortfall up to 1e-6. An erased primary reporter
   is also short.
 
+Every comparison uses binary64 arithmetic. A shortfall or factor spread within
+rounding of the 1e-6 limit can fall on either side of it, as can a comparison
+involving subnormal amounts.
+
 The fiscal release rescales each component column to its SSA total after #1186
-runs (``_with_social_security_component_value_repair``), so a finished file's
-components don't compare with ``SS_VAL`` as they stand: a factor below one would
-read every intact reporter as short. One factor multiplies a whole column, and
-the CPS-carried producer puts a reporter's ``SS_VAL`` in exactly one component.
-So the native reporters with one positive component show each factor, as that
-component over ``SS_VAL``. The check divides out the lower median of these
-ratios before it compares. An unscaled frame reads a factor of one. A component
-has no factor when no native reporter shows it, when the ratios disagree beyond
-the tolerance, or when any ratio is non-finite or below the smallest positive
-normal float. A primary copy with well-formed components is
+runs (``_with_social_security_component_value_repair``). A factor further below
+one than the tolerance would make an intact reporter who holds only that
+component appear short. One factor multiplies a whole column, and the CPS-carried
+producer puts a reporter's ``SS_VAL`` in exactly one component. A native reporter
+provides factor evidence only when all four components are well formed
+(present and nonnegative) and exactly one is positive. The check divides out
+the lower median of that component's ratios to ``SS_VAL`` before comparing.
+On an unscaled frame such evidence gives a factor of one. Without evidence
+the component has no factor. It also has no factor if the spread exceeds 1e-6
+times the smallest ratio or any ratio is non-finite, zero or subnormal.
+A primary copy with well-formed components is
 **undetermined** if coverage depends on a missing factor or its unscaled
 total is non-finite.
 
@@ -134,9 +139,9 @@ def us_social_security_erasure_check(
     Each person takes their household's weight from ``household_weights``,
     indexed by household ID. Raises ``ErasureCheckError`` for missing columns,
     invalid support-role metadata, duplicate household IDs, missing or invalid
-    weights, non-numeric ``SS_VAL`` entries, infinities in ``SS_VAL`` or a
-    component, or non-finite weighted products or totals. Amounts and weights
-    cannot have date, duration, boolean or complex dtypes.
+    weights, or non-finite weighted products or totals. Amounts, weights and
+    ages must use integer or floating-point storage, or object columns of
+    real numbers. Non-missing values must be finite.
     """
 
     missing = [
@@ -149,9 +154,6 @@ def us_social_security_erasure_check(
             "The Social Security erasure check needs person columns "
             f"{list(US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS)}; missing {missing}."
         )
-    for column in (_REPORTED, *US_SOCIAL_SECURITY_COMPONENTS):
-        _check_amount_dtype(person[column], column)
-    _check_amount_dtype(household_weights, "household_weight")
     roles, primary = _support_roles(person)
     household_ids = person[_PERSON_HOUSEHOLD].to_numpy()
     weights = _person_weights(household_ids, household_weights)
@@ -254,9 +256,16 @@ def us_social_security_erasure_check(
             "A reporter on a primary PUF copy counts as short "
             "when a component is missing or negative or when the components, "
             "each divided by its factor, fail to cover SS_VAL. Coverage allows "
-            "a relative shortfall up to 1e-6. A component's factor is the "
-            "lower median of its dollars per SS_VAL dollar on the native "
-            "reporters that hold only that component. A primary with valid "
+            "a relative shortfall up to 1e-6. Only native reporters with "
+            "four well-formed (present, nonnegative) components and exactly "
+            "one positive component provide factor evidence. The factor is "
+            "the lower median of that component's ratios to SS_VAL. A component "
+            "has no factor if there is no evidence, the spread exceeds 1e-6 "
+            "times the smallest ratio, or there is a non-finite, zero or "
+            "subnormal ratio. Every comparison "
+            "uses binary64 arithmetic. A shortfall or factor spread within "
+            "rounding of the 1e-6 limit can fall on either side of it, as can "
+            "a comparison involving subnormal amounts. A primary with valid "
             "components is undetermined if coverage depends on a missing "
             "factor or the unscaled total is non-finite."
         ),
@@ -318,15 +327,24 @@ def _support_roles(person: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         ) from None
 
 
-def _check_amount_dtype(values: pd.Series, column: str) -> None:
-    # Dtype kinds cover NumPy, time-zone and Arrow storage: "M" dates, "m"
-    # durations, "b" booleans and "c" complex numbers.
-    if pd.api.types.is_bool_dtype(values.dtype) or getattr(
-        values.dtype, "kind", ""
-    ) in ("M", "m", "b", "c"):
-        raise ErasureCheckError(
-            f"{column} cannot hold dates, durations, booleans or complex numbers."
-        )
+def _numeric_values(values: pd.Series, column: str) -> np.ndarray:
+    """Validate storage before conversion can erase a value's type."""
+
+    dtype = values.dtype
+    if pd.api.types.is_object_dtype(dtype):
+        for value in values.dropna():
+            # bool inherits int, and np.timedelta64 inherits np.integer.
+            if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(
+                value, (int, float, np.integer, np.floating)
+            ):
+                raise ErasureCheckError(
+                    f"{column} holds an unsupported {type(value).__name__} value."
+                )
+    elif not (
+        pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_float_dtype(dtype)
+    ):
+        raise ErasureCheckError(f"{column} has unsupported dtype {dtype}.")
+    return values.to_numpy(dtype=np.float64, na_value=np.nan)
 
 
 def _person_weights(
@@ -334,9 +352,7 @@ def _person_weights(
 ) -> np.ndarray:
     if household_weights.index.has_duplicates:
         raise ErasureCheckError("Household weights repeat a household id.")
-    values = pd.to_numeric(household_weights, errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
+    values = _numeric_values(household_weights, "household_weight")
     if not np.isfinite(values).all() or (values < 0.0).any():
         raise ErasureCheckError(
             "household_weight must be numeric, finite and nonnegative."
@@ -351,11 +367,7 @@ def _person_weights(
 
 
 def _finite_or_missing(values: pd.Series, column: str) -> np.ndarray:
-    numbers = pd.to_numeric(values, errors="coerce").to_numpy(
-        dtype=np.float64, na_value=np.nan
-    )
-    if column == _REPORTED and (np.isnan(numbers) & values.notna().to_numpy()).any():
-        raise ErasureCheckError(f"{column} holds a non-numeric value.")
+    numbers = _numeric_values(values, column)
     if np.isinf(numbers).any():
         raise ErasureCheckError(f"{column} holds an infinite value.")
     return numbers
@@ -422,8 +434,8 @@ def _aged_receipt(
 ) -> Mapping[str, Any] | None:
     if _AGE not in person:
         return None
-    age = pd.to_numeric(person[_AGE], errors="coerce").to_numpy(dtype=np.float64)
-    aged = np.nan_to_num(age, nan=-1.0) >= _AGED_MINIMUM
+    age = _finite_or_missing(person[_AGE], _AGE)
+    aged = age >= _AGED_MINIMUM
     receipt: dict[str, Any] = {}
     for role in _ROLES:
         in_band = aged & (roles == role)

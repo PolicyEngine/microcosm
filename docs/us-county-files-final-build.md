@@ -120,11 +120,15 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
   The central deny-list check reads the file first and may read the whole
   household table. The CLI's own loader selects only the person columns it
   needs, household IDs and weights. Keep the JSON under the same access rules
-  as the H5 because a small cell can reveal a record's value.
+  as the H5 because a small cell can reveal a record's value. Write it outside
+  `$RUN` or explicitly exclude it from the archive in section 6.
 
   A pass means no CPS reporter is erased in any role and each primary PUF
   copy's components cover the reported amount after removing the inferred
   rescaling factors. Coverage allows a relative shortfall up to 1e-6.
+  Every comparison uses binary64 arithmetic. A shortfall or factor spread
+  within rounding of the 1e-6 limit can fall on either side of it, as can a
+  comparison involving subnormal amounts.
   Support clone 1 is primary. On a legacy table with only a channel column,
   every PUF-support row counts as primary. A pass does not establish that
   #1186 ran, that tail copies kept their amounts or that the components
@@ -304,8 +308,10 @@ the rehearsal runs there.
 
 ## 6. What to send, and when to stop
 
-Send the logs and JSON records after step 2, and after step 4 or any stop,
-never the H5s:
+Send the logs and JSON records after step 2, and after step 4 or any stop.
+Keep the H5s and the donor Social Security check's JSON private. The command
+below collects every JSON under `$RUN`, so keep that report outside `$RUN`
+unless you explicitly exclude it from the archive.
 
 ```bash
 ( cd "$RUN" && out="$HOME/county-files-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && find . -type f \( -name '*.json' -o -name '*.log' -o -name '*.csv' \) -not -name '*.h5' -print0 | tar -czf "$out" --null -T - && echo "$out" )

@@ -41,6 +41,7 @@ import os
 import signal
 import stat
 import statistics
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -236,6 +237,23 @@ def test_restored_reporters_pass() -> None:
     )
 
 
+def test_rule_explains_factor_exclusions_and_rounding() -> None:
+    rule = us_social_security_erasure_check(
+        _person(_EXAMPLE), _weights([1.0, 1.0, 1.0])
+    )["rule"]
+    for term in (
+        "well-formed",
+        "no evidence",
+        "spread",
+        "non-finite",
+        "subnormal ratio",
+        "binary64",
+        "rounding",
+        "subnormal amounts",
+    ):
+        assert term in rule
+
+
 def test_passing_payload_omits_record_ids_and_person_values() -> None:
     # Distinct markers for raw fields, separate from any computed totals.
     person = _assembled(
@@ -401,6 +419,17 @@ def test_unusable_factor_or_coverage_is_undetermined(
     assert payload["status"] == "inconclusive"
 
 
+def test_finite_unscaled_components_can_overflow_only_when_summed() -> None:
+    rows = _natives([0.5] * 4, 0)
+    # Each unscaled component is 1e308. Both the stored sum and each
+    # unscaled amount are finite, but the unscaled sum is not.
+    rows.append((1, 1, 900.0, (5e307, 5e307, 0.0, 0.0), 70.0))
+    payload = us_social_security_erasure_check(_person(rows), _weights([1.0, 1.0]))
+    assert payload["primary_puf_copies"]["undetermined_reporters"]["records"] == 1
+    assert payload["primary_puf_copies"]["short_reporters"] == _NONE
+    assert payload["status"] == "inconclusive"
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_primary_totals_exclude_tail_copies_and_negative_reports(scale) -> None:
     rows = [
@@ -545,6 +574,26 @@ def test_age_is_optional_and_an_empty_band_has_no_share() -> None:
     }
 
 
+def test_nonempty_aged_band_with_zero_weight_has_no_shares() -> None:
+    payload = us_social_security_erasure_check(
+        _person(_EXAMPLE), _weights([0.0, 0.0, 1.0])
+    )
+    for role in _ROLES:
+        assert payload["aged_65_plus"][role] == {
+            "weighted_people": 0.0,
+            "cps_reported_receipt_share": None,
+            "modeled_receipt_share": None,
+        }
+
+
+@pytest.mark.parametrize("age", [np.inf, -np.inf])
+def test_refuses_infinite_age(age) -> None:
+    person = _person(_EXAMPLE)
+    person.loc[1, "age"] = age
+    with pytest.raises(ErasureCheckError, match="age holds an infinite value"):
+        us_social_security_erasure_check(person, _weights([1.0, 1.0, 1.0]))
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
@@ -594,43 +643,104 @@ def test_malformed_inputs_fail_closed(mutate, message: str) -> None:
         us_social_security_erasure_check(person, weights)
 
 
-@pytest.mark.parametrize("column", ["SS_VAL", *_COMPONENTS, "household_weight"])
+@pytest.mark.parametrize("column", ["SS_VAL", *_COMPONENTS, "household_weight", "age"])
 @pytest.mark.parametrize(
-    "value", [pd.Timestamp("2024-01-01"), pd.Timedelta(days=1), True]
+    ("dtype", "value"),
+    [
+        ("bool", True),
+        ("boolean", True),
+        ("complex128", 900 + 5j),
+        ("datetime64[ns]", pd.Timestamp("2024-01-01")),
+        ("timedelta64[ns]", pd.Timedelta(days=1)),
+        ("period[M]", pd.Period("2024-01")),
+        ("interval", pd.Interval(1, 2)),
+        ("category", 8675309),
+        ("category", "8675309"),
+        ("string", "8675309"),
+        ("bool[pyarrow]", True),
+        ("timestamp[ns][pyarrow]", 1),
+        ("duration[ns][pyarrow]", 1),
+        ("date32[day][pyarrow]", 1),
+        ("time64[ns][pyarrow]", 1),
+        ("string[pyarrow]", "8675309"),
+        ("decimal[pyarrow]", Decimal("8675309.12")),
+    ],
 )
-def test_refuses_dates_durations_and_booleans_as_amounts_or_weights(
-    column, value
-) -> None:
+def test_refuses_non_real_storage(column, dtype, value) -> None:
+    if dtype.endswith("[pyarrow]"):
+        pa = pytest.importorskip("pyarrow")
+        if dtype == "decimal[pyarrow]":
+            dtype = pd.ArrowDtype(pa.decimal128(10, 2))
     person = _person(_EXAMPLE)
     weights = _weights([1.0, 1.0, 1.0])
+    index = weights.index if column == "household_weight" else person.index
+    values = pd.Series([value] * len(index), index=index, dtype=dtype)
     if column == "household_weight":
-        weights = pd.Series(value, index=weights.index)
+        weights = values
     else:
-        person[column] = value
+        person[column] = values
 
-    with pytest.raises(ErasureCheckError, match=column):
+    with pytest.raises(ErasureCheckError, match=column) as caught:
         us_social_security_erasure_check(person, weights)
+    assert str(values.dtype) in str(caught.value)
+    assert "8675309" not in str(caught.value)
 
 
-@pytest.mark.parametrize("column", ["SS_VAL", "household_weight"])
 @pytest.mark.parametrize(
-    "dtype",
-    ["complex128", "timestamp[ns][pyarrow]", "duration[ns][pyarrow]", "bool[pyarrow]"],
+    "column", ["SS_VAL", _COMPONENTS[0], "household_weight", "age"]
 )
-def test_refuses_complex_and_arrow_temporal_amounts_or_weights(column, dtype) -> None:
+@pytest.mark.parametrize(
+    ("value", "other"),
+    [
+        (True, True),
+        (900 + 5j, 900 + 5j),
+        (True, 1),
+        (np.bool_(True), 1),
+        (900 + 5j, 900),
+        (np.complex128(900 + 5j), 900),
+        ("8675309", 900),
+        (Decimal("8675309.12"), 900),
+        (pd.Timestamp("2024-01-01"), 900),
+        (pd.Timedelta(days=1), 900),
+        (np.datetime64("2024-01-01"), 900),
+        (np.timedelta64(1, "D"), 900),
+        (pd.Period("2024-01"), 900),
+        (pd.Interval(1, 2), 900),
+    ],
+)
+def test_refuses_non_real_objects(column, value, other) -> None:
+    amount = 1 if isinstance(value, (bool, np.bool_)) else 900
+    person = _person([(i, i, amount, (amount, 0, 0, 0), 70) for i in (0, 1)])
+    weights = _weights([1.0, 1.0])
+    if column == "household_weight":
+        weights = pd.Series([other, value], index=weights.index, dtype=object)
+    else:
+        person[column] = pd.Series([other, value], dtype=object)
+
+    with pytest.raises(ErasureCheckError, match=column) as caught:
+        us_social_security_erasure_check(person, weights)
+    assert type(value).__name__ in str(caught.value)
+    assert str(value) not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "dtype", ["int64", "float64", "Int64", "Float64", "float64[pyarrow]", "object"]
+)
+def test_accepts_real_storage(dtype) -> None:
     if dtype.endswith("[pyarrow]"):
         pytest.importorskip("pyarrow")
-    person = _person(_EXAMPLE)
-    weights = _weights([1.0, 1.0, 1.0])
-    # Numeric conversion would read each of these as an ordinary number.
-    value = 1 if dtype == "bool[pyarrow]" else 2
-    if column == "household_weight":
-        weights = pd.Series(value, index=weights.index).astype(dtype)
-    else:
-        person[column] = pd.Series(value, index=person.index).astype(dtype)
-
-    with pytest.raises(ErasureCheckError, match=column):
-        us_social_security_erasure_check(person, weights)
+    person = _person(_INTACT)
+    weights = _weights([1.0, 2.0, 3.0])
+    expected = us_social_security_erasure_check(person, weights)
+    for column in ("SS_VAL", *_COMPONENTS, "age"):
+        person[column] = person[column].astype(dtype)
+    weights = weights.astype(dtype)
+    if dtype == "object":
+        person["SS_VAL"] = pd.Series(
+            [1200, 900.0, np.int64(600), np.float32(0)], dtype=object
+        )
+        person.loc[3, "age"] = pd.NA
+    assert us_social_security_erasure_check(person, weights) == expected
 
 
 @pytest.mark.parametrize(
@@ -1194,7 +1304,7 @@ def test_cli_never_writes_over_the_h5_it_reads(
         out.symlink_to(path)
 
     monkeypatch.setattr(
-        cli, "_load_release_h5", lambda path: pytest.fail("read the donor")
+        cli, "_load_release_h5", lambda *args: pytest.fail("read the donor")
     )
     assert cli.main([str(path), "--out", str(out)]) == 2
 
@@ -1206,7 +1316,7 @@ def test_cli_never_writes_over_the_h5_it_reads(
 
 @requires_pytables
 @pytest.mark.parametrize("alias", ["link", "original", "replacement"])
-def test_cli_rechecks_the_open_output_before_truncation(
+def test_cli_rechecks_output_against_checked_and_current_donor(
     tmp_path: Path, monkeypatch, capsys, alias
 ) -> None:
     cli = _load_cli()
@@ -1219,8 +1329,8 @@ def test_cli_rechecks_the_open_output_before_truncation(
         alias
     ]
 
-    def alias_after_read(fd):
-        result = load(fd)
+    def alias_after_read(*args):
+        result = load(*args)
         if donor != path:
             path.rename(donor)
             path.write_bytes(b"replacement")
@@ -1235,30 +1345,38 @@ def test_cli_rechecks_the_open_output_before_truncation(
     assert hashlib.sha256(donor.read_bytes()).hexdigest() == digest
     if alias != "link":
         assert path.read_bytes() == b"replacement"
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 @requires_pytables
-def test_cli_checks_the_open_donor_even_if_its_path_is_replaced(
-    tmp_path: Path, monkeypatch
+@pytest.mark.parametrize("when", ["before digest", "after digest", "after read"])
+def test_cli_refuses_a_donor_replaced_during_the_read(
+    tmp_path: Path, monkeypatch, capsys, when: str
 ) -> None:
     cli = _load_cli()
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    replacement = _write_h5(tmp_path / "other.h5", _person(_EXAMPLE))
+    replacement = _write_h5(tmp_path / "other.h5", _person(_INTACT))
     out = tmp_path / "check.json"
-    refuse = cli.refuse_denied_pool_h5
+    name = "assert_h5_unchanged" if when == "after read" else "refuse_denied_pool_h5"
+    step = getattr(cli, name)
 
-    def replace_before_digest(source, *, consumer):
-        replacement.replace(path)
-        return refuse(source, consumer=consumer)
+    def replace_around_step(*args, **kwargs):
+        if when != "after digest":
+            replacement.replace(path)
+        result = step(*args, **kwargs)
+        if when == "after digest":
+            replacement.replace(path)
+        return result
 
-    monkeypatch.setattr(cli, "refuse_denied_pool_h5", replace_before_digest)
-    assert cli.main([str(path), "--out", str(out)]) == 0
-    payload = json.loads(out.read_text())
-    assert payload["source"]["path"] == str(path)
-    assert payload["source"]["sha256"] == digest
-    assert payload["status"] == "pass"
-    assert payload["by_support_role"]["puf_tax_detail"]["erased_reporters"] == _NONE
+    monkeypatch.setattr(cli, name, replace_around_step)
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    printed = capsys.readouterr()
+    assert not replacement.exists()
+    assert not printed.out
+    assert not out.exists()
+    # Before the digest, Linux can refuse while it opens the replaced file.
+    if when != "before digest":
+        assert printed.err == f"NOT CHECKED: {path} was replaced during the read.\n"
 
 
 def test_cli_help_warns_about_small_cells(capsys) -> None:
@@ -1272,6 +1390,34 @@ def test_cli_help_warns_about_small_cells(capsys) -> None:
 
 
 @requires_pytables
+def test_cli_reads_dev_fd_source_from_the_start(tmp_path: Path) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    out = tmp_path / "check.json"
+    with path.open("rb") as source:
+        source.seek(123)
+        assert _load_cli().main([f"/dev/fd/{source.fileno()}", "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["source"]["sha256"] == digest
+
+
+@requires_pytables
+def test_cli_refuses_unavailable_dev_fd(tmp_path: Path, monkeypatch, capsys) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    out = tmp_path / "check.json"
+
+    def unavailable(source, mode):
+        assert Path(source).parent == Path("/dev/fd")
+        raise FileNotFoundError(_SENTINEL)
+
+    monkeypatch.setattr(h5_io, "open", unavailable, raising=False)
+    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+    printed = capsys.readouterr()
+    assert printed.err == "NOT CHECKED: FileNotFoundError while reading the H5\n"
+    assert not printed.out
+    assert not out.exists()
+
+
+@requires_pytables
 @pytest.mark.parametrize("existing", [False, True])
 def test_cli_keeps_output_private(tmp_path: Path, existing: bool) -> None:
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
@@ -1279,25 +1425,109 @@ def test_cli_keeps_output_private(tmp_path: Path, existing: bool) -> None:
     if existing:
         out.write_text("old contents")
         out.chmod(0o644)
+    reader = out.open("rb") if existing else None
     old_mask = os.umask(0o022)
     try:
         assert _load_cli().main([str(path), "--out", str(out)]) == 0
+        if reader is not None:
+            assert reader.read() == b"old contents"
     finally:
         os.umask(old_mask)
+        if reader is not None:
+            reader.close()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert json.loads(out.read_text())["passed"]
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 @requires_pytables
-@pytest.mark.parametrize("with_reader", [False, True])
-def test_cli_refuses_fifo_without_blocking(tmp_path: Path, capsys, with_reader) -> None:
+@pytest.mark.parametrize("failure", ["write", "fsync", "replace"])
+def test_cli_removes_only_its_own_temporary_output_on_failure(
+    tmp_path: Path, monkeypatch, capsys, failure
+) -> None:
+    cli = _load_cli()
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
-    out = tmp_path / "fifo"
-    os.mkfifo(out)
-    reader = os.open(out, os.O_RDONLY | os.O_NONBLOCK) if with_reader else None
+    out = tmp_path / "check.json"
+    out.write_text("old contents")
+    other = tmp_path / ".check.json.other.tmp"
+    other.write_text("unrelated")
+    before = set(tmp_path.iterdir())
+    fdopen = os.fdopen
+
+    def fail(*args):
+        raise OSError(errno.EIO, _SENTINEL, _SENTINEL)
+
+    def fail_on_write(fd, mode, **kwargs):
+        stream = fdopen(fd, mode, **kwargs)
+        if mode == "w":
+            stream.write("partial output")
+            stream.write = fail
+        return stream
+
+    if failure == "write":
+        monkeypatch.setattr(os, "fdopen", fail_on_write)
+    else:
+        monkeypatch.setattr(os, failure, fail)
+
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    assert "while writing the output" in capsys.readouterr().err
+    assert out.read_text() == "old contents"
+    assert other.read_text() == "unrelated"
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("write_failed", [False, True])
+def test_writer_neither_publishes_nor_removes_a_replaced_temporary_file(
+    tmp_path: Path, monkeypatch, write_failed
+) -> None:
+    cli = _load_cli()
+    source = tmp_path / "donor.h5"
+    source.write_bytes(b"fixture")
+    out = tmp_path / "check.json"
+
+    def swap(fd):
+        (tmp,) = tmp_path.glob("*.tmp")
+        assert os.path.samestat(tmp.stat(), os.fstat(fd))
+        tmp.unlink()
+        tmp.write_text("unrelated")
+        if write_failed:
+            raise OSError("injected failure")
+
+    monkeypatch.setattr(os, "fsync", swap)
+    with pytest.raises((ErasureCheckError, OSError)):
+        cli._write_output(source, source.stat(), out, "{}")
+    assert not out.exists()
+    (other,) = tmp_path.glob("*.tmp")
+    assert other.read_text() == "unrelated"
+
+
+@requires_pytables
+@pytest.mark.parametrize("kind", ["source", "output", "output with reader"])
+def test_cli_refuses_fifo_without_blocking(
+    tmp_path: Path, capsys, monkeypatch, kind
+) -> None:
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    if kind == "source":
+        path, out = fifo, tmp_path / "check.json"
+    else:
+        path, out = _write_h5(tmp_path / "donor.h5", _person(_INTACT)), fifo
+    reader = (
+        os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        if kind == "output with reader"
+        else None
+    )
+    original_open = os.open
+
+    def guard(name, flags, *args, **kwargs):
+        if Path(name) == fifo and flags & (os.O_WRONLY | os.O_RDWR):
+            pytest.fail("opened FIFO for writing")
+        return original_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", guard)
 
     def timeout(*args):
-        pytest.fail("blocked on FIFO output")
+        pytest.fail(f"blocked on FIFO {kind}")
 
     previous = signal.signal(signal.SIGALRM, timeout)
     signal.alarm(5)
@@ -1310,8 +1540,8 @@ def test_cli_refuses_fifo_without_blocking(tmp_path: Path, capsys, with_reader) 
             os.close(reader)
     error = capsys.readouterr().err
     assert error.startswith("NOT CHECKED: ")
-    if with_reader:
-        assert "regular file" in error
+    assert "regular file" in error
+    assert stat.S_ISFIFO(fifo.stat().st_mode)
 
 
 @requires_pytables
@@ -1321,6 +1551,7 @@ def test_cli_refuses_a_directory_as_output(tmp_path: Path, capsys, monkeypatch) 
     assert _load_cli().main([str(path), "--out", "."]) == 2
     printed = capsys.readouterr()
     assert printed.err.startswith("NOT CHECKED: ")
+    assert "regular file" in printed.err
     assert "Traceback" not in printed.err
     assert not printed.out
 
@@ -1379,6 +1610,7 @@ def test_cli_passes_raw_weights_to_the_check(
         ("reading the H5", OSError(_SENTINEL, _SENTINEL)),
         ("checking it", OSError(10**100, _SENTINEL)),
         ("reading the H5", OSError(errno.EIO, _SENTINEL)),
+        ("reading the H5", OSError(errno.EIO, "read failed", _SENTINEL)),
         ("checking it", OSError(errno.EIO, _SENTINEL)),
         ("writing the output", OSError(errno.EIO, _SENTINEL)),
     ],
@@ -1428,8 +1660,8 @@ def test_cli_refuses_nonfinite_json(tmp_path: Path, monkeypatch, capsys) -> None
 
 
 @requires_pytables
-@pytest.mark.parametrize("denied_by", ["bytes", "content"])
-def test_cli_refuses_a_denied_file_before_opening_it(
+@pytest.mark.parametrize("denied_by", ["bytes", "content", "loaded weights"])
+def test_cli_refuses_a_denied_file_before_checking_it(
     tmp_path: Path, monkeypatch, capsys, denied_by
 ) -> None:
     cli = _load_cli()
@@ -1439,7 +1671,7 @@ def test_cli_refuses_a_denied_file_before_opening_it(
     denied = h5_io.DeniedPoolPublication(
         manifest_sha256="0" * 64,
         pool_h5_sha256=digest if denied_by == "bytes" else "1" * 64,
-        content_identity_sha256=identity if denied_by == "content" else "2" * 64,
+        content_identity_sha256=identity if denied_by != "bytes" else "2" * 64,
         release_id="fixture-release",
         reason="fixture exclusion",
         reference="fixture reference",
@@ -1451,15 +1683,34 @@ def test_cli_refuses_a_denied_file_before_opening_it(
 
     if denied_by == "bytes":
         monkeypatch.setattr(cli.pd, "HDFStore", opened)
-    else:
+    elif denied_by == "content":
         # The content check opens the H5 first. The CLI must not then load it.
         monkeypatch.setattr(cli, "_hdf_columns", opened)
+    else:
+        # A transient first read failure leaves the central check with no
+        # identity. The projected household read still returns denied weights.
+        get = pd.HDFStore.get
+        failed = False
+
+        def fail_once(store, key):
+            nonlocal failed
+            if key == "household" and not failed:
+                failed = True
+                raise OSError("transient read failure")
+            return get(store, key)
+
+        monkeypatch.setattr(pd.HDFStore, "get", fail_once)
+        monkeypatch.setattr(cli, "us_social_security_erasure_check", opened)
     out = tmp_path / "check.json"
 
     assert cli.main([str(path), "--out", str(out)]) == 2
     error = capsys.readouterr().err
     assert error.startswith("NOT CHECKED: check_us_donor_social_security: ")
     assert ("H5 bytes" if denied_by == "bytes" else "content identity") in error
+    if denied_by == "loaded weights":
+        assert failed
+        assert identity in error
+        assert "loaded household weights" in error
     assert "fixture-run" in error
     assert "Reason: fixture exclusion. Reference: fixture reference." in error
     assert not out.exists()
@@ -1521,9 +1772,14 @@ def test_cli_loader_selects_only_the_columns_it_needs(
         read.append((key, set(kwargs["columns"])))
         return select(store, key, *args, **kwargs)
 
+    def whole_table(store, key):
+        pytest.fail(f"read the whole {key} table after the central refusal")
+
     def refuse_then_record(source, *, consumer):
         digest = h5_io.refuse_denied_pool_h5(source, consumer=consumer)
         monkeypatch.setattr(pd.HDFStore, "select", record)
+        monkeypatch.setattr(pd.HDFStore, "get", whole_table)
+        monkeypatch.setattr(pd.HDFStore, "__getitem__", whole_table)
         return digest
 
     monkeypatch.setattr(cli, "refuse_denied_pool_h5", refuse_then_record)
