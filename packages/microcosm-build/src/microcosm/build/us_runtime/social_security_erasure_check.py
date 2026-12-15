@@ -19,10 +19,13 @@ erased and short reporters.
   native records, ``puf_tax_detail`` for PUF-support copies, resolved by
   :func:`support_role_series`): a reporter with no positive value in any of the
   four engine components. A missing component counts as zero.
-- **Short reporters**, on the primary PUF copies alone, the only rows #1186
-  restores (:func:`puf_tax_detail_clone_mask`): a reporter whose components
-  break the contract #1186 restores under, because one is missing or negative
-  or because they cover less than ``SS_VAL``. An erased reporter is also short.
+- **Short reporters** count only on primary PUF copies, the rows #1186
+  restores (:func:`puf_tax_detail_clone_mask`). The primary copy is support
+  clone 1. On a legacy table with only a channel column, every PUF-support
+  row counts as primary. A reporter on a primary copy is short if a component
+  is missing or negative or if the components fail to cover ``SS_VAL``.
+  Coverage allows a relative shortfall up to 1e-6. An erased primary reporter
+  is also short.
 
 The fiscal release rescales each component column to its SSA total after #1186
 runs (``_with_social_security_component_value_repair``), so a finished file's
@@ -30,10 +33,11 @@ components don't compare with ``SS_VAL`` as they stand: a factor below one would
 read every intact reporter as short. One factor multiplies a whole column, and
 the CPS-carried producer puts a reporter's ``SS_VAL`` in exactly one component.
 So the native reporters with one positive component show each factor, as that
-component over ``SS_VAL``. The check divides it out before it compares. An
-unscaled frame reads a factor of one. A component has no factor when no native
-reporter shows it, when they disagree beyond the tolerance, or when the factor
-is non-positive or non-finite. A primary copy with well-formed components is
+component over ``SS_VAL``. The check divides out the lower median of these
+ratios before it compares. An unscaled frame reads a factor of one. A component
+has no factor when no native reporter shows it, when the ratios disagree beyond
+the tolerance, or when any ratio is non-finite or below the smallest positive
+normal float. A primary copy with well-formed components is
 **undetermined** if coverage depends on a missing factor or its unscaled
 total is non-finite.
 
@@ -130,8 +134,9 @@ def us_social_security_erasure_check(
     Each person takes their household's weight from ``household_weights``,
     indexed by household ID. Raises ``ErasureCheckError`` for missing columns,
     invalid support-role metadata, duplicate household IDs, missing or invalid
-    weights, non-numeric ``SS_VAL`` entries or infinities in ``SS_VAL`` or a
-    component.
+    weights, non-numeric ``SS_VAL`` entries, infinities in ``SS_VAL`` or a
+    component, or non-finite weighted products or totals. Amounts and weights
+    cannot have date, duration, boolean or complex dtypes.
     """
 
     missing = [
@@ -144,6 +149,9 @@ def us_social_security_erasure_check(
             "The Social Security erasure check needs person columns "
             f"{list(US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS)}; missing {missing}."
         )
+    for column in (_REPORTED, *US_SOCIAL_SECURITY_COMPONENTS):
+        _check_amount_dtype(person[column], column)
+    _check_amount_dtype(household_weights, "household_weight")
     roles, primary = _support_roles(person)
     household_ids = person[_PERSON_HOUSEHOLD].to_numpy()
     weights = _person_weights(household_ids, household_weights)
@@ -192,7 +200,10 @@ def us_social_security_erasure_check(
         & (~finite | (positive & ~has_factor).any(axis=1))
     )
     short = primary & reporters & ~covered & ~undetermined
-    reported_dollars = np.where(reporters, reported, 0.0) * weights
+    with np.errstate(over="ignore"):
+        reported_dollars = np.where(reporters, reported, 0.0) * weights
+    if not np.isfinite(reported_dollars).all():
+        raise ErasureCheckError("Weighted reported dollars must be finite.")
 
     by_role: dict[str, dict[str, Any]] = {}
     for role in _ROLES:
@@ -237,11 +248,14 @@ def us_social_security_erasure_check(
         "rule": (
             "A CPS Social Security reporter (SS_VAL > 0) counts as erased when "
             "none of the four Social Security components holds a positive "
-            "value; a missing SS_VAL is no report, and a missing component "
-            "counts as zero. A reporter on a primary PUF copy counts as short "
+            "value. A missing SS_VAL is no report, and a missing component "
+            "counts as zero. Support clone 1 is primary. On a legacy table "
+            "with only a channel column, every PUF-support row is primary. "
+            "A reporter on a primary PUF copy counts as short "
             "when a component is missing or negative or when the components, "
-            "each divided by its factor, sum to less than SS_VAL. A "
-            "component's factor is its dollars per SS_VAL dollar on the native "
+            "each divided by its factor, fail to cover SS_VAL. Coverage allows "
+            "a relative shortfall up to 1e-6. A component's factor is the "
+            "lower median of its dollars per SS_VAL dollar on the native "
             "reporters that hold only that component. A primary with valid "
             "components is undetermined if coverage depends on a missing "
             "factor or the unscaled total is non-finite."
@@ -260,7 +274,7 @@ def us_social_security_erasure_check(
         "weights_basis": "each person carries their household's weight",
         "people": int(len(person)),
         "households": int(np.unique(household_ids).size),
-        "weighted_people": math.fsum(weights),
+        "weighted_people": _weighted_total(weights),
         "by_support_role": by_role,
         "primary_puf_copies": primary_copies,
         "aged_65_plus": _aged_receipt(person, roles, reporters, modeled, weights),
@@ -304,6 +318,17 @@ def _support_roles(person: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         ) from None
 
 
+def _check_amount_dtype(values: pd.Series, column: str) -> None:
+    # Dtype kinds cover NumPy, time-zone and Arrow storage: "M" dates, "m"
+    # durations, "b" booleans and "c" complex numbers.
+    if pd.api.types.is_bool_dtype(values.dtype) or getattr(
+        values.dtype, "kind", ""
+    ) in ("M", "m", "b", "c"):
+        raise ErasureCheckError(
+            f"{column} cannot hold dates, durations, booleans or complex numbers."
+        )
+
+
 def _person_weights(
     household_ids: np.ndarray, household_weights: pd.Series
 ) -> np.ndarray:
@@ -342,21 +367,36 @@ def _component_factors(
     """Return each component's factor over ``SS_VAL`` and its evidence count.
 
     ``evidence`` marks, for each component, the native reporters who hold it
-    alone. Only a positive, finite factor supported by agreeing reporters counts.
+    alone. All their ratios must be positive, normal, finite and agree.
     """
 
     factors = np.full(components.shape[1], np.nan)
     with np.errstate(over="ignore", under="ignore"):
         for index, rows in enumerate(evidence.T):
             ratios = components[rows, index] / reported[rows]
-            if not ratios.size or ratios.max() > ratios.min() * (
-                1.0 + _RELATIVE_TOLERANCE
+            if not ratios.size or not np.isfinite(ratios).all():
+                continue
+            minimum = ratios.min()
+            if (
+                minimum < np.finfo(float).tiny
+                or ratios.max() - minimum > _RELATIVE_TOLERANCE * minimum
             ):
                 continue
-            factor = np.median(ratios)
-            if 0.0 < factor < math.inf:
-                factors[index] = factor
+            # The midpoint of even two identical large ratios can overflow.
+            lower_median = (ratios.size - 1) // 2
+            ratios.partition(lower_median)
+            factors[index] = ratios[lower_median]
     return factors, evidence.sum(axis=0)
+
+
+def _weighted_total(values: np.ndarray) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError:
+        raise ErasureCheckError("Weighted totals must be finite.") from None
+    if not math.isfinite(total):
+        raise ErasureCheckError("Weighted totals must be finite.")
+    return total
 
 
 def _tally(
@@ -368,8 +408,8 @@ def _tally(
     return {
         "records": int(mask.sum()),
         "households": int(np.unique(household_ids[mask]).size),
-        "weighted_people": math.fsum(weights[mask]),
-        "weighted_reported_dollars": math.fsum(reported_dollars[mask]),
+        "weighted_people": _weighted_total(weights[mask]),
+        "weighted_reported_dollars": _weighted_total(reported_dollars[mask]),
     }
 
 
@@ -387,7 +427,7 @@ def _aged_receipt(
     receipt: dict[str, Any] = {}
     for role in _ROLES:
         in_band = aged & (roles == role)
-        weighted = math.fsum(weights[in_band])
+        weighted = _weighted_total(weights[in_band])
         receipt[role] = {
             "weighted_people": weighted,
             "cps_reported_receipt_share": _share(
@@ -401,4 +441,4 @@ def _aged_receipt(
 def _share(weights: np.ndarray, mask: np.ndarray, total: float) -> float | None:
     if total <= 0.0:
         return None
-    return math.fsum(weights[mask]) / total
+    return _weighted_total(weights[mask]) / total

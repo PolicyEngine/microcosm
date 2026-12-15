@@ -78,6 +78,7 @@ __all__ = [
     "AuthenticatedPoolH5MismatchError",
     "DENIED_POOL_PUBLICATIONS",
     "DeniedPoolPublication",
+    "H5RefusalError",
     "POOL_CONTENT_IDENTITY_VERSION",
     "content_identity_of_household_weights",
     "frame_content_identity",
@@ -533,6 +534,10 @@ class AuthenticatedPoolH5MismatchError(RuntimeError):
     """A pool H5 no longer matches the bytes authenticated by its manifest."""
 
 
+class H5RefusalError(ValueError):
+    """A deny-list or changed-file refusal that can be displayed to the caller."""
+
+
 def _file_sha256_stream(path: str | Path) -> str:
     """Stream a file's SHA-256 (a pool H5 is gigabytes)."""
 
@@ -632,7 +637,7 @@ def frame_content_identity(frame: Frame) -> str:
 def _refuse_denied_content_identity(identity: str, *, consumer: str, how: str) -> None:
     for denied_run_id, denied_publication in DENIED_POOL_PUBLICATIONS.items():
         if identity == denied_publication.content_identity_sha256:
-            raise ValueError(
+            raise H5RefusalError(
                 f"{consumer}: content identity {identity} ({how}) is the pool of "
                 f"denied publication {denied_run_id!r} (release_id="
                 f"{denied_publication.release_id!r}) and is refused even after "
@@ -666,7 +671,7 @@ def refuse_denied_pool_h5_digest(sha256: str, *, consumer: str) -> None:
 
     for denied_run_id, denied_publication in DENIED_POOL_PUBLICATIONS.items():
         if sha256 == denied_publication.pool_h5_sha256:
-            raise ValueError(
+            raise H5RefusalError(
                 f"{consumer}: H5 bytes (SHA-256 {sha256}) are the pool of denied "
                 f"publication {denied_run_id!r} (release_id="
                 f"{denied_publication.release_id!r}) and are refused even without "
@@ -697,7 +702,7 @@ def assert_h5_unchanged(path: str | Path, sha256: str, *, consumer: str) -> None
 
     observed = _file_sha256_stream(path)
     if observed != sha256:
-        raise ValueError(
+        raise H5RefusalError(
             f"{consumer}: {path} changed while being read (SHA-256 {sha256} before, "
             f"{observed} after); the read is refused."
         )

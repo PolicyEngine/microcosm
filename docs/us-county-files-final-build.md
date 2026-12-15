@@ -116,8 +116,21 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 - `social_security_cps_reporters_erased_inherited` (microcosm#1178) covers
   the erasure of CPS-reported Social Security that microcosm#1186 fixed
   where a national base is built. Run
-  `tools/check_us_donor_social_security.py` on the donor's published H5. If it
-  passes (exit 0), add the donor's build ID to
+  `tools/check_us_donor_social_security.py` on the donor's published H5.
+  The central deny-list check reads the file first and may read the whole
+  household table. The CLI's own loader selects only the person columns it
+  needs, household IDs and weights. Keep the JSON under the same access rules
+  as the H5 because a small cell can reveal a record's value.
+
+  A pass means no CPS reporter is erased in any role and each primary PUF
+  copy's components cover the reported amount after removing the inferred
+  rescaling factors. Coverage allows a relative shortfall up to 1e-6.
+  Support clone 1 is primary. On a legacy table with only a channel column,
+  every PUF-support row counts as primary. A pass does not establish that
+  #1186 ran, that tail copies kept their amounts or that the components
+  match the CPS split.
+
+  If the check passes (exit 0), add the donor's build ID to
   `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. The limitation
   drops only then, because the release reads that register and never runs the
   check. Any definite fault in any role gives `fail` (exit 1). An erased
