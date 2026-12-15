@@ -1,0 +1,5 @@
+{
+  "schema_version": 3,
+  "description": "Reviewed input-mass parity exclusions for the US export check, scoped per reference build (microcosm#2088, the UK design of microcosm#1095): each key is the <release>@<build> a run compared with, and an exclusion suppresses only while that build is the run's reference, so a promotion leaves it dormant. Each entry is a complete approval receipt (the schema of microcosm#610). The gate reports dormant entries, FAILS stale ones, and FAILS expired and premature ones until the adjudication is renewed. The nine entries of the release tool's US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS were adjudicated against the 1 July 2026 release and left with that reference.",
+  "references": {}
+}

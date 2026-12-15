@@ -105,14 +105,16 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the relationship gate's unmarried-partner share band (#38), and by
         # the CPS educational-attainment signal gate's entry (#1356).
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the export input-mass entry, which now compares with the
+        # national line's current build on the shared rule (microcosm#2088).
         "gates_manifest_sha256": (
-            "ccce1a45adccd3a434fca45f084859e583056272a3211a93e357c0a46028a4d9"
+            "c42d05a47642ffb8d0ff02ceb84f7054616dfe34ac06054f463916a33d9fe064"
         ),
         "policy_sha256": (
-            "d4fcc85226bf7d21fe17ef908f1af9d7510a312a0a687ed616c3a69f86052b06"
+            "5aa2175096cb360234470884ab4c300db8fcdbab53d4ef5380efff44d42c4bc6"
         ),
         "spec_fingerprint": (
-            "ba6620ee534f93019d0c4214c2d6b64da383ce6d0195227918dd1e719417a1a7"
+            "3b1676c6a262f3e9b1ec348e44e1d171b094a2cf37c7e9ac736e99f34b7807b6"
         ),
     },
     "us_local": {

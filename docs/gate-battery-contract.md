@@ -522,6 +522,17 @@ reviewed exclusions. Until microcosm#1095 all three compared with the pinned
 enhanced FRS, through a closed registry of named identities with
 `totals_sha256` pins.
 
+The US export input-mass entry (`us_national_export_input_mass`) declares the
+same parameters on the same shared rule (`microcosm.build.input_mass_policy`,
+microcosm#2088): `reference: current_build`, the national line's current
+build, which route A resolves at `--resolve`; the numeric thresholds; and the
+schema-3 register `us/input_mass_reviewed_exclusions.json`. It also declares
+the columns it skips as codes on both sides (`structural_columns`) and the
+terms on which it compares columns (`comparison_terms`: a column graded as a
+sum, and a column a reference built before a split counts as both). The
+binding pins each declared value to the constant the runtime reads, so a
+declaration that drifts from the code is refused when the battery arms.
+
 ## The onboarding checklist: every input a country supplies
 
 1. **The spec**: `<cc>/gates.json` (header, phase order, entries per the

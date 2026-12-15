@@ -14,6 +14,7 @@ reference at base weights.
 from __future__ import annotations
 
 import importlib.util
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from microcosm.build.gates import input_mass_parity_gate
+from microcosm.build.input_mass_policy import TermCarriers
 from microcosm.build.us_runtime import release_gate_dry_run as dry
 from microcosm.build.us_runtime.input_mass import (
     US_INPUT_MASS_SUMMED_COLUMNS,
@@ -28,6 +30,13 @@ from microcosm.build.us_runtime.input_mass import (
     us_input_mass_on_summed_terms,
     us_input_mass_parity_gate,
     us_nonzero_shares_on_summed_terms,
+)
+from microcosm.build.us_runtime.input_mass_reference import (
+    USInputMassReference,
+    USReviewedExclusion,
+    us_current_build_input_mass_parity_gate,
+    us_export_input_mass_policy,
+    us_totals_on_terms,
 )
 from test_support.paths import paths_for
 
@@ -68,6 +77,34 @@ def _gate(candidate, reference, *, exclusions=EXCLUDE_SHORT, floor=FLOOR):
         minimum_reference_total=floor,
         reviewed_exclusions=exclusions,
     )
+
+
+def _record(reference):
+    """A current-build record of ``reference``, one carrier each."""
+    return USInputMassReference(
+        totals=reference,
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-current",
+        sha256="a" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-current",
+        carriers={name: 1 for name in reference},
+    )
+
+
+def _short_term_receipt():
+    """A receipt in force today for the short-term column."""
+    today = date.today()
+    return USReviewedExclusion(
+        reason=EXCLUDE_SHORT[SHORT],
+        approved_by="juaristi22",
+        adjudication="microcosm#2088 fixed example",
+        approved_on=(today - timedelta(days=1)).isoformat(),
+        expires_on=(today + timedelta(days=365)).isoformat(),
+    )
+
+
+_NO_TERM_CARRIERS = TermCarriers(candidate={}, reference={})
 
 
 def _lines(gate, column):
@@ -189,26 +226,41 @@ def test_the_dry_run_preview_agrees_with_the_gate(
         LONG: long_share or (0.01 if candidate[LONG] else 0.0),
         SHORT: short_share or (0.01 if candidate[SHORT] else 0.0),
     }
-    gate = _gate(candidate, REFERENCE)
+    record = _record(REFERENCE)
+    receipts = {SHORT: _short_term_receipt()}
+    gate = us_current_build_input_mass_parity_gate(
+        candidate,
+        record,
+        term_carriers=_NO_TERM_CARRIERS,
+        policy=us_export_input_mass_policy(receipts),
+    )
+    candidate_on_terms, reference_on_terms = us_totals_on_terms(
+        candidate, record, term_carriers=_NO_TERM_CARRIERS
+    )
     check = dry.export_input_mass_check(
-        gate_failures=gate.failures,
-        gate_details=gate.details,
-        candidate_totals=us_input_mass_on_summed_terms(candidate),
-        reference_totals=us_input_mass_on_summed_terms(REFERENCE),
+        gate=gate,
+        candidate_totals=candidate_on_terms,
+        reference_totals=reference_on_terms,
         candidate_nonzero_shares=us_nonzero_shares_on_summed_terms(shares),
-        reviewed_exclusions=EXCLUDE_SHORT,
+        reviewed_exclusions=receipts,
         relative_tolerance=TOLERANCE,
         minimum_reference_total=FLOOR,
+        maximum_relative_drop=TOLERANCE,
         margin=0.1,
         allow_drift=False,
-        reference_is_candidate=False,
-        reference_label="populace_us_2024.h5",
+        reference_label=record.label,
     )
     row = {row["column"]: row for row in check.rows}[LONG]
     refused = bool(_lines(gate, LONG))
     assert (
         row["verdict"]
-        in {"absent", "zero_mass", "zero_mass_by_cancellation", "out_of_band"}
+        in {
+            "absent",
+            "zero_mass",
+            "zero_mass_by_cancellation",
+            "out_of_band",
+            "excess_drop",
+        }
     ) is refused
     assert row["reference_mass"] == pytest.approx(REFERENCE[LONG] + REFERENCE[SHORT])
     assert check.details[f"{LONG}_counts"] == [LONG, SHORT]
@@ -226,34 +278,23 @@ def builder():
     return module
 
 
-def test_the_release_export_gate_grades_the_sum_under_the_register(
-    builder, monkeypatch
-) -> None:
-    frames = {label: SimpleNamespace(label=label) for label in ("export", "ref")}
-    totals = {"export": SAMPLE_BASE, "ref": REFERENCE}
+def test_the_release_export_gate_grades_the_sum(builder, monkeypatch) -> None:
+    """The release's export check compares the long-term column as the sum on
+    both sides, and a receipt for the short-term column, graded alone too,
+    excludes it."""
+    export = SimpleNamespace(label="export")
+    record = _record(REFERENCE)
     monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
     monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals[frame.label],
+        builder, "us_input_mass_totals", lambda frame, columns=None: SAMPLE_BASE
     )
     monkeypatch.setattr(
-        builder, "us_line_32_carriers", lambda candidate, reference: NO_SPLIT_CARRIERS
+        builder, "us_term_carriers", lambda candidate, reference: _NO_TERM_CARRIERS
     )
 
     gate = builder._export_input_mass_gate(
-        frames["export"],
-        frames["export"],
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-        reference_frame=frames["ref"],
-        reference_name="populace_us_2024.h5",
-        reviewed_exclusions=builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
+        export, record, reviewed_exclusions={SHORT: _short_term_receipt()}
     )
 
     assert gate.passed, gate.failures
     assert gate.details[f"{LONG}_counts"] == [LONG, SHORT]
-    # The register keeps the short-term entry and never excludes the sum.
-    register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-    assert SHORT in register and LONG not in register
-    assert "US_INPUT_MASS_SUMMED_COLUMNS" in register[SHORT]
