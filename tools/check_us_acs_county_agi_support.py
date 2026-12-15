@@ -80,6 +80,7 @@ import gc
 import importlib.util
 import json
 import sys
+import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -636,6 +637,34 @@ def exit_status(report: Mapping[str, Any]) -> int:
     return EXIT_AT_RISK if report["at_risk"] else 0
 
 
+def _copy_feed(
+    feed: Path, directory: Path, *, release, expected_sha256: str | None
+) -> tuple[Path, str, str | None]:
+    """Copy the files the Ledger loader reads and return the copy and its hashes."""
+    facts = county_surface.feed_path(feed)
+    copied_facts = directory / facts.name
+    copied_facts.write_bytes(facts.read_bytes())
+    facts_sha256 = release._sha256(copied_facts)
+    if expected_sha256 is not None and facts_sha256 != expected_sha256:
+        raise SystemExit(
+            f"feed sha256 mismatch for {feed}. Expected {expected_sha256}, "
+            f"got {facts_sha256}."
+        )
+    if facts == feed:
+        return copied_facts, facts_sha256, None
+
+    manifest = directory / "manifest.json"
+    try:
+        manifest_bytes = (feed / manifest.name).read_bytes()
+    except FileNotFoundError:
+        # Keep the loader's diagnostic for the original directory.
+        raise FileNotFoundError(
+            f"Ledger consumer artifact has no manifest.json: {feed}"
+        ) from None
+    manifest.write_bytes(manifest_bytes)
+    return directory, facts_sha256, release._sha256(manifest)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     started = time.time()
@@ -646,34 +675,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             "fills need its reviewed_engine_input_nulls register."
         )
     release = _release_tool()
-    feed_sha256 = (
-        release._sha256(county_surface.feed_path(args.feed))
-        if args.feed is not None
-        else None
-    )
-    if args.expect_feed_sha256 is not None and feed_sha256 != args.expect_feed_sha256:
-        raise SystemExit(
-            f"feed sha256 mismatch for {args.feed}. Expected {args.expect_feed_sha256}, "
-            f"got {feed_sha256}."
-        )
-    frame = release._load_staging_frame(args.h5)
-    if args.feed is not None:
-        # As in R2, assign take-up on the whole frame before the AGI chunks.
-        # Use R2's surface compiler. Take-up reads the full registry before
-        # selection and needs only the main feed, not county or ladder rows.
-        surface = release.state_admin_surface(
-            args.feed, ["medicaid", release.ACA_FAMILY]
-        )
-        compiled = (surface.compiled_registry, surface.ri_substitutions)
-        ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
-            args.feed, compiled=compiled
-        )
-        aca = release.acs_local_aca_take_up_targets(args.feed, compiled=compiled)
-        del compiled, surface
-        if release._sha256(county_surface.feed_path(args.feed)) != feed_sha256:
-            raise SystemExit(
-                f"The feed {args.feed} changed while this check was reading it."
+    feed_sha256 = feed_manifest_sha256 = None
+    if args.feed is None:
+        frame = release._load_staging_frame(args.h5)
+    else:
+        # Staging can replace the feed, even temporarily. Hash and compile
+        # the same private copy, including the manifest the loader verifies.
+        with tempfile.TemporaryDirectory() as directory:
+            feed, feed_sha256, feed_manifest_sha256 = _copy_feed(
+                args.feed,
+                Path(directory),
+                release=release,
+                expected_sha256=args.expect_feed_sha256,
             )
+            frame = release._load_staging_frame(args.h5)
+            # Take-up reads the full registry before selection and needs
+            # only the main feed, not county or ladder rows.
+            surface = release.state_admin_surface(
+                feed, ["medicaid", release.ACA_FAMILY]
+            )
+            compiled = (surface.compiled_registry, surface.ri_substitutions)
+            ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
+                feed, compiled=compiled
+            )
+            aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
+            del compiled, surface
+        # As in R2, assign take-up on the whole frame before the AGI chunks.
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
         frame, _ = release._with_local_ssi_medicaid_take_up(
             frame,
@@ -722,6 +749,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "agi_engine": engine,
             "feed": str(args.feed) if args.feed is not None else None,
             "feed_sha256": feed_sha256,
+            "feed_manifest_sha256": feed_manifest_sha256,
             "expect_feed_sha256": args.expect_feed_sha256,
             "seed": args.seed if args.feed is not None else None,
             "minimum_support": (

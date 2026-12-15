@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -491,16 +492,22 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         calls.append("agi")
         return np.ones(6), {}
 
+    def targets(name, path, compiled):
+        assert path != feed
+        assert compiled == (path, ())
+        return name
+
     release._sha256 = check._release_tool()._sha256
     release.ACA_FAMILY = "aca"
     release.state_admin_surface = lambda path, families: SimpleNamespace(
         compiled_registry=path, ri_substitutions=()
     )
-    release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: (
-        "ssi",
-        compiled,
+    release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: targets(
+        "ssi", path, compiled
     )
-    release.acs_local_aca_take_up_targets = lambda path, compiled: ("aca", compiled)
+    release.acs_local_aca_take_up_targets = lambda path, compiled: targets(
+        "aca", path, compiled
+    )
     release._with_local_take_up = seed_take_up
     release._with_local_ssi_medicaid_take_up = release._with_local_aca_take_up = stage
     monkeypatch.setattr(check, "_release_tool", lambda: release)
@@ -522,23 +529,15 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         "2",
     ]
     assert check.main(arguments) == 0
-    assert calls == ["seed", ("ssi", (feed, ())), ("aca", (feed, ())), "agi"]
+    assert calls == ["seed", "ssi", "aca", "agi"]
     report = json.loads(out.read_text())
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
     assert report["expect_feed_sha256"] == report["feed_sha256"]
     assert report["seed"] == 42
 
-    def replace_feed(path, compiled):
-        path.write_bytes(b"newer feed")
-        return "aca", compiled
 
-    release.acs_local_aca_take_up_targets = replace_feed
-    with pytest.raises(SystemExit, match="changed while this check was reading it"):
-        check.main(arguments)
-
-
-def _take_up_feed(tmp_path):
+def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
     """A natural California Medicaid row supplies the template for missing RI."""
     from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.fiscal_targets import (
@@ -558,9 +557,9 @@ def _take_up_feed(tmp_path):
             state="ca",
             state_fips="06",
             measure_id="total_medicaid_enrollment",
-            value=500,
+            value=medicaid,
         ),
-        facts._cms_aptc_recipients_fact(st="ri", fips="44", value=100),
+        facts._cms_aptc_recipients_fact(st="ri", fips="44", value=aptc),
     ]
     for band, lower, upper, value in (
         ("under_18", 0, 18, 10),
@@ -697,22 +696,132 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
     assert targets(r2) == (ssi_medicaid, aca)
 
 
-def test_feed_pin_refuses_mismatch_before_staging_load(check, tmp_path):
-    feed = tmp_path / "feed"
-    feed.write_bytes(b"fixture")
+def _write_manifest(directory, facts_sha256):
+    from microcosm.build.ledger_artifact import CONSUMER_ARTIFACT_SCHEMA_VERSION
+
+    manifest = directory / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema_version": CONSUMER_ARTIFACT_SCHEMA_VERSION,
+                "facts_sha256": facts_sha256,
+            }
+        )
+    )
+    return manifest
+
+
+@pytest.fixture
+def feed_command(check, tmp_path, monkeypatch):
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(copies))
+    release = check._release_tool()
+    monkeypatch.setattr(check, "_release_tool", lambda: release)
     staging = tmp_path / "staging.h5"
     staging.with_suffix(".summary.json").write_text("{}")
+    yield release, ["--h5", str(staging)]
+    assert not list(copies.iterdir())
+
+
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
+@pytest.mark.parametrize("restore", ["never", "before_compile", "after_compile"])
+def test_take_up_uses_one_private_feed_copy(
+    check, feed_command, tmp_path, monkeypatch, directory, restore
+):
+    release, arguments = feed_command
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "unused.json").write_text("{}")
+    out = tmp_path / "report.json"
+
+    def write_source(**values):
+        facts = _take_up_feed(source, **values)
+        digest = hashlib.sha256(facts.read_bytes()).hexdigest()
+        if directory:
+            manifest = _write_manifest(source, digest)
+            return source, digest, hashlib.sha256(manifest.read_bytes()).hexdigest()
+        return facts, digest, None
+
+    feed, digest, manifest_digest = write_source()
+
+    def load_staging(path):
+        write_source(medicaid=600, aptc=200)
+        if restore == "before_compile":
+            write_source()
+        return _frame()
+
+    compile_surface = release.state_admin_surface
+    compiled_from = []
+
+    def surface(path, families):
+        files = path.iterdir() if directory else path.parent.iterdir()
+        compiled_from.append((path, {p.name for p in files}))
+        result = compile_surface(path, families)
+        if restore == "after_compile":
+            # The old check saw A at both hashes even when it compiled B.
+            write_source()
+        return result
+
+    received = {}
+
+    def record_targets(frame, *, targets, **kwargs):
+        received.update(targets)
+        return frame, {}
+
+    release._load_staging_frame = load_staging
+    release.state_admin_surface = surface
+    release._with_local_take_up = lambda frame, **kwargs: (frame, {})
+    release._with_local_ssi_medicaid_take_up = record_targets
+    release._with_local_aca_take_up = record_targets
+    monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
+    assert check.main([*arguments, "--feed", str(feed), "--out", str(out)]) == 0
+    medicaid = received["medicaid_state_targets"].set_index("state_fips")
+    [aca] = received["target_tables"].values()
+    assert (medicaid.loc["06", "target"], aca["target"].item()) == (500, 100)
+    [(copy, files)] = compiled_from
+    assert copy != feed
+    assert files == (
+        {"manifest.json", "consumer_facts.jsonl"} if directory else {copy.name}
+    )
+    assert not copy.exists()
+    report = json.loads(out.read_text())
+    assert report["feed"] == str(feed)
+    assert report["feed_sha256"] == digest
+    assert report["feed_manifest_sha256"] == manifest_digest
+
+
+def test_feed_copy_preserves_the_loaders_manifest_check(check, feed_command, tmp_path):
+    release, arguments = feed_command
+    _take_up_feed(tmp_path)
+    _write_manifest(tmp_path, "0" * 64)
+    release._load_staging_frame = lambda path: _frame()
+    with pytest.raises(ValueError, match="fact rows do not match the manifest hash"):
+        check.main([*arguments, "--feed", str(tmp_path)])
+
+
+def test_feed_pin_refuses_mismatch_before_staging_load(check, feed_command, tmp_path):
+    release, arguments = feed_command
+    feed = _take_up_feed(tmp_path)
+    release._load_staging_frame = lambda path: pytest.fail("loaded staging")
+    release.state_admin_surface = lambda *args: pytest.fail("compiled targets")
     with pytest.raises(SystemExit, match="feed.*sha256.*mismatch"):
-        check.main(
-            [
-                "--h5",
-                str(staging),
-                "--feed",
-                str(feed),
-                "--expect-feed-sha256",
-                "0" * 64,
-            ]
-        )
+        check.main([*arguments, "--feed", str(feed), "--expect-feed-sha256", "0" * 64])
+
+
+def test_missing_manifest_does_not_mask_a_wrong_facts_hash(
+    check, feed_command, tmp_path
+):
+    release, arguments = feed_command
+    _take_up_feed(tmp_path)
+    release._load_staging_frame = lambda path: _frame()
+    arguments.extend(["--feed", str(tmp_path)])
+    with pytest.raises(SystemExit, match="feed sha256 mismatch"):
+        check.main([*arguments, "--expect-feed-sha256", "0" * 64])
+    with pytest.raises(
+        FileNotFoundError, match="Ledger consumer artifact has no manifest.json"
+    ):
+        check.main(arguments)
 
 
 def test_feed_pin_requires_feed(check, capsys):
