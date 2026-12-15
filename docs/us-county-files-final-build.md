@@ -116,7 +116,9 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 - `social_security_cps_reporters_erased_inherited` (microcosm#1178): whether
   the build's PUF-support records keep their CPS-reported Social Security,
   which microcosm#1186 fixed where a national base is built. It drops when
-  they do.
+  `tools/check_us_donor_social_security.py` passes on the donor's published H5
+  (exit 0). On an H5 that marks no PUF-support rows the tool reads
+  `inconclusive`, and the review needs other evidence.
 
 ## 4. Steps
 
