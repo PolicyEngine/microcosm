@@ -25,8 +25,16 @@ that makes a district-level SOI surface affordable and checkable:
   district targets that never reach the calibrator, scored against a naive
   pro-rata baseline (:func:`score_cd_holdout`).
 - **Effective sample size over distinct households** and weight share by
-  spine (:func:`weight_origin_summary`).
+  spine (:func:`weight_origin_summary`), and what a weight vector does to
+  each district's weight (:func:`district_weight_measures`).
+- **The fit of every target row** by family, level and role
+  (:func:`fit_by_family_level_role`).
 - **Sampling rungs** for development runs (:func:`sample_staging_frame`).
+
+The district measures and the fit table are functions of the lean frame's
+household columns, a weight vector and the target matrix, so the release
+tool's ``calibrate`` and an engine-free harness on a stored checkpoint compute
+them with the same code.
 
 Everything here is engine-free; the tool supplies the engine pass.
 """
@@ -805,6 +813,11 @@ def kish_ess(weights: np.ndarray) -> float:
     return effective_sample_size(weights)
 
 
+#: The household columns that identify one source household across its copies
+#: (the key of :func:`distinct_household_weights`).
+DISTINCT_HOUSEHOLD_KEY = ("household_spine", "household_source_id")
+
+
 def distinct_household_weights(
     weights: np.ndarray, spine: np.ndarray, source_id: np.ndarray
 ) -> np.ndarray:
@@ -861,7 +874,8 @@ def weight_origin_summary(
 
     Kish ESS over rows (national, per spine, per state, per district), over
     distinct households, the top-1% weight share, and household-weight share
-    by spine.
+    by spine. With ``district``, also what the weights do to each district
+    (:func:`district_weight_measures`).
     """
 
     from microcosm.build.area_support import effective_sample_size_by_group
@@ -880,6 +894,12 @@ def weight_origin_summary(
         summary[f"effective_sample_size_by_{label}_distribution"] = _distribution(
             by_group
         )
+    if district is not None:
+        summary.update(
+            district_weight_measures(
+                weights, district, spine=spine, source_id=source_id
+            )
+        )
     if spine is None:
         summary["note"] = "no household_spine column; distinct ESS unavailable"
         return summary
@@ -896,8 +916,432 @@ def weight_origin_summary(
         distinct = distinct_household_weights(weights, spine, source_id)
         summary["distinct_households"] = int(len(distinct))
         summary["effective_sample_size_distinct_households"] = kish_ess(distinct)
-        summary["distinct_key"] = ["household_spine", "household_source_id"]
+        summary["distinct_key"] = list(DISTINCT_HOUSEHOLD_KEY)
+        # A row with no source id belongs to no distinct household, here and
+        # in each district's figure; the count says whether that matters.
+        summary["rows_without_source_id"] = int(pd.isna(np.asarray(source_id)).sum())
     return summary
+
+
+# ---------------------------------------------------------------------------
+# What a weight vector does to each district (report only)
+# ---------------------------------------------------------------------------
+
+#: The candidate district ESS floors the summary counts districts under. They
+#: are report-only: no gate reads them (the gate's floors are its flags).
+DISTRICT_ESS_REPORT_THRESHOLDS = (100, 150, 200)
+#: A district's heaviest rows whose share of its weight is reported: this many
+#: rows, and this fraction of its rows rounded up (``top_weight_share`` for
+#: each district).
+DISTRICT_TOP_ROWS = 5
+DISTRICT_TOP_FRACTION = 0.01
+#: The share of a district's weight whose holders are counted, heaviest first.
+DISTRICT_HELD_WEIGHT_SHARE = 0.5
+#: The weight summary's map of district ESS over distinct source households;
+#: the release tool's district ESS gate reports on it.
+DISTINCT_ESS_BY_DISTRICT = "effective_sample_size_distinct_households_by_district"
+
+
+def _checked_weights(weights) -> np.ndarray:
+    weights = np.asarray(weights, dtype=np.float64)
+    if weights.ndim != 1:
+        raise ValueError("weights must be one-dimensional.")
+    if not np.isfinite(weights).all() or (weights < 0.0).any():
+        raise ValueError("weights must be finite, non-negative values.")
+    return weights
+
+
+def _aligned(values, n: int, label: str) -> np.ndarray:
+    values = np.asarray(values)
+    if values.shape != (n,):
+        raise ValueError(f"{values.shape} {label} do not align with {n} weights.")
+    return values
+
+
+def _groups(codes, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each group's label (``str(code)``, sorted) and each row's group index."""
+
+    labels, index = np.unique(
+        _aligned(codes, n, "group codes").astype(str), return_inverse=True
+    )
+    return labels, index.reshape(-1)
+
+
+def _heaviest_first(weights: np.ndarray, index: np.ndarray, n_groups: int):
+    """The rows in group order, heaviest first in each group.
+
+    Returns ``(order, rank, counts)``: the row order, each ordered row's rank
+    in its group (0 for its heaviest row) and each group's row count. Rows of
+    equal weight keep their input order.
+    """
+
+    order = np.lexsort((-weights, index))
+    counts = np.bincount(index, minlength=n_groups)
+    starts = np.cumsum(counts) - counts
+    rank = np.arange(len(order)) - starts[index[order]]
+    return order, rank, counts
+
+
+def _by_label(labels: np.ndarray, values) -> dict:
+    return {
+        str(label): value for label, value in zip(labels, values.tolist(), strict=True)
+    }
+
+
+def _top_weight_share_by_group(weights, codes, rows_for) -> dict[str, float]:
+    weights = _checked_weights(weights)
+    labels, index = _groups(codes, len(weights))
+    order, rank, counts = _heaviest_first(weights, index, len(labels))
+    ordered_group, ordered_weight = index[order], weights[order]
+    keep = rank < rows_for(counts)[ordered_group]
+    top = np.bincount(
+        ordered_group[keep], weights=ordered_weight[keep], minlength=len(labels)
+    )
+    # The total sums the same rows in the same order, so a group whose rows
+    # are all kept has a share of exactly 1.
+    total = np.bincount(ordered_group, weights=ordered_weight, minlength=len(labels))
+    share = np.zeros(len(labels), dtype=np.float64)
+    np.divide(top, total, out=share, where=total > 0)
+    return _by_label(labels, share)
+
+
+def top_rows_weight_share_by_group(
+    weights, codes, rows: int = DISTRICT_TOP_ROWS
+) -> dict[str, float]:
+    """The share of each group's weight on its ``rows`` heaviest rows.
+
+    A group with ``rows`` rows or fewer has a share of 1; a group whose
+    weights are all zero has 0.0, as :func:`top_weight_share` gives the whole
+    file. Groups are keyed by ``str(code)``, sorted, as
+    :func:`microcosm.build.area_support.effective_sample_size_by_group` keys
+    them. Refuses negative, NaN or infinite weights.
+    """
+
+    if isinstance(rows, bool) or not isinstance(rows, (int, np.integer)) or rows < 1:
+        raise ValueError(f"rows must be a positive integer, got {rows!r}.")
+    return _top_weight_share_by_group(
+        weights, codes, lambda counts: np.minimum(counts, int(rows))
+    )
+
+
+def top_fraction_weight_share_by_group(
+    weights, codes, fraction: float = DISTRICT_TOP_FRACTION
+) -> dict[str, float]:
+    """The share of each group's weight on its heaviest ``ceil(fraction * n)``
+    rows, ``n`` the group's rows: :func:`top_weight_share` for each group."""
+
+    if not 0.0 < float(fraction) <= 1.0:
+        raise ValueError(f"fraction must be in (0, 1], got {fraction!r}.")
+    return _top_weight_share_by_group(
+        weights,
+        codes,
+        lambda counts: np.maximum(1, np.ceil(float(fraction) * counts)).astype(
+            np.int64
+        ),
+    )
+
+
+def rows_holding_weight_share_by_group(
+    weights, codes, share: float = DISTRICT_HELD_WEIGHT_SHARE
+) -> dict[str, int]:
+    """The fewest rows of each group, heaviest first, that hold ``share`` of
+    its weight.
+
+    A row counts once the group's heaviest rows up to and including it reach
+    ``share`` of the group's total. A group whose weights are all zero holds
+    nothing: 0.
+    """
+
+    if not 0.0 < float(share) <= 1.0:
+        raise ValueError(f"share must be in (0, 1], got {share!r}.")
+    weights = _checked_weights(weights)
+    labels, index = _groups(codes, len(weights))
+    order, _rank, counts = _heaviest_first(weights, index, len(labels))
+    held = np.zeros(len(labels), dtype=np.int64)
+    blocks = np.split(weights[order], np.cumsum(counts)[:-1])
+    for group, block in enumerate(blocks):
+        cumulative = np.cumsum(block)
+        if len(cumulative) and cumulative[-1] > 0.0:
+            reached = float(share) * cumulative[-1]
+            held[group] = int(np.searchsorted(cumulative, reached, side="left")) + 1
+    return _by_label(labels, held)
+
+
+def weight_share_by_group(weights, codes, mask) -> dict[str, float]:
+    """The share of each group's weight on the rows where ``mask`` holds.
+
+    0.0 for a group whose weights are all zero.
+    """
+
+    weights = _checked_weights(weights)
+    labels, index = _groups(codes, len(weights))
+    mask = _aligned(mask, len(weights), "mask values").astype(bool)
+    total = np.bincount(index, weights=weights, minlength=len(labels))
+    selected = np.bincount(index[mask], weights=weights[mask], minlength=len(labels))
+    share = np.zeros(len(labels), dtype=np.float64)
+    np.divide(selected, total, out=share, where=total > 0)
+    return _by_label(labels, share)
+
+
+def rows_by_group(codes) -> dict[str, int]:
+    """Each group's row count, keyed by ``str(code)``."""
+
+    codes = np.asarray(codes)
+    labels, index = _groups(codes, len(codes))
+    return _by_label(labels, np.bincount(index, minlength=len(labels)))
+
+
+def distinct_household_ess_by_group(
+    weights, codes, spine, source_id
+) -> dict[str, float]:
+    """Kish ESS of each group over its distinct source households.
+
+    The rows of a group that are copies of one source household (one
+    ``(household_spine, household_source_id)``, the key of
+    :func:`distinct_household_weights`) count once, with their weights
+    summed; copies in two groups count in each. A row with no source id is
+    in no distinct household, as in :func:`distinct_household_weights`, so a
+    group none of whose rows has one has ESS 0.0. Groups are keyed as
+    :func:`microcosm.build.area_support.effective_sample_size_by_group` keys
+    them, and that function computes the ESS.
+    """
+
+    from microcosm.build.area_support import effective_sample_size_by_group
+
+    weights = _checked_weights(weights)
+    n = len(weights)
+    if not n:
+        return {}
+    labels, index = _groups(codes, n)
+    _spines, spine_index = np.unique(
+        _aligned(spine, n, "spine labels").astype(str), return_inverse=True
+    )
+    frame = pd.DataFrame(
+        {
+            "group": index,
+            "spine": spine_index.reshape(-1),
+            "source": _aligned(source_id, n, "source ids"),
+            "weight": weights,
+        }
+    )
+    pooled = frame.groupby(["group", "spine", "source"], sort=True)["weight"].sum()
+    group = pooled.index.get_level_values("group").to_numpy(dtype=np.int64)
+    by_group = effective_sample_size_by_group(pooled.to_numpy(), labels[group])
+    return {str(label): by_group.get(str(label), 0.0) for label in labels}
+
+
+def ess_floor_summary(
+    by_area: Mapping[str, float],
+    thresholds: Sequence[float] = DISTRICT_ESS_REPORT_THRESHOLDS,
+) -> dict[str, float | int]:
+    """The distribution of areas' figures and how many are under each threshold.
+
+    The number of areas, the lowest, the 10th percentile, the median, the
+    90th percentile and the highest, then for each threshold how many areas
+    are strictly under it (``under_<threshold>``). With no thresholds it is
+    the distribution alone, for figures other than ESS, such as shares.
+    """
+
+    values = np.asarray(list(by_area.values()), dtype=np.float64)
+    if not len(values):
+        return {"n": 0}
+    summary: dict[str, float | int] = {
+        "n": int(len(values)),
+        "lowest": float(values.min()),
+        "p10": float(np.quantile(values, 0.1)),
+        "median": float(np.median(values)),
+        "p90": float(np.quantile(values, 0.9)),
+        "highest": float(values.max()),
+    }
+    for threshold in thresholds:
+        summary[f"under_{threshold}"] = int((values < threshold).sum())
+    return summary
+
+
+def district_weight_measures(
+    weights,
+    district,
+    *,
+    spine=None,
+    source_id=None,
+    donor_spine: str | None = None,
+) -> dict:
+    """What one household weight vector does to each congressional district.
+
+    Report only; nothing reads it back into a solve. Arguments are the lean
+    frame's household columns (``congressional_district_geoid``,
+    ``household_spine``, ``household_source_id``) and a weight vector, so a
+    calibrate run and a harness on a stored checkpoint compute the same
+    figures. By district:
+
+    - ``rows_by_district``: the district's rows;
+    - ``effective_sample_size_distinct_households_by_district``: Kish ESS over
+      the district's distinct source households (needs ``spine`` and
+      ``source_id``);
+    - ``top_5_rows_weight_share_by_district`` and
+      ``top_1pct_weight_share_by_district``: the share of its weight on its
+      5 heaviest rows and on its heaviest 1% of rows (rounded up);
+    - ``rows_holding_half_weight_by_district``: the fewest rows, heaviest
+      first, that hold half its weight;
+    - ``donor_weight_share_by_district``: the share of its weight on donor
+      rows, those whose spine is ``donor_spine`` (default: the pool's ASEC-PUF
+      donor spine; needs ``spine``).
+
+    Each map has its distribution across districts beside it
+    (``..._distribution``). ``district_effective_sample_size_summary`` gives
+    the lowest, the 10th percentile, the median, the 90th percentile and the
+    highest district ESS over rows and over distinct households, and how many
+    districts are under each of :data:`DISTRICT_ESS_REPORT_THRESHOLDS`
+    (:func:`ess_floor_summary`).
+    """
+
+    from microcosm.build.area_support import effective_sample_size_by_group
+
+    weights = _checked_weights(weights)
+    district = _aligned(district, len(weights), "district codes")
+    by_district: dict[str, dict] = {
+        "rows_by_district": rows_by_group(district),
+        "top_5_rows_weight_share_by_district": top_rows_weight_share_by_group(
+            weights, district, DISTRICT_TOP_ROWS
+        ),
+        "top_1pct_weight_share_by_district": top_fraction_weight_share_by_group(
+            weights, district, DISTRICT_TOP_FRACTION
+        ),
+        "rows_holding_half_weight_by_district": rows_holding_weight_share_by_group(
+            weights, district, DISTRICT_HELD_WEIGHT_SHARE
+        ),
+    }
+    summary = {
+        "thresholds": list(DISTRICT_ESS_REPORT_THRESHOLDS),
+        "rows": ess_floor_summary(effective_sample_size_by_group(weights, district)),
+    }
+    if spine is not None and source_id is not None:
+        distinct = distinct_household_ess_by_group(weights, district, spine, source_id)
+        by_district[DISTINCT_ESS_BY_DISTRICT] = distinct
+        summary["distinct_households"] = ess_floor_summary(distinct)
+    if spine is not None:
+        if donor_spine is None:
+            from microcosm.build.us_runtime.base_pool import ASEC_PUF_SPINE
+
+            donor_spine = ASEC_PUF_SPINE
+        donor = _aligned(spine, len(weights), "spine labels").astype(str) == str(
+            donor_spine
+        )
+        by_district["donor_weight_share_by_district"] = weight_share_by_group(
+            weights, district, donor
+        )
+    measures: dict[str, object] = {}
+    for name, values in by_district.items():
+        measures[name] = values
+        if name != "rows_by_district":
+            measures[f"{name}_distribution"] = _distribution(values)
+    if spine is not None:
+        measures["donor_spine"] = str(donor_spine)
+    measures["district_effective_sample_size_summary"] = summary
+    return measures
+
+
+# ---------------------------------------------------------------------------
+# The fit of every target row by family, level and role (report only)
+# ---------------------------------------------------------------------------
+
+#: Target-matrix rows whose estimates are computed in one block.
+ROW_ESTIMATE_CHUNK = 4096
+
+
+def row_estimates(
+    matrix, weights, *, chunk_rows: int = ROW_ESTIMATE_CHUNK
+) -> np.ndarray:
+    """Every target row's estimate under ``weights`` (``matrix @ weights``).
+
+    In float64, by :func:`microcosm.build.holdout.held_estimates` (the
+    expression the held-out scoring uses), a block of rows at a time, so the
+    widened copy of the matrix stays one block.
+    """
+
+    from microcosm.build.holdout import held_estimates
+
+    n_rows = int(matrix.shape[0])
+    estimates = np.empty(n_rows, dtype=np.float64)
+    for low, high in iter_chunks(n_rows, int(chunk_rows)):
+        estimates[low:high] = held_estimates(matrix, np.arange(low, high), weights)
+    return estimates
+
+
+def fit_by_family_level_role(
+    records: Sequence[Mapping],
+    targets,
+    estimates: Mapping[str, np.ndarray],
+    *,
+    cap: float,
+    role_field: str = "role",
+) -> dict:
+    """How close each cell of target rows comes to its targets (report only).
+
+    A cell is the rows with one ``family``, one ``geography_level`` and one
+    value of ``role_field``. The cells are whatever roles the records carry,
+    so a new role makes new cells without a change here.
+    ``targets`` and each vector of ``estimates`` are row-aligned with
+    ``records``; ``estimates`` maps a label (the tool's ``design`` and
+    ``calibrated``) to the rows' weighted sums under one weight vector
+    (:func:`row_estimates`). Each cell gives its row count and, for each
+    label, the held-out scoring's summary
+    (:func:`microcosm.build.target_holdouts.error_summary`): the absolute
+    relative error ``|estimate - target| / max(|target|, 1)`` (mean, median,
+    90th percentile and largest), the share of rows within 10%, and the
+    unweighted capped loss at ``cap``.
+    """
+
+    targets = np.asarray(targets, dtype=np.float64)
+    if targets.shape != (len(records),):
+        raise ValueError(
+            f"{targets.shape} targets do not align with {len(records)} records."
+        )
+    vectors = {}
+    for label, values in estimates.items():
+        values = np.asarray(values, dtype=np.float64)
+        if values.shape != targets.shape:
+            raise ValueError(
+                f"{values.shape} {label} estimates do not align with "
+                f"{len(records)} records."
+            )
+        vectors[str(label)] = values
+    cells: dict[tuple, list[int]] = defaultdict(list)
+    for index, record in enumerate(records):
+        key = (
+            record.get("family"),
+            record.get("geography_level"),
+            record.get(role_field),
+        )
+        cells[key].append(index)
+    table = []
+    for (family, level, role), rows in sorted(
+        cells.items(), key=lambda item: tuple(str(part) for part in item[0])
+    ):
+        rows = np.asarray(rows, dtype=np.int64)
+        cell = {
+            "family": family,
+            "geography_level": level,
+            "role": role,
+            "rows": int(len(rows)),
+        }
+        for label, values in vectors.items():
+            cell[label] = target_holdouts.error_summary(
+                values[rows], targets[rows], cap=cap
+            )
+        table.append(cell)
+    by_role = Counter(str(record.get(role_field)) for record in records)
+    return {
+        "report_only": True,
+        "role_field": role_field,
+        "error": (
+            "|estimate - target| / max(|target|, 1); a row is within 10% when "
+            "its error is at most 0.10"
+        ),
+        "target_loss_cap": float(cap),
+        "rows_by_role": dict(sorted(by_role.items())),
+        "cells": table,
+    }
 
 
 # ---------------------------------------------------------------------------

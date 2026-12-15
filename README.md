@@ -552,7 +552,10 @@ is report-only: it passes, and records what it measured in `gate_summary.json`,
 the build manifest's `gates` and the reviewed limitation
 `district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
 failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors.
+did not block on at the same floors. When the calibration summary records the
+districts' Kish ESS over distinct source households, the gate also reports
+both floors on it (`distinct_households`) and the limitation says what it
+found; that report never changes whether the gate passes.
 
 Current UK national and rowwise builders use that same schema and writer. The
 UK extension is fully typed: weight summaries, zero-weight strata,
