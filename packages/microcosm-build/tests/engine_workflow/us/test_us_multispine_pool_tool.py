@@ -415,7 +415,8 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # and scf_auto_loans moves it again through the seed protocol.
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
-            "spec_sha256": "37c57931b87c58be63258884359b0cdc9cbe7651dd248c0d49d7dda082eb35bc",
+            # microcosm#1973's local ssa clause moves it again.
+            "spec_sha256": 'd41603db7e8f1363b17bd1f8a98833e3e16d197f1476e7517ad54fd819c30d93',
         },
     }
 
