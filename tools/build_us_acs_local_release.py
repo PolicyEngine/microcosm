@@ -8127,12 +8127,13 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. Add a donor's build ID only after
+#: donor carries. Add a donor's build ID by hand, and only after
 #: ``tools/check_us_donor_social_security.py`` passes on its published H5, which
-#: shows its PUF-support CPS reporters keep their reported benefit; until then
-#: the release discloses the inherited erasure. That tool reads
-#: ``inconclusive`` on an H5 that marks no PUF-support rows, and such a donor
-#: needs other evidence. The national built at 12693b9db
+#: shows its PUF-support CPS reporters keep at least the benefit they reported,
+#: once the national rescale of each component is divided out; until then the
+#: release discloses the inherited erasure. That tool needs an H5
+#: that marks its PUF-support rows; any other donor needs other evidence. The
+#: national built at 12693b9db
 #: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
 #: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
 #: and over receive Social Security, against 77.9% CPS-reported and 55.9%

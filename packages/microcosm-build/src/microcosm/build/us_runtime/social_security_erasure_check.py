@@ -6,23 +6,45 @@ so a zero prediction erased a reporter's benefit. #1186 restores the reported
 components after PUF placement
 (``puf_support._preserve_cps_reported_social_security``). A finished H5
 carries whichever behavior built it, and the ACS-local staging takes its donor
-as a finished file, so the ACS-local release runs this check before it
-registers a donor as free of the erasure.
+as a finished file. A person runs this check on a donor and, once it passes,
+adds the donor to the ACS-local release tool's register by hand; no build calls
+it.
 
-The rule is #1178's count. A person reports Social Security on the CPS when
-``SS_VAL > 0``, the rule #1186 restores on; a missing or non-numeric
-``SS_VAL`` is no report. The erasure leaves a reporter with no positive value
-in any of the four engine components, and a missing component counts as zero.
-Every person carries their household's weight. The check counts reporters and
-erased reporters by support role (``asec`` for native CPS records,
-``puf_tax_detail`` for PUF-support copies, resolved by
-:func:`support_role_series`) and, when ``age`` is present, the 65+ shares with
-CPS-reported and with modeled receipt.
+A person reports Social Security on the CPS when ``SS_VAL > 0``, the rule #1186
+restores on; a missing or non-numeric ``SS_VAL`` is no report. Every person
+carries their household's weight. The check counts two things:
 
-A frame passes only when it holds at least one PUF-support reporter and no
-role holds an erased reporter. A frame without PUF-support reporters cannot
-show the fix, so its status reads ``inconclusive``. The payload holds counts
-and weighted totals only, never record values. Weighted totals use
+- **Erased reporters**, #1178's own count, in every support role (``asec`` for
+  native records, ``puf_tax_detail`` for PUF-support copies, resolved by
+  :func:`support_role_series`): a reporter with no positive value in any of the
+  four engine components. A missing component counts as zero.
+- **Short reporters**, on the primary PUF copies alone, the only rows #1186
+  restores (:func:`puf_tax_detail_clone_mask`): a reporter whose components
+  break the contract #1186 restores under, because one is missing or negative
+  or because they cover less than ``SS_VAL``. An erased reporter is also short.
+
+The fiscal release rescales each component column to its SSA total after #1186
+runs (``_with_social_security_component_value_repair``), so a finished file's
+components don't compare with ``SS_VAL`` as they stand: a factor below one would
+read every intact reporter as short. One factor multiplies a whole column, and
+the CPS-carried producer puts a reporter's ``SS_VAL`` in exactly one component.
+So the native reporters with one positive component show each factor, as that
+component over ``SS_VAL``. The check divides it out before it compares. An
+unscaled frame reads a factor of one. A component has no factor when no native
+reporter shows it or when they disagree beyond the tolerance; a primary copy
+whose coverage depends on such a component is **undetermined**, not short.
+
+The status is ``fail`` when a reporter is erased or short; otherwise
+``inconclusive`` when no primary PUF copy reports Social Security, so nothing
+shows whether #1186 ran, or when one is undetermined; otherwise ``pass``. A
+frame without valid support-role metadata raises instead. A pass shows that
+reporters keep at least the amount they reported, before the rescale. It does
+not show that the components equal the CPS split, which only the source frame
+could.
+
+When ``age`` is present the payload adds the 65+ shares with CPS-reported and
+with modeled receipt. It holds counts, weighted totals and shares, and neither
+it nor an error message holds a record's value. Weighted totals use
 :func:`math.fsum`, so the payload does not depend on row order.
 """
 
@@ -39,6 +61,7 @@ from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     has_support_role_metadata,
+    puf_tax_detail_clone_mask,
     support_role_series,
 )
 
@@ -66,9 +89,12 @@ _REPORTED = "SS_VAL"
 _PERSON_HOUSEHOLD = "person_household_id"
 _AGE = "age"
 _AGED_MINIMUM = 65
+#: Relative gap that still counts as covering ``SS_VAL``, and as native
+#: reporters agreeing on a component's factor, for files that store dollars in
+#: single precision.
+_RELATIVE_TOLERANCE = 1e-6
 #: The person columns the check reads besides the support-role metadata
-#: (``person_support_channel`` and ``person_support_clone_index``) and the
-#: optional ``age``.
+#: (every column :func:`support_role_series` reads) and the optional ``age``.
 US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS = (
     _PERSON_HOUSEHOLD,
     _REPORTED,
@@ -91,10 +117,10 @@ def us_social_security_erasure_check(
 
     ``household_weights`` maps each household id (the index) to its weight;
     every person takes their household's. Raises ``ValueError`` when a
-    required column or the support-role metadata is missing, when a weight is
-    negative or not finite, when a household id repeats, when a person's
-    household has no weight, or when ``SS_VAL`` or a component holds an
-    infinity.
+    required column is missing, when the support-role metadata is missing,
+    incomplete or inconsistent, when a weight is negative or not finite, when a
+    household id repeats, when a person's household has no weight, or when
+    ``SS_VAL`` or a component holds an infinity.
     """
 
     missing = [
@@ -113,7 +139,7 @@ def us_social_security_erasure_check(
             "metadata (the support channel or clone index) to tell native CPS "
             "records from PUF-support copies."
         )
-    roles = support_role_series(person, entity="person").to_numpy(dtype=object)
+    roles, primary = _support_roles(person)
     household_ids = person[_PERSON_HOUSEHOLD].to_numpy()
     weights = _person_weights(household_ids, household_weights)
 
@@ -121,12 +147,39 @@ def us_social_security_erasure_check(
     reporters = np.nan_to_num(reported, nan=0.0) > 0.0
     components = np.column_stack(
         [
-            np.nan_to_num(_finite_or_missing(person[column], column), nan=0.0)
+            _finite_or_missing(person[column], column)
             for column in US_SOCIAL_SECURITY_COMPONENTS
         ]
     )
-    modeled = (components > 0.0).any(axis=1)
+    positive = components > 0.0
+    modeled = positive.any(axis=1)
     erased = reporters & ~modeled
+    # A missing component is no evidence of coverage, so it is not well formed.
+    well_formed = (components >= 0.0).all(axis=1)
+    native_single = (
+        (roles == BASE_ASEC_SUPPORT_CHANNEL)
+        & reporters
+        & well_formed
+        & (positive.sum(axis=1) == 1)
+    )
+    factors, native_evidence = _component_factors(
+        components, reported, positive & native_single[:, None]
+    )
+    has_factor = np.isfinite(factors)
+    unscaled = np.divide(
+        components, factors, out=np.zeros_like(components), where=positive & has_factor
+    )
+    covered = well_formed & (
+        unscaled.sum(axis=1) >= reported * (1.0 - _RELATIVE_TOLERANCE)
+    )
+    undetermined = (
+        primary
+        & reporters
+        & well_formed
+        & ~covered
+        & (positive & ~has_factor).any(axis=1)
+    )
+    short = primary & reporters & ~covered & ~undetermined
     reported_dollars = np.where(reporters, reported, 0.0) * weights
 
     by_role: dict[str, dict[str, Any]] = {}
@@ -145,10 +198,21 @@ def us_social_security_erasure_check(
     erased_records = sum(
         by_role[role]["erased_reporters"]["records"] for role in _ROLES
     )
-    puf_reporters = by_role[PUF_TAX_DETAIL_SUPPORT_CHANNEL]["reporters"]["records"]
-    if erased_records:
+    primary_copies = {
+        "reporters": _tally(
+            primary & reporters, household_ids, weights, reported_dollars
+        ),
+        "short_reporters": _tally(short, household_ids, weights, reported_dollars),
+        "undetermined_reporters": _tally(
+            undetermined, household_ids, weights, reported_dollars
+        ),
+    }
+    if erased_records or primary_copies["short_reporters"]["records"]:
         status = "fail"
-    elif puf_reporters == 0:
+    elif (
+        primary_copies["reporters"]["records"] == 0
+        or primary_copies["undetermined_reporters"]["records"]
+    ):
         status = "inconclusive"
     else:
         status = "pass"
@@ -162,14 +226,30 @@ def us_social_security_erasure_check(
             "A CPS Social Security reporter (SS_VAL > 0) counts as erased when "
             "none of the four Social Security components holds a positive "
             "value; a missing SS_VAL is no report, and a missing component "
-            "counts as zero."
+            "counts as zero. A reporter on a primary PUF copy counts as short "
+            "when a component is missing or negative or when the components, "
+            "each divided by its factor, sum to less than SS_VAL. A "
+            "component's factor is its dollars per SS_VAL dollar on the native "
+            "reporters that hold only that component; a reporter whose "
+            "coverage depends on a component without one is undetermined."
         ),
+        "relative_tolerance": _RELATIVE_TOLERANCE,
+        "component_factors": {
+            column: {
+                "native_reporters": int(count),
+                "factor": float(factor) if np.isfinite(factor) else None,
+            }
+            for column, count, factor in zip(
+                US_SOCIAL_SECURITY_COMPONENTS, native_evidence, factors, strict=True
+            )
+        },
         "components": list(US_SOCIAL_SECURITY_COMPONENTS),
         "weights_basis": "each person carries their household's weight",
         "people": int(len(person)),
         "households": int(np.unique(household_ids).size),
         "weighted_people": math.fsum(weights),
         "by_support_role": by_role,
+        "primary_puf_copies": primary_copies,
         "aged_65_plus": _aged_receipt(person, roles, reporters, modeled, weights),
         "status": status,
         "passed": status == "pass",
@@ -188,6 +268,23 @@ def us_social_security_erasure_check_frame(frame: _Frame) -> dict[str, Any]:
         )
     weights = pd.Series(values, index=household["household_id"].to_numpy())
     return us_social_security_erasure_check(frame.table("person"), weights)
+
+
+def _support_roles(person: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Return each person's support role and whether #1186 restores their row."""
+
+    try:
+        return (
+            support_role_series(person, entity="person").to_numpy(dtype=object),
+            puf_tax_detail_clone_mask(person, entity="person"),
+        )
+    except ValueError:
+        # The resolver's messages quote the offending channel and index values.
+        raise ValueError(
+            "The person support-role metadata is incomplete or inconsistent, so "
+            "the Social Security erasure check cannot tell native CPS records "
+            "from PUF-support copies. support_role_series names the fault."
+        ) from None
 
 
 def _person_weights(
@@ -214,6 +311,23 @@ def _finite_or_missing(values: pd.Series, column: str) -> np.ndarray:
     if np.isinf(numbers).any():
         raise ValueError(f"{column} holds an infinite value.")
     return numbers
+
+
+def _component_factors(
+    components: np.ndarray, reported: np.ndarray, evidence: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each component's factor over ``SS_VAL`` and its evidence count.
+
+    ``evidence`` marks, for each component, the native reporters who hold it
+    alone. The factor is missing when there are none or when they disagree.
+    """
+
+    factors = np.full(components.shape[1], np.nan)
+    for index, rows in enumerate(evidence.T):
+        ratios = components[rows, index] / reported[rows]
+        if ratios.size and ratios.max() <= ratios.min() * (1.0 + _RELATIVE_TOLERANCE):
+            factors[index] = np.median(ratios)
+    return factors, evidence.sum(axis=0)
 
 
 def _tally(
@@ -247,7 +361,9 @@ def _aged_receipt(
         weighted = math.fsum(weights[in_band])
         receipt[role] = {
             "weighted_people": weighted,
-            "cps_reported_receipt_share": _share(weights, in_band & reporters, weighted),
+            "cps_reported_receipt_share": _share(
+                weights, in_band & reporters, weighted
+            ),
             "modeled_receipt_share": _share(weights, in_band & modeled, weighted),
         }
     return receipt

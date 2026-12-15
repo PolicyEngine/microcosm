@@ -11,22 +11,31 @@ Invariants the property tests execute, for every generated person table:
   by it exactly and leaves counts, shares and status alone;
 - zeroing the components of one unerased reporter adds exactly one erased
   record, in that reporter's role only;
-- restoring each reporter's reported amount into a component clears every
-  erasure;
-- the status is ``fail`` exactly when a role holds an erased reporter,
-  ``inconclusive`` exactly when none does and no PUF-support reporter exists,
-  and ``pass`` otherwise.
+- writing each reporter's reported amount into one component and zero into the
+  rest clears every erased and every short reporter;
+- the short and undetermined reporters, and the status, match a row-by-row count
+  written here without the module's array code;
+- multiplying each component column by its own power of two changes the reported
+  factors and nothing else;
+- an assembled table, whose channel names a physical source, reads the same as
+  the historical table with the same clone indices.
 
-The differential tests run the real PUF finalizer: with microcosm#1186's
-restoration the check never fails, and with the restoration patched out and
-zero PUF predictions it counts every CPS reporter on the PUF arm as erased,
-which is the #1178 behavior.
+The differential tests run the real PUF finalizer and then the release's national
+rescale, one factor a component: with microcosm#1186's restoration the check
+never fails, whatever the factors, and with the restoration patched out it
+counts every CPS reporter on the PUF arm as erased on a zero prediction, which
+is the #1178 behavior, and as short on a positive prediction below the report.
+
+The CLI tests hold its safeguards: it never writes over the H5 it reads, refuses
+a denied file before opening it and a changed one before writing anything, reads
+only the columns it needs, and prints no record value in an error.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import statistics
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +61,7 @@ from microcosm.build.us_runtime.social_security_erasure_check import (
     us_social_security_erasure_check,
     us_social_security_erasure_check_frame,
 )
+from microcosm.build.us_runtime.support_provenance import support_role_series
 from microcosm.frame import Frame
 from test_support.microcosm_build.us_puf_support import _minimal_us_frame
 from test_support.paths import paths_for
@@ -92,6 +102,17 @@ def _person(rows: list[tuple]) -> pd.DataFrame:
     )
 
 
+def _assembled(person: pd.DataFrame, channel: str = "asec") -> pd.DataFrame:
+    """The same records as an assembled table: the channel names a source."""
+
+    ids = np.arange(len(person), dtype=np.int64)
+    return person.assign(
+        person_support_channel=channel,
+        person_source_id=ids,
+        person_spine_source_id=ids,
+    )
+
+
 def _weights(values: list[float]) -> pd.Series:
     return pd.Series(
         np.asarray(values, dtype=np.float64),
@@ -105,9 +126,32 @@ def _weights(values: list[float]) -> pd.Series:
 _EXAMPLE = [
     (0, 0, 1_200.0, (1_200.0, 0.0, 0.0, 0.0), 70.0),
     (1, 1, 900.0, (0.0, 0.0, 0.0, 0.0), 68.0),
-    (2, 1, 600.0, (0.0, 600.0, 0.0, 0.0), 40.0),
+    (2, 1, 600.0, (600.0, 0.0, 0.0, 0.0), 40.0),
     (2, 1, 0.0, (0.0, 0.0, 0.0, 0.0), 12.0),
 ]
+
+
+_NONE = {
+    "records": 0,
+    "households": 0,
+    "weighted_people": 0.0,
+    "weighted_reported_dollars": 0.0,
+}
+
+
+def _scaled(components, factors) -> tuple:
+    return tuple(
+        value * factor for value, factor in zip(components, factors, strict=True)
+    )
+
+
+def _natives(factors, household: int) -> list[tuple]:
+    """One native reporter for each component, showing that component's factor."""
+
+    return [
+        (household, 0, 500.0, _scaled(500.0 * np.eye(4)[i], factors), 70.0)
+        for i in range(4)
+    ]
 
 
 def test_counts_an_erased_puf_support_reporter_and_fails() -> None:
@@ -132,6 +176,17 @@ def test_counts_an_erased_puf_support_reporter_and_fails() -> None:
         "weighted_reported_dollars": 18_000.0,
     }
     assert puf["people"]["records"] == 3
+    assert payload["primary_puf_copies"] == {
+        "reporters": puf["reporters"],
+        "short_reporters": puf["erased_reporters"],
+        "undetermined_reporters": _NONE,
+    }
+    assert payload["component_factors"] == {
+        "social_security_retirement": {"native_reporters": 1, "factor": 1.0},
+        "social_security_disability": {"native_reporters": 0, "factor": None},
+        "social_security_dependents": {"native_reporters": 0, "factor": None},
+        "social_security_survivors": {"native_reporters": 0, "factor": None},
+    }
     asec = payload["by_support_role"]["asec"]
     assert asec["reporters"]["records"] == 1
     assert asec["erased_reporters"]["records"] == 0
@@ -156,7 +211,7 @@ def test_counts_an_erased_puf_support_reporter_and_fails() -> None:
 
 def test_restored_reporters_pass() -> None:
     rows = list(_EXAMPLE)
-    rows[1] = (1, 1, 900.0, (450.0, 0.0, 0.0, 450.0), 68.0)
+    rows[1] = (1, 1, 900.0, (1_000.0, 0.0, 0.0, 0.0), 68.0)
 
     payload = us_social_security_erasure_check(_person(rows), _weights([1.0, 1.0, 1.0]))
 
@@ -166,6 +221,125 @@ def test_restored_reporters_pass() -> None:
         payload["by_support_role"][role]["erased_reporters"]["records"] == 0
         for role in _ROLES
     )
+
+
+# The factors the release applied to two published files ran from 0.611 to 1.711.
+@pytest.mark.parametrize(
+    "factors", [(1.0, 1.0, 1.0, 1.0), (1.126, 1.711, 0.611, 0.9), (1e3, 1e-3, 1.0, 7.0)]
+)
+@pytest.mark.parametrize(
+    ("components", "short"),
+    [
+        ((900.0, 0.0, 0.0, 0.0), False),
+        ((0.0, 0.0, 900.0, 0.0), False),
+        ((300.0, 300.0, 200.0, 200.0), False),
+        ((1.0, 0.0, 0.0, 0.0), True),
+        ((899.0, 0.0, 0.0, 0.0), True),
+        ((0.0, 899.0, 0.0, 0.0), True),
+        ((900.0, -900.0, 0.0, 0.0), True),
+        ((1_800.0, -900.0, 0.0, 0.0), True),
+        ((900.0, 0.0, 0.0, np.nan), True),
+        # Single precision rounds dollars by about 6e-8 of their size.
+        ((900.0 * (1.0 - 1e-7), 0.0, 0.0, 0.0), False),
+    ],
+)
+def test_a_primary_copy_must_cover_its_report_before_the_rescale(
+    components, short: bool, factors
+) -> None:
+    rows = [
+        (0, 1, 900.0, _scaled(components, factors), 70.0),
+        (1, 1, 50.0, _scaled((50.0, 0.0, 0.0, 0.0), factors), 70.0),
+        *_natives(factors, household=2),
+    ]
+
+    payload = us_social_security_erasure_check(_person(rows), _weights([2.0, 4.0, 1.0]))
+
+    assert payload["by_support_role"]["puf_tax_detail"]["erased_reporters"] == _NONE
+    primary = payload["primary_puf_copies"]
+    assert primary["reporters"]["records"] == 2
+    assert primary["short_reporters"]["records"] == int(short)
+    assert primary["short_reporters"]["weighted_reported_dollars"] == 1_800.0 * short
+    assert primary["undetermined_reporters"] == _NONE
+    assert [
+        row["factor"] for row in payload["component_factors"].values()
+    ] == pytest.approx(factors, rel=1e-12)
+    assert payload["status"] == ("fail" if short else "pass")
+
+
+@pytest.mark.parametrize(
+    ("natives", "factor"),
+    [
+        # No native reporter holds survivors benefits alone.
+        ([], None),
+        ([(1, 0, 500.0, (100.0, 0.0, 0.0, 400.0), 70.0)], None),
+        ([(1, 0, 500.0, (np.nan, 0.0, 0.0, 500.0), 70.0)], None),
+        ([(1, 0, 500.0, (0.0, 0.0, -1.0, 500.0), 70.0)], None),
+        # Two that disagree show no single factor.
+        (
+            [
+                (1, 0, 500.0, (0.0, 0.0, 0.0, 500.0), 70.0),
+                (1, 0, 500.0, (0.0, 0.0, 0.0, 499.0), 70.0),
+            ],
+            None,
+        ),
+        ([(1, 0, 500.0, (0.0, 0.0, 0.0, 500.0), 70.0)], 1.0),
+    ],
+)
+def test_a_copy_resting_on_an_unknown_factor_is_undetermined(natives, factor) -> None:
+    rows = [(0, 1, 900.0, (0.0, 0.0, 0.0, 900.0), 70.0), *natives]
+
+    payload = us_social_security_erasure_check(_person(rows), _weights([1.0, 1.0]))
+
+    survivors = payload["component_factors"]["social_security_survivors"]
+    assert survivors["factor"] == factor
+    primary = payload["primary_puf_copies"]
+    assert primary["short_reporters"] == _NONE
+    assert primary["undetermined_reporters"]["records"] == int(factor is None)
+    assert payload["status"] == ("inconclusive" if factor is None else "pass")
+
+
+def test_an_unknown_factor_matters_only_when_coverage_rests_on_it() -> None:
+    natives = [(1, 0, 500.0, (250.0, 0.0, 0.0, 0.0), 70.0)]
+    covered = (0, 1, 900.0, (450.0, 0.0, 0.0, 5.0), 70.0)
+    negative = (0, 1, 900.0, (-1.0, 0.0, 0.0, 5.0), 70.0)
+
+    payload = us_social_security_erasure_check(
+        _person([covered, *natives]), _weights([1.0, 1.0])
+    )
+    assert payload["status"] == "pass"
+
+    # A negative component breaks the contract under any factor, and a fault
+    # outranks an undetermined copy.
+    undetermined = (0, 1, 900.0, (449.0, 0.0, 0.0, 5.0), 70.0)
+    payload = us_social_security_erasure_check(
+        _person([negative, undetermined, *natives]), _weights([1.0, 1.0])
+    )
+    assert payload["primary_puf_copies"]["short_reporters"]["records"] == 1
+    assert payload["primary_puf_copies"]["undetermined_reporters"]["records"] == 1
+    assert payload["status"] == "fail"
+
+
+def test_only_a_primary_copy_shows_whether_1186_ran() -> None:
+    # #1186 restores clone index 1 and no other, so an intact tail copy (index
+    # 2) is no evidence, and a tail shortfall is not its failure.
+    intact_tail = [(0, 2, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0)]
+    payload = us_social_security_erasure_check(_person(intact_tail), _weights([1.0]))
+    assert payload["by_support_role"]["puf_tax_detail"]["reporters"]["records"] == 1
+    assert payload["primary_puf_copies"]["reporters"]["records"] == 0
+    assert payload["status"] == "inconclusive"
+
+    short_tail = [
+        (0, 0, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0),
+        (0, 1, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0),
+        (0, 2, 900.0, (1.0, 0.0, 0.0, 0.0), 70.0),
+    ]
+    payload = us_social_security_erasure_check(_person(short_tail), _weights([1.0]))
+    assert payload["primary_puf_copies"]["short_reporters"]["records"] == 0
+    assert payload["status"] == "pass"
+
+    erased_tail = [*short_tail, (0, 2, 900.0, (0.0, 0.0, 0.0, 0.0), 70.0)]
+    payload = us_social_security_erasure_check(_person(erased_tail), _weights([1.0]))
+    assert payload["status"] == "fail"
 
 
 def test_a_frame_without_puf_support_reporters_is_inconclusive() -> None:
@@ -207,6 +381,8 @@ def test_missing_values_follow_the_1186_reporter_rule() -> None:
     assert puf["reporters"]["records"] == 2
     assert puf["erased_reporters"]["records"] == 1
     assert puf["erased_reporters"]["weighted_reported_dollars"] == 1_600.0
+    # A missing component is no evidence of coverage, so both reporters are short.
+    assert payload["primary_puf_copies"]["short_reporters"]["records"] == 2
     # The missing age is not 65+.
     assert payload["aged_65_plus"]["puf_tax_detail"]["weighted_people"] == 3.0
 
@@ -285,6 +461,33 @@ def test_inconsistent_legacy_roles_fail_closed() -> None:
         us_social_security_erasure_check(person, _weights([1.0, 1.0, 1.0]))
 
 
+_SENTINEL = "sentinel-8675309"
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        lambda p: p.assign(person_support_channel=_SENTINEL),
+        lambda p: p.assign(person_support_clone_index=8_675_309.5),
+        lambda p: p.assign(person_support_clone_index=-8_675_309),
+        lambda p: p.assign(person_support_channel=_SENTINEL).drop(
+            columns="person_support_clone_index"
+        ),
+        lambda p: _assembled(p).drop(columns="person_support_clone_index"),
+    ],
+)
+def test_role_errors_hold_no_record_value(corrupt) -> None:
+    person = corrupt(_person(_EXAMPLE))
+    with pytest.raises(ValueError):
+        support_role_series(person, entity="person")
+
+    with pytest.raises(ValueError, match="support-role metadata") as caught:
+        us_social_security_erasure_check(person, _weights([1.0, 1.0, 1.0]))
+
+    assert "8675309" not in str(caught.value)
+    assert caught.value.__suppress_context__
+
+
 def test_components_are_the_leaves_1186_restores() -> None:
     assert (
         US_SOCIAL_SECURITY_COMPONENTS
@@ -295,29 +498,89 @@ def test_components_are_the_leaves_1186_restores() -> None:
 # --- properties -------------------------------------------------------------
 
 _amount = st.one_of(st.just(np.nan), st.just(0.0), st.integers(1, 50_000).map(float))
+_component = st.one_of(_amount, st.integers(-50_000, -1).map(float))
 _row = st.tuples(
     st.integers(0, 4),
     st.sampled_from([0, 1, 2]),
     _amount,
-    st.tuples(_amount, _amount, _amount, _amount),
+    st.tuples(_component, _component, _component, _component),
     st.one_of(st.just(np.nan), st.integers(0, 95).map(float)),
 )
-_rows = st.lists(_row, min_size=1, max_size=25)
+
+
+@st.composite
+def _finished_rows(draw) -> list[tuple]:
+    """Rows as a finished file holds them: one component each, then rescaled."""
+
+    factors = draw(st.tuples(*[st.sampled_from([1.0, 0.611, 1.126, 1.711])] * 4))
+    amounts = st.integers(1, 50_000).map(float)
+    held = draw(st.sets(st.integers(0, 3)))
+    rows = []
+    for index in draw(st.lists(st.sampled_from(sorted(held)))) if held else []:
+        amount = draw(amounts)
+        components = _scaled(amount * np.eye(4)[index], factors)
+        rows.append((draw(st.integers(0, 4)), 0, amount, components, 70.0))
+    for _ in range(draw(st.integers(1, 8))):
+        amount = draw(amounts)
+        kept = draw(st.one_of(st.just(amount), amounts))
+        components = _scaled(kept * np.eye(4)[draw(st.integers(0, 3))], factors)
+        rows.append((draw(st.integers(0, 4)), 1, amount, components, 70.0))
+    return rows
+
+
+_rows = st.one_of(st.lists(_row, min_size=1, max_size=25), _finished_rows())
+# A subnormal weight loses bits when halved, so a weight is zero or well above it.
 _household_weights = st.lists(
-    st.floats(0.0, 10_000.0, allow_nan=False, allow_infinity=False),
-    min_size=5,
-    max_size=5,
+    st.one_of(st.just(0.0), st.floats(1e-6, 10_000.0)), min_size=5, max_size=5
 )
 
 
-def _expected_status(payload: dict) -> str:
-    erased = sum(
-        payload["by_support_role"][role]["erased_reporters"]["records"]
-        for role in _ROLES
-    )
-    if erased:
+def _factors(rows: list[tuple]) -> list[float | None]:
+    """Each component's dollars per reported dollar on the native reporters."""
+
+    ratios: list[list[float]] = [[], [], [], []]
+    for _, clone, reported, components, _ in rows:
+        if clone != 0 or not reported > 0.0:
+            continue
+        if not all(value >= 0.0 for value in components):
+            continue
+        held = [index for index, value in enumerate(components) if value > 0.0]
+        if len(held) == 1:
+            ratios[held[0]].append(components[held[0]] / reported)
+    return [
+        statistics.median(seen)
+        if seen and max(seen) <= min(seen) * (1.0 + 1e-6)
+        else None
+        for seen in ratios
+    ]
+
+
+def _primary_outcome(row: tuple, factors: list[float | None]) -> str | None:
+    """How a primary PUF copy kept its report, or None for any other row."""
+
+    _, clone, reported, components, _ = row
+    if clone != 1 or not reported > 0.0:
+        return None
+    if not all(value >= 0.0 for value in components):
+        return "short"
+    held = [index for index, value in enumerate(components) if value > 0.0]
+    known = [index for index in held if factors[index] is not None]
+    total = sum(components[index] / factors[index] for index in known)
+    if total >= reported * (1.0 - 1e-6):
+        return "kept"
+    return "short" if known == held else "undetermined"
+
+
+def _is_erased(row: tuple) -> bool:
+    _, _, reported, components, _ = row
+    return reported > 0.0 and not any(value > 0.0 for value in components)
+
+
+def _expected_status(rows: list[tuple]) -> str:
+    outcomes = {_primary_outcome(row, _factors(rows)) for row in rows}
+    if "short" in outcomes or any(map(_is_erased, rows)):
         return "fail"
-    if payload["by_support_role"]["puf_tax_detail"]["reporters"]["records"] == 0:
+    if "undetermined" in outcomes or "kept" not in outcomes:
         return "inconclusive"
     return "pass"
 
@@ -343,8 +606,27 @@ def test_subset_partition_and_status_invariants(rows, weights) -> None:
     assert sum(
         payload["by_support_role"][role]["people"]["records"] for role in _ROLES
     ) == len(rows)
-    assert payload["status"] == _expected_status(payload)
+    primary = payload["primary_puf_copies"]
+    outcomes = [_primary_outcome(row, _factors(rows)) for row in rows]
+    for outcome in ("short", "undetermined"):
+        tally = primary[f"{outcome}_reporters"]
+        assert tally["records"] == outcomes.count(outcome)
+        for field in ("records", "households", *_WEIGHTED):
+            assert tally[field] <= primary["reporters"][field]
+    assert payload["status"] == _expected_status(rows)
     assert payload["passed"] is (payload["status"] == "pass")
+
+
+@settings(max_examples=100, deadline=None)
+@given(rows=_rows, weights=_household_weights, channel=st.sampled_from(["asec", "acs"]))
+def test_an_assembled_table_reads_like_the_historical_one(
+    rows, weights, channel
+) -> None:
+    person = _person(rows)
+
+    assert us_social_security_erasure_check(
+        _assembled(person, channel), _weights(weights)
+    ) == us_social_security_erasure_check(person, _weights(weights))
 
 
 @settings(max_examples=150, deadline=None)
@@ -357,6 +639,35 @@ def test_payload_does_not_depend_on_row_order(rows, weights, data) -> None:
     assert us_social_security_erasure_check(
         shuffled, _weights(weights)
     ) == us_social_security_erasure_check(person, _weights(weights))
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    rows=_rows,
+    weights=_household_weights,
+    powers=st.tuples(*[st.integers(-4, 4)] * 4),
+)
+def test_rescaling_a_component_column_moves_only_its_factor(
+    rows, weights, powers
+) -> None:
+    person = _person(rows)
+    base = us_social_security_erasure_check(person, _weights(weights))
+    factors = [2.0**power for power in powers]
+    scaled = us_social_security_erasure_check(
+        person.assign(
+            **{
+                component: person[component] * factor
+                for component, factor in zip(_COMPONENTS, factors, strict=True)
+            }
+        ),
+        _weights(weights),
+    )
+
+    for component, factor in zip(_COMPONENTS, factors, strict=True):
+        row = base["component_factors"][component]
+        if row["factor"] is not None:
+            row["factor"] *= factor
+    assert scaled == base
 
 
 @settings(max_examples=150, deadline=None)
@@ -415,9 +726,10 @@ def test_erasing_one_more_reporter_adds_exactly_one_record(rows, weights, data) 
 
 @settings(max_examples=150, deadline=None)
 @given(rows=_rows, weights=_household_weights)
-def test_restoring_each_reported_amount_clears_every_erasure(rows, weights) -> None:
+def test_restoring_each_reported_amount_clears_every_fault(rows, weights) -> None:
     person = _person(rows)
     reported = np.nan_to_num(person["SS_VAL"].to_numpy(), nan=0.0) > 0.0
+    person.loc[reported, _COMPONENTS] = 0.0
     person.loc[reported, "social_security_retirement"] = person.loc[reported, "SS_VAL"]
 
     payload = us_social_security_erasure_check(person, _weights(weights))
@@ -426,6 +738,7 @@ def test_restoring_each_reported_amount_clears_every_erasure(rows, weights) -> N
         payload["by_support_role"][role]["erased_reporters"]["records"] == 0
         for role in _ROLES
     )
+    assert payload["primary_puf_copies"]["short_reporters"]["records"] == 0
     assert payload["status"] in {"pass", "inconclusive"}
 
 
@@ -458,9 +771,25 @@ def _finalize(frame: Frame, predictions: np.ndarray) -> Frame:
     )
 
 
-_cps_components = st.one_of(
-    st.just((0, 0, 0, 0)), st.tuples(*(st.integers(0, 100_000) for _ in range(4)))
+def _rescale(frame: Frame, targets) -> Frame:
+    """The release's national rescale: one factor a component, target over total."""
+
+    person = frame.table("person")
+    weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
+    for component, target in zip(_COMPONENTS, targets, strict=True):
+        total = float((person[component].to_numpy(dtype=np.float64) * weights).sum())
+        if total > 0.0:
+            person[component] = person[component] * (target / total)
+    return frame
+
+
+# The CPS-carried producer puts a reporter's SS_VAL in exactly one component.
+_cps_components = st.builds(
+    lambda amount, index: tuple(amount if i == index else 0 for i in range(4)),
+    st.one_of(st.just(0), st.integers(1, 100_000)),
+    st.integers(0, 3),
 )
+_targets = st.tuples(*(st.floats(1e2, 1e7) for _ in range(4)))
 _puf_prediction = st.tuples(*(st.integers(0, 100_000) for _ in range(4)))
 
 
@@ -468,11 +797,15 @@ _puf_prediction = st.tuples(*(st.integers(0, 100_000) for _ in range(4)))
 @given(
     cps=st.tuples(_cps_components, _cps_components, _cps_components),
     predictions=st.tuples(_puf_prediction, _puf_prediction),
+    targets=_targets,
 )
-def test_finalizer_with_1186_never_fails_the_check(cps, predictions) -> None:
+def test_finalizer_with_1186_never_fails_the_check(cps, predictions, targets) -> None:
     components = np.asarray(cps, dtype=np.float64)
-    result = _finalize(
-        _recipient_frame(components), np.asarray(predictions, dtype=np.float64)
+    result = _rescale(
+        _finalize(
+            _recipient_frame(components), np.asarray(predictions, dtype=np.float64)
+        ),
+        targets,
     )
 
     payload = us_social_security_erasure_check_frame(result)
@@ -506,7 +839,42 @@ def test_finalizer_without_1186_erases_every_puf_reporter_on_a_zero_prediction(
     assert puf["reporters"]["records"] == reporters
     assert puf["erased_reporters"]["records"] == reporters
     assert payload["by_support_role"]["asec"]["erased_reporters"]["records"] == 0
+    assert payload["primary_puf_copies"]["short_reporters"]["records"] == reporters
     assert payload["status"] == ("fail" if reporters else "inconclusive")
+
+
+@pytest.mark.parametrize("target", [1e2, 1e12])
+def test_finalizer_without_1186_leaves_a_positive_shortfall(
+    monkeypatch, target: float
+) -> None:
+    # Every person reports 60,000; the PUF predicts 400 for each tax unit. The
+    # benefit is cut, not erased, so only the coverage count sees it, even when
+    # the rescale lifts the cut amount above the report.
+    components = np.tile([60_000.0, 0.0, 0.0, 0.0], (3, 1))
+    frame = _recipient_frame(components)
+    monkeypatch.setattr(
+        puf_support,
+        "_preserve_cps_reported_social_security",
+        lambda *args, **kwargs: None,
+    )
+
+    result = _rescale(
+        _finalize(frame, np.tile([400.0, 0.0, 0.0, 0.0], (2, 1))), [target] * 4
+    )
+    person = result.table("person")
+    cut = person["social_security_retirement"][
+        person["person_support_clone_index"] == 1
+    ]
+    assert (cut > 60_000.0).any() == (target == 1e12)
+
+    payload = us_social_security_erasure_check_frame(result)
+
+    primary = payload["primary_puf_copies"]
+    assert primary["reporters"]["records"] == 3
+    assert primary["short_reporters"]["records"] == 3
+    erased = payload["by_support_role"]["puf_tax_detail"]["erased_reporters"]
+    assert erased["records"] < 3
+    assert payload["status"] == "fail"
 
 
 def test_frame_entry_point_refuses_misaligned_weights() -> None:
@@ -554,14 +922,193 @@ def _household(weights: list[float]) -> pd.DataFrame:
     )
 
 
+# The example with its erased reporter's benefit restored: the check passes.
+_INTACT = [
+    (*row[:3], (900.0, 0.0, 0.0, 0.0), row[4]) if row[2] == 900.0 else row
+    for row in _EXAMPLE
+]
+
+
+def _write_h5(path: Path, person: pd.DataFrame, person_format: str = "table") -> Path:
+    with pd.HDFStore(path, mode="w") as store:
+        store.put("person", person, format=person_format)
+        store.put("household", _household([10.0, 20.0, 40.0]), format="table")
+    return path
+
+
+@requires_pytables
+@pytest.mark.parametrize("alias", ["same", "hard link", "symbolic link"])
+def test_cli_never_writes_over_the_h5_it_reads(
+    tmp_path: Path, capsys, alias: str
+) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    before = path.read_bytes()
+    out = tmp_path / "out.json"
+    if alias == "same":
+        out = tmp_path / "." / "donor.h5"
+    elif alias == "hard link":
+        out.hardlink_to(path)
+    else:
+        out.symlink_to(path)
+
+    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+
+    assert path.read_bytes() == before
+    assert "is the H5 being checked" in capsys.readouterr().err
+
+
+@requires_pytables
+def test_cli_refuses_a_denied_file_before_opening_it(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cli = _load_cli()
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+
+    def refuse(source, *, consumer):
+        assert (Path(source), consumer) == (path, "check_us_donor_social_security")
+        raise ValueError("denied publication")
+
+    def opened(*args, **kwargs):
+        raise AssertionError("opened a denied file")
+
+    monkeypatch.setattr(cli, "refuse_denied_pool_h5", refuse)
+    monkeypatch.setattr(cli.pd, "HDFStore", opened)
+    out = tmp_path / "check.json"
+
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    assert "denied publication" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@requires_pytables
+def test_cli_refuses_a_file_that_changes_during_the_read(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cli = _load_cli()
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    select = pd.HDFStore.select
+
+    def select_then_change(store, key, *args, **kwargs):
+        table = select(store, key, *args, **kwargs)
+        if key == "household":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(path.read_bytes() + b"changed")
+            replacement.replace(path)
+        return table
+
+    monkeypatch.setattr(pd.HDFStore, "select", select_then_change)
+    out = tmp_path / "check.json"
+
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    assert "changed while being read" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@requires_pytables
+def test_cli_reads_only_the_columns_it_needs(tmp_path: Path, monkeypatch) -> None:
+    person = _assembled(_person(_INTACT)).assign(employment_income=1.0)
+    path = _write_h5(tmp_path / "donor.h5", person)
+    select = pd.HDFStore.select
+    read: dict[str, set[str]] = {}
+
+    def record(store, key, *args, **kwargs):
+        read[key] = set(kwargs["columns"])
+        return select(store, key, *args, **kwargs)
+
+    monkeypatch.setattr(pd.HDFStore, "select", record)
+
+    assert _load_cli().main([str(path)]) == 0
+    assert read == {
+        "person": set(person) - {"person_id", "employment_income"},
+        "household": {"household_id", "household_weight"},
+    }
+
+
+@requires_pytables
+@pytest.mark.parametrize("rows", [_EXAMPLE, _INTACT, _INTACT[:1]])
+def test_cli_matches_the_full_table_on_an_assembled_h5(
+    tmp_path: Path, rows: list[tuple]
+) -> None:
+    # Without the spine id the reader would take the physical channel for a role
+    # and refuse the file, or believe a channel that says nothing about clones.
+    person = _assembled(_person(rows), channel="acs")
+    path = _write_h5(tmp_path / "donor.h5", person)
+    out = tmp_path / "check.json"
+
+    status = _load_cli().main([str(path), "--out", str(out)])
+
+    payload = json.loads(out.read_text())
+    payload.pop("source")
+    expected = us_social_security_erasure_check(person, _weights([10.0, 20.0, 40.0]))
+    assert payload == json.loads(json.dumps(expected))
+    assert status == (0 if expected["passed"] else 1)
+
+
+@requires_pytables
+def test_cli_refuses_assembled_rows_without_their_clone_index(tmp_path: Path) -> None:
+    person = _assembled(_person(_INTACT), channel="puf_tax_detail").drop(
+        columns="person_support_clone_index"
+    )
+    path = _write_h5(tmp_path / "donor.h5", person)
+
+    assert _load_cli().main([str(path)]) == 2
+
+
+@requires_pytables
+def test_cli_exits_1_when_the_h5_shows_nothing(tmp_path: Path, capsys) -> None:
+    rows = [(0, 0, 1_200.0, (1_200.0, 0.0, 0.0, 0.0), 70.0)]
+    path = _write_h5(tmp_path / "donor.h5", _person(rows))
+
+    assert _load_cli().main([str(path)]) == 1
+    assert capsys.readouterr().out.startswith("INCONCLUSIVE")
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    ("person", "person_format", "message"),
+    [
+        (_person(_INTACT).drop(columns="SS_VAL"), "table", "no person column"),
+        (_person(_INTACT), "fixed", "not stored in table format"),
+        (
+            _person(_INTACT).assign(person_support_channel=_SENTINEL),
+            "table",
+            "support-role metadata",
+        ),
+    ],
+)
+def test_cli_refuses_an_h5_it_cannot_check(
+    tmp_path: Path, capsys, person: pd.DataFrame, person_format: str, message: str
+) -> None:
+    path = _write_h5(tmp_path / "donor.h5", person, person_format)
+    out = tmp_path / "check.json"
+
+    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+
+    printed = capsys.readouterr()
+    assert printed.err.startswith("NOT CHECKED: ")
+    assert message in printed.err
+    assert _SENTINEL not in printed.err + printed.out
+    assert not out.exists()
+
+
+@requires_pytables
+def test_cli_refuses_a_file_that_is_no_release_h5(tmp_path: Path, capsys) -> None:
+    empty = tmp_path / "empty.h5"
+    with pd.HDFStore(empty, mode="w") as store:
+        store.put("household", _household([1.0]), format="table")
+    text = tmp_path / "text.h5"
+    text.write_text("not an H5")
+
+    for path in (empty, text, tmp_path / "absent.h5"):
+        assert _load_cli().main([str(path)]) == 2
+        assert capsys.readouterr().err.startswith("NOT CHECKED: ")
+
+
 @requires_pytables
 def test_cli_checks_a_release_h5_and_exits_on_its_status(tmp_path: Path) -> None:
     cli = _load_cli()
-    path = tmp_path / "populace_us_2024.h5"
     person = _person(_EXAMPLE).assign(employment_income=0.0)
-    with pd.HDFStore(path, mode="w") as store:
-        store.put("person", person, format="table")
-        store.put("household", _household([10.0, 20.0, 40.0]), format="table")
+    path = _write_h5(tmp_path / "populace_us_2024.h5", person)
     out = tmp_path / "check.json"
 
     assert cli.main([str(path), "--out", str(out), "--label", "fixture"]) == 1
@@ -577,10 +1124,6 @@ def test_cli_checks_a_release_h5_and_exits_on_its_status(tmp_path: Path) -> None
         "weighted_reported_dollars": 18_000.0,
     }
 
-    restored = person.copy()
-    restored.loc[1, "social_security_retirement"] = 900.0
-    with pd.HDFStore(path, mode="w") as store:
-        store.put("person", restored, format="table")
-        store.put("household", _household([10.0, 20.0, 40.0]), format="table")
+    _write_h5(path, _person(_INTACT))
     assert cli.main([str(path), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["status"] == "pass"

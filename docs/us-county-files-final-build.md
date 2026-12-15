@@ -115,10 +115,15 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
   full-row donor.
 - `social_security_cps_reporters_erased_inherited` (microcosm#1178): whether
   the build's PUF-support records keep their CPS-reported Social Security,
-  which microcosm#1186 fixed where a national base is built. It drops when
-  `tools/check_us_donor_social_security.py` passes on the donor's published H5
-  (exit 0). On an H5 that marks no PUF-support rows the tool reads
-  `inconclusive`, and the review needs other evidence.
+  which microcosm#1186 fixed where a national base is built. Run
+  `tools/check_us_donor_social_security.py` on the donor's published H5. If it
+  passes (exit 0), add the donor's build ID to
+  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool; the limitation
+  drops only then, because the release reads that register and never runs the
+  check. The tool reads `inconclusive` (exit 1) when no primary PUF copy reports
+  Social Security, or when the native CPS records don't show the factor the
+  release applied to a component that a copy rests on. It refuses an H5 without
+  support-role columns (exit 2). In these cases the review needs other evidence.
 
 ## 4. Steps
 
