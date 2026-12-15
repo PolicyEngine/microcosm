@@ -34,6 +34,7 @@ def toy_knots_payload(
     return {
         "schema_version": 1,
         "kind": "uk_high_value_home_value_knots",
+        "illustrative": True,
         "grid": list(grid),
         "cap": cap,
         "basis_year": basis_year,
@@ -73,7 +74,12 @@ def toy_cells_payload(
     rows = []
     for (msoa, band), knots in entries.items():
         count = float(private_count.get((msoa, band), 10.0))
-        mean = float(sum(knots) / len(knots))
+        # Illustrative homes follow the piecewise-linear quantile curve.
+        # Each interval contributes its width times its two endpoints' mean.
+        mean = sum(
+            (grid[i + 1] - grid[i]) * (knots[i] + knots[i + 1]) / 2
+            for i in range(len(grid) - 1)
+        )
         rows.append(
             [
                 msoa,

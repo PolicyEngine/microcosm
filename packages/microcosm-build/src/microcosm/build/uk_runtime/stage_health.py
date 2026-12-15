@@ -6005,9 +6005,7 @@ def _area_home_values_gate(
         by_source.get("msoa_band_cell") if isinstance(by_source, Mapping) else None
     )
     try:
-        if isinstance(read_cells, bool):
-            raise TypeError
-        if _count_bounds(read_cells)[0] <= 0:
+        if _printed_count_bounds(read_cells, label="msoa_band_cell")[0] <= 0:
             failures.append(f"{stage}: {check}: no source read its cell's knots.")
     except (TypeError, ValueError):
         failures.append(
@@ -6350,6 +6348,7 @@ def _home_values_on_knots_failure(
         BAND_COLUMN,
         BAND_OBSERVED_COLUMN,
         MSOA_COLUMN,
+        home_value_band_available,
         load_home_value_cells,
         read_home_values,
     )
@@ -6414,7 +6413,7 @@ def _home_values_on_knots_failure(
             constituency_code=codes[rows],
             msoa_code=household[MSOA_COLUMN].to_numpy(dtype=object)[rows],
             council_tax_band=household[BAND_COLUMN].to_numpy(dtype=object)[rows],
-            band_observed=household[BAND_OBSERVED_COLUMN].to_numpy(dtype=bool)[rows],
+            band_available=home_value_band_available(household)[rows],
             tenure_type=tenure[rows],
             value=drawn[rows],
             knots=knots,

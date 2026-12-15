@@ -13,12 +13,12 @@ leaves it.
 
 The key is the household's cell of the stock table's value block
 (``stock_cells_value.json``, calendar-2024 prices, microcosm#1524): its
-assigned ``msoa_code`` and its ``council_tax_band``, where
-``council_tax_band_observed`` holds. The owner reads its cell's knots at a
-point inside its slice of the owners reading that cell in its clone. An owner
-whose band is not observed, whose cell the block lacks, or whose cell holds
-no owner-occupied home (``private_count`` × ``owner_share_of_private`` is
-zero) falls back to method v2: its assigned constituency's knots
+assigned ``msoa_code`` and its ``council_tax_band``, using the
+survey's observed band on FRS rows and the housing shell's draw on SPI rows.
+The owner reads its cell's knots at a point inside its slice of the owners
+reading that cell in its clone. An owner without a usable band, a matching
+cell or any owner-occupied homes in the cell (``private_count`` times
+``owner_share_of_private`` is zero) falls back to method v2: its assigned constituency's knots
 (``high_value_home_value_knots.json``) at a point inside its slice of every
 England and Wales owner of its constituency and clone. The evidence counts
 which source each owner read, by source and fallback reason; no release
@@ -30,7 +30,7 @@ stream with seed source NONE (C-43), so geographic clone 0's values are the
 one-clone frame's, to rounding. The evidence counts clone 0's distinct true
 sources, rounded or banded, with no value, sum or factor (C-16, C-44); the
 module's own refusals name columns and declared constants only. It reads the
-areas the spine's area stages assign and the band the root carries; the
+areas the spine assigns and the observed or drawn council tax band. The
 packaged WAS stage declares it, and the regional property uprating the kept
 draw as its denominator (:func:`area_home_values_declared`), in place of the
 retired ``regional_home_values`` stage (microcosm#931).
@@ -58,6 +58,7 @@ from microcosm.build.uk_runtime.geographic_clones import (
     geographic_clone_count,
     ladder_clone_index_column,
 )
+from microcosm.build.uk_runtime.household_lineage import UK_COPY_LINEAGE
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
     SLICE_POINT_COLUMN,
@@ -83,7 +84,6 @@ from microcosm.build.uk_runtime.rowwise_geography import (
     AREA_TYPE_TO_CROSSWALK_COLUMN,
     FRS_REGION_TO_REGION_CODE,
 )
-from microcosm.build.uk_runtime.spi_support import support_channel_column
 from microcosm.build.uk_runtime.stock_cells import (
     STOCK_CELL_RESOURCES,
     StockCellValues,
@@ -121,6 +121,7 @@ __all__ = [
     "area_home_values_declared",
     "area_home_values_operation_parameters",
     "clone_zero_rows",
+    "home_value_band_available",
     "home_value_keys",
     "load_area_home_values_resources",
     "load_committed_area_home_values_resources",
@@ -207,7 +208,14 @@ FRS_REGION_TO_KNOTS_REGION: Mapping[str, str] = MappingProxyType(
 #: (C-18). The WAS stage's support clip declares them exempt.
 AREA_HOME_VALUES_EXEMPT_COLUMNS = ("main_residence_value", "property_wealth")
 _CONSTITUENCY_COLUMN = AREA_TYPE_TO_CROSSWALK_COLUMN["constituency"]
-_CHANNEL_COLUMN = support_channel_column("household")
+# The SPI branch also identifies the copies that use their drawn band in
+# atomic_area_conditioning.uk_draw_inputs. G8 only needs the branch marker.
+_SUPPORT_BRANCH = next(
+    branch
+    for branch in UK_COPY_LINEAGE.branches
+    if branch.name == "spi_support_channel"
+)
+_CHANNEL_COLUMN = _SUPPORT_BRANCH.marker
 #: The household columns the step reads, besides ``source_household_id``,
 #: the true source its evidence counts by, the support channel the factor's
 #: mean leaves SPI rows out of, and the clone index the evidence counts clone
@@ -264,7 +272,8 @@ def area_home_values_operation_parameters() -> dict[str, object]:
         "knots_level": KNOTS_LEVEL,
         "constituency_column": _CONSTITUENCY_COLUMN,
         "fallback": (
-            "an owner whose council_tax_band_observed is false, whose "
+            "use the housing shell's drawn band on SPI rows and the observed "
+            "band on FRS rows. An owner without such a band, whose "
             "(msoa_code, council_tax_band) cell the value block lacks, or whose "
             "cell holds no owner-occupied home (private_count times "
             "owner_share_of_private is zero) reads its assigned constituency's "
@@ -493,32 +502,51 @@ def load_committed_area_home_values_resources() -> UKAreaHomeValuesResources:
 
 
 def _as_strings(values: object) -> np.ndarray:
-    return np.asarray(pd.Series(values).astype(object).to_numpy(dtype=object)).astype(
-        str
-    )
+    array = np.asarray(values)
+    return array if array.dtype.kind == "U" else array.astype(str)
+
+
+def home_value_band_available(household: pd.DataFrame) -> np.ndarray:
+    """Use the same bands as the area draw (atomic_area_conditioning.uk_draw_inputs).
+
+    SPI rows inherit a flag about their FRS parent's band. The housing shell
+    draws their own band before area assignment, irrespective of that flag.
+    """
+
+    flag = household[BAND_OBSERVED_COLUMN]
+    if not pd.api.types.is_bool_dtype(flag.dtype) or flag.isna().any():
+        raise ValueError(
+            f"{_WHAT} read {BAND_OBSERVED_COLUMN!r} as a complete boolean column, "
+            "as the root writes it (microcosm#931)."
+        )
+    observed = flag.to_numpy(dtype=bool)
+    if _CHANNEL_COLUMN not in household:
+        return observed
+    drawn = household[_CHANNEL_COLUMN].eq(_SUPPORT_BRANCH.copy)
+    return observed | drawn.to_numpy(dtype=bool, na_value=False)
 
 
 def home_value_keys(
     *,
     msoa_code: np.ndarray,
     council_tax_band: np.ndarray,
-    band_observed: np.ndarray,
+    band_available: np.ndarray,
     cells: UKHomeValueCells,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each row's cell of the value block and the source it would read.
 
     Returns the row of the block each household's key names (``-1`` where it
     reads no cell) and its source code (:data:`HOME_VALUE_SOURCES` from 1):
-    its cell where its band is observed and its (MSOA, band) cell holds
+    its cell where its band is available and its (MSOA, band) cell holds
     owner-occupied homes, else the constituency for the first reason that
-    holds: the band not observed, the cell missing, the cell without owner
+    holds: no usable band, the cell missing, the cell without owner
     homes. Whether the row is an owner the step reads is the caller's.
     """
 
     msoa = _as_strings(msoa_code)
     band = _as_strings(council_tax_band)
-    observed = np.asarray(band_observed, dtype=bool)
-    if not (len(msoa) == len(band) == len(observed)):
+    available = np.asarray(band_available, dtype=bool)
+    if not (len(msoa) == len(band) == len(available)):
         raise ValueError(f"{_WHAT} read one MSOA, band and flag per household row.")
     keys = np.char.add(np.char.add(msoa, "|"), band).astype(object)
     row = np.asarray(cells.keys.get_indexer(keys), dtype=np.int64)
@@ -528,7 +556,7 @@ def home_value_keys(
     source = np.full(len(row), _CELL, dtype=np.int64)
     source[~present] = _CELL_MISSING
     source[present & ~(owner_homes > 0)] = _NO_OWNER_HOMES
-    source[~observed] = _BAND_NOT_OBSERVED
+    source[~available] = _BAND_NOT_OBSERVED
     row[source != _CELL] = -1
     return row, source
 
@@ -566,7 +594,7 @@ def read_home_values(
     constituency_code: np.ndarray,
     msoa_code: np.ndarray,
     council_tax_band: np.ndarray,
-    band_observed: np.ndarray,
+    band_available: np.ndarray,
     tenure_type: np.ndarray,
     value: np.ndarray,
     knots: ValueKnots,
@@ -601,7 +629,7 @@ def read_home_values(
     cell_row, source = home_value_keys(
         msoa_code=msoa_code,
         council_tax_band=council_tax_band,
-        band_observed=band_observed,
+        band_available=band_available,
         cells=cells,
     )
     source = np.where(rows, source, _NOT_READ)
@@ -694,11 +722,6 @@ def _require_columns(household: pd.DataFrame) -> None:
         raise ValueError(
             f"{_WHAT} read household {missing}, which the earlier spine stages "
             "write; the frame lacks them (microcosm#931)."
-        )
-    if not pd.api.types.is_bool_dtype(household[BAND_OBSERVED_COLUMN].dtype):
-        raise ValueError(
-            f"{_WHAT} read {BAND_OBSERVED_COLUMN!r} as a complete boolean column, "
-            "as the root writes it (microcosm#931)."
         )
 
 
@@ -824,7 +847,7 @@ def localise_area_home_values(
     codes = _as_strings(household[_CONSTITUENCY_COLUMN])
     msoa = _as_strings(household[MSOA_COLUMN])
     band = _as_strings(household[BAND_COLUMN])
-    observed = household[BAND_OBSERVED_COLUMN].to_numpy(dtype=bool)
+    available = home_value_band_available(household)
     in_england_wales = np.isin(region, list(FRS_REGION_TO_KNOTS_REGION))
     owners = owner_mask(tenure) & (drawn > 0)
     _require_area_nations(owners, in_england_wales, codes, msoa, what=_WHAT)
@@ -837,7 +860,7 @@ def localise_area_home_values(
     _, key_source = home_value_keys(
         msoa_code=msoa,
         council_tax_band=band,
-        band_observed=observed,
+        band_available=available,
         cells=resources.cells,
     )
     reads_cell = owners & in_england_wales & (key_source == _CELL)
@@ -870,7 +893,7 @@ def localise_area_home_values(
         constituency_code=codes,
         msoa_code=msoa,
         council_tax_band=band,
-        band_observed=observed,
+        band_available=available,
         tenure_type=tenure,
         value=drawn,
         knots=resources.knots,
@@ -976,14 +999,14 @@ def _read_key(
     codes: np.ndarray,
     msoa: np.ndarray,
     band: np.ndarray,
-    observed: np.ndarray,
+    available: np.ndarray,
     cells: UKHomeValueCells,
 ) -> np.ndarray:
     """Each row's key as text: its cell's row of the value block where it
     reads one, else its constituency."""
 
     row, source = home_value_keys(
-        msoa_code=msoa, council_tax_band=band, band_observed=observed, cells=cells
+        msoa_code=msoa, council_tax_band=band, band_available=available, cells=cells
     )
     cell = np.char.add("cell:", row.astype(str))
     seat = np.char.add("constituency:", codes)
@@ -1051,7 +1074,7 @@ def reread_area_home_values(
     codes = _as_strings(household[_CONSTITUENCY_COLUMN])
     msoa = _as_strings(household[MSOA_COLUMN])
     band = _as_strings(household[BAND_COLUMN])
-    observed = household[BAND_OBSERVED_COLUMN].to_numpy(dtype=bool)
+    available = home_value_band_available(household)
     tenure = household["tenure_type"].to_numpy()
     value = household["main_residence_value"].to_numpy(dtype=float)
     total = household["property_wealth"].to_numpy(dtype=float)
@@ -1064,7 +1087,7 @@ def reread_area_home_values(
                 "its FRS region's nation: a copy is placed in its parent's "
                 "region (microcosm#931)."
             )
-    key_kwargs = {"band": band, "observed": observed, "cells": resources.cells}
+    key_kwargs = {"band": band, "available": available, "cells": resources.cells}
     changed = _read_key(codes=codes, msoa=msoa, **key_kwargs) != _read_key(
         codes=before, msoa=msoa_before, **key_kwargs
     )
@@ -1088,7 +1111,7 @@ def reread_area_home_values(
             constituency_code=codes[reread],
             msoa_code=msoa[reread],
             council_tax_band=band[reread],
-            band_observed=observed[reread],
+            band_available=available[reread],
             tenure_type=tenure[reread],
             value=value[reread],
             knots=resources.knots,

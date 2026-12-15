@@ -52,8 +52,8 @@ engine-uk-after-merge job on pushes to main.
   but K; from frs_take_up on, every output every clone carries, at a weighted
   share near one clone's (private_rent's ranks and scales pool over the clones, so its
   rents nest only so, and so do the main residences the WAS chain's area home
-  values read off each owner's constituency at a keyed point in its weighted
-  slice of that constituency and clone, G8,
+  values read at a keyed point inside each owner's weighted slice of its
+  cell or fallback constituency and clone, G8,
   and the regional uprating that divides by their kept draw), and every node
   keeps K = 1's household mass.
 - **Receipts:** the clone count in geographic_expand's, spi_support_channel's
@@ -72,15 +72,14 @@ engine-uk-after-merge job on pushes to main.
   here (microcosm#931).
 - **Home values, at one clone and at four:** after was_wealth every England
   and Wales owner with a positive draw holds the value the area home values
-  read off its constituency's knots, with the draw beside it, and every other
-  row the draw bit for bit; the draw reaches the spine's last population and
+  read from its cell or fallback constituency, with the draw beside it.
+  Every other row keeps the draw bit for bit and the draw reaches the spine's last population and
   the release boundary drops it. was_wealth's values are the area home values
   on the frame the stage ran on, bit for bit; regional_property_uprating
   returns each localised home to its knot within one rounding, and a home at
   the knots' cap to the cap or a few roundings below; and every high-value
-  support copy keeps its parent's every column, its home value among them,
-  but its ids, its key, its area columns and its council tax, which it takes
-  at its own place (María's ruling of 2026-11-25, microcosm#931).
+  support copy reads its home again when its lookup key changes, at its
+  parent's slice point (microcosm#1815, microcosm#1521).
 - **Council tax, at one clone and at four:** council_tax_localise gives every
   row on a ratio path its bill from before the stage times the ratio of its
   own draw cell: one wherever the cell holds one toy authority (Wales's and
@@ -134,6 +133,7 @@ from microcosm.build.uk_runtime.area_home_values import (
     BAND_OBSERVED_COLUMN,
     FRS_REGION_TO_KNOTS_REGION,
     MSOA_COLUMN,
+    home_value_band_available,
     home_value_keys,
     load_committed_area_home_values_resources,
     localise_area_home_values,
@@ -292,11 +292,11 @@ _K_INVARIANT_RECEIPTS = (
 #: The housing shell, whose rents private_rent reads.
 _HOUSING = "spi_housing_shell"
 #: The WAS stage, whose chain reads England and Wales home values off each
-#: owner's constituency (the area home values, G8; microcosm#931).
+#: owner's cell or fallback constituency (G8, microcosm#1521).
 _WAS = UK_WAS_WEALTH_STAGE_NAME
 #: The regional property uprating, which divides by the draw the WAS stage
-#: keeps, and the high-value support, whose copies keep their parents' values
-#: and draw keys and areas of their own (microcosm#931).
+#: keeps, and the high-value support, whose copies draw areas of their own
+#: and read their homes again when their lookup keys change.
 _UPRATING = "regional_property_uprating"
 _HIGH_VALUE = HIGH_VALUE_SUPPORT_STAGE_NAME
 #: The populations the exact checks and the area and key checks read, by
@@ -1759,13 +1759,12 @@ def test_on_h2_the_wealth_chain_localises_every_england_and_wales_owner(
     runs, clones
 ) -> None:
     """After was_wealth every England and Wales owner with a positive draw
-    holds the value the area home values read off its constituency's knots,
+    holds the value read from its cell or fallback constituency,
     with the draw kept beside it, and every other row keeps the draw bit for
     bit (G8, form F); the stage's block counts the rewritten sources of each
     knots region H2 holds, at its clone count. The draw reaches the spine's
     last population and the release boundary drops it (microcosm#931). H2's
-    root holds Scottish owners, whose draws stay. At K = 4 the rank pools over
-    the clones, so the values nest on one clone's only to the share class."""
+    root holds Scottish owners, whose draws stay. Each clone ranks separately."""
 
     run = runs[clones]
     household = run.frames[_WAS].table("household")
@@ -1784,11 +1783,13 @@ def test_on_h2_the_wealth_chain_localises_every_england_and_wales_owner(
     block = run.evidence[_WAS][AREA_HOME_VALUES_EVIDENCE]
     assert block["clone_count"] == clones
     assert block["knots_level"] == "constituency"
+    assert block["cells_level"] == "msoa_council_tax_band"
     assert set(block["sources_rewritten_by_region"]) == {
         FRS_REGION_TO_KNOTS_REGION[name] for name in set(region[localised])
     }
     final = run.frames[_FINAL]
     released = uk_release_export_frame(final).table("household")
+    assert BAND_OBSERVED_COLUMN in released.columns
     # The draw and the point kept beside it (microcosm#1815) reach the
     # spine's last population, and the release boundary drops both.
     for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
@@ -1858,11 +1859,11 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     codes = household["constituency_code"].to_numpy(dtype=object).astype(str)
     msoa = household[MSOA_COLUMN].astype(object).to_numpy(dtype=object).astype(str)
     band = household[BAND_COLUMN].astype(object).to_numpy(dtype=object).astype(str)
-    observed = household[BAND_OBSERVED_COLUMN].to_numpy(dtype=bool)
+    available = home_value_band_available(household)
     cell_row, _ = home_value_keys(
         msoa_code=msoa,
         council_tax_band=band,
-        band_observed=observed,
+        band_available=available,
         cells=resources.cells,
     )
     stratum = (
@@ -1895,7 +1896,7 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
         constituency_code=codes,
         msoa_code=msoa,
         council_tax_band=band,
-        band_observed=observed,
+        band_available=available,
         tenure_type=tenure,
         value=drawn,
         knots=resources.knots,
@@ -1946,7 +1947,7 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     seat = np.asarray(copies["constituency_code"].astype(str).to_numpy(), dtype=str)
     copy_msoa = np.asarray(copies[MSOA_COLUMN].astype(str).to_numpy(), dtype=str)
     copy_band = np.asarray(copies[BAND_COLUMN].astype(str).to_numpy(), dtype=str)
-    copy_observed = copies[BAND_OBSERVED_COLUMN].to_numpy(dtype=bool)
+    copy_available = home_value_band_available(copies)
 
     def home_key(constituency: np.ndarray, msoa_codes: np.ndarray) -> np.ndarray:
         # A copy keeps its parent's band and flag; its key is its cell where
@@ -1954,7 +1955,7 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
         row, _ = home_value_keys(
             msoa_code=msoa_codes,
             council_tax_band=copy_band,
-            band_observed=copy_observed,
+            band_available=copy_available,
             cells=resources.cells,
         )
         return np.where(
@@ -1992,7 +1993,7 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
             constituency_code=seat[moved],
             msoa_code=copy_msoa[moved],
             council_tax_band=copy_band[moved],
-            band_observed=copy_observed[moved],
+            band_available=copy_available[moved],
             tenure_type=copies["tenure_type"].to_numpy()[moved],
             value=parent_value[moved],
             knots=resources.knots,

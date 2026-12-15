@@ -2031,7 +2031,7 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
         constituency_code=household["constituency_code"].to_numpy(dtype=object),
         msoa_code=household["msoa_code"].to_numpy(dtype=object),
         council_tax_band=household["council_tax_band"].to_numpy(dtype=object),
-        band_observed=household["council_tax_band_observed"].to_numpy(dtype=bool),
+        band_available=ahv.home_value_band_available(household),
         tenure_type=household["tenure_type"].to_numpy(),
         value=drawn,
         knots=resources.knots,

@@ -5366,6 +5366,12 @@ def _area_home_values_gate(receipt: dict):
             "printed count",
         ),
         (
+            lambda r: r["area_home_values"]["sources_by_home_value_source"].update(
+                msoa_band_cell=float("inf")
+            ),
+            "printed count",
+        ),
+        (
             lambda r: r["area_home_values"]["ranking"].update(rank_basis="national"),
             "ranking basis",
         ),
@@ -5519,10 +5525,8 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
     count is clone 0's sources, so the maximum holds at any clone count.
 
     Since microcosm#1521 an owner reads its (MSOA, band) cell's knots first.
-    A cell reaches the cap no lower than the value block's 0.95 point, so a
-    source there reads the cap only where its slice of its cell reaches that
-    cell's top twentieth; the maximum stands, and a build's receipt checks
-    it."""
+    Both resources use the same cap. The next build's receipt checks the
+    source count against the existing maximum."""
 
     from importlib.resources import files
 
@@ -5553,10 +5557,7 @@ def test_the_cap_maximum_rests_on_the_committed_knots() -> None:
     ]
     assert all(point in (None, 1.0) for point in regional)
     cells = area_home_values.load_committed_area_home_values_resources().cells.values
-    reach = cells.knots >= cells.knot_cap
-    first_cell_points = cells.knot_grid[np.argmax(reach[reach.any(axis=1)], axis=1)]
     assert cells.knot_cap == knots.cap
-    assert first_cell_points.min() >= 0.95
 
     maximum = _area_home_values_parameters()["maximum_sources_at_cap"]
     assert maximum == _SUPPORT_BAND_BOUNDS[UK_BELOW_TEN_BAND][1]

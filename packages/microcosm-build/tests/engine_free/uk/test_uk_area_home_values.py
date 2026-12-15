@@ -7,7 +7,7 @@ value is its key's knots at a keyed point inside its weighted slice of its key
 and geographic clone, divided by the region's regional uprating factor on
 clone 0's draws, so the uprating, dividing by the kept draw, lands it back on
 the knots; every other row keeps its draw bit for bit. Its key is its cell
-where its band is observed and the cell holds owner-occupied homes, else its
+for observed FRS bands and drawn SPI bands with owner homes, else its
 constituency, where it takes method v2's value bit for bit. They also hold the
 evidence to rounded clone-0 source counts and the declaration to its reviewed
 form.
@@ -1715,6 +1715,22 @@ def test_a_band_the_survey_did_not_give_reads_the_constituency() -> None:
     )
 
 
+def test_an_spi_copy_uses_its_draw_regardless_of_its_parents_flag() -> None:
+    household, drawn, weights = _household()
+    resources = _cell_resources()
+    spi = household["household_support_channel"] == "spi"
+    before = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    household.loc[spi, "council_tax_band_observed"] = False
+    after = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    assert after.source[spi].tolist() == [1]
+    np.testing.assert_array_equal(_bits(after.value), _bits(before.value))
+    assert after.evidence() == before.evidence()
+
+
 def test_geographic_clone_zero_takes_the_one_clone_values_off_the_cells() -> None:
     """Ranked within its cell and clone, geographic clone 0 of K clones takes
     the one-clone frame's values off the cells too, whatever the other
@@ -1859,9 +1875,21 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
         _REGIONAL,
         denominator_column=RANK_BASIS_COLUMN,
     )["main_residence_value"].to_numpy(dtype=float)
-    reads_cell = result.source == 1
     keys = _cell_keys(household)
     cells = resources.cells
+    eligible = (
+        household["council_tax_band_observed"]
+        | household["household_support_channel"].eq("spi")
+    ).to_numpy()
+    owners = household["tenure_type"].str.startswith("OWNED").to_numpy() & (drawn > 0)
+    reads_cell = owners & eligible & np.isin(keys, cells.keys[cells.owner_homes > 0])
+    np.testing.assert_array_equal(result.source == 1, reads_cell)
+    _, _, expected_rank = _expected_on_cells(
+        household, drawn, weights, resources, reads_cell
+    )
+    np.testing.assert_array_equal(
+        result.slice_point[reads_cell], expected_rank[reads_cell]
+    )
     for row in np.flatnonzero(reads_cell):
         knots = cells.values.knots[int(cells.keys.get_loc(keys[row]))]
         low, high = float(knots[0]), float(knots[-1])
@@ -1880,7 +1908,6 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
     in_england_wales = np.isin(
         household["region"].to_numpy(), list(ahv.FRS_REGION_TO_KNOTS_REGION)
     )
-    owners = household["tenure_type"].str.startswith("OWNED").to_numpy() & (drawn > 0)
     assert np.array_equal(result.rewritten, owners & in_england_wales)
     kept = ~(owners & in_england_wales)
     assert _bits(result.value[kept]).tolist() == _bits(drawn[kept]).tolist()
@@ -1907,19 +1934,17 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
     data=st.data(),
     count=st.integers(min_value=1, max_value=40),
 )
-def test_a_cells_owners_weighted_mean_is_the_mean_its_knots_imply(data, count) -> None:
+def test_owners_reproduce_the_stored_cell_mean_within_slice_error(data, count) -> None:
     """Owners of one cell whose weights add up to the cell's owner-occupied
     homes (private count times owner share) hold, after the uprating, a
-    weighted mean within the stated tolerance of the mean the cell's knots
-    imply (the integral of their piecewise-linear quantile function).
+    weighted mean within the stated tolerance of the cell's mean_value.
+    The illustrative population follows its piecewise-linear quantile curve.
 
     The tolerance: each owner's point lies inside its own slice of the cell's
     weight, and the knots never fall, so each owner's term is off its slice's
     share of the integral by at most its share times the rise of the knots
     across its slice; the sum is at most the largest owner's share times the
-    knots' whole rise, plus roundings. The block's own mean_value is the
-    exact mean of the homes, which the knots imply only to the grid's
-    interpolation, so it is not the mean held here."""
+    knots' whole rise, plus roundings."""
 
     knots = sorted(
         data.draw(
@@ -1980,13 +2005,10 @@ def test_a_cells_owners_weighted_mean_is_the_mean_its_knots_imply(data, count) -
         _REGIONAL,
         denominator_column=RANK_BASIS_COLUMN,
     )["main_residence_value"].to_numpy(dtype=float)
-    implied = float(
-        np.sum(np.diff(_CELL_GRID) * (np.asarray(knots[1:]) + np.asarray(knots[:-1])))
-        / 2.0
-    )
-    held = float(np.sum(weights * uprated) / weights.sum())
-    tolerance = float(weights.max() / weights.sum()) * (knots[-1] - knots[0])
-    assert abs(held - implied) <= tolerance + 1e-9 * max(abs(implied), 1.0)
+    target = resources.cells.values.mean_value[0]
+    held = np.average(uprated, weights=weights)
+    tolerance = weights.max() / owner_homes * (knots[-1] - knots[0])
+    assert abs(held - target) <= tolerance + 1e-9 * target
 
 
 def test_a_moved_copy_reads_its_new_cell_and_a_copy_whose_key_held_keeps_its_home():
@@ -2099,6 +2121,15 @@ def test_a_band_flag_that_is_not_boolean_and_an_msoa_abroad_are_refused() -> Non
             drawn,
             resources=_cell_resources(),
         )
+    incomplete = household["council_tax_band_observed"].astype("boolean")
+    incomplete.iloc[0] = pd.NA
+    with pytest.raises(ValueError, match="complete boolean column"):
+        ahv.localise_area_home_values(
+            household.assign(council_tax_band_observed=incomplete),
+            weights,
+            drawn,
+            resources=_cell_resources(),
+        )
     abroad = household.copy()
     abroad.loc[0, "msoa_code"] = "S02000001"
     with pytest.raises(ValueError, match="'msoa_code' in its FRS region's nation"):
@@ -2116,9 +2147,10 @@ def test_the_unused_toy_msoa_is_no_toy_households() -> None:
 
 
 def test_the_release_keeps_the_band_flag_and_drops_the_kept_point() -> None:
-    """council_tax_band_observed leaves with the release, declared among the
-    export's reviewed extras (microcosm#1521); the WAS stage's two carriers
-    still leave it."""
+    """The release keeps FRS flags and marks drawn SPI bands as unobserved.
+
+    The WAS stage's two carriers still leave at the boundary (microcosm#1521).
+    """
 
     from microcosm.build.uk_runtime.national_frame import (
         UK_RELEASE_EXPORT_DROPPED_COLUMNS,
@@ -2134,6 +2166,11 @@ def test_the_release_keeps_the_band_flag_and_drops_the_kept_point() -> None:
     )
     assert "household.council_tax_band_observed" in UK_ALLOWED_EXTRA_EXPORT_COLUMNS
     household, drawn, weights = _household()
+    flag = "council_tax_band_observed"
+    household.loc[household["household_id"] == 1, flag] = False
+    spi = household["household_support_channel"].eq("spi")
+    original = household[flag].copy()
+    assert original[spi].any()
     frame = _frame(
         household.assign(
             main_residence_value=drawn,
@@ -2141,8 +2178,10 @@ def test_the_release_keeps_the_band_flag_and_drops_the_kept_point() -> None:
         ),
         weights,
     )
-    released = uk_release_export_frame(frame).table("household")
-    assert released["council_tax_band_observed"].tolist() == (
-        household["council_tax_band_observed"].tolist()
-    )
+    exported = uk_release_export_frame(frame, line="national")
+    released = exported.table("household")
+    assert released[flag].tolist() == original.mask(spi, False).tolist()
+    assert frame.table("household")[flag].equals(original)
+    assert uk_release_export_frame(exported, line="national") is exported
     assert RANK_BASIS_COLUMN not in released.columns
+    assert SLICE_POINT_COLUMN not in released.columns

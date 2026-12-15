@@ -5404,7 +5404,7 @@
      "knots": "high_value_home_value_knots.json",
      "knots_level": "constituency",
      "constituency_column": "constituency_code",
-     "fallback": "an owner whose council_tax_band_observed is false, whose (msoa_code, council_tax_band) cell the value block lacks, or whose cell holds no owner-occupied home (private_count times owner_share_of_private is zero) reads its assigned constituency's knots, as method uk-spine-area-home-values-v2 read every owner; the evidence counts the sources by what they read",
+     "fallback": "use the housing shell's drawn band on SPI rows and the observed band on FRS rows. An owner without such a band, whose (msoa_code, council_tax_band) cell the value block lacks, or whose cell holds no owner-occupied home (private_count times owner_share_of_private is zero) reads its assigned constituency's knots, as method uk-spine-area-home-values-v2 read every owner; the evidence counts the sources by what they read",
      "regional_reference": "regional_land_values.json",
      "value": "np.interp(rank, grid, the key's knots: its cell's from the value block, else its constituency's) divided by the FRS region's factor, a home at its knots' cap taking the largest quotient the factor multiplies back to the cap or below",
      "factor": "avg_house_price / unweighted_mean(drawn main_residence_value | region, geographic clone 0's FRS-base owners, >0), the regional property uprating's factor on the draw",

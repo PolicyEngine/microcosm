@@ -189,7 +189,8 @@ COUNCIL_TAX_BAND_MAP = {
 #: input. The decile leaves at the release boundary
 #: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``); the flag stays in
 #: the release, where the household land overlay reads it, and the area home
-#: values key an owner's home on its band only where it holds (microcosm#1521).
+#: values use it to distinguish observed FRS bands from placeholders. SPI
+#: rows use the housing shell's draw and export a false flag (microcosm#1521).
 #: Both stay out of every receipt and of the spine sidecar's nonzero shares. The area
 #: draw reads both here; the conditioned supports carry each area's decile in
 #: a code column of their own (``atomic_area_support.IMD_DECILE_COLUMN``).

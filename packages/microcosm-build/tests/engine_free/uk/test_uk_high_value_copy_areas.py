@@ -51,6 +51,7 @@ from microcosm.build.uk_runtime import high_value_home_support as hv
 from microcosm.build.uk_runtime.area_home_values import (
     CELLS_RESOURCE,
     KNOTS_RESOURCE,
+    home_value_band_available,
     home_value_keys,
     localise_area_home_values,
 )
@@ -986,7 +987,7 @@ def _committed_keys(household: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     row, source = home_value_keys(
         msoa_code=household["msoa_code"].to_numpy(dtype=object),
         council_tax_band=household["council_tax_band"].to_numpy(dtype=object),
-        band_observed=household["council_tax_band_observed"].to_numpy(dtype=bool),
+        band_available=home_value_band_available(household),
         cells=load_committed_area_home_values_resources().cells,
     )
     seat = _codes(household["constituency_code"])

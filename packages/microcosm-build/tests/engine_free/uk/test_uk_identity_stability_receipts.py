@@ -103,14 +103,15 @@ def _toy_area_resources(regional_reference=None):
         regional_reference or load_regional_land_values_resource(),
         grid=_TOY_GRID,
         cap=_TOY_CAP,
+        cells={("E02000001", "D"): (200_000.0, 400_000.0, 800_000.0)},
     )
 
 
 def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
     """``household`` with the keys the area home values read first
     (microcosm#1521): each row's toy MSOA in its constituency's nation, band
-    D, observed. The toy resources hold no cell of these MSOAs, so every
-    owner reads its constituency, as before the cells."""
+    D, observed. London owners read their illustrative cell and Welsh
+    owners fall back to constituency knots."""
 
     codes = household["constituency_code"].astype(object).to_numpy()
     return household.assign(
@@ -3142,7 +3143,7 @@ class TestHighValueCopiesAndAreaHomeValues:
         assert receipt["matches_stored_columns"] is True
         assert receipt["rewritten_later"] == {}
         # A frame that keeps the copies is refused by name: they are FRS-base
-        # owners that enter the region's rank and the uprating's mean, and
+        # owners that enter the local ranks and the uprating's mean, and
         # the rows whose home high_value_home_support reads again
         # (microcosm#1815), so E5 compares both columns only without them.
         copies_kept = tool._drop_stacked_layers(final, _cgt_layers(final))
