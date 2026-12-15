@@ -2084,6 +2084,10 @@ def score_loaded_artifact(
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
+    if "layout_receipt" in artifact.loader:
+        fiscal_scorer._check_legacy_aca_inputs(
+            artifact.loader["layout_receipt"], soi_population
+        )
     cd_provenance = _validate_cd_provenance(artifact, yardstick)
     terminal_battery = _terminal_battery_payload(artifact)
     identity = dict(artifact.identity)

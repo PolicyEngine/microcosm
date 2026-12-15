@@ -12174,9 +12174,14 @@ def test_legacy_pe_flat_h5_loads_entity_frame(
     )
 
 
-@pytest.mark.parametrize("draws", [[[0.1, 0.2]], [0.1, 0.2, 0.3, 0.4, 0.5]])
-def test_legacy_pe_flat_h5_refuses_an_unreadable_aca_input(tmp_path, draws) -> None:
-    """Skipping the column would make the file look older than the price response."""
+@pytest.mark.parametrize(
+    "draws, reason",
+    [([[0.1, 0.2]], "not one-dimensional"), ([0.1, 0.2], "expects 1 rows, found 2")],
+)
+def test_legacy_pe_flat_h5_reports_an_unreadable_aca_input(
+    tmp_path, draws, reason
+) -> None:
+    """A failed read must be distinguishable from an absent price response."""
     scorer = _load_scorer_module()
     h5_path = tmp_path / "legacy.h5"
     one = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
@@ -12190,11 +12195,22 @@ def test_legacy_pe_flat_h5_refuses_an_unreadable_aca_input(tmp_path, draws) -> N
         for name, values in columns.items():
             h5[f"{name}/{scorer.release.PERIOD}"] = np.asarray(values)
     entities = {"aca_take_up_draw": "tax_unit"}
-    scorer._load_legacy_pe_flat_frame(h5_path, variable_entity_by_name=entities)
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["absent_aca_price_response_inputs"] == sorted(
+        scorer.ACA_PRICE_RESPONSE_INPUTS
+    )
     with h5py.File(h5_path, "a") as h5:
         h5[f"aca_take_up_draw/{scorer.release.PERIOD}"] = np.asarray(draws)
-    with pytest.raises(ValueError, match="cannot be read: aca_take_up_draw"):
-        scorer._load_legacy_pe_flat_frame(h5_path, variable_entity_by_name=entities)
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["unreadable_aca_price_response_inputs"] == ["aca_take_up_draw"]
+    assert "aca_take_up_draw" not in layout["absent_aca_price_response_inputs"]
+    [skipped] = layout["skipped_columns"]
+    assert skipped["column"] == "aca_take_up_draw"
+    assert reason in skipped["reason"]
 
 
 def test_legacy_pe_flat_h5_drops_zero_weight_households(

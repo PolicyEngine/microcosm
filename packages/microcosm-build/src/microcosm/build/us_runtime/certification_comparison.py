@@ -23,8 +23,9 @@ failure to download, check or score stops certification before the
 manifests are written.
 
 The scorecard is kept beside the build record, outside the release
-directory a rerun clears, so a rerun reuses it when it names the same two
-builds, feed, crosswalk, target-period options and commit.
+directory a rerun clears. A rerun reuses it only when it records an SOI
+population of ``filers`` and names the same two builds, feed, crosswalk,
+target-period options and commit.
 """
 
 from __future__ import annotations

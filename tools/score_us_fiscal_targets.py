@@ -14,6 +14,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import build_us_fiscal_refresh_release as release
 import h5py
@@ -32,9 +33,10 @@ def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
         choices=("filers", "all-tax-units"),
         default="filers",
         help=(
-            "Score IRS SOI counts and amounts for filers (default). For an older "
-            "artifact without the voluntary filing flag or the ACA take-up flag, "
-            "use all-tax-units to include nonfilers in every SOI comparison."
+            "Score IRS SOI counts and amounts for filers (default). Filer scoring "
+            "requires both the voluntary filing flag and the ACA take-up flag, "
+            "and all four ACA price-response inputs or none. Use all-tax-units "
+            "to include nonfilers in every SOI comparison."
         ),
     )
 
@@ -162,7 +164,7 @@ def _legacy_period_dataset(
     name: str,
     *,
     period: int = release.PERIOD,
-) -> h5py.Dataset:
+) -> h5py.Dataset | None:
     obj = root[name]
     if isinstance(obj, h5py.Dataset):
         return obj
@@ -171,6 +173,10 @@ def _legacy_period_dataset(
         child = obj[period_key]
         if isinstance(child, h5py.Dataset):
             return child
+        if name in ACA_PRICE_RESPONSE_INPUTS:
+            raise ValueError(f"legacy flat H5 key {child.name!r} is not a dataset")
+    elif name in ACA_PRICE_RESPONSE_INPUTS:
+        return None
     dataset_children = [
         child for child in obj.values() if isinstance(child, h5py.Dataset)
     ]
@@ -278,8 +284,15 @@ def _load_legacy_pe_flat_frame(
         for name in h5.keys():
             try:
                 dataset = _legacy_period_dataset(h5, name, period=period)
-                arrays[name] = _legacy_h5_values(dataset)
-            except ValueError as exc:
+                if dataset is not None:
+                    arrays[name] = _legacy_h5_values(dataset)
+            except (KeyError, OSError, ValueError) as exc:
+                # A dangling link or a failed dataset read also makes an
+                # existing ACA input unreadable for this period.
+                if name not in ACA_PRICE_RESPONSE_INPUTS and not isinstance(
+                    exc, ValueError
+                ):
+                    raise
                 skipped.append({"column": name, "reason": str(exc)})
 
     lengths_by_entity = _legacy_entity_lengths(arrays)
@@ -303,14 +316,9 @@ def _load_legacy_pe_flat_frame(
         if note == "inferred_by_unique_row_count":
             inferred_unknown_columns.setdefault(entity, []).append(name)
 
-    unread = {item["column"] for item in skipped_columns} & {*ACA_PRICE_RESPONSE_INPUTS}
-    if unread:
-        # The filing check reads a file with none of these as older than the
-        # price response, so a column that failed to load cannot be left out.
-        raise ValueError(
-            "legacy flat H5 has ACA price-response inputs that cannot be read: "
-            f"{', '.join(sorted(unread))}"
-        )
+    aca_inputs = set(ACA_PRICE_RESPONSE_INPUTS)
+    unread = aca_inputs.intersection(item["column"] for item in skipped_columns)
+    absent = aca_inputs.difference(arrays, unread)
 
     missing_weight = "household_weight" not in table_columns["household"]
     if missing_weight:
@@ -353,11 +361,24 @@ def _load_legacy_pe_flat_frame(
             for entity, columns in inferred_unknown_columns.items()
         },
         "skipped_columns": skipped_columns,
+        "unreadable_aca_price_response_inputs": sorted(unread),
+        "absent_aca_price_response_inputs": sorted(absent),
         "entity_row_counts": dict(lengths_by_entity),
         "dropped_zero_weight_households": dropped_zero_weight_households,
         "dropped_zero_weight_persons": dropped_zero_weight_persons,
     }
     return frame, metadata
+
+
+def _check_legacy_aca_inputs(layout: Mapping[str, Any], soi_population: str) -> None:
+    # With all four inputs absent, the engine uses the stored take-up flag.
+    # A failed read must not silently select that behavior for filers.
+    unread = layout.get("unreadable_aca_price_response_inputs")
+    if soi_population == "filers" and unread:
+        raise ValueError(
+            "legacy flat H5 has ACA price-response inputs that cannot be read: "
+            f"{', '.join(unread)}"
+        )
 
 
 def _drop_legacy_formula_owned_inputs(frame) -> tuple[object, dict[str, list[str]]]:
@@ -460,6 +481,7 @@ def score_frame(
     legacy_h5_layout: dict[str, object] = {}
     if legacy_pe_flat_h5:
         base_frame, legacy_h5_layout = _load_legacy_pe_flat_frame(h5)
+        _check_legacy_aca_inputs(legacy_h5_layout, soi_population)
     else:
         base_frame = release._load_frame(h5)
     legacy_formula_owned_inputs: dict[str, list[str]] = {}

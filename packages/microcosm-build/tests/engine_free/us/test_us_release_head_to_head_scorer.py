@@ -1911,20 +1911,62 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
 def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
     monkeypatch, tmp_path, capsys, population, workers
 ):
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as helpers,
+    )
+
     module = _load_head_to_head_module()
-    start_worker = module._initialize_slice_worker
-    _parallel_fixture(module, monkeypatch)
-    started: list[tuple] = []
-    monkeypatch.setattr(module, "_initialize_slice_worker", start_worker)
-    monkeypatch.setattr(module, "WorkerPool", _in_process_pool(started))
-    seen = []
     materialize = module.release._materialize_target_frame_and_rows
+    _patch_release_seams(module, monkeypatch)
+    monkeypatch.setattr(
+        module.release, "_materialize_target_frame_and_rows", materialize
+    )
+    helpers._install_fake_engine(module.release, monkeypatch, reform_specs=())
+    original = helpers._record_value
 
-    def capture(frame, specs, **kwargs):
-        seen.append(kwargs["soi_population"])
-        return materialize(frame, specs, **kwargs)
+    def value(variable, record_id):
+        if variable == "files_return_for_aca_ptc":
+            return record_id == 1
+        if variable == "adjusted_gross_income":
+            return {1: 100.0, 2: 300.0}[record_id]
+        return original(variable, record_id)
 
-    monkeypatch.setattr(module.release, "_materialize_target_frame_and_rows", capture)
+    def load(path, **kwargs):
+        candidate = path.stem == "candidate"
+        artifact = _fixture_artifact(
+            module, sha256=("b" if candidate else "a") * 64, measure_values=(100, 300)
+        )
+        frame = artifact.frame.with_columns(
+            "tax_unit",
+            would_file_taxes_voluntarily=[True, False],
+            takes_up_aca_if_eligible=[False, False],
+        )
+        # The incumbent weights the filer at 10 and the nonfiler at 20.
+        if candidate:
+            frame = frame.with_weights(
+                "household",
+                Weights(np.array([20.0, 10.0]), WeightKind.CALIBRATED),
+                mass="conserve",
+            )
+        return replace(artifact, frame=frame)
+
+    registry = TargetRegistry(
+        [
+            helpers._soi("returns", "count"),
+            helpers._soi("agi", "adjusted_gross_income"),
+        ],
+        country="us",
+    )
+    monkeypatch.setattr(helpers, "_record_value", value)
+    monkeypatch.setattr(module, "load_artifact", load)
+    monkeypatch.setattr(
+        module,
+        "compile_yardstick",
+        lambda **kwargs: _fixture_yardstick(module, registry),
+    )
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 1)
+    started: list[tuple] = []
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool(started))
     prefix = tmp_path / "score"
     args = [
         "--incumbent",
@@ -1943,14 +1985,18 @@ def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
     if population != "filers":
         args.extend(["--soi-population", population])
     assert module.main(args) == 0
-    # Two one-target chunks for each artifact, in this process or in a pool.
-    assert len(seen) >= 4 and set(seen) == {population}
     assert len(started) == (2 if workers > 1 else 0)
-    assert (
-        json.loads(prefix.with_suffix(".json").read_text())["yardstick"][
-            "soi_population"
-        ]
-        == population
-    )
+    report = json.loads(prefix.with_suffix(".json").read_text())
+    assert report["yardstick"]["soi_population"] == population
+    for name, filer_weight, nonfiler_weight in (
+        ("incumbent", 10, 20),
+        ("candidate", 20, 10),
+    ):
+        rows = report["artifacts"][name]["fiscal"]["targets"]
+        included = nonfiler_weight if population == "all-tax-units" else 0
+        assert {row["name"]: row["actual"] for row in rows} == {
+            "returns": filer_weight + included,
+            "agi": 100 * filer_weight + 300 * included,
+        }
     assert population in prefix.with_suffix(".md").read_text()
     assert json.loads(capsys.readouterr().out)["soi_population"] == population

@@ -252,6 +252,7 @@ def _load_state_frame(
 ) -> tuple[Any, dict[str, object]]:
     if legacy_pe_flat_h5:
         frame, layout_metadata = fiscal_scorer._load_legacy_pe_flat_frame(path)
+        fiscal_scorer._check_legacy_aca_inputs(layout_metadata, "filers")
     else:
         frame = release._load_frame(path)
         layout_metadata = {"layout": "populace_entity_h5"}

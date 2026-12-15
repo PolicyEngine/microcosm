@@ -538,68 +538,163 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         check.main(arguments)
 
 
-def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(check) -> None:
-    """R2 also compiles county facts and ladder populations; the pre-check does
-    not. Those rows must leave the take-up targets as they are."""
-    import build_us_fiscal_refresh_release as builder
+def _take_up_feed(tmp_path):
+    """A natural California Medicaid row supplies the template for missing RI."""
+    from microcosm.build.us_runtime import target_nesting
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
+        US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+    )
+    from test_support.microcosm_build import us_fiscal_targets as facts
 
-    release = check._release_tool()
-
-    def spec(name, value, level, **metadata):
-        metadata["ledger_geography_level"] = level
-        return SimpleNamespace(name=name, value=value, metadata=metadata)
-
-    # Two roles can fill one ACA table, and each table takes one row a state.
-    one_role_a_table = {
-        table: role for role, table in builder.US_ACA_TARGET_ROLE_TABLES.items()
-    }
-    roles = [builder.US_MEDICAID_ENROLLMENT_TARGET_ROLE, *one_role_a_table.values()]
-    main = [
-        spec(
-            f"{role}.{state}", 10.0 * state, "state", state_fips=state, target_role=role
-        )
-        for role in roles
-        for state in (1, 6)
+    rows = [
+        # The compiler always resolves these references.
+        *(
+            facts._ledger_fact_for_reference(ref, value=1.0)
+            for ref in US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES
+        ),
+        facts._cms_state_enrollment_fact(
+            "2024-12",
+            state="ca",
+            state_fips="06",
+            measure_id="total_medicaid_enrollment",
+            value=500,
+        ),
+        facts._cms_aptc_recipients_fact(st="ri", fips="44", value=100),
     ]
-    for band in builder.US_SSI_TAKE_UP_AGE_TARGETS:
-        main.append(
-            spec(
-                f"ssi.{band.key}",
-                5.0,
-                "country",
-                target_role=builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
-                age_lower_bound=band.minimum_age or 0,
-                age_upper_bound=(
-                    float("inf") if band.maximum_age is None else band.maximum_age + 1
-                ),
+    for band, lower, upper, value in (
+        ("under_18", 0, 18, 10),
+        ("age_18_to_64", 18, 65, 20),
+        ("age_65_or_older", 65, None, 30),
+    ):
+        constraints = [{"variable": "age", "operator": ">=", "value": lower}]
+        if upper is not None:
+            constraints.append({"variable": "age", "operator": "<", "value": upper})
+        rows.append(
+            facts._ssa_ssi_by_age_fact(
+                groupby_value_id=band, value=value, universe_constraints=constraints
             )
         )
-    added = [
-        spec(f"{role}.county", 3.0, "county", state_fips=1, target_role=role)
-        for role in roles
-    ]
-    added += [
-        spec("ssi.county", 2.0, "county", state_fips=1, target_role="ssi_recipients"),
-        spec("population.state", 9.0, "state", state_fips=1, target_role="population"),
-    ]
 
-    def targets(specs):
-        compiled = (SimpleNamespace(specs=tuple(specs)), ({"state": "44"},))
+    # The ladder splits the state population and the county facts split the
+    # two required state SOI totals. Each has one county in this fixture.
+    pep = "census_pep.v2025.cy2024.state_resident_population_age_bands.44"
+    population = facts._dynamic_ledger_fact(
+        source_record_id=f"{pep}.all_ages.population",
+        source_name="census_pep",
+        source_concept=target_nesting.PEP_POPULATION_CONCEPT,
+        measure_id="population",
+        value=1_000,
+        geography_level="state",
+        geography_id="0400000US44",
+        groupby_dimension="age",
+        groupby_value_id="all_ages",
+        layout_record_set_id=pep,
+        layout_record_set_spec_id=US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+        universe_constraints=[{"variable": "age", "operator": ">=", "value": 0}],
+    )
+    population["observed_measure"]["unit"] = "count"
+    rows.append(population)
+    record_set = "irs_soi.ty2022.historic_table_2.state_broad.ri"
+    for measure, value, unit in (
+        ("return_count", 500, "count"),
+        ("adjusted_gross_income", 50_000, "usd"),
+    ):
+        row = facts._dynamic_ledger_fact(
+            source_record_id=f"{record_set}.all.{measure}",
+            source_name="irs_soi",
+            measure_id=measure,
+            value=value,
+            period_value=2022,
+            geography_level="state",
+            geography_id="0400000US44",
+            layout_record_set_id=record_set,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        )
+        row["observed_measure"]["unit"] = unit
+        rows.append(row)
+    for year in (2022, 2024):
+        rows.append(
+            facts._cbo_income_source_projection_fact(
+                year, "adjusted_gross_income", value=50_000
+            )
+        )
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return feed
+
+
+def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
+    check, tmp_path, monkeypatch
+) -> None:
+    from microcosm.build import us_runtime
+    from microcosm.build.us_runtime import target_nesting
+    from test_support.microcosm_build import us_county_tier, us_population_tier
+
+    release = check._release_tool()
+    feed = _take_up_feed(tmp_path)
+    ladder = target_nesting.LadderPopulations(
+        districts={4401: 1_000},
+        counties={44007: 1_000},
+        period=us_population_tier.LADDER_PERIOD,
+    )
+    crosswalk = tmp_path / "crosswalk.csv"
+    us_population_tier.crosswalk(ladder.districts).assign(weight=1.0).to_csv(
+        crosswalk, index=False
+    )
+    monkeypatch.setattr(
+        us_runtime,
+        "default_congressional_district_vintage_crosswalk_path",
+        lambda: crosswalk,
+    )
+    county_facts = SimpleNamespace(
+        rows=[
+            us_county_tier.households_fact(44007, 400),
+            us_county_tier.soi_county_fact(44007, "return_count", 500),
+            us_county_tier.soi_county_fact(44007, "adjusted_gross_income", 50_000),
+        ]
+    )
+
+    precheck = release.state_admin_surface(feed, ["medicaid", release.ACA_FAMILY])
+    r2 = release.state_admin_surface(
+        feed,
+        ["medicaid", release.ACA_FAMILY, "soi"],
+        soi_mode=release.SOI_MODE_STATE_COUNTY,
+        county_facts=county_facts,
+        population_ladder=ladder,
+        geographies=["state", "cd", "county"],
+    )
+    assert r2.populations["county"] == {44007: 1_000}
+    assert r2.county_receipts["soi"]
+    assert any(
+        record["state_fips"] == "44" and record["applied"]
+        for record in precheck.ri_substitutions
+    )
+    assert r2.ri_substitutions == precheck.ri_substitutions
+
+    def targets(surface):
+        compiled = (surface.compiled_registry, surface.ri_substitutions)
         ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
-            "unread", compiled=compiled
+            feed, compiled=compiled
         )
-        aca = release.acs_local_aca_take_up_targets("unread", compiled=compiled)
-        tables = aca["target_tables"]
-        return (
-            ssi_medicaid["ssi_band_targets"],
-            ssi_medicaid["medicaid_state_targets"].to_dict("records"),
-            ssi_medicaid["medicaid_substitutions"],
-            {name: table.to_dict("records") for name, table in tables.items()},
-        )
+        aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
+        ssi_medicaid["medicaid_state_targets"] = ssi_medicaid[
+            "medicaid_state_targets"
+        ].to_dict("records")
+        aca["target_tables"] = {
+            name: table.to_dict("records")
+            for name, table in aca["target_tables"].items()
+        }
+        return ssi_medicaid, aca
 
-    precheck = targets(main)
-    assert len(precheck[0]) == 3 and len(precheck[1]) == 2 and precheck[3]
-    assert targets([*main, *added]) == precheck
+    ssi_medicaid, aca = targets(precheck)
+    assert len(ssi_medicaid["ssi_band_targets"]) == 3
+    assert {row["state_fips"] for row in ssi_medicaid["medicaid_state_targets"]} == {
+        "06",
+        "44",
+    }
+    assert aca["target_tables"]
+    assert targets(r2) == (ssi_medicaid, aca)
 
 
 def test_feed_pin_refuses_mismatch_before_staging_load(check, tmp_path):

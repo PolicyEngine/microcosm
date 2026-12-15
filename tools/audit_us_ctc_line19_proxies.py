@@ -4,7 +4,8 @@ The IRS SOI historic table CTC amount maps to Form 1040 line 19: Schedule
 8812 line 14, the smaller of the tentative CTC/ODC and Credit Limit Worksheet
 A. This diagnostic compares the current PolicyEngine-US
 ``ctc_limiting_tax_liability`` proxy with a direct 2024 Worksheet A line-2
-proxy and looser variants, by national SOI AGI bin.
+proxy and looser variants, by national SOI AGI bin. The command writes one
+JSON object to stdout and the CSV path to stderr.
 """
 
 # ruff: noqa: E402,I001
@@ -277,7 +278,7 @@ def main() -> None:
             indent=2,
         )
     )
-    print(f"Wrote {summary['outputs']['by_agi_csv']}")
+    print(f"Wrote {summary['outputs']['by_agi_csv']}", file=sys.stderr)
 
 
 if __name__ == "__main__":
