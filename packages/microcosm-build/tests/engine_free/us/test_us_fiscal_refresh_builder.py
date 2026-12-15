@@ -6040,7 +6040,10 @@ def test_release_gate_failures_reject_bad_critical_target_fit() -> None:
 
     assert len(failures) == 2
     assert "stale relative_error" in failures[0]
-    assert "federal income tax liability amount" in failures[1]
+    assert (
+        "federal income tax after nonrefundable credits (Form 1040 line 22)"
+        in failures[1]
+    )
     assert "relative_error=-0.650806" in failures[1]
 
 
@@ -6063,8 +6066,8 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
     # names the requirement.
     assert failures == [
         "Critical fiscal target requirement 'federal_income_tax_amount' "
-        "(federal income tax liability amount) is missing from calibration "
-        "diagnostics."
+        "(federal income tax after nonrefundable credits (Form 1040 line 22)) "
+        "is missing from calibration diagnostics."
     ]
 
 
@@ -14393,6 +14396,173 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
     assert np.array_equal(household["actc_claims"], np.asarray([2.0, 0.0]))
     assert len(registry) == 4
     assert compilation["dropped_target_names"] == []
+
+
+def test_soi_income_tax_after_credits_targets_materialize_line_22(
+    monkeypatch,
+) -> None:
+    """SOI's income tax after credits binds Form 1040 line 22, not income_tax.
+
+    Each tax unit contributes ``income_tax_before_credits`` less
+    ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
+    dollars: unit 10's $3,000.40 counts as $3,000, and unit 20's credits
+    exceed its tax, so it adds no tax and no return. The engine's ``income_tax``,
+    which also subtracts the refundable credits and adds the net investment
+    income tax, moves nothing: on these units it would give 281,400 weighted
+    dollars and 3 weighted returns. The compiled rows go in as the registry
+    writes them.
+    """
+
+    from microcosm.build.us_runtime import compile_us_fiscal_target_registry
+    from test_support.microcosm_build.us_fiscal_targets import (
+        _soi_income_tax_fact,
+        packaged_reference_facts,
+    )
+
+    builder = _load_builder_module()
+    _installed_variable_metadata_index(builder)
+    amount_fact = _soi_income_tax_fact(2023, value=2_100_000_000_000)
+    returns_fact = json.loads(json.dumps(amount_fact))
+    for key in ("aggregate_fact_key", "semantic_fact_key", "legacy_fact_key"):
+        returns_fact[key] = f"{returns_fact[key]}-returns"
+    returns_fact["label"] = "Returns with income tax after credits"
+    returns_fact["lineage"]["source_record_id"] = returns_fact["lineage"][
+        "source_record_id"
+    ].replace("_amount", "_returns")
+    returns_fact["value"] = 113_000_000
+    returns_fact["layout"]["measure_id"] = "income_tax_liability_returns"
+    returns_fact["observed_measure"].update(
+        source_measure_id="income_tax_liability_returns",
+        source_concept="irs_soi.income_tax_liability_returns",
+        unit="count",
+    )
+    compiled = {
+        spec.metadata["ledger_source_record_id"]: spec
+        for spec in compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), amount_fact, returns_fact],
+            allow_unaged_dollar_targets=True,
+        ).specs
+    }
+    amount = compiled["irs_soi.ty2023.table_3_3.us.all.income_tax_liability_amount"]
+    returns = compiled["irs_soi.ty2023.table_3_3.us.all.income_tax_liability_returns"]
+    assert returns.metadata["measure_mode"] == "indicator_sum"
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.asarray([1, 2, 3], dtype="int64"),
+                    "person_household_id": np.asarray([1, 1, 2], dtype="int64"),
+                    "person_tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "person_spm_unit_id": np.asarray([100, 100, 200], dtype="int64"),
+                    "person_family_id": np.asarray([1000, 1000, 2000], dtype="int64"),
+                    "person_marital_unit_id": np.asarray(
+                        [10000, 20000, 30000], dtype="int64"
+                    ),
+                }
+            ),
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([6, 6], dtype="int64"),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
+            "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": np.asarray([10000, 20000, 30000])}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([2.0, 3.0]), kind=WeightKind.DESIGN
+            )
+        },
+    )
+    tax_unit_arrays = {
+        "income_tax_before_credits": np.asarray([5_000.4, 1_000.0, 90_000.0]),
+        "income_tax_non_refundable_credits": np.asarray([2_000.0, 1_500.0, 0.0]),
+        # Unit 10's refundable credits exceed its line 22 tax, and unit 30
+        # owes 3,800 of net investment income tax.
+        "income_tax": np.asarray([-1_200.0, -3_000.0, 93_800.0]),
+    }
+
+    class FakeVariable:
+        entity = SimpleNamespace(key="tax_unit")
+
+    class FakeSystem:
+        variables = {
+            name: FakeVariable()
+            for name in (
+                "income_tax",
+                "taxable_income",
+                "adjusted_gross_income",
+                "filing_status",
+                "files_return_for_aca_ptc",
+                "state_income_tax",
+                "income_tax_before_credits",
+                "income_tax_non_refundable_credits",
+            )
+        }
+
+        def __init__(self, reform=None):
+            self.reform = reform
+
+    class FakeMicrosimulation:
+        default_tax_benefit_system = FakeSystem
+
+        def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
+            self.dataset = dataset
+            self.reform = reform
+            self.tax_benefit_system = tax_benefit_system
+
+        def calculate(self, variable, *, period, **kwargs):
+            assert period == builder.PERIOD
+            assert kwargs == {}
+            arrays = {
+                **tax_unit_arrays,
+                "taxable_income": np.asarray([0.0, 0.0, 0.0]),
+                "adjusted_gross_income": np.asarray([60_000.0, 30_000.0, 400_000.0]),
+                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
+                "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
+                "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
+            }
+            return arrays[variable]
+
+        def _invalidate_all_caches(self):
+            return None
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(
+            CountryTaxBenefitSystem=FakeSystem,
+            Microsimulation=FakeMicrosimulation,
+        ),
+    )
+    monkeypatch.setattr(builder, "_dataset_from_frame", lambda *args, **kwargs: {})
+    monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
+    monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
+
+    target_frame, target_rows, registry, compilation = (
+        builder._materialize_target_frame_and_rows(frame, (amount, returns))
+    )
+
+    household = _household_with_target_rows(target_frame, target_rows)
+    assert np.array_equal(household[amount.measure], np.asarray([3_000.0, 90_000.0]))
+    assert np.array_equal(household[returns.measure], np.asarray([1.0, 1.0]))
+    assert len(registry) == 2
+    assert compilation["dropped_target_names"] == []
+
+    household_weights = np.asarray([2.0, 3.0])
+    for spec, built_total in ((amount, 276_000.0), (returns, 5.0)):
+        assert np.dot(household_weights, household[spec.measure]) == built_total
 
 
 @pytest.mark.parametrize("restatement", ["none", "agreeing", "disagreeing"])
