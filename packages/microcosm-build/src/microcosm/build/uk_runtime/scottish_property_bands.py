@@ -42,6 +42,13 @@ cell, so the band rows add to the total rows exactly:
   itself (:func:`microcosm.build.uk_runtime.hmrc_uprating.align_hmrc_row_by_itl_growth`).
   The total rows keep their own all-ranges uprating, so the total stays as
   published and only the split moves.
+- **Each band row is declared inside the rows it overlaps.** SPI Table
+  3.11's regional rows count taxpayers by the same ranges of total income
+  at the region tier. Where a band shares both edges with one of them, the
+  cross-grain coverage check sees two overlapping targets at different
+  grains. :func:`scottish_property_band_relations` declares each such pair a
+  subset relation, the band row in the regional row, and the compiled values
+  are tested against it (part <= whole).
 
 The resource holds shares of merged bands only: no record counts and no
 cell of a band that was merged away. Every band is a weighted total over at
@@ -70,6 +77,10 @@ from microcosm.build.band_shares import (
     shares,
 )
 from microcosm.build.derived_resource import payload_sha256
+from microcosm.build.uk_runtime.cross_grain_declarations import (
+    _filter_set,
+    uk_cross_grain_overlap_candidates,
+)
 from microcosm.build.uk_runtime.receipt_counts import UK_DISCLOSURE_FLOOR
 
 __all__ = [
@@ -83,10 +94,13 @@ __all__ = [
     "band_label",
     "band_token",
     "contract_with_scottish_property_bands",
+    "declarations_with_scottish_property_band_relations",
     "load_uk_scottish_property_band_shares",
     "render_contract",
+    "render_declarations",
     "scottish_property_band_contract_targets",
     "scottish_property_band_payload",
+    "scottish_property_band_relations",
     "scottish_property_band_target_ids",
     "scottish_property_band_unmapped_reason",
     "tabulate_scottish_property_bands",
@@ -632,3 +646,101 @@ def render_contract(contract: Mapping[str, Any]) -> str:
     """The committed text of ``uk_population_targets.json``."""
 
     return json.dumps(contract, indent=2, ensure_ascii=False) + "\n"
+
+
+def _predicate_text(predicate: str) -> str:
+    """One measurement filter (``_filter_set``'s JSON form), in words."""
+
+    clause = json.loads(predicate)
+    if set(clause) == {"concept", "equals"}:
+        return f"{clause['concept']} = {clause['equals']}"
+    if set(clause) == {"concept", "operator", "value"}:
+        return f"{clause['concept']} {clause['operator']} {clause['value']}"
+    return predicate
+
+
+def scottish_property_band_relations(
+    targets: Mapping[str, Mapping[str, Any]],
+    declarations: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """The subset relation each band row needs, one per row it overlaps.
+
+    The cross-grain coverage check refuses two targets at different grains
+    whose populations overlap (same concept, entity and mapping, one filter
+    set inside the other) unless ``relations`` says how they stand
+    (:func:`microcosm.build.uk_runtime.cross_grain_declarations.uk_cross_grain_overlap_candidates`).
+    A band row applies its total row's filters and a range of total income,
+    so a row it overlaps by narrowing is a broader population: the band row
+    is the part, the other row the whole, and
+    :func:`microcosm.build.uk_runtime.national_reconciliation.assert_uk_subset_relations`
+    tests part <= whole on the compiled values. SPI Table 3.11's regional
+    rows of taxpayers by total income are such rows wherever a band shares
+    both edges with them. An overlap the band row does not narrow, a
+    narrower row or another band row, refuses: no rule here says how those
+    stand.
+    """
+
+    order = {target_id: index for index, target_id in enumerate(targets)}
+    relations: list[dict[str, Any]] = []
+    for left, right in uk_cross_grain_overlap_candidates(targets, declarations):
+        bands = [target_id for target_id in (left, right) if _is_band_row(target_id)]
+        if not bands:
+            continue
+        part, whole = (left, right) if _is_band_row(left) else (right, left)
+        part_filters = _filter_set(targets[part])
+        whole_filters = _filter_set(targets[whole])
+        if len(bands) == 2 or not whole_filters < part_filters:
+            raise ValueError(
+                f"{part!r} overlaps {whole!r} across grains without narrowing it, "
+                "so no subset relation follows; extend "
+                "scottish_property_band_relations for this case."
+            )
+        added = " and ".join(
+            sorted(
+                _predicate_text(predicate) for predicate in part_filters - whole_filters
+            )
+        )
+        relations.append(
+            {
+                "targets": sorted((part, whole)),
+                "relation": "subset",
+                "part": part,
+                "whole": whole,
+                "reason": (
+                    f"The part applies every filter of the whole and adds {added}, "
+                    "so it counts part of the whole's population; part <= whole "
+                    f"({TRACKING_ISSUE}: Scotland's property income split by total "
+                    "income)."
+                ),
+            }
+        )
+    return sorted(
+        relations, key=lambda relation: (order[relation["part"]], relation["whole"])
+    )
+
+
+def declarations_with_scottish_property_band_relations(
+    declarations: Mapping[str, Any], contract: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The cross-grain declarations with the band rows' relations derived afresh.
+
+    Every relation that names a band row is dropped first and the derived
+    ones are appended, so the result is the same whatever relations the
+    declarations held.
+    """
+
+    out = copy.deepcopy(dict(declarations))
+    out["relations"] = [
+        relation
+        for relation in out["relations"]
+        if not any(_is_band_row(str(target_id)) for target_id in relation["targets"])
+    ]
+    targets = {target["target_id"]: target for target in contract["targets"]}
+    out["relations"].extend(scottish_property_band_relations(targets, out))
+    return out
+
+
+def render_declarations(declarations: Mapping[str, Any]) -> str:
+    """The committed text of ``uk/cross_grain_declarations.json``."""
+
+    return json.dumps(declarations, indent=2, ensure_ascii=False) + "\n"

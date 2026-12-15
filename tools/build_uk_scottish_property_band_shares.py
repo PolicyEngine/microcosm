@@ -16,8 +16,10 @@ is ``uk_runtime/scottish_property_bands.py``'s. The tool reads:
 
 It writes the shares of the merged bands and, with ``--write-contract``, the
 contract's band rows and their registry parity entries, each band row next to
-its total row. ``--check`` writes nothing and fails when the committed
-resource or contract is not what the inputs give.
+its total row, and the band rows' subset relations in the cross-grain
+declarations (``scottish_property_bands.scottish_property_band_relations``).
+``--check`` writes nothing and fails when the committed resource, contract or
+declarations are not what the inputs give.
 
 The tape is licensed (UK Data Service End User Licence). The tool prints its
 audit, record counts and effective sizes by merged band, to the terminal and
@@ -42,6 +44,9 @@ from typing import Any
 
 from microcosm.build.derived_resource import render_json, stale_reasons
 from microcosm.build.ledger_targets import LedgerTargetReference
+from microcosm.build.uk_runtime.cross_grain_declarations import (
+    UK_CROSS_GRAIN_DECLARATIONS_RESOURCE,
+)
 from microcosm.build.uk_runtime.hmrc_income import (
     HMRC_SPI_BUILD_PERIOD,
     HMRC_SPI_COLLATED_ODS_FILENAME,
@@ -59,7 +64,9 @@ from microcosm.build.uk_runtime.scottish_property_bands import (
     UK_PROPERTY_BAND_TARGETS,
     ScottishPropertyBandShares,
     contract_with_scottish_property_bands,
+    declarations_with_scottish_property_band_relations,
     render_contract,
+    render_declarations,
     scottish_property_band_payload,
     tabulate_scottish_property_bands,
 )
@@ -80,6 +87,7 @@ PACKAGE = (
 )
 DEFAULT_OUT = PACKAGE / SCOTTISH_PROPERTY_BAND_RESOURCE
 DEFAULT_CONTRACT = PACKAGE / "uk_population_targets.json"
+DEFAULT_DECLARATIONS = PACKAGE / UK_CROSS_GRAIN_DECLARATIONS_RESOURCE
 #: The SPI Table 3.7 component whose cells each band is set to.
 TABLE_3_7_PROPERTY_COMPONENT = "property_income"
 TABLE_3_7_SHEET = "Table_3_7"
@@ -241,13 +249,17 @@ def main(argv: list[str] | None = None) -> int:
         "--hmrc-ods", type=Path, required=True, help=HMRC_SPI_COLLATED_ODS_FILENAME
     )
     parser.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
+    parser.add_argument("--declarations", type=Path, default=DEFAULT_DECLARATIONS)
     parser.add_argument("--calibration-year", type=int, default=2025)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--built-on", required=True, help="YYYY-MM-DD")
     parser.add_argument(
         "--write-contract",
         action="store_true",
-        help="Also write the band rows and their parity entries into --contract.",
+        help=(
+            "Also write the band rows and their parity entries into --contract, "
+            "and their subset relations into --declarations."
+        ),
     )
     parser.add_argument(
         "--check",
@@ -268,8 +280,12 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(audit, indent=1), file=sys.stderr)
 
     shares = ScottishPropertyBandShares.from_payload(payload)
-    contract_text = render_contract(
-        contract_with_scottish_property_bands(contract, shares)
+    banded = contract_with_scottish_property_bands(contract, shares)
+    contract_text = render_contract(banded)
+    declarations_text = render_declarations(
+        declarations_with_scottish_property_band_relations(
+            json.loads(args.declarations.read_text(encoding="utf-8")), banded
+        )
     )
     if args.check:
         reasons = stale_reasons(args.out, payload)
@@ -278,6 +294,13 @@ def main(argv: list[str] | None = None) -> int:
             and args.contract.read_text(encoding="utf-8") != contract_text
         ):
             reasons.append(f"{args.contract.name}: the band rows are not current")
+        if (
+            args.write_contract
+            and args.declarations.read_text(encoding="utf-8") != declarations_text
+        ):
+            reasons.append(
+                f"{args.declarations.name}: the band rows' relations are not current"
+            )
         for reason in reasons:
             print(reason, file=sys.stderr)
         return 1 if reasons else 0
@@ -286,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_contract:
         args.contract.write_text(contract_text, encoding="utf-8")
         print(f"Wrote the band rows into {args.contract}")
+        args.declarations.write_text(declarations_text, encoding="utf-8")
+        print(f"Wrote the band rows' relations into {args.declarations}")
     return 0
 
 

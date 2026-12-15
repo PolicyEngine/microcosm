@@ -1,13 +1,15 @@
 """Scotland's property income by income band (microcosm#1999).
 
 Every tape record below is made up for the test; nothing here reads the
-licensed SPI tape. The committed resource and the contract's band rows are
-regenerated together by ``tools/build_uk_scottish_property_band_shares.py``.
+licensed SPI tape. The committed resource, the contract's band rows and their
+cross-grain relations are regenerated together by
+``tools/build_uk_scottish_property_band_shares.py``.
 """
 
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import math
 from collections.abc import Iterator
@@ -19,20 +21,28 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.uk_runtime.cross_grain_declarations import (
+    UK_CROSS_GRAIN_DECLARATIONS_RESOURCE,
+    uk_cross_grain_coverage_violations,
+)
 from microcosm.build.uk_runtime.scottish_property_bands import (
     BAND_TARGET_MEASURES,
     SCOTTISH_PROPERTY_TOTAL_TARGETS,
     ScottishPropertyBandShares,
     contract_with_scottish_property_bands,
+    declarations_with_scottish_property_band_relations,
     load_uk_scottish_property_band_shares,
     render_contract,
+    render_declarations,
     scottish_property_band_payload,
+    scottish_property_band_relations,
     scottish_property_band_target_ids,
     tabulate_scottish_property_bands,
 )
 
 _CONTRACT = "uk_population_targets.json"
 _EDGES = (12_570, 50_000, 150_000)
+_BAND_ROW = "hmrc.spi_scotland_property.taxpayers_20000_to_30000"
 
 
 def _contract_text() -> str:
@@ -41,6 +51,20 @@ def _contract_text() -> str:
         .joinpath(_CONTRACT)
         .read_text(encoding="utf-8")
     )
+
+
+def _declarations_text() -> str:
+    return (
+        resources.files("microcosm.build.uk")
+        .joinpath(UK_CROSS_GRAIN_DECLARATIONS_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _committed_targets() -> dict[str, dict[str, Any]]:
+    contract = json.loads(_contract_text())
+    return {target["target_id"]: target for target in contract["targets"]}
 
 
 def _band_filters(band, *, key: str, name: str) -> list[dict[str, Any]]:
@@ -150,6 +174,110 @@ def test_band_rows_sit_after_their_totals_in_registry_parity() -> None:
         at = sequence.index(totals[-1]) + 1
         assert sequence[at : at + len(ids)] == ids
     assert all(parity["unmapped_declarations"][i] for i in ids)
+
+
+def test_committed_declarations_hold_the_band_rows_relations() -> None:
+    contract = json.loads(_contract_text())
+    text = _declarations_text()
+    rendered = declarations_with_scottish_property_band_relations(
+        json.loads(text), contract
+    )
+    assert render_declarations(rendered) == text
+    # Deriving drops the relations it finds first, so it is idempotent.
+    assert (
+        declarations_with_scottish_property_band_relations(rendered, contract)
+        == rendered
+    )
+
+
+def test_band_rows_sit_inside_the_regional_rows_of_their_band() -> None:
+    # Fixed example, the committed case: six of the eight bands share both
+    # edges with a band of SPI Table 3.11's regional rows. The lowest band
+    # (under £20,000) and the top (£150,000 and over) share one edge only.
+    relations = scottish_property_band_relations(
+        _committed_targets(), json.loads(_declarations_text())
+    )
+    edges = (
+        (20_000, 30_000),
+        (30_000, 40_000),
+        (40_000, 50_000),
+        (50_000, 70_000),
+        (70_000, 100_000),
+        (100_000, 150_000),
+    )
+    assert [(relation["part"], relation["whole"]) for relation in relations] == [
+        (
+            f"hmrc.spi_scotland_property.taxpayers_{lower}_to_{upper}",
+            f"hmrc.spi_region.taxpayers_by_region_{lower}_{upper}",
+        )
+        for lower, upper in edges
+    ]
+
+
+@given(
+    partners=st.lists(
+        st.tuples(
+            st.sets(st.integers(min_value=0, max_value=4)),
+            st.booleans(),
+            st.booleans(),
+        ),
+        min_size=1,
+        max_size=4,
+    )
+)
+@settings(max_examples=100, deadline=None)
+def test_relations_declare_each_overlap_a_band_row_narrows(partners) -> None:
+    # Made-up rows beside one committed band row. Each keeps some of the
+    # band row's filters, may add one of its own, and sits at the band row's
+    # grain or another. A row the band row narrows gets one subset relation
+    # (the band row the part); a row that narrows the band row refuses;
+    # equal or incomparable filters and the same grain are no overlap.
+    band = _committed_targets()[_BAND_ROW]
+    filters = band["measurement"]["filters"]
+    assert len(filters) == 5
+    targets = {_BAND_ROW: band}
+    expected, refused = [], False
+    for index, (kept, adds, same_grain) in enumerate(partners):
+        partner = copy.deepcopy(band)
+        partner["target_id"] = f"test.partner_{index}"
+        partner["geography_levels"] = (
+            ["country"] if same_grain else ["country", "region"]
+        )
+        own = [{"concept": f"test.own_{index}", "operator": ">", "value": 0}]
+        partner["measurement"]["filters"] = [
+            *(clause for i, clause in enumerate(filters) if i in kept),
+            *(own if adds else []),
+        ]
+        targets[partner["target_id"]] = partner
+        if same_grain:
+            continue
+        if not adds and len(kept) < len(filters):
+            expected.append((_BAND_ROW, partner["target_id"]))
+        elif adds and len(kept) == len(filters):
+            refused = True
+    declarations = json.loads(_declarations_text())
+    if refused:
+        with pytest.raises(ValueError, match="without narrowing"):
+            scottish_property_band_relations(targets, declarations)
+        return
+    relations = scottish_property_band_relations(targets, declarations)
+    assert [(relation["part"], relation["whole"]) for relation in relations] == (
+        expected
+    )
+    for relation in relations:
+        assert relation["targets"] == sorted((relation["part"], relation["whole"]))
+        whole = targets[relation["whole"]]["measurement"]["filters"]
+        for clause in filters:
+            if clause not in whole:
+                assert clause["concept"] in relation["reason"]
+    declared = {**declarations, "relations": [*declarations["relations"], *relations]}
+    gaps = [
+        violation
+        for violation in uk_cross_grain_coverage_violations(targets, declared)
+        if violation["kind"] == "undeclared_overlap"
+        and _BAND_ROW in violation["target_id"].split(",")
+    ]
+    assert gaps == []
 
 
 def _record(fact, ti, incprop, *, scottish=1, taxpayer=1) -> dict[str, float]:
