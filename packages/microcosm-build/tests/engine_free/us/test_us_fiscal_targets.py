@@ -1342,16 +1342,24 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     six measures change bindings and labels on 312 Historic Table 2 rows
     in both surfaces and 2,548 district rows in full. Every value holds,
     as do the counts of 27,392 (full c473fea63762) and 6,405
-    (national_state 660a176b4ddf)."""
+    (national_state 660a176b4ddf).
+
+    Measured again for microcosm#1539 (15 December 2026): the 962 A06500
+    and N06500 rows (2 national, 102 state and 858 district) bind Form
+    1040 line 22 as ``income_tax_after_nonrefundable_credits`` in place of
+    ``income_tax``, which changes the metadata and hierarchy of 104 rows in
+    national_state and of all 962 in full. Every value holds, as do the
+    counts of 27,392 (full 6e33ee1745a4) and 6,405 (national_state
+    f99aec47ad30)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 27_392
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "c473fea63762"
+    assert TargetRegistry(full, country="us").version == "6e33ee1745a4"
     assert len(surface.specs) == 6_405
-    assert surface.version == "660a176b4ddf"
+    assert surface.version == "f99aec47ad30"
     chip = [
         spec
         for spec in surface.specs
