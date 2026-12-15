@@ -615,9 +615,11 @@ def test_committed_manifest_declares_the_stage_its_resource_and_rewrites() -> No
     assert transform.checkpoint_metadata()["evidence"]["stage"] == (
         CHILD_BENEFIT_TAKE_UP_STAGE_NAME
     )
-    # The stage runs straight after the Pension Credit redraw.
+    # The stage runs straight after the TV licence draw, which runs straight
+    # after the Pension Credit redraw (microcosm#2040).
     roster = [entry.stage for entry in load_country_spec("uk").sources.stages]
-    assert roster[roster.index("pension_credit_take_up") + 1] == stage.stage
+    assert roster[roster.index("pension_credit_take_up") + 1] == "tv_licence_holding"
+    assert roster[roster.index("tv_licence_holding") + 1] == stage.stage
 
 
 def test_stage_parameters_refuse_drift() -> None:

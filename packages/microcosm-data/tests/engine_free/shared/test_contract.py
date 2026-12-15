@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
+    "03f7d6f6cf95566c3e30c6874d567927acb3f5bf24398861c6f639931ba870a3"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
+    "068f428159600b423fb53e6568005cbb6fbb3185b29cea1278fc0a32c787653a"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
+    "96a8f4392140ee2524d74e1c614b55f69980d95a6e4651a35b978c6ba65adba6"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -1859,7 +1859,9 @@ def test_us_release_rejects_bad_critical_target_fit(release_dir: Path) -> None:
         validate_release_dir(release_dir)
 
     failures = "\n".join(excinfo.value.failures)
-    assert "federal income tax liability amount" in failures
+    assert (
+        "federal income tax after nonrefundable credits (Form 1040 line 22)" in failures
+    )
     assert "relative_error=-0.650806" in failures
 
 

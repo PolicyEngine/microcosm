@@ -164,6 +164,7 @@ from microcosm.build.us_runtime import (
     SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
     SIPP_VEHICLE_SOURCE_COLUMNS,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+    SOI_DIFFERENCE_CONCEPTS,
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
@@ -208,6 +209,7 @@ from microcosm.build.us_runtime import (
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     reported_unsubsidized_marketplace_coverage_at_interview,
+    soi_difference_concept_values,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
@@ -950,7 +952,12 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
 # 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 14
+# 15: SOI's income tax after credits rows (A06500 amounts, N06500 returns)
+# measure Form 1040 line 22, tax before credits less the nonrefundable
+# credits, floored at zero and rounded to whole dollars
+# (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
+# (microcosm#1539).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -10824,6 +10831,18 @@ def _person_variable_to_tax_unit(*, frame: Frame, values: np.ndarray) -> np.ndar
     return out
 
 
+def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
+    """``variable`` per tax unit: a tax-unit variable as is, a person one summed."""
+
+    entity = _variable_entity(system, variable)
+    raw = _calculate_array(simulation, variable)
+    if entity == "tax_unit":
+        return raw.astype(np.float64)
+    if entity == "person":
+        return _person_variable_to_tax_unit(frame=frame, values=raw)
+    raise ValueError(f"SOI variable {variable!r} has unsupported entity {entity!r}.")
+
+
 def _make_zero_variable_reform(system, variable_name: str):
     from policyengine_us.model_api import Reform, Variable
 
@@ -10878,9 +10897,11 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
-        # Release checkpoints count only filing units in SOI rows from
-        # version 14 onward (microcosm#1644). A scorer report records the
-        # population in its soi_population field.
+        # Says how release checkpoints build the SOI rows: filing units only
+        # from version 14 (microcosm#1644), and income tax after credits as
+        # Form 1040 line 22 from version 15 (microcosm#1539). It is recorded
+        # even when checkpoint storage is disabled or the rows came from a
+        # hit. A scorer report records its population in soi_population.
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
@@ -11328,19 +11349,20 @@ def _base_simulation_household_columns(
             continue
         if pe_name not in system.variables:
             continue
-        entity = _variable_entity(system, pe_name)
-        raw = _calculate_array(simulation, pe_name)
-        if entity == "tax_unit":
-            variable_cache[source_name] = raw.astype(np.float64)
-        elif entity == "person":
-            variable_cache[source_name] = _person_variable_to_tax_unit(
-                frame=frame,
-                values=raw,
-            )
-        else:
-            raise ValueError(
-                f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
-            )
+        variable_cache[source_name] = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
+        if minuend not in system.variables or subtrahend not in system.variables:
+            continue
+        variable_cache[source_name] = soi_difference_concept_values(
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=minuend
+            ),
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=subtrahend
+            ),
+        )
 
     for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
