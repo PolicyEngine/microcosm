@@ -237,7 +237,7 @@ SPI = UK_SPI_SUPPORT_STAGE_NAME
 DONORS = UK_SPI_INCOME_BAND_DONORS_STAGE_NAME
 COPY_AREAS = SPI_COPY_AREAS_STAGE_NAME
 COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
-#: The packaged spine's stage count (microcosm#931): 67. The area stages G1,
+#: The packaged spine's stage count (microcosm#931): 68. The area stages G1,
 #: G1b, atomic_area_assign, local_authority, rfdr, spi_copy_areas,
 #: private_rent, area_brma (in frs_brma's place) and council_tax_localise are
 #: among them, regional_home_values is not (the WAS chain reads England and
@@ -245,8 +245,9 @@ COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
 #: last, with its uc_housing_costs_claim (B1 of microcosm#1710) after
 #: uc_limited_capability. The FRS year ager (frs_year_aging) and the Scottish
 #: council tax level (scottish_council_tax_level) run before G1 at every
-#: year count (microcosm#1765).
-_STAGE_COUNT = 67
+#: year count (microcosm#1765), and the TV licence draw (tv_licence_holding)
+#: right after pension_credit_take_up (microcosm#2040).
+_STAGE_COUNT = 68
 #: The area stages before the draws, which key each row's area on its
 #: geography key, as G1b left it.
 _AREA_STAGES = (
@@ -454,13 +455,15 @@ _POOLS_THE_CLONES: Mapping[str, str] = {
         "rakes household energy to the NEED cell means and the published "
         "levels, walks gas connections to the published meter shares, levels "
         "road fuel, the COICOP divisions and the excise quantities to "
-        "published totals, tops gambling participation up to its shares, and "
-        "shifts the TV licence gate by one logit to the BBC's paid licences "
-        "(microcosm#2040)"
+        "published totals, and tops gambling participation up to its shares"
     ),
     "etb_services": (
         "divides each published NHS cell total by the frame's weighted "
         "people of the cell"
+    ),
+    "tv_licence_holding": (
+        "shifts the LCFS licence gate by one logit so that the weighted paid "
+        "licences meet the BBC's (microcosm#2040)"
     ),
     "hmrc_cgt_gains_spine": (
         "rakes the gainers' cells to HMRC's Tables 3, 5 and 6 and walks each "

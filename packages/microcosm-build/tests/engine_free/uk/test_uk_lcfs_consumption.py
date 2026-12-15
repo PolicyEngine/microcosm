@@ -3,8 +3,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import assume, given
-from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime.lcfs_consumption import (
     BUS_FARE_LCFS_CODES,
@@ -2134,6 +2132,10 @@ def _synthetic_lcfs_donor(
             # Each diary household's one member's age, for the licence's
             # oldest-member age band (microcosm#2040).
             "a005p": 20 + (rows * 7) % 70,
+            # Pension Credit (p038) on one member in three, deterministic so
+            # the draws keep their stream: the licence fit leaves out the
+            # households aged 75 or over among them (microcosm#2040).
+            "p038": np.where(rows % 3 == 1, 40.0, 0.0),
         }
     )
     return person, pd.DataFrame(household)
@@ -2389,20 +2391,18 @@ def test_stage_transform_prices_bus_fares_from_journeys() -> None:
         "betting_and_gaming_participation_stake",
     ]
     assert out["uses_energy_prepayment_meter"].dtype == bool
-    # The TV licence inputs, levelled to the BBC: the synthetic engine gives no
-    # household a free licence, so the paid licences are the holding share
-    # (microcosm#2040).
-    owns = out["household_owns_tv"]
-    evades = out["would_evade_tv_licence_fee"]
-    assert owns.dtype == bool and evades.dtype == bool
-    assert not (evades & ~owns).any()
+    # The licence gate's probability, which tv_licence_holding draws the TV
+    # licence inputs from after Pension Credit take-up; the stage writes no
+    # input itself (microcosm#2040).
+    probability = out["tv_licence_holding_probability"].to_numpy(dtype=float)
+    assert ((probability >= 0.0) & (probability <= 1.0)).all()
+    assert not {"household_owns_tv", "would_evade_tv_licence_fee"} & set(out.columns)
     licence = transform.checkpoint_metadata()["evidence"]["pays_tv_licence_fee"]
-    holding = 0.8996 * (1.0 - 0.1229)
-    assert licence["level"]["free_licence_share"] == 0.0
-    assert licence["level"]["levelled_paid_share"] == pytest.approx(holding)
-    assert licence["level"]["holder_share"] == pytest.approx(
-        np.average(~evades & owns, weights=household["household_weight"])
+    assert licence["probability_output"] == "tv_licence_holding_probability"
+    assert licence["recipient_probability_share"] == pytest.approx(
+        np.average(probability, weights=household["household_weight"])
     )
+    assert licence["excluded_donors"]["person_codes"] == ["p038"]
     assert "uses_energy_prepayment_meter" in transform.checkpoint_metadata()["evidence"]
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_CONSUMPTION_MASS_CONSERVATION_REASON,
@@ -4432,28 +4432,13 @@ def test_recipient_counts_adults_and_children_by_age_not_engine_flags() -> None:
 #: The prepayment meter's declared codes (microcosm#1110).
 _PREPAYMENT_CODES = ("b1751", "b1701", "b233", "c45114", "c45214")
 
-#: The licence step's level, as the stage declares it (microcosm#2040).
-_LICENCE_LEVEL = {
-    "rule": "bbc_licence_holding",
-    "free_licence": "tv_licence_free_licence_share",
-    "required_rate_key": "tv_licence_required_rate",
-    "evasion_rate_key": "tv_licence_evasion_rate",
-    "owns_tv": "household_owns_tv",
-    "evades": "would_evade_tv_licence_fee",
+#: The licence step's donor exclusion, as the stage declares it: the
+#: households whose licence is free by rule (microcosm#2040).
+_LICENCE_EXCLUSION = {
+    "rule": "oldest_person_age_and_person_code_positive",
+    "minimum_oldest_person_age": 75,
+    "person_codes": ["p038"],
 }
-
-
-class _LicenceRates:
-    """A take-up contract that holds the two licence rates alone."""
-
-    def __init__(self, required: float = 0.8996, evasion: float = 0.1229) -> None:
-        self._rates = {
-            "tv_licence_required_rate": required,
-            "tv_licence_evasion_rate": evasion,
-        }
-
-    def rate(self, key: str, build_year: int | None = None) -> float:
-        return self._rates[key]
 
 
 def test_flag_donor_rule_reads_any_positive_code() -> None:
@@ -4585,10 +4570,10 @@ def _licence_parameters(**changes) -> dict:
         "codes": ["b181"],
         "rule": "any_code_positive",
         "extra_predictors": {"oldest_person_age_band": [30, 45, 65, 75]},
+        "exclude_donors": dict(_LICENCE_EXCLUSION),
         "seed": 0,
-        "salt": "lcfs_tv_licence",
         "n_estimators": 8,
-        "level": dict(_LICENCE_LEVEL),
+        "probability_output": "tv_licence_holding_probability",
         **changes,
     }
 
@@ -4616,7 +4601,7 @@ def test_prepayment_meter_draw_is_keyed_on_the_household() -> None:
         weights=weights[order],
     )
 
-    # Without a level the step stores its own output.
+    # Without a probability output the step stores its own draw.
     assert set(first.columns) == {"uses_energy_prepayment_meter"}
     flags = first.columns["uses_energy_prepayment_meter"]
     assert flags.dtype == bool
@@ -4625,7 +4610,8 @@ def test_prepayment_meter_draw_is_keyed_on_the_household() -> None:
     receipt = first.receipt
     assert receipt["operation"] == "impute_lcfs_flag"
     assert receipt["rule"] == "any_code_positive"
-    assert "level" not in receipt and "extra_predictors" not in receipt
+    assert "extra_predictors" not in receipt and "excluded_donors" not in receipt
+    assert receipt["salt"] == "lcfs_prepayment_meter"
     assert receipt["donor_share"] == pytest.approx(
         np.average(
             donor["uses_energy_prepayment_meter"], weights=donor["household_weight"]
@@ -4655,7 +4641,32 @@ def test_prepayment_meter_draw_is_keyed_on_the_household() -> None:
         ({"extra_predictors": {"age": [30]}}, "extra predictor"),
         ({"extra_predictors": {"oldest_person_age_band": [45, 30]}}, "rising"),
         ({"extra_predictors": {"oldest_person_age_band": []}}, "rising"),
-        ({"level": "bbc_licence_holding"}, "level must be a mapping"),
+        ({"exclude_donors": "p038"}, "exclude_donors must be a mapping"),
+        (
+            {"exclude_donors": {**_LICENCE_EXCLUSION, "rule": "oldest_75"}},
+            "unsupported impute_lcfs_flag donor exclusion rule",
+        ),
+        (
+            {"exclude_donors": {**_LICENCE_EXCLUSION, "minimum_oldest_person_age": 0}},
+            "positive minimum_oldest_person_age",
+        ),
+        (
+            {
+                "exclude_donors": {
+                    **_LICENCE_EXCLUSION,
+                    "minimum_oldest_person_age": True,
+                }
+            },
+            "positive minimum_oldest_person_age",
+        ),
+        (
+            {"exclude_donors": {**_LICENCE_EXCLUSION, "person_codes": []}},
+            "distinct LCF person codes",
+        ),
+        ({"probability_output": ""}, "declared probability_output"),
+        # A step that stores its gate's probability draws nothing, so a salt
+        # there would declare a stream no draw reads.
+        ({"probability_output": "p"}, "declares no salt"),
     ],
 )
 def test_flag_step_refuses_a_malformed_declaration(changes, message) -> None:
@@ -4663,6 +4674,10 @@ def test_flag_step_refuses_a_malformed_declaration(changes, message) -> None:
 
     with pytest.raises(ValueError, match=message):
         lcfs_flag_step(_prepayment_parameters(**changes))
+    # A drawing step needs its salt; a probability step needs none.
+    with pytest.raises(ValueError, match="declared salt"):
+        lcfs_flag_step(_licence_parameters(probability_output=None))
+    assert lcfs_flag_step(_licence_parameters()).salt is None
 
 
 def test_flag_steps_write_the_stage_outputs_each_once() -> None:
@@ -4675,6 +4690,7 @@ def test_flag_steps_write_the_stage_outputs_each_once() -> None:
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.source_manifest import SourceOperationSpec
     from microcosm.build.uk_runtime.lcfs_consumption import (
+        LCFSFlagExclusion,
         lcfs_flag_operations,
         lcfs_flag_step,
         lcfs_flags,
@@ -4686,11 +4702,21 @@ def test_flag_steps_write_the_stage_outputs_each_once() -> None:
         "uses_energy_prepayment_meter",
         "pays_tv_licence_fee",
     ]
-    assert steps[0].level is None and not steps[0].extra_predictors
-    assert dict(steps[1].level) == _LICENCE_LEVEL
+    assert not steps[0].extra_predictors
+    assert steps[0].exclude_donors is None and steps[0].probability_output is None
+    assert steps[0].salt == "lcfs_prepayment_meter"
     assert dict(steps[1].extra_predictors) == {
         "oldest_person_age_band": (30, 45, 65, 75)
     }
+    # The licence step stores its gate's probability, which tv_licence_holding
+    # draws from on its own salt, and fits without the free licences.
+    assert steps[1].probability_output == "tv_licence_holding_probability"
+    assert steps[1].salt is None
+    assert steps[1].exclude_donors == LCFSFlagExclusion(
+        rule="oldest_person_age_and_person_code_positive",
+        minimum_oldest_person_age=75.0,
+        person_codes=("p038",),
+    )
     for changes, repeated in (
         ({"output": "pays_other"}, "salt"),
         ({"salt": "lcfs_other"}, "output"),
@@ -4727,291 +4753,149 @@ def _licence_donor_and_recipient() -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = np.arange(len(donor))
     donor["oldest_person_age"] = 20.0 + (rows * 7) % 75
     # One diary in five records no licence payment, and one in two of the
-    # oldest households, whose free licences the diary does not see.
-    donor["pays_tv_licence_fee"] = np.where(
-        (rows % 5 == 0) | ((donor["oldest_person_age"] >= 75) & (rows % 2 == 0)),
-        0.0,
-        1.0,
-    )
+    # oldest households, whose free licences the diary does not see: the
+    # households the fit leaves out.
+    free = (donor["oldest_person_age"] >= 75) & (rows % 2 == 0)
+    donor["pays_tv_licence_fee"] = np.where((rows % 5 == 0) | free, 0.0, 1.0)
+    donor["pays_tv_licence_fee_fit_excluded"] = free.to_numpy()
     recipient = recipient.assign(
-        oldest_person_age=donor["oldest_person_age"].iloc[: len(recipient)].to_numpy(),
-        tv_licence_free_licence_share=np.where(
-            np.arange(len(recipient)) % 9 == 4, 1.0, 0.0
-        ),
+        oldest_person_age=donor["oldest_person_age"].iloc[: len(recipient)].to_numpy()
     )
     return donor, recipient
 
 
-def test_licence_flag_writes_the_engine_inputs_levelled_to_the_bbc() -> None:
+def test_licence_flag_stores_the_gate_probability_fitted_without_free_licences() -> (
+    None
+):
+    """The licence step draws nothing: it stores each household's gate
+    probability of paying, which follows the household in any row order, and
+    its fit leaves out the donors whose licence is free by rule, so the oldest
+    households' chance of paying is not pulled down by licences nobody pays
+    for (María's ruling of 2026-12-15, microcosm#2040)."""
+
     from microcosm.build.uk_runtime.lcfs_consumption import impute_lcfs_flag
+    from microcosm.build.uk_runtime.receipt_counts import rounded_count
 
     donor, recipient = _licence_donor_and_recipient()
     ids = np.arange(2001, 2001 + len(recipient))
     weights = np.linspace(200.0, 300.0, len(recipient))
 
-    def draw(order):
+    def fit(order, **changes):
         return impute_lcfs_flag(
-            _licence_parameters(),
+            _licence_parameters(**changes),
             donor=donor,
             recipient=recipient.iloc[order].reset_index(drop=True),
             household_ids=ids[order],
             weights=weights[order],
-            contract=_LicenceRates(),
         )
 
-    first = draw(np.arange(len(recipient)))
+    rows = np.arange(len(recipient))
+    first = fit(rows)
     order = np.random.default_rng(5).permutation(len(recipient))
-    permuted = draw(order)
+    permuted = fit(order)
 
-    # With the level the step stores the two engine inputs, not its output.
-    assert set(first.columns) == {"household_owns_tv", "would_evade_tv_licence_fee"}
-    for column, values in first.columns.items():
-        assert values.dtype == bool
-        assert (permuted.columns[column] == values[order]).all()
-    owns = first.columns["household_owns_tv"]
-    evades = first.columns["would_evade_tv_licence_fee"]
-    free = recipient["tv_licence_free_licence_share"].to_numpy() > 0
-    assert (owns[free] & ~evades[free]).all()
-    assert not (evades & ~owns).any()
+    assert set(first.columns) == {"tv_licence_holding_probability"}
+    probability = first.columns["tv_licence_holding_probability"]
+    assert probability.dtype == float
+    assert ((probability >= 0.0) & (probability <= 1.0)).all()
+    assert permuted.columns["tv_licence_holding_probability"] == pytest.approx(
+        probability[order]
+    )
 
     receipt = first.receipt
     assert receipt["output"] == "pays_tv_licence_fee"
     assert receipt["codes"] == ["b181"]
-    assert receipt["extra_predictors"] == {"oldest_person_age_band": [30, 45, 65, 75]}
-    assert receipt["donor_share"] == pytest.approx(
-        np.average(donor["pays_tv_licence_fee"], weights=donor["household_weight"])
+    assert "salt" not in receipt and "recipient_share" not in receipt
+    assert receipt["probability_output"] == "tv_licence_holding_probability"
+    assert receipt["recipient_probability_share"] == pytest.approx(
+        np.average(probability, weights=weights)
     )
-    level = receipt["level"]
-    holding = 0.8996 * (1.0 - 0.1229)
-    free_share = weights[free].sum() / weights.sum()
-    assert level["holding_share"] == pytest.approx(holding)
-    assert level["free_licence_share"] == pytest.approx(free_share)
-    assert level["paid_target_share"] == pytest.approx(holding - free_share)
-    assert level["levelled_paid_share"] == pytest.approx(holding - free_share)
-    assert receipt["recipient_share"] == pytest.approx(level["holder_share"])
+    assert receipt["extra_predictors"] == {"oldest_person_age_band": [30, 45, 65, 75]}
+    kept = ~donor["pays_tv_licence_fee_fit_excluded"].to_numpy()
+    assert receipt["donor_share"] == pytest.approx(
+        np.average(
+            donor["pays_tv_licence_fee"][kept], weights=donor["household_weight"][kept]
+        )
+    )
+    left_out = int((~kept).sum())
+    assert receipt["excluded_donors"] == {
+        "rule": "oldest_person_age_and_person_code_positive",
+        "minimum_oldest_person_age": 75.0,
+        "person_codes": ["p038"],
+        "households": rounded_count(left_out),
+        "weighted_share": pytest.approx(
+            donor["household_weight"][~kept].sum() / donor["household_weight"].sum()
+        ),
+    }
     assert first.fit_weight_records[0].fit_name.endswith(":pays_tv_licence_fee")
 
-
-def _licence_recipient(free: np.ndarray, income: np.ndarray) -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "tv_licence_free_licence_share": np.asarray(free, dtype=float),
-            "hbai_household_net_income": np.asarray(income, dtype=float),
-            "household_adult_count": 2,
-            "household_child_count": 0,
-        }
+    # With the free licences in the fit, the oldest households pay less often.
+    kept_all = fit(rows, exclude_donors=None)
+    oldest = recipient["oldest_person_age"].to_numpy() >= 75
+    assert (
+        probability[oldest].mean()
+        > kept_all.columns["tv_licence_holding_probability"][oldest].mean()
     )
+    assert "excluded_donors" not in kept_all.receipt
+
+    donor["pays_tv_licence_fee_fit_excluded"] = True
+    with pytest.raises(ValueError, match="leaves every donor out"):
+        fit(rows)
 
 
-def test_tv_licence_level_meets_the_bbc_shares() -> None:
-    """The licence on the build year's contract rates, as a fixed example.
-
-    The BBC's 2024-25 reach of licensable content and evasion rate give the
-    holding share; the paid licences are it less the free ones, and the
-    households without a licence split into those that need none and those
-    that evade at the BBC's shares, within sampling error.
-    """
-
-    from microcosm.build.uk_runtime.lcfs_consumption import level_tv_licence
-    from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
-
-    rng = np.random.default_rng(11)
-    n = 40_000
-    free = rng.random(n) < 0.03
-    weights = rng.uniform(500.0, 1500.0, n)
-    # A gate above the paid share on average, as the diary's is.
-    probability = rng.beta(9.0, 2.0, n)
-    level = level_tv_licence(
-        probability,
-        level=_LICENCE_LEVEL,
-        recipient=_licence_recipient(free, rng.uniform(5e3, 9e4, n)),
-        ids=np.arange(1, n + 1),
-        weights=weights,
-        seed=0,
-        salt="lcfs_tv_licence",
-        contract=load_uk_take_up_contract(),
-    )
-    required, evasion = 0.8996, 0.1229
-    holding = required * (1.0 - evasion)
-    receipt = level.receipt
-    assert (receipt["required_rate"], receipt["evasion_rate"]) == (required, evasion)
-    assert receipt["holding_share"] == pytest.approx(holding)
-    free_share = weights[free].sum() / weights.sum()
-    assert receipt["paid_target_share"] == pytest.approx(holding - free_share)
-    assert receipt["levelled_paid_share"] == pytest.approx(holding - free_share)
-    assert receipt["gate_paid_share"] > receipt["paid_target_share"]
-    assert receipt["logit_shift"] < 0.0
-
-    def share(mask: np.ndarray) -> float:
-        return float(weights[mask].sum() / weights.sum())
-
-    owns = level.columns["household_owns_tv"]
-    evades = level.columns["would_evade_tv_licence_fee"]
-    assert level.holds[free].all()
-    assert share(level.holds) == pytest.approx(holding, abs=0.01)
-    assert share(~owns) == pytest.approx(1.0 - required, abs=0.01)
-    assert share(evades) == pytest.approx(required * evasion, abs=0.01)
-    assert receipt["holder_share"] == pytest.approx(share(level.holds))
-    assert receipt["no_licence_share"] == pytest.approx(share(~owns))
-    assert receipt["evasion_share"] == pytest.approx(share(evades))
-    assert set(receipt["holder_share_by_income_decile"]) == {
-        str(decile) for decile in range(1, 11)
-    }
-
-
-@st.composite
-def _licence_levels(draw):
-    """Gate probabilities, weights, free licences and a pair of BBC rates."""
-
-    rows = draw(st.integers(min_value=1, max_value=30))
-
-    def column(strategy):
-        return np.asarray(draw(st.lists(strategy, min_size=rows, max_size=rows)))
-
-    probability = column(st.floats(min_value=0.01, max_value=0.99))
-    weights = column(st.floats(min_value=1.0, max_value=1e3))
-    free = column(st.booleans())
-    required = draw(st.floats(min_value=0.5, max_value=1.0))
-    evasion = draw(st.floats(min_value=0.0, max_value=0.3))
-    order = np.asarray(draw(st.permutations(range(rows))))
-    return probability, weights, free, required, evasion, order
-
-
-@given(case=_licence_levels())
-def test_tv_licence_level_rule(case) -> None:
-    """For any gate, weights, free licences and rates: free households hold;
-    the levelled paid share is the holding share less the free share, or the
-    level refuses a target no shift reaches; holders own a TV and do not
-    evade, households that need none neither own one nor evade, and the rest
-    evade; each household's inputs follow it in any row order; and a
-    free-licence cell of one or two households is withheld with the paid
-    target that would give it back (microcosm#2040)."""
-
-    from microcosm.build.uk_runtime.lcfs_consumption import level_tv_licence
-
-    probability, weights, free, required, evasion, order = case
-    holding = required * (1.0 - evasion)
-    assume(holding < 1.0)
-    ids = np.arange(101, 101 + len(probability))
-    total = float(weights.sum())
-    target = holding * total - float(weights[free].sum())
-    movable = float(weights[~free].sum())
-
-    def level(rows):
-        return level_tv_licence(
-            probability[rows],
-            level=_LICENCE_LEVEL,
-            recipient=_licence_recipient(free[rows], ids[rows].astype(float)),
-            ids=ids[rows],
-            weights=weights[rows],
-            seed=0,
-            salt="lcfs_tv_licence",
-            contract=_LicenceRates(required, evasion),
-        )
-
-    if target <= 0.0 or target >= movable:
-        with pytest.raises(ValueError, match="cannot be levelled"):
-            level(np.arange(len(probability)))
-        return
-    assume(1e-6 * total < target < movable - 1e-6 * total)
-    result = level(np.arange(len(probability)))
-    owns = result.columns["household_owns_tv"]
-    evades = result.columns["would_evade_tv_licence_fee"]
-    holds = result.holds
-    assert holds[free].all()
-    assert (owns[holds] & ~evades[holds]).all()
-    assert not (evades & ~owns).any()
-    assert (holds | ~owns | evades).all()
-    reordered = level(order)
-    assert (reordered.holds == holds[order]).all()
-    for column, values in result.columns.items():
-        assert (reordered.columns[column] == values[order]).all()
-    receipt = result.receipt
-    if 0 < int(free.sum()) < 3:
-        assert receipt["free_licence_share"] == "<3"
-        assert receipt["paid_target_share"] == "<3"
-        assert receipt["levelled_paid_share"] == "<3"
-    else:
-        assert receipt["paid_target_share"] == pytest.approx(target / total)
-        assert receipt["levelled_paid_share"] == pytest.approx(
-            target / total, rel=1e-9, abs=1e-12
-        )
-    for share in receipt["holder_share_by_income_decile"].values():
-        assert share is None or share == "<3" or 0.0 <= share <= 1.0
-
-
-@pytest.mark.parametrize(
-    ("changes", "rates", "message"),
-    [
-        ({"rule": "bbc"}, {}, "unsupported TV licence level rule"),
-        ({"free_licence": ""}, {}, "needs declared"),
-        ({"evades": "household_owns_tv"}, {}, "two different inputs"),
-        ({"free_licence": "free_tv"}, {}, "does not materialize"),
-        ({}, {"required": 0.0}, "must be shares"),
-        ({}, {"evasion": 1.0}, "must be shares"),
-        ({}, {"required": 1.0, "evasion": 0.0}, "no household without"),
-    ],
-)
-def test_tv_licence_level_refuses_a_malformed_declaration(
-    changes, rates, message
-) -> None:
-    from microcosm.build.uk_runtime.lcfs_consumption import level_tv_licence
-
-    with pytest.raises(ValueError, match=message):
-        level_tv_licence(
-            np.full(4, 0.8),
-            level={**_LICENCE_LEVEL, **changes},
-            recipient=_licence_recipient(np.zeros(4, dtype=bool), np.arange(4.0)),
-            ids=np.arange(4),
-            weights=np.ones(4),
-            seed=0,
-            salt="lcfs_tv_licence",
-            contract=_LicenceRates(**rates),
-        )
-
-
-def test_tv_licence_level_refuses_a_free_share_outside_the_year() -> None:
-    from microcosm.build.uk_runtime.lcfs_consumption import level_tv_licence
-
-    recipient = _licence_recipient(np.zeros(4, dtype=bool), np.arange(4.0))
-    recipient.loc[0, "tv_licence_free_licence_share"] = 1.5
-    with pytest.raises(ValueError, match="share of the year"):
-        level_tv_licence(
-            np.full(4, 0.8),
-            level=_LICENCE_LEVEL,
-            recipient=recipient,
-            ids=np.arange(4),
-            weights=np.ones(4),
-            seed=0,
-            salt="lcfs_tv_licence",
-            contract=_LicenceRates(),
-        )
-
-
-def test_holder_deciles_withhold_cells_of_one_or_two_source_households() -> None:
-    """A decile is withheld where its households, its holders or its other
-    households are copies of one or two source households."""
+def test_licence_fit_leaves_out_the_free_licence_donors() -> None:
+    """A donor is left out where its oldest member is 75 or over and any
+    member has Pension Credit (p038 positive), as the uk-bbc-levy model reads
+    the free licences; the donor table carries the mark only where a step
+    declares the exclusion (microcosm#2040)."""
 
     from microcosm.build.uk_runtime.lcfs_consumption import (
-        holder_share_by_income_decile,
+        LCFSFlagExclusion,
+        lcfs_flag_excluded_donors,
+        lcfs_flag_step,
     )
 
-    n = 100
-    rows = np.arange(n)
-    recipient = _licence_recipient(np.zeros(n, dtype=bool), rows * 1000.0)
-    weights = np.ones(n)
-    # Seven holders and three other households in each decile of ten.
-    holds = rows % 10 < 7
-    shares = holder_share_by_income_decile(
-        holds, recipient, weights=weights, carriers=rows
+    exclusion = LCFSFlagExclusion(
+        rule="oldest_person_age_and_person_code_positive",
+        minimum_oldest_person_age=75.0,
+        person_codes=("p038",),
     )
-    assert shares == {str(decile): pytest.approx(0.7) for decile in range(1, 11)}
-    # Each decile's three other households are copies of two source households.
-    carriers = np.where(holds, rows, 1000 + 2 * (rows // 10) + (rows % 10 == 9))
-    shares = holder_share_by_income_decile(
-        holds, recipient, weights=weights, carriers=carriers
+    household = pd.DataFrame({"case": [5, 1, 2, 3, 4]})
+    person = pd.DataFrame(
+        {
+            "case": [1, 1, 2, 3, 3, 4, 5],
+            "a005p": [80, 60, 74, 75, 70, 90, 76],
+            # Pension Credit on the younger member of 1, on 2 at 74, on 3 at
+            # exactly 75, on none of 4, and blank on 5.
+            "p038": [0.0, 30.0, 25.0, 12.0, 0.0, 0.0, " "],
+        }
     )
-    assert shares == {str(decile): "<3" for decile in range(1, 11)}
+    assert lcfs_flag_excluded_donors(person, household, exclusion).tolist() == [
+        False,
+        True,
+        False,
+        True,
+        False,
+    ]
+    with pytest.raises(ValueError, match="p038"):
+        lcfs_flag_excluded_donors(person.drop(columns="p038"), household, exclusion)
+
+    lcfs_person, lcfs_household = _synthetic_lcfs_donor()
+    steps = (
+        lcfs_flag_step(_prepayment_parameters()),
+        lcfs_flag_step(_licence_parameters()),
+    )
+    donor = clean_lcfs_consumption_table(lcfs_person, lcfs_household, flags=steps)
+    marked = donor["pays_tv_licence_fee_fit_excluded"].to_numpy()
+    assert marked.dtype == bool
+    assert (
+        marked.tolist()
+        == lcfs_flag_excluded_donors(lcfs_person, lcfs_household, exclusion).tolist()
+    )
+    assert 0 < marked.sum() < len(marked)
+    plain = clean_lcfs_consumption_table(lcfs_person, lcfs_household, flags=steps[:1])
+    assert "pays_tv_licence_fee_fit_excluded" not in plain
+    assert "oldest_person_age" not in plain
 
 
 def test_prepayment_meter_is_exported_for_the_engines_that_read_it() -> None:

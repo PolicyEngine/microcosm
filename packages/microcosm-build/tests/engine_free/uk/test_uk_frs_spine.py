@@ -5467,9 +5467,12 @@ def test_e8_manifest_seeds_all_reach_the_build_sidecar_harvester() -> None:
         "gas_disconnection": 0,
         # The prepayment-meter flag (microcosm#1110).
         "uses_energy_prepayment_meter": 0,
-        # The TV licence flag (microcosm#2040).
+        # The TV licence gate, whose forest the seed fits (microcosm#2040).
         "pays_tv_licence_fee": 0,
     }
+    # The TV licence draw, under the salt its uniforms are keyed with
+    # (microcosm#2040).
+    assert declared["tv_licence_holding"] == {"lcfs_tv_licence": 0}
     assert declared["uc_capital_coherence"] == {"frs_benunit_capital": 0}
     assert declared["uc_deduction_attributes"] == {
         "uc_deduction_random_draw": 0,

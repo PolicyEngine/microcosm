@@ -169,10 +169,11 @@ UK_UC_CHILDCARE_RATE_KEYS = {
 # ``uc_take_up`` by award band and family type against DWP's caseloads; its
 # stage gate measures it, so it is no longer one share of the age population
 # (microcosm#1334). household_owns_tv and would_evade_tv_licence_fee are
-# ``lcfs_consumption``'s: the diary's licence payments levelled to the BBC's
-# holding share, with the evaders a share of the households that need a
-# licence, not of all. Its receipt records their shares, a diagnostic, so
-# the signal gate does not measure them (microcosm#2040).
+# ``tv_licence_holding``'s: the diary's licence payments, which
+# ``lcfs_consumption`` fits, levelled to the BBC's holding share after Pension
+# Credit take-up, with the evaders a share of the households that need a
+# licence, not of all. Its receipt records their shares, a diagnostic, so the
+# signal gate does not measure them (microcosm#2040).
 UK_TAKE_UP_SIGNAL_OUTPUTS = (
     ("benunit", "would_claim_tfc", "tax_free_childcare"),
     ("benunit", "would_claim_extended_childcare", "extended_childcare"),

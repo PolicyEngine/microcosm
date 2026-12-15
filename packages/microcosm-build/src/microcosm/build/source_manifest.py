@@ -209,6 +209,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "impute_workers_compensation_to_puf_support",
         "impute_weeks_unemployed_to_puf_support",
         "impute_lcfs_flag",
+        "level_tv_licence_holding",
         "iterative_proportional_fit",
         "level_road_fuel",
         "level_excise_quantities",

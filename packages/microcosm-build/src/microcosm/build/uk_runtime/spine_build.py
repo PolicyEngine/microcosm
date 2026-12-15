@@ -288,6 +288,9 @@ from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
     UKTradingAllowanceReceiptsStageTransform,
 )
+from microcosm.build.uk_runtime.tv_licence_holding import (
+    UKTVLicenceHoldingStageTransform,
+)
 from microcosm.build.uk_runtime.uc_capital_coherence import (
     UKUCCapitalCoherenceStageTransform,
 )
@@ -1613,9 +1616,11 @@ def _declared_seeds(stages) -> dict[str, dict[str, int]]:
                 elif operation.kind in (
                     "stack_income_band_donor_households",
                     "resample_band_donor_leaves",
+                    "level_tv_licence_holding",
                 ):
                     # Identity-keyed draws: the seed is declared under the
-                    # salt it is hashed with (microcosm#1063).
+                    # salt it is hashed with (microcosm#1063, and the TV
+                    # licence draw, microcosm#2040).
                     stage_seeds[str(operation.parameters["salt"])] = seed
                 elif operation.kind in (
                     "impute_spi_employment_shell",
@@ -3040,6 +3045,12 @@ def prepare_uk_spine_execution(
         implementations["pension_credit_take_up"] = UKPensionCreditTakeUpStageTransform(
             stage=stages_by_name["pension_credit_take_up"],
             engine=engine,
+        )
+    if "tv_licence_holding" in stage_names:
+        implementations["tv_licence_holding"] = UKTVLicenceHoldingStageTransform(
+            stage=stages_by_name["tv_licence_holding"],
+            engine=engine,
+            contract=stochastic_contract,
         )
     if "child_benefit_take_up" in stage_names:
         implementations["child_benefit_take_up"] = UKChildBenefitTakeUpStageTransform(

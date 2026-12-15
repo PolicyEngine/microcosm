@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import EXPLICIT_KIND, FitWeightRecord
-from microcosm.build.logit_level import logit_level
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import (
     integer_record_keys,
@@ -75,6 +74,7 @@ from microcosm.build.uk_runtime.household_income import (
     UK_HBAI_NET_INCOME_VARIABLE,
     hbai_gross_income,
     household_level,
+    income_tenths,
 )
 from microcosm.build.uk_runtime.ledger_fact_vendoring import vendored_rows
 from microcosm.build.uk_runtime.national_frame import (
@@ -111,10 +111,6 @@ from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
     UKSupportClipResult,
     support_clip_to_donor_with_receipt,
-)
-from microcosm.build.uk_runtime.take_up_contract import (
-    UKTakeUpContract,
-    load_uk_take_up_contract,
 )
 from microcosm.frame import Frame
 from microcosm.frame.rules import assert_rules_engine_country
@@ -624,7 +620,9 @@ UK_LCFS_PREPAYMENT_METER_COLUMN = "uses_energy_prepayment_meter"
 #: made general in microcosm#2040). The donor's flag is set where any of the
 #: step's declared LCF codes is positive; a weighted regime-gated QRF on the
 #: stage's predictors, and on any extra ones the step declares, fits it, and
-#: each recipient's flag takes uniforms keyed on its household id.
+#: each recipient's flag takes uniforms keyed on its household id. A step that
+#: declares a ``probability_output`` draws nothing: it stores the gate's chance
+#: that each recipient's flag is set, for a later stage to draw from.
 IMPUTE_LCFS_FLAG_KIND = "impute_lcfs_flag"
 UK_LCFS_FLAG_RULE = "any_code_positive"
 #: The one extra predictor a flag step may declare (microcosm#2040): the age
@@ -634,17 +632,15 @@ UK_LCFS_FLAG_RULE = "any_code_positive"
 UK_LCFS_OLDEST_PERSON_AGE_BAND = "oldest_person_age_band"
 UK_LCFS_OLDEST_PERSON_AGE = "oldest_person_age"
 UK_LCFS_PERSON_AGE_CODE = "a005p"
-#: The TV licence step's level (microcosm#2040): the gate's probabilities of
-#: paying for a licence move by one logit shift, so that the paid licences are
-#: the BBC's holding share of all households less the free licences, and the
-#: households without a licence split into those that need none and those
-#: that evade at the BBC's shares.
-UK_TV_LICENCE_LEVEL_RULE = "bbc_licence_holding"
-#: The engine inputs the TV licence step writes. policyengine-uk reads
-#: household_owns_tv as whether the household needs a licence (watches or
-#: records live TV or uses BBC iPlayer: tv_licence_required) and
-#: would_evade_tv_licence_fee as whether it evades the fee.
-UK_TV_LICENCE_INPUT_COLUMNS = ("household_owns_tv", "would_evade_tv_licence_fee")
+#: The donors a flag step may leave out of its fit (microcosm#2040): the LCFS
+#: households whose oldest member is at least the declared age and in which
+#: any member's declared LCF person code is positive.
+UK_LCFS_FLAG_EXCLUSION_RULE = "oldest_person_age_and_person_code_positive"
+#: The TV licence step's stored probability (microcosm#2040): the gate's chance
+#: that each household pays for a licence. The tv_licence_holding stage, after
+#: Pension Credit take-up, levels it to the BBC and draws the licence inputs
+#: from it. It is no engine input, and the release drops it.
+UK_TV_LICENCE_HOLDING_PROBABILITY = "tv_licence_holding_probability"
 #: Each vehicle is zero-emission at the licensed-car share; the rate is one
 #: minus that share (microcosm#1278).
 UK_LCFS_ICE_SHARE_RULE = "per_car_zero_emission_share"
@@ -729,22 +725,16 @@ UK_LCFS_DEFAULT_SUPPORT_CLIP_EXEMPT = frozenset(
 #: which policyengine-uk#1896 deprecates (uk-data#486, microcosm#1095).
 UK_LCFS_HOUSEHOLD_COUNT_ADULT_AGE = 18
 UK_LCFS_HOUSEHOLD_COUNT_PREDICTORS = ("household_adult_count", "household_child_count")
-#: The engine's share of the year a household's free TV licence covers: someone
-#: aged 75 or over on Pension Credit. The licence step does not draw these
-#: households (microcosm#2040).
-UK_TV_LICENCE_FREE_SHARE_VARIABLE = "tv_licence_free_licence_share"
 #: The engine variables the stage materializes on the recipient: the four
 #: QRF income predictors and the HBAI deductions that, added back to the HBAI
 #: net income, give the recipient's gross income. That only bands the NEED
 #: energy rake, on the concept the donor bands on (LCFS p344p; microcosm#1164).
-#: Last, the free TV licence share the licence step reads (microcosm#2040).
 UK_LCFS_CONSUMPTION_ENGINE_PREDICTORS = (
     "employment_income",
     "self_employment_income",
     "private_pension_income",
     UK_HBAI_NET_INCOME_VARIABLE,
     *UK_HBAI_GROSS_INCOME_DEDUCTIONS,
-    UK_TV_LICENCE_FREE_SHARE_VARIABLE,
 )
 UK_LCFS_CONSUMPTION_PREDICTORS = (
     "household_adult_count",
@@ -920,7 +910,7 @@ UK_LCFS_CONSUMPTION_OUTPUT_COLUMNS = (
     *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
     "has_fuel_consumption",
     UK_LCFS_PREPAYMENT_METER_COLUMN,
-    *UK_TV_LICENCE_INPUT_COLUMNS,
+    UK_TV_LICENCE_HOLDING_PROBABILITY,
     *UK_LCFS_ENERGY_KWH_OUTPUTS,
     *UK_LCFS_EXCISE_DECLARED_OUTPUTS,
 )
@@ -1075,9 +1065,6 @@ class UKLCFSConsumptionStageTransform:
     nts_vehicle_tab_path: str | Path | None = None
     nts_household: pd.DataFrame | None = None
     nts_vehicle: pd.DataFrame | None = None
-    #: The take-up contract a levelled flag reads its rates from; the checked-in
-    #: one when none is given (microcosm#2040).
-    contract: UKTakeUpContract | None = None
     last_fit_weight_records: tuple[FitWeightRecord, ...] | None = field(
         default=None,
         init=False,
@@ -1225,8 +1212,6 @@ class UKLCFSConsumptionStageTransform:
             ),
             household_ids=frame.table("household")["household_id"].to_numpy(),
             weights=weights,
-            contract=self.contract,
-            sources=sources,
         )
         # The draw's own parts that later steps re-level, for the recomposed
         # totals (microcosm#1113).
@@ -2858,6 +2843,31 @@ def lcfs_oldest_person_age(person: pd.DataFrame, household: pd.DataFrame) -> np.
     return values
 
 
+def lcfs_flag_excluded_donors(
+    person: pd.DataFrame, household: pd.DataFrame, exclusion: LCFSFlagExclusion
+) -> np.ndarray:
+    """Whether each LCFS household is a donor a flag step's fit leaves out.
+
+    A household is left out where its oldest member (a005p) is at least the
+    declared age and any member's declared person code is positive. The TV
+    licence step leaves out the households whose licence is free by rule,
+    someone aged 75 or over on Pension Credit: the tv_licence_holding stage
+    sets their recipients as holders without a draw, so the gate learns the
+    payments of the households it draws (microcosm#2040). Its code, p038, is
+    the person file's Pension Credit code the uk-bbc-levy model reads (the
+    first of p038, p038p and b3651 the file carries).
+    """
+
+    _require_columns(person, ("case", *exclusion.person_codes))
+    positive = np.zeros(len(person), dtype=bool)
+    for code in exclusion.person_codes:
+        positive |= _numeric(person[code]).to_numpy(dtype=float) > 0.0
+    any_member = pd.Series(positive).groupby(person["case"].to_numpy()).any()
+    flagged = household["case"].map(any_member).fillna(False).to_numpy(dtype=bool)
+    oldest = lcfs_oldest_person_age(person, household)
+    return (oldest >= exclusion.minimum_oldest_person_age) & flagged
+
+
 def frame_oldest_person_age(frame: Frame) -> np.ndarray:
     """The age of each frame household's oldest member, in household order."""
 
@@ -2882,18 +2892,71 @@ def oldest_person_age_band(
 
 
 @dataclass(frozen=True)
+class LCFSFlagExclusion:
+    """The donors one flag step leaves out of its fit, checked (microcosm#2040)."""
+
+    rule: str
+    minimum_oldest_person_age: float
+    person_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class LCFSFlagStep:
     """One declared ``impute_lcfs_flag`` step, checked (microcosm#2040)."""
 
     output: str
     codes: tuple[str, ...]
     seed: int
-    salt: str
+    #: The salt the step's draw is keyed with; none where the step stores its
+    #: gate's probability and draws nothing.
+    salt: str | None
     n_estimators: int
     gate_calibration: str
     #: Each extra predictor's band edges, as declared.
     extra_predictors: Mapping[str, tuple[float, ...]]
-    level: Mapping[str, Any] | None = None
+    exclude_donors: LCFSFlagExclusion | None = None
+    #: The recipient column the gate's probability is stored in, in place of a
+    #: draw.
+    probability_output: str | None = None
+
+    @property
+    def excluded_donor_column(self) -> str:
+        """The donor column that marks the donors the step's fit leaves out."""
+
+        return f"{self.output}_fit_excluded"
+
+
+def lcfs_flag_exclusion(
+    parameters: Mapping[str, Any], *, output: str
+) -> LCFSFlagExclusion:
+    """Check one flag step's declared ``exclude_donors``."""
+
+    kind = IMPUTE_LCFS_FLAG_KIND
+    if not isinstance(parameters, Mapping):
+        raise ValueError(f"{kind} {output!r} exclude_donors must be a mapping.")
+    rule = parameters.get("rule")
+    if rule != UK_LCFS_FLAG_EXCLUSION_RULE:
+        raise ValueError(f"unsupported {kind} donor exclusion rule {rule!r}.")
+    age = parameters.get("minimum_oldest_person_age")
+    if (
+        not isinstance(age, int | float)
+        or isinstance(age, bool)
+        or not np.isfinite(age)
+        or age <= 0
+    ):
+        raise ValueError(
+            f"{kind} {output!r} needs a positive minimum_oldest_person_age, "
+            f"not {age!r}."
+        )
+    codes = tuple(str(code) for code in parameters.get("person_codes") or ())
+    if not codes or len(set(codes)) != len(codes):
+        raise ValueError(
+            f"{kind} {output!r} needs distinct LCF person codes to leave donors "
+            f"out on, not {list(codes)}."
+        )
+    return LCFSFlagExclusion(
+        rule=str(rule), minimum_oldest_person_age=float(age), person_codes=codes
+    )
 
 
 def lcfs_flag_step(parameters: Mapping[str, Any]) -> LCFSFlagStep:
@@ -2918,9 +2981,19 @@ def lcfs_flag_step(parameters: Mapping[str, Any]) -> LCFSFlagStep:
         for value in (seed, n_estimators)
     ):
         raise ValueError(f"{kind} {output!r} needs integer seed and trees.")
+    probability_output = parameters.get("probability_output")
+    if probability_output is not None and (
+        not isinstance(probability_output, str) or not probability_output
+    ):
+        raise ValueError(f"{kind} {output!r} needs a declared probability_output.")
     salt = parameters.get("salt")
-    if not isinstance(salt, str) or not salt:
+    if probability_output is None and (not isinstance(salt, str) or not salt):
         raise ValueError(f"{kind} {output!r} needs a declared salt.")
+    if probability_output is not None and salt is not None:
+        raise ValueError(
+            f"{kind} {output!r} stores its gate's probability and draws nothing, "
+            "so it declares no salt: the stage that draws from it does."
+        )
     extra: dict[str, tuple[float, ...]] = {}
     for name, edges in dict(parameters.get("extra_predictors") or {}).items():
         if name != UK_LCFS_OLDEST_PERSON_AGE_BAND:
@@ -2938,9 +3011,7 @@ def lcfs_flag_step(parameters: Mapping[str, Any]) -> LCFSFlagStep:
                 f"{kind} {output!r} needs rising {name} edges, not {list(declared)}."
             )
         extra[name] = declared
-    level = parameters.get("level")
-    if level is not None and not isinstance(level, Mapping):
-        raise ValueError(f"{kind} {output!r} level must be a mapping.")
+    exclusion = parameters.get("exclude_donors")
     return LCFSFlagStep(
         output=output,
         codes=codes,
@@ -2951,7 +3022,10 @@ def lcfs_flag_step(parameters: Mapping[str, Any]) -> LCFSFlagStep:
             parameters.get("gate_calibration", UK_DEFAULT_GATE_CALIBRATION)
         ),
         extra_predictors=MappingProxyType(extra),
-        level=None if level is None else MappingProxyType(dict(level)),
+        exclude_donors=(
+            None if exclusion is None else lcfs_flag_exclusion(exclusion, output=output)
+        ),
+        probability_output=probability_output,
     )
 
 
@@ -2969,7 +3043,7 @@ def lcfs_flag_operations(stage: SourceStageSpec) -> tuple[LCFSFlagStep, ...]:
     )
     for name, values in (
         ("output", [step.output for step in steps]),
-        ("salt", [step.salt for step in steps]),
+        ("salt", [step.salt for step in steps if step.salt is not None]),
     ):
         if len(set(values)) != len(values):
             raise ValueError(
@@ -2983,6 +3057,14 @@ def declares_oldest_person_age(steps: Sequence[LCFSFlagStep]) -> bool:
 
     return any(
         UK_LCFS_OLDEST_PERSON_AGE_BAND in step.extra_predictors for step in steps
+    )
+
+
+def donor_reads_oldest_person_age(steps: Sequence[LCFSFlagStep]) -> bool:
+    """Whether a flag step reads the donor's oldest age: as a band or to exclude."""
+
+    return declares_oldest_person_age(steps) or any(
+        step.exclude_donors is not None for step in steps
     )
 
 
@@ -3003,20 +3085,19 @@ def impute_lcfs_flag(
     recipient: pd.DataFrame,
     household_ids: np.ndarray,
     weights: Sequence[float],
-    contract: UKTakeUpContract | None = None,
-    sources: np.ndarray | None = None,
 ) -> LCFSFlagDraw:
     """Draw one declared household flag from the LCFS donor.
 
     A weighted regime-gated QRF on the stage's predictors (household counts,
     region, incomes, tenure, accommodation, vehicles) and the step's extra
-    ones fits the donor's flag (microcosm#1110). Each recipient's draw takes
-    uniforms keyed on its household id, so the flag does not depend on row
-    order and no other draw moves. Without a ``level`` the flag is the regime
-    the draw lands in, and the stage stores it as the step's output. With the
-    licence's level, the gate's probabilities are levelled first and the
-    stage stores the two engine inputs instead (:func:`level_tv_licence`,
-    microcosm#2040).
+    ones fits the donor's flag (microcosm#1110), on every donor but those the
+    step's ``exclude_donors`` leaves out (microcosm#2040). Each recipient's
+    draw takes uniforms keyed on its household id, so the flag does not
+    depend on row order and no other draw moves, and the stage stores it as
+    the step's output. A step with a ``probability_output`` draws nothing:
+    the stage stores the gate's chance that each recipient's flag is set, which
+    a later stage levels and draws from (the TV licence's
+    ``tv_licence_holding``, microcosm#2040).
     """
 
     from microcosm.fit.qrf import RegimeGatedQRF
@@ -3038,6 +3119,16 @@ def impute_lcfs_flag(
     train = donor_encoded[[*predictors, "household_weight"]].reset_index(drop=True)
     donor_flag = donor[target].to_numpy(dtype=float)
     train[target] = donor_flag
+    donor_weight = donor["household_weight"].to_numpy(dtype=float)
+    fitted_donors = np.ones(len(train), dtype=bool)
+    if step.exclude_donors is not None:
+        fitted_donors = ~donor[step.excluded_donor_column].to_numpy(dtype=bool)
+        if not fitted_donors.any():
+            raise ValueError(
+                f"The {IMPUTE_LCFS_FLAG_KIND} step {target!r} leaves every donor "
+                "out of its fit."
+            )
+        train = train.loc[fitted_donors].reset_index(drop=True)
     fitted = RegimeGatedQRF(
         n_estimators=step.n_estimators,
         seed=step.seed,
@@ -3046,8 +3137,8 @@ def impute_lcfs_flag(
     ids = np.asarray(household_ids)
     features = recipient_encoded[list(predictors)].reset_index(drop=True)
     weight = np.asarray(weights, dtype=float)
-    level_receipt: Mapping[str, Any] | None = None
-    if step.level is None:
+    flags: np.ndarray | None = None
+    if step.probability_output is None:
         drawn = fitted.predict_from_uniforms(
             features,
             quantiles={
@@ -3062,21 +3153,10 @@ def impute_lcfs_flag(
         flags = drawn[target].to_numpy(dtype=float) > 0.5
         columns: Mapping[str, np.ndarray] = {target: flags}
     else:
-        licence = level_tv_licence(
-            fitted.positive_probability(features, target),
-            level=step.level,
-            recipient=recipient,
-            ids=ids,
-            weights=weight,
-            seed=step.seed,
-            salt=step.salt,
-            contract=contract if contract is not None else load_uk_take_up_contract(),
-            sources=sources,
+        probability = np.asarray(
+            fitted.positive_probability(features, target), dtype=float
         )
-        flags = licence.holds
-        columns = licence.columns
-        level_receipt = licence.receipt
-    donor_weight = donor["household_weight"].to_numpy(dtype=float)
+        columns = {step.probability_output: probability}
     regions = recipient["region"].astype(str).to_numpy()
     great_britain = regions != "NORTHERN_IRELAND"
 
@@ -3090,24 +3170,59 @@ def impute_lcfs_flag(
         "codes": list(step.codes),
         "rule": UK_LCFS_FLAG_RULE,
         "seed": step.seed,
-        "salt": step.salt,
-        "n_estimators": step.n_estimators,
-        "regime": str(fitted.regimes()[target]),
-        "donor_share": share(donor_flag, donor_weight),
-        "recipient_share": share(flags.astype(float), weight),
-        "recipient_share_great_britain": share(
-            flags[great_britain].astype(float), weight[great_britain]
-        ),
-        "recipient_households_great_britain": float(
-            weight[great_britain & flags].sum()
-        ),
     }
+    if step.salt is not None:
+        receipt["salt"] = step.salt
+    receipt.update(
+        {
+            "n_estimators": step.n_estimators,
+            "regime": str(fitted.regimes()[target]),
+            # Over the donors the fit reads.
+            "donor_share": share(
+                donor_flag[fitted_donors], donor_weight[fitted_donors]
+            ),
+        }
+    )
+    if flags is not None:
+        receipt.update(
+            {
+                "recipient_share": share(flags.astype(float), weight),
+                "recipient_share_great_britain": share(
+                    flags[great_britain].astype(float), weight[great_britain]
+                ),
+                "recipient_households_great_britain": float(
+                    weight[great_britain & flags].sum()
+                ),
+            }
+        )
+    else:
+        receipt.update(
+            {
+                "probability_output": step.probability_output,
+                # The gate's expected share, before any later level.
+                "recipient_probability_share": share(probability, weight),
+                "recipient_probability_share_great_britain": share(
+                    probability[great_britain], weight[great_britain]
+                ),
+            }
+        )
     if step.extra_predictors:
         receipt["extra_predictors"] = {
             name: list(edges) for name, edges in step.extra_predictors.items()
         }
-    if level_receipt is not None:
-        receipt["level"] = dict(level_receipt)
+    if step.exclude_donors is not None:
+        # Each donor row is one LCFS household, so the count is of households.
+        excluded = int((~fitted_donors).sum())
+        receipt["excluded_donors"] = {
+            "rule": step.exclude_donors.rule,
+            "minimum_oldest_person_age": step.exclude_donors.minimum_oldest_person_age,
+            "person_codes": list(step.exclude_donors.person_codes),
+            "households": rounded_count(excluded),
+            "weighted_share": small_cell_share(
+                float(donor_weight[~fitted_donors].sum()) / float(donor_weight.sum()),
+                excluded,
+            ),
+        }
     if step.gate_calibration != UK_DEFAULT_GATE_CALIBRATION:
         receipt["gate_calibration"] = step.gate_calibration
         receipt[UK_GATE_OUTCOMES_EVIDENCE] = gate_outcomes(
@@ -3126,8 +3241,6 @@ def lcfs_flags(
     recipient: pd.DataFrame,
     household_ids: np.ndarray,
     weights: Sequence[float],
-    contract: UKTakeUpContract | None = None,
-    sources: np.ndarray | None = None,
 ) -> tuple[LCFSFlagDraw, ...]:
     """Draw each declared flag step in order; each writes its own stage outputs."""
 
@@ -3138,8 +3251,6 @@ def lcfs_flags(
             recipient=recipient,
             household_ids=household_ids,
             weights=weights,
-            contract=contract,
-            sources=sources,
         )
         for step in steps
     )
@@ -3155,189 +3266,6 @@ def lcfs_flags(
             f"The {IMPUTE_LCFS_FLAG_KIND} steps write one column twice: {written}."
         )
     return draws
-
-
-@dataclass(frozen=True)
-class TVLicenceLevel:
-    """The licence holders, the engine inputs and the level's receipt."""
-
-    holds: np.ndarray
-    columns: Mapping[str, np.ndarray]
-    receipt: Mapping[str, Any]
-
-
-def level_tv_licence(
-    probability: Sequence[float] | np.ndarray,
-    *,
-    level: Mapping[str, Any],
-    recipient: pd.DataFrame,
-    ids: np.ndarray,
-    weights: Sequence[float] | np.ndarray,
-    seed: int,
-    salt: str,
-    contract: UKTakeUpContract,
-    sources: np.ndarray | None = None,
-) -> TVLicenceLevel:
-    """Level the licence gate to the BBC and set the engine's licence inputs.
-
-    ``probability`` is the gate's chance that each household pays for a
-    licence (microcosm#2040). A household with a free licence (the engine's
-    free-licence share positive: someone aged 75 or over on Pension Credit)
-    holds one and is not drawn. The others' probabilities move by one logit
-    shift (:func:`~microcosm.build.logit_level.logit_level`), so that the paid
-    licences are the BBC's holding share of all households (the share that
-    needs a licence, less the share that evades) less the free licences. A
-    household holds a licence where its sign uniform reaches one less its
-    levelled probability, as the gate's own draw places it.
-
-    A household without a licence needs none (no TV for the engine) where a
-    second uniform keyed on its id falls below the share of all households
-    that need none over the share without a licence; otherwise it evades. So
-    both shares of all households are the BBC's in expectation. Holders own a
-    TV and do not evade.
-    """
-
-    rule = level.get("rule")
-    if rule != UK_TV_LICENCE_LEVEL_RULE:
-        raise ValueError(f"unsupported TV licence level rule {rule!r}.")
-    keys = (
-        "free_licence",
-        "required_rate_key",
-        "evasion_rate_key",
-        "owns_tv",
-        "evades",
-    )
-    names = {key: level.get(key) for key in keys}
-    missing = [
-        key for key, name in names.items() if not isinstance(name, str) or not name
-    ]
-    if missing:
-        raise ValueError(f"The TV licence level needs declared {missing}.")
-    if names["owns_tv"] == names["evades"]:
-        raise ValueError("The TV licence level writes two different inputs.")
-    free_variable = str(names["free_licence"])
-    if free_variable not in recipient:
-        raise ValueError(
-            f"The TV licence level reads {free_variable!r}, which the stage does "
-            "not materialize."
-        )
-    required = float(contract.rate(str(names["required_rate_key"])))
-    evasion = float(contract.rate(str(names["evasion_rate_key"])))
-    if not (0.0 < required <= 1.0 and 0.0 <= evasion < 1.0):
-        raise ValueError(
-            f"The TV licence rates must be shares: required {required}, "
-            f"evasion {evasion}."
-        )
-    holding = required * (1.0 - evasion)
-    if not holding < 1.0:
-        raise ValueError("The BBC holding share leaves no household without a licence.")
-    p = np.asarray(probability, dtype=float)
-    weight = np.asarray(weights, dtype=float)
-    free_share = pd.to_numeric(recipient[free_variable], errors="raise").to_numpy(
-        dtype=float
-    )
-    if not bool(
-        np.all(np.isfinite(free_share) & (free_share >= 0) & (free_share <= 1))
-    ):
-        raise ValueError(f"{free_variable} must be a share of the year.")
-    free = free_share > 0.0
-    households = float(weight.sum())
-    if not households > 0:
-        raise ValueError("The TV licence level needs household weight.")
-    paid_target = holding * households - float(weight[free].sum())
-    try:
-        levelled = logit_level(p[~free], weight[~free], paid_target)
-    except ValueError as error:
-        raise ValueError(
-            f"The TV licence gate cannot be levelled to the BBC's paid licences: "
-            f"{error}"
-        ) from error
-    levelled_probability = np.ones(len(p), dtype=float)
-    levelled_probability[~free] = levelled.probabilities
-    sign = stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:sign")
-    holds = free | (sign >= 1.0 - levelled_probability)
-    split = stable_identity_uniforms(ids, seed=seed, salt=f"{salt}:no_licence_needed")
-    needs_none = ~holds & (split < (1.0 - required) / (1.0 - holding))
-    evading = ~holds & ~needs_none
-    carriers = np.arange(len(weight)) if sources is None else np.asarray(sources)
-
-    def share_of_all(mask: np.ndarray) -> float:
-        return float(weight[mask].sum()) / households
-
-    free_licence_share = small_cell_share(
-        share_of_all(free), distinct_count(carriers, free, weight)
-    )
-    # The paid target is the published holding share less the free-licence
-    # share, so it is withheld with that share: the one would give back the
-    # other by difference.
-    free_withheld = free_licence_share == UK_WITHHELD
-    receipt = {
-        "rule": rule,
-        "required_rate_key": names["required_rate_key"],
-        "required_rate": required,
-        "evasion_rate_key": names["evasion_rate_key"],
-        "evasion_rate": evasion,
-        "holding_share": holding,
-        "free_licence": free_variable,
-        "free_licence_share": free_licence_share,
-        "paid_target_share": (
-            UK_WITHHELD if free_withheld else paid_target / households
-        ),
-        "gate_paid_share": float(np.dot(weight[~free], p[~free])) / households,
-        "logit_shift": levelled.shift,
-        "levelled_paid_share": (
-            UK_WITHHELD if free_withheld else levelled.total / households
-        ),
-        "holder_share": share_of_all(holds),
-        "no_licence_share": share_of_all(needs_none),
-        "evasion_share": share_of_all(evading),
-        "holder_share_by_income_decile": holder_share_by_income_decile(
-            holds, recipient, weights=weight, carriers=carriers
-        ),
-    }
-    columns = {
-        str(names["owns_tv"]): ~needs_none,
-        str(names["evades"]): evading,
-    }
-    return TVLicenceLevel(holds, MappingProxyType(columns), receipt)
-
-
-def holder_share_by_income_decile(
-    holds: np.ndarray,
-    recipient: pd.DataFrame,
-    *,
-    weights: np.ndarray,
-    carriers: np.ndarray,
-) -> dict[str, float | str | None]:
-    """The flagged households' share of each income decile's households.
-
-    The deciles rank households by HBAI net income over the modified OECD
-    scale, each at its weight, as the stage's decile fit does. A decile whose
-    households, flagged households or other households one or two source
-    households carry is withheld.
-    """
-
-    tenths = income_tenths(
-        _numeric(recipient["hbai_household_net_income"]).to_numpy(dtype=float),
-        _modified_oecd_scale(recipient),
-        weights,
-    )
-    shares: dict[str, float | str | None] = {}
-    for decile in range(1, 11):
-        members = tenths == decile
-        mass = float(weights[members].sum())
-        counts = (
-            distinct_count(carriers, members, weights),
-            distinct_count(carriers, members & holds, weights),
-            distinct_count(carriers, members & ~holds, weights),
-        )
-        if not mass > 0:
-            shares[str(decile)] = None
-        elif any(0 < count < UK_DISCLOSURE_FLOOR for count in counts):
-            shares[str(decile)] = UK_WITHHELD
-        else:
-            shares[str(decile)] = float(weights[members & holds].sum()) / mass
-    return shares
 
 
 def lcfs_road_fuel_incidence(
@@ -5532,27 +5460,6 @@ def frame_income_quintiles(
     return np.searchsorted(cuts, equivalised, side="left") + 1
 
 
-def income_tenths(
-    income: Sequence[float], equivalisation: Sequence[float], weights: Sequence[float]
-) -> np.ndarray:
-    """Each household's weighted tenth of equivalised income, 1 (lowest) to 10."""
-
-    scale = np.asarray(equivalisation, dtype=float)
-    if not bool(np.all(scale > 0)):
-        raise ValueError("Every household needs a positive equivalence scale.")
-    equivalised = np.asarray(income, dtype=float) / scale
-    weight = np.asarray(weights, dtype=float)
-    order = np.argsort(equivalised, kind="stable")
-    cumulative = np.cumsum(weight[order]) / weight.sum()
-    cuts = equivalised[order][
-        np.minimum(
-            np.searchsorted(cumulative, np.arange(1, 10) / 10.0, side="left"),
-            len(order) - 1,
-        )
-    ]
-    return np.searchsorted(cuts, equivalised, side="left") + 1
-
-
 def _modified_oecd_scale(table: pd.DataFrame) -> np.ndarray:
     """The modified OECD scale from a table's adult and child counts."""
 
@@ -5999,8 +5906,9 @@ def clean_lcfs_consumption_table(
     each share as a donor column for the draw, from the diary lines before
     any of this, and its receipt under ``donor.attrs``.
     ``flags`` (the declared ``impute_lcfs_flag`` steps, microcosm#2040) adds
-    each step's flag as a donor column, and the age of the household's oldest
-    member where a step predicts on its band.
+    each step's flag as a donor column, the age of the household's oldest
+    member where a step predicts on its band or leaves donors out by it, and
+    each step's mark of the donors its fit leaves out.
     """
 
     person = _lowercase(lcfs_person)
@@ -6035,9 +5943,15 @@ def clean_lcfs_consumption_table(
                 "column the LCFS donor already has."
             )
         household[step.output] = lcfs_flag_from_codes(household, step.codes)
-    if declares_oldest_person_age(flags):
+    if donor_reads_oldest_person_age(flags):
         household[UK_LCFS_OLDEST_PERSON_AGE] = lcfs_oldest_person_age(person, household)
         flag_columns.append(UK_LCFS_OLDEST_PERSON_AGE)
+    for step in flags:
+        if step.exclude_donors is not None:
+            household[step.excluded_donor_column] = lcfs_flag_excluded_donors(
+                person, household, step.exclude_donors
+            )
+            flag_columns.append(step.excluded_donor_column)
     shares = dict(shares or {})
     share_columns, share_receipt = donor_excise_shares(household, shares)
     for name in shares:

@@ -220,6 +220,9 @@ from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
     UKTradingAllowanceReceiptsStageTransform,
 )
+from microcosm.build.uk_runtime.tv_licence_holding import (
+    UKTVLicenceHoldingStageTransform,
+)
 from microcosm.build.uk_runtime.uc_capital_coherence import (
     UKUCCapitalCoherenceStageTransform,
 )
@@ -273,7 +276,7 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: ages a pooled frame's older FRS years before the clones, makes it 66, and
 #: scottish_council_tax_level, which levels Scotland's bills once after it,
 #: 67 (microcosm#1765).
-UK_FIXTURE_STAGE_COUNT = 67
+UK_FIXTURE_STAGE_COUNT = 68
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
@@ -1398,6 +1401,11 @@ def _lcfs_donors() -> tuple[pd.DataFrame, pd.DataFrame]:
             # the licence step's oldest-member age band (microcosm#2040).
             "a005p": 20 + (rows.astype(int) * 7) % 70,
         }
+    )
+    # Pension Credit (p038) on every other member aged 75 or over, whose
+    # households the licence step's fit leaves out (microcosm#2040).
+    person["p038"] = np.where(
+        (person["a005p"] >= 75) & (rows.astype(int) % 2 == 0), 40.0, 0.0
     )
     return pd.DataFrame(household), person
 
@@ -2686,6 +2694,9 @@ def _build_implementations(
         ),
         "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
             stage=stages["pension_credit_take_up"], engine=engine
+        ),
+        "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+            stage=stages["tv_licence_holding"], engine=engine
         ),
         "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
             stage=stages["child_benefit_take_up"], engine=engine
