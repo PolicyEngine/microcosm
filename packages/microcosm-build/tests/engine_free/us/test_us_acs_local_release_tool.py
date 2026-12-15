@@ -6361,6 +6361,55 @@ def test_do_finalize_hard_fails_on_a_failed_spm_unit_gate(tmp_path, monkeypatch)
     assert "acs_local_spm_unit_signal" in summary["simulation_readiness_blockers"]
 
 
+@pytest.mark.parametrize("passed", [True, False])
+def test_finalize_with_the_shadow_armed_grades_the_spm_unit_entry_on_its_receipt(
+    tmp_path, monkeypatch, passed
+):
+    """microcosm#1023 in the gate battery (microcosm#1585 item 11). Armed,
+    the shadow's us_local_spm_units entry calls the gate finalize calls, on
+    the same staging receipt, and grades as finalize does, line for line."""
+
+    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
+    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
+
+    arm_us_tool_gate_shadows(monkeypatch)
+    module = _load_tool_module()
+    assert module.tool_gate_shadows_enabled()
+    args = _finalize_args(module, tmp_path)
+    summary_path = tmp_path / "staging.summary.json"
+    staging_summary = json.loads(summary_path.read_text())
+    staging_summary["acs_local_spm_units"] = _spm_unit_receipt()
+    summary_path.write_text(json.dumps(staging_summary))
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    receipts: list = []
+    _stub_local_spm_unit_gate(module, monkeypatch, passed=passed, receipts=receipts)
+
+    with pytest.raises(SystemExit) as exc:  # consumer_ready: no export here
+        with module._local_gate_shadow_stage(args, "finalize"):
+            module.do_finalize(args)
+
+    assert ("acs_local_spm_unit_signal" in str(exc.value)) is not passed
+    # Once for finalize's own verdict, once for the battery's.
+    assert receipts == [_spm_unit_receipt(), _spm_unit_receipt()]
+    today = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_spm_unit_signal"
+    ]
+    assert today["passed"] is passed
+    _, comparison_path = shadow_file_paths(
+        module._local_gate_shadow_directory(args), "us_local"
+    )
+    entries = {
+        entry["id"]: entry
+        for entry in json.loads(comparison_path.read_text())["entries"]
+    }
+    entry = entries["us_local_spm_units"]
+    status = "passed" if passed else "failed"
+    assert entry["match"] is True, entry["difference"]
+    assert entry["legacy"]["status"] == entry["battery"]["status"] == status
+    assert entry["legacy"]["failures"] == today["failures"]
+    assert entry["battery"]["failures"] == today["failures"]
+
+
 @requires_pytables
 @pytest.mark.parametrize("spm_unit_state", ["missing", "failed", "truthy", "stale"])
 def test_package_requires_a_current_spm_unit_gate(

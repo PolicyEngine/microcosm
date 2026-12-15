@@ -10975,8 +10975,15 @@ def do_finalize(args) -> None:
     # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
     # other nonrelative with the reference person on the packaged bytes, or a
     # staging receipt that did not split them.
-    spm_unit_gate = acs_local_spm_unit_signal_gate(
-        frame, receipt=staging_summary.get("acs_local_spm_units")
+    spm_unit_gate = shadow_gate(
+        "us_local_spm_units",
+        lambda frame=frame: acs_local_spm_unit_signal_gate(
+            frame, receipt=staging_summary.get("acs_local_spm_units")
+        ),
+        lambda frame=frame: EvidenceContext(
+            frame=frame,
+            artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
+        ),
     )
     del frame
     gc.collect()

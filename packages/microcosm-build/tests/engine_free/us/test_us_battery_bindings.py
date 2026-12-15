@@ -121,14 +121,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
         # take-up stage's diagnostic entry (microcosm#1720).
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the ACS SPM-unit entry (microcosm#1023).
         "gates_manifest_sha256": (
-            "127e036dd1dcd0451c19f8c27d77f67f8a2d15cce9e92dd9a5697744c7d20026"
+            "5fdf2457a0e8926ac78ef5258ada6d75f156786761ad9860d873a942ba3320d6"
         ),
         "policy_sha256": (
-            "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
+            "fe368f5ee39cbe2753fb50fd4518ff95281573a032c492b64edafacc8892bf48"
         ),
         "spec_fingerprint": (
-            "5e6f22c5d4522fa9307bb293573187468413c0015c361f73e597572bdea6b010"
+            "d8e6312f6c10c224f9e01722662a1346fcfdb36c920c0bf94b9f43aa30d03db4"
         ),
     },
 }
