@@ -124,7 +124,7 @@ builder on the same synthetic stock. For each authority they check the
 
 ## Wiring it into the dense build
 
-Left to the maintainers. In order:
+In order. The dense build's leaf ([below](#the-dense-builds-leaf)) wires steps 2, 3, 5 and 6; step 1 is G8's key change and step 4 is policyengine-uk's.
 
 1. **The home-value key.** Connect the rank variant only after G8 reads
    owner home values at (MSOA, band). G8 then supplies a cell rank on
@@ -166,6 +166,42 @@ Left to the maintainers. In order:
    by source, the rank counts and `rank_pool_differs`), and any seat figure
    passes the disclosure check (at least 3 distinct survey households) before
    it is quoted.
+
+### The dense build's leaf
+
+`uk_runtime.household_land_leaf` is the leaf of step 3, node
+`uk.full.household_land`. The dense build composes it after the calibrated
+gates and before the export, wherever the population carries G8's keyed point
+(`main_residence_value_slice_point`). The national line does not compose it.
+
+- **Before any node runs**, it refuses a population without a column it
+  reads, a band flag that is not boolean, and blocks that `overlay_cells`
+  refuses at the block's cost level or at κ = 1.
+- **The column.** It writes the overlay's central value as
+  `main_residence_land_value`. The release keeps it as an allowed extra column
+  (`terminal_gates.UK_ALLOWED_EXTRA_EXPORT_COLUMNS`) until policyengine-uk
+  reads it. A household the overlay does not cover (`outside_england_wales`)
+  takes -1, apart from a covered zero. -1 is policyengine-uk#3099's proposal,
+  not a decision.
+- **The sidecar.** Land at the rank, land at κ = 1, the source, the share and
+  the rank bin, keyed by household id, go to
+  `uk.full.household_land.sidecar.json` in the build's run folder. It holds one
+  row per household, as the dataset does. Neither the staged bundle nor the
+  release assembler carries it.
+- **The report.** `uk.full.household_land.report.json` counts households by
+  source in distinct source households (`receipt_counts`, floor 3, "3-9"). It
+  holds the seat comparison of step 5 by rank correlation and largest share
+  ratio, over seats that 3 or more distinct source households carry, through
+  the shared `microcosm.build.area_comparison`. The comparison compares shares,
+  so the price basis does not matter. Its thresholds
+  (`SEAT_COMPARISON_THRESHOLDS`) are None until María sets them before the
+  run. It never blocks the build. The overlay summary's rank counts count
+  rows, so the report leaves them out until they are counted in distinct
+  source households.
+
+The leaf holds no land rule, cap or key rule of its own, so a change to the
+overlay's central value or key changes the leaf's output and nothing in the
+leaf.
 
 The overlay's figures on today's dense line are provisional: today's line
 redraws owners' bands from their LSOA's mix, and the bill is not yet rescaled

@@ -237,6 +237,11 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # which the release keeps so that the household land overlay can tell an
     # observed band from a placeholder or a drawn one; it is no engine input.
     "household.council_tax_band_observed",
+    # microcosm#1521: the land under each household's main home, which the
+    # dense line's household land leaf writes after the solve
+    # (household_land_leaf; -1 outside England and Wales, where the overlay
+    # gives none). It is no engine input until policyengine-uk#3099 adds it.
+    "household.main_residence_land_value",
     # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
     # components of policyengine-uk's two share keys (2.178.0,
     # pe-uk#2901), which the release boundary writes at the file's weights

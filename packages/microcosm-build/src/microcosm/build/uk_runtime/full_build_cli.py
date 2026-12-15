@@ -185,6 +185,10 @@ from .graph_terminal import (
     register_uk_terminal_kernels,
     rowwise_candidate_manifest_from_graph,
 )
+from .household_land_leaf import (
+    add_uk_household_land_leaf,
+    register_uk_household_land_kernel,
+)
 from .inspection_export import (
     register_uk_inspection_export_kernel,
     use_inspection_export,
@@ -1635,6 +1639,12 @@ def prepare_full_build(
         spine_provenance=provenance,
         skip_holdout=args.skip_holdout,
     )
+    # The household land leaf (microcosm#1521): after the solve and its
+    # gates, before the export, so the export carries its column and the
+    # leaf is no ancestor of the calibrated gates. It applies where the
+    # population carries the area home values' keyed point, and refuses here,
+    # before any node runs, what it can refuse from its inputs alone.
+    graph = add_uk_household_land_leaf(graph, population=full.population)
     bindings = {
         "schema": "microcosm.uk.full-build-request.v1",
         "release_role": posture.role,
@@ -1714,6 +1724,7 @@ def prepare_full_build(
         engine_identity=engine_identity,
     )
     register_uk_terminal_kernels(kernels)
+    register_uk_household_land_kernel(kernels)
     register_uk_full_certification_kernel(kernels)
     full = replace(full, graph=graph)
     compile_graph(graph)
