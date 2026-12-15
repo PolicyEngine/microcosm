@@ -68,6 +68,7 @@ from .. import (
     clone_expansion,
     gates,
     ledger_targets,
+    logit_level,
     raking,
     replicate_strata,
     source_lineage,
@@ -243,6 +244,7 @@ _STAGE_MODULES = {
     "uc_take_up": "uc_take_up",
     "uc_legacy_closure_take_up": "legacy_closure_take_up",
     "pension_credit_take_up": "pension_credit_take_up",
+    "tv_licence_holding": "tv_licence_holding",
     "child_benefit_take_up": "child_benefit_take_up",
     "carers_allowance_take_up": "carers_allowance_take_up",
     "uc_deduction_attributes": "uc_deduction_attributes",
@@ -1090,6 +1092,18 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
+    # The TV licence draw reads the engine's free licence share and HBAI
+    # income through the adapter, ranks its receipt's deciles by the shared
+    # household income helpers and levels the LCFS gate's probability through
+    # logit_level to the BBC rates it reads from the take-up contract
+    # (microcosm#2040).
+    "tv_licence_holding": (
+        *_ENGINE_STAGE_MODULES,
+        household_income,
+        logit_level,
+        take_up_contract,
+        stochastic_assignment,
+    ),
     # The Child Benefit redraw shares the weight mapping and the adapter, and
     # reads the vendored Child Benefit statistics; its receipt counts the
     # eligible child rows among geographic clone 0's rows, read through
@@ -1330,6 +1344,7 @@ _COUNTING_STAGES = frozenset(
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "salary_sacrifice",
         "carers_allowance_take_up",
@@ -1746,6 +1761,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
+    from .tv_licence_holding import UKTVLicenceHoldingStageTransform
     from .uc_capital_coherence import UKUCCapitalCoherenceStageTransform
     from .uc_deduction_attributes import UKUCDeductionAttributesStageTransform
     from .uc_housing_costs_claim import UKUCHousingCostsClaimStageTransform
@@ -2027,6 +2043,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
                 stage=stages["pension_credit_take_up"], engine=engine
+            ),
+            "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+                stage=stages["tv_licence_holding"], engine=engine
             ),
             "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
                 stage=stages["child_benefit_take_up"], engine=engine

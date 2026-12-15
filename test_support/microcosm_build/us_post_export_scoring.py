@@ -174,6 +174,7 @@ class _FakeParameterTree:
 
     _BASELINE = {
         "gov.simulation.capital_gains_responses.elasticity": 0.0,
+        "gov.simulation.employer_payroll_tax_incidence.employee_share": 0.0,
         "gov.simulation.labor_supply_responses.elasticities.income": 0.0,
         "gov.simulation.labor_supply_responses.elasticities.substitution.all": 0.0,
         "gov.simulation.labor_supply_responses.bounds.income_change": 0.5,

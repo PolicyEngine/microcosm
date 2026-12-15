@@ -415,8 +415,10 @@ Since the move of the SOI rows to tax year 2023 (8 December 2026,
 [the re-pin page](us-chronicle-feed-repin.md)) the compile held 27,436
 targets and `national_state` 6,449; since the merge of microcosm#1905, which
 replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
-27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; and since one
-national row holds each column (below), 27,340 and 6,353. The district
+27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; since one
+national row holds each column (below), 27,340 and 6,353; and since the
+SNAP persons rows of microcosm#1850 (see "The invariant check at the end
+of the compile"), 27,392 and 6,405. The district
 file of tax year 2023 is
 on the 118th Congress's plan and has 49 measures (no EITC amount). National
 `full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
@@ -649,7 +651,8 @@ rows of the pairs and the second copy of the US return count stop binding;
 nest in the state rows after them (429 of each measure). The compile holds
 27,340 targets and `national_state` 6,353, as on `e24e290e`: the 7 Table
 1.4 rows of the re-pin bind in place of 5 Historic Table 2 US rows and the
-2 Table 4.3 rows of taxable interest.
+2 Table 4.3 rows of taxable interest. Since the SNAP persons rows of
+microcosm#1850 it holds 27,392 and 6,405.
 
 **On the feed of the re-pin to `e24e290e`** (tax year 2023): 1,020 state
 rows took a factor (20 quantities, 51 states); the 20 Historic Table 2 US
@@ -775,8 +778,9 @@ the facts.
 
 **On the feed of the re-pin to `e24e290e`** (tax year 2023) the same
 27,436 targets bound, and `national_state` held the same 6,449 (27,385 and
-6,398 since the merge of microcosm#1905, 27,349 and 6,362 since fix 3, and
-27,340 and 6,353 since one national row holds each column). On the pinned
+6,398 since the merge of microcosm#1905, 27,349 and 6,362 since fix 3,
+27,340 and 6,353 since one national row holds each column, and 27,392 and
+6,405 since the SNAP persons rows of microcosm#1850). On the pinned
 feed (Chronicle `00151520`) taxable interest is under its Table 1.4 row:
 
 | Pair | Control | Factor | States over the control, after |
@@ -1036,6 +1040,13 @@ microcosm#2014: the state row is the sum of its counties, so a later pass
 that moved one side went unseen. Of the rows
 below the top level of their column, 2,340 state rows and 20,987 district
 rows took a control; the rest are tied by a declared relation.
+
+**Since microcosm#1850** the compile also holds the FNS FY2024 average
+monthly SNAP persons: 51 state rows and a US row (I1 reads 27,391
+national targets). The state rows bind the column of the US row, so I2
+refused each of them until a `relations` entry declared them a subset of
+it, as the household rows are. On the pinned feed they sum to 0.999 of
+it, and they are not scaled to it.
 
 **A control ties a row only when it names a row of the level above** (review
 of microcosm#2014). Before, any control tied its row. On the pinned feed the

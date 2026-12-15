@@ -365,7 +365,7 @@ the one-clone spine's values there (microcosm#1815): the band donors' mass
 scale, the gift anchor, the high-value stratum, the benefit coherence
 residual, the rental walk and the purchase threshold.
 
-Sixteen later stages pool the clones by design (María's ruling of 4 December
+Seventeen later stages pool the clones by design (María's ruling of 4 December
 2026). Each rakes, walks, solves, ranks or scales against a total, a rate or a
 share that it reads with the frame's weights. K clones at 1/K of each weight
 sum to one clone's weight, so the whole frame meets each figure at every K,
@@ -387,6 +387,7 @@ source households, or weight. What pooling costs:
 | `uc_take_up` | DWP's caseload by family type and award band, and DWP's counts behind the odds ratios |
 | `uc_legacy_closure_take_up` | DWP's rate for each legacy combination, given the weighted share that already claims |
 | `pension_credit_take_up` | Each band's take-up rate, given the entitled and the reporter weights |
+| `tv_licence_holding` | The BBC's paid licences, by one logit shift of the LCFS licence gate |
 | `child_benefit_take_up` | HMRC's claim rate at each age, and the published opt-out share |
 | `cgt_support_split` | The published support mass of each income band, walked by wealth |
 | `hmrc_cgt_gains_spine` | HMRC's Tables 3, 5 and 6, and the published gain-band masses and means |

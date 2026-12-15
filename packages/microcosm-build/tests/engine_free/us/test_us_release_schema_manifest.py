@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -218,6 +219,32 @@ def test_missing_string_chunks_and_mixed_object_blocks_match_whole_reads(
     for column in actual["columns"]:
         assert column["dtype"] == str(whole[column["name"]].dtype)
         assert column["null_count"] == int(whole[column["name"]].isna().sum())
+
+
+def test_default_read_selects_each_fixed_table_once(
+    manifest_tool, tmp_path, monkeypatch
+):
+    path = tmp_path / "fixed.h5"
+    mixed = pd.DataFrame(
+        {
+            "s": pd.Series([None, "x"], dtype=object),
+            "b": pd.Series([True, None], dtype=object),
+        }
+    )
+    with pd.HDFStore(path, mode="w") as store:
+        for key in ("person", "household"):
+            store.put(key, mixed, format="fixed")
+
+    selected = []
+    original_select = pd.HDFStore.select
+
+    def record_select(store, key, *args, **kwargs):
+        selected.append(key)
+        return original_select(store, key, *args, **kwargs)
+
+    monkeypatch.setattr(pd.HDFStore, "select", record_select)
+    manifest_tool.describe_h5(path)
+    assert selected == ["person", "household"]
 
 
 def test_frame_codec_booleans_get_a_logical_dtype(manifest_tool, tmp_path):
@@ -523,21 +550,46 @@ def test_reader_row_count_must_match_the_storer(
             manifest_tool.describe_h5(path, chunk_rows=chunk)
 
 
-@pytest.mark.parametrize("layout", ["hdf5", "csv"])
-def test_file_identity_is_taken_before_reading_tables(
-    manifest_tool, tmp_path, monkeypatch, layout
-):
-    path = tmp_path / ("f.h5" if layout == "hdf5" else "f.csv")
-    frame = pd.DataFrame({"x": [1, 2]})
-    if layout == "hdf5":
+def _write_identity_input(path, column):
+    frame = pd.DataFrame({column: range(2), "y": [None, 1.0]})
+    if path.suffix == ".h5":
         with pd.HDFStore(path, mode="w") as store:
             store.put("person", frame)
     else:
         frame.to_csv(path, index=False)
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".csv"])
+def test_replacement_after_first_hash_refuses(
+    manifest_tool, tmp_path, monkeypatch, suffix
+):
+    path = tmp_path / f"original{suffix}"
+    replacement = tmp_path / f"replacement{suffix}"
+    _write_identity_input(path, "x")
+    _write_identity_input(replacement, "z")
+    original_hash = manifest_tool.sha256_file
+
+    def replace_after_hash(file_path):
+        digest = original_hash(file_path)
+        if replacement.exists():
+            replacement.replace(path)
+        return digest
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manifest_tool, "sha256_file", replace_after_hash)
+        with pytest.raises(manifest_tool.ManifestError, match="changed") as error:
+            manifest_tool.describe_file(path)
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".csv"])
+def test_file_identity_brackets_the_read(manifest_tool, tmp_path, monkeypatch, suffix):
+    path = tmp_path / f"f{suffix}"
+    _write_identity_input(path, "x")
     events = []
     original_hash = manifest_tool.sha256_file
     original_stat = Path.stat
-    reader_name = "HDFStore" if layout == "hdf5" else "read_csv"
+    reader_name = "HDFStore" if suffix == ".h5" else "read_csv"
     original_reader = getattr(pd, reader_name)
 
     def record_hash(file_path):
@@ -551,16 +603,25 @@ def test_file_identity_is_taken_before_reading_tables(
             events.append("size")
         return result
 
+    @contextmanager
     def read_after_identity(*args, **kwargs):
         assert events[:2] == ["sha256", "size"]
-        return original_reader(*args, **kwargs)
+        with original_reader(*args, **kwargs) as reader:
+            yield reader
+        events.append("closed")
 
     monkeypatch.setattr(manifest_tool, "sha256_file", record_hash)
     monkeypatch.setattr(Path, "stat", record_stat)
     monkeypatch.setattr(pd, reader_name, read_after_identity)
     entry = manifest_tool.describe_file(path)
+    assert events[-2:] == ["closed", "sha256"]
     assert entry["sha256"] == original_hash(path)
     assert entry["size_bytes"] == original_stat(path).st_size
+    (table,) = entry["tables"]
+    assert table["columns"] == [
+        {"name": "x", "dtype": "int64", "null_count": 0},
+        {"name": "y", "dtype": "float64", "null_count": 1},
+    ]
 
 
 # ---------------------------------------------------------------------------

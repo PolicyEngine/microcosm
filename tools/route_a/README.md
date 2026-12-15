@@ -580,12 +580,14 @@ the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-i
 `MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
 `serial`) overrides both, and the driver exports it. The supervisor stops
 the stage when its processes' footprint, the workers' included, passes the
-memory budget (below). The formula keeps the release process's footprint
-when compilation starts, the base target columns it fills, 1 GiB for results
+memory budget (below). The pooled-stage planner keeps the release process's
+footprint when compilation starts, the base and JCT reform household
+`income_tax` columns it keeps, 1 GiB for the target rows, 1 GiB for results
 waiting and the workers' caps within the memory budget, and for an input run
 the release process's footprint when the run starts, 1 GiB for the run's
 results and the workers' caps. A count set in the variable is not held to the
-budget, with each worker capped at 6 GiB or more, so it can plan past it.
+budget, with each worker capped at W (one worker's planned peak: 6 GiB, or
+the cost model's measured figure plus 25%) or more, so it can plan past it.
 Target compilation starts no more workers than units may run at once (10 at
 2,000-household batches), whatever the count; an input run starts as many
 workers as the count, up to its number of household batches, so a count above

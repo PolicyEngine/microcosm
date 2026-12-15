@@ -660,6 +660,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # One temporary engine materialization of Pension Credit entitlement over
     # the whole frame: an open surface, like the UC award screen.
     "pension_credit_take_up": None,
+    # One temporary engine materialization of the free TV licence share and the
+    # HBAI income over the whole frame, which also hands the stage the source
+    # lineage its receipt counts by: an open surface (microcosm#2040).
+    "tv_licence_holding": None,
     # One temporary engine materialization of Child Benefit eligibility and
     # adjusted net income over the whole frame: an open surface.
     "child_benefit_take_up": None,
@@ -1235,8 +1239,6 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         *_cells(
             "household",
             (
-                "household_owns_tv",
-                "would_evade_tv_licence_fee",
                 "main_residential_property_purchased_is_first_home",
                 "property_purchased",
             ),
@@ -1356,6 +1358,9 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ),
         _Cell("household", "has_fuel_consumption", "bool"),
         _Cell("household", "uses_energy_prepayment_meter", "bool"),
+        # The licence gate's probability, the carrier tv_licence_holding draws
+        # the TV licence inputs from (microcosm#2040).
+        _Cell("household", "tv_licence_holding_probability", "float64"),
         # The annual kWh the stored spend is priced from, for the energy
         # dashboards; no policyengine-uk input reads them.
         *_cells("household", ("electricity_kwh", "gas_kwh")),
@@ -1597,6 +1602,13 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
     "pension_credit_take_up": (
         _Cell("benunit", "would_claim_pc", "bool"),
         _Cell("benunit", "has_mixed_age_couple_pension_credit_saving", "bool"),
+    ),
+    # The TV licence inputs, drawn from the LCFS gate after Pension Credit
+    # take-up and levelled to the BBC (microcosm#2040).
+    "tv_licence_holding": _cells(
+        "household",
+        ("household_owns_tv", "would_evade_tv_licence_fee"),
+        "bool",
     ),
     "child_benefit_take_up": (
         _Cell("benunit", "would_claim_child_benefit", "bool"),
