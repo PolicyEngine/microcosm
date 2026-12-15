@@ -678,7 +678,7 @@ def test_gate_fails_the_unsplit_loader_partition(loader_frame, split) -> None:
         "2 other nonrelative(s) (RELSHIPP 36, 15 or over) in a household with "
         "no unmarried partner",
         "1 other nonrelative(s) (RELSHIPP 36, 15 or over) within 15 years of "
-        "every unmarried partner's age",
+        "the closest unmarried partner's age",
     ):
         assert any(clause in failure for failure in gate.failures), (
             clause,
@@ -729,7 +729,7 @@ def test_gate_fails_a_partners_child_split_from_the_partner(pooled, split) -> No
     assert not gate.passed
     assert any(
         "1 other nonrelative(s) (RELSHIPP 36, 15 or over) at least 15 years from "
-        "an unmarried partner's age" in failure
+        "the closest unmarried partner's age" in failure
         for failure in gate.failures
     ), gate.failures
     assert any("not one unit per mover" in f for f in gate.failures)
@@ -755,7 +755,7 @@ def test_gate_fails_the_partner_kin_partition(pooled, split) -> None:
     assert not gate.passed
     assert any(
         "1 other nonrelative(s) (RELSHIPP 36, 15 or over) within 15 years of "
-        "every unmarried partner's age share an SPM unit" in failure
+        "the closest unmarried partner's age share an SPM unit" in failure
         for failure in gate.failures
     ), gate.failures
     assert any("not one unit per mover" in f for f in gate.failures)

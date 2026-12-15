@@ -9091,7 +9091,10 @@ def finalize_reviewed_limitations(
                 "or cousin near the partner's age is also split. The staging "
                 "receipt counts the 36s on each side, and benefit "
                 "sensitivity is measured in the first real build "
-                "(microcosm#1093). RELSHIPP "
+                "(microcosm#1093). A build with the split also changes the "
+                "transfer's SPM-unit draws in households the split does not "
+                "touch, because the QRF draws by row; there, SNAP after the "
+                "receipt anchor is set from FS and does not change. RELSHIPP "
                 "relates each person to the reference person only, so a "
                 "couple or a parent and child among the nonrelatives is not "
                 "identifiable: each mover is a one-person unit, and a 36 "
@@ -9112,13 +9115,15 @@ def finalize_reviewed_limitations(
             ),
             "treatment": (
                 "Gated by acs_local_spm_unit_signal at staging and finalize: "
-                "no ACS SPM unit holds a mover (a roommate, or an other "
-                "nonrelative with no partner in the household) together with "
-                "the reference person, no other nonrelative in a partner's "
-                "household is outside the reference person's unit, the ACS "
-                "partition is exactly the rule, ACS tax units nest in SPM "
-                "units, and the staging receipt moved and kept as many "
-                "people as the packaged ACS rows hold."
+                "no ACS SPM unit holds a mover together with the reference "
+                "person (a roommate aged 15 or over, or an other nonrelative "
+                "aged 15 or over in a household with no unmarried partner or "
+                "within 15 years of the closest partner's age), no other "
+                "nonrelative aged 15 or over at least 15 years from the "
+                "closest partner's age is outside the reference person's "
+                "unit, the ACS partition is exactly the rule, ACS tax units "
+                "nest in SPM units, and the staging receipt moved and kept as "
+                "many people as the packaged ACS rows hold."
             ),
             "calibration_blocker": False,
         },

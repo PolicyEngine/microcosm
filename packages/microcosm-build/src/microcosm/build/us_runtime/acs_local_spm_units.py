@@ -89,8 +89,9 @@ unit is theirs alone. The stage verifies this and refuses otherwise. Families
 reference couple, everyone else alone) are unchanged.
 
 Unit ids are re-densified over ``(household, SPORDER of a moved person or 0)``
-in sorted order, so they are unique, content-determined, and identical to the
-loader's household ids wherever no one moves.
+in sorted order, so they are unique and content-determined. They are identical
+to the loader's household ids only when no one in the frame moves: every
+household after the first mover takes a new id.
 """
 
 from __future__ import annotations
@@ -504,10 +505,10 @@ def acs_local_spm_unit_signal_gate(
     1. a roommate (34) aged 15 or over shares the reference person's unit;
     2. an other nonrelative (36) aged 15 or over in a household with no
        unmarried partner (22/24) shares it;
-    3. a 36 aged 15 or over within ``_GENERATION_GAP_YEARS`` of every
+    3. a 36 aged 15 or over within ``_GENERATION_GAP_YEARS`` of the closest
        partner's age shares it (split despite a partner);
-    4. a 36 aged 15 or over at least that far from a partner's age (kept as
-       the partner's plausible child or parent) is outside it.
+    4. a 36 aged 15 or over at least that far from the closest partner's age
+       (kept as the partner's plausible child or parent) is outside it.
 
     It also fails when the ACS partition is not exactly the rule (each mover
     alone, everyone else in the household's reference unit); when an ACS SPM
@@ -569,14 +570,14 @@ def acs_local_spm_unit_signal_gate(
         (
             split_despite_partner & in_reference,
             "other nonrelative(s) (RELSHIPP 36, 15 or over) within "
-            f"{_GENERATION_GAP_YEARS} years of every unmarried partner's age "
+            f"{_GENERATION_GAP_YEARS} years of the closest unmarried partner's age "
             "share an SPM unit with the reference person; the generational "
             "rule gives them a unit of their own.",
         ),
         (
             kept & ~in_reference,
             "other nonrelative(s) (RELSHIPP 36, 15 or over) at least "
-            f"{_GENERATION_GAP_YEARS} years from an unmarried partner's age "
+            f"{_GENERATION_GAP_YEARS} years from the closest unmarried partner's age "
             "(plausibly the partner's child or parent) are outside the "
             "reference person's SPM unit; the Census unit keeps cohabitors' "
             "children.",
