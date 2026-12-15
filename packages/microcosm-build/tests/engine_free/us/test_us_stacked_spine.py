@@ -2365,7 +2365,9 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     """Donor identity distinguishes equal-valued IEEE-754 signed zeros."""
 
     stacked = _stacked_gap_fixture()
-    person = stacked.table("person")
+    # Frame tables are read-only: change a copy and store it with
+    # replace_tables, since the stacked frame shares its columns' memory.
+    person = stacked.table("person").copy()
     channel_column = support_channel_column("person")
     donor_rows = person[channel_column].astype(str).eq("asec")
     donor_index = person.index[
@@ -2373,6 +2375,7 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     ][0]
     person.loc[donor_index, "unemployment_compensation"] = -0.0
     assert np.signbit(person.loc[donor_index, "unemployment_compensation"])
+    stacked = stacked.replace_tables(person=person)
 
     transfer = stacked_spine_module.transfer_acs_inputs
 

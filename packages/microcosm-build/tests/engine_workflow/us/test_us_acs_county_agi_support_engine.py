@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime.target_rows import household_values
+from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,

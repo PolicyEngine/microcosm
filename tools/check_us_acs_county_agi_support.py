@@ -96,7 +96,7 @@ if str(_TOOLS) not in sys.path:
 import check_us_acs_local_reviewed_fills as reviewed_fills  # noqa: E402
 import us_acs_local_county_surface as county_surface  # noqa: E402
 
-from microcosm.data.compatibility_recertification import (  # noqa: E402
+from microcosm.data.us_engine_variables import (  # noqa: E402
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
 )

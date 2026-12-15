@@ -87,6 +87,11 @@ from microcosm.build.us_runtime.h5_io import (
 )
 from microcosm.build.us_runtime.multispine_pool import pool_transfer_target_families
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 from test_support.microcosm_build.us_acs_local_esi_premiums import (
     ACS,
     ASEC_PUF,
@@ -1514,3 +1519,41 @@ def test_the_staging_h5_round_trip_keeps_the_verdicts(lane, tmp_path) -> None:
     refuse_unassigned_us_esi_premiums(loaded, consumer="ACS local release")
     again, receipt = with_acs_local_esi_premium_anchor(loaded)
     assert again is loaded and receipt["status"] == "already_on_anchor"
+
+
+# ---------------------------------------------------------------------------
+# The anchored frame is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the worked lane frame's anchored result,
+#: measured before the anchor stopped copying every table.
+_WORKED_ANCHOR_RESULT_SHA256 = (
+    "8c24d2a10a7198ec7816347235a614aa823c907776bd796821a8093bb9fef711"
+)
+
+
+def _worked_lane_frame() -> Frame:
+    """The worked lane frame, with a mass-log entry and a metadata key."""
+
+    acs = transferred_acs(
+        np.asarray([10_000.0, 5_000.0, 8_000.0]),
+        np.asarray([50_000.0, 0.0, 20_000.0]),
+        np.asarray([1.0, 1.0, 2.0]),
+    )
+    return with_receipts(pooled(_small_donor(), acs, acs_share=0.25))
+
+
+def test_the_anchored_lane_frame_shares_the_inputs_unchanged_columns() -> None:
+    frame = _worked_lane_frame()
+
+    anchored, receipt = with_acs_local_esi_premium_anchor(frame)
+
+    assert receipt["status"] == "scaled"
+    assert frame_columns_in_other_memory(anchored, frame) == {}
+    assert anchored.mass_log == frame.mass_log
+    assert anchored.metadata == frame.metadata
+
+
+def test_the_anchored_lane_frame_contents_are_unchanged() -> None:
+    anchored, _ = with_acs_local_esi_premium_anchor(_worked_lane_frame())
+
+    assert frame_contents_sha256(anchored) == _WORKED_ANCHOR_RESULT_SHA256

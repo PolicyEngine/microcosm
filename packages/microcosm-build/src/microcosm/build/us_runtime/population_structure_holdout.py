@@ -24,6 +24,10 @@ Security component. The CPS-carried split assigns each reporter's whole
 benefit to one component, so a positive count points to imputed records
 (microcosm#1214). It doesn't check entitlement exactly: SSA counts a dually
 entitled beneficiary once in Table 1 and under each benefit in Table 2.
+
+The work check compares adults aged 18–59 in one-person and multi-person
+SPM units. It excludes unknown work status from both shares and reports it
+separately. Its benchmark awaits a tabulation of public CPS ASEC records.
 """
 
 from __future__ import annotations
@@ -37,10 +41,12 @@ from types import MappingProxyType
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 # The CPS A_MARITL -> ACS B12002 status table lives in the shared constants
 # module; it stays importable from here under its name.
 from microcosm.build.cps_constants import A_MARITL_STATUS
+from microcosm.build.us_runtime.spm_universe_source import ASEC_NATIVE_UNIT_COLUMN
 
 SOCIAL_SECURITY_COMPONENTS = (
     "social_security_retirement",
@@ -234,8 +240,6 @@ def _flag(values: np.ndarray | None, shape: tuple[int, ...]) -> np.ndarray:
     """A boolean person flag that reads missing values (NaN, None, NA) as False."""
     if values is None:
         return np.zeros(shape, dtype=bool)
-    import pandas as pd
-
     return pd.Series(values).fillna(False).astype(bool).to_numpy()
 
 
@@ -271,6 +275,85 @@ def _marital_status(
     return labels, "marital-unit spouse, is_surviving_spouse, is_separated"
 
 
+def zero_weeks_by_spm_size(
+    *,
+    age: np.ndarray,
+    spm_unit_id: np.ndarray | None,
+    weights: np.ndarray,
+    worked_last_year: np.ndarray | None = None,
+    wkswork: np.ndarray | None = None,
+    spm_id_fallback: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Measure zero weeks among adults with known work status in each group.
+
+    Inputs are aligned person rows. Prefer the validated work flag on a
+    release. When only raw WKSWORK is available, validate its codes here.
+    """
+    if spm_unit_id is None:
+        return {"status": "unavailable", "reason": "Missing person_spm_unit_id."}
+    # Children and older members also determine whether an adult lives alone
+    # in their SPM unit. Multiple such units can share a household.
+    unit, ids = pd.factorize(np.asarray(spm_unit_id))
+    if (unit < 0).any():
+        return {"status": "unavailable", "reason": "Incomplete SPM membership."}
+    size = np.bincount(unit)[unit]
+    adults = (age >= 18) & (age < 60)
+
+    # org_wages validates WKSWORK before creating this flag. Never substitute
+    # weeks_worked, which hours_worked zero-fills for missing responses.
+    if worked_last_year is not None:
+        source = "worked_last_year"
+        flag = pd.Series(worked_last_year)
+        zero = flag.isin([False]).to_numpy()
+        known = zero | flag.isin([True]).to_numpy()
+    elif wkswork is not None:
+        source = "WKSWORK"
+        weeks = pd.to_numeric(pd.Series(wkswork), errors="coerce").to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        known = (weeks >= 0) & (weeks <= 52) & (weeks == np.floor(weeks))
+        zero = weeks == 0
+    else:
+        source = None
+        known = zero = np.zeros(age.shape, dtype=bool)
+
+    fallback = None
+    if spm_id_fallback is not None:
+        # One visible fallback applies to the entire unit, even if the
+        # member with the missing ID is outside the age range.
+        fallback = np.full(len(ids), np.nan)
+        np.fmax.at(fallback, unit, spm_id_fallback)
+
+    def group(mask: np.ndarray) -> dict[str, Any]:
+        denominator = mask & known
+        numerator = denominator & zero
+        unknown = mask & ~known
+        weighted_numerator = float(weights[numerator].sum())
+        weighted_denominator = float(weights[denominator].sum())
+        fallback_count = None
+        if fallback is not None:
+            flags = fallback[np.unique(unit[mask])]
+            if np.isfinite(flags).any():
+                fallback_count = int((flags == 1).sum())
+        return {
+            "weighted_numerator": weighted_numerator,
+            "weighted_denominator": weighted_denominator,
+            "share": _share(weighted_numerator, weighted_denominator),
+            "records": int(mask.sum()),
+            "numerator_records": int(numerator.sum()),
+            "denominator_records": int(denominator.sum()),
+            "unknown_work_records": int(unknown.sum()),
+            "weighted_unknown_work": float(weights[unknown].sum()),
+            "fallback_spm_units": fallback_count,
+        }
+
+    return {
+        "work_source": source,
+        "one_person": group(adults & (size == 1)),
+        "multi_person": group(adults & (size > 1)),
+    }
+
+
 def population_structure_holdout_payload(
     *,
     age: np.ndarray,
@@ -283,6 +366,10 @@ def population_structure_holdout_payload(
     marital_code: np.ndarray | None = None,
     is_surviving_spouse: np.ndarray | None = None,
     is_separated: np.ndarray | None = None,
+    spm_unit_id: np.ndarray | None = None,
+    worked_last_year: np.ndarray | None = None,
+    wkswork: np.ndarray | None = None,
+    spm_id_fallback: np.ndarray | None = None,
     release_id: str | None = None,
 ) -> dict[str, Any]:
     """Population-structure comparisons from aligned person arrays.
@@ -315,6 +402,10 @@ def population_structure_holdout_payload(
         ("marital_code", marital_code),
         ("is_surviving_spouse", is_surviving_spouse),
         ("is_separated", is_separated),
+        ("spm_unit_id", spm_unit_id),
+        ("worked_last_year", worked_last_year),
+        ("wkswork", wkswork),
+        ("spm_id_fallback", spm_id_fallback),
     ):
         if values is not None:
             arrays[name] = np.asarray(values)
@@ -476,6 +567,31 @@ def population_structure_holdout_payload(
         "enforced": False,
         "used_for_calibration": False,
         "weight_basis": "person's calibrated household_weight",
+        "zero_weeks_worked_18_59": {
+            "measure": (
+                "Adults aged 18–59 with zero weeks worked last year divided by "
+                "adults aged 18–59 with known work status, by full SPM unit size."
+            ),
+            "benchmark": None,
+            "benchmark_note": (
+                "Run python tools/benchmark_us_zero_weeks.py --person "
+                "<income-year> <CPS-ASEC-person.csv> with the following year's "
+                "survey. Use its one_person and multi_person shares."
+            ),
+            "fallback_note": (
+                "Distinct SPM units of these adults, unknown work included, with "
+                "a member whose native SPM_ID is missing, so the build used the "
+                "household partition. Null when the file has no SPM_ID column."
+            ),
+            **zero_weeks_by_spm_size(
+                age=age,
+                spm_unit_id=spm_unit_id,
+                weights=weights,
+                worked_last_year=worked_last_year,
+                wkswork=wkswork,
+                spm_id_fallback=spm_id_fallback,
+            ),
+        },
         "marital_status_65_plus": {
             "measure": marital_measure,
             "benchmark": {
@@ -543,15 +659,30 @@ def population_structure_holdout_payload(
     return payload
 
 
+def _spm_id_fallback(person: pd.DataFrame) -> np.ndarray | None:
+    """Flag people whose native ``SPM_ID`` is visibly missing.
+
+    The builder takes the household partition when a native ID is missing.
+    Which source spine a row came from is provenance this module may not
+    read (``test_us_spine_blindness``), so only visibly missing IDs count.
+    A file without the column gives no evidence either way.
+    """
+    if ASEC_NATIVE_UNIT_COLUMN not in person.columns:
+        return None
+    return person[ASEC_NATIVE_UNIT_COLUMN].isna().to_numpy()
+
+
 def population_structure_holdout_from_h5(
     dataset_path: Path | str, *, period: int, release_id: str | None = None
 ) -> dict[str, Any]:
     """Read the written release H5's person and household tables (no engine)."""
-    import pandas as pd
-
-    wanted = [
+    person_columns = [
         "person_household_id",
         "person_marital_unit_id",
+        "person_spm_unit_id",
+        ASEC_NATIVE_UNIT_COLUMN,
+        "worked_last_year",
+        "WKSWORK",
         "age",
         "A_AGE",
         "is_female",
@@ -561,20 +692,21 @@ def population_structure_holdout_from_h5(
         "is_separated",
         *SOCIAL_SECURITY_COMPONENTS,
     ]
+    household_columns = [
+        "household_id",
+        "household_weight",
+    ]
+
+    def read(store: pd.HDFStore, name: str, columns: list[str]) -> pd.DataFrame:
+        storer = store.get_storer(name)
+        if not storer.is_table:
+            return store[name]
+        available = set(storer.non_index_axes[0][1])
+        return store.select(name, columns=[c for c in columns if c in available])
+
     with pd.HDFStore(str(dataset_path), "r") as store:
-        storer = store.get_storer("person")
-        if storer.is_table:
-            available = set(storer.non_index_axes[0][1])
-            person = store.select(
-                "person", columns=[column for column in wanted if column in available]
-            )
-        else:
-            person = store["person"]
-        household = (
-            store.select("household", columns=["household_id", "household_weight"])
-            if store.get_storer("household").is_table
-            else store["household"]
-        )
+        person = read(store, "person", person_columns)
+        household = read(store, "household", household_columns)
     weight_by_household = pd.Series(
         household["household_weight"].to_numpy(dtype=np.float64),
         index=household["household_id"].to_numpy(),
@@ -598,6 +730,10 @@ def population_structure_holdout_from_h5(
         is_female=is_female,
         household_id=person["person_household_id"].to_numpy(),
         marital_unit_id=person["person_marital_unit_id"].to_numpy(),
+        spm_unit_id=optional("person_spm_unit_id"),
+        worked_last_year=optional("worked_last_year"),
+        wkswork=optional("WKSWORK"),
+        spm_id_fallback=_spm_id_fallback(person),
         components={
             name: pd.to_numeric(person[name]).fillna(0.0).to_numpy(dtype=np.float64)
             for name in SOCIAL_SECURITY_COMPONENTS
