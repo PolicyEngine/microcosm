@@ -575,7 +575,6 @@ its reason and the issues, pull requests or documents that hold the question:
 
 | Measures | References | What the row and the household measure count |
 |---|---|---|
-| `income_tax_liability_*` | microcosm#1539 | Form 1040 line 22 (A06500) against `income_tax`, which nets the refundable credits and adds the net investment income tax |
 | `net_capital_gains_returns` | [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
 | `wages_salaries_*` (amount and returns) | microcosm#1191 | The wages of Form 1040 line 1z (A00200, from W-2 box 1), which leave out traditional 401(k) and 403(b) elective deferrals, against the gross `employment_income`; the wage the engine taxes is `irs_employment_income`, net of `pre_tax_contributions`. The returns are those with a line-1z wage, the row the tax units with a positive gross wage |
 
@@ -583,8 +582,11 @@ The Schedule C, partnership and S corporation, and rental and royalty
 amounts and returns left the register when microcosm#1230 bound their rows
 to the signed concepts that the IRS columns count (microcosm#1228). The
 return count and the individuals on returns left it when microcosm#2098
-masked every SOI row to the tax units that file (microcosm#1644). Their
-district rows train. Who files is still open for refundable credits
+masked every SOI row to the tax units that file (microcosm#1644). The
+income tax liability amount and returns (`income_tax_liability_*`) left it
+when microcosm#2121 bound their rows to Form 1040 line 22, SOI's income tax
+after credits (A06500 and N06500, microcosm#1539). Their district rows
+train. Who files is still open for refundable credits
 (microcosm#1133), and it bears on how many tax units the model counts, not
 on what the rows count.
 

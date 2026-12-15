@@ -126,6 +126,11 @@ registry digests of every mode were measured again for the merge of main
 with microcosm#2121: the income tax after credits rows (A06500 and N06500)
 take Form 1040 line 22 in place of ``income_tax``. No count, role, receipt
 or population digest moves.
+The role and receipt digests of ``state_cd`` were measured again when the
+two income tax liability measures left the scored-only register
+(microcosm#1731): their 858 district rows join the draw. No count,
+registry or population digest moves, and ``full`` and ``state`` keep
+their bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -203,10 +208,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
             "c52607d5c1004f883b147008968b859b78280b7cfed9ec96ccd14da89cbeae07"
         ),
         "target_roles_sha256": (
-            "9dc50d5865957d8e51f24f2027d43616697998ed4eecdad62b190828c0df3643"
+            "fdae821e4961cbfe9108d5196a76c5b2cc2d9e68732af6efcd52293ecb717815"
         ),
         "receipts_sha256": (
-            "96ef464a7006a22b5247e684f14c8dfb8f9d72bd61d2096227a02e7188543610"
+            "35d56dd64d524eae479addc6a6dd1667be36a839abd0511f04a2a061fa914afa"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"

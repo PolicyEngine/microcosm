@@ -27,7 +27,9 @@ from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
 
-#: A register in the packaged form: measure id -> (reason, references).
+#: A register in the packaged form: measure id -> (reason, references). Its
+#: income tax entry is the packaged register's before microcosm#2121 bound
+#: the rows to Form 1040 line 22.
 REGISTER = {
     "income_tax_liability_amount": ("line 22", ("microcosm#1539",)),
     "net_capital_gains_returns": (
@@ -307,8 +309,9 @@ def test_the_packaged_register_is_read_when_none_is_given(module) -> None:
     assert set(receipt["measures"]) == set(
         US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
     )
-    # The packaged register also lists the wage returns.
-    assert receipt["scored_only_targets"] == 6
+    # The packaged register also lists the wage returns, and not the income
+    # tax amount, whose rows train since microcosm#2121.
+    assert receipt["scored_only_targets"] == 4
     assert receipt["measures"]["wages_salaries_returns"]["targets"] == 2
     for entry in receipt["measures"].values():
         assert entry["reason"]

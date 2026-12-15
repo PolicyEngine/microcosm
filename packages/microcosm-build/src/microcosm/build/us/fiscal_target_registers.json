@@ -390,20 +390,6 @@
       ],
       "entries": [
         {
-          "measure_id": "income_tax_liability_amount",
-          "reason": "IRS column A06500 is income tax after credits, Form 1040 line 22: after the nonrefundable credits, before every refundable credit, and without the Schedule 2 Part II taxes. The row binds the engine's income_tax, which nets the refundable credits and adds the net investment income tax, so the row and the household measure count different quantities. microcosm#1539 rebinds the rows to line 22.",
-          "references": [
-            "microcosm#1539"
-          ]
-        },
-        {
-          "measure_id": "income_tax_liability_returns",
-          "reason": "IRS column N06500 counts the returns with income tax after credits (Form 1040 line 22). The row counts tax units with a positive income_tax, which nets the refundable credits and adds the net investment income tax. microcosm#1539 rebinds the rows to line 22.",
-          "references": [
-            "microcosm#1539"
-          ]
-        },
-        {
           "measure_id": "net_capital_gains_returns",
           "reason": "IRS column N01000 counts the returns with a net capital gain or loss at Form 1040 line 7, distributions reported without Schedule D included. The state row is a share of the Table 1.4 control of the returns whose Schedule D nets to a gain, which the household measure (tax units with a positive capital_gains_gross) counts: the factor of the pair is 0.4203 on the pinned feed (docs/us-soi-capital-gains-concepts.md, docs/us-target-nesting.md). A district row assumes that its share of its state's line-7 returns is its share of the gain returns. The solve of 5 December 2026 met no state row of the measure within 10%.",
           "references": [

@@ -107,9 +107,11 @@ PINNED_REGISTERS = {
     # No literal before it: the district rows that never train (microcosm#1731).
     # The return count's reason said that its AGI-class rows train
     # (e6657f2e... before). Eight measures left it when microcosm#1230 and
-    # microcosm#2098 closed their gaps (c4568c3c... before).
+    # microcosm#2098 closed their gaps (c4568c3c... before), and the two
+    # income tax liability measures when microcosm#2121 bound their rows to
+    # Form 1040 line 22 (7db81d21... before).
     ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
-        "7db81d21fdad891cf5f633e61c15fab4a68113450c1311a5c29b93c95775209b"
+        "e383fdd6083cfa98f0eada88bb7812ee01bdb2bd8d3c0d19daf35aba9db0c4cd"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
