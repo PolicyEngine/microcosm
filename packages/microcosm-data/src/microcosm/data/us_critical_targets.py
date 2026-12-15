@@ -360,7 +360,7 @@ US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = (
         # 5% household sample of the build at d005d5cfe, the 2.10 million loss
         # returns fit, but the amount reached $101.2B of $183.6B (-44.9%),
         # from $51.1B at base weights. The current national release reads
-        # $62.9B (-65.8%) on the same row, so 0.60 still fails a build at
+        # $62.8B (-65.8%) on the same row, so 0.60 still fails a build at
         # that level. Back to the blanket when microcosm#2118 is fixed.
         max_abs_relative_error=0.60,
         names=("irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024",),
