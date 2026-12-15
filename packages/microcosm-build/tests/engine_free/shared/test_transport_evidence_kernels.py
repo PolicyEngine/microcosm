@@ -148,6 +148,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # from the ACS PUMS loader.
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
+        # microcosm#880: us_runtime.asec_pool carries the Census household
+        # type and reads its codes from this module.
+        "microcosm.build.us_runtime.asec_household_type",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",

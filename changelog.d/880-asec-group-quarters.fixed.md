@@ -1,0 +1,1 @@
+US bases built from the CPS ASEC now keep each household's Census type code, `HRHTYPE`, which tells group quarters apart from housing units. The SPM universe ruling is unchanged: both are in the CPS SPM sample.
