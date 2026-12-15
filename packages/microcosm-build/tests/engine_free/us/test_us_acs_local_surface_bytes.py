@@ -96,6 +96,14 @@ The count and the registry and role digests of every mode were measured
 again for the SNAP persons of microcosm#1850: each mode keeps the 51 state
 rows of the FNS average monthly SNAP persons, so it has 51 targets more.
 The receipts and the population matrix keep their bytes.
+The registry digests of ``full``, ``state`` and ``state_cd`` were measured
+again on main with two changes that move only the metadata of SOI rows
+(15 December 2026): the signed net-income rows of microcosm#1228, whose six
+measures read their model variables from one source concept, and
+microcosm#1539, whose income tax after credits rows (A06500 and N06500)
+take Form 1040 line 22 as ``income_tax_after_nonrefundable_credits`` in
+place of ``income_tax``. No count moves, and the roles, the receipts and
+the population matrix keep their bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -143,7 +151,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_160,
         "target_registry_sha256": (
-            "d271214a6a3a946e3a66565cc5cacd89e67b41046c1e24d243ec4a91ccbe325d"
+            "d57ed0e080b6b821dc70feed6f492905b980e15f5a0cbc561422a05dc16228e8"
         ),
         "target_roles_sha256": (
             "b7811eb97eaa234b9829f3fb6eac2e4c295720e9f4db6e1011da62d2e251bc94"
@@ -158,7 +166,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_173,
         "target_registry_sha256": (
-            "7b2b639f2247a807dabee8c4f96a3f5ac0fd26e8825ca4db262d60458df24074"
+            "c91ae9779e5caf9a20a614232cd2cfb4c8499897027f6618c821f97484cba242"
         ),
         "target_roles_sha256": (
             "2410773eed268e8ff8c3469d1f63e2ebef6b23e4fb3ae2e2c3988545ed7612e9"
@@ -173,7 +181,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 26_160,
         "target_registry_sha256": (
-            "d271214a6a3a946e3a66565cc5cacd89e67b41046c1e24d243ec4a91ccbe325d"
+            "d57ed0e080b6b821dc70feed6f492905b980e15f5a0cbc561422a05dc16228e8"
         ),
         "target_roles_sha256": (
             "5013d8571670cc79ed8d1c9c4604a1d322ad55ed646ff4f5b7e5c90fa49946b6"

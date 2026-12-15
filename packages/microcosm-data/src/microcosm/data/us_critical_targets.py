@@ -108,7 +108,7 @@ US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR = 0.25
 US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     USCriticalTargetFitRequirement(
         requirement_id="federal_income_tax_amount",
-        label="federal income tax liability amount",
+        label="federal income tax after nonrefundable credits (Form 1040 line 22)",
         max_abs_relative_error=0.05,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
