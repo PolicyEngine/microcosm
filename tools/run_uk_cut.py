@@ -1085,6 +1085,23 @@ def promote_command(paths: CutPaths) -> str:
     )  # fmt: skip
 
 
+def next_steps_text(paths: CutPaths, build: str) -> str:
+    """The calls that follow a published build, each made separately (printed only).
+
+    Certification into policyengine.py is policyengine.py's own
+    ``scripts/bundle.py certify-build``, run from a policyengine.py checkout
+    (``docs/national-build-runbook.md``, step 3).
+    """
+
+    return (
+        "Next, each a separate, deliberate call once it is published:\n"
+        f"  promote: {promote_command(paths)}\n"
+        "  certify in policyengine.py (from a policyengine.py checkout): "
+        "python scripts/bundle.py certify-build --country uk "
+        f"--national-build {build} --local-area-build <local-area build>"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Done-checks                                                                   #
 # --------------------------------------------------------------------------- #
@@ -2657,12 +2674,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_publish(runner, build, publish=args.publish)
         write_receipt(runner, {"build": build, "published": args.publish})
         print(f"\nbuild {build} certified and assembled; receipt {paths.receipt}")
-        print(
-            "Next, each a separate, deliberate call once it is published:\n"
-            f"  promote: {promote_command(paths)}\n"
-            "  certify in policyengine.py: tools/certify_uk_cut_in_policyengine_py.py "
-            f"--national-build {build} ..."
-        )
+        print(next_steps_text(paths, build))
         return 0
     except CutError as error:
         print(f"REFUSED: {error}", file=sys.stderr)

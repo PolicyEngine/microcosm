@@ -516,17 +516,7 @@ def with_acs_local_ssi_disability_criteria(
         filled = person[_OUTPUT].astype(object).copy()
         filled.iloc[np.flatnonzero(missing)] = derived[fill]
         updated[_OUTPUT] = filled.astype(bool) if filled.notna().all() else filled
-        result = Frame(
-            {
-                entity: updated if entity == "person" else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(person=updated)
 
     final_flags, final_present, _ = _boolean_cells(result.table("person")[_OUTPUT])
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
