@@ -84,6 +84,18 @@ def _event_summary(emitter) -> list[tuple[str, str | None, str]]:
     ]
 
 
+def _step_end(emitter, step: str, status: str) -> dict:
+    """The one event that ended ``step`` with ``status``."""
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == step
+        and event["status"] == status
+    ]
+    return ended
+
+
 def _arrange_unusable_emitter(monkeypatch, tmp_path: Path) -> None:
     """The adapter's own start, looking for an emitter command that is missing."""
 
@@ -1026,6 +1038,20 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         ("stage", "fetch_acs_sources", "failed"),
         ("run", "failed", "failed"),
     ]
+    # Tracker task 3.1 · 1: the adapter ends each step itself, the failing
+    # one too, so both ends carry the step's figures, and the failing step's
+    # end keeps the failure's details.
+    assert set(FIGURE_NAMES) <= set(
+        _step_end(emitter, "load_donor", "completed")["details"]
+    )
+    failed = _step_end(emitter, "fetch_acs_sources", "failed")["details"]
+    assert set(FIGURE_NAMES) <= set(failed)
+    assert (failed["error_type"], failed["failed_during"]) == (
+        "OSError",
+        "fetch_acs_sources",
+    )
+    [run_failure] = [event for event in emitter.events if event["event_type"] == "run"]
+    assert run_failure["details"]["failed_during"] == "fetch_acs_sources"
 
 
 def test_each_acs_staging_step_s_end_carries_its_memory_and_cpu_figures(
@@ -1049,11 +1075,5 @@ def test_each_acs_staging_step_s_end_carries_its_memory_and_cpu_figures(
         ("run", "complete", "completed"),
     ]
     for step in ACS_STAGING_STEPS:
-        [ended] = [
-            event
-            for event in emitter.events
-            if event["event_type"] == "stage"
-            and event["stage_id"] == step
-            and event["status"] == "completed"
-        ]
+        ended = _step_end(emitter, step, "completed")
         assert set(FIGURE_NAMES) <= set(ended["details"]), step
