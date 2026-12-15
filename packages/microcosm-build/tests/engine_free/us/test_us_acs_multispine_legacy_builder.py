@@ -317,6 +317,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # What build_optional_acs_multispine records for the shared transfer's
     # tax-scale predictors (microcosm#2022).
     tax_scale_receipt = {"issue": "microcosm#2022", "sources": ["invented"]}
+    # What build_optional_acs_multispine records for the asset call that reads
+    # household SNAP receipt (microcosm#1712).
+    snap_asset_receipt = {"issue": "microcosm#1712", "fits": 1}
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
@@ -467,6 +470,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 "acs_local_work_disability": work_disability_receipt,
                 "acs_local_income_transfer": income_receipt,
                 "acs_local_tax_scale_predictors": tax_scale_receipt,
+                "acs_local_snap_asset_predictors": snap_asset_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
                 "acs_local_status_inputs": status_receipt,
                 "acs_local_se_health_premiums": se_health_receipt,
@@ -525,6 +529,22 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             passed=True,
             failures=(),
             details={"review_bar": 0.1},
+        )
+
+    def fake_snap_asset_donor(frame):
+        assert frame is base
+        order.append("snap_asset_donor")
+
+    def fake_snap_asset_gate(frame, *, receipt, target_families):
+        assert frame is labelled
+        assert receipt is snap_asset_receipt
+        assert target_families is transfer_plan
+        order.append("snap_asset_gate")
+        return GateResult(
+            name="acs_local_snap_asset_predictors_signal",
+            passed=True,
+            failures=(),
+            details={"threshold": 3000.0},
         )
 
     def fake_sipp_load(path, *, time_period):
@@ -698,6 +718,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     )
     monkeypatch.setattr(
         builder, "acs_local_tax_scale_predictor_signal_gate", fake_tax_scale_gate
+    )
+    monkeypatch.setattr(builder, "require_acs_snap_asset_donor", fake_snap_asset_donor)
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", fake_snap_asset_gate
     )
     monkeypatch.setattr(
         builder,
@@ -911,6 +935,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "wic_take_up": True,
         "semp_covers_partnership_income": True,
         "tax_scale_predictors": True,
+        "snap_asset_predictors": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -930,6 +955,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # the ESI premium donor is qualified first, and its gates run last,
     # before the H5 is written.
     assert order == [
+        "snap_asset_donor",
         "esi_premium_donor",
         "sipp_load",
         "filing_load",
@@ -942,6 +968,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "work_disability_gate",
         "income_gate",
         "tax_scale_gate",
+        "snap_asset_gate",
         "ssi_disability",
         "ssi_disability_gate",
         "voluntary_filing",
@@ -1012,6 +1039,15 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "passed": True,
         "failures": [],
         "details": {"review_bar": 0.1},
+    }
+    # microcosm#1712: the asset call's receipt and its structural gate, graded
+    # on the declared plan whose shared family drew the three assets first.
+    assert summary["acs_local_snap_asset_predictors"] == snap_asset_receipt
+    assert summary["acs_local_snap_asset_predictors_gate"] == {
+        "name": "acs_local_snap_asset_predictors_signal",
+        "passed": True,
+        "failures": [],
+        "details": {"threshold": 3000.0},
     }
     assert captured["ssi_donor_base"] is base
     assert captured["sipp_load"] == (sipp_path, 2024)
@@ -1184,6 +1220,7 @@ def test_esi_premium_donor_is_qualified_before_fetch(
     # premium qualification only.
     monkeypatch.setattr(builder, "_require_immigration_donor", lambda *_a, **_k: None)
     monkeypatch.setattr(builder, "_require_income_donor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_require_snap_asset_donor", lambda *_a: None)
     monkeypatch.setattr(builder, "_require_ssi_disability_donor", lambda *_a: None)
 
     def must_not_load_sipp(*_args, **_kwargs):
@@ -1462,6 +1499,67 @@ def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:
     assert entries["acs_local_tax_scale_predictors"] is receipt
     assert entries["acs_local_tax_scale_predictors_gate"]["passed"] is True
     assert graded == [plan, plan]
+
+
+def test_snap_asset_predictor_gate_failures_abort_staging(monkeypatch) -> None:
+    """microcosm#1712: no receipt, or a failed gate, never reaches the audit."""
+
+    builder = _load_builder_module()
+    plan = {"person": {"model_required_numeric": ("bank_account_assets",)}}
+    without = builder.AcsMultispineResult(frame=_frame(), provenance={})
+    with pytest.raises(
+        SystemExit, match=r"no SNAP asset predictor receipt \(microcosm#1712\)"
+    ):
+        builder._require_local_snap_asset_predictors(without, plan=plan)
+
+    receipt = {"issue": "microcosm#1712"}
+    result = builder.AcsMultispineResult(
+        frame=_frame(), provenance={"acs_local_snap_asset_predictors": receipt}
+    )
+    graded: list[object] = []
+
+    def gate(passed):
+        def grade(frame, *, receipt, target_families):
+            graded.append(target_families)
+            return GateResult(
+                name="acs_local_snap_asset_predictors_signal",
+                passed=passed,
+                failures=() if passed else ("invented: drawn again on 1 of 2.",),
+            )
+
+        return grade
+
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", gate(False)
+    )
+    with pytest.raises(
+        SystemExit,
+        match="Local staging SNAP asset predictor gate failed: invented: drawn",
+    ):
+        builder._require_local_snap_asset_predictors(result, plan=plan)
+
+    monkeypatch.setattr(
+        builder, "acs_local_snap_asset_predictor_signal_gate", gate(True)
+    )
+    entries = builder._require_local_snap_asset_predictors(result, plan=plan)
+    assert entries["acs_local_snap_asset_predictors"] is receipt
+    assert entries["acs_local_snap_asset_predictors_gate"]["passed"] is True
+    assert graded == [plan, plan]
+
+
+def test_donor_without_snap_receipt_fails_before_fetch() -> None:
+    """microcosm#1712: the asset call reads the donor's receives_snap; a donor
+    without it stops R1 before any fetch or fit."""
+
+    builder = _load_builder_module()
+    with pytest.raises(
+        SystemExit,
+        match=r"SNAP receipt predictor \(microcosm#1712\): .*carry no 'receives_snap'",
+    ):
+        builder._require_snap_asset_donor(_frame())
+    donor = _frame()
+    spm = donor.table("spm_unit").assign(receives_snap=[True, False])
+    builder._require_snap_asset_donor(donor.replace_tables(spm_unit=spm))
 
 
 def test_dense_donor_coverage_grades_each_call_on_its_rows(monkeypatch) -> None:
@@ -3016,6 +3114,7 @@ def test_donor_without_work_experience_fails_before_fetch(
     # work-experience preflight only.
     monkeypatch.setattr(builder, "_require_immigration_donor", lambda *_a, **_k: None)
     monkeypatch.setattr(builder, "_require_income_donor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_require_snap_asset_donor", lambda *_a: None)
     monkeypatch.setattr(builder, "_require_ssi_disability_donor", lambda *_a: None)
 
     def must_not_fetch(*_args, **_kwargs):

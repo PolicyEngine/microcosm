@@ -332,6 +332,13 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # families' call; tag-free (it selects donor rows through
         # resolve_acs_donor_channel). Outside the registry.
         "acs_local_tax_scale_predictors.py",
+        # Local-lane SNAP asset call of the shared transfer (#1712): the three
+        # liquid assets drawn again on the ACS-only frame after the shared
+        # calls, in a family that also reads household SNAP receipt (donor
+        # receives_snap, ACS FS) from temporary columns its result drops;
+        # tag-free (it selects donor rows through resolve_acs_donor_channel).
+        # Outside the registry.
+        "acs_local_snap_asset_predictors.py",
         # Local-lane voluntary-filing fill of ACS tax units with the donor's
         # SIPP model (#1720); outside the registry.
         "acs_local_voluntary_filing.py",

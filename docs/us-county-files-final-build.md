@@ -173,6 +173,11 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   by spine and by state (microcosm#2022). The summary carries both
   (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
   them needs a flag.
+- R1 then draws the ACS rows' bank, bond and stock assets again, in a call of
+  their own that reads household SNAP receipt: the donor's `receives_snap`
+  and the ACS `FS` answer (microcosm#1712). It checks the donor's
+  `receives_snap` in its first minutes, and the summary carries the call's
+  receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
 
 ### Step 2: the two checks
 
