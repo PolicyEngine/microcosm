@@ -34,6 +34,7 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "candidate",
         "ledger_facts",
         "age_targets",
+        "soi_population",
         "allow_unaged_dollar_targets",
         "congressional_district_vintage_crosswalk",
         "maximum_microsim_batch_size",
@@ -501,6 +502,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
     score_slice = module._score_household_slice
 
     def record_slice(slice_frame, chunk_specs, positions, **options):
+        assert options["soi_population"] == "all-tax-units"
         scored_households.append(
             slice_frame.table("household")["household_id"].tolist()
         )
@@ -519,6 +521,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
             workers=2,
             worker_max_slices=2,
             worker_memory_cap_bytes=6 * 2**30,
+            soi_population="all-tax-units",
         )
     )
 
@@ -539,6 +542,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
             chunk_loss_weights=yardstick.loss_weights[chunk_index : chunk_index + 1],
             artifact_name="fixture",
             chunk_label=f"chunk {chunk_index + 1}/2",
+            soi_population="all-tax-units",
             maximum_microsim_batch_size=2,
         )
         for field in ("estimates", "targets", "scales"):
@@ -1723,8 +1727,13 @@ def test_sequential_cli_matches_origin_main_household_scoring(
     monkeypatch.setattr(module, "_fiscal_rows_and_aggregate", capture_estimates)
     json_documents = []
     markdown_documents = []
+
+    def baseline(*args, soi_population, **kwargs):
+        assert soi_population == "filers"
+        return origin_main_scorer(*args, **kwargs)
+
     for label, scorer in (
-        ("origin-main", origin_main_scorer),
+        ("origin-main", baseline),
         ("branch", branch_scorer),
     ):
         monkeypatch.setattr(module, "_score_chunk_household_sliced", scorer)
@@ -1895,3 +1904,44 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
         "lower_absolute_relative_error": "incumbent",
     }
     assert payload["terminal_battery"]["head_to_head_comparable"] is True
+
+
+@pytest.mark.parametrize("population", ["filers", "all-tax-units"])
+def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
+    monkeypatch, tmp_path, capsys, population
+):
+    module = _load_head_to_head_module()
+    _parallel_fixture(module, monkeypatch)
+    seen = []
+    materialize = module.release._materialize_target_frame_and_rows
+
+    def capture(frame, specs, **kwargs):
+        seen.append(kwargs["soi_population"])
+        return materialize(frame, specs, **kwargs)
+
+    monkeypatch.setattr(module.release, "_materialize_target_frame_and_rows", capture)
+    prefix = tmp_path / "score"
+    args = [
+        "--incumbent",
+        "/fixture/incumbent.h5",
+        "--candidate",
+        "/fixture/candidate.h5",
+        "--ledger-facts",
+        "/fixture/feed",
+        "--out-prefix",
+        str(prefix),
+        "--congressional-district-vintage-crosswalk",
+        "/fixture/crosswalk.parquet",
+    ]
+    if population != "filers":
+        args.extend(["--soi-population", population])
+    assert module.main(args) == 0
+    assert seen == [population] * 4
+    assert (
+        json.loads(prefix.with_suffix(".json").read_text())["yardstick"][
+            "soi_population"
+        ]
+        == population
+    )
+    assert population in prefix.with_suffix(".md").read_text()
+    assert json.loads(capsys.readouterr().out)["soi_population"] == population

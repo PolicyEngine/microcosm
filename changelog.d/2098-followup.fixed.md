@@ -1,0 +1,1 @@
+US fiscal scorers and the CTC line 19 audit now report their IRS SOI population and can include all tax units for older files that lack filing inputs. Recertification rejects invalid materializer versions, and the county AGI pre-check can verify the R2 feed hash.

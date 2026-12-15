@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import json
 import pickle
 import sys
 from types import SimpleNamespace
@@ -397,3 +398,171 @@ def test_export_audit_evaluates_targets_no_row_holds_on_the_staged_columns(
             (*specs, _ROW_MEASURE_WITH_A_STAGED_FILTER),
             maximum_microsim_batch_size=2,
         )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_fiscal_soi_population(monkeypatch, tmp_path, capsys, legacy):
+    from microcosm.calibrate.hierarchy import (
+        CalibrationHierarchy,
+        HierarchyCategory,
+        HierarchyGeography,
+        HierarchyNode,
+    )
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as helpers,
+    )
+
+    target = dataclasses.replace(
+        helpers._soi("returns", "count"),
+        hierarchy=CalibrationHierarchy(
+            provider=HierarchyNode("irs_soi", "IRS SOI"),
+            category=HierarchyCategory("irs_soi.returns", "Returns", "irs_soi"),
+            geography=HierarchyGeography("0100000US", "United States", "country"),
+            dimensions=(),
+            target=HierarchyNode("returns", "Returns"),
+        ),
+    )
+    scorer = _load_tool("score_us_fiscal_targets")
+    release = scorer.release
+    frame = _nested_frame()
+    _stub_scorer_inputs(release, monkeypatch, frame)
+    _install_fake_engine(release, monkeypatch, reform_specs=())
+    monkeypatch.setattr(
+        release,
+        "compile_us_fiscal_target_registry",
+        lambda *args, **kwargs: TargetRegistry([target], country="us"),
+    )
+    original = helpers._record_value
+
+    def value(variable, record_id):
+        if variable == "files_return_for_aca_ptc":
+            return record_id == 11
+        return original(variable, record_id)
+
+    monkeypatch.setattr(helpers, "_record_value", value)
+    monkeypatch.setattr(
+        scorer, "_load_legacy_pe_flat_frame", lambda path: (frame, {"flat": True})
+    )
+    args = dict(
+        h5=tmp_path / "base.h5",
+        ledger_facts=tmp_path / "facts.jsonl",
+        congressional_district_vintage_crosswalk=tmp_path / "crosswalk.parquet",
+        legacy_pe_flat_h5=legacy,
+    )
+    result, _, compilation, _ = scorer.score_frame(**args)
+    assert result.diagnostics[0].final_estimate == 1
+    assert compilation["soi_population"] == "filers"
+    frame = frame.replace_tables(
+        tax_unit=frame.table("tax_unit").drop(
+            columns=["would_file_taxes_voluntarily", *helpers.ACA_INPUTS]
+        )
+    )
+    monkeypatch.setattr(release, "_load_frame", lambda path: frame)
+    with pytest.raises(
+        RuntimeError,
+        match="would_file_taxes_voluntarily.*--soi-population all-tax-units",
+    ):
+        scorer.score_frame(**args)
+    result, _, compilation, _ = scorer.score_frame(
+        **args, soi_population="all-tax-units"
+    )
+    assert result.diagnostics[0].final_estimate == 2 + 2 + 3 + 4 * 3 + 5
+    assert compilation["soi_population"] == "all-tax-units"
+
+    argv = [
+        "score",
+        "--h5",
+        str(args["h5"]),
+        "--ledger-facts",
+        str(args["ledger_facts"]),
+        "--congressional-district-vintage-crosswalk",
+        str(args["congressional_district_vintage_crosswalk"]),
+        "--no-target-materialization-cache",
+        "--out",
+        str(tmp_path),
+        "--soi-population",
+        "all-tax-units",
+    ]
+    if legacy:
+        argv.append("--legacy-pe-flat-h5")
+    monkeypatch.setattr(sys, "argv", argv)
+    capsys.readouterr()
+    scorer.main()
+    summary = json.loads((tmp_path / "score_summary.json").read_text())
+    diagnostics = json.loads((tmp_path / "calibration_diagnostics.json").read_text())
+    assert summary["soi_population"] == "all-tax-units"
+    assert (
+        diagnostics["build"]["target_compilation"]["soi_population"] == "all-tax-units"
+    )
+    assert json.loads(capsys.readouterr().out) == summary
+
+
+@pytest.mark.parametrize(
+    "population,total,count", [("filers", 50, 2), ("all-tax-units", 950, 3)]
+)
+def test_ctc_audit_soi_population(
+    monkeypatch, tmp_path, capsys, population, total, count
+):
+    import pandas as pd
+
+    audit = _load_tool("audit_us_ctc_line19_proxies")
+    frame = _nested_frame()
+    ids = frame.table("tax_unit").tax_unit_id.to_numpy()
+    if population == "all-tax-units":
+        frame = frame.replace_tables(
+            tax_unit=frame.table("tax_unit").drop(
+                columns="would_file_taxes_voluntarily"
+            )
+        )
+    monkeypatch.setattr(audit, "_load_frame", lambda path: frame)
+    monkeypatch.setattr(audit, "_dataset_from_frame", lambda frame: frame)
+    system = SimpleNamespace(variables={"files_return_for_aca_ptc", "ctc"})
+
+    def calculate(variable, period):
+        if variable == "files_return_for_aca_ptc":
+            assert population == "filers"
+            return ids == 20
+        return np.select([ids == 10, ids == 20], [900, 25])
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(
+            Microsimulation=lambda dataset: SimpleNamespace(
+                tax_benefit_system=system, calculate=calculate
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        audit,
+        "_target_rows",
+        lambda path: [
+            dict(group="all", measure_id=measure, target=1, agi_lower=0, agi_upper=1000)
+            for measure in ("ctc_amount", "ctc_claims")
+        ],
+    )
+    argv = [
+        "audit",
+        "--base-h5",
+        "base.h5",
+        "--ledger-facts",
+        "facts",
+        "--out-dir",
+        str(tmp_path),
+    ]
+    if population != "filers":
+        argv.extend(["--soi-population", population])
+    monkeypatch.setattr(sys, "argv", argv)
+    audit.main()
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert [
+        row["estimate"] for row in summary["national"] if row["proxy"] == "full_ctc"
+    ] == [total, count]
+    assert summary["soi_population"] == population
+    assert population in capsys.readouterr().out
+    for path in summary["outputs"].values():
+        rows = pd.read_csv(path)
+        assert set(rows.soi_population) == {population}
+    components = pd.read_csv(summary["outputs"]["components_csv"])
+    ctc = components.loc[components.variable == "ctc"].iloc[0]
+    assert (ctc.weighted_amount, ctc.weighted_positive_count) == (total, count)

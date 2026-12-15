@@ -947,7 +947,9 @@ def _combine(release_dir, **overrides):
     return recert.combine_drift(**arguments)
 
 
-@pytest.mark.parametrize("version, masked", [(None, False), (13, False), (14, True)])
+@pytest.mark.parametrize(
+    "version, masked", [(None, False), (0, False), (13, False), (14, True)]
+)
 def test_drift_uses_the_parents_soi_population(candidate, version, masked):
     release_dir, _ = candidate
     path = release_dir / "calibration_diagnostics.json"
@@ -1844,3 +1846,15 @@ def test_fetch_parent_reads_a_build_folder_parent_at_main(
         artifact_root=output / "artifacts",
         require_certification_record=False,
     )
+
+
+@pytest.mark.parametrize("version", ["14", None, True, False, 14.0, -1])
+def test_drift_refuses_invalid_parent_materializer_version(version):
+    diagnostics = {
+        "build": {
+            "target_compilation": {"materializer_version": version},
+        }
+    }
+    with pytest.raises(ValueError, match="parent-123.*materializer_version") as exc:
+        recert.drift_metric_definitions(diagnostics, parent_id="parent-123")
+    assert repr(version) in str(exc.value)

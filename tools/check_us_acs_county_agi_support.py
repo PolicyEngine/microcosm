@@ -558,10 +558,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="R2 ledger feed to fill staging take-up inputs before checking AGI.",
     )
     parser.add_argument(
+        "--expect-feed-sha256",
+        help="Require --feed to match the SHA-256 pinned for R2.",
+    )
+    parser.add_argument(
         "--seed", type=int, help="R2 build seed for take-up (default 0)."
     )
     parser.add_argument("--out", type=Path, help="JSON report path.")
     args = parser.parse_args(argv)
+    if args.expect_feed_sha256 is not None and args.feed is None:
+        parser.error("--expect-feed-sha256 requires --feed")
     if args.seed is not None and args.feed is None:
         parser.error("--seed requires --feed")
     if args.seed is None:
@@ -640,17 +646,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             "fills need its reviewed_engine_input_nulls register."
         )
     release = _release_tool()
+    feed_sha256 = (
+        release._sha256(county_surface.feed_path(args.feed))
+        if args.feed is not None
+        else None
+    )
+    if args.expect_feed_sha256 is not None and feed_sha256 != args.expect_feed_sha256:
+        raise SystemExit(
+            f"feed sha256 mismatch for {args.feed}. Expected {args.expect_feed_sha256}, "
+            f"got {feed_sha256}."
+        )
     frame = release._load_staging_frame(args.h5)
-    feed_sha256 = None
     if args.feed is not None:
-        feed_sha256 = release._sha256(args.feed)
         # As in R2, assign take-up on the whole frame before the AGI chunks.
-        compiled = release._compiled_fiscal_registry(args.feed)
+        # Use R2's surface compiler. Take-up reads the full registry before
+        # selection and needs only the main feed, not county or ladder rows.
+        surface = release.state_admin_surface(
+            args.feed, ["medicaid", release.ACA_FAMILY]
+        )
+        compiled = (surface.compiled_registry, surface.ri_substitutions)
         ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
             args.feed, compiled=compiled
         )
         aca = release.acs_local_aca_take_up_targets(args.feed, compiled=compiled)
-        del compiled
+        del compiled, surface
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
         frame, _ = release._with_local_ssi_medicaid_take_up(
             frame,
@@ -699,6 +718,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "agi_engine": engine,
             "feed": str(args.feed) if args.feed is not None else None,
             "feed_sha256": feed_sha256,
+            "expect_feed_sha256": args.expect_feed_sha256,
             "seed": args.seed if args.feed is not None else None,
             "minimum_support": (
                 None

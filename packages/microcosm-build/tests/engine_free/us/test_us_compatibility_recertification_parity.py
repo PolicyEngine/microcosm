@@ -280,15 +280,9 @@ def test_batch_scorer_scores_cms_aca_outlays_and_recipients_matching_release_too
     assert recipients == pytest.approx(release_recipients)
 
 
-@pytest.mark.parametrize(
-    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
-)
-def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
-    from dataclasses import asdict
-
+def _soi_scorer(tool, missing=None):
     from test_support.microcosm_build.us_batched_target_materialization import (
         _nested_frame,
-        _soi,
     )
 
     frame = _nested_frame()
@@ -306,6 +300,8 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
             for entity, table in tables.items()
         },
         "adjusted_gross_income": ids,
+        "ctc": np.select([ids == 10, ids == 11, ids == 20], [900, 100, 200]),
+        "ctc_limiting_tax_liability": np.where(ids == 20, 150, 1000),
         "files_return_for_aca_ptc": np.isin(ids, [11, 20]),
         "tax_unit_itemizes": np.isin(ids, [10, 11]),
     }
@@ -318,7 +314,39 @@ def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
         tax_benefit_system=SimpleNamespace(variables=variables),
         calculate=lambda name, period: arrays[name],
     )
-    scorer = recertification_tool._BatchScorer(simulation, tables)
+    return tool._BatchScorer(simulation, tables)
+
+
+def test_batch_scorer_masks_nonfilers_before_weighting_ctc(recertification_tool):
+    from dataclasses import asdict
+
+    scorer = _soi_scorer(recertification_tool)
+    metric = recert.DriftMetric(
+        metric_id="ctc",
+        label="CTC",
+        entity="tax_unit",
+        variables=("ctc", "ctc_limiting_tax_liability"),
+        statistic=recert.STATISTIC_SUM,
+        unit="USD",
+        combine="nonrefundable_ctc",
+        filers_only=True,
+    )
+    # Nonfiler 10 shares a household with filer 11. Unit 20 has weight 2.
+    assert scorer.total(asdict(metric)) == 100 + 2 * 150
+    assert scorer.total({**asdict(metric), "filers_only": False}) == 900 + 100 + 2 * 150
+
+
+@pytest.mark.parametrize(
+    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+)
+def test_drift_masks_only_soi_rows_to_filers(recertification_tool, missing):
+    from dataclasses import asdict
+
+    from test_support.microcosm_build.us_batched_target_materialization import (
+        _soi,
+    )
+
+    scorer = _soi_scorer(recertification_tool, missing)
     headline = next(
         m
         for m in recert.HEADLINE_METRICS

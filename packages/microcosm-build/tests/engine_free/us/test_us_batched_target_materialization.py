@@ -54,7 +54,8 @@ def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+    "missing",
+    ["files_return_for_aca_ptc", "would_file_taxes_voluntarily", *helpers.ACA_INPUTS],
 )
 def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     builder = _load_builder_module()

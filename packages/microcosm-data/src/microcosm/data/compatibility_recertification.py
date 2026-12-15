@@ -1821,11 +1821,22 @@ def require_soi_filer_inputs(system, tax_units) -> None:
             f"IRS SOI targets require the engine variable {SOI_FILER_VARIABLE} "
             "(microcosm#1644)."
         )
-    if "would_file_taxes_voluntarily" not in tax_units.columns:
-        raise RuntimeError(
-            "IRS SOI targets require would_file_taxes_voluntarily in the "
-            "tax_unit table (microcosm#1644)."
-        )
+    # effective_takes_up_aca reads the static flag, draw and reference
+    # anchors. An absent draw would silently disable price response.
+    for column in (
+        "would_file_taxes_voluntarily",
+        "takes_up_aca_if_eligible",
+        "aca_take_up_draw",
+        "aca_take_up_reference_probability",
+        "aca_take_up_reference_net_premium_share",
+        "aca_take_up_reference_coshare",
+    ):
+        if column not in tax_units.columns:
+            raise RuntimeError(
+                f"IRS SOI targets require {column} in the tax_unit table "
+                "(microcosm#1644). To score an older artifact with a read-only "
+                "scorer, use --soi-population all-tax-units."
+            )
 
 
 def mask_soi_metric(metric, values, simulation, tables):
@@ -1955,7 +1966,9 @@ def _soi_row_metric(
     )
 
 
-def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
+def drift_metric_definitions(
+    calibration_diagnostics: Mapping, *, parent_id: str | None = None
+) -> dict:
     """Every scored metric, derived from the parent's diagnostics and this module.
 
     ``soi_population`` records which units enter the SOI rows. The metrics
@@ -1979,6 +1992,19 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
     build = _mapping(calibration_diagnostics.get("build"))
     compilation = _mapping(build.get("target_compilation"))
     version = compilation.get("materializer_version", 0)
+    if type(version) is not int or version < 0:
+        parent = (
+            parent_id
+            or build.get("build_id")
+            or build.get("release_id")
+            or build.get("base_dataset_sha256")
+            or "(unidentified)"
+        )
+        raise ValueError(
+            f"Parent {parent} calibration_diagnostics.json "
+            "build.target_compilation.materializer_version must be a non-negative "
+            f"integer, got {version!r}."
+        )
     filers_only = version >= SOI_FILER_MATERIALIZER_VERSION
     metrics = list(HEADLINE_METRICS)
     unscored = []
@@ -2160,6 +2186,7 @@ def _relative(value: float, reference: float | None) -> float | None:
 
 def combine_drift(
     *,
+    parent_id: str | None = None,
     calibration_diagnostics: Mapping,
     dataset_sha256: str,
     baseline: Mapping,
@@ -2185,7 +2212,7 @@ def combine_drift(
     embedded documents.
     """
 
-    definitions = drift_metric_definitions(calibration_diagnostics)
+    definitions = drift_metric_definitions(calibration_diagnostics, parent_id=parent_id)
     spm = _mapping(
         _mapping(calibration_diagnostics.get("build")).get("post_export_scoring")
     ).get("spm")
@@ -2405,6 +2432,7 @@ def drift_summary(drift: Mapping) -> dict:
 def drift_from_scores(
     drift: Mapping,
     *,
+    parent_id: str | None = None,
     calibration_diagnostics: Mapping,
     dataset_sha256: str,
     diagnostics_sha256: str,
@@ -2422,6 +2450,7 @@ def drift_from_scores(
 
     scores = _mapping(drift.get("scores"))
     return combine_drift(
+        parent_id=parent_id,
         calibration_diagnostics=calibration_diagnostics,
         dataset_sha256=dataset_sha256,
         baseline=_mapping(scores.get("baseline")),
@@ -3025,6 +3054,7 @@ def _check_certified_compatibility(
     try:
         expected_drift = drift_from_scores(
             drift,
+            parent_id=parent_build_id(report["parent"]),
             calibration_diagnostics=diagnostics,
             dataset_sha256=str(_mapping(report.get("dataset")).get("sha256")),
             diagnostics_sha256=sha256_file(
@@ -3137,6 +3167,7 @@ def certify_recertification(
     changes = receipt["stored_inputs"]["column_changes"]
     diagnostics = json.loads((release_dir / "calibration_diagnostics.json").read_text())
     drift = combine_drift(
+        parent_id=parent_build_id(report["parent"]),
         calibration_diagnostics=diagnostics,
         dataset_sha256=report["dataset"]["sha256"],
         baseline=json.loads(Path(baseline_scores).read_text()),

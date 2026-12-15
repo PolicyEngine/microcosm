@@ -726,7 +726,12 @@ def score_candidate(
         raise ValueError(
             "The parent's diagnostics record no post-export SPM selection to score under"
         )
-    definitions = recert.drift_metric_definitions(diagnostics)
+    definitions = recert.drift_metric_definitions(
+        diagnostics,
+        parent_id=recert.parent_build_id(report["parent"])
+        if "parent" in report
+        else None,
+    )
     tables = stored_inputs.h5_stored_tables(h5)
     engine = stored_inputs.installed_us_engine()
     changes = recert.stored_column_changes(

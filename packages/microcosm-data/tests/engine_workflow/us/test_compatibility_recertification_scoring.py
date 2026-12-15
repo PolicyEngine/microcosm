@@ -67,6 +67,10 @@ def _write_h5(path):
                 # Unit 2 files voluntarily on Social Security alone.
                 "would_file_taxes_voluntarily": [False, True, False, False],
                 "takes_up_aca_if_eligible": [False, False, True, False],
+                "aca_take_up_draw": -1.0,
+                "aca_take_up_reference_probability": 1.0,
+                "aca_take_up_reference_net_premium_share": 0.0,
+                "aca_take_up_reference_coshare": 0.0,
                 "filing_status_input": ["JOINT", "SINGLE", "SINGLE", "SINGLE"],
             }
         ),

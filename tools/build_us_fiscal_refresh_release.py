@@ -10975,10 +10975,22 @@ def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
     )
 
 
+def _soi_population_mask(frame, simulation, system, soi_population: str) -> np.ndarray:
+    if soi_population == "all-tax-units":
+        return np.ones(frame.n("tax_unit"), dtype=bool)
+    if soi_population != "filers":
+        raise ValueError(f"Unknown SOI population {soi_population!r}")
+    recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
+    return np.asarray(
+        _calculate_array(simulation, recert.SOI_FILER_VARIABLE), dtype=bool
+    )
+
+
 def _base_simulation_household_columns(
     frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     simulation,
     system,
 ) -> dict[str, np.ndarray]:
@@ -11000,9 +11012,8 @@ def _base_simulation_household_columns(
 
     soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
     if soi_specs:
-        recert.require_soi_filer_inputs(system, frame.table("tax_unit"))
-        soi_filers = np.asarray(
-            _calculate_array(simulation, recert.SOI_FILER_VARIABLE), dtype=bool
+        soi_population_mask = _soi_population_mask(
+            frame, simulation, system, soi_population
         )
 
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
@@ -11287,7 +11298,7 @@ def _base_simulation_household_columns(
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = soi_filers & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = soi_population_mask & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]
@@ -11413,6 +11424,7 @@ def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
@@ -11485,6 +11497,7 @@ def _materialize_base_simulation_rows(
             batch_columns = _base_batch_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 system=system,
                 microsimulation_cls=microsimulation_cls,
                 batch=batch,
@@ -11568,6 +11581,7 @@ def _base_batch_household_columns(
     batch_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     batch: int,
@@ -11596,6 +11610,7 @@ def _base_batch_household_columns(
             batch_columns = _base_simulation_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 simulation=batch_simulation,
                 system=system,
             )
@@ -12284,6 +12299,7 @@ def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_materialization_cache_dir: Path | None = None,
     target_materialization_cache_context: Mapping[str, object] | None = None,
@@ -12315,6 +12331,10 @@ def _materialize_target_frame_and_rows(
     report. The frame, the rows, the registry and the rest of the record are
     the same either way.
     """
+    # Scorers partition their own work. The release compilation pool always
+    # uses the filing population, including its serial fallback.
+    if target_compilation_workers is not None and soi_population != "filers":
+        raise ValueError("Release target compilation requires SOI filers.")
     if (
         target_materialization_cache_dir is not None
         and target_materialization_cache_context is None
@@ -12377,6 +12397,7 @@ def _materialize_target_frame_and_rows(
         base_simulation_batching, jct_reform_families_simulated = _compile_targets_here(
             base_frame,
             target_specs,
+            soi_population=soi_population,
             requested_reforms=requested_reforms,
             cache=cache,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -12481,6 +12502,7 @@ def _compile_targets_here(
     base_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     requested_reforms: tuple[SimpleTaxExpenditureReform, ...],
     cache: _ReformIncomeTaxCache,
     maximum_microsim_batch_size: int | None,
@@ -12501,6 +12523,7 @@ def _compile_targets_here(
     whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
+        soi_population=soi_population,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
