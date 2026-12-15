@@ -299,6 +299,8 @@ _NESTING_HELD: Mapping[str, str] = {
             "uc_take_up",
             "uc_legacy_closure_take_up",
             "pension_credit_take_up",
+            # The TV licence draw (microcosm#2040).
+            "tv_licence_holding",
             "child_benefit_take_up",
             "uc_deduction_attributes",
         ),

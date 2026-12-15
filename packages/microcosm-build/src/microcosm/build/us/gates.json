@@ -1,7 +1,7 @@
 {
   "version": 1,
   "country": "us",
-  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. PR 2 of 4 runs them in shadow: each US tool still gates as it did, evaluates the declared entry beside each gate on the same evidence, and records a verdict difference in its comparison file with a warning, while today's gates still decide the run's exit. A threshold the gate reads from a module constant is declared at today's value and pinned equal to that constant until the flip makes this file the only source; one the gate takes as a keyword is routed from here. Waivers stay the tools' --allow-* flags, which the shadow records by entry id. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
+  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. Once a tool has switched, the battery decides its scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. A tool that has not switched runs its scope in shadow: its own gates still decide the run's exit, and it records where the battery's verdict differs. docs/gate-battery-contract.md names the tools that have switched, and any stop a switched tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
   "phases": [
     "preflight",
     "assembled",
@@ -794,7 +794,12 @@
         ],
         "sld_min_share": 0.95
       },
-      "notes": "Route A base (tools/build_us_puf_support_base.py): the household geography ladder before the H5 write. Runs with --block-ladder-artifact on the legacy location rule and on every block_v1 run; --allow-geography-ladder-gate-failures waives its raise today. Its thresholds are the gate's keyword defaults."
+      "applies_when": {
+        "condition": "block_ladder_artifact",
+        "otherwise": "The run passed --without-block-ladder, so it assigns no geography ladder to check."
+      },
+      "waivable": true,
+      "notes": "Route A base (tools/build_us_puf_support_base.py): the household geography ladder before the H5 write. Runs with --block-ladder-artifact on the legacy location rule and on every block_v1 run. A run the tool's --allow-geography-ladder-gate-failures waives records a failure the gate measured and goes on. Its thresholds are the gate's keyword defaults."
     },
     {
       "id": "us_base_block_location",
@@ -804,7 +809,12 @@
       "parameters": {
         "check": "block_location"
       },
-      "notes": "Route A base (tools/build_us_puf_support_base.py): every written geography equals the block ladder's lookup of its block. Runs on block_v1 runs only, where its failures and the ladder's share one raise."
+      "applies_when": {
+        "condition": "location_rule_block_v1",
+        "otherwise": "The run uses the legacy location rule, which draws no household blocks; this check covers the --location-rule block_v1 draw."
+      },
+      "waivable": true,
+      "notes": "Route A base (tools/build_us_puf_support_base.py): every written geography equals the block ladder's lookup of its block. Runs on block_v1 runs only, beside the geography ladder: both are evaluated before either stops the build. A run the tool's --allow-geography-ladder-gate-failures waives records a failure the gate measured and goes on."
     },
     {
       "id": "us_pool_puma_ladder",

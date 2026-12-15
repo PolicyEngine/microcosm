@@ -505,12 +505,12 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
-    # Any byte edit to an attested us_runtime module moves this digest: last,
-    # the SNAP state stage's supplied anchor and draw keys (microcosm#1712
-    # part B).
+    # Any byte edit to a module the protocol attests moves this digest: last,
+    # microcosm#2040's gate probability in microcosm.fit.qrf and the SNAP
+    # state stage's supplied anchor and draw keys (microcosm#1712 part B).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "2a2caa0cafe904d2cd327e696bb029de08d4f85afae666c9644a0a4570172d54"
+        == "ab57c21c9ae02d59ffbf27b9072332a68b87b029bd1ead61e6eb6b99f52fd13c"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

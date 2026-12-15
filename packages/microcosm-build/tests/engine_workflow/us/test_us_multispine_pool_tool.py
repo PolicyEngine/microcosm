@@ -415,7 +415,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # and scf_auto_loans moves it again through the seed protocol.
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
-            "spec_sha256": '92de2e6a06e8d680030c79feb29074953eb65ebe0e6ecca240938f205c10667e',
+            # microcosm#1973's local ssa clause moves it again.
+            # microcosm#2040's positive_probability in microcosm.fit.qrf moves
+            # it again through the module's attested bytes; no draw changes.
+            # microcosm#1712 part B's SNAP state stage moves it again through
+            # the seed protocol; without its two new arguments no draw changes.
+            "spec_sha256": '68dfe7d80e102c2dbe36843229bc2ee0b26300d89f6546fb48bd34d086c774f4',
         },
     }
 
