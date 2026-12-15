@@ -560,7 +560,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--expect-feed-sha256",
-        help="Require --feed to match the SHA-256 pinned for R2.",
+        help=(
+            "Require --feed to match the SHA-256 pinned for R2. For a feed "
+            "directory, this pins consumer_facts.jsonl. The loader then checks "
+            "manifest.json against those facts."
+        ),
     )
     parser.add_argument(
         "--seed", type=int, help="R2 build seed for take-up (default 0)."
@@ -789,6 +793,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "seconds",
         )
     }
+    if feed_sha256 is not None:
+        summary["feed_sha256"] = feed_sha256
+    if feed_manifest_sha256 is not None:
+        summary["feed_manifest_sha256"] = feed_manifest_sha256
     print(json.dumps(summary, indent=2, sort_keys=True))
     return status
 

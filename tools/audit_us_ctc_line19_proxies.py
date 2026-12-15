@@ -234,6 +234,9 @@ def audit(
     components.to_csv(out_dir / "ctc_line19_components.csv", index=False)
 
     national = by_bin[by_bin["group"] == "all"].copy()
+    # A mix of zero and positive targets makes pandas store None as NaN.
+    errors = national["relative_error"]
+    national["relative_error"] = errors.astype(object).where(errors.notna(), None)
     summary = {
         "soi_population": soi_population,
         "base_h5": str(base_h5),
@@ -255,7 +258,9 @@ def audit(
             "components_csv": str(out_dir / "ctc_line19_components.csv"),
         },
     }
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    (out_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, allow_nan=False)
+    )
     return summary
 
 
@@ -276,6 +281,7 @@ def main() -> None:
         json.dumps(
             {"soi_population": args.soi_population, "national": summary["national"]},
             indent=2,
+            allow_nan=False,
         )
     )
     print(f"Wrote {summary['outputs']['by_agi_csv']}", file=sys.stderr)

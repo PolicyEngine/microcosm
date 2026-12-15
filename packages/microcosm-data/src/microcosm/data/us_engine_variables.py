@@ -129,8 +129,8 @@ def signed_component(values: ArrayLike, source_variable: str) -> NDArray[np.floa
 SOI_FILER_VARIABLE = "files_return_for_aca_ptc"
 
 #: The tax-unit inputs that variable always reads from the file. The engine
-#: has a default for each, so an absent one would change who files without an
-#: error.
+#: has a default for each, so an absent flag can change who files without an
+#: error. Units already required to file are unaffected.
 SOI_FILER_INPUTS = ("would_file_taxes_voluntarily", "takes_up_aca_if_eligible")
 
 #: The inputs of the ACA take-up price response, which that variable also
@@ -158,8 +158,9 @@ def require_soi_filer_inputs(system: Any, tax_units: Any) -> None:
         if column not in tax_units.columns:
             raise RuntimeError(
                 f"IRS SOI targets require {column} in the tax_unit table "
-                "(microcosm#1644). To score an older artifact with a read-only "
-                "scorer, use --soi-population all-tax-units."
+                "(microcosm#1644). For older files, score_us_fiscal_targets.py, "
+                "score_us_release_head_to_head.py and audit_us_ctc_line19_proxies.py "
+                "accept --soi-population all-tax-units."
             )
     absent = [
         column

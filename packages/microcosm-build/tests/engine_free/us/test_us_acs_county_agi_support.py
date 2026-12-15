@@ -546,6 +546,17 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
     )
     from test_support.microcosm_build import us_fiscal_targets as facts
 
+    bronze = facts._dynamic_ledger_fact(
+        source_record_id="cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
+        source_name="cms_aca",
+        measure_id="bronze_aptc_consumers",
+        value=30,
+        geography_level="state",
+        geography_id="0400000US44",
+        groupby_value_id="ri",
+        layout_record_set_id="cms_aca.oep2024.state_metal",
+    )
+    bronze["observed_measure"]["unit"] = "count"
     rows = [
         # The compiler always resolves these references.
         *(
@@ -560,6 +571,7 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
             value=medicaid,
         ),
         facts._cms_aptc_recipients_fact(st="ri", fips="44", value=aptc),
+        bronze,
     ]
     for band, lower, upper, value in (
         ("under_18", 0, 18, 10),
@@ -677,6 +689,12 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
             feed, compiled=compiled
         )
         aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
+        assert {
+            name: table["target"].item() for name, table in aca["target_tables"].items()
+        } == {
+            "cms_aca_aptc_recipients_by_state": 100,
+            "cms_aca_bronze_aptc_consumers_by_state": 30,
+        }
         ssi_medicaid["medicaid_state_targets"] = ssi_medicaid[
             "medicaid_state_targets"
         ].to_dict("records")
@@ -692,7 +710,6 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
         "06",
         "44",
     }
-    assert aca["target_tables"]
     assert targets(r2) == (ssi_medicaid, aca)
 
 
@@ -777,7 +794,7 @@ def test_take_up_uses_one_private_feed_copy(
     monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
     assert check.main([*arguments, "--feed", str(feed), "--out", str(out)]) == 0
     medicaid = received["medicaid_state_targets"].set_index("state_fips")
-    [aca] = received["target_tables"].values()
+    aca = received["target_tables"]["cms_aca_aptc_recipients_by_state"]
     assert (medicaid.loc["06", "target"], aca["target"].item()) == (500, 100)
     [(copy, files)] = compiled_from
     assert copy != feed
@@ -789,6 +806,33 @@ def test_take_up_uses_one_private_feed_copy(
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == digest
     assert report["feed_manifest_sha256"] == manifest_digest
+
+
+def test_directory_feed_summary_without_out(
+    check, feed_command, tmp_path, monkeypatch, capsys
+):
+    release, arguments = feed_command
+    facts = _take_up_feed(tmp_path)
+    digest = hashlib.sha256(facts.read_bytes()).hexdigest()
+    manifest = _write_manifest(tmp_path, digest)
+    release._load_staging_frame = lambda path: _frame()
+    release._with_local_take_up = lambda frame, **kwargs: (frame, {})
+    release._with_local_ssi_medicaid_take_up = release._with_local_take_up
+    release._with_local_aca_take_up = release._with_local_take_up
+    monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
+
+    assert (
+        check.main(
+            [*arguments, "--feed", str(tmp_path), "--expect-feed-sha256", digest]
+        )
+        == 0
+    )
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["feed_sha256"] == digest
+    assert (
+        summary["feed_manifest_sha256"]
+        == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    )
 
 
 def test_feed_copy_preserves_the_loaders_manifest_check(check, feed_command, tmp_path):

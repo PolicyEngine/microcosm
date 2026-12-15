@@ -97,8 +97,15 @@ def test_soi_filer_inputs_are_required(missing) -> None:
     system = SimpleNamespace(variables={SOI_FILER_VARIABLE} - {missing})
     columns = {*SOI_FILER_INPUTS, *ACA_PRICE_RESPONSE_INPUTS} - {missing}
     tax_units = SimpleNamespace(columns=columns)
-    with pytest.raises(RuntimeError, match=rf"{missing}(.|\n)*#1644"):
+    with pytest.raises(RuntimeError, match=rf"{missing}(.|\n)*#1644") as error:
         require_soi_filer_inputs(system, tax_units)
+    if missing in SOI_FILER_INPUTS:
+        message = str(error.value)
+        assert "--soi-population all-tax-units" in message
+        assert "score_us_fiscal_targets.py" in message
+        assert "score_us_release_head_to_head.py" in message
+        assert "audit_us_ctc_line19_proxies.py" in message
+        assert "score_us_state_files.py" not in message
 
 
 def test_soi_filers_require_all_or_none_of_the_aca_price_response_inputs() -> None:

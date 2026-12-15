@@ -168,6 +168,8 @@ def _legacy_period_dataset(
     obj = root[name]
     if isinstance(obj, h5py.Dataset):
         return obj
+    if name in ACA_PRICE_RESPONSE_INPUTS and not isinstance(obj, h5py.Group):
+        raise ValueError(f"legacy flat H5 root key {name!r} is not a dataset or group")
     period_key = str(period)
     if period_key in obj:
         child = obj[period_key]
