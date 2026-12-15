@@ -23,7 +23,12 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ACS_PUMS_2024_DATA_DICTIONARY_URL",
@@ -127,6 +132,7 @@ def acs_pums_earnings_universe_contract_identity() -> dict[str, object]:
     return {**body, "sha256": _mapping_sha256(body)}
 
 
+@fragmentation_warnings_silenced()
 def apply_acs_pums_earnings_universe_zeros(
     frame: Frame,
     *,
@@ -196,18 +202,10 @@ def apply_acs_pums_earnings_universe_zeros(
             + "\n  ".join(failures)
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    output_person = tables["person"]
+    output_person = copy_for_pandas_writes(frame.table("person"))
     for column in requested:
         output_person.loc[structural, column] = 0.0
-    applied = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    applied = frame.replace_tables(person=output_person)
     resolved = resolve_acs_pums_earnings_universe(
         applied,
         columns=requested,

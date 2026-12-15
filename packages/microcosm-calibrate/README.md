@@ -31,6 +31,15 @@ reproduces them.
    records the frame holds, found by id, so the rows also serve the subsets an
    L0 or exact-k refit calibrates on, and the frame's copy of that column is
    not read. Any other target is compiled from the frame as usual.
+   `name in rows` says whether a row holds the column `name`, and
+   `rows.row(name)` returns that row's record positions and values.
+   `microcosm.calibrate.target_rows` builds household rows while a build
+   computes the columns, one household batch at a time
+   (`TargetRowAssembler`), or from household columns that already exist
+   (`target_rows_from_household_columns`), with int32 column indices and row
+   offsets. `constraint_matrix_for_targets` returns the rows of a list of
+   targets in that list's order, and `household_values` lays one row out over
+   every household. The package `__init__` does not import that module.
 3. **Solve for calibrated weights.** `calibrate(frame, targets, ...)` minimizes
    **capped weighted MAPE**:
    `weighted_mean(min(abs((A @ w - b) / scale), cap))`. By default

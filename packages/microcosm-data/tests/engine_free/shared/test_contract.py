@@ -9,7 +9,6 @@ fails with each violation named.
 
 import copy
 import hashlib
-import inspect
 import json
 import re
 import shutil
@@ -177,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
+    "10be34b8cdb078fc943108b3612ba366b969fca226bfe6206d2bdfd69b2ab239"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
+    "4760746a55a6d246696f6aed881991d825971b2d29919b7be825afe26738a0e6"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
+    "6abc049685d85f3ab151b16ff6335c5b1a80d63adf09f5f718f97517a3462538"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -2940,34 +2939,24 @@ def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None
     ]
 
 
-def test_the_record_requirement_can_be_lifted_for_a_published_parent(
+def test_the_contract_refuses_a_compatibility_recertification(
     release_dir: Path,
 ) -> None:
-    """A compatibility recertification replays its parent's contract, and a
-    parent published before either format of certification carries neither.
-    A record that is present is still checked."""
-
-    assert "require_certification_record" in (
-        inspect.signature(validate_release_dir).parameters
-    )
-
-    def failures_without_the_requirement(directory: Path) -> list[str]:
-        try:
-            validate_release_dir(directory, require_certification_record=False)
-        except ReleaseContractError as refusal:
-            return list(refusal.failures)
-        return []
-
+    """Microcosm no longer publishes US compatibility recertifications: the
+    contract refuses one, with that one failure, and names policyengine.py's
+    compatibility check, which replaces them."""
     national = _as_us_build_folder_release(release_dir)
-    assert failures_without_the_requirement(national) == []
+    write_us_release_certification(national)
+    _rewrite_release_manifest(
+        national,
+        lambda manifest: manifest.update(release_type="compatibility_recertification"),
+    )
 
-    write_us_release_certification(
-        national, lambda record: record.update(build=OTHER_US_BUILD)
-    )
-    assert any(
-        "is not the build the manifests name" in failure
-        for failure in failures_without_the_requirement(national)
-    )
+    with pytest.raises(ReleaseContractError) as excinfo:
+        validate_release_dir(national)
+
+    assert len(excinfo.value.failures) == 1
+    assert "scripts/bundle.py check-compatibility" in excinfo.value.failures[0]
 
 
 def test_a_us_build_folder_release_must_declare_its_source_coverage(

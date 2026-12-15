@@ -48,7 +48,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
 
@@ -254,7 +258,7 @@ def derive_us_other_health_insurance_from_asec(
     ):
         modeled += _strict_nonnegative_values(person, column)
 
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     result[output_column] = np.clip(reported - modeled, 0.0, None)
     return result
 
@@ -320,7 +324,7 @@ def impute_us_other_health_insurance_to_puf_support_from_manifest(
             f"unexpected={unexpected}."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     if predictors != _PREDICTORS:
@@ -439,7 +443,7 @@ def impute_us_other_health_insurance_to_puf_support_from_manifest(
             f"{missing_outputs}."
         )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     for output in US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS:
         predicted = pd.to_numeric(predictions[output], errors="coerce").to_numpy(
             dtype=np.float64
@@ -513,7 +517,7 @@ def attribute_us_se_health_premiums(
     self_employed = self_employment > 0.0
     medicare_proxy = (age >= float(medicare_age_threshold)) | (ssdi > 0.0)
 
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     result[output_premiums_column] = np.where(
         self_employed & ~medicare_proxy & ~employer_covered, reported, 0.0
     )
@@ -894,6 +898,7 @@ def _materialize_modeled_premiums(
     return modeled
 
 
+@fragmentation_warnings_silenced()
 def with_us_other_health_insurance_inputs(
     frame: Frame,
     *,
@@ -940,7 +945,7 @@ def with_us_other_health_insurance_inputs(
         refuse_population_aggregates=refuse_population_aggregates,
         run_batches=run_batches,
     )
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     for variable in US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES:
         stage_person[variable] = _tax_unit_values_on_first_person(
             frame,
@@ -977,18 +982,12 @@ def with_us_other_health_insurance_inputs(
                 f"{column!r} does not cover every person."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in (*US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS, _SE_PREMIUMS_OUTPUT):
-        tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    tables["person"][_SE_FLAG_OUTPUT] = aligned[_SE_FLAG_OUTPUT].astype(bool).to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    output_columns: dict[str, np.ndarray] = {
+        column: aligned[column].to_numpy(dtype=np.float64)
+        for column in (*US_OTHER_HEALTH_INSURANCE_OUTPUT_COLUMNS, _SE_PREMIUMS_OUTPUT)
+    }
+    output_columns[_SE_FLAG_OUTPUT] = aligned[_SE_FLAG_OUTPUT].astype(bool).to_numpy()
+    return frame.with_columns("person", **output_columns)
 
 
 def us_other_health_insurance_summary(frame: Frame) -> dict[str, object]:

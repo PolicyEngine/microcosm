@@ -26,7 +26,8 @@ The digests chain: the structure block records the value block's digest, the
 rollups record both, and the provenance records all four. The structure
 block, the rollups and the provenance never feed the solve
 (`solve_scope.UK_POST_SOLVE_RESOURCES`); the value block does, since the
-frame's home values will be read from it.
+frame's England and Wales home values are read from it (method v3 of the area
+home values, [uk-home-value-key-1521.md](uk-home-value-key-1521.md)).
 
 ## Inputs
 

@@ -31,6 +31,11 @@ from microcosm.build.us_runtime.snap_take_up import (
 from microcosm.build.us_runtime.take_up import US_TAKE_UP_SHARE_BAND, _seed_program
 from microcosm.build.us_runtime.take_up_contract import seeded_take_up_programs
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 SNAP = US_SNAP_TAKE_UP_OUTPUT_COLUMN
 TANF = US_TANF_TAKE_UP_OUTPUT_COLUMN
@@ -1190,3 +1195,33 @@ def test_gate_requires_tax_unit_origin_tags() -> None:
     tax_unit = frame.table("tax_unit").drop(columns=TAX_TAG)
     failures = _gate_failures(_with_entity(frame, "tax_unit", tax_unit))
     assert f"Missing tax-unit origin tags: {TAX_TAG}." in failures
+
+
+# ---------------------------------------------------------------------------
+# The result is built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's take-up result, measured before
+#: the stage stopped copying every table; holds its values byte for byte.
+_TAKE_UP_RESULT_SHA256 = (
+    "e1b1dd83f5712f984eb12ccd4d94036b6bcc0e65b0430bd18833a77c07be1e82"
+)
+
+
+def _take_up_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_frame())
+    result, _ = with_acs_local_take_up_inputs(frame, seed=0)
+    return frame, result
+
+
+def test_take_up_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _take_up_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_take_up_result_contents_are_unchanged() -> None:
+    _, result = _take_up_input_and_result()
+
+    assert frame_contents_sha256(result) == _TAKE_UP_RESULT_SHA256

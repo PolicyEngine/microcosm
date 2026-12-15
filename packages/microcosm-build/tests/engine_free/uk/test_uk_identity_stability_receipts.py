@@ -103,6 +103,29 @@ def _toy_area_resources(regional_reference=None):
         regional_reference or load_regional_land_values_resource(),
         grid=_TOY_GRID,
         cap=_TOY_CAP,
+        cells={("E02000001", "D"): (200_000.0, 400_000.0, 800_000.0)},
+    )
+
+
+def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
+    """``household`` with the keys the area home values read first
+    (microcosm#1521): each row's toy MSOA in its constituency's nation, band
+    D, observed. London owners read their illustrative cell and Welsh
+    owners fall back to constituency knots."""
+
+    codes = household["constituency_code"].astype(object).to_numpy()
+    return household.assign(
+        msoa_code=pd.array(
+            [
+                pd.NA
+                if pd.isna(code) or str(code).startswith("N")
+                else f"{str(code)[0]}02{str(code)[3:]}"
+                for code in codes
+            ],
+            dtype="string",
+        ),
+        council_tax_band=["D"] * len(household),
+        council_tax_band_observed=np.ones(len(household), dtype=bool),
     )
 
 
@@ -814,7 +837,7 @@ class TestRosterOrderedScoping:
                 "household_support_channel": ["frs", "frs", "spi"],
                 "household_is_spi_synthetic": [False, False, True],
             }
-        )
+        ).pipe(_with_toy_band_keys)
         stored = _localised_and_uprated(
             household,
             [10.0, 10.0, 20.0],
@@ -3001,6 +3024,7 @@ def _home_values_chain(*, cgt: bool, tamper: bool = False) -> SimpleNamespace:
     household["constituency_code"] = pd.array(
         [_SEAT_BY_REGION[region] for region in household["region"]], dtype="string"
     )
+    household = _with_toy_band_keys(household)
     household["source_household_id"] = household["household_id"]
     uprated = _localised_and_uprated(
         household,
@@ -3119,7 +3143,7 @@ class TestHighValueCopiesAndAreaHomeValues:
         assert receipt["matches_stored_columns"] is True
         assert receipt["rewritten_later"] == {}
         # A frame that keeps the copies is refused by name: they are FRS-base
-        # owners that enter the region's rank and the uprating's mean, and
+        # owners that enter the local ranks and the uprating's mean, and
         # the rows whose home high_value_home_support reads again
         # (microcosm#1815), so E5 compares both columns only without them.
         copies_kept = tool._drop_stacked_layers(final, _cgt_layers(final))
@@ -3262,6 +3286,7 @@ class TestHighValueCopiesAndAreaHomeValues:
             [_SEAT_BY_REGION[region] for region in household["region"]],
             dtype="string",
         )
+        household = _with_toy_band_keys(household)
         household["main_residence_value"] = _HOME_VALUES
         cloned = clone_first_frame(
             uk_national_frame(

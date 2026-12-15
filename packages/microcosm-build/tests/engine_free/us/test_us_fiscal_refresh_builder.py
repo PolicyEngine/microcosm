@@ -1,8 +1,10 @@
 import dataclasses
+import functools
 import hashlib
 import importlib.util
 import inspect
 import json
+import math
 import os
 import re
 import shlex
@@ -27,21 +29,19 @@ from microcosm.build.gates import single_record_concentration, tail_concentratio
 from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
 from microcosm.build.us_runtime.input_mass import UsLine32Carriers
-from microcosm.build.us_runtime.target_rows import (
-    TargetRows,
-    target_rows_from_household_columns,
-)
 from microcosm.calibrate import (
     CalibrationHierarchy,
     HierarchyCategory,
     HierarchyGeography,
     HierarchyNode,
+    StoredTargetRows,
     TargetRegistry,
     TargetSpec,
     build_constraint_matrix,
     build_constraint_matrix_from_rows,
     calibrate,
 )
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.data.stored_inputs import register_sha256
 from microcosm.frame import (
     EntitySchema,
@@ -1087,7 +1087,7 @@ def test__given_mismatched_warm_start_initial_weights__then_builder_rejects_npz(
         )
 
 
-def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> TargetRows:
+def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> StoredTargetRows:
     """The target rows a cache file stores for ``frame``'s household ``names``."""
 
     return target_rows_from_household_columns(frame.table("household"), names)
@@ -1187,8 +1187,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         assert int(h5.attrs["schema_version"]) == 3
     assert loaded is not None
     loaded_frame, loaded_rows, loaded_registry, loaded_compilation = loaded
-    assert loaded_rows.names == rows.names
-    np.testing.assert_array_equal(loaded_rows.household_ids, rows.household_ids)
+    assert loaded_rows.row_names == rows.row_names
+    np.testing.assert_array_equal(loaded_rows.record_ids, rows.record_ids)
     for attribute in ("data", "indices", "indptr"):
         assert getattr(loaded_rows.matrix, attribute).tobytes() == (
             getattr(rows.matrix, attribute).tobytes()
@@ -1293,8 +1293,9 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 13  # microcosm#1018 uses version 12.
+    assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
     assert identity["materializer_version"] == current
+    assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
     stale_identity = {**dict(identity), "materializer_version": current - 1}
     older_identity = {**dict(identity), "materializer_version": current - 2}
@@ -2377,12 +2378,24 @@ def test_soi_component_amounts_use_source_specific_signs() -> None:
         builder._signed_component(np.array([-5.0, 0.0, 7.0]), "business_net_losses"),
         np.array([5.0, -0.0, -0.0]),
     )
+    # The Table 1.4 "net income" leg is a positive part like every other
+    # income leg; the signed Historic Table 2 column has its own concept
+    # (microcosm#1228).
     assert np.array_equal(
         builder._signed_component(
             np.array([-5.0, 0.0, 7.0]), "rent_and_royalty_net_income"
         ),
-        np.array([-5.0, 0.0, 7.0]),
+        np.array([0.0, 0.0, 7.0]),
     )
+    for concept in (
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    ):
+        assert np.array_equal(
+            builder._signed_component(np.array([-5.0, 0.0, 7.0]), concept),
+            np.array([-5.0, 0.0, 7.0]),
+        )
     assert np.array_equal(
         builder._signed_component(np.array([-5.0, 7.0]), "adjusted_gross_income"),
         np.array([-5.0, 7.0]),
@@ -2448,6 +2461,40 @@ def test_table_1_4_entity_legs_partition_each_signed_leaf() -> None:
             )
 
     check()
+
+
+def test_net_income_less_loss_concepts_are_the_registered_signed_set() -> None:
+    """The materializer keeps the sign for exactly the registered concepts,
+    and each of them reads one model column from the SOI variable map."""
+    builder = _load_builder_module()
+
+    assert builder.SOI_NET_INCOME_LESS_LOSS_VARIABLES == {
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    }
+    assert {
+        concept: builder.SOI_VARIABLE_MAP[concept]
+        for concept in builder.SOI_NET_INCOME_LESS_LOSS_VARIABLES
+    } == {
+        # Schedule 1 line 3 is every Schedule C, SSTB or not.
+        "business_net_income_less_loss": "total_self_employment_income",
+        "partnership_and_s_corp_net_income_less_loss": (
+            "tax_unit_partnership_s_corp_income"
+        ),
+        # Schedule E line 26 leaves out Form 4835 farm rental (line 40).
+        "rent_and_royalty_net_income_less_loss": "rental_income",
+    }
+    values = np.array([-3.0, 0.0, 2.0])
+    signed = {
+        concept
+        for concept in builder.SOI_VARIABLE_MAP
+        if (builder._signed_component(values, concept) < 0).any()
+    }
+    assert signed == {
+        "adjusted_gross_income",
+        *builder.SOI_NET_INCOME_LESS_LOSS_VARIABLES,
+    }
 
 
 def test_export_target_audit_is_opt_in(monkeypatch) -> None:
@@ -3681,7 +3728,9 @@ def test_env_default_treats_blank_as_unset_and_trims(monkeypatch) -> None:
     assert builder._env_default("POPULACE_TEST_ENV_DEFAULT", "fallback") == "org/repo"
 
 
-def test_soi_indicator_rows_flag_positive_component_items() -> None:
+def test_soi_indicator_rows_flag_component_items() -> None:
+    """A return counts when its component is positive; a net-income-(less-loss)
+    return counts when its signed total is nonzero (microcosm#1228)."""
     builder = _load_builder_module()
 
     assert np.array_equal(
@@ -3707,6 +3756,119 @@ def test_soi_indicator_rows_flag_positive_component_items() -> None:
             indicator=True,
         ),
         np.array([1.0, 0.0, 0.0]),
+    )
+    # A "net income (less loss)" count is every return with an entry on the
+    # line, net income or net loss (microcosm#1228).
+    for concept in (
+        "business_net_income_less_loss",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+    ):
+        assert np.array_equal(
+            builder._soi_component_row(
+                np.array([-5.0, 0.0, 7.0]), concept, indicator=True
+            ),
+            np.array([1.0, 0.0, 1.0]),
+        )
+        assert np.array_equal(
+            builder._soi_component_row(
+                np.array([-5.0, 0.0, 7.0]), concept, indicator=False
+            ),
+            np.array([-5.0, 0.0, 7.0]),
+        )
+
+
+# Each signed column's (net income, net loss) legs: Table 1.4's split of the
+# line Historic Table 2 publishes as one "net income (less loss)" column.
+_NET_INCOME_LESS_LOSS_LEGS = {
+    "business_net_income_less_loss": ("business_net_profits", "business_net_losses"),
+    "partnership_and_s_corp_net_income_less_loss": (
+        "partnership_and_s_corp_income",
+        "partnership_and_s_corp_losses",
+    ),
+    "rent_and_royalty_net_income_less_loss": (
+        "rent_and_royalty_net_income",
+        "rent_and_royalty_net_losses",
+    ),
+}
+
+
+@functools.cache
+def _cached_builder_module():
+    return _load_builder_module()
+
+
+@hypothesis.settings(max_examples=300, deadline=None)
+@hypothesis.given(
+    concept=st.sampled_from(sorted(_NET_INCOME_LESS_LOSS_LEGS)),
+    rows=st.lists(
+        st.tuples(
+            st.one_of(
+                st.just(0.0),
+                st.floats(
+                    min_value=-1e9,
+                    max_value=1e9,
+                    allow_nan=False,
+                    allow_infinity=False,
+                ),
+            ),
+            st.integers(min_value=0, max_value=100_000),
+        ),
+        max_size=60,
+    ),
+)
+def test_net_income_less_loss_rows_are_the_sum_of_their_table_1_4_legs(
+    concept: str, rows: list[tuple[float, int]]
+) -> None:
+    """For every signed tax-unit vector and nonnegative weights, read as one
+    signed column (microcosm#1228):
+
+    - count conservation: the weighted less-loss count equals the net-income
+      leg's count plus the net-loss leg's count;
+    - amount conservation: the weighted less-loss amount equals the net-income
+      leg's amount minus the net-loss leg's amount;
+    - bounds: the less-loss count is at least the net-income count, and the
+      less-loss amount at most the net-income amount;
+    - sign symmetry: negating every value leaves the count unchanged and
+      negates the amount.
+
+    For business the conservation laws are the published identities
+    N00900 = Table 1.4 col 31 + col 33 and A00900 = col 32 - col 34. Table
+    1.4's rental legs report Schedule E lines 26 + 39 + 40 and its TY2021+
+    partnership and S-corp legs are per entity type, so for those the property
+    checks the model's own decomposition of one column.
+    """
+    builder = _cached_builder_module()
+    values = np.array([value for value, _ in rows], dtype=np.float64)
+    weights = np.array([weight for _, weight in rows], dtype=np.float64)
+    income_leg, loss_leg = _NET_INCOME_LESS_LOSS_LEGS[concept]
+
+    def total(source_name: str, vector: np.ndarray, *, indicator: bool) -> float:
+        row = builder._soi_component_row(vector, source_name, indicator=indicator)
+        return math.fsum(row * weights)
+
+    count = total(concept, values, indicator=True)
+    income_count = total(income_leg, values, indicator=True)
+    loss_count = total(loss_leg, values, indicator=True)
+    # Integer weights times 0/1 flags sum exactly in float64.
+    assert count == income_count + loss_count
+    assert count >= income_count
+
+    amount = total(concept, values, indicator=False)
+    income_amount = total(income_leg, values, indicator=False)
+    loss_amount = total(loss_leg, values, indicator=False)
+    assert loss_amount >= 0.0
+    assert math.isclose(
+        amount, income_amount - loss_amount, rel_tol=1e-12, abs_tol=1e-3
+    )
+    assert amount <= income_amount + 1e-3
+
+    assert total(concept, -values, indicator=True) == count
+    assert math.isclose(
+        total(concept, -values, indicator=False),
+        -amount,
+        rel_tol=1e-12,
+        abs_tol=1e-3,
     )
 
 
@@ -11134,7 +11296,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         np.testing.assert_array_equal(
             checkpoint_write["household_weights"].values, staged_weights.values
         )
-        assert isinstance(checkpoint_write["rows"], TargetRows)
+        assert isinstance(checkpoint_write["rows"], StoredTargetRows)
         assert checkpoint_write["identity"] == dict(expected_materializer_identity)
         assert checkpoint_write["build_commit"] == harness_full_commit
         assert checkpoint_payload == {
@@ -12962,8 +13124,10 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
     monkeypatch.setattr(builder, "run_source_stage", fake_run_source_stage)
     monkeypatch.setattr(
         builder,
-        "Frame",
-        lambda tables, schema, weights, strata: SimpleNamespace(tables=tables),
+        "_frame_with_replaced_tables",
+        lambda frame, changed_tables, *, weights, strata, mass_log=(): SimpleNamespace(
+            tables=changed_tables
+        ),
     )
 
     specs = (
@@ -13580,7 +13744,10 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -13908,6 +14075,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "eitc",
                 "eitc_child_count",
@@ -13944,6 +14112,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "adjusted_gross_income": np.asarray(
                     [10_000.0, 20_000.0, 30_000.0, 40_000.0]
                 ),
+                "files_return_for_aca_ptc": np.ones(4, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0, 0.0]),
                 "eitc": np.asarray([100.0, 200.0, 300.0, 0.0]),
@@ -14089,7 +14258,10 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 }
             ),
             "tax_unit": pd.DataFrame(
-                {"tax_unit_id": np.asarray([10, 20, 30], dtype="int64")}
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
             "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
@@ -14153,6 +14325,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "taxable_income",
                 "adjusted_gross_income",
                 "filing_status",
+                "files_return_for_aca_ptc",
                 "state_income_tax",
                 "ctc",
                 "ctc_limiting_tax_liability",
@@ -14178,6 +14351,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 "income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([10_000.0, 20_000.0, 30_000.0]),
+                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
                 "ctc": np.asarray([1_000.0, 2_000.0, 3_000.0]),
@@ -25085,7 +25259,7 @@ def _state_target(name: str, measure: str) -> TargetSpec:
     )
 
 
-def _stored_rows(household_ids: np.ndarray, columns: dict) -> TargetRows:
+def _stored_rows(household_ids: np.ndarray, columns: dict) -> StoredTargetRows:
     """Target rows holding ``columns`` for the households ``household_ids``."""
 
     return target_rows_from_household_columns(
@@ -25172,7 +25346,6 @@ def _two_measure_frame() -> Frame:
 
 
 def test_stored_target_rows_compile_like_the_frame_columns() -> None:
-    builder = _load_builder_module()
     frame = _two_measure_frame()
     registry = TargetRegistry(
         (
@@ -25184,16 +25357,16 @@ def test_stored_target_rows_compile_like_the_frame_columns() -> None:
     )
 
     rows = _checkpoint_rows(frame, ("snap", "eitc"))
-    stored = builder._stored_target_rows(rows)
 
-    assert stored.row_names == rows.names
-    # The kernel reads the same matrix object; nothing is copied.
-    assert stored.matrix is rows.matrix
+    # The rows target compilation stores are the rows the kernel reads.
+    assert isinstance(rows, StoredTargetRows)
+    assert rows.weight_entity == "household"
+    assert rows.row_names == ("snap", "eitc")
     np.testing.assert_array_equal(
-        stored.record_ids, frame.table("household")["household_id"]
+        rows.record_ids, frame.table("household")["household_id"]
     )
     targets = registry.to_target_set()
-    from_rows = build_constraint_matrix_from_rows(frame, targets, stored)
+    from_rows = build_constraint_matrix_from_rows(frame, targets, rows)
     from_columns = build_constraint_matrix(frame, targets)
     assert from_rows.names == from_columns.names
     assert [skip.target.name for skip in from_rows.skipped] == ["eitc_tx"]
@@ -25234,32 +25407,23 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "_sample_supported_targets"
     ]
-    # One wrapper, built in a statement of its own: a solve call whose result
-    # _main keeps past the constraint-matrix drop names no function that
-    # reads the matrix (test_us_release_frees_after_last_use).
-    wrappers_built = [
-        node
-        for node in ast.walk(main_fn)
-        if isinstance(node, ast.Assign)
-        and ast.unparse(node) == "stored_target_rows = _stored_target_rows(target_rows)"
-    ]
-
-    assert len(wrappers_built) == 1
-    [wrapper_built] = wrappers_built
+    # Target compilation returns StoredTargetRows, the type the solves take,
+    # so each solve gets the rows themselves: no wrapper is built, and a solve
+    # call whose result _main keeps past the constraint-matrix drop names no
+    # function that reads the matrix (test_us_release_frees_after_last_use).
+    assert not hasattr(builder, "_stored_target_rows")
     assert len(solves) == 3
     for solve in solves:
         keywords = {
             keyword.arg: ast.unparse(keyword.value) for keyword in solve.keywords
         }
-        assert keywords.get("target_rows") == "stored_target_rows", solve.func.id
-        assert "_stored_target_rows" not in ast.unparse(solve), solve.func.id
+        assert keywords.get("target_rows") == "target_rows", solve.func.id
     assert [ast.unparse(target) for target in rows_loaded.targets] == [
         "(target_frame, target_rows, registry, compilation)"
     ]
     assert (
         rows_loaded.lineno
         < sample_narrowing.lineno
-        < wrapper_built.lineno
         < min(solve.lineno for solve in solves)
     )
     sample_keywords = {

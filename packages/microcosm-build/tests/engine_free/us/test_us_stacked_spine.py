@@ -2365,7 +2365,9 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     """Donor identity distinguishes equal-valued IEEE-754 signed zeros."""
 
     stacked = _stacked_gap_fixture()
-    person = stacked.table("person")
+    # Frame tables are read-only: change a copy and store it with
+    # replace_tables, since the stacked frame shares its columns' memory.
+    person = stacked.table("person").copy()
     channel_column = support_channel_column("person")
     donor_rows = person[channel_column].astype(str).eq("asec")
     donor_index = person.index[
@@ -2373,6 +2375,7 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     ][0]
     person.loc[donor_index, "unemployment_compensation"] = -0.0
     assert np.signbit(person.loc[donor_index, "unemployment_compensation"])
+    stacked = stacked.replace_tables(person=person)
 
     transfer = stacked_spine_module.transfer_acs_inputs
 
@@ -6954,6 +6957,10 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     ).frame
     tables = {entity: gap_filled.table(entity) for entity in gap_filled.entities}
     person = tables["person"].copy()
+    # Put dependents before heads in the multi-person fixture units (#2100).
+    person["tax_unit_role_input"] = np.where(
+        person["person_tax_unit_id"].duplicated(keep="last"), "DEPENDENT", "HEAD"
+    )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
     tables["person"] = person
@@ -7125,6 +7132,7 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     noncarrier = person["person_tax_unit_id"].eq(
         int(multi_person_record["tail_tax_unit_id"])
     ) & ~person["person_id"].eq(int(multi_person_record["tail_person_id"]))
+    assert person.loc[noncarrier, "tax_unit_role_input"].eq("DEPENDENT").all()
     person.loc[noncarrier, "short_term_capital_gains"] = 123_456_789.0
     noncarrier_tampered = Frame(
         {
@@ -7244,6 +7252,7 @@ def test_tail_preservation_pairs_clones_by_assembly_unique_source_id() -> None:
         )
         tables = {entity: source.table(entity).copy() for entity in source.entities}
         person = tables["person"]
+        person["tax_unit_role_input"] = "HEAD"
         person["employment_income_before_lsr"] = np.linspace(
             10_000.0 + income_shift,
             100_000.0 + income_shift,

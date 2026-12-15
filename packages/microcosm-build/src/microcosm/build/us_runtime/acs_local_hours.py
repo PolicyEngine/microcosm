@@ -37,7 +37,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 _USUAL_HOURS = US_HOURS_WORKED_POOL_OUTPUT_COLUMNS[0]
 ACS_UNDER15_ZERO_POLICY = "us_hours_under15_zero_completion_v1"
@@ -77,20 +81,6 @@ def acs_local_hours_transfer_target_families() -> TargetFamilies:
     return {"person": {"source_operator_hours_worked": (_USUAL_HOURS,)}}
 
 
-def _with_person(frame: Frame, person: pd.DataFrame) -> Frame:
-    return Frame(
-        {
-            entity: person if entity == "person" else frame.table(entity)
-            for entity in frame.entities
-        },
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
-
-
 def require_acs_local_hours_fallback_universe(frame: Frame) -> None:
     """Refuse modeling survey-universe absence as an observed zero.
 
@@ -115,6 +105,7 @@ def require_acs_local_hours_fallback_universe(frame: Frame) -> None:
         )
 
 
+@fragmentation_warnings_silenced()
 def complete_acs_local_under15_hours(
     frame: Frame, *, policy: str | None = None
 ) -> tuple[Frame, dict[str, object] | None]:
@@ -188,11 +179,11 @@ def complete_acs_local_under15_hours(
         )
     result = frame
     if selected.any():
-        updated = person.copy(deep=True)
+        updated = copy_for_pandas_writes(person)
         if _USUAL_HOURS not in updated:
             updated[_USUAL_HOURS] = np.nan
         updated.loc[selected, _USUAL_HOURS] = 0.0
-        result = _with_person(frame, updated)
+        result = frame.replace_tables(person=updated)
     return result, {
         "policy": policy,
         "version": 1,
@@ -213,6 +204,7 @@ def complete_acs_local_under15_hours(
     }
 
 
+@fragmentation_warnings_silenced()
 def prepare_acs_local_hours_donor(
     frame: Frame, *, seed: int, period: int
 ) -> tuple[Frame, Frame, dict[str, object]]:
@@ -306,10 +298,13 @@ def prepare_acs_local_hours_donor(
 
     # Force the actual source producer to run; its ordinary idempotent path
     # would trust any already nonconstant column. The original is untouched.
-    source = _with_person(
-        frame,
-        person.drop(columns=list(US_HOURS_WORKED_OUTPUT_COLUMNS), errors="ignore"),
-    )
+    # Deleting from a shallow copy keeps the other columns' memory shared;
+    # DataFrame.drop would copy the blocks it removes a column from.
+    source_person = copy_for_pandas_writes(person)
+    for column in US_HOURS_WORKED_OUTPUT_COLUMNS:
+        if column in source_person:
+            del source_person[column]
+    source = frame.replace_tables(person=source_person)
     produced = with_us_hours_worked_inputs(source, seed=seed, time_period=period)
     expected = produced.table("person")[_USUAL_HOURS]
     known = (
@@ -329,17 +324,17 @@ def prepare_acs_local_hours_donor(
             )
     result = frame
     if not known.all():
-        updated = person.copy(deep=True)
+        updated = copy_for_pandas_writes(person)
         if _USUAL_HOURS not in updated:
             updated[_USUAL_HOURS] = expected.to_numpy(copy=True)
         else:
             updated.loc[~known, _USUAL_HOURS] = expected.loc[~known].to_numpy()
-        result = _with_person(frame, updated)
+        result = frame.replace_tables(person=updated)
     # Attach only newly derived ASEC cells to the continuing base by stable
     # person IDs. Existing PUF hours and every other input stay untouched.
     prepared_base = original
     if not known.all():
-        updated_base = original_person.copy(deep=True)
+        updated_base = copy_for_pandas_writes(original_person)
         if _USUAL_HOURS not in updated_base:
             updated_base[_USUAL_HOURS] = np.nan
         new_values = result.table("person").set_index("person_id")[_USUAL_HOURS]
@@ -350,7 +345,7 @@ def prepare_acs_local_hours_donor(
         updated_base.loc[destination, _USUAL_HOURS] = (
             updated_base.loc[destination, "person_id"].map(new_values).to_numpy()
         )
-        prepared_base = _with_person(original, updated_base)
+        prepared_base = original.replace_tables(person=updated_base)
     return (
         prepared_base,
         result,

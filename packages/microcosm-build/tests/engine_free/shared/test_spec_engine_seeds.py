@@ -505,9 +505,12 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # The US runtime stage functions building their results without copying
+    # every table move this digest: the attested us_runtime modules' bytes
+    # change.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "5e81b4f767d641ff17fa2a3b3e0ed0995735f50ace70075e93ba56d4d4407f0d"
+        == "7c9ef7e64ae6234e61543250ee6ef28e4a98da0db04f035ce36a3ecc10b13b51"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

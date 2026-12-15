@@ -13,8 +13,9 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 ## 1. Host and checkout
 
 - Memory: 128 GiB. Peaks on the 17 November proof of concept: R1 48.0 GiB,
-  the AGI check 40.7 GiB, R2 materialize 59.7 GiB, calibrate 47.7 GiB. Earlier
-  full materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
+  the AGI check 40.7 GiB, R2 materialize 59.7 GiB, calibrate 47.7 GiB.
+  The AGI measurement predates the filing and take-up calculations.
+  Earlier full materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
   Run nothing heavy beside it. The proof of concept's donor had 57,240
   households; the national built at `12693b9db` is dense, with 345,942, so
   the pooled file has about 18% more households and every stage runs longer
@@ -173,13 +174,14 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
   them needs a flag.
 
-### Step 2: the two checks (minutes)
+### Step 2: the two checks
 
 ```bash
 uv run --no-sync python tools/check_us_acs_local_reviewed_fills.py \
   --staging-summary "$RUN/acs_multispine_staging.summary.json" \
   --out "$RUN/reviewed_fills_precheck.json"
 uv run --no-sync python tools/check_us_acs_county_agi_support.py \
+  --feed "$FEED" --seed 0 --hh-chunk 20000 \
   --h5 "$RUN/acs_multispine_staging.h5" \
   --staging-summary "$RUN/acs_multispine_staging.summary.json" \
   --county-column county_fips_2023 --puma-ladder "$LADDER" --county-min-support 3 \

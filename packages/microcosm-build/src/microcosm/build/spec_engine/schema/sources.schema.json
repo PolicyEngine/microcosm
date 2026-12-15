@@ -11526,6 +11526,11 @@
        "type": "object",
        "additionalProperties": false,
        "required": [
+        "cells",
+        "cells_level",
+        "msoa_column",
+        "band_column",
+        "band_observed_column",
         "constituency_column",
         "knots",
         "knots_level",
@@ -11537,6 +11542,21 @@
         "kept"
        ],
        "properties": {
+        "cells": {
+         "type": "string"
+        },
+        "cells_level": {
+         "type": "string"
+        },
+        "msoa_column": {
+         "type": "string"
+        },
+        "band_column": {
+         "type": "string"
+        },
+        "band_observed_column": {
+         "type": "string"
+        },
         "constituency_column": {
          "type": "string"
         },
@@ -11676,9 +11696,15 @@
       "rows",
       "rank",
       "stream",
+      "cells",
+      "cells_level",
+      "msoa_column",
+      "band_column",
+      "band_observed_column",
       "knots",
       "knots_level",
       "constituency_column",
+      "fallback",
       "regional_reference",
       "value",
       "factor",
@@ -11716,6 +11742,21 @@
         ]
        }
       },
+      "cells": {
+       "type": "string"
+      },
+      "cells_level": {
+       "type": "string"
+      },
+      "msoa_column": {
+       "type": "string"
+      },
+      "band_column": {
+       "type": "string"
+      },
+      "band_observed_column": {
+       "type": "string"
+      },
       "knots": {
        "type": "string"
       },
@@ -11723,6 +11764,9 @@
        "type": "string"
       },
       "constituency_column": {
+       "type": "string"
+      },
+      "fallback": {
        "type": "string"
       },
       "regional_reference": {
