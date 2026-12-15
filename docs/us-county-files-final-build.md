@@ -14,11 +14,13 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 
 - Memory: 128 GiB. Peaks on the 5 December build, on the national built at
   `12693b9db` (345,942 households): R1 35.3 GiB, the AGI check 42.7 GiB, R2
-  materialize 43.5 GiB, calibrate 44.3 GiB, qa 31.4 GiB. Earlier full
+  materialize 43.5 GiB, calibrate 44.3 GiB, qa 31.4 GiB. The AGI measurement
+  predates the filing and take-up calculations. Earlier full
   materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
   Run nothing heavy beside it.
 - Time: 13 h 35 min on the 5 December build, with 8 or more cores to use:
-  R1 2 h 3 min, the two checks 5 min, R2 11 h 28 min (step 3).
+  R1 2 h 3 min, the two checks 5 min, R2 11 h 28 min (step 3). The checks'
+  5 minutes also predate the AGI check's filing and take-up calculations.
 - CPU: start every step from a Terminal, on mains power with the lid open, and
   under `caffeinate -ims` so that the machine stays awake. `ps -o pri,%cpu -p
   <pid>` shows a PRI of about 31 and several hundred percent while R1 draws. A
@@ -180,13 +182,14 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   (`acs_local_tax_scale_predictors`, `acs_local_start_receipts`). None of
   them needs a flag.
 
-### Step 2: the two checks (minutes)
+### Step 2: the two checks
 
 ```bash
 uv run --no-sync python tools/check_us_acs_local_reviewed_fills.py \
   --staging-summary "$RUN/acs_multispine_staging.summary.json" \
   --out "$RUN/reviewed_fills_precheck.json"
 uv run --no-sync python tools/check_us_acs_county_agi_support.py \
+  --feed "$FEED" --seed 0 --hh-chunk 20000 \
   --h5 "$RUN/acs_multispine_staging.h5" \
   --staging-summary "$RUN/acs_multispine_staging.summary.json" \
   --county-column county_fips_2023 --puma-ladder "$LADDER" --county-min-support 3 \
