@@ -44,7 +44,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -175,7 +179,7 @@ def derive_us_education_inputs_from_manifest(
 
     tuition = _strict_nonnegative("qualified_tuition_expenses")
     assistance = _strict_nonnegative("ED_VAL")
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     aotc_student = tuition > 0.0
     result["educational_assistance"] = assistance
     for column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS:
@@ -183,6 +187,7 @@ def derive_us_education_inputs_from_manifest(
     return result
 
 
+@fragmentation_warnings_silenced()
 def with_us_education_inputs(
     frame: Frame,
     *,
@@ -204,7 +209,7 @@ def with_us_education_inputs(
         return frame
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     if "ED_VAL" not in stage_person.columns:
         if asec_education_source is None:
             raise SourceRuntimeError(
@@ -233,20 +238,13 @@ def with_us_education_inputs(
                 f"{column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    output_columns: dict[str, np.ndarray] = {}
     for column in US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS:
         if column in US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS:
-            tables["person"][column] = aligned[column].to_numpy(dtype=bool)
+            output_columns[column] = aligned[column].to_numpy(dtype=bool)
         else:
-            tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+            output_columns[column] = aligned[column].to_numpy(dtype=np.float64)
+    return frame.with_columns("person", **output_columns)
 
 
 def us_education_inputs_summary(frame: Frame) -> dict[str, object]:

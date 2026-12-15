@@ -470,6 +470,10 @@ EXPECTED_HASHES = {
     # subclass and passes interpolation="linear" to predict. Imputed values
     # change by floating-point rounding, and wherever a leaf holds more rows
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The US runtime stage functions building their results with
+    # Frame.with_columns and Frame.replace_tables, in place of copying every
+    # table, move both again: the attested us_runtime modules' bytes change; no
+    # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
@@ -484,8 +488,8 @@ EXPECTED_HASHES = {
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
-    "seed_map": "c33a0bad8094289b92bb15b30aa5428d1d12bd03d4f2d2b0c3b11592965d8e2b",
-    "seed_protocol": "64fa59adc9d397a41e826c62a2dbe3123c9f1611ca9927a3f51e91dae2cf6a0f",
+    "seed_map": "92dd2479c934a93c9d8fcd1ed2b22d7b31165bd5a23080db0ad48f7e60fd8d3b",
+    "seed_protocol": "eec3a23c169a2f382f21f51820f49eafc3d1ee10459ed568f1746a92e422d2ca",
     "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

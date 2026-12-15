@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.education_assistance_source import (
     AsecEducationArchive,
     fetch_asec_education_assistance_source,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 __all__ = [
     "ASEC_PUBLIC_ASSISTANCE_TYPE_AUDIT_PINS",
@@ -361,6 +362,7 @@ def load_asec_public_assistance_type_sources(
     return result
 
 
+@fragmentation_warnings_silenced()
 def fill_asec_public_assistance_type_source(
     person: pd.DataFrame,
     source: pd.DataFrame,
@@ -389,7 +391,7 @@ def fill_asec_public_assistance_type_source(
         raise ValueError(
             f"ASEC public-assistance-type sidecar missing column(s): {missing_source}."
         )
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     person_years = pd.to_numeric(result["source_year"], errors="coerce")
     if person_years.isna().any() or (person_years != np.floor(person_years)).any():
         raise ValueError("ASEC public-assistance-type person source_year is invalid.")

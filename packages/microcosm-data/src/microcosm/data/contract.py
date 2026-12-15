@@ -236,8 +236,9 @@ _ROLE_IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 #: The US repository's releases in the build-folder layout (microcosm#1570),
 #: each with its role in ``releases.json``: the national release, the
 #: repository's default, holds every national build however it was made
-#: (calibrated, SPM source enrichments, compatibility recertifications,
-#: exact-k builds); the local-area release holds the ACS builds; and
+#: (calibrated, SPM source enrichments, exact-k builds, and the one
+#: compatibility recertification published before Microcosm stopped making
+#: them); the local-area release holds the ACS builds; and
 #: receipt-qualified donors, evidence-tier builds, annual projections of a
 #: national build and annual projections of a local-area build (the County
 #: Files, microcosm#922) have releases of their own, which are never the
@@ -704,6 +705,19 @@ _UK_GATE_BATTERY_STATUSES = frozenset(
     {"passed", "failed", "not_applicable", "evidence_absent", "unreached"}
 )
 _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
+# The run policy a report and its attestation carry beside their schema 4 / 7
+# fields when the run used it: ``conditions`` when its manifest uses any, and
+# ``waivers`` when one is in force (GateBatteryRun._run_policy_record). A
+# report of a run with neither has exactly the schema's fields.
+_UK_GATE_BATTERY_RUN_POLICY_FIELDS = frozenset({"conditions", "waivers"})
+# Mirrors gate_battery._FAIL_CLOSED_DETAIL_KEYS: the detail keys only the
+# battery's fail-closed paths write on a failed outcome (the evaluator raised,
+# returned no GateResult or one under another name, or the gate's evidence
+# could not be attested). A waived failure ships only when its details carry
+# none of them: a failure its gate measured, not a gate that could not.
+_UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
+    {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
+)
 # Vintage pins over the committed uk/gates.json: the manifest digest covers
 # phase order and notes, the policy digest the reviewed thresholds, and the
 # fingerprint derives from the manifest digest. Editing the spec moves all
@@ -3253,6 +3267,106 @@ def _check_uk_terminal_gate_observables(
             )
 
 
+def _check_uk_gate_battery_run_policy(
+    report: Mapping, *, gates: Mapping, file: str, failures: list[str]
+) -> frozenset[str]:
+    """Check the run policy a schema-4 report may carry; the entries it waives.
+
+    A run records its ``conditions`` when its manifest uses any and its
+    ``waivers`` when one is in force, in the report body and again in its
+    attestation. ``conditions`` maps non-empty condition names to booleans;
+    ``waivers`` maps entry ids among the report's ``gates`` to non-empty
+    lists of the non-empty flags or reasons that waive them. When either is
+    present, the attestation's value must equal the body's.
+
+    Returns:
+        The entry ids whose waiver is well formed: only a failure on one of
+        them may ship (:func:`_uk_gate_battery_entry_ships`).
+    """
+
+    if "conditions" in report:
+        conditions = report.get("conditions")
+        if not isinstance(conditions, Mapping) or not all(
+            isinstance(name, str) and name.strip() and isinstance(value, bool)
+            for name, value in conditions.items()
+        ):
+            failures.append(
+                f"{file} conditions must map non-empty condition names to booleans."
+            )
+    waived: set[str] = set()
+    if "waivers" in report:
+        waivers = report.get("waivers")
+        if not isinstance(waivers, Mapping):
+            failures.append(f"{file} waivers must be an object keyed by entry id.")
+            waivers = {}
+        for entry_id, flags in waivers.items():
+            owner = f"{file} waivers[{entry_id!r}]"
+            if entry_id not in gates:
+                failures.append(f"{owner} names an entry the report's gates lack.")
+            elif (
+                not isinstance(flags, list)
+                or not flags
+                or not all(isinstance(flag, str) and flag.strip() for flag in flags)
+            ):
+                failures.append(
+                    f"{owner} must be a non-empty list of non-empty flags or reasons."
+                )
+            else:
+                waived.add(str(entry_id))
+    attestation = report.get("attestation")
+    if isinstance(attestation, Mapping):
+        for field in sorted(_UK_GATE_BATTERY_RUN_POLICY_FIELDS):
+            if (field in report or field in attestation) and attestation.get(
+                field
+            ) != report.get(field):
+                failures.append(
+                    f"{file} attestation.{field} must equal the report body's {field}."
+                )
+    return frozenset(waived)
+
+
+def _uk_gate_battery_fail_closed_keys(outcome: Mapping) -> list[str]:
+    """The fail-closed detail keys an outcome's details carry, sorted."""
+
+    details = outcome.get("details")
+    if not isinstance(details, Mapping):
+        return []
+    return sorted(_UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS & set(details))
+
+
+def _uk_gate_battery_entry_ships(outcome: Mapping, *, waived: bool) -> bool:
+    """Whether a release-blocking entry's outcome lets its report ship.
+
+    ``passed`` and ``not_applicable`` ship. So does a ``failed`` entry the
+    run waives, when its gate measured the failure: its details carry none
+    of the keys the battery writes when it fails a gate closed. This is the
+    producer's rule (``gate_battery._measured_failure``), so the recomputed
+    verdict agrees with the report's own ``shippable``.
+    """
+
+    status = outcome.get("status")
+    if status in _UK_GATE_BATTERY_SHIPPABLE_STATUSES:
+        return True
+    return (
+        waived
+        and status == "failed"
+        and isinstance(outcome.get("details"), Mapping)
+        and not _uk_gate_battery_fail_closed_keys(outcome)
+    )
+
+
+def _uk_gate_battery_waiver_note(outcome: Mapping, *, waived: bool) -> str:
+    """For a waived failure that cannot ship, the sentence saying why."""
+
+    closed = _uk_gate_battery_fail_closed_keys(outcome) if waived else []
+    if not closed:
+        return ""
+    return (
+        f" The run waives it, but the battery failed it closed ({closed}), "
+        "and a waiver excuses only a failure its gate measured."
+    )
+
+
 def _check_uk_gate_battery_report(
     report: Mapping,
     *,
@@ -3273,6 +3387,12 @@ def _check_uk_gate_battery_report(
     outcome digest. The report carries no signature: the release manifest
     records its SHA-256, and for a national release the certification does
     too.
+
+    Beside the schema's fields, the report and its attestation may carry the
+    run's ``conditions`` and ``waivers``
+    (:func:`_check_uk_gate_battery_run_policy`). A failure its gate measured
+    on an entry the run waives ships, as the producer rules; a waived failure
+    the battery failed closed does not.
     """
 
     file = _UK_TERMINAL_GATE_REPORT_FILE
@@ -3294,10 +3414,12 @@ def _check_uk_gate_battery_report(
         "evidence_sha256",
         "attestation",
     }
-    if set(report) != required_report_fields:
+    if set(report) - _UK_GATE_BATTERY_RUN_POLICY_FIELDS != required_report_fields:
         failures.append(
             f"{file} (schema 4) must contain exactly "
-            f"{sorted(required_report_fields)}, got {sorted(map(str, report))}."
+            f"{sorted(required_report_fields)}, and may carry "
+            f"{sorted(_UK_GATE_BATTERY_RUN_POLICY_FIELDS)}; got "
+            f"{sorted(map(str, report))}."
         )
     schema_version = report.get("schema_version")
     if (
@@ -3356,6 +3478,9 @@ def _check_uk_gate_battery_report(
     if not isinstance(gates, Mapping):
         failures.append(f"{file} gates must be an object keyed by entry id.")
         gates = {}
+    waived = _check_uk_gate_battery_run_policy(
+        report, gates=gates, file=file, failures=failures
+    )
     if set(map(str, gates)) != set(_UK_GATE_BATTERY_ENTRY_IDS):
         failures.append(
             f"{file} gates must contain exactly the declared UK entry ids; "
@@ -3427,15 +3552,15 @@ def _check_uk_gate_battery_report(
                 f"{owner}.criticality must be {expected_criticality!r} per the "
                 f"committed spec, got {criticality!r}."
             )
-        elif (
-            criticality == "release_blocking"
-            and status not in _UK_GATE_BATTERY_SHIPPABLE_STATUSES
+        elif criticality == "release_blocking" and not _uk_gate_battery_entry_ships(
+            outcome, waived=str(entry_id) in waived
         ):
             # Shippability is recomputed here, per entry, instead of
             # trusting the report's own shippable flag.
             failures.append(
                 f"{owner} is release-blocking with status {status!r}; the "
                 "release cannot ship it."
+                + _uk_gate_battery_waiver_note(outcome, waived=str(entry_id) in waived)
             )
         details = outcome.get("details")
         failures_list = outcome.get("failures")
@@ -3612,10 +3737,14 @@ def _check_uk_gate_battery_report(
         "evidence_sha256",
         "gate_outcomes_sha256",
     }
-    if set(attestation) != required_attestation_fields:
+    if (
+        set(attestation) - _UK_GATE_BATTERY_RUN_POLICY_FIELDS
+        != required_attestation_fields
+    ):
         failures.append(
             f"{file} attestation must contain exactly "
-            f"{sorted(required_attestation_fields)}, got "
+            f"{sorted(required_attestation_fields)}, and may carry "
+            f"{sorted(_UK_GATE_BATTERY_RUN_POLICY_FIELDS)}; got "
             f"{sorted(map(str, attestation))}."
         )
     attestation_schema = attestation.get("schema_version")
@@ -5958,9 +6087,13 @@ def _check_uk_dense_gate_report(
 
     Same producer as the exact-k terminal report, scoped to the local
     battery: the six local entries, one terminal phase, the local scoped
-    digests, release posture attested, every release-blocking entry passed,
-    and ``gate_outcomes_sha256`` recomputed. The report carries no signature:
-    the release manifest and the candidate manifest record its SHA-256.
+    digests, release posture attested, every release-blocking entry passed
+    (or failed as its gate measured, on an entry the run waives), and
+    ``gate_outcomes_sha256`` recomputed. The run's ``conditions`` and
+    ``waivers``, when the report carries them, are checked as for the exact-k
+    report (:func:`_check_uk_gate_battery_run_policy`). The report carries no
+    signature: the release manifest and the candidate manifest record its
+    SHA-256.
     """
 
     file = _UK_DENSE_GATE_REPORT_FILE
@@ -6023,6 +6156,9 @@ def _check_uk_dense_gate_report(
     if not isinstance(gates, Mapping):
         failures.append(f"{file} gates must be an object.")
         return
+    waived = _check_uk_gate_battery_run_policy(
+        report, gates=gates, file=file, failures=failures
+    )
     if set(map(str, gates)) != set(_UK_DENSE_GATE_ENTRY_IDS):
         failures.append(
             f"{file} gates must contain exactly the local battery entries "
@@ -6045,12 +6181,12 @@ def _check_uk_dense_gate_report(
                 f"{file} gate {entry_id!r} criticality must be "
                 f"{expected_criticality!r}."
             )
-        if (
-            entry_id in _UK_DENSE_RELEASE_BLOCKING_IDS
-            and status not in _UK_GATE_BATTERY_SHIPPABLE_STATUSES
+        if entry_id in _UK_DENSE_RELEASE_BLOCKING_IDS and not (
+            _uk_gate_battery_entry_ships(entry, waived=str(entry_id) in waived)
         ):
             failures.append(
                 f"{file} release-blocking gate {entry_id!r} did not pass ({status!r})."
+                + _uk_gate_battery_waiver_note(entry, waived=str(entry_id) in waived)
             )
     attestation = report.get("attestation")
     if not isinstance(attestation, Mapping):
@@ -6751,8 +6887,8 @@ def _refuse_misplaced_annual_years(release_dir: Path, manifest: object) -> None:
     and each of them must
     (:func:`microcosm.data.annual_projections.annual_release_refusal`). It
     runs before a release's contract chooses its validator, so a source
-    enrichment, a recertification or an evidence-tier build is held to it
-    too. A tagged release keeps its optional annual family.
+    enrichment or an evidence-tier build is held to it too. A tagged release
+    keeps its optional annual family.
     """
     if not isinstance(manifest, Mapping):
         return
@@ -6772,8 +6908,8 @@ def _refuse_a_receipt_donor_that_is_not_an_enrichment(
     source enrichment.
 
     The release's role is ``national`` and its rule for the dataset is only a
-    file name, so without this a calibrated national build, or a
-    recertification, named after the donor's file would pass as a donor. The
+    file name, so without this a calibrated national build named after the
+    donor's file would pass as a donor. The
     source-enrichment contract then checks that the enrichment is a receipt
     enrichment.
     """
@@ -7912,7 +8048,6 @@ def validate_release_dir(
     parent_h5: Path | str | None = None,
     artifact_root: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
-    require_certification_record: bool = True,
     data_checks: bool = True,
 ) -> list[str]:
     """Check a local release directory against its dataset-role contract.
@@ -7946,6 +8081,9 @@ def validate_release_dir(
     loader checks. It requires ``parent_h5``, ``artifact_root``, and the tested
     ``compatibility_wheels``. Pending local candidates have a separate validator
     and cannot pass this publication gate. Ordinary calibration stays on schema 6.
+    ``release_type=compatibility_recertification`` is refused
+    (:data:`~microcosm.data.compatibility_recertification.NO_LONGER_PUBLISHED`):
+    Microcosm no longer publishes US compatibility recertifications.
 
     A build of the US national release ships the shared certification record,
     ``release_certification.json`` (tracker task 7b · 6), or, if it was
@@ -7964,8 +8102,8 @@ def validate_release_dir(
     a local-area release's check results in ``gate_summary.json``. The
     upload checks run either way: the required files, both manifests and
     the agreement the rest of the contract checks, and each file's SHA-256
-    value. A source enrichment, a compatibility recertification and a UK
-    dense release run their own contracts in full either way.
+    value. A source enrichment and a UK dense release run their own
+    contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -7975,11 +8113,6 @@ def validate_release_dir(
     Args:
         release_dir: The local ``releases/<build_id>`` directory about to be
             published.
-        require_certification_record: Whether a build of the US national
-            release must carry a certification. Only the replay of a
-            recertified parent's contract passes ``False``: a parent
-            published before either format existed carries neither. A record
-            that is present is checked either way.
 
     Returns:
         The contract's warnings, each a sentence naming the file, for the
@@ -8031,30 +8164,12 @@ def validate_release_dir(
                 )
                 return []
             from microcosm.data.compatibility_recertification import (
+                NO_LONGER_PUBLISHED,
                 RECERTIFICATION_RELEASE_TYPE,
-                validate_recertification_candidate,
             )
 
             if manifest_probe["release_type"] == RECERTIFICATION_RELEASE_TYPE:
-                # A published parent's bytes, re-measured under a newer
-                # engine: its own contract replays the parent's on the
-                # carried files. The child's H5 is the parent's, so it takes
-                # no parent_h5.
-                if parent_h5 is not None:
-                    raise ReleaseContractError(
-                        release_dir,
-                        [
-                            "a compatibility recertification republishes its "
-                            "parent's H5 unchanged and takes no parent_h5"
-                        ],
-                    )
-                validate_recertification_candidate(
-                    release_dir,
-                    artifact_root=artifact_root,
-                    require_compatibility=True,
-                    compatibility_wheels=compatibility_wheels,
-                )
-                return []
+                raise ReleaseContractError(release_dir, [NO_LONGER_PUBLISHED])
             if manifest_probe["release_type"] != "calibration":
                 raise ReleaseContractError(
                     release_dir,
@@ -8253,7 +8368,7 @@ def validate_release_dir(
                 evidence_release=False,
                 failures=failures,
             )
-    elif require_certification_record and release_id == US_NATIONAL_RELEASE_ID:
+    elif release_id == US_NATIONAL_RELEASE_ID:
         _check_old_format_us_certification(
             build_manifest, release_manifest, release_id=release_id, failures=failures
         )

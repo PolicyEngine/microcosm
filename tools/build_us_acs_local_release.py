@@ -376,15 +376,12 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows, household_values
+from microcosm.calibrate import StoredTargetRows
+from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
-)
-from microcosm.data.compatibility_recertification import (
-    SOI_FILER_VARIABLE,
-    require_soi_filer_inputs,
 )
 from microcosm.data.contract import (
     US_EVIDENCE_RELEASE_ID,
@@ -396,6 +393,10 @@ from microcosm.data.contract import (
     US_SPM_MEASUREMENT_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_KEY,
     us_engine_scopes_spm_universe,
+)
+from microcosm.data.us_engine_variables import (
+    SOI_FILER_VARIABLE,
+    require_soi_filer_inputs,
 )
 
 if TYPE_CHECKING:
@@ -1804,31 +1805,26 @@ def _without_columns(base_frame, formula_owned: set[str]):
     ``formula_owned`` its tables hold, and which each table lost.
     """
 
-    from microcosm.frame import Frame
+    from microcosm.frame import copy_for_pandas_writes
 
     dropped: dict[str, list[str]] = {}
     if not formula_owned:
         return base_frame, dropped
-    new_tables = {}
+    reduced = {}
     for entity in base_frame.entities:
         table = base_frame.table(entity)
         held = sorted(set(table.columns) & formula_owned)
         if held:
             dropped[entity] = held
-            new_tables[entity] = table.drop(columns=held)
-        else:
-            new_tables[entity] = table
-    weights = {
-        entity: base_frame.weights_for(entity)
-        for entity in base_frame.weighted_entities
-    }
-    projected = Frame(
-        new_tables,
-        base_frame.schema,
-        weights,
-        base_frame.strata,
-        mass_log=base_frame.mass_log,
-    )
+            # DataFrame.drop copies each internal block it removes a column
+            # from the middle of; deleting from a shallow copy splits the
+            # block into views of the same memory instead.
+            kept = copy_for_pandas_writes(table)
+            for column in held:
+                del kept[column]
+            reduced[entity] = kept
+    # The projection keeps the weights, strata and mass log, but not the metadata.
+    projected = base_frame.replace_tables(metadata={}, **reduced)
     return projected, dropped
 
 
@@ -2365,7 +2361,7 @@ def _check_split_district_rows(
     plan,
     children,
     split,
-    target_rows: TargetRows,
+    target_rows: StoredTargetRows,
     target_households,
     *,
     index_of,
@@ -3546,7 +3542,7 @@ def load_lean_frame(checkpoint_h5: Path):
             tables[key] = read_frame_table(store, key)
     design_weights = tables["household"].pop("household_weight").to_numpy(np.float64)
     return (
-        Frame(
+        Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(design_weights, WeightKind.CALIBRATED)},
@@ -6878,7 +6874,7 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(household_weights, WeightKind.CALIBRATED)},
