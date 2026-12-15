@@ -478,6 +478,9 @@ def test_receipt_counts_the_split(split) -> None:
     assert receipt["persons_moved"] == receipt["units_created"] == 5
     assert receipt["persons_moved_by_relationship"] == {"34": 2, "36": 3}
     assert receipt["nonrelatives_under_min_age_kept"] == 2
+    # E's 16-year-old stays with the partner, so no mover is 15 to 17.
+    assert receipt["movers_aged_15_to_17"]["persons"] == 0
+    assert receipt["movers_aged_15_to_17"]["with_nonrelative_a_generation_older"] == 0
     assert (receipt["spm_units_before"], receipt["spm_units_after"]) == (6, 11)
     weighted = receipt["weighted"]
     # Households A (10), D (30), E (40) and F (50); movers weigh
@@ -547,6 +550,69 @@ def test_receipt_sizes_the_code_36_ambiguity(split) -> None:
         "single_person_spm_unit_share": pytest.approx(237 / 337),
         "spm_units_per_household": pytest.approx(337 / 157),
     }
+
+
+def test_receipt_counts_the_split_off_teens(tmp_path) -> None:
+    """microcosm#2122 review, item 3: a mover aged 15 to 17 heads a unit of
+    their own, but Census keeps a teen whose parent also lives there as a
+    nonrelative in that parent's unit, and RELSHIPP cannot link the two. The
+    receipt counts the teen movers and, as an upper bound on such teens, those
+    sharing a household with a 34 or 36 at least 15 years older:
+
+    R  a 16-year-old roommate beside a 45-year-old roommate (29 years
+       older): counted;
+    S  a 17-year-old 36 beside a 30-year-old 36 (13 years): a teen mover,
+       not a generation apart;
+    T  a 15-year-old roommate beside a 30-year-old 36 (exactly 15): counted;
+    U  an 18-year-old roommate beside a 50-year-old roommate: not a teen;
+    V  a 16-year-old 36 kept as a 40-year-old partner's plausible child,
+       beside a 45-year-old roommate: not a mover.
+    """
+
+    households = [
+        _household("R", 3, WGTP=10),
+        _household("S", 3, WGTP=20),
+        _household("T", 3, WGTP=30),
+        _household("U", 3, WGTP=40),
+        _household("V", 4, WGTP=50),
+    ]
+    persons = [
+        _person("R", 1, 20),
+        _person("R", 2, 34, AGEP=45),
+        _person("R", 3, 34, AGEP=16, WAGP=0),
+        _person("S", 1, 20),
+        _person("S", 2, 36, AGEP=17, WAGP=0),
+        _person("S", 3, 36, AGEP=30),
+        _person("T", 1, 20),
+        _person("T", 2, 34, AGEP=15, WAGP=0),
+        _person("T", 3, 36, AGEP=30),
+        _person("U", 1, 20),
+        _person("U", 2, 34, AGEP=18, WAGP=0),
+        _person("U", 3, 34, AGEP=50),
+        _person("V", 1, 20),
+        _person("V", 2, 22, AGEP=40),
+        _person("V", 3, 36, AGEP=16, WAGP=0),
+        _person("V", 4, 34, AGEP=45),
+    ]
+    loader, _ = build_acs_pums_unit_frame(_source(tmp_path, households, persons))
+    frame, receipt = split_acs_adult_nonrelative_spm_units(loader)
+    teens = receipt["movers_aged_15_to_17"]
+    assert teens["persons"] == 3  # R's, S's and T's
+    assert teens["with_nonrelative_a_generation_older"] == 2  # R's and T's
+    assert teens["weighted"] == {
+        "persons": 60.0,
+        "with_nonrelative_a_generation_older": 40.0,
+    }
+    assert "independent minor" in teens["ambiguity"]
+    assert "upper bound" in teens["ambiguity"]
+    # Counting moves no one: each teen mover is alone, and V's 16-year-old
+    # stays with the couple.
+    members = _members(frame, "spm_unit")
+    for teen in ([(1, 3)], [(2, 2)], [(3, 2)]):
+        assert teen in members
+    assert [(5, 1), (5, 2), (5, 3)] in members
+    gate = acs_local_spm_unit_signal_gate(_pooled(frame), receipt=receipt)
+    assert gate.passed, gate.failures
 
 
 # --- downstream SPM-unit inputs ----------------------------------------------

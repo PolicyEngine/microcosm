@@ -154,6 +154,19 @@ public files and records aggregate counts only
   stays a child of the reference unit. Any other reconstructed ACS SPM
   partition (the development work in microcosm#962) would have to supply its
   own role, and this derivation refuses one rather than guess.
+- **Split-off teens whose parent also lives there as a nonrelative.** Census
+  keeps such a teen in the parent's unit, as a child. The split moves a 34 or
+  36 aged 15 to 17 into a unit of their own as it moves an adult (only a 36 a
+  generation from an unmarried partner stays), and the role makes them its
+  head, an independent minor. `RELSHIPP` relates each person to the reference
+  person only, so neither the split nor the role can link a teen to a parent
+  who is not the reference person. The split's receipt counts these teens
+  instead of guessing (`movers_aged_15_to_17`). It counts the movers aged 15
+  to 17, and those sharing a household with a 34 or 36 at least 15 years
+  older: an upper bound on the teens who may be such a parent's child. The
+  ASEC receipts under "Evidence" support the role on Census's own partition,
+  not on these units, which only the split creates. Changing the rule waits
+  for evidence of its own (microcosm#2122 review, item 3).
 - **Group-quarters children.** A group-quarters person under 15 is a
   one-person unit with no classified adult under any role
   (1,946 units in the 2024 PUMS). The source places ACS group quarters outside the SPM

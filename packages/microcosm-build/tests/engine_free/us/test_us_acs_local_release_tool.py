@@ -895,6 +895,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "a partner's sibling or cousin",
         "34-and-36-with-partner-kin",
         "the roommate's child",
+        # microcosm#2122 review, items 2 and 3.
+        "foster children only under 22",
+        "the movers aged 15 to 17",
     ):
         assert fragment in spm_units["reason"]
     # microcosm#1022: the native FS receipt anchor is a reviewed method; PAP

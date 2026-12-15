@@ -59,6 +59,10 @@ The rule
   25-33), unmarried partners (22, 24; cohabitors are in the Census unit),
   foster children (35; cared for by the family), nonrelatives under 15, and
   other nonrelatives (36) a generation from an unmarried partner's age.
+  Foster children stay at every age. The Census unit includes foster children
+  only under 22 (SPM technical documentation, footnote 12), so a foster child
+  aged 22 or over is kept in a unit that Census would not count them in
+  (microcosm#2122 review, item 2).
 - **One unit per mover.** ``RELSHIPP`` relates each person to the reference
   person only, so a couple, or a parent and child, among the nonrelatives is
   not identifiable. Grouping every adult nonrelative of a household into one
@@ -74,6 +78,14 @@ The rule
   under the rule, under "34 only", under "34 and every 36", and under "34 and
   36 with the partner-kin rule" (every 36 kept when a partner is present),
   all on the same frame.
+- **Split-off teens are counted too.** A mover aged 15 to 17 heads a unit of
+  their own, so the SPM independence role makes them an independent minor.
+  Census keeps a teen whose parent also lives in the household as a
+  nonrelative in that parent's unit, as a child, and ``RELSHIPP`` cannot link
+  the two. The receipt counts the movers aged 15 to 17, and those sharing a
+  household with a 34 or 36 at least ``_GENERATION_GAP_YEARS`` years older:
+  an upper bound on the teens who may be such a parent's child
+  (microcosm#2122 review, item 3).
 - **Nonrelatives under 15 stay.** A roommate's child is not identifiable
   either (the loader gives nonrelatives no parent pointer), and microunit
   claims a nonrelative under 15 as a dependent of the reference person's tax
@@ -147,6 +159,10 @@ _GENERATION_GAP_YEARS = 15
 #: The Census SPM unit keeps co-resident unrelated children, and the ACS asks
 #: its adult items from 15; below it a nonrelative stays with the family.
 ACS_ADULT_NONRELATIVE_MIN_AGE = 15
+#: The engine counts a person as an SPM adult from 18, and a 15-to-17-year-old
+#: only with the SPM independence role, which a split-off person holds as
+#: their unit's head (docs/us-acs-spm-role.md).
+_SPM_ADULT_AGE = 18
 
 _REFERENCE_PERSON = 20
 _RELATIONSHIP = "RELSHIPP"
@@ -190,6 +206,16 @@ _AMBIGUITY = (
     "A 36 moved from a household that also holds a roommate (34) may be the "
     "roommate's own child or relative; RELSHIPP cannot link them, so they keep "
     "a unit of their own and are counted here."
+)
+_TEEN_AMBIGUITY = (
+    "A mover aged 15 to 17 heads a unit of their own, so the SPM independence "
+    "role makes them an independent minor. Census keeps a teen whose parent "
+    "also lives in the household as a nonrelative in that parent's unit, as a "
+    "child, but RELSHIPP relates each person to the reference person only and "
+    "cannot link the two. The movers counted with a nonrelative a generation "
+    "older share a household with a roommate or other nonrelative (34, 36) "
+    f"at least {_GENERATION_GAP_YEARS} years older: an upper bound on the "
+    "teens who may be such a parent's child."
 )
 
 
@@ -242,11 +268,23 @@ def _rule_masks(person: pd.DataFrame) -> dict[str, np.ndarray]:
     gap = _closest_partner_age_gap(household, age, partner, other & with_partner)
     kept = other & with_partner & (gap >= _GENERATION_GAP_YEARS)
     other_moved = other & ~kept
+    moved = roommate | other_moved
+    nonrelative = np.isin(relationship, ACS_ADULT_NONRELATIVE_RELATIONSHIPS)
+    oldest_nonrelative = (
+        pd.Series(household)
+        .map(pd.Series(age[nonrelative]).groupby(household[nonrelative]).max())
+        .to_numpy(dtype=np.float64)
+    )
+    mover_aged_15_to_17 = moved & (age < _SPM_ADULT_AGE)
     return {
         "relationship": relationship,
         "age": age,
         "household": household,
-        "moved": roommate | other_moved,
+        "moved": moved,
+        "mover_aged_15_to_17": mover_aged_15_to_17,
+        # NaN (no 34 or 36 in the household) compares false.
+        "mover_aged_15_to_17_with_older_nonrelative": mover_aged_15_to_17
+        & (oldest_nonrelative - age >= _GENERATION_GAP_YEARS),
         "roommate": roommate,
         "other": other,
         "other_partner_age_gap": gap,
@@ -404,6 +442,8 @@ def split_acs_adult_nonrelative_spm_units(
             "moved_with_roommate",
         )
     }
+    teen = masks["mover_aged_15_to_17"]
+    teen_with_older = masks["mover_aged_15_to_17_with_older_nonrelative"]
     other_keys = {
         "kept_as_partner_child_or_parent": "kept_as_partner_child_or_parent",
         "split_despite_partner": "split_despite_partner",
@@ -437,6 +477,19 @@ def split_acs_adult_nonrelative_spm_units(
             },
             "proxy": _GENERATIONAL_PROXY,
             "ambiguity": _AMBIGUITY,
+        },
+        # microcosm#2122 review, item 3: the split-off teens who may be a
+        # co-resident nonrelative's child, sized.
+        "movers_aged_15_to_17": {
+            "persons": int(teen.sum()),
+            "with_nonrelative_a_generation_older": int(teen_with_older.sum()),
+            "weighted": {
+                "persons": float(weights[teen].sum()),
+                "with_nonrelative_a_generation_older": float(
+                    weights[teen_with_older].sum()
+                ),
+            },
+            "ambiguity": _TEEN_AMBIGUITY,
         },
         "sensitivity": {
             "basis": (
