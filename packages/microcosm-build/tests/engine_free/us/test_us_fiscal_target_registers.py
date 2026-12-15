@@ -26,7 +26,12 @@ returns with itemized deductions of Historic Table 2 and the district file
 and so do the compiles, which bind those rows. microcosm#1228 binds six
 HT2 and district measures to three signed concepts and includes SSTB
 income in both business legs, changing the two measure maps and the SOI
-variable map; the return-measure map carries both changes.
+variable map; the return-measure map carries both changes. microcosm#1539 binds
+SOI's income tax after credits (A06500, N06500) to Form 1040 line 22, which
+the new ``soi_difference_concepts`` register declares as tax before credits
+less the nonrefundable credits: the two measure maps take that concept and
+``income_tax`` leaves the SOI variable map. The new register's digest is that
+of the literal microcosm#1539's draft held in ``fiscal_targets.py``.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -56,18 +61,25 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "04706dcfb37e1108e137906871852ff1a00a3c8977a39e8e384decd19871628a"
+        "a1e3fe73a5cca2f090e133d3518b8b788d92656855e897130d23b8056ea6e298"
     ),
     # The returns with itemized deductions joined it with microcosm#1731
-    # (7f1b84c2... before), beside the signed measures of microcosm#1228.
+    # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
+    # the income tax after credits returns took Form 1040 line 22 with the
+    # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
+    # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "bb0e67fa7392fafc1a8290bcc8d9a603c743bcf3b0bc766b059323bbc6dcfc69"
+        "45fb24e84c8d9d45d04928af37e9763c57ee74613efbc85e14bf5b0cf26427b3"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "fe04d4884888b6181ab80244a43aa4a2099b51dbcb441b0ed4606794291a392a"
+        "47ccfc5f5112a7443b0edc87e2587fe3254fa30302e07893d7a0f4b1fcecd50e"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
+    ),
+    # The literal of microcosm#1539's draft, declared in the file.
+    ("fiscal_targets", "SOI_DIFFERENCE_CONCEPTS"): (
+        "2eebf3b3be9806126eaaadf03687614a2cfab11157e2997ebe202410e35dc0e3"
     ),
     ("fiscal_targets", "DIRECT_LEDGER_TARGETS"): (
         "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
@@ -185,26 +197,30 @@ PINNED_REGISTERS = {
 #: net-income rows): the six measures bind their signed concepts on 312
 #: Historic Table 2 rows and 2,548 district rows. All four compiles keep their
 #: counts (34,736 targets, or 34,866 with student loans).
+#: Measured again for the merge of main with microcosm#2121 (microcosm#1539):
+#: the rows of SOI's income tax after credits under each flag set (A06500 and
+#: N06500) bind Form 1040 line 22 in place of ``income_tax``, which changes
+#: their metadata and hierarchy. All four compiles keep their counts.
 PINNED_COMPILES = {
     "unaged": (
         34_736,
-        "520b96a267cf",
-        "58bd998aefae4a632f9ff675c2b40760089014aa4a9562ed27feabdca5f4d0bb",
+        "e12119017d20",
+        "56bcc3d2a8d88b033b5b30bf4e57ad43ca3a9ba62df808a58e5d5abd02208188",
     ),
     "aged": (
         34_736,
-        "6a38330aa901",
-        "a23af71e94c3ae299b0cd598932b14366d7d84aa0ac59f840ad5019573d00240",
+        "224b8bf73a59",
+        "3d86383a4a4fa1ed98bab691b2867a2437e0155b5f03a06175f58db2f02bd5ba",
     ),
     "unaged_student_loans": (
         34_866,
-        "baf35888b979",
-        "8b2d20d829c85383fde75dc70d68c645dfa46bba57fda4cd36137a196d0ba3bb",
+        "f0e6f1afad7b",
+        "674eb0794f814ab18e3593b4f140b15ed696cd1272052f3725e518cf8f532f36",
     ),
     "aged_student_loans": (
         34_866,
-        "45d591deeb4a",
-        "15a28afb717b12fe0551de0f90846ce65cbc275c0896e700a83ed5a01f9e7230",
+        "360838674bfa",
+        "6e68e0d91e1d539730090f389dad0d413dbe7030e61d5da21e0315682e9884e5",
     ),
 }
 COMPILE_FLAGS = {
@@ -242,6 +258,7 @@ SECTIONS = {
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
     "soi_variables": "SOI_VARIABLE_MAP",
     "soi_base_variable_overrides": "_SOI_BASE_VARIABLE_OVERRIDES",
+    "soi_difference_concepts": "SOI_DIFFERENCE_CONCEPTS",
     "direct_targets": "DIRECT_LEDGER_TARGETS",
     "indicator_targets": "INDICATOR_LEDGER_TARGETS",
     "m_chip_state_fips": "_M_CHIP_STATE_FIPS",

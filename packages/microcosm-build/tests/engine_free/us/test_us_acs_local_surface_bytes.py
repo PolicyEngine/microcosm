@@ -121,7 +121,11 @@ digests of ``full`` and ``state_cd``, and the receipt digest of ``state_cd``,
 were measured again when eight measures left the scored-only register
 (microcosm#1731): their district rows train in ``state_cd``, and no record
 writes the AGI class bounds that only the scored-only pass read. No count,
-registry or population digest moves, and ``state`` keeps its bytes.
+registry or population digest moves, and ``state`` keeps its bytes. The
+registry digests of every mode were measured again for the merge of main
+with microcosm#2121: the income tax after credits rows (A06500 and N06500)
+take Form 1040 line 22 in place of ``income_tax``. No count, role, receipt
+or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -166,7 +170,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
+            "c52607d5c1004f883b147008968b859b78280b7cfed9ec96ccd14da89cbeae07"
         ),
         "target_roles_sha256": (
             "0cdfc19136b8b5de1e386ecdc7adad2ec29b3a51dcf909ee33d9d4233acd53b6"
@@ -181,7 +185,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "9890062f1d4e4235cbf33607443a3da58e12841bb158a124863965bad2918fb7"
+            "6a9d2fa3cf4ef4c770ae92ba2fd6224401969fbe904390f3fb7fa6aa9d23f7a5"
         ),
         "target_roles_sha256": (
             "048c393c7844181f78fa7388895d20bd9fd6324a1bea90b2db70a260710d4930"
@@ -196,7 +200,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "b677552f9ae9dd33ae3c9457317045d7f7927420ddd75dd6907faccda9f75ddc"
+            "c52607d5c1004f883b147008968b859b78280b7cfed9ec96ccd14da89cbeae07"
         ),
         "target_roles_sha256": (
             "9dc50d5865957d8e51f24f2027d43616697998ed4eecdad62b190828c0df3643"

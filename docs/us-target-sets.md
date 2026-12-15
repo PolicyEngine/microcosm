@@ -156,11 +156,11 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,737 | `36bc9233a7d7` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,457 | `3e4b17120342` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `71bbc70a0e35` (without population), `6b54872b03cb` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 33,017 compiled | `1c26298c1ecb` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 33,017 compiled | `1c26298c1ecb` | 25,941 | 25,463 | 26,425 |
+| `national` | `full` | 34,737 | `9e4ba7540017` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,457 | `76f12da6ac4f` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `a24d72d888f1` (without population), `9a1eed07ca05` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 by that sum, not measured | not measured (`e4a55cd33508` before the returns with itemized deductions and the SNAP persons rows) | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
@@ -412,7 +412,10 @@ and microcosm#1850, and its surface now has their 102 state rows more.
 The merge of main with the signed net-income rows of microcosm#1228 (15
 December 2026) moved every measured version in the table and no count:
 the six measures now bind their signed concepts on their Historic Table 2
-and district rows.
+and district rows. The merge of main with microcosm#2121 (15 December
+2026) moved every measured version in the table again, and no count: the
+income tax after credits rows (A06500 and N06500) take Form 1040 line 22
+(microcosm#1539).
 
 Then microcosm#1973 added the `ssa` clause to the local modes (see "SSA's
 state SSI rows" below). It is off by default, so no count or version in the
@@ -445,9 +448,9 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `19540593d3a0` (without population), `5b1679e322d0` (with population) |
-| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `a30000c0659c` |
-| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `a30000c0659c` |
+| `state` | 5,502 compiled + 487 population = **5,989** | `5bddc33d7522` (without population), `3da4c6aa754c` (with population) |
+| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
+| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
 | `state_county` | 5,502 + 9,481 county rows = 14,983 by that sum, not measured | not measured (`d82bfb76ea45` before the returns with itemized deductions and the SNAP persons rows) |
 
 Measured on 10 December 2026, at the merge of main, and again at the
@@ -463,7 +466,9 @@ and again on 11 December 2026 for the SNAP persons rows of microcosm#1850,
 except `state_county` (`e365c161cfd6`, `8593ec737157` and `1db51922b488`
 before), and again on 15 December 2026 for the merge of main with the
 signed net-income rows of microcosm#1228, except `state_county`
-(`184248f390e8`, `0a217ea657bc` and `8ec9208d499a` before).
+(`184248f390e8`, `0a217ea657bc` and `8ec9208d499a` before), and again for
+the merge of main with microcosm#2121, except `state_county`
+(`19540593d3a0`, `5b1679e322d0` and `a30000c0659c` before).
 `test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487

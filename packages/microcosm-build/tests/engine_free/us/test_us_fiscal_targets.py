@@ -4,6 +4,8 @@
 import collections
 import dataclasses
 
+import numpy as np
+
 from microcosm.build.cross_grain import (
     CONTROL_KEY,
     FACTOR_KEY,
@@ -1365,16 +1367,23 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     net-income rows): the six measures bind their signed concepts on 312
     Historic Table 2 rows in both surfaces and 2,548 district rows in full.
     The counts hold: 34,737 (full 36bc9233a7d7) and 6,457 (national_state
-    3e4b17120342)."""
+    3e4b17120342).
+
+    Measured again for the merge of main with microcosm#2121 (microcosm#1539):
+    the A06500 and N06500 rows bind Form 1040 line 22 as
+    ``income_tax_after_nonrefundable_credits`` in place of ``income_tax``,
+    which changes their metadata and hierarchy. Every value holds, as do the
+    counts of 34,737 (full 9e4ba7540017) and 6,457 (national_state
+    76f12da6ac4f)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 34_737
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "36bc9233a7d7"
+    assert TargetRegistry(full, country="us").version == "9e4ba7540017"
     assert len(surface.specs) == 6_457
-    assert surface.version == "3e4b17120342"
+    assert surface.version == "76f12da6ac4f"
     chip = [
         spec
         for spec in surface.specs
@@ -3586,10 +3595,152 @@ def test_soi_income_tax_liability_supplies_federal_income_tax_target() -> None:
     assert spec.family == "irs_soi"
     assert spec.measure == "irs_soi.ty2023.table_3_3.us.all.income_tax_liability_amount"
     assert spec.metadata["target_role"] == "federal_income_tax_total"
-    assert spec.metadata["variable"] == "income_tax"
+    # SOI's income tax after credits (Form 1040 line 22), not the engine's
+    # income_tax: it reads tax before credits less the nonrefundable credits.
+    assert spec.metadata["source_variable"] == "income_tax_after_nonrefundable_credits"
+    assert spec.metadata["variable"] == "income_tax_after_nonrefundable_credits"
     assert spec.metadata["materializer"] == "irs_soi_slice"
     assert spec.metadata["measure_mode"] == "sum"
-    assert spec.metadata["base_variable"] == "income_tax"
+    assert "base_variable" not in spec.metadata
+    assert spec.metadata["base_variables"] == (
+        "income_tax_before_credits,income_tax_non_refundable_credits"
+    )
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.category.id == (
+        "irs_soi.income_tax_after_nonrefundable_credits"
+    )
+    assert spec.hierarchy.category.label == "Income tax after nonrefundable credits"
+
+
+def test_soi_income_tax_after_credits_binds_line_22_not_income_tax() -> None:
+    """A06500 and N06500 bind tax before credits less nonrefundable credits.
+
+    SOI's guides put "income tax after credits" at Form 1040 line 22 for
+    TY2021-TY2023, before every refundable credit and without the Schedule 2
+    Part II taxes. The engine's ``income_tax`` subtracts the refundable
+    credits and adds the net investment income tax, so no SOI income tax
+    column reads it, and a SOI row that bound it again would fail here.
+    """
+
+    concept = "income_tax_after_nonrefundable_credits"
+    assert (
+        fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES["income_tax_liability_amount"]
+        == concept
+    )
+    assert (
+        fiscal_targets.SOI_RETURN_MEASURE_VARIABLES["income_tax_liability_returns"]
+        == concept
+    )
+    assert fiscal_targets.SOI_DIFFERENCE_CONCEPTS[concept] == (
+        "income_tax_before_credits",
+        "income_tax_non_refundable_credits",
+    )
+    assert concept not in fiscal_targets.SOI_VARIABLE_MAP
+    assert fiscal_targets._soi_base_variables(concept) == (
+        "income_tax_before_credits",
+        "income_tax_non_refundable_credits",
+    )
+    bound = {
+        variable
+        for concept_name in (
+            *fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES.values(),
+            *fiscal_targets.SOI_RETURN_MEASURE_VARIABLES.values(),
+        )
+        if concept_name != "count"
+        for variable in fiscal_targets._soi_base_variables(concept_name)
+    }
+    assert "income_tax" not in bound
+    # The engine's float32 cap leaves a residue where credits exceed the tax
+    # (the soi_difference_concepts register's note), so no row reads it.
+    assert "income_tax_capped_non_refundable_credits" not in bound
+    # Income tax before credits (A05800) keeps its own variable.
+    assert fiscal_targets._soi_base_variables(
+        fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES["income_tax_before_credits_amount"]
+    ) == ("income_tax_before_credits",)
+
+
+def test_soi_amount_and_return_rows_of_one_column_share_a_concept() -> None:
+    """``X_amount`` and ``X_returns`` (or ``X_claims``, ``X_count``) bind one
+    concept, so a returns row counts the units whose amount it sums."""
+
+    amounts = {
+        measure.removesuffix("_amount"): concept
+        for measure, concept in fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES.items()
+        if measure.endswith("_amount")
+    }
+    pairs = {}
+    for measure, concept in fiscal_targets.SOI_RETURN_MEASURE_VARIABLES.items():
+        stem = next(
+            measure.removesuffix(suffix)
+            for suffix in ("_returns", "_claims", "_count")
+            if measure.endswith(suffix)
+        )
+        if stem in amounts:
+            pairs[measure] = (amounts[stem], concept)
+    assert len(pairs) >= 41
+    assert {
+        measure: concepts
+        for measure, concepts in pairs.items()
+        if concepts[0] != concepts[1]
+    } == {}
+
+
+def test_every_reachable_soi_concept_resolves_in_exactly_one_register() -> None:
+    """A concept is one engine variable (``SOI_VARIABLE_MAP``) or one engine
+    variable less another (``SOI_DIFFERENCE_CONCEPTS``), never both."""
+
+    reachable = {
+        *fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES.values(),
+        *fiscal_targets.SOI_RETURN_MEASURE_VARIABLES.values(),
+        # _soi_layout_variable_override's concepts.
+        "eitc",
+        "tip_income",
+    } - {"count"}
+    single = set(fiscal_targets.SOI_VARIABLE_MAP)
+    difference = set(fiscal_targets.SOI_DIFFERENCE_CONCEPTS)
+    assert not single & difference
+    assert {
+        concept
+        for concept in reachable
+        if (concept in single) + (concept in difference) != 1
+    } == set()
+    for concept in difference:
+        assert len(fiscal_targets._soi_base_variables(concept)) == 2
+
+
+@pytest.mark.parametrize(
+    ("minuend", "subtrahend", "value"),
+    [
+        (5_000.0, 2_000.0, 3_000.0),
+        # A head of household's float32 engine values: credits exceed tax.
+        (14.039843559265137, 1_082.97998046875, 0.0),
+        (1_000.0, 1_000.0, 0.0),
+        (0.0, 0.0, 0.0),
+        # Form 1040 rounding: drop amounts under 50 cents, raise 50 to 99.
+        (1_000.49, 1_000.0, 0.0),
+        (1_000.5, 1_000.0, 1.0),
+        (3_000.4, 0.0, 3_000.0),
+        (9_999_999.75, 0.0, 10_000_000.0),
+    ],
+)
+def test_soi_difference_concept_values_floor_at_zero_in_whole_dollars(
+    minuend, subtrahend, value
+) -> None:
+    assert fiscal_targets.soi_difference_concept_values(
+        np.asarray([minuend]), np.asarray([subtrahend])
+    ).tolist() == [value]
+
+
+@pytest.mark.parametrize(
+    ("shape_a", "shape_b"), [((3,), (2,)), ((2, 1), (2,)), ((0,), (1,))]
+)
+def test_soi_difference_concept_values_refuses_misaligned_units(
+    shape_a, shape_b
+) -> None:
+    with pytest.raises(ValueError, match="per tax unit"):
+        fiscal_targets.soi_difference_concept_values(
+            np.zeros(shape_a), np.zeros(shape_b)
+        )
 
 
 def test_state_income_tax_target_exposes_policyengine_variable() -> None:
