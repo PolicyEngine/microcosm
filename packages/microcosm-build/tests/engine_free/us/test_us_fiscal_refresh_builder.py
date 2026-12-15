@@ -2363,6 +2363,7 @@ def _assert_table_requirement_matches_shared(builder_requirement, shared) -> Non
     assert builder_requirement.accepted_name_prefixes == ()
     assert builder_requirement.accepted_name_substrings == shared.name_substrings
     assert builder_requirement.accepted_name_suffixes == shared.name_suffixes
+    assert builder_requirement.rejected_names == shared.excluded_names
 
 
 def test_soi_component_amounts_use_source_specific_signs() -> None:
@@ -6083,11 +6084,21 @@ def test_builder_critical_register_covers_publish_contract() -> None:
         for requirement in builder.US_CRITICAL_TARGET_FIT_REQUIREMENTS
     }
     table_builder = builder.US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT
+    interim_builder = {
+        requirement.requirement_id: requirement
+        for requirement in builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    }
+    table_ids = {table_builder.requirement_id, *interim_builder}
 
-    assert set(builder_by_id) >= set(publish_by_id) - {table_builder.requirement_id}
+    assert set(builder_by_id) >= set(publish_by_id) - table_ids
     for requirement_id, publish in publish_by_id.items():
         if requirement_id == table_builder.requirement_id:
             _assert_table_requirement_matches_shared(table_builder, publish)
+            continue
+        if requirement_id in interim_builder:
+            _assert_table_requirement_matches_shared(
+                interim_builder[requirement_id], publish
+            )
             continue
         built = builder_by_id[requirement_id]
         assert built.max_abs_relative_error <= publish.max_abs_relative_error
@@ -17334,6 +17345,63 @@ def test_post_export_sanity_rejects_dropped_export_targets(
         assert "1 fiscal targets were not materialized after export" in str(exc)
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected dropped-target post-export sanity failure.")
+
+
+def test_non_qualified_dividend_parity_exclusion_is_reviewed_and_scoped() -> None:
+    """microcosm#2088: the Table 1.4 ordinary and qualified dividend rows pin
+    non-qualified dividends near $201B, above the band around the reference's
+    $101B. The entry names the table, its ruling and when to re-decide it, and
+    the qualified column, which a target pins on its own, stays gated."""
+    builder = _load_builder_module()
+    register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+    reason = register["non_qualified_dividend_income"]
+    assert "Table 1.4" in reason and "microcosm#2088" in reason
+    assert "re-adjudicate" in reason
+    assert "qualified_dividend_income" not in register
+
+
+def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
+    """The partnership net loss row is held to its interim bound (ruling of 15
+    December 2026, microcosm#2088), and every other Table 1.4 dollar row to the
+    blanket's 0.25. Fixed examples from the 5% sample of the build at d005d5cfe
+    (-44.9%, and S corporation losses at -19.3%) and from the current
+    release's level (-65.8%)."""
+    builder = _load_builder_module()
+    (interim,) = builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    (loss_row,) = interim.accepted_names
+    other_row = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
+    compilation = {
+        "dropped_target_names": [],
+        "gate_congressional_district_targets": False,
+        "diagnostic_only_dropped_target_names": [],
+    }
+
+    def table_failures(loss_error: float, other_error: float) -> list[str]:
+        result = SimpleNamespace(
+            initial_loss=2.0,
+            final_loss=1.0,
+            diagnostics=[
+                SimpleNamespace(
+                    name=name,
+                    target=100.0,
+                    initial_estimate=50.0,
+                    final_estimate=100.0 * (1.0 + error),
+                    relative_error=error,
+                )
+                for name, error in ((loss_row, loss_error), (other_row, other_error))
+            ],
+            problem=None,
+            skipped=(),
+        )
+        return builder._release_gate_target_fit_failures(result, compilation)[
+            "soi_table_1_4_national_dollar_fit"
+        ]
+
+    assert table_failures(-0.449, -0.193) == []
+    (failure,) = table_failures(-0.658, -0.193)
+    assert loss_row in failure and f"({interim.requirement_id})" in failure
+    (failure,) = table_failures(-0.449, -0.30)
+    assert other_row in failure and "(soi_table_1_4_national_dollar_rows)" in failure
 
 
 def test_short_term_parity_exclusion_is_reviewed_and_scoped() -> None:

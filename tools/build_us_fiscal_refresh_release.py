@@ -721,6 +721,9 @@ from microcosm.data.us_critical_targets import (
     is_congressional_district_target,
 )
 from microcosm.data.us_critical_targets import (
+    US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS as SHARED_US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS,
+)
+from microcosm.data.us_critical_targets import (
     US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT as SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
 )
 from microcosm.diagnostics import (
@@ -995,12 +998,31 @@ US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = TargetFitRequirement(
     accepted_name_suffixes=(
         SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.name_suffixes
     ),
+    rejected_names=(
+        SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.excluded_names
+    ),
     max_abs_relative_error=US_SOI_TABLE_1_4_NATIONAL_DOLLAR_MAX_ABS_RELATIVE_ERROR,
     notes=(
         "microcosm#462: the Build M live default shipped non_sch_d_capital_gains "
         "at $74.6B against its $10.2B SOI target with no blocking tolerance on "
         "the dollar row."
     ),
+)
+#: The Table 1.4 dollar rows that the shared module holds to an interim bound
+#: of their own. The blanket above rejects these names, so each row has one
+#: bound, and the gate fails a rejected row that no requirement holds.
+US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = tuple(
+    TargetFitRequirement(
+        requirement_id=shared.requirement_id,
+        label=shared.label,
+        accepted_names=shared.names,
+        max_abs_relative_error=shared.max_abs_relative_error,
+        notes=(
+            "Interim bound of the shared register; the row goes back to the "
+            "Table 1.4 blanket when its tracked frame fix lands."
+        ),
+    )
+    for shared in SHARED_US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
 )
 
 DIRECT_ACTIVE_ALIASES = (
@@ -13364,6 +13386,13 @@ def _ecps_parity_gate(
 #                          (rational arm: ht2-all -4.3% but Table 4.3
 #                          -58.1% and Table 2.1 -63.6%), not a reference
 #                          defect. No exclusion, by adjudication.
+# microcosm#2088 addition (same doctrine, measured on the 5% household sample
+# of the build at d005d5cfe, 15 December 2026; reference = live-default 57k
+# c2065b64, +/-50%):
+#   non_qualified_dividend_income ref $101.264B band [$50.632B, $151.896B]
+#                          SOI Table 1.4 ordinary less qualified dividends
+#                          ~$200.96B@2024 -> ABOVE the upper edge; cannot
+#                          pass truthfully -> excluded.
 US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
     "rental_income": (
         "Identified by the ACTIVE registry: irs_soi ht2 "
@@ -13500,6 +13529,23 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "($37.874B) sits far above the true SOI level, so a correctly "
         "calibrated column cannot pass this parity check "
         "(PolicyEngine/microcosm#299 Build H)."
+    ),
+    "non_qualified_dividend_income": (
+        "Identified by SOI Pub 1304 Table 1.4 TY2023 (23in14ar.xls): ordinary "
+        "dividends ($548.20B@2024) and qualified dividends ($347.24B@2024) are "
+        "compiled national targets, so the solve pins non-qualified dividends "
+        "near their difference, ~$200.96B@2024. The live-default reference "
+        "(c2065b64) carries $101.264B on this column, near the TY2022 "
+        "difference that the 27 November build fit (Historic Table 2 TY2022: "
+        "$457.4B less $346.6B, ~$110.8B@2024; that build exported +19.1% "
+        "here). The +/-50% band's upper edge ($151.896B) sits BELOW the "
+        "TY2023 SOI level, so a correctly calibrated column cannot pass this "
+        "parity check (the rental_income class). The "
+        "5% sample of the build at d005d5cfe exports $186.946B (+84.6%), with "
+        "ordinary dividends at -3.4% and qualified dividends at 0.0% of "
+        "target. Ruling of 15 December 2026 (PolicyEngine/microcosm#2088). As "
+        "for estate_income, the band math holds only for this reference: "
+        "re-adjudicate the entry when the reference changes."
     ),
 }
 
@@ -15210,15 +15256,27 @@ def _release_gate_target_fit_failures(
     # rows the exact-name register never listed (the +634.8%
     # capital-gain-distributions defect) cannot certify. No incumbent-
     # improvement escape: a national dollar row beyond broad fit never ships.
+    # A row with an interim bound of the shared register is held to that
+    # bound instead of the blanket's. As in the shared register, an interim
+    # bound applies only where the surface has its row.
+    national_rows = tuple(
+        diagnostic
+        for diagnostic in (getattr(result, "diagnostics", ()) or ())
+        if not _target_is_congressional_district(
+            diagnostic_targets.get(str(getattr(diagnostic, "name", "")))
+        )
+    )
+    national_names = {str(getattr(row, "name", "")) for row in national_rows}
     soi_table_1_4_gate = target_fit_gate(
-        tuple(
-            diagnostic
-            for diagnostic in (getattr(result, "diagnostics", ()) or ())
-            if not _target_is_congressional_district(
-                diagnostic_targets.get(str(getattr(diagnostic, "name", "")))
-            )
+        national_rows,
+        (
+            US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
+            *(
+                requirement
+                for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+                if national_names.intersection(requirement.accepted_names)
+            ),
         ),
-        (US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,),
         name="soi_table_1_4_national_dollar_fit",
     )
     return {

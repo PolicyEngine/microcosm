@@ -1967,16 +1967,15 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
 
     ``soi_population`` records which units enter the SOI rows. The metrics
     are :data:`HEADLINE_METRICS` plus one per national row of the 18
-    exact critical requirements and of the SOI Table 1.4 dollar blanket that
-    :func:`_soi_row_metric` reproduces. A critical row it cannot reproduce is
-    listed, and :func:`combine_drift` refuses a drift that leaves one of the 18
-    unscored.
+    exact critical requirements and of the SOI Table 1.4 dollar rows (the
+    blanket and the interim bounds) that :func:`_soi_row_metric` reproduces.
+    A critical row it cannot reproduce is listed, and :func:`combine_drift`
+    refuses a drift that leaves one of the 18 unscored.
     """
 
     from microcosm.data.contract import _target_registry_family
     from microcosm.data.us_critical_targets import (
-        US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
-        US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
+        US_CRITICAL_TARGET_FIT_REQUIREMENTS,
         is_congressional_district_target,
     )
 
@@ -2003,10 +2002,7 @@ def drift_metric_definitions(calibration_diagnostics: Mapping) -> dict:
         requirement = next(
             (
                 item
-                for item in (
-                    *US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
-                    US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
-                )
+                for item in US_CRITICAL_TARGET_FIT_REQUIREMENTS
                 if item.matches(name=name, family=family, target_role=role)
             ),
             None,
