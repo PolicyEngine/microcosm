@@ -10685,6 +10685,7 @@ _LOCAL_STAGE_FIGURES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -10701,8 +10702,11 @@ def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
     }
 
 
-def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
-    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+def _run_local_main_with_stubbed_stages(
+    module, monkeypatch, checkpoint, stages, *, materialize=None
+):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing,
+    or materialize's by ``materialize`` when given."""
     import contextlib
 
     # hh_chunk, sample_fraction and the staging file (whose summary records
@@ -10727,6 +10731,8 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
         # The package stage is also handed the resource plans its manifests
         # record.
         monkeypatch.setattr(module, name, lambda stage_args, **options: None)
+    if materialize is not None:
+        monkeypatch.setattr(module, "do_materialize", materialize)
     monkeypatch.setattr(
         module,
         "_local_gate_shadow_stage",
@@ -10791,6 +10797,74 @@ def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
         ("materialize", "earlier-run"),
         ("calibrate", emitter.run.run_id),
     ]
+
+
+def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """Tracker task 3.1 · 2: ``main`` hands materialize a function that sends
+    a local pool's record as progress of the ``materialize`` stage, under the
+    detail the per-stage cost model's reader takes it from, while the stage
+    stays open and still ends once with its figures."""
+    from microcosm.build.stage_cost_readings import LOCAL_POOL_DETAIL, LOCAL_POOLS
+
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    plan = {"mode": "pooled", "workers": 3, "maximum_batch_size": 5_000}
+    pool = {"units_completed": 4, "peak_worker_memory_bytes": 7 * 2**30}
+
+    def materialize(stage_args, *, report_pool) -> None:
+        report_pool("materialize_chunks", {"plan": plan})
+        report_pool("materialize_chunks", {"plan": plan, "pool": pool})
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"], materialize=materialize
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    reports = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage" and LOCAL_POOL_DETAIL in event["details"]
+    ]
+    assert [(event["stage_id"], event["status"]) for event in reports] == [
+        ("materialize", "progress"),
+        ("materialize", "progress"),
+    ]
+    assert [event["details"][LOCAL_POOL_DETAIL] for event in reports] == [
+        {"materialize_chunks": {"plan": plan}},
+        {"materialize_chunks": {"plan": plan, "pool": pool}},
+    ]
+    assert "materialize_chunks" in LOCAL_POOLS
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == "materialize"
+        and event["status"] == "completed"
+    ]
+    assert set(_LOCAL_STAGE_FIGURES) <= set(ended["details"])
+
+
+def test_a_pool_report_telemetry_cannot_take_is_a_warning(capsys) -> None:
+    """A pool's record is run metadata: when telemetry raises, the stage
+    goes on with a warning that names the pool."""
+    module = _load_tool_module()
+
+    class RefusingTelemetry:
+        def transition_stage(self, *arguments, **options) -> None:
+            raise RuntimeError("the emitter has stopped")
+
+    module._report_local_pool(
+        RefusingTelemetry(), "medicaid_eligibility", {"plan": {"mode": "pooled"}}
+    )
+
+    error = capsys.readouterr().err
+    assert "medicaid_eligibility" in error
+    assert "the emitter has stopped" in error
 
 
 def test_package_records_each_stage_s_resource_use_in_both_manifests(

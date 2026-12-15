@@ -118,6 +118,7 @@ def _measured_model(run: str, worker_bytes: int, sample_fraction: float = 1.0):
             "measure": "footprint",
             "source": "pool_report",
         },
+        "one_worker_peak": None,
         "cpu_seconds": None,
         "wall_seconds": None,
     }

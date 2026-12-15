@@ -86,6 +86,7 @@ def _reading(
         "tree_peak": _peak(None if parent is None else parent + 4 * GIB),
         "main_process_peak": _peak(parent),
         "worker_peak": _peak(worker),
+        "one_worker_peak": None,
         "cpu_seconds": {"seconds": 100.0, "source": "stage_end_figures"},
         "wall_seconds": 60.0,
     }

@@ -140,7 +140,9 @@ def test_the_formula_counts_this_process_at_its_measured_footprint() -> None:
         "chosen_by": "formula",
         "serial_reason": None,
         "workers": 4,
-        "batch_size": 40_000,
+        # The planner's key for the most households of one unit
+        # (``PooledStagePlan.record``), which the cost model's reader reads.
+        "maximum_batch_size": 40_000,
         "worker_peak_bytes": 16 * _GIB,
         "memory_budget_bytes": 96 * _GIB,
         "parent_footprint_bytes": 20 * _GIB,
@@ -424,6 +426,7 @@ class _TakeUpRuns:
         workers=None,
         batch_directory=None,
         hh_chunk: int = _HH_CHUNK,
+        report_pool=None,
     ):
         """The step, with each process's stand-in engine log."""
 
@@ -439,16 +442,25 @@ class _TakeUpRuns:
             workers=workers,
             batch_directory=batch_directory,
             worker_setup=install_take_up_stand_in,
+            **({} if report_pool is None else {"report_pool": report_pool}),
         )
         return result, receipt, engine_log(log_directory)
 
-    def pooled(self, workers: int, *, label: str, hh_chunk: int = _HH_CHUNK):
+    def pooled(
+        self,
+        workers: int,
+        *,
+        label: str,
+        hh_chunk: int = _HH_CHUNK,
+        report_pool=None,
+    ):
         batch_directory = self.tmp_path / f"batches-{label}"
         result, receipt, engines = self.run(
             label=label,
             workers=_pooled_plan(str(workers)),
             batch_directory=batch_directory,
             hh_chunk=hh_chunk,
+            report_pool=report_pool,
         )
         assert not batch_directory.exists(), label
         return result, receipt, engines
@@ -647,7 +659,7 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
     for entry in engine_runs:
         assert entry["plan"]["mode"] == "pooled"
         assert entry["plan"]["workers"] == 2
-        assert entry["plan"]["batch_size"] == _HH_CHUNK
+        assert entry["plan"]["maximum_batch_size"] == _HH_CHUNK
         assert entry["plan"]["worker_peak_bytes"] == 6 * _GIB
         assert entry["pool_workers"] == min(2, entry["batches"])
         assert entry["pool"]["units_completed"] == entry["batches"]
@@ -656,6 +668,96 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
         assert [stat["batch"] for stat in stats] == list(range(1, entry["batches"] + 1))
         assert sum(stat["persons"] for stat in stats) == entry["persons"]
         assert os.getpid() not in {stat["worker_pid"] for stat in stats}
+
+
+def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 2: each engine run hands ``report_pool`` its plan
+    before any batch file is written, and its plan and pool's report once
+    the pool has closed, under the name the release build gives the run of
+    the same pass. The report is the planner's pool record
+    (``pool_report_record``), with the largest footprint read from any
+    worker."""
+
+    from microcosm.build.stage_cost_readings import LOCAL_POOLS
+    from microcosm.build.us_runtime.target_compilation_pool import (
+        pool_report_record,
+    )
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    batch_directory = tmp_path / "batches-two"
+    reports: list[tuple[str, dict, int]] = []
+
+    def report_pool(pool_name: str, record: dict) -> None:
+        files = len(list(batch_directory.iterdir())) if batch_directory.exists() else 0
+        reports.append((pool_name, record, files))
+
+    _result, receipt, _engines = runs.pooled(2, label="two", report_pool=report_pool)
+
+    engine_runs = receipt["engine_prepass"]["engine_runs"]
+    names = {
+        "uncapped_ssi": "december_ssi_amounts",
+        "is_medicaid_eligible": "medicaid_eligibility",
+    }
+    assert set(names.values()) <= set(LOCAL_POOLS)
+    expected_names = []
+    for entry in engine_runs:
+        expected_names += [names[entry["variable"]]] * 2
+    assert [name for name, _record, _files in reports] == expected_names
+    report_keys = set(pool_report_record(_a_pool_report()))
+    for index, entry in enumerate(engine_runs):
+        (_name, planned, _files_then), (_same, closed, _files_after) = reports[
+            2 * index : 2 * index + 2
+        ]
+        assert planned == {"plan": entry["plan"]}
+        assert closed["plan"] == entry["plan"]
+        assert set(closed["pool"]) == report_keys
+        assert closed["pool"]["units_completed"] == entry["batches"]
+        assert closed["pool"]["peak_worker_memory_bytes"] > 0
+    # Each plan arrives before its run writes any batch file: the donor SSI
+    # run's before the donor view's one file, and the ACS SSI run's while
+    # the donor view's file is still there, before the ACS view's six.
+    assert [files for _name, record, files in reports if "pool" not in record] == [
+        0,
+        1,
+        1,
+        6,
+    ]
+
+
+def test_a_run_planned_in_this_process_reports_only_its_plan(
+    monkeypatch, tmp_path
+) -> None:
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    runs.run(
+        label="serial-setting",
+        workers=_pooled_plan("serial"),
+        batch_directory=tmp_path / "batches-serial",
+        report_pool=lambda pool_name, record: reports.append((pool_name, record)),
+    )
+    assert [name for name, _record in reports] == [
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+    ]
+    assert all(set(record) == {"plan"} for _name, record in reports)
+    assert {record["plan"]["mode"] for _name, record in reports} == {"serial"}
+
+
+def _a_pool_report():
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    return WorkerPoolReport(
+        worker_starts=1,
+        units_completed=1,
+        failed_attempts=(),
+        max_live_workers=1,
+        peak_worker_memory_bytes=1,
+        workers_stopped_over_cap=0,
+    )
 
 
 def test_the_receipt_records_each_workers_peak(monkeypatch, tmp_path) -> None:

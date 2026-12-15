@@ -137,7 +137,9 @@ def test_the_formula_fits_workers_into_the_memory_budget() -> None:
         "mode": "pooled",
         "chosen_by": "formula",
         "workers": 2,
-        "batch_size": 5_000,
+        # The planner's key for the most households of one unit
+        # (``PooledStagePlan.record``), which the cost model's reader reads.
+        "maximum_batch_size": 5_000,
         "worker_peak_bytes": 8 * _GIB,
         "planned_peak_bytes": 22 * _GIB,
         "memory_cap_bytes": 9 * _GIB,
@@ -645,6 +647,88 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
             f"chunk-{number:05d}.pickle" for number in range(len(_CHUNK_SIZES))
         ]
     assert not chunk_directory.exists()
+
+
+def test_the_chunks_report_their_plan_then_their_pool(monkeypatch, tmp_path) -> None:
+    """Tracker task 3.1 · 2: the chunks hand ``report_pool`` their plan
+    before any chunk file is written, and their plan and the pool's report
+    (``pool_report_record``) once the pool has closed, under the pool's name
+    ``materialize_chunks``."""
+
+    from microcosm.build.stage_cost_readings import LOCAL_POOLS
+    from microcosm.build.us_runtime.target_compilation_pool import (
+        pool_report_record,
+    )
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    chunk_directory = tmp_path / "chunks"
+    reports: list[tuple[str, dict, bool]] = []
+
+    def report_pool(pool_name: str, record: dict) -> None:
+        reports.append((pool_name, record, chunk_directory.exists()))
+
+    plan = _pooled_plan(2)
+    with runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=plan,
+        chunk_directory=chunk_directory,
+        worker_setup=install_fake_engine,
+        report_pool=report_pool,
+    ) as chunks:
+        materialized = chunks.materialize()
+
+    assert "materialize_chunks" in LOCAL_POOLS
+    assert [name for name, _record, _files in reports] == ["materialize_chunks"] * 2
+    (_name, planned, files_then), (_same, closed, _files_after) = reports
+    assert planned == {"plan": plan.record()}
+    assert not files_then
+    assert closed["plan"] == plan.record()
+    assert closed["plan"]["maximum_batch_size"] == _BATCH
+    pool = closed["pool"]
+    assert pool["units_completed"] == len(_CHUNK_SIZES)
+    assert pool["peak_worker_memory_bytes"] > 0
+    run_record = materialized.workers["pool"]
+    assert {name: run_record[name] for name in pool if name != "failed_attempts"} == {
+        name: value for name, value in pool.items() if name != "failed_attempts"
+    }
+    assert set(pool) == set(pool_report_record(_a_pool_report()))
+
+
+def test_serial_chunks_report_only_their_plan(monkeypatch, tmp_path) -> None:
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    plan = plan_local_materialize_workers(
+        {LOCAL_MATERIALIZE_WORKERS_VARIABLE: "serial"}, batch_size=_BATCH
+    )
+    with runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=plan,
+        chunk_directory=tmp_path / "chunks",
+        report_pool=lambda pool_name, record: reports.append((pool_name, record)),
+    ) as chunks:
+        chunks.materialize()
+    assert reports == [("materialize_chunks", {"plan": plan.record()})]
+
+
+def _a_pool_report():
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    return WorkerPoolReport(
+        worker_starts=1,
+        units_completed=1,
+        failed_attempts=(),
+        max_live_workers=1,
+        peak_worker_memory_bytes=1,
+        workers_stopped_over_cap=0,
+    )
 
 
 def test_a_serial_run_removes_chunk_files_an_earlier_run_left(
