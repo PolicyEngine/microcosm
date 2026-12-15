@@ -58,11 +58,14 @@ from microcosm.build.reviewed_exclusions import (
 )
 
 __all__ = [
+    "INPUT_MASS_COLUMN_CLASSES",
+    "INPUT_MASS_FAILING_CLASSES",
     "INPUT_MASS_PARITY_GATE_NAME",
     "INPUT_MASS_REFERENCE_SCHEMA_VERSION",
     "NO_COMPARISON_TERMS",
     "SINCE_BASELINE_LEFT_REASONS",
     "CarrierWithholding",
+    "ColumnComparison",
     "ComparisonTerms",
     "CurrentBuildReference",
     "InputMassParityPolicy",
@@ -71,10 +74,12 @@ __all__ = [
     "SplitTerm",
     "SummedTerm",
     "TermCarriers",
+    "classify_input_mass_columns",
     "coerce_input_mass_reference_registry",
     "continue_since_baseline",
     "current_build_input_mass_parity_gate",
     "excess_drops",
+    "input_mass_drift_table",
     "input_mass_reference_evidence_sha256",
     "load_input_mass_reference",
     "split_counts_both",
@@ -994,6 +999,115 @@ def thin_reference_columns(
     )
 
 
+#: The class of each compared column, as the gate judges it. Classes that
+#: fail are ``absent``, ``zero``, ``out_of_band`` and ``excess_drop``.
+INPUT_MASS_COLUMN_CLASSES = (
+    "below_reference_floor",
+    "unjudged_thin_reference",
+    "excluded",
+    "absent",
+    "zero",
+    "out_of_band",
+    "excess_drop",
+    "in_band",
+    "candidate_only",
+)
+#: The classes the gate fails, when no receipt in force excludes the column.
+INPUT_MASS_FAILING_CLASSES = frozenset({"absent", "zero", "out_of_band", "excess_drop"})
+
+
+@dataclass(frozen=True)
+class ColumnComparison:
+    """One compared column: its class and its drift, a ratio.
+
+    ``drift`` is ``(candidate - reference) / |reference|``, and -1.0 for a
+    column absent from the candidate, as the shared gate reads it. It is
+    ``None`` where no ratio exists (candidate-only, a reference at or below
+    the floor, a column not judged) and where a country's withholding hides
+    the figure (a thin column).
+    """
+
+    column: str
+    column_class: str
+    drift: float | None
+
+    def row(self) -> dict[str, object]:
+        return {"column": self.column, "class": self.column_class, "drift": self.drift}
+
+
+def classify_input_mass_columns(
+    candidate_totals: Mapping[str, float],
+    reference_totals: Mapping[str, float],
+    *,
+    relative_tolerance: float,
+    minimum_reference_total: float,
+    maximum_relative_drop: float,
+    excluded: Iterable[str] = (),
+    unjudged: Iterable[str] = (),
+    withheld: Iterable[str] = (),
+) -> dict[str, ColumnComparison]:
+    """Classify every compared column as the input-mass gate judges it.
+
+    Pass both sides as the gate compares them: on the comparison's terms,
+    less the structural columns. ``excluded`` names the columns a receipt in
+    force excludes, ``unjudged`` the columns too thin on the reference side
+    to judge, and ``withheld`` the columns whose figures a country withholds.
+    The US preflight, the dry run and the drift table read these classes, so
+    no reader keeps band arithmetic of its own (microcosm#2088).
+    """
+
+    excluded_columns = frozenset(excluded)
+    unjudged_columns = frozenset(unjudged)
+    withheld_columns = frozenset(withheld)
+    classes: dict[str, ColumnComparison] = {}
+    for column, reference_value in reference_totals.items():
+        reference_total = float(reference_value)
+        drift: float | None = None
+        if column not in candidate_totals:
+            # The shared gate's convention: an absent column lost all its mass.
+            drift = -1.0
+        elif reference_total != 0.0:
+            drift = (float(candidate_totals[column]) - reference_total) / abs(
+                reference_total
+            )
+        if column in unjudged_columns:
+            column_class, drift = "unjudged_thin_reference", None
+        elif abs(reference_total) <= minimum_reference_total:
+            column_class, drift = "below_reference_floor", None
+        elif column in excluded_columns:
+            column_class = "excluded"
+        elif column not in candidate_totals:
+            column_class = "absent"
+        elif float(candidate_totals[column]) == 0.0:
+            column_class = "zero"
+        elif drift is not None and abs(drift) > relative_tolerance:
+            column_class = "out_of_band"
+        elif drift is not None and drift < -maximum_relative_drop:
+            column_class = "excess_drop"
+        else:
+            column_class = "in_band"
+        if column in withheld_columns:
+            drift = None
+        classes[str(column)] = ColumnComparison(str(column), column_class, drift)
+    for column in candidate_totals:
+        if column not in reference_totals:
+            classes[str(column)] = ColumnComparison(str(column), "candidate_only", None)
+    return dict(sorted(classes.items()))
+
+
+def input_mass_drift_table(
+    classes: Mapping[str, ColumnComparison],
+) -> list[dict[str, object]]:
+    """The drift table: each compared column's class and drift, ratios only.
+
+    It holds no total, so a country that withholds small cells publishes it
+    with its thin columns by name only (their drift is ``None``). It carries
+    no verdict of its own: the gate's failures do.
+    """
+
+    return [classes[column].row() for column in sorted(classes)]
+
+
 def excess_drops(
     candidate_totals: Mapping[str, float],
     reference_totals: Mapping[str, float],
@@ -1103,6 +1217,7 @@ def current_build_input_mass_parity_gate(
     withholding: CarrierWithholding | None = None,
     terms: ComparisonTerms = NO_COMPARISON_TERMS,
     term_carriers: TermCarriers | None = None,
+    drift_table: bool = False,
     reference_class: type[InputMassReference] = InputMassReference,
     descriptor_class: type[InputMassReferenceDescriptor] = (
         InputMassReferenceDescriptor
@@ -1131,6 +1246,10 @@ def current_build_input_mass_parity_gate(
     ``term_carriers``). Every check reads the totals on these terms, and
     the details name each column whose mass measures more than one
     (``<column>_counts``). A term may not name a structural column.
+
+    With ``drift_table`` the details carry every compared column's class
+    and drift (:func:`input_mass_drift_table`): ratios only, a thin column
+    by name only.
     """
 
     if not isinstance(reference, reference_class):
@@ -1308,5 +1427,23 @@ def current_build_input_mass_parity_gate(
             "reference_scope_note": descriptor.scope_note,
             "reference_identity": reference.identity,
             "reference_label": reference.label,
+            **(
+                {
+                    "drift_table": input_mass_drift_table(
+                        classify_input_mass_columns(
+                            candidate,
+                            reference_totals,
+                            relative_tolerance=policy.relative_tolerance,
+                            minimum_reference_total=policy.minimum_reference_total,
+                            maximum_relative_drop=policy.maximum_relative_drop,
+                            excluded=exclusions,
+                            unjudged=unjudged,
+                            withheld=thin,
+                        )
+                    )
+                }
+                if drift_table
+                else {}
+            ),
         },
     )

@@ -14,6 +14,9 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.input_mass_policy import (
+    INPUT_MASS_COLUMN_CLASSES,
+    INPUT_MASS_FAILING_CLASSES,
+    CarrierWithholding,
     ComparisonTerms,
     CurrentBuildReference,
     InputMassParityPolicy,
@@ -344,3 +347,88 @@ def test_comparison_terms_read_their_declaration_back() -> None:
                 "split": {"partnership": "s_corp"},
             }
         )
+
+
+_CLASS_COLUMNS = ("a", "b", "c", "d", "e")
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    reference=st.dictionaries(st.sampled_from(_CLASS_COLUMNS), _TOTALS, min_size=1),
+    factors=st.dictionaries(st.sampled_from(_CLASS_COLUMNS), _FACTORS),
+    extra=st.dictionaries(st.sampled_from(("f", "g")), _TOTALS, max_size=2),
+    receipts=st.dictionaries(
+        st.sampled_from(_CLASS_COLUMNS),
+        st.sampled_from([_IN_FORCE, _EXPIRED, _PREMATURE]),
+        max_size=3,
+    ),
+    tolerance=_TOLERANCES,
+    floor=_FLOORS,
+    drop=_DROPS,
+)
+def test_the_column_classes_are_the_gates_verdicts(
+    reference, factors, extra, receipts, tolerance, floor, drop
+) -> None:
+    candidate = {
+        column: total * factors.get(column, 1.0)
+        for column, total in reference.items()
+        if factors.get(column, 1.0) is not None
+    } | extra
+    gate = _gate(
+        candidate,
+        reference,
+        tolerance=tolerance,
+        floor=floor,
+        drop=drop,
+        receipts={column: _receipt(window) for column, window in receipts.items()},
+        drift_table=True,
+    )
+    table = {row["column"]: row for row in gate.details["drift_table"]}
+    assert set(table) == set(reference) | set(candidate)
+    assert {row["class"] for row in table.values()} <= set(INPUT_MASS_COLUMN_CLASSES)
+    failing = {
+        column
+        for column, row in table.items()
+        if row["class"] in INPUT_MASS_FAILING_CLASSES
+    }
+    assert {line.split(":", 1)[0] for line in gate.failures} & set(table) == failing
+    for column, drift in gate.details["worst_drifts"].items():
+        assert table[column]["drift"] == drift
+
+
+def test_a_withheld_column_is_in_the_drift_table_by_name_only() -> None:
+    reference = InputMassReference(
+        totals={"common": 10.0, "rare": 4.0},
+        filename="build.h5",
+        revision="currentbuild",
+        sha256="a" * 64,
+        vintage="2024",
+        label="line@currentbuild",
+        carriers={"common": 900, "rare": 40},
+    )
+    gate = current_build_input_mass_parity_gate(
+        {"common": 11.0, "rare": 40.0},
+        reference,
+        descriptor=_REFERENCE_KIND.descriptor_for(reference),
+        policy=InputMassParityPolicy(
+            relative_tolerance=0.5,
+            minimum_reference_total=0.0,
+            maximum_relative_drop=0.9,
+        ),
+        candidate_name="candidate",
+        now=_NOW,
+        candidate_carriers={"common": 950, "rare": 1},
+        withholding=CarrierWithholding(
+            floor=3, failure_text="{column}: withheld (fewer than three carriers)."
+        ),
+        drift_table=True,
+    )
+    rows = {row["column"]: row for row in gate.details["drift_table"]}
+    assert rows["rare"] == {"column": "rare", "class": "out_of_band", "drift": None}
+    assert rows["common"]["drift"] == pytest.approx(0.1)
+    assert gate.failures == ("rare: withheld (fewer than three carriers).",)
+
+
+def test_the_drift_table_is_opt_in() -> None:
+    gate = _gate({"a": 1.0}, {"a": 1.0}, tolerance=0.5, floor=0.0, drop=0.9)
+    assert "drift_table" not in gate.details
