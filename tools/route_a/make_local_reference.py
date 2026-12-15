@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,7 @@ def _committed_source_sha256(repo_root: Path, commit: str) -> str:
                 "uv.lock",
                 "packages",
             ],
+            env=stage_plan.git_environment(os.environ),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         ) as process:

@@ -73,6 +73,7 @@ EXPECTED_FULL_CHECKPOINT_TOP_LEVEL = EXPECTED_CHECKPOINT_TOP_LEVEL | {
 
 EXPECTED_CHECKPOINT_POOL_CODE = frozenset(
     {
+        "acs_bedroom_contract",
         "acs_pums_earnings_universe_contract",
         "acs_transfer_max_targets_per_fit",
         "acs_transfer_n_estimators",
@@ -380,12 +381,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '1c0772fe59498455d02dfc5c0218937a2a2a51e2a1c4728a8c4e06f88024c6e9',
+    "full_checkpoint": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2",
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": '4b684da15ef899a41457559948ba5267e1cede9aa8f0833a0146a18451632f42',
+    "late_resource_semantics": "c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e",
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -469,6 +470,10 @@ EXPECTED_HASHES = {
     # subclass and passes interpolation="linear" to predict. Imputed values
     # change by floating-point rounding, and wherever a leaf holds more rows
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The US runtime stage functions building their results with
+    # Frame.with_columns and Frame.replace_tables, in place of copying every
+    # table, move both again: the attested us_runtime modules' bytes change; no
+    # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
@@ -480,13 +485,16 @@ EXPECTED_HASHES = {
     # microcosm#1760's crosswalk for each source plan moves both again:
     # congressional_district_geography reads a district id of any plan's
     # prefix, as the 118th plan's district file needs; no draw changes.
+    # Counting a head's own children within person_household_id, not PH_SEQ,
+    # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
+    # and so do their draws for households whose PH_SEQ repeats.
     # microcosm#2040's positive_probability on the fitted regime-gated QRF in
     # microcosm.fit.qrf, the gate probability its sign draw uses, which the UK
     # TV licence level reads, moves both again; no draw changes.
-    "seed_map": '8351df025925b0763fe4bc0c40e1c7a35e0973df93074cbc4d2f0b546b3eab98',
-    "seed_protocol": '1bc2c838a0090617f3a1ccc59ed315dd991114acee5f983b7ac5dffed4b5e1e8',
-    "source_manifest": '3a05b5a1e92de57e8cb53a419ccdc94e36ab05c4e2822c2908f1333d0e0ff801',
-    "take_up": 'a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab',
+    "seed_map": '5a1463a88dadbfb22b6e923970088a27b1b28aeaeee800b77baa7da034d0abe0',
+    "seed_protocol": '6668557ce99945f6491846c757f7404301460878ad5b4182bf746986bff0ee30',
+    "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
+    "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
@@ -565,7 +573,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
     "tail_control_fields": 939,
     "take_up_pipeline_steps": 37,

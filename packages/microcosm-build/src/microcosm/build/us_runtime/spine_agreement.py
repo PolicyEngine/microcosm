@@ -33,6 +33,7 @@ import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import Protocol
 
 import numpy as np
@@ -58,10 +59,10 @@ __all__ = [
     "DEFAULT_QUANTILE_ENVELOPE_TOLERANCE",
     "DEFAULT_SPINE_AGREEMENT_QUANTILES",
     "SpineAgreementSpec",
-    "US_SPINE_AGREEMENT_REGISTRY",
     "default_spine_agreement_registry",
     "normalize_transfer_family_name",
     "spine_agreement_gate",
+    "us_spine_agreement_registry",
     "validate_spine_agreement_registry",
 ]
 
@@ -314,7 +315,7 @@ def spine_agreement_gate(
     """
 
     specs = (
-        US_SPINE_AGREEMENT_REGISTRY
+        us_spine_agreement_registry()
         if registry is None
         else validate_spine_agreement_registry(registry)
     )
@@ -933,5 +934,15 @@ def _quantile_envelope_distance(
     return float(np.max(distances))
 
 
-US_SPINE_AGREEMENT_REGISTRY = default_spine_agreement_registry()
-"""Canonical chartered distributions checked before calibration."""
+@cache
+def us_spine_agreement_registry() -> tuple[SpineAgreementSpec, ...]:
+    """Return the canonical chartered distributions checked before calibration.
+
+    The registry is built on the first call and kept for the process.
+    Building it loads the US take-up contract, which takes several seconds.
+    Built at import, it cost every process that imported
+    ``microcosm.build.us_runtime`` that time, each spawned worker included,
+    whether or not the process checked agreement.
+    """
+
+    return default_spine_agreement_registry()

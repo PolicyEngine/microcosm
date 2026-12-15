@@ -30,7 +30,7 @@ The file has one entry for each product:
 | Product | Tool | Option | Default mode | Modes |
 |---|---|---|---|---|
 | `national` | `tools/build_us_fiscal_refresh_release.py` | `--target-surface` | `full` | `full`, `national_state` |
-| `local` | `tools/build_us_acs_local_release.py` | `--soi-mode` | `state` | `state`, `totals`, `full`, `state_cd`, `state_county` |
+| `local` | `tools/build_us_acs_local_release.py` | `--soi-mode` | `state` | `state`, `full`, `state_cd`, `state_county` |
 
 Each mode states three things:
 
@@ -127,8 +127,9 @@ microcosm#1760 (twenty-five pairs, the four of rows 1 and 2, and the two of
 the earned income credit) and the one call over the SOI levels, which nests
 every district row in the compile and runs the state AGI bands as a
 partition of their state row. The `TargetRegistry` version is an
-order-sensitive content hash. The counts are the same as on `e24e290e` with
-the SOI rows of tax year 2023. The last three columns give the counts on
+order-sensitive content hash. The counts were those on `e24e290e` with the
+SOI rows of tax year 2023 until the SNAP persons rows of microcosm#1850
+(below). The last three columns give the counts on
 `e24e290e` with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two pins before it: `13294b93` (30 November 2026), and
 `41b2fb2`, where the counts and versions were the same as on main
@@ -137,13 +138,12 @@ the SOI rows of tax year 2023. The last three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,340 | `af4c8262dad1` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,353 | `2d3b382a0cdd` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `00ca78db03e7` (without population), `8cb56576e3ee` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 | 255 | 255 |
-| `local` | `full` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,622 compiled | `8c1c9532369d` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 27,392 | `30585d8d26ed` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,405 | `d6c696d8162c` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,686 compiled + 487 population = **5,173** | `aa036d13e8f6` (without population), `1a03d4ea6c4a` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 25,673 compiled | `a580291fa873` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,673 compiled | `a580291fa873` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | before microcosm#1850: 4,635 + 9,481 county rows = 14,116 compiled | `e4a55cd33508`, before microcosm#1850 | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -279,9 +279,10 @@ local count or version moves.
 Then the merge of main brought microcosm#1720 and microcosm#1528 (10
 December 2026). The local compile drops the 102 state SOI premium tax credit
 rows too, as the national compile does since microcosm#1905, so `totals`
-keeps no SOI row. No local family takes `cms_aca` yet (microcosm#1994), so
-the local solve fits no state ACA row: the ACS stage that draws ACA take-up
-meets the CMS 2024 APTC recipients by itself. The local compile also holds
+keeps no SOI row. No local family took `cms_aca` then, so the local solve
+fit no state ACA row: the ACS stage that draws ACA take-up met the CMS 2024
+APTC recipients by itself, until the `aca` clause (below). The local
+compile also holds
 the 765 Census Vintage 2025 state age groups (`state_age_band_targets`),
 which only the `age` clause selects, and each state's population total is
 the sum of the age rows of the newest Census estimate that the compile
@@ -316,6 +317,30 @@ population rows from `d115b3bb9006` to `8cb56576e3ee`. `full` and
 `state_cd` go from `733b82385714` to `8c1c9532369d`, and `state_county`
 from `dcba94268b1e` to `e4a55cd33508`. `totals` keeps its version.
 
+Then microcosm#1994 added the `aca` clause to the local modes (below) and
+retired `totals`. The 102 state SOI premium tax credit rows had been the
+last SOI rows of `totals`, which kept the SOI rows of a named role; with
+none left it fitted the rows of `state` without the SOI family. The
+surfaces of `--families snap,medicaid,soi` leave the `aca` clause off, so
+no count or version in the table above moves.
+
+Then microcosm#1850 compiled the FNS FY2024 average monthly SNAP persons
+(11 December 2026): 51 state rows and a US row, beside the household rows.
+As for those, `us/cross_grain_declarations.json` declares the state rows a
+subset of the US row: they sum to 0.999 of it on the pinned feed, and are
+not scaled to it. Without that relation the compile refuses the feed,
+since each state row binds the column of the US row with no control and
+no declared relation (invariant I2). National `full` goes from 27,340
+(`af4c8262dad1`) to 27,392 (`30585d8d26ed`) and `national_state` from
+6,353 (`2d3b382a0cdd`) to 6,405 (`d6c696d8162c`). The `snap` clause keeps
+the 51 state rows in every local mode and leaves out the US row by level.
+Local `state` goes from 4,635 (`00ca78db03e7`) to 4,686 (`aa036d13e8f6`),
+and with its population rows from 5,122 (`8cb56576e3ee`) to 5,173
+(`1a03d4ea6c4a`). `full` and `state_cd` go from 25,622 (`8c1c9532369d`) to
+25,673 (`a580291fa873`). `state_county` was not measured again, since that
+needs the pinned county facts: its row above is from before
+microcosm#1850, and its surface now has the 51 rows more.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -340,20 +365,53 @@ after the rows of the other three clauses:
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,400 compiled + 487 population = **5,887** | `c08a7f6ff7b2` (without population), `9b05e4bf4816` (with population) |
-| `totals` | 918 compiled | `dfdfec16f1cc` |
-| `full` | 26,387 compiled | `d8a34bce28ac` |
-| `state_cd` | 26,387 compiled | `d8a34bce28ac` |
-| `state_county` | 5,400 + 9,481 county rows = 14,881 compiled | `d82bfb76ea45` |
+| `state` | 5,451 compiled + 487 population = **5,938** | `b324084cafb9` (without population), `23632378682b` (with population) |
+| `full` | 26,438 compiled | `0dc288d7b841` |
+| `state_cd` | 26,438 compiled | `0dc288d7b841` |
+| `state_county` | before microcosm#1850: 5,400 + 9,481 county rows = 14,881 compiled | `d82bfb76ea45`, before microcosm#1850 |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
-`29fff010c508` and `80acb104fc40` before; `totals` keeps its version).
-`test_us_target_sets.py` pins the five surfaces, and that the first rows of
+`29fff010c508` and `80acb104fc40` before; `totals` keeps its version), and
+again on 11 December 2026 for the SNAP persons rows of microcosm#1850
+(`c08a7f6ff7b2`, `9b05e4bf4816` and `d8a34bce28ac` before; `state_county`
+not again, as above).
+`test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487
 population rows are the same with and without the clause: the compile makes
 each state's total from the age groups that it holds in both cases.
+
+### With the `aca` clause (microcosm#1994)
+
+The `aca` clause, on by default, adds the 51 state CMS 2024 Marketplace APTC
+recipient rows to each local mode, after the rows of the other four clauses
+(in `state_county`, before the county rows):
+
+| Mode | Targets with `age` and `aca` |
+|---|---:|
+| `state` | 5,502 compiled + 487 population = **5,989** |
+| `full` | 26,489 compiled |
+| `state_cd` | 26,489 compiled |
+| `state_county` | before microcosm#1850: 5,451 + 9,481 county rows = 14,932 compiled |
+
+They are the rows of the ACS ACA take-up stage's table
+(`cms_aca_aptc_recipients_by_state`), name for name and value for value: the
+stage aims at each state's count before the solve, and the solve then
+targets it too, also where the stage's receipt reports a shortfall or an
+excess.
+The clause tests `target_role` `aca_ptc_recipients`, so the compile's other
+state rows of `cms_aca`, the derived annualized outlays (`aca_spending`) and
+the Marketplace enrollment (`aca_enrollment`), stay with the national build
+with no level record. Each mode leaves out the compile's 2 US rows of
+`cms_aca` by level. The counts were measured on the pinned feed on 11
+December 2026, with the SNAP persons rows of microcosm#1850, except
+`state_county`'s, which needs the county facts. The registry versions are
+not pinned: each surface is the surface with the `age` clause, then the 51
+rows. `test_us_target_sets.py` pins the counts, and that each surface
+without the 51 rows is the surface with the `age` clause, row for row
+(feed-gated), and an engine-free test runs the clause through the tool's own
+compile on 51 synthetic states.
 
 ### The state rows of the two production surfaces
 
@@ -363,29 +421,32 @@ builds use `state`. Their state rows, by family:
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
 | `irs_soi` | 4,482 | 4,482 |
-| `usda_snap` | 102 | 102 |
+| `usda_snap` | 153 | 153 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands, Vintage 2024) | 51 (the sums of the Vintage 2025 age groups) |
-| `cms_aca` | 153 | — (microcosm#1994) |
+| `cms_aca` | 153 | 51 (APTC recipients only, microcosm#1994) |
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,962** | **4,686** |
+| **State rows** | **6,013** | **4,788** |
 
 The two modes have the same IRS SOI state rows, with the same values.
 Neither keeps the SOI premium tax credit rows: the national build fits the
-CMS ACA rows in their place, and the local build fits no ACA row yet
-(microcosm#1994). The state populations differ: the national build fits the
-Census Vintage 2024 age rows, and the local build the sums of the Vintage
-2025 age groups, both for July 1, 2024 (-0.03% in the US).
-`national_state` also has 391 country rows (335 of them IRS SOI). `local`
-`state` has none, and it has 436 district population rows. Whether the local build fits the national
+CMS ACA rows in their place, and the local build fits the 51 APTC recipient
+rows of them (4,737 state rows without the `aca` clause). The state populations
+differ: the national build fits the Census Vintage 2024 age rows, and the
+local build the sums of the Vintage 2025 age groups, both for July 1, 2024
+(-0.03% in the US). `national_state` also has 392 country rows (335 of them
+IRS SOI). `local` `state` has none, and it has 436 district population
+rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 
-The table is the local surface without the `age` clause. With it, `local`
+The table is the local surface without the `age` clause, and with the `aca`
+clause. With the `age` clause too, `local`
 `state` has 816 `census_population` state rows: the 765 Vintage 2025 age
 groups (51 states × 15) and the 51 state totals, which are their sums. The
-compile makes both. Its state rows are then 5,451. The two products bind
+compile makes both. Its state rows are then 5,553 (5,502 before the `aca`
+clause of microcosm#1994). The two products bind
 different age rows: `national_state` the Vintage 2024 groups in 18 five-year
 bands, and `local` the Vintage 2025 groups in 15 bands (single years to age
 5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 74, and 75 and over).
@@ -463,11 +524,13 @@ it:
   congressional-district classifier does not drop.
 - The local clauses name their families and levels. The SNAP and Medicaid
   clauses keep state rows. The SOI clause keeps state rows in `state` and
-  `state_county`, and state and district rows in `totals`, `full` and
-  `state_cd`. The age clause keeps the state rows of one record set, the
+  `state_county`, and state and district rows in `full` and `state_cd`.
+  The age clause keeps the state rows of one record set, the
   Census Vintage 2025 state age groups, so the compile's other
   `census_population` state rows (the Vintage 2024 groups) stay out of the
-  local modes.
+  local modes. The ACA clause keeps the state rows of one target role, the
+  CMS 2024 APTC recipients, so a new `cms_aca` role in a later feed stays out
+  until a clause names it.
 
 Before the declarations, the local SNAP, Medicaid, `totals`, `full` and
 `state_cd` filters did not test the level: they kept every row that carries
@@ -513,7 +576,7 @@ On the pinned feed:
 
 | Family | Level | Rows | Left out by |
 |---|---|---:|---|
-| `usda_snap` | `country` | 2 | every local mode |
+| `usda_snap` | `country` | 3 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 335 | every local mode |
 | `irs_soi` | `congressional_district` | 20,987 | `state` and `state_county` |

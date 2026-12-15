@@ -61,10 +61,8 @@ from microcosm.build.us_runtime.support_mix import (  # noqa: E402
     target_split_group_key,
     target_split_role,
 )
-from microcosm.build.us_runtime.target_rows import (  # noqa: E402
-    TargetRows,
-    household_values,
-)
+from microcosm.calibrate import StoredTargetRows  # noqa: E402
+from microcosm.calibrate.target_rows import household_values  # noqa: E402
 
 PERIOD = 2024
 FEED_SHA256 = "b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801"
@@ -785,14 +783,14 @@ def _materialize_frame(frame, concept_specs, *, summary_path: Path | None, batch
 
 
 def _has_measure(
-    household: pd.DataFrame, target_rows: TargetRows, measure: str
+    household: pd.DataFrame, target_rows: StoredTargetRows, measure: str
 ) -> bool:
     """Whether target compilation computed ``measure`` or the household table holds it."""
     return measure in target_rows or measure in household.columns
 
 
 def _measure_values(
-    household: pd.DataFrame, target_rows: TargetRows, measure: str
+    household: pd.DataFrame, target_rows: StoredTargetRows, measure: str
 ) -> np.ndarray:
     """``measure`` for every household, as float64: its target row, else its input column."""
     return household_values(target_rows, measure, household=household)

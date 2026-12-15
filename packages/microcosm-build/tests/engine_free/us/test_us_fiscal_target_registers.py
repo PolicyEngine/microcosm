@@ -14,7 +14,9 @@ Historic Table 2's QBI ids, the restamp register is empty (no fact of that
 feed is restamped), and ``deferred_district_measures`` is new. The support
 exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
-year 2023 cells.
+year 2023 cells. microcosm#1228 binds six HT2 and district measures to
+three signed concepts and includes SSTB income in both business legs,
+changing the two measure maps and the SOI variable map.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -44,13 +46,13 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "df27609fc66510eb3f6bee034d83d8e6d2412c789c5e20ac5a8f02dd0048e192"
+        "04706dcfb37e1108e137906871852ff1a00a3c8977a39e8e384decd19871628a"
     ),
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "7f1b84c262b57c8b652b613884f5c89657b43309216702161877040d85834134"
+        "1df63dbe165e85d00f1af7a9afd38b7b01e11d23fd12c171fefcfbe5a2fb3982"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "fdadeab36c1c42177bc57d8987395e6628944c182c8cb30a63cf92e564ac121e"
+        "fe04d4884888b6181ab80244a43aa4a2099b51dbcb441b0ed4606794291a392a"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
@@ -137,26 +139,34 @@ PINNED_REGISTERS = {
 #: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
 #: US rows). No count moves; the state, band and district rows of the seven
 #: quantities take the level of their Table 1.4 rows.
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850
+#: (27,339 and 27,469 before): its 51 state rows and its US row join under
+#: each flag set, tied by the subset relation that
+#: ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for microcosm#1228 (the signed net-income rows): the six
+#: measures change bindings and labels on 312 Historic Table 2 rows and
+#: 2,548 district rows. All four compiles keep every target and value
+#: (27,391 targets, or 27,521 with student loans).
 PINNED_COMPILES = {
     "unaged": (
-        27_339,
-        "e506d08d8920",
-        "2450f6b921dae798f45da339735c216d5ae3492cba9779680616bd5b4573a8bc",
+        27_391,
+        "c20e53fadcfd",
+        "3c5a6ce979d54225072439b34ebec13e6c9c26663d8b8f278ab092309dbfeaaf",
     ),
     "aged": (
-        27_339,
-        "19d72d790039",
-        "a2e55d73df2e410ecdfe65e4a56581a0f6f64088d56835f883873828e7c7bacf",
+        27_391,
+        "7ae584bc7438",
+        "3a1dc0d486d83017177947149c9d9c11943598b36682f2027ea012063533c113",
     ),
     "unaged_student_loans": (
-        27_469,
-        "8704655fdfd8",
-        "3c83965df6fd076c3991b786c9dc4b437c9285c45060e7b464260ea4fe4a273f",
+        27_521,
+        "5e383b91e6fd",
+        "f54ef0ed3de7b917c2212d0b02f567e2a62a1a0da0e262798056f1d2289eb33d",
     ),
     "aged_student_loans": (
-        27_469,
-        "e706910ae1fc",
-        "8f5f8170aba4ad3d6279883e380f450a79af70cca9561cf9e15db3a271e52110",
+        27_521,
+        "4ed6e0d0fc73",
+        "83e97e1617f302d4e81da0133ec9dfddce959d48415d4fa9325e4c23259a062f",
     ),
 }
 COMPILE_FLAGS = {
