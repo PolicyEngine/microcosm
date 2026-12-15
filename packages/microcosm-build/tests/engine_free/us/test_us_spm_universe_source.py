@@ -1,6 +1,10 @@
 """Tests split from packages/microcosm-build/tests/test_us_spm_universe_source.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.asec_household_type import (
+    ASEC_GROUP_QUARTERS_KINDS,
+    ASEC_HOUSING_UNIT_KINDS,
+)
 from test_support.microcosm_build.us_spm_universe_source import *
 
 
@@ -554,11 +558,76 @@ def test_refuses_an_asec_vintage_carrying_a_record_type_field(field):
         )
 
 
+def test_asec_housing_and_group_quarters_codes():
+    assert ASEC_HOUSING_UNIT_KINDS == tuple(range(1, 9))
+    assert ASEC_GROUP_QUARTERS_KINDS == (9, 10)
+
+
+@pytest.mark.parametrize("field", ["H_TYPE", "H_HHTYPE", "HUNITS", "H_LIVQRT"])
+@pytest.mark.parametrize("table", ["person", "household"])
+def test_hrhtype_does_not_clear_unreviewed_record_types(field, table):
+    household = {"HRHTYPE": 9}
+    person = {}
+    if table == "household":
+        household[field] = 1
+    else:
+        person[field] = [1]
+    with _refuses("SPM_UNIVERSE_ASEC_RECORD_TYPE_UNREVIEWED"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+            household_extra={1: household},
+            person_extra_columns=person,
+        )
+
+
+def test_refuses_hrhtype_on_the_person_table():
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+            person_extra_columns={"HRHTYPE": [9]},
+        )
+
+
+@pytest.mark.parametrize("kind", [0, 11, 9.5, np.nan, True, "9", "9.0", "9e0"])
+def test_refuses_invalid_hrhtype_on_an_asec_household(kind):
+    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+            household_extra={1: {"HRHTYPE": kind}},
+        )
+
+
+def test_refuses_numeric_hrhtype_in_an_object_column():
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
+    )
+    household["HRHTYPE"] = pd.Series([9], dtype=object)
+    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+def test_refuses_hrhtype_on_an_acs_household():
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 1}],
+            household_extra={1: {"HRHTYPE": 9}},
+        )
+
+
+def test_hrhtype_accepts_null_padding_on_the_acs_arm():
+    assert _classify(
+        [
+            {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 2},
+            {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 22},
+        ],
+        household_extra={1: {"HRHTYPE": np.nan}, 2: {"HRHTYPE": 9.0}},
+    ) == {1: OUTSIDE, 2: INCLUDED}
+
+
 @pytest.mark.parametrize("kind", range(1, 11))
 def test_reviewed_hrhtype_does_not_change_the_cps_spm_universe(kind):
-    # HRHTYPE 9/10 exclude housing-household targets, but these source records
-    # already belong to the CPS SPM sample. Carrying the classification must
-    # not make the source producer refuse or remove their SPM observations.
+    # Filtering housing targets by HRHTYPE is future work. The CPS SPM
+    # sample includes both housing units and group quarters.
     assert _classify(
         [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
         household_extra={1: {"HRHTYPE": kind}},

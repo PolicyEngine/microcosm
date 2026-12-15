@@ -30,10 +30,10 @@ cannot separate institutional from noninstitutional group quarters, so the ACS
 SPM sample is limited to people living in households. The ASEC ruling is the
 opposite shape: the CPS ASEC *sample frame* already equals the CPS SPM
 universe, so there is no ASEC record outside it to declare. That ruling is
-therefore made at the spine, not per record. Carried ``HRHTYPE`` distinguishes
-housing households from noninstitutional group quarters within that CPS sample;
-both remain in its SPM universe. Other unreviewed record-type fields still
-refuse (:data:`ASEC_RECORD_TYPE_FIELDS`).
+therefore made at the spine, not per record. When present, ``HRHTYPE``
+distinguishes housing units from group quarters within that CPS sample.
+Both remain in its SPM universe. The unreviewed record-type guard covers
+only the names in :data:`ASEC_RECORD_TYPE_FIELDS`.
 
 ``UNRESOLVED`` is the engine's *absence* sentinel, not a value a producer
 emits. A producer that cannot decide refuses; it never writes ``UNRESOLVED``.
@@ -92,7 +92,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .asec_household_type import ASEC_HOUSEHOLD_KIND_COLUMN
+from .asec_household_type import (
+    ASEC_HOUSEHOLD_KIND_COLUMN,
+    valid_asec_household_kinds,
+)
 from .support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     _validated_clone_indices,
@@ -157,9 +160,7 @@ ACS_HOUSEHOLD_KINDS = (ACS_HOUSING_UNIT_KIND, *ACS_GROUP_QUARTERS_KINDS)
 #: household fallback (``microcosm.frame.units.assign_us_unit_structure``).
 ASEC_NATIVE_UNIT_COLUMN = "SPM_ID"
 
-#: Unreviewed ASEC record-type fields. HRHTYPE is now carried and reviewed for
-#: housing targets: its group quarters remain part of the CPS SPM sample.
-#: Other fields still require a separate review before this ruling applies.
+#: Unreviewed ASEC record-type fields. HRHTYPE has its own validation.
 ASEC_RECORD_TYPE_FIELDS = ("H_TYPE", "H_HHTYPE", "HUNITS", "H_LIVQRT")
 
 SPM_UNIVERSE_METHODOLOGY = (
@@ -368,8 +369,37 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     return kind
 
 
+def _assert_asec_household_kinds(
+    household: pd.DataFrame, person: pd.DataFrame, arm: pd.Series
+) -> None:
+    """Validate optional HRHTYPE without using it to decide SPM membership."""
+    column = ASEC_HOUSEHOLD_KIND_COLUMN
+    _require(
+        column not in person,
+        "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
+        f"{column} belongs on ASEC household rows only. The person table carries it.",
+    )
+    if column not in household:
+        return
+    kind = household[column]
+    asec = arm.eq(ASEC_ARM)
+    off_arm = ~asec & kind.notna()
+    _require(
+        not off_arm.any(),
+        "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
+        f"{int(off_arm.sum())} non-ASEC household row(s) carry a {column} value.",
+    )
+    unknown = asec & ~valid_asec_household_kinds(kind)
+    _require(
+        not unknown.any(),
+        "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
+        f"{int(unknown.sum())} ASEC household row(s) lack a valid {column} "
+        "numeric integer code in 1–10.",
+    )
+
+
 def _kind_keys(arm: pd.Series, kind: pd.Series) -> pd.Series:
-    """One hashable ``(arm, record type)`` per household row."""
+    """One hashable ``(arm, ACS record type)`` per household row."""
     return pd.Series(
         [
             (str(a), None if pd.isna(k) else int(k))
@@ -585,8 +615,8 @@ def classify_spm_universe(
     """Classify every SPM unit's measurement universe from source record type.
 
     Args:
-        household: The household table, carrying its provenance tag and, on
-            the ACS arm, ``TYPEHUGQ``.
+        household: The household table, carrying its provenance tag, ACS
+            ``TYPEHUGQ`` and optional ASEC ``HRHTYPE``.
         person: The person table, carrying household and SPM-unit membership.
         unit_ids: The SPM unit ids to classify, in the order the caller wants
             the returned status.
@@ -625,6 +655,7 @@ def classify_spm_universe(
     )
     arm = _household_arms(channel)
     kind = _household_kinds(household, arm)
+    _assert_asec_household_kinds(household, person, arm)
     kind_keys = _kind_keys(arm, kind)
     _assert_one_kind_per_household(household_ids, kind_keys)
 
