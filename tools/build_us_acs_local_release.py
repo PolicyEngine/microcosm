@@ -370,6 +370,12 @@ from microcosm.build.us_runtime.retired_stored_inputs import (
     RETIRED_PART_B_INPUT,
     RETIRED_WIC_INPUT,
 )
+from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+    SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES,
+    SNAP_SATURATION_THRESHOLD,
+    snap_caseload_composition_holdout_payload,
+    snap_caseload_composition_holdout_unavailable,
+)
 from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
@@ -5559,6 +5565,13 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
     return identity
 
 
+#: The QA stage's two SNAP reports (microcosm#1712): #1714's held-out
+#: caseload composition at the release's weights, and the calibration's state
+#: SNAP rows, target against fitted. Informational, never graded.
+QA_SNAP_COMPOSITION_FILENAME = "us_snap_caseload_composition_holdout.json"
+QA_SNAP_STATE_FIT_FILENAME = "us_snap_state_fit.json"
+QA_SNAP_REPORT_FILENAMES = (QA_SNAP_COMPOSITION_FILENAME, QA_SNAP_STATE_FIT_FILENAME)
+
 #: Outputs of the calibrate stage that describe one materialization; a new
 #: materialize removes them so none can outlive the surface it described.
 CALIBRATION_OUTPUT_FILENAMES = (
@@ -5570,6 +5583,7 @@ CALIBRATION_OUTPUT_FILENAMES = (
     "consumer_export.json",
     "consumer_reviewed_null_fills.json",
     "spine_qa.json",
+    *QA_SNAP_REPORT_FILENAMES,
 )
 
 
@@ -7828,6 +7842,292 @@ def snap_december_eligible_snapshot(units: pd.DataFrame) -> dict[str, object]:
     }
 
 
+#: What the composition report asks the engine for beyond the snapshot's
+#: variables, in the same pass over each chunk (microcosm#1712).
+_QA_SNAP_COMPOSITION_VARIABLES: tuple[str, ...] = tuple(
+    variable
+    for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+    if variable not in _QA_SNAP_VARIABLES
+)
+#: The composition report's take-up shares among eligible units, by state.
+_QA_SNAP_TAKE_UP_SHARES: tuple[str, ...] = (
+    "flagged_share_of_eligible_units",
+    "receiving_share_of_eligible_units",
+    "receiving_share_of_eligible_persons",
+)
+#: The calibration's state SNAP rows the fit table reads, by the token of
+#: their target names (the ``usda_snap`` family of the local registry).
+_QA_SNAP_STATE_FIT_MEASURES: tuple[tuple[str, str], ...] = (
+    ("households", "average_monthly_households"),
+    ("persons", "average_monthly_persons"),
+    ("benefits", "state_benefits"),
+)
+_QA_STATE_GEOGRAPHY_PREFIX = "0400000US"
+_QA_SNAP_FIT_FIELDS: tuple[str, ...] = (
+    "target",
+    "initial_estimate",
+    "final_estimate",
+    "relative_error",
+)
+
+
+def _qa_snap_composition_units(
+    sub_frame,
+    values,
+    *,
+    household_weights: np.ndarray,
+    position_by_id: pd.Series,
+) -> pd.DataFrame:
+    """Every SPM unit of a QA chunk, with the composition report's columns.
+
+    One row per unit: its spine, its household's calibrated weight and the
+    engine's values of :data:`SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES`
+    for the period, as #1714's report reads them in the national (a monthly
+    true-or-false value read for the year is December's; ``snap`` is the
+    year's total). Unlike :func:`_qa_snap_eligible_units` it keeps every
+    unit, eligible or not: the report counts eligibility itself.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+
+    person = sub_frame.table("person")
+    spm_unit = sub_frame.table("spm_unit")
+    unit_household = (
+        pd.Series(
+            person["person_household_id"].to_numpy(),
+            index=person["person_spm_unit_id"].to_numpy(),
+        )
+        .groupby(level=0)
+        .first()
+        .reindex(spm_unit["spm_unit_id"].to_numpy())
+    )
+    if unit_household.isna().any():
+        raise ValueError("QA: an SPM unit has no member person.")
+    positions = position_by_id.reindex(unit_household.to_numpy()).to_numpy()
+    units = pd.DataFrame(
+        {
+            variable: np.asarray(values[variable])
+            for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+        }
+    )
+    units["weight"] = household_weights[positions.astype(np.int64)]
+    tag = spine_column("spm_unit")
+    units["spine"] = (
+        spm_unit[tag].astype(str).to_numpy()
+        if tag in spm_unit
+        else np.full(len(spm_unit), "unknown")
+    )
+    return units
+
+
+def _qa_snap_composition(units: pd.DataFrame | None) -> dict[str, object]:
+    """#1714's SNAP caseload composition on the local release (microcosm#1712).
+
+    The top level is the national file's payload over every row, so whatever
+    reads the national's ``us_snap_caseload_composition_holdout.json`` reads
+    this one; ``by_spine`` holds the same payload for each spine's units, and
+    each payload has its national row and one row per state. A report that
+    cannot be made (a unit's state that is no state, a weight that is not
+    finite) is recorded as unavailable, as the national records one, and QA
+    goes on. Informational, never graded.
+    """
+
+    try:
+        if units is None or units.empty:
+            raise ValueError("QA read no SPM unit.")
+        payload = snap_caseload_composition_holdout_payload(
+            units.drop(columns=["spine"]), period=PERIOD
+        )
+        payload["by_spine"] = {
+            str(spine): snap_caseload_composition_holdout_payload(
+                rows.drop(columns=["spine"]), period=PERIOD
+            )
+            for spine, rows in units.groupby("spine", sort=True)
+        }
+    except Exception as error:
+        # Observational, as in the national: no new QA refusal.
+        log(
+            f"qa: SNAP caseload composition unavailable ({type(error).__name__}: {error})"
+        )
+        payload = snap_caseload_composition_holdout_unavailable(error, period=PERIOD)
+    payload["issue"] = "microcosm#1712"
+    payload["scope"] = "every row of the local release; by_spine, each spine's rows"
+    return payload
+
+
+def _finite_or_none(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _qa_snap_state_fit(diagnostics: object, composition: dict) -> dict[str, object]:
+    """The calibration's state SNAP rows, target against fitted (microcosm#1712).
+
+    Reads the ``usda_snap`` rows of ``calibration_diagnostics.json``: FNS
+    average monthly households and benefits for fiscal year 2024 (and
+    persons, should the registry hold them; the local registry holds none),
+    each with its target, the estimate before the solve and after it, and
+    the relative error. The totals sum the states whose target and fitted
+    value are both finite. Beside each state are the composition report's
+    figures for it over every row: receiving units and persons, their annual
+    benefits and the take-up shares among eligible units, with the shares
+    the report lists at or above its saturation threshold, and each spine's
+    receiving units and benefits. Those count units eligible in December
+    with a positive annual benefit, which is not the measure the calibration
+    fits. Informational, never graded.
+    """
+
+    base: dict[str, object] = {
+        "schema_version": 1,
+        "issue": "microcosm#1712",
+        "period": PERIOD,
+        "graded": False,
+        "source": "calibration_diagnostics.json: the rows of the usda_snap family",
+        "fit_fields": list(_QA_SNAP_FIT_FIELDS),
+        "composition_note": (
+            "From us_snap_caseload_composition_holdout.json, every row: SPM "
+            "units eligible in December with a positive annual snap, not the "
+            "measure the calibration fits."
+        ),
+    }
+    targets = diagnostics.get("targets") if isinstance(diagnostics, dict) else None
+    if not isinstance(targets, list):
+        return {
+            **base,
+            "status": "unavailable",
+            "reason": "calibration_diagnostics.json holds no target rows.",
+        }
+    fits: dict[str, dict[str, dict[str, float | None]]] = {}
+    not_read: list[str] = []
+    for row in targets:
+        if not isinstance(row, dict):
+            continue
+        if (row.get("registry") or {}).get("family") != "usda_snap":
+            continue
+        name = str(row.get("target_name") or row.get("name") or "")
+        geography = str((row.get("hierarchy") or {}).get("geography_id") or "")
+        measure = next(
+            (label for label, token in _QA_SNAP_STATE_FIT_MEASURES if token in name),
+            None,
+        )
+        if measure is None or not geography.startswith(_QA_STATE_GEOGRAPHY_PREFIX):
+            not_read.append(name)
+            continue
+        state = geography[len(_QA_STATE_GEOGRAPHY_PREFIX) :]
+        fits.setdefault(state, {})[measure] = {
+            field: _finite_or_none(row.get(field)) for field in _QA_SNAP_FIT_FIELDS
+        }
+    beside: dict[str, dict[str, object]] = {}
+    if composition.get("status") == "available":
+        saturated = composition.get("states_at_or_above_saturation_threshold") or {}
+        spine_states = {
+            str(spine): {
+                str(row["state_fips"]): row["receiving"]
+                for row in payload.get("states") or ()
+            }
+            for spine, payload in (composition.get("by_spine") or {}).items()
+            if payload.get("status") == "available"
+        }
+        for row in composition.get("states") or ():
+            state = str(row["state_fips"])
+            take_up = row["take_up"]
+            receiving = row["receiving"]
+            beside[state] = {
+                "receiving_weighted_units": receiving["weighted_units"],
+                "receiving_weighted_persons": receiving["weighted_persons"],
+                "receiving_annual_benefits": receiving["annual_benefits"],
+                **{share: take_up.get(share) for share in _QA_SNAP_TAKE_UP_SHARES},
+                "shares_at_or_above_saturation_threshold": sorted(
+                    share for share, states in saturated.items() if state in states
+                ),
+                "receiving_by_spine": {
+                    spine: {
+                        "weighted_units": rows[state]["weighted_units"],
+                        "annual_benefits": rows[state]["annual_benefits"],
+                    }
+                    for spine, rows in sorted(spine_states.items())
+                    if state in rows
+                },
+            }
+    measures = [label for label, _token in _QA_SNAP_STATE_FIT_MEASURES]
+    totals: dict[str, dict[str, float | None]] = {}
+    for measure in measures:
+        cells = [
+            fit[measure]
+            for fit in fits.values()
+            if measure in fit
+            and fit[measure]["target"] is not None
+            and fit[measure]["final_estimate"] is not None
+        ]
+        if not cells:
+            continue
+        target = sum(cell["target"] for cell in cells)
+        final = sum(cell["final_estimate"] for cell in cells)
+        totals[measure] = {
+            "states": len(cells),
+            "target": target,
+            "final_estimate": final,
+            "relative_error": (final - target) / target if target else None,
+        }
+    return {
+        **base,
+        "status": "available",
+        "saturation_threshold": SNAP_SATURATION_THRESHOLD,
+        "composition_status": composition.get("status"),
+        "totals": totals,
+        "states": [
+            {
+                "state_fips": state,
+                **{measure: fit.get(measure) for measure in measures},
+                "composition": beside.get(state),
+            }
+            for state, fit in sorted(fits.items())
+        ],
+        "rows_not_read": sorted(not_read),
+    }
+
+
+def _write_qa_report(path: Path, payload: dict) -> str:
+    """Write one QA report as strict JSON; return the file's sha256."""
+
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    )
+    return _sha256(path)
+
+
+def _qa_snap_reports(checkpoint_dir: Path, spine_qa: dict) -> dict[str, object]:
+    """The QA stage's SNAP reports ``spine_qa.json`` records, to ship beside it.
+
+    A QA run from before microcosm#1712 records none, and the release ships
+    without them. A recorded report must still hold the bytes QA wrote.
+    """
+
+    recorded = spine_qa.get("snap_reports") or {}
+    if not isinstance(recorded, dict):
+        raise SystemExit(
+            "spine_qa.json records its SNAP reports in no mapping; re-run --stage qa."
+        )
+    reports: dict[str, object] = {}
+    for name, sha256 in recorded.items():
+        if name not in QA_SNAP_REPORT_FILENAMES:
+            raise SystemExit(
+                f"spine_qa.json records an unknown SNAP report {name!r}; re-run "
+                "--stage qa."
+            )
+        path = Path(checkpoint_dir) / name
+        if not path.is_file() or _sha256(path) != sha256:
+            raise SystemExit(
+                f"{name} is missing or changed since --stage qa wrote it; re-run "
+                "--stage qa."
+            )
+        reports[name] = _load_json(path)
+    return reports
+
+
 def do_qa(args) -> None:
     """Chunked engine probe on the calibrated artifact.
 
@@ -7845,6 +8145,16 @@ def do_qa(args) -> None:
     whole loaded file, so the engine and the sums see what they saw then,
     in the same order. Opening the file applies the whole load's refusals;
     leaving it refuses a file that changed while qa read it.
+
+    The same engine pass over each chunk feeds two SNAP reports
+    (microcosm#1712), written before ``spine_qa.json``, which records each
+    one's sha256 so that package ships them beside it: #1714's held-out
+    caseload composition at the release's weights, for every row and each
+    spine apart (``us_snap_caseload_composition_holdout.json``,
+    :func:`_qa_snap_composition`), and the calibration's state SNAP rows,
+    target against fitted, beside the composition's figures for each state
+    (``us_snap_state_fit.json``, :func:`_qa_snap_state_fit`). Both are
+    informational and never graded.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
@@ -7864,16 +8174,32 @@ def do_qa(args) -> None:
         adapter = PolicyEngineUSEngine()
         per_spine: dict[str, dict[str, float]] = {}
         snap_units: list[pd.DataFrame] = []
+        composition_units: list[pd.DataFrame] = []
         n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
         for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
             high = min(low + args.hh_chunk, n_households)
             sub_frame = households.select(np.arange(low, high, dtype=np.int64))
             values = adapter.materialize(
-                sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
+                sub_frame,
+                [
+                    "ssi",
+                    *_QA_SNAP_VARIABLES,
+                    *_QA_SNAP_COMPOSITION_VARIABLES,
+                    "state_code_str",
+                ],
+                PERIOD,
             )
             ssi = np.asarray(values["ssi"], dtype=np.float64)
             snap_units.append(
                 _qa_snap_eligible_units(
+                    sub_frame,
+                    values,
+                    household_weights=household_weights,
+                    position_by_id=position_by_id,
+                )
+            )
+            composition_units.append(
+                _qa_snap_composition_units(
                     sub_frame,
                     values,
                     household_weights=household_weights,
@@ -7914,14 +8240,37 @@ def do_qa(args) -> None:
         )
     # Recorded, not re-verified: finalize and package verify the identity.
     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    run_identity_sha256 = _run_identity_digest(qa_identity) if qa_identity else None
+    artifact_sha256 = _sha256(args.out_h5)
+    # microcosm#1712: the SNAP reports first, so spine_qa.json, written last,
+    # records the bytes of each.
+    composition = _qa_snap_composition(
+        pd.concat(composition_units, ignore_index=True) if composition_units else None
+    )
+    del composition_units
+    state_fit = _qa_snap_state_fit(
+        _load_json(args.checkpoint_dir / "calibration_diagnostics.json"), composition
+    )
+    snap_reports: dict[str, str] = {}
+    for name, report in (
+        (QA_SNAP_COMPOSITION_FILENAME, composition),
+        (QA_SNAP_STATE_FIT_FILENAME, state_fit),
+    ):
+        report.update(
+            run_identity_sha256=run_identity_sha256, artifact_sha256=artifact_sha256
+        )
+        snap_reports[name] = _write_qa_report(args.checkpoint_dir / name, report)
+    log(
+        f"qa SNAP reports: composition {composition['status']}, state fit "
+        f"{state_fit['status']}"
+    )
     payload = {
-        "run_identity_sha256": (
-            _run_identity_digest(qa_identity) if qa_identity else None
-        ),
+        "run_identity_sha256": run_identity_sha256,
         "period": PERIOD,
         "variable": "ssi",
         "artifact": str(Path(args.out_h5).resolve()),
-        "artifact_sha256": _sha256(args.out_h5),
+        "artifact_sha256": artifact_sha256,
+        "snap_reports": snap_reports,
         "plain_consumption": True,
         "per_spine": per_spine,
         "snap_december_eligible_snapshot": {
@@ -11258,6 +11607,9 @@ def do_package(
         out_h5_sha256=h5_sha,
         stage="package",
     )
+    # microcosm#1712: the SNAP reports QA wrote for these bytes ship beside
+    # spine_qa.json; a QA run from before them records none.
+    qa_snap_reports = _qa_snap_reports(args.checkpoint_dir, spine_qa)
     # microcosm#454: the lane's verdict on the ESI employer premium must be
     # in the report and bound to these bytes. A refusal leaves no release
     # directory behind.
@@ -11673,6 +12025,7 @@ def do_package(
         "run_identity.json": identity,
     }
     contract_files["spine_qa.json"] = spine_qa
+    contract_files.update(qa_snap_reports)
     # The county reliability CSV ships beside its JSON (microcosm#922).
     county_files = county_surface.package_reports(
         contract_files, args.checkpoint_dir, identity

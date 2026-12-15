@@ -1543,6 +1543,8 @@ def test_calibration_outputs_are_bound_to_the_materialization(tmp_path) -> None:
         "consumer_export.json",
         "consumer_reviewed_null_fills.json",
         "spine_qa.json",
+        "us_snap_caseload_composition_holdout.json",
+        "us_snap_state_fit.json",
     }
     # The calibrated H5 and its evidence are bound too: to the materialization,
     # to the summary's weights, and QA to the H5's bytes. Not to a path.

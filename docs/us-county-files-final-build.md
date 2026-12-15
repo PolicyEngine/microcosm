@@ -237,6 +237,14 @@ clean && r2 --stage package --out "$RUN/release"
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without
   its entry before it solves.
+- QA's engine pass over each chunk also feeds two SNAP reports
+  (microcosm#1712), and package ships them in the release:
+  `us_snap_caseload_composition_holdout.json`, the national's held-out
+  composition report (#1714) over every row and for each spine apart, and
+  `us_snap_state_fit.json`, the calibration's state SNAP households and
+  benefits, target against fitted, beside the composition's figures for each
+  state. Both are informational and never graded; `spine_qa.json` records the
+  sha256 of each.
 - One stage per process, so a stop resumes at its stage.
 - `r2` and `clean` are shell functions, so the block runs the same in bash
   and zsh, the macOS default shell.

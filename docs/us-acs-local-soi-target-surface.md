@@ -832,16 +832,20 @@ record one of the four modes, before any release directory exists.
   sha256, the run-identity digest, the solver settings and a digest of the
   calibrated weights, which `calibration_summary.json` also records;
   `spine_qa.json` records the run-identity digest and the sha256 of the bytes
-  it loaded. Before any release directory exists, finalize and package
+  it loaded, and the sha256 of each SNAP report QA writes beside it
+  (`us_snap_caseload_composition_holdout.json` and `us_snap_state_fit.json`,
+  microcosm#1712). Before any release directory exists, finalize and package
   refuse an H5 whose bytes are not the export's, an export and summary that
   describe different weights (a recalibration that stopped part way), and QA
-  evidence from another materialization or of other bytes. The H5's path is
-  not compared; its sha binds the bytes wherever they are reached from.
+  evidence from another materialization or of other bytes; package also
+  refuses a recorded SNAP report whose bytes changed. The H5's path is not
+  compared; its sha binds the bytes wherever they are reached from.
 - A new materialize deletes the previous calibration outputs, consumer
-  export, spine QA and gate report. A solve deletes the previous summary,
-  diagnostics, consumer export, null-fill manifest and spine QA (keeping the
-  resume weights) before it starts; a calibrated H5 or gate report left from
-  before fails the sha checks above. The "already complete" shortcut also
+  export, spine QA with its SNAP reports, and gate report. A solve deletes
+  the previous summary, diagnostics, consumer export, null-fill manifest and
+  spine QA with its SNAP reports (keeping the resume weights) before it
+  starts; a calibrated H5 or gate report left from before fails the sha
+  checks above. The "already complete" shortcut also
   requires the summary to record the saved weights' digest.
 - Materialize refuses a district row without a positive ladder district and
   state population, since the pro-rata baseline could not score it.

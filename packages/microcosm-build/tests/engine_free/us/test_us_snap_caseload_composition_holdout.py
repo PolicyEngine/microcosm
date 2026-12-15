@@ -15,9 +15,11 @@ Invariants:
 * A share with no weight behind it is null, never zero or a failed gate.
 * The USDA shares are validation only: no ledger mapping binds a federal test,
   the pinned Chronicle feed carries no caseload-composition record set, and
-  only the release tool imports the holdout.
+  only the two release tools import the holdout, the ACS local release in its
+  QA stage alone.
 """
 
+import ast
 import json
 import math
 import re
@@ -800,8 +802,69 @@ def test_pinned_chronicle_feed_carries_no_caseload_composition_rows():
         assert "federal_limit" not in text and "resource" not in text, pair
 
 
-def test_only_the_release_tool_imports_the_holdout():
-    """No calibration, take-up, registry or gate module can read the shares."""
+_HOLDOUT_MODULE = "microcosm.build.us_runtime.snap_caseload_composition_holdout"
+
+
+def _is_qa_definition(name: str) -> bool:
+    """A name of the ACS local release's QA stage: ``do_qa``, a ``_qa_``
+    helper, or a ``QA_`` or ``_QA_`` constant."""
+    return name == "do_qa" or name.startswith(("_qa_", "_QA_", "QA_"))
+
+
+def _holdout_reads_outside_qa(source: str) -> list[str]:
+    """Each top-level statement of ``source``, other than its import of the
+    holdout, that imports the holdout or uses a name imported from it and
+    does not define a QA name (:func:`_is_qa_definition`)."""
+    tree = ast.parse(source)
+
+    def imports_holdout(node: ast.AST) -> bool:
+        if isinstance(node, ast.ImportFrom):
+            return node.module == _HOLDOUT_MODULE
+        if isinstance(node, ast.Import):
+            return any(alias.name == _HOLDOUT_MODULE for alias in node.names)
+        return False
+
+    imported = {
+        alias.asname or alias.name
+        for node in tree.body
+        if imports_holdout(node)
+        for alias in node.names
+    }
+    outside = []
+    for node in tree.body:
+        if imports_holdout(node):
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, ast.Assign):
+            names = [
+                target.id for target in node.targets if isinstance(target, ast.Name)
+            ]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names = [node.target.id]
+        else:
+            names = []
+        reads = sorted(
+            {
+                child.id
+                for child in ast.walk(node)
+                if isinstance(child, ast.Name) and child.id in imported
+            }
+            | {_HOLDOUT_MODULE for child in ast.walk(node) if imports_holdout(child)}
+        )
+        if reads and not (names and all(map(_is_qa_definition, names))):
+            outside.append(f"{names or type(node).__name__}: {reads}")
+    return outside
+
+
+def test_only_the_release_tools_import_the_holdout():
+    """No calibration, take-up, registry or gate module can read the shares.
+
+    The two release tools read the report from a calibrated file: the
+    national in its post-export stage, the ACS local release in its QA stage
+    (microcosm#1712). The local release's file also holds its calibration, so
+    only its QA code may use the holdout's names.
+    """
     root = paths_for("microcosm-build").repository
     pattern = re.compile(
         r"snap_caseload_composition_holdout"
@@ -816,4 +879,27 @@ def test_only_the_release_tool_imports_the_holdout():
         and path.name != module
         and pattern.search(path.read_text(encoding="utf-8"))
     )
-    assert readers == ["tools/build_us_fiscal_refresh_release.py"]
+    assert readers == [
+        "tools/build_us_acs_local_release.py",
+        "tools/build_us_fiscal_refresh_release.py",
+    ]
+    local_release = root / "tools/build_us_acs_local_release.py"
+    assert _holdout_reads_outside_qa(local_release.read_text(encoding="utf-8")) == []
+
+
+def test_the_qa_guard_names_a_read_outside_qa():
+    source = f"""
+from {_HOLDOUT_MODULE} import SNAP_SATURATION_THRESHOLD as THRESHOLD
+_QA_LIMIT = THRESHOLD
+def _qa_report():
+    return THRESHOLD
+def do_calibrate():
+    return THRESHOLD
+def do_finalize():
+    from {_HOLDOUT_MODULE} import snap_caseload_composition_holdout_payload
+    return snap_caseload_composition_holdout_payload
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "['do_calibrate']: ['THRESHOLD']",
+        f"['do_finalize']: ['{_HOLDOUT_MODULE}']",
+    ]
