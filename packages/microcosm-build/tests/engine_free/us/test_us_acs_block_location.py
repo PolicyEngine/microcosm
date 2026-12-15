@@ -889,6 +889,9 @@ def _run_block_v1_main(
     monkeypatch.setattr(builder, "_require_local_work_disability", lambda result: {})
     monkeypatch.setattr(builder, "_require_local_income_transfer", lambda result: {})
     monkeypatch.setattr(
+        builder, "_require_local_tax_scale_predictors", lambda result, **k: {}
+    )
+    monkeypatch.setattr(
         builder, "_with_local_ssi_disability", lambda result, **k: (result, {})
     )
     # microcosm#1720: the voluntary-filing donor reads the SIPP file the SSI
@@ -1015,6 +1018,7 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         "location_clones": 1,
         "donor_location_rule": "block_v1",
         "semp_covers_partnership_income": True,
+        "tax_scale_predictors": True,
         "esi_premium_donor_factory": builder.prepare_acs_local_esi_premium_donor,
     }
 

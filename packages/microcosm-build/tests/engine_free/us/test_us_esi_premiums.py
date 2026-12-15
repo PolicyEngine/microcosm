@@ -32,6 +32,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import warnings
 from importlib.resources import files
 
 import numpy as np
@@ -71,6 +72,10 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
 from test_support.paths import paths_for
 
 TIME_PERIOD = 2024
@@ -1136,18 +1141,33 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
     # vintage review of chronicle#449) drops, restates and adds rows.
     (_CHANGES_ROWS, "experiments/us-feed-13294b93/anchor_rows.json", None),
-    # microcosm#1528: Census Vintage 2025 state population by age group
-    # added at the same Chronicle commit, 816 rows from the one census_pep
-    # package; nothing else.
+    # microcosm#1760: the re-pin to Chronicle e24e290e (chronicle#461) adds the
+    # Historic Table 2 US charitable rows and moves the record-set hash of the
+    # other US rows of that file.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e/anchor_rows.json", None),
+    # microcosm#1760: the move of the SOI state, US and district rows to tax
+    # year 2023, at the same Chronicle commit, swaps the TY2022 rows of those
+    # files for their TY2023 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-e24e290e-ty2023/anchor_rows.json", None),
+    # microcosm#1528: Census Vintage 2025 state population by age group, 816
+    # rows from the one census_pep package, added at the same Chronicle commit
+    # by the merge of the two scopes; nothing else. (On main the same rows
+    # joined the 13294b93 feed: experiments/us-feed-census-age-bands, a feed
+    # this chain no longer passes.)
     (
         _KEEPS_ROWS,
-        "experiments/us-feed-census-age-bands/compare.json",
+        "experiments/us-feed-e24e290e-census-age-bands/compare.json",
         (
-            "experiments/us-feed-census-age-bands/added_rows.json",
+            "experiments/us-feed-e24e290e-census-age-bands/added_rows.json",
             "census_pep",
             "census_pep.v2025.cy2024.state_resident_population_age_bands.",
         ),
     ),
+    # microcosm#1760: the re-pin to Chronicle 00151520 (chronicle#463, #472,
+    # #473) adds the Table 1.4 all-returns lines of tax years 2020 to 2023 and
+    # 54 fenced record sets of four other sources, and moves the record-set
+    # hash of the Table 1.4 rows.
+    (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.
@@ -2470,3 +2490,20 @@ class TestCellsTool:
             tool._row_values([row, row], "Ohio", 3, "X")
         with pytest.raises(tool.ExtractionError, match="has 3 values, not 8"):
             tool._row_values([row], "Ohio", 8, "X")
+
+
+def test_a_fragmented_person_table_takes_the_stage_without_a_fragmentation_warning():
+    """A person table read from a checkpoint holds one block per column, and
+    the stage adds its columns to a shallow copy of it; pandas' "highly
+    fragmented" warning must not reach the build log."""
+
+    fragmented = with_fragmented_table(
+        _frame([{"NOW_HIPAID": 1}, {}, {"NOW_HIPAID": 1}]), "person"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        result = with_us_esi_premium_inputs(fragmented, seed=0, time_period=TIME_PERIOD)
+
+    assert fragmentation_warning_messages(recorded) == []
+    assert EMPLOYER in result.table("person")

@@ -126,6 +126,12 @@ The US district gate (`us_local_district_ess_collapse` in `us/gates.json`)
 declares a relative floor of 0.25 and an absolute floor of 15 to the shared
 gate. Its entry in `gate_summary.json` is the same as before. It is
 report-only unless a build passes the existing `--district-ess-gate-blocking`.
+When the calibration summary records each district's Kish ESS over distinct
+source households (copies of one `household_spine` x `household_source_id`
+pooled), the entry also checks the same floors on it with
+`area_support_floor_table`, under `distinct_households`. That block is
+report-only: `passed`, `criteria_met` and the failure lines read ESS over
+rows.
 
 ## The weight bound
 

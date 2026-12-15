@@ -77,7 +77,7 @@ cell of its own. Every count the tool prints is rounded through
 Example:
     uv run python tools/measure_uk_atomic_assignment.py \
         --input-h5 spine.h5 --supports-dir <supports dir> \
-        --n-clones 1,15 --evidence-out <run dir>/cells.json \
+        --n-clones 1,4 --evidence-out <run dir>/cells.json \
         --receipt-out <run dir>/receipt.json
 """
 

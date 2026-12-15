@@ -27,6 +27,7 @@ from microcosm.build.fixed_frame_tables import (
     FixedFrameLayoutError,
     FixedFrameTableReader,
     checked_row_positions,
+    pandas_reads_object_block_as_strings,
     with_unloaded_columns,
     write_fixed_frame_table,
 )
@@ -65,6 +66,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    fragmentation_warnings_silenced,
     materialize_nullable_booleans_for_pytables,
     put_frame_table,
     read_frame_table,
@@ -1096,11 +1098,10 @@ def load_legacy_calibrated_us_h5(
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {
@@ -1327,11 +1328,10 @@ def load_legacy_calibrated_us_h5_columns(
             tables[entity] = with_unloaded_columns(
                 stored.read_table(entity, loaded), unloaded
             )
-        tables["household"] = tables["household"].copy()
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
-        frame = Frame(
+        frame = Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(household_weights, WeightKind.CALIBRATED)},
@@ -1359,7 +1359,11 @@ def _columns_of_the_whole_load(
     *,
     expected_sha256: str | None = None,
 ) -> Frame:
-    """The whole load, limited to the wanted columns afterwards."""
+    """The whole load, limited to the wanted columns afterwards.
+
+    The wanted columns are copied out of the whole load, so the frame holds
+    none of its arrays and they are freed when this returns.
+    """
 
     whole = load_legacy_calibrated_us_h5(path, expected_sha256=expected_sha256)
     tables = {}
@@ -1367,9 +1371,9 @@ def _columns_of_the_whole_load(
         table = whole.table(entity)
         loaded = _wanted_columns(table.columns, entity, columns, column_prefixes)
         tables[entity] = with_unloaded_columns(
-            table[loaded], set(table.columns) - set(loaded)
+            table[loaded].copy(), set(table.columns) - set(loaded)
         )
-    return Frame(tables, US_SCHEMA, {"household": whole.weights_for("household")})
+    return Frame.adopt(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
 
 class LegacyCalibratedUSH5Households:
@@ -1445,7 +1449,7 @@ class LegacyCalibratedUSH5Households:
                 .pop(_HOUSEHOLD_WEIGHT_COLUMN)
                 .to_numpy(dtype=np.float64)
             )
-            whole_structure = Frame(
+            whole_structure = Frame.adopt(
                 structure,
                 US_SCHEMA,
                 {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -3916,11 +3920,19 @@ def _verify_streamed_table(
         column for column in pickled if dict(table.columns)[column] != np.dtype(object)
     ]
     object_columns = [column for column in pickled if column not in string_columns]
-    for group in [[column] for column in string_columns] + (
-        [object_columns] if object_columns else []
-    ):
+    groups = [([column], False) for column in string_columns]
+    if object_columns:
+        groups.append((object_columns, True))
+    for group, is_object_block in groups:
         stored = reader.read_columns(group)
         expected = table.whole_columns(group)
+        # pandas reads an object block whose every value is a string or
+        # missing back as strings, an all-missing column included; the reader
+        # then restores the nullable Boolean columns. The source columns are
+        # converted the same way.
+        source_read_as_strings = is_object_block and (
+            pandas_reads_object_block_as_strings(expected[column] for column in group)
+        )
         for column in group:
             stored_column = canonical_string_series(
                 stored[column],
@@ -3929,7 +3941,7 @@ def _verify_streamed_table(
                 column=column,
             )
             expected_values = expected[column]
-            expected_column = pd.Series(
+            source_column = pd.Series(
                 expected_values.array
                 if isinstance(expected_values, pd.Series)
                 else expected_values,
@@ -3937,12 +3949,25 @@ def _verify_streamed_table(
                 name=column,
                 copy=False,
             )
+            if source_read_as_strings and column not in table.nullable_boolean_columns:
+                source_column = source_column.astype(CANONICAL_STRING_DTYPE)
+            # Both sides as decoded and canonicalized: pandas reads an object
+            # column holding only strings back as a string column, so the
+            # values it was written from are converted the same way.
+            expected_column = canonical_string_series(
+                source_column,
+                boundary="nullable US H5 verification source",
+                table_name=entity,
+                column=column,
+            )
             try:
                 pd.testing.assert_series_equal(
                     stored_column, expected_column, check_exact=True
                 )
             except AssertionError as exc:
                 raise refuse(f"column {column!r}: {exc}") from exc
+            # Release this column's converted copies before the next is read.
+            del stored_column, source_column, expected_column
         del stored, expected
 
 
@@ -4157,7 +4182,10 @@ def _export_table(frame: Frame, entity: str) -> pd.DataFrame:
     if entity != "household":
         return table
     household = table.copy(deep=False)
-    household["household_weight"] = frame.weights_for("household").values
+    # The household table keeps one block for each column the stages added,
+    # so pandas would warn that it is highly fragmented.
+    with fragmentation_warnings_silenced():
+        household["household_weight"] = frame.weights_for("household").values
     return household
 
 

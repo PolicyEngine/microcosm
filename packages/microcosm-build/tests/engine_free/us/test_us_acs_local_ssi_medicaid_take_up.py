@@ -22,6 +22,12 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_platform_independent_floats,
+    with_receipts,
+)
 
 SSI = "takes_up_ssi_if_eligible"
 MEDICAID = "takes_up_medicaid_if_eligible"
@@ -655,6 +661,53 @@ def test_engine_prepass_reads_donor_then_acs_households() -> None:
     assert not final_ssi.all()
 
 
+def test_each_views_second_engine_call_sees_its_first_but_for_ssi_take_up() -> None:
+    """Both engine callables get the same view object for each view, and
+    between its two calls the stage changes only the ACS view's SSI take-up
+    cells. Pooled take-up runs (tracker task 2.5 · 2) rely on this: the
+    Medicaid run reuses the batch files its view's SSI run wrote, with the
+    SSI take-up cells as the view holds them when the Medicaid run starts."""
+
+    frame = _frame(n_donor=40, n_acs_households=600)
+    seen: list = []
+
+    def record(column: str):
+        def call(view: Frame) -> np.ndarray:
+            seen.append(
+                (view, {entity: view.table(entity).copy() for entity in view.entities})
+            )
+            return view.table("person")[column].to_numpy()
+
+        return call
+
+    ssi, medicaid = _targets(frame)
+    with_acs_local_ssi_medicaid_take_up(
+        frame,
+        seed=5,
+        ssi_band_targets=ssi,
+        medicaid_state_targets=medicaid,
+        uncapped_ssi=record(UNCAPPED),
+        medicaid_eligibility=record(ELIGIBLE),
+    )
+    assert len(seen) == 4
+    for first, second, changed in ((0, 1, ()), (2, 3, (SSI,))):
+        first_view, first_tables = seen[first]
+        second_view, second_tables = seen[second]
+        assert second_view is first_view
+        assert set(second_tables) == set(first_tables)
+        for entity, table in first_tables.items():
+            pd.testing.assert_frame_equal(
+                second_tables[entity].drop(
+                    columns=list(changed) if entity == "person" else []
+                ),
+                table.drop(columns=list(changed) if entity == "person" else []),
+            )
+            assert list(second_tables[entity].columns) == list(table.columns)
+            assert second_tables[entity].dtypes.equals(table.dtypes)
+    # The ACS view's SSI take-up cells are what changed.
+    assert not seen[3][1]["person"][SSI].equals(seen[2][1]["person"][SSI])
+
+
 def test_refuses_incomplete_donor_take_up_cells() -> None:
     frame = _frame(n_donor=40, n_acs_households=300)
     person = frame.table("person").copy()
@@ -892,3 +945,55 @@ def test_refuses_misaligned_engine_values() -> None:
             uncapped_ssi=lambda view: np.zeros(view.n("person")),
             medicaid_eligibility=lambda view: np.ones(view.n("person"), dtype=bool),
         )
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
+#: measured before the stage stopped copying every table. The fixture's
+#: floats and weights are rounded with ``with_platform_independent_floats``,
+#: so the digests hold on macOS and Linux.
+_ASSIGNED_RESULT_SHA256 = (
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
+)
+_RECORDED_RESULT_SHA256 = (
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
+)
+
+
+def _small_assigned() -> tuple[Frame, Frame, dict]:
+    frame = with_receipts(
+        with_platform_independent_floats(_frame(n_donor=40, n_acs_households=300))
+    )
+    result, receipt = _assign(frame)
+    return frame, result, receipt
+
+
+def _recorded_result(frame: Frame, result: Frame, receipt: dict) -> Frame:
+    return with_recorded_acs_local_ssi_medicaid_take_up(
+        frame,
+        acs_local_ssi_medicaid_take_up_assignment(result),
+        assigned_sha256=receipt["assigned_sha256"],
+    )
+
+
+def test_ssi_medicaid_results_share_the_inputs_unchanged_columns() -> None:
+    frame, result, receipt = _small_assigned()
+    recorded = _recorded_result(frame, result, receipt)
+
+    for built in (result, recorded):
+        assert frame_columns_in_other_memory(built, frame) == {}
+        assert built.mass_log == frame.mass_log
+        assert built.metadata == frame.metadata
+
+
+def test_ssi_medicaid_result_contents_are_unchanged() -> None:
+    frame, result, receipt = _small_assigned()
+
+    recorded = _recorded_result(frame, result, receipt)
+
+    assert {
+        "assigned": frame_contents_sha256(result),
+        "recorded": frame_contents_sha256(recorded),
+    } == {"assigned": _ASSIGNED_RESULT_SHA256, "recorded": _RECORDED_RESULT_SHA256}

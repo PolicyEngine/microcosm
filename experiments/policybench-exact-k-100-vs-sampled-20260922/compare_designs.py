@@ -522,15 +522,21 @@ def _child_engine_facts(conn, h5: str, household_ids) -> None:
 
 
 def _child_materialize(conn, h5: str, household_ids, specs) -> None:
-    """Run the maintained materializer on one household batch."""
+    """Run the maintained materializer on one household batch.
+
+    Each measure and filter is sent as one float64 value per household: its
+    target row laid out over the batch, or its household input column.
+    """
     import traceback
+
+    from microcosm.calibrate.target_rows import household_values
 
     try:
         tool = _tool_module()
         t0 = time.time()
         _original, frame, _dropped = load_measurement_frame(Path(h5), household_ids)
         del _original
-        target_frame, compiled, compilation = tool._materialize_target_frame(
+        target_frame, target_rows, compiled, compilation = tool._materialize_target_frame_and_rows(
             frame, specs, gate_congressional_district_targets=False
         )
         columns = sorted(
@@ -541,7 +547,7 @@ def _child_materialize(conn, h5: str, household_ids, specs) -> None:
         conn.send(
             {
                 "household_id": hh["household_id"].to_numpy(),
-                "columns": {c: hh[c].to_numpy(dtype=np.float64) for c in columns},
+                "columns": {c: household_values(target_rows, c, household=hh) for c in columns},
                 "compiled_names": sorted(spec.name for spec in compiled.specs),
                 "dropped_target_names": list(compilation.get("dropped_target_names", [])),
                 "households": int(frame.n("household")),
@@ -1764,7 +1770,7 @@ def run(args) -> None:
             "policybench_scenarios_meta_sha256": _sha256(run_dir / "scenarios.csv.meta.json"),
             "registry": registry_receipt,
             "materialization": {
-                "function": "tools/build_us_fiscal_refresh_release.py::_materialize_target_frame",
+                "function": "tools/build_us_fiscal_refresh_release.py::_materialize_target_frame_and_rows",
                 "household_batches": n_batches,
                 "national_specs_after_restatements": len(national),
                 "national_specs_compiled": len(names0),

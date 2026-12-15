@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -108,9 +109,54 @@ def load_scope(path: Path) -> dict:
     return {"commit": commit, "pairs": pairs, "runs": dict(runs), "raw": scope}
 
 
+def _git_environment() -> dict[str, str]:
+    """Keep git -c options, but don't let a hook redirect git away from -C."""
+    env = os.environ.copy()
+    try:
+        local = subprocess.run(
+            ["git", "rev-parse", "--local-env-vars"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return env
+
+    # Match test_support.git_isolation, including pre-receive quarantine.
+    names = set(local) | {"GIT_QUARANTINE_PATH"}
+    for name in names - {"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"}:
+        env.pop(name, None)
+    return env
+
+
+def _chronicle_environment() -> dict[str, str]:
+    """Let the checked project select its Python environment and imports."""
+    env = _git_environment()
+    for name in (
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONPLATLIBDIR",
+        "PYTHONEXECUTABLE",
+        "PYTHONINSPECT",
+        "__PYVENV_LAUNCHER__",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_PROJECT",
+        "UV_NO_PROJECT",
+        "UV_PYTHON",
+        "UV_ENV_FILE",
+    ):
+        env.pop(name, None)
+    return env
+
+
 def _git(root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(root), *args],
+        env=_git_environment(),
         check=True,
         capture_output=True,
         text=True,
@@ -150,7 +196,7 @@ def run_bundle(
         str(out_dir),
         "--replace",
     ]
-    subprocess.run(command, cwd=str(root), check=True)
+    subprocess.run(command, cwd=str(root), env=_chronicle_environment(), check=True)
     return command
 
 
@@ -225,7 +271,7 @@ def build_artifact(
         str(out_dir),
         "--replace",
     ]
-    subprocess.run(command, cwd=str(root), check=True)
+    subprocess.run(command, cwd=str(root), env=_chronicle_environment(), check=True)
     manifest_path = out_dir / "manifest.json"
     artifact_facts = out_dir / "consumer_facts.jsonl"
     manifest = json.loads(manifest_path.read_text())

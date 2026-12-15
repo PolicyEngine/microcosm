@@ -23,6 +23,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_constructor_calls,
+    frame_contents_sha256,
+    h5_datasets_sha256,
+    platform_independent_floats,
+    with_platform_independent_floats,
+    with_receipts,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -1299,3 +1308,123 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
     with pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference:
         assert reference["person"].columns.name == "variable"
     _assert_tables_match_the_reference(args, tmp_path / "reference.h5")
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: Digests of the fixture's frames and files, measured before the release
+#: tool stopped copying every table: ``frame_contents_sha256`` of the
+#: projection that drops the formula-owned columns, of the lean checkpoint
+#: load and of the staging frame the calibrated write loads, and
+#: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
+#: floats and calibrated weights are rounded with
+#: ``platform_independent_floats``, so the digests hold on macOS and Linux.
+_PROJECTED_SHA256 = "18fd6b0b3e255cc83081397a491d34f713ea802894ddb70cb3aebbd3f8067c12"
+_LEAN_FRAME_SHA256 = "f141f551e81e91888c1de56f8829610d82e67c18dc77da11898d81dee99f6a73"
+_CALIBRATED_WRITE_FRAME_SHA256 = (
+    "b662a5dbfee8b3b039c8dbc16e99d1d1d45038e952957ca48dea40dadab30ba3"
+)
+_CALIBRATED_H5_DATASETS_SHA256 = (
+    "f36d3ae50408143134e3ccf3e981743b3499ce14bed0849506e7f3e0d65f16f3"
+)
+
+
+def _write_lean_checkpoint_of(frame, path: Path) -> Path:
+    """``frame``'s tables as ``write_lean_checkpoint`` stores them."""
+
+    from microcosm.frame import put_frame_table
+
+    with pd.HDFStore(path, mode="w") as store:
+        for entity in frame.entities:
+            table = frame.table(entity)
+            if entity == "household":
+                table = table.assign(
+                    household_weight=frame.weights_for("household").values
+                )
+            put_frame_table(store, entity, table, preferred_format="fixed")
+    return path
+
+
+def _staging_frame_of_the_calibrated_write(module, args):
+    read = module._open_staging_for_calibrated_write(
+        args.staging_h5, expected_sha256=module._sha256(args.staging_h5)
+    )
+    try:
+        return module._staging_frame_for_calibrated_write(read)
+    finally:
+        read.close()
+
+
+def test_dropping_formula_owned_columns_shares_the_other_columns() -> None:
+    module = _load_tool_module()
+    frame = with_receipts(_staging_frame())
+
+    projected, dropped = module._without_columns(frame, _FORMULA_OWNED)
+
+    assert dropped == {
+        "household": ["household_net_income"],
+        "person": ["adjusted_gross_income"],
+    }
+    assert frame_columns_in_other_memory(projected, frame) == {}
+    assert projected.mass_log == frame.mass_log
+    assert dict(projected.metadata) == {}
+
+
+def test_the_release_tool_builds_no_frame_by_copying_every_table(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = _staging_frame()
+    lean = _write_lean_checkpoint_of(frame, tmp_path / "lean.h5")
+    _install_stand_ins(module, monkeypatch)
+    args, weights = _run_inputs(module, tmp_path, frame)
+    projection_input = with_receipts(frame)
+    calls = frame_constructor_calls(monkeypatch)
+
+    module._without_columns(projection_input, _FORMULA_OWNED)
+    module.load_lean_frame(lean)
+    module._write_calibrated_artifact(
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
+    )
+
+    # Only this module's stand-in for the take-up step calls the constructor.
+    assert calls == ["_stand_in_take_up"]
+
+
+def test_the_release_tool_frames_and_calibrated_h5_are_unchanged(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    frame = with_platform_independent_floats(_staging_frame())
+    lean_frame, _ = module.load_lean_frame(
+        _write_lean_checkpoint_of(frame, tmp_path / "lean.h5")
+    )
+    _install_stand_ins(module, monkeypatch)
+    args, drawn_weights = _run_inputs(module, tmp_path, frame)
+    weights = platform_independent_floats(drawn_weights)
+    projected, _ = module._without_columns(with_receipts(frame), _FORMULA_OWNED)
+    loaded = _staging_frame_of_the_calibrated_write(module, args)
+    module._write_calibrated_artifact(
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
+    )
+
+    assert {
+        "projected": frame_contents_sha256(projected),
+        "lean frame": frame_contents_sha256(lean_frame),
+        "calibrated write frame": frame_contents_sha256(loaded),
+        "calibrated h5": h5_datasets_sha256(args.out_h5),
+    } == {
+        "projected": _PROJECTED_SHA256,
+        "lean frame": _LEAN_FRAME_SHA256,
+        "calibrated write frame": _CALIBRATED_WRITE_FRAME_SHA256,
+        "calibrated h5": _CALIBRATED_H5_DATASETS_SHA256,
+    }

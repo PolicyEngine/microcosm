@@ -73,9 +73,12 @@ _TAKE_UP_PROGRAM_VARIABLES = (
     ("csfp", "takes_up_csfp_if_eligible"),
     ("school_meals", "takes_up_school_meals_if_eligible"),
     ("aca", "takes_up_aca_if_eligible"),
+    ("aca_unsubsidized", "takes_up_unsubsidized_aca_marketplace"),
     ("ca_premium_subsidy", "takes_up_ca_premium_subsidy_if_eligible"),
     ("co_premium_assistance", "takes_up_co_premium_assistance_if_eligible"),
     ("nm_premium_assistance", "takes_up_nm_premium_assistance_if_eligible"),
+    ("nm_puente_health", "takes_up_nm_puente_health_if_eligible"),
+    ("ri_rimap", "takes_up_ri_rimap_if_eligible"),
     ("ak_permanent_fund_dividend", "takes_up_ak_permanent_fund_dividend_if_eligible"),
 )
 _TAKE_UP_PROGRAM_COUNT = len(_TAKE_UP_PROGRAM_VARIABLES)
@@ -129,6 +132,7 @@ _KERNEL_ID_BY_IMPLEMENTATION = {
 _SOURCE_TAKE_UP_STEP_BINDINGS = {
     "aggregate_person_to_tax_unit": ("measured_map", "marketplace_measured_map"),
     "prepare_aca_fpl_fill_draws": ("assignment", "marketplace_assignment"),
+    "derive_aca_price_response_inputs": ("assignment", "marketplace_assignment"),
     "assign_binary_from_rate": ("assignment", "binary_assignment"),
     "calibrate_binary_assignment": ("count_calibration", "count_calibration"),
     "calibrate_binary_assignment_joint_targets": (
@@ -307,7 +311,7 @@ def _program_ownership(
     if not stages:
         if microcosm_treatment == "seed":
             return "modeled"
-        if microcosm_treatment == "rate_unsourced":
+        if microcosm_treatment in {"rate_unsourced", "model_simulated"}:
             return "engine"
         raise RuntimeError(
             "A take-up program without a source stage must be either seeded by "
@@ -414,6 +418,7 @@ def _source_stage_steps(
             and operation.get("kind") == "impute_housing_assistance_to_puf_support"
             for operation in operations
         )
+        aca_marketplace_stage = str(stage.get("stage")) == "aca_marketplace_inputs"
         for index, operation in enumerate(operations):
             if not isinstance(operation, Mapping):
                 raise RuntimeError(
@@ -425,6 +430,13 @@ def _source_stage_steps(
             if housing_mixed_stage:
                 operation_text = json.dumps(operation, sort_keys=True)
                 if variable not in operation_text and "take_up" not in operation_text:
+                    continue
+            if aca_marketplace_stage:
+                op_target = operation.get("output") or operation.get("variable")
+                if variable == "takes_up_unsubsidized_aca_marketplace":
+                    if op_target != "takes_up_unsubsidized_aca_marketplace":
+                        continue
+                elif op_target == "takes_up_unsubsidized_aca_marketplace":
                     continue
             step = _typed_source_stage_step(operation)
             has_ssi_probability_seed = has_ssi_probability_seed or (
@@ -978,13 +990,11 @@ def _build_take_up_contract_cached() -> dict[str, object]:
             )
         if program.populace_treatment == "seed":
             row["dependence"] = {"group": "generic_seeder_batch"}
-        projected_treatment = (
-            "rate_unsourced" if ownership == "engine" else legacy_treatment
-        )
-        if legacy_treatment != projected_treatment:
-            raise RuntimeError(
-                f"Take-up program {program_id!r} treatment review changed."
-            )
+        if ownership == "engine":
+            if legacy_treatment not in {"rate_unsourced", "model_simulated"}:
+                raise RuntimeError(
+                    f"Take-up program {program_id!r} treatment review changed."
+                )
         if legacy_seed_method is not None:
             expected_seed_method = (
                 "calibrated_bernoulli_by_children"
@@ -999,13 +1009,15 @@ def _build_take_up_contract_cached() -> dict[str, object]:
         programs.append(row)
 
     ownership_counts = Counter(str(row["ownership"]) for row in programs)
-    # policyengine-us 2.145 added four take-up inputs left at their engine
-    # default (Medicare Part D, CSFP, school meals, Alaska PFD): 11 engine-owned.
+    # policyengine-us 2.180.7 adds takes_up_unsubsidized_aca_marketplace
+    # (modeled, count_calibrated in aca_marketplace_inputs) and two
+    # model_simulated formula flags (takes_up_nm_puente_health_if_eligible,
+    # takes_up_ri_rimap_if_eligible): 13 engine-owned, 8 modeled.
     expected_ownership_counts = {
-        "engine": 11,
+        "engine": 13,
         "measured": 1,
         "mixed": 1,
-        "modeled": 7,
+        "modeled": 8,
         "transferred": 1,
     }
     if dict(sorted(ownership_counts.items())) != expected_ownership_counts:

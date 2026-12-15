@@ -505,9 +505,15 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # The US runtime stage functions building their results without copying
+    # every table move this digest: the attested us_runtime modules' bytes
+    # change.
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "4af3a6829f2d6a3417a3857235a015108c93a5f2d50de6a3000d5cda3998f49e"
+        == "2a200a6f7b90803b78ab24a7f21f66a0f0e49cf38eb2bd1c7793cc5ff1a451d9"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -9,7 +9,7 @@ countries:
 | --- | --- | --- | --- |
 | 1. The build and its checks | Builds the dataset, then certifies it: runs every data check and writes the certification record and the release directory | the country's builder, then `tools/certify_build.py <build folder>` | Microcosm |
 | 2. Upload and promotion | Checks the release directory against the release contract, runs a basic simulation, hands the build to the emitter, and later makes it the release's current build | `microcosm-publish-release-build`, and `microcosm-promote-release-build` | Microcosm and the emitter |
-| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `certify-data` (for the UK, through `tools/certify_uk_cut_in_policyengine_py.py`) | policyengine.py |
+| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `scripts/bundle.py certify-build`, from a policyengine.py checkout | policyengine.py |
 
 Step 1 runs every data check. For a build it certified, step 2 checks only
 that the files are complete and unchanged and that the build loads and
@@ -143,7 +143,9 @@ command again. Nothing is overwritten:
 Other subcommands:
 
 - `status --label L`: where each step stands.
-- `fetch`: install and verify the inputs only.
+- `fetch`: install and verify the inputs only. Like `all`, it takes the national
+  recipe's FRS year alone (2024-25); `dense-spine` fetches its own three years,
+  and `--only` fetches any input it names (microcosm#1765).
 - `preflight --label L`: every check, with nothing built.
 - `inputs`: the resolved pins.
 
@@ -355,11 +357,12 @@ them in.
 | --- | --- | --- |
 | OS | Linux or macOS | the driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
-| Base stage | 80 GiB of free memory to start; memory cap 100 GiB; 6-hour wall-clock cap | `route_a.sh` base configuration |
-| Build stage | 50 GiB of free memory and 45 GiB of free disk to start; memory cap 110 GiB; 96-hour wall-clock cap | `route_a.sh` release configuration |
-| Dry run of the build's checks | the build stage's memory admission; about 35 minutes | `route_a.sh` dry-run configuration |
-| Probe | about 21 GiB at peak and 10 hours; memory cap 64 GiB | `route_a.sh` probe configuration |
-| Certification | the build stage's limits (`CERTIFY_WALL_SECONDS` sets its wall-clock cap) | `route_a.sh` certify configuration |
+| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
+| Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
+| Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
+| Probe | about 21 GiB at peak and 10 hours | `route_a.sh` probe configuration |
+| Certification | 45 GiB of free disk to start; `CERTIFY_WALL_SECONDS` sets its wall-clock cap | `route_a.sh` certify configuration |
 | Disk | about 50 GiB for the base, plus the build's checkpoints | |
 
 Keep the run alive after logout: launchd on macOS, or tmux or a systemd user
@@ -675,8 +678,10 @@ data check: certification ran them, and the build manifest's `build_checks`
 record says so. Upload still runs the full release contract, data checks
 included, for a build without that record (an older build, or a US build
 whose certification refused at its final checks), for a UK dense (local-area) build,
-and for a US source enrichment or compatibility recertification
-([the release contract](release-contract.md)).
+and for a US source enrichment ([the release contract](release-contract.md)).
+Upload refuses a US compatibility recertification before any check: Microcosm
+no longer publishes them
+([the recertification page](us-compatibility-recertification.md)).
 
 ```bash
 # check the release contract, run the simulation and list what would be
@@ -709,7 +714,8 @@ The UK builder's `--publish` uploads from the build's own commit.
 contract lists every refusal in order, in
 [Step 2](release-contract.md#step-2-upload-and-promotion)):
 
-1. The build is not a smoke run's output; for a build without a
+1. The build is not a US compatibility recertification; it is not a smoke
+   run's output; for a build without a
    `build_checks` record, its reform validation is complete and its
    progress uploads arrived, unless overridden; and neither
    `HF_HUB_OFFLINE` nor `TRANSFORMERS_OFFLINE` is set.
@@ -723,16 +729,14 @@ contract lists every refusal in order, in
    and the build manifest agree, the certification record matches the
    release, the build and the dataset, every listed file's bytes match its
    SHA-256, and the repository is the one the release manifest names.
-5. For a compatibility recertification, that its parent build is published;
-   for an annual build, that its base build is published.
+5. For an annual build, that its base build is published.
 6. A basic simulation (`microcosm.build.release_simulation`) of each of the
    build's dataset files (each projected year's file for an annual build):
    a baseline for the year the file stores, on 2,000 households drawn at
    random with a seed fixed in the code, their weights scaled to the file's
    total weight. It runs in a throwaway `uv` environment with the model
    package, policyengine-core and Python (major and minor) versions the
-   build records; a compatibility recertification uses the versions its
-   loader receipt tested. It computes the weighted totals of
+   build records. It computes the weighted totals of
    `household_net_income` and `income_tax`, plus `universal_credit`,
    `child_benefit`, `state_pension`, `pension_credit` and `housing_benefit`
    for the UK, and `snap`, `ssi`, `eitc`, `refundable_ctc` and
@@ -793,85 +797,46 @@ certification, both options are refused.
 ## Step 3: .py's certification
 
 policyengine.py serves a build only once its bundle pins it. That pin is a
-pull request in PolicyEngine/policyengine.py, made by policyengine.py's own
-`certify-data`, which checks that the published build loads and runs under
-the bundle's model and core versions. This step belongs to policyengine.py
-and checks compatibility only; it does not check the data again. A build need
-not be current to be pinned: the certificate pins one build, read from its
-folder at the Hugging Face commit that published it
+pull request in PolicyEngine/policyengine.py that certifies the published
+build for the bundle's model and core versions. This step belongs to
+policyengine.py and checks compatibility only; it does not check the data
+again. A build need not be current to be pinned: the certificate pins one
+build, read from its folder at the Hugging Face commit that published it
 (`hf://dataset/<repository>@<commit>/releases/<release>/<build>/release_manifest.json`).
 
-**US.** Run policyengine.py's `certify-data` from a policyengine.py checkout,
-as policyengine.py's own docs describe. Microcosm has no helper for it.
-
-**UK.** `tools/certify_uk_cut_in_policyengine_py.py` does the mechanical part
-on a new branch from policyengine.py's `main`:
+Both countries are certified the same way, with policyengine.py's
+`scripts/bundle.py certify-build`, run from a policyengine.py checkout. It
+checks each build not made with the model version it certifies for (by
+default the national build's own) against that version, certifies the
+national build with its regional route through `certify-data`,
+regenerates everything derived from the bundle and, with
+`--push --open-pr`, opens a draft pull request; it never merges or
+releases:
 
 ```bash
-uv run --no-sync python tools/certify_uk_cut_in_policyengine_py.py \
-  --national-build uk-frs-calibration-attempt-<ts>-<id> \
-  (--dense-build <local-area build> | --keep-regional-release | --area-coded-national-uri <uri> | --drop-regional-release) \
-  --pepy-repo <your clone of PolicyEngine/policyengine.py> \
-  [--national-data-commit <commit>] [--dense-data-commit <commit>] \
-  [--max-load1 <load>] [--min-free-gb <GB>] [--push --open-pr]
+python scripts/bundle.py certify-build --country <us|uk> \
+  --national-build <national build> \
+  --local-area-build <local-area build> \
+  --push --open-pr
 ```
 
-Builds are named as `releases.json` names them: the national build in
-`microcosm-uk-2024-25-national` and the local-area build in
-`microcosm-uk-2024-25-dense`. Each build is certified from its folder at the
-commit that published it, which the script asks the Hub for: the last commit
-of the build's `release_manifest.json` on `main`, since a build folder never
-changes. To pin another commit that holds the folder, such as the `commit`
-that `microcosm-publish-release-build` printed, pass `--national-data-commit`
-or `--dense-data-commit`: a full 40-character commit in `main`'s history.
-`--keep-regional-release` reads the local-area build at the folder and commit
-the current bundle pins. `--resume-worktree` continues an earlier attempt's
-worktree, and refuses one whose modified bundle pins another national commit
-or routes regions elsewhere than this run would (including nowhere), because
-the first attempt's rewrite already moved the constants to its own builds.
-The policyengine.py base (`--base-ref`) must read
-builds in their own folders (`read_build_folder`, policyengine.py#683); a base
-without it refuses before anything is downloaded.
-
-Each heavy step first checks the host: 55 GB of free disk by default
-(`--min-free-gb`), and no load limit unless `--max-load1` sets one.
-
-Before writing anything, it refuses:
-
-- a build another writer is already certifying: an open pull request that
-  names the build, or any open pull request or branch whose name contains
-  `certify-uk-<id>`. If it cannot read either listing, it refuses;
-- a build that `releases.json` at `main`, downloaded afresh, does not list or
-  has withdrawn;
-- a manifest that names another release or build;
-- a local-area build made with another policyengine-uk, naming the routes
-  ([UK local-area builds](#uk-local-area-builds)), and a kept local-area
-  release in `populace-uk-private` that is not a build in its own folder.
-
-Then it runs, in order: `certify-data` at the national build's own model,
-with each build's folder manifest at its commit (the certificate follows the
-bundle's shared core pin, `core_binding: bundle_pin`; `--core-version` binds
-it to one core instead); `uv lock` and `release_lock.py`;
-`generate --include-tros`; policyengine.py's certified-constant rewrite plus
-the local-area build's name and commit; the household snapshots;
-`check --published-spm --include-tros --strict-tros`; the Universal Credit
-floor; and the tests. It commits, and pushes and opens a draft pull request
-only when asked. The pull request body lists what needs a person: the
-Universal Credit floor acceptance, any dataset overlays certification
-dropped, warnings and failing tests.
-
-The commit and the pull request body credit only the git identity that
-commits. An agent session adds its own credit with
-`--co-author "Claude Opus 5.5 <noreply@anthropic.com>"` (repeatable) and
-`--pr-body-footer "🤖 Generated with [Claude Code](https://claude.com/claude-code)"`.
+Builds are named as `releases.json` names them. For a new model release
+you usually run nothing: policyengine.py's scheduled workflow checks each
+country's newest model release twice a week and opens the pull request
+itself. The other regional routes and every option are in policyengine.py's
+[Certifying a build](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#certifying-a-build),
+[Regional routes](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#regional-routes) and
+[Microcosm certification runbook](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/runbooks/microcosm-certification.md).
 
 ## UK local-area builds
 
 ### The dense spine
 
-The UK local-area release's spine carries 15 geographic copies of every
-household (microcosm#931), so it needs far more memory than the national
-build's one-copy spine. `dense-spine` builds only that spine, on a machine
+The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
+and 2024-25, and carries 5 geographic copies of every household
+(microcosm#931, microcosm#1765; `local_doctrine.UK_LOCAL_FRS_YEARS` and
+`UK_LOCAL_CLONE_COUNT`), so it needs far more memory than the national
+build's one-year, one-copy spine. `dense-spine` builds only that spine, on a machine
 large enough for it; the local-area calibration then runs wherever the
 spine's files are copied to.
 
@@ -879,7 +844,7 @@ spine's files are copied to.
 cd <clean checkout of the commit to build>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
@@ -888,10 +853,13 @@ anything (`--min-memory-gib` lowers that floor). The figure is the machine's
 physical memory, or a container's or control group's limit where that is
 lower, and the check says which. The spine build holds the same floor
 itself. It fetches every input but
-the Chronicle artifact, then checks the checkout, the environment, the
+the Chronicle artifact, the two older FRS years' UKDS zips among them, and
+passes each year's tab directory to the spine (`--frs-years`, one
+`--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
 (`--min-free-gb` changes it). It needs no emitter, comparison build or upload
-access, and its telemetry stays local. It writes:
+access, and its telemetry stays local. It builds the spine as a release
+candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
@@ -921,7 +889,9 @@ declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
 
-The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
+These figures are for the one-year spine at 15 copies; the first pooled
+spine at 5 copies measures its own, and the memory floor stays 72 GiB until
+it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
 leaves room for the rest of the system. The profile records each build's own
@@ -935,7 +905,8 @@ build takes hours, so a national build can move to a newer policyengine-uk
 before a local-area build on that version exists. There are four routes:
 
 1. **Ship together.** Build a local-area build on the same version, from a
-   15-copy spine built as a release candidate ([The dense spine](#the-dense-spine)).
+   spine of the local recipe (three FRS years at 5 copies) built as a release
+   candidate ([The dense spine](#the-dense-spine)).
    This is correct but slow.
 2. **Keep the older local-area build, recorded as a mismatch.**
    policyengine.py accepts this only with audited evidence
@@ -945,16 +916,15 @@ before a local-area build on that version exists. There are four routes:
    model, skipping stored columns the model no longer defines; inputs added
    since take their defaults in area runs, and the mismatch record lists
    them. National figures are unaffected, but an area breakdown of a reform
-   that works through any of those inputs would be wrong. Pass
-   `--accept-regional-model-mismatch "<who accepted it and why>"`,
-   `--audited-by "<who ran the audit>"` (it appears in policyengine.py's
-   public bundle) and at least one `--regional-limitation "<text>"` to
-   `tools/certify_uk_cut_in_policyengine_py.py`. It then downloads every
-   local-area H5 from the build's folder at its commit, checks its SHA-256,
-   runs policyengine.py's `scripts/audit_regional_input_surface.py` in the
-   certification worktree, and refuses evidence that is not relative to the
-   build (schema 2) or that drops a stored column. There is no override for
-   a dropped column. The audit and `certify-data` need `uv` and PyPI.
+   that works through any of those inputs would be wrong. `certify-build`
+   with `--keep-regional-release` (the local-area build the bundle routes
+   to now) or `--local-area-build <older build>` checks that build against
+   the model version first, so a recorded mismatch is needed only when that
+   check can't be run. The audit, and the `certify-data` options that record
+   the mismatch, are in policyengine.py's
+   [An older local-area build, on an accepted mismatch](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#an-older-local-area-build-on-an-accepted-mismatch).
+   Certification refuses any stored column the target model drops; there
+   is no override.
 3. **Drop routing.** The simulation service then cannot serve the UK
    default's constituency and local-authority runs.
 4. **An enhanced-FRS release that claims the version.** This needs a new

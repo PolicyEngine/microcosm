@@ -97,6 +97,7 @@
       "takes_up_co_premium_assistance_if_eligible": "bool",
       "takes_up_dc_ptc": "bool",
       "takes_up_nm_premium_assistance_if_eligible": "bool",
+      "takes_up_unsubsidized_aca_marketplace": "bool",
       "tax_unit_id": "int64",
       "tax_unit_source_id": "int64",
       "tax_unit_spine_source_id": "int64",

@@ -19,7 +19,7 @@ from microcosm.build.uk_runtime.local_doctrine import (
 from microcosm.build.uk_runtime.target_weights import (
     NATION_REGION_GRAIN,
     UKStageTargetWeighting,
-    assert_uk_family_loss_share_floors,
+    uk_family_loss_share_floor_receipt,
     uk_rule_loss_weights,
     uk_target_loss_weight_receipt,
     uk_target_loss_weights_for_rows,
@@ -404,13 +404,14 @@ def _floored_surface():
     )
 
 
-def test_family_loss_share_floors_check_the_weights_and_change_nothing() -> None:
-    """A floored family below its share is refused (microcosm#1207)."""
+def test_family_loss_share_floors_record_the_weights_and_change_nothing() -> None:
+    """A floored family below its share is recorded, never refused
+    (microcosm#1207; report-only since microcosm#1765)."""
 
     rows = _floored_surface()
     weights = np.array([0.03, 0.47, 0.02, 0.48])
 
-    receipt = assert_uk_family_loss_share_floors(rows, weights)
+    receipt = uk_family_loss_share_floor_receipt(rows, weights)
 
     assert receipt["check_only"] is True
     energy = receipt["families"]["domestic_energy"]
@@ -419,21 +420,28 @@ def test_family_loss_share_floors_check_the_weights_and_change_nothing() -> None
     assert energy["floor"] == 0.025
     assert receipt["families"]["dft_bus_journeys"]["loss_share"] == pytest.approx(0.02)
     np.testing.assert_array_equal(weights, [0.03, 0.47, 0.02, 0.48])
-    with pytest.raises(ValueError, match=r"domestic_energy \(1\.0000% < 2\.5000%\)"):
-        assert_uk_family_loss_share_floors(rows, np.array([0.01, 0.49, 0.02, 0.48]))
-    with pytest.raises(ValueError, match="dft_bus_journeys"):
-        assert_uk_family_loss_share_floors(rows, np.array([0.03, 0.47, 0.01, 0.49]))
+    low_energy = uk_family_loss_share_floor_receipt(
+        rows, np.array([0.01, 0.49, 0.02, 0.48])
+    )["families"]
+    assert low_energy["domestic_energy"]["status"] == "below"
+    assert low_energy["domestic_energy"]["loss_share"] == pytest.approx(0.01)
+    assert low_energy["dft_bus_journeys"]["status"] == "met"
+    low_bus = uk_family_loss_share_floor_receipt(
+        rows, np.array([0.03, 0.47, 0.01, 0.49])
+    )["families"]
+    assert low_bus["dft_bus_journeys"]["status"] == "below"
+    assert low_bus["domestic_energy"]["status"] == "met"
 
 
 def test_a_floored_family_off_the_surface_is_recorded_absent() -> None:
     rows = _floored_surface().take([1, 3])
-    receipt = assert_uk_family_loss_share_floors(rows, np.array([0.5, 0.5]))
+    receipt = uk_family_loss_share_floor_receipt(rows, np.array([0.5, 0.5]))
     assert receipt["families"]["domestic_energy"] == {
         "floor": 0.025,
         "status": "absent",
     }
     with pytest.raises(ValueError, match="positive loss weights"):
-        assert_uk_family_loss_share_floors(rows, np.zeros(2))
+        uk_family_loss_share_floor_receipt(rows, np.zeros(2))
 
 
 def _bus_surface(n_region_families: int):
@@ -458,27 +466,29 @@ def _bus_surface(n_region_families: int):
     )
 
 
-def test_the_bus_floor_admits_21_region_families_and_refuses_22() -> None:
+def test_the_bus_floor_meets_21_region_families_and_records_22_below() -> None:
     """María, 2026-11-16: binding PIP made the dense surface's 21st region family.
 
     Under the doctrine's rule the bus journeys take a twenty-first of the
     nation/region grain's quarter (about 1.19 %), which meets the 1.15 % floor;
-    a twenty-second family (about 1.14 %) comes back for a ruling.
+    a twenty-second family (about 1.14 %) is recorded below it and, since the
+    floors are report-only (microcosm#1765), the solve goes on.
     """
 
     rule = UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule
     rows = _bus_surface(21)
     weights = uk_target_loss_weights_for_rows(rows, rule=rule)
-    bus = assert_uk_family_loss_share_floors(rows, weights)["families"][
+    bus = uk_family_loss_share_floor_receipt(rows, weights)["families"][
         "dft_bus_journeys"
     ]
     assert bus["status"] == "met"
     assert bus["loss_share"] == pytest.approx(0.25 / 21)
     rows = _bus_surface(22)
-    with pytest.raises(ValueError, match=r"dft_bus_journeys \(1\.1364% < 1\.1500%\)"):
-        assert_uk_family_loss_share_floors(
-            rows, uk_target_loss_weights_for_rows(rows, rule=rule)
-        )
+    bus = uk_family_loss_share_floor_receipt(
+        rows, uk_target_loss_weights_for_rows(rows, rule=rule)
+    )["families"]["dft_bus_journeys"]
+    assert bus["status"] == "below"
+    assert bus["loss_share"] == pytest.approx(0.25 / 22)
 
 
 def test_a_share_equal_to_its_floor_meets_it() -> None:
@@ -492,7 +502,7 @@ def test_a_share_equal_to_its_floor_meets_it() -> None:
         _local("l/gas", "la", "E06000001", "energy/gas_kwh", "domestic_energy", 1.0),
     )
     weights = np.full(40, 1.0 / 40.0) * 3.0  # unnormalised: shares are ratios
-    receipt = assert_uk_family_loss_share_floors(
+    receipt = uk_family_loss_share_floor_receipt(
         rows, weights, floors={"domestic_energy": 0.025}
     )
     assert receipt["families"]["domestic_energy"]["status"] == "met"
