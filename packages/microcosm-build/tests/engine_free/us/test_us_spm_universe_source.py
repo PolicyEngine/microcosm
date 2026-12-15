@@ -271,13 +271,43 @@ def test_refuses_an_acs_record_type_on_a_non_acs_row():
         )
 
 
-@pytest.mark.parametrize("kind", ["junk", ACS_HOUSING_UNIT_KIND])
-def test_refuses_non_null_typehugq_on_asec_group_quarters(kind):
+@pytest.mark.parametrize("with_hrhtype", [False, True])
+@pytest.mark.parametrize("kind", ["junk", ACS_HOUSING_UNIT_KIND, "", 0])
+def test_refuses_non_null_typehugq_on_asec_households(kind, with_hrhtype):
     with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
         _classify(
             [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "kind": kind, "spm_id": 11}],
-            household_extra={1: {"HRHTYPE": 9}},
+            household_extra={1: {"HRHTYPE": 9}} if with_hrhtype else None,
         )
+
+
+@pytest.mark.parametrize("with_hrhtype", [False, True])
+@pytest.mark.parametrize("kind", [None, np.nan, pd.NA])
+def test_accepts_null_typehugq_on_asec_households(kind, with_hrhtype):
+    assert _classify(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "kind": kind, "spm_id": 11}],
+        household_extra={1: {"HRHTYPE": 9}} if with_hrhtype else None,
+    ) == {1: INCLUDED}
+
+
+def _classify_asec_with_datetime_typehugq(value):
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
+    )
+    household[ACS_HOUSEHOLD_KIND_COLUMN] = pd.Series([value], dtype="datetime64[ns]")
+    return classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+def test_asec_nat_typehugq_is_missing_from_acs_evidence():
+    result = _classify_asec_with_datetime_typehugq(pd.NaT)
+    assert result.status.tolist() == [INCLUDED]
+    assert pd.isna(result.household_kind.iloc[0])
+    assert result.provenance["households_by_acs_record_type"] == {}
+
+
+def test_refuses_non_null_datetime_typehugq_on_asec_households():
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify_asec_with_datetime_typehugq(pd.Timestamp("2024-01-01"))
 
 
 def test_refuses_off_arm_typehugq_before_checking_acs_values():
@@ -620,13 +650,27 @@ def test_refuses_all_null_person_hrhtype_on_an_acs_only_frame():
 
 
 @pytest.mark.parametrize("table", ["household", "person"])
-def test_refuses_duplicate_hrhtype_columns(table):
+@pytest.mark.parametrize(("column", "value"), [("HRHTYPE", 9), ("TYPEHUGQ", np.nan)])
+def test_refuses_duplicate_household_kind_columns(table, column, value):
     household, person, unit_ids = _tables(
         [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
     )
     target = household if table == "household" else person
-    target["HRHTYPE"] = 9
-    target.insert(0, "HRHTYPE", 9, allow_duplicates=True)
+    target[column] = value
+    target.insert(0, column, value, allow_duplicates=True)
+    with _refuses("SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN") as exc:
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+    assert f"{table} table" in str(exc.value)
+    assert column in str(exc.value)
+
+
+def test_refuses_duplicate_hrhtype_and_typehugq_before_applying_arm_mask():
+    household, person, unit_ids = _tables(
+        [{"hid": i, "unit": i, "chan": _ASEC_CHANNEL, "spm_id": i} for i in (1, 2, 3)]
+    )
+    household["HRHTYPE"] = 9
+    household["TYPEHUGQ"] = np.nan
+    household = pd.concat([household, household[["HRHTYPE", "TYPEHUGQ"]]], axis=1)
     with _refuses("SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN"):
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
 
@@ -668,6 +712,18 @@ def test_hrhtype_accepts_null_padding_on_the_acs_arm():
     ) == {1: OUTSIDE, 2: INCLUDED}
 
 
+@pytest.mark.parametrize("dtype", ["string", "boolean"])
+def test_acs_only_frame_accepts_all_null_hrhtype_of_any_dtype(dtype):
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 1}]
+    )
+    household["HRHTYPE"] = pd.Series([pd.NA], dtype=dtype)
+    result = classify_spm_universe(
+        household=household, person=person, unit_ids=unit_ids
+    )
+    assert result.status.tolist() == [INCLUDED]
+
+
 @pytest.mark.parametrize("kind", range(1, 11))
 def test_reviewed_hrhtype_does_not_change_the_cps_spm_universe(kind):
     # Filtering housing targets by HRHTYPE is future work. The CPS SPM
@@ -707,6 +763,31 @@ def test_repeated_household_id_with_matching_hrhtype_is_included():
             {"household_id": 1, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL, "HRHTYPE": 9}
         ],
     ) == {1: INCLUDED}
+
+
+def _classify_repeated_asec_household_with_permuted_index(codes):
+    household, person, unit_ids = _tables(
+        [
+            {"hid": 7, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
+            {"hid": 8, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 12},
+        ],
+        extra_household_rows=[
+            {"household_id": 7, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL}
+        ],
+    )
+    household.index = [2, 0, 1]
+    household["HRHTYPE"] = codes
+    return classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+def test_matching_hrhtype_for_repeated_id_with_permuted_index_is_accepted():
+    result = _classify_repeated_asec_household_with_permuted_index([9, 1, 9])
+    assert result.status.tolist() == [INCLUDED, INCLUDED]
+
+
+def test_refuses_conflicting_group_quarters_codes_for_repeated_id_with_permuted_index():
+    with _refuses("SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND"):
+        _classify_repeated_asec_household_with_permuted_index([9, 9, 10])
 
 
 def test_refuses_an_asec_record_type_field_on_the_person_table():

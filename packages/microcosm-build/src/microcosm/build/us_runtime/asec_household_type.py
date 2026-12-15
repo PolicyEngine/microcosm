@@ -12,9 +12,11 @@ ASEC_HOUSING_UNIT_KINDS = tuple(range(1, 9))
 ASEC_GROUP_QUARTERS_KINDS = (9, 10)
 ASEC_HOUSEHOLD_KINDS = (*ASEC_HOUSING_UNIT_KINDS, *ASEC_GROUP_QUARTERS_KINDS)
 ASEC_HOUSEHOLD_KIND_STORAGE = (
-    "Store codes 1 to 10 as integers or floating-point values. "
-    "A float must equal one of those integers exactly. "
-    "Text and bool columns are rejected."
+    "On frames with ASEC households, HRHTYPE must have an integer or "
+    "floating-point dtype. Numbers in an object column are rejected. "
+    "Each ASEC code must equal an integer from 1 to 10 exactly. "
+    "On frames without ASEC households, the SPM classifier accepts an "
+    "all-null HRHTYPE column of any dtype."
 )
 
 

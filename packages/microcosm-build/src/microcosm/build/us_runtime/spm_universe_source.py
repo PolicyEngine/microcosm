@@ -339,6 +339,7 @@ def _household_arms(channel: pd.Series) -> pd.Series:
 def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     """Validate the ACS record type and its confinement to the ACS arm."""
     acs = arm.eq(ACS_ARM).to_numpy()
+    kind = pd.Series(np.nan, index=household.index, dtype=float)
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
         raw = household[ACS_HOUSEHOLD_KIND_COLUMN]
         # Coercion would hide nonnumeric values on the ASEC arm as missing.
@@ -350,9 +351,8 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
             f"{ACS_HOUSEHOLD_KIND_COLUMN} value "
             f"({raw[off_arm].head(_MAX_REPORTED_EXAMPLES).tolist()}).",
         )
-        kind = pd.to_numeric(raw, errors="coerce").astype(float)
-    else:
-        kind = pd.Series(np.nan, index=household.index, dtype=float)
+        # Converting off-arm NaT would put its integer sentinel in the ACS counts.
+        kind.iloc[acs] = pd.to_numeric(raw[acs], errors="coerce").astype(float)
     unknown = acs & ~kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
         offending = _examples(household.loc[unknown, ACS_HOUSEHOLD_KIND_COLUMN])
@@ -376,12 +376,6 @@ def _assert_asec_household_kinds(
 ) -> None:
     """Validate optional HRHTYPE without using it to decide SPM membership."""
     column = ASEC_HOUSEHOLD_KIND_COLUMN
-    for label, table in (("household", household), ("person", person)):
-        _require(
-            (table.columns == column).sum() <= 1,
-            "SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN",
-            f"The {label} table has duplicate {column} columns.",
-        )
     _require(
         column not in person,
         "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
@@ -669,6 +663,12 @@ def classify_spm_universe(
             "SPM_UNIVERSE_ORPHAN_MEMBER",
             f"the {label} table is missing required column(s) {missing}.",
         )
+        for column in (ACS_HOUSEHOLD_KIND_COLUMN, ASEC_HOUSEHOLD_KIND_COLUMN):
+            _require(
+                (table.columns == column).sum() <= 1,
+                "SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN",
+                f"The {label} table has duplicate {column} columns.",
+            )
 
     unit_ids = np.asarray(unit_ids)
     household_ids = household[household_id_column]
