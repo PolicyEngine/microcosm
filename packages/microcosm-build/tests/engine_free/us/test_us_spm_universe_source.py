@@ -25,7 +25,11 @@ def test_acs_group_quarters_are_outside_for_each_code(kind):
 
 
 def test_asec_records_are_included():
-    """The ASEC ruling is spine-level: no record-type field is consulted."""
+    """The ASEC sample frame equals the CPS SPM universe.
+
+    This ruling covers the whole spine. HRHTYPE is validated separately
+    when present and does not decide inclusion.
+    """
     statuses = _classify(
         [
             {"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
@@ -253,7 +257,7 @@ def test_refuses_a_caller_declaration_over_a_tagged_frame():
         )
 
 
-@pytest.mark.parametrize("kind", [4, 0, -1, None, float("nan")])
+@pytest.mark.parametrize("kind", [4, 0, -1, None, float("nan"), "junk"])
 def test_refuses_an_unknown_acs_record_type(kind):
     with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
         _classify([{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": kind}])
@@ -264,6 +268,25 @@ def test_refuses_an_acs_record_type_on_a_non_acs_row():
     with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
         _classify(
             [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "kind": 1, "spm_id": 11}]
+        )
+
+
+@pytest.mark.parametrize("kind", ["junk", ACS_HOUSING_UNIT_KIND])
+def test_refuses_non_null_typehugq_on_asec_group_quarters(kind):
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "kind": kind, "spm_id": 11}],
+            household_extra={1: {"HRHTYPE": 9}},
+        )
+
+
+def test_refuses_off_arm_typehugq_before_checking_acs_values():
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify(
+            [
+                {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": "junk"},
+                {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "kind": 1, "spm_id": 11},
+            ]
         )
 
 
@@ -588,6 +611,26 @@ def test_refuses_hrhtype_on_the_person_table():
         )
 
 
+def test_refuses_all_null_person_hrhtype_on_an_acs_only_frame():
+    with _refuses("SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 1}],
+            person_extra_columns={"HRHTYPE": [np.nan]},
+        )
+
+
+@pytest.mark.parametrize("table", ["household", "person"])
+def test_refuses_duplicate_hrhtype_columns(table):
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
+    )
+    target = household if table == "household" else person
+    target["HRHTYPE"] = 9
+    target.insert(0, "HRHTYPE", 9, allow_duplicates=True)
+    with _refuses("SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN"):
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
 @pytest.mark.parametrize("kind", [0, 11, 9.5, np.nan, True, "9", "9.0", "9e0"])
 def test_refuses_invalid_hrhtype_on_an_asec_household(kind):
     with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
@@ -602,8 +645,9 @@ def test_refuses_numeric_hrhtype_in_an_object_column():
         [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
     )
     household["HRHTYPE"] = pd.Series([9], dtype=object)
-    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
+    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND") as exc:
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+    assert "dtype object" in str(exc.value)
 
 
 def test_refuses_hrhtype_on_an_acs_household():
@@ -631,6 +675,37 @@ def test_reviewed_hrhtype_does_not_change_the_cps_spm_universe(kind):
     assert _classify(
         [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
         household_extra={1: {"HRHTYPE": kind}},
+    ) == {1: INCLUDED}
+
+
+def test_one_native_asec_unit_can_span_housing_and_group_quarters():
+    assert _classify(
+        [
+            {"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
+            {"hid": 2, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
+        ],
+        household_extra={1: {"HRHTYPE": 1}, 2: {"HRHTYPE": 9}},
+    ) == {1: INCLUDED}
+
+
+def test_refuses_conflicting_hrhtype_for_one_household_id():
+    with _refuses("SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND"):
+        _classify(
+            [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+            household_extra={1: {"HRHTYPE": 1}},
+            extra_household_rows=[
+                {"household_id": 1, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL, "HRHTYPE": 9}
+            ],
+        )
+
+
+def test_repeated_household_id_with_matching_hrhtype_is_included():
+    assert _classify(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+        household_extra={1: {"HRHTYPE": 9}},
+        extra_household_rows=[
+            {"household_id": 1, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL, "HRHTYPE": 9}
+        ],
     ) == {1: INCLUDED}
 
 

@@ -280,6 +280,14 @@ def test_pool_without_hrhtype_keeps_it_absent(raw_asec_source, years):
     assert "HRHTYPE" not in frame.table("person")
 
 
+def test_pool_refuses_duplicate_hrhtype_columns(raw_asec_source):
+    source = raw_asec_source(2024, [17], [9])
+    household = asec_pool.load_asec_h5_tables(source.path)["household"]
+    household.insert(0, "HRHTYPE", 9, allow_duplicates=True)
+    with pytest.raises(ValueError, match=r"2024.*duplicate.*HRHTYPE"):
+        pool_asec_sources([source])
+
+
 @pytest.mark.parametrize("years", [(2023, 2024), (2024, 2023)])
 def test_pool_refuses_mixed_hrhtype_coverage(raw_asec_source, years):
     sources = [
@@ -313,8 +321,9 @@ def test_pool_refuses_invalid_hrhtype_with_source_ids(raw_asec_source, kinds):
 
 def test_pool_refuses_mixed_object_hrhtype(raw_asec_source):
     source = raw_asec_source(2023, [107, 112], pd.Series([9, "1"], dtype=object))
-    with pytest.raises(ValueError, match=r"2023.*HRHTYPE.*H_SEQ.*\[107, 112\]"):
+    with pytest.raises(ValueError, match=r"2023.*HRHTYPE.*H_SEQ.*\[107, 112\]") as exc:
         pool_asec_sources([source])
+    assert "dtype object" in str(exc.value)
 
 
 def test_pool_reports_at_most_five_distinct_invalid_hrhtype_ids(raw_asec_source):
@@ -330,6 +339,40 @@ def test_pool_accepts_whole_float_hrhtype_as_int64(raw_asec_source):
     kinds = pool_asec_sources([source]).person["HRHTYPE"]
     assert kinds.dtype == np.dtype("int64")
     assert kinds.tolist() == [9]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "uint8", "float64"])
+def test_pool_normalizes_hrhtype_storage_to_int64(raw_asec_source, dtype):
+    source = raw_asec_source(2024, [17, 23], pd.Series([1, 10], dtype=dtype))
+    kinds = pool_asec_sources([source]).person["HRHTYPE"]
+    assert kinds.dtype == np.dtype("int64")
+    assert kinds.tolist() == [1, 10]
+
+
+def test_pool_normalizes_mixed_year_hrhtype_storage_to_int64(raw_asec_source):
+    sources = [
+        raw_asec_source(2022, [17, 23], pd.Series([9, 2], dtype="Int64")),
+        raw_asec_source(2023, [17, 23], pd.Series([3, 8], dtype="uint8")),
+        raw_asec_source(2024, [17, 23], [1.0, 10.0]),
+    ]
+    kinds = pool_asec_sources(sources).person["HRHTYPE"]
+    assert kinds.dtype == np.dtype("int64")
+    assert kinds.tolist() == [9, 2, 3, 8, 1, 10]
+
+
+@pytest.mark.parametrize(
+    "ids, kinds",
+    [
+        ([17, 23], pd.Series([9, pd.NA], dtype="Int64")),
+        ([23, 23], [9, np.nan]),
+    ],
+)
+def test_pool_refuses_missing_hrhtype_codes(raw_asec_source, ids, kinds):
+    source = raw_asec_source(2024, ids, kinds)
+    with pytest.raises(
+        ValueError, match=r"2024.*HRHTYPE requires.*codes.*H_SEQ.*\[23\]"
+    ):
+        pool_asec_sources([source])
 
 
 @pytest.mark.parametrize("kinds", [[1, 9], [9, 1]])
@@ -349,6 +392,24 @@ def test_pool_checks_hrhtype_even_without_people(raw_asec_source):
         2024, [17, 23], [9, 11], person=pd.DataFrame([_asec_person(17, 1)])
     )
     with pytest.raises(ValueError, match=r"2024.*HRHTYPE.*H_SEQ.*\[23\]"):
+        pool_asec_sources([source])
+
+
+def test_pool_accepts_valid_hrhtype_for_household_without_people(raw_asec_source):
+    source = raw_asec_source(
+        2024, [17, 23], [1, 9], person=pd.DataFrame([_asec_person(17, 1)])
+    )
+    pooled = pool_asec_sources([source])
+    assert pooled.metadata["sources"][0]["raw_household_rows"] == 2
+    assert pooled.person["HRHTYPE"].tolist() == [1]
+
+
+def test_pool_reports_invalid_hrhtype_before_missing_household(raw_asec_source):
+    person = pd.DataFrame([_asec_person(17, 1), _asec_person(23, 1)])
+    source = raw_asec_source(2024, [17], [11], person=person)
+    with pytest.raises(
+        ValueError, match=r"2024.*HRHTYPE requires.*codes.*H_SEQ.*\[17\]"
+    ):
         pool_asec_sources([source])
 
 
@@ -489,6 +550,50 @@ def _frame_digest(frame: Any) -> str:
         digest.update(_weights_digest(weights.values).encode())
     digest.update(_values_bytes(frame.strata.to_numpy()))
     return digest.hexdigest()
+
+
+def test_group_quarters_hrhtype_preserves_capped_pool_and_unit_frame(tmp_path: Path):
+    path = tmp_path / "asec_2024.h5"
+    _write_asec(
+        path,
+        households=[(3, 2, 12_500), (1, 1, 20_000), (2, 3, 5_000)],
+        household_kinds={3: 9, 1: 1},
+    )
+    sources = [AsecSource(2024, path, max_households=2)]
+    pooled = pool_asec_sources(sources)
+    frame, metadata = build_pooled_asec_unit_frame(sources, target_year=2024)
+    assert pooled.person["HRHTYPE"].tolist() == [9, 9, 1]
+    assert frame.table("household")["HRHTYPE"].tolist() == [1, 9]
+
+    household = pd.read_hdf(path, key="household")
+    household.drop(columns="HRHTYPE").to_hdf(path, key="household", mode="a")
+    baseline = pool_asec_sources(sources)
+    baseline_frame, baseline_metadata = build_pooled_asec_unit_frame(
+        sources, target_year=2024
+    )
+
+    # The pooled person table includes each person's scaled weight.
+    pd.testing.assert_frame_equal(
+        pooled.person.drop(columns="HRHTYPE"), baseline.person, check_exact=True
+    )
+    assert pooled.household_weights.kind == baseline.household_weights.kind
+    np.testing.assert_array_equal(
+        pooled.household_weights.values, baseline.household_weights.values
+    )
+    assert pooled.metadata == baseline.metadata
+    assert metadata == baseline_metadata
+    assert frame.metadata == baseline_frame.metadata
+    for entity in ("household", "person"):
+        np.testing.assert_array_equal(
+            frame.resolve_weights(entity).values,
+            baseline_frame.resolve_weights(entity).values,
+        )
+    household = frame.table("household").drop(columns="HRHTYPE")
+    pd.testing.assert_frame_equal(
+        household, baseline_frame.table("household"), check_exact=True
+    )
+    without_type = frame.replace_tables(household=household)
+    assert _frame_digest(without_type) == _frame_digest(baseline_frame)
 
 
 def _characterization_inputs(

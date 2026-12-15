@@ -39,6 +39,7 @@ from microcosm.build.us_runtime.asec_census_person_columns import (
 )
 from microcosm.build.us_runtime.asec_household_type import (
     ASEC_HOUSEHOLD_KIND_COLUMN,
+    ASEC_HOUSEHOLD_KIND_STORAGE,
     valid_asec_household_kinds,
 )
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
@@ -289,13 +290,17 @@ def _prepare_household_kinds(households: Mapping[int, pd.DataFrame]) -> None:
         )
 
     for year, household in households.items():
+        if (household.columns == column).sum() > 1:
+            raise ValueError(
+                f"ASEC {year} household table has duplicate {column} columns."
+            )
         kinds = household[column]
         invalid = ~valid_asec_household_kinds(kinds)
         if invalid.any():
             ids = household.loc[invalid, "H_SEQ"].drop_duplicates().head(5).tolist()
             raise ValueError(
-                f"ASEC {year} {column} requires numeric integer codes 1–10 "
-                f"for H_SEQ {ids}."
+                f"ASEC {year} {column} requires valid codes for H_SEQ {ids} "
+                f"(observed dtype {kinds.dtype}). {ASEC_HOUSEHOLD_KIND_STORAGE}"
             )
         counts = kinds.groupby(household["H_SEQ"], sort=False, dropna=False).nunique()
         conflicts = counts.index[counts > 1]

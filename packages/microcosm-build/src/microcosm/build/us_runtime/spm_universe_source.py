@@ -94,6 +94,7 @@ import pandas as pd
 
 from .asec_household_type import (
     ASEC_HOUSEHOLD_KIND_COLUMN,
+    ASEC_HOUSEHOLD_KIND_STORAGE,
     valid_asec_household_kinds,
 )
 from .support_provenance import (
@@ -214,6 +215,8 @@ SPM_UNIVERSE_REFUSALS = (
     "SPM_UNIVERSE_UNDECLARED_SPINE",
     "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
     "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
+    "SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN",
+    "SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND",
     "SPM_UNIVERSE_MIXED_HOUSEHOLD",
     "SPM_UNIVERSE_GQ_MULTI_PERSON",
     "SPM_UNIVERSE_ORPHAN_MEMBER",
@@ -335,13 +338,21 @@ def _household_arms(channel: pd.Series) -> pd.Series:
 
 def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     """Validate the ACS record type and its confinement to the ACS arm."""
+    acs = arm.eq(ACS_ARM).to_numpy()
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
-        kind = pd.to_numeric(
-            household[ACS_HOUSEHOLD_KIND_COLUMN], errors="coerce"
-        ).astype(float)
+        raw = household[ACS_HOUSEHOLD_KIND_COLUMN]
+        # Coercion would hide nonnumeric values on the ASEC arm as missing.
+        off_arm = ~acs & raw.notna().to_numpy()
+        _require(
+            not off_arm.any(),
+            "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
+            f"{int(off_arm.sum())} non-ACS household row(s) carry an ACS "
+            f"{ACS_HOUSEHOLD_KIND_COLUMN} value "
+            f"({raw[off_arm].head(_MAX_REPORTED_EXAMPLES).tolist()}).",
+        )
+        kind = pd.to_numeric(raw, errors="coerce").astype(float)
     else:
         kind = pd.Series(np.nan, index=household.index, dtype=float)
-    acs = arm.eq(ACS_ARM).to_numpy()
     unknown = acs & ~kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
     if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
         offending = _examples(household.loc[unknown, ACS_HOUSEHOLD_KIND_COLUMN])
@@ -354,26 +365,23 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
         f"{ACS_HOUSEHOLD_KIND_COLUMN} outside {list(ACS_HOUSEHOLD_KINDS)} "
         f"(missing counts as outside): {offending}.",
     )
-    # TYPEHUGQ == 1 means "ACS housing unit", not "not group quarters": ASEC
-    # rows carry it as missing by design, so a non-missing value on the ASEC
-    # arm is a bad merge, not a housing unit.
-    off_arm = (~acs) & kind.notna().to_numpy()
-    _require(
-        not off_arm.any(),
-        "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
-        f"{int(off_arm.sum())} non-ACS household row(s) carry an ACS "
-        f"{ACS_HOUSEHOLD_KIND_COLUMN} value "
-        f"({_examples(kind[off_arm])}); the ACS record type does not "
-        "describe them and cannot be read as one.",
-    )
     return kind
 
 
 def _assert_asec_household_kinds(
-    household: pd.DataFrame, person: pd.DataFrame, arm: pd.Series
+    household: pd.DataFrame,
+    person: pd.DataFrame,
+    arm: pd.Series,
+    household_ids: pd.Series,
 ) -> None:
     """Validate optional HRHTYPE without using it to decide SPM membership."""
     column = ASEC_HOUSEHOLD_KIND_COLUMN
+    for label, table in (("household", household), ("person", person)):
+        _require(
+            (table.columns == column).sum() <= 1,
+            "SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN",
+            f"The {label} table has duplicate {column} columns.",
+        )
     _require(
         column not in person,
         "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
@@ -393,9 +401,19 @@ def _assert_asec_household_kinds(
     _require(
         not unknown.any(),
         "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
-        f"{int(unknown.sum())} ASEC household row(s) lack a valid {column} "
-        "numeric integer code in 1–10.",
+        f"{int(unknown.sum())} ASEC household row(s) lack a valid {column} code "
+        f"(observed dtype {kind.dtype}). {ASEC_HOUSEHOLD_KIND_STORAGE}",
     )
+    if not household_ids.is_unique:
+        counts = kind.groupby(
+            household_ids.to_numpy(), sort=False, dropna=False
+        ).nunique()
+        conflicts = counts.index[counts > 1]
+        _require(
+            conflicts.empty,
+            "SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND",
+            f"Conflicting {column} codes for household id(s) {_examples(conflicts)}.",
+        )
 
 
 def _kind_keys(arm: pd.Series, kind: pd.Series) -> pd.Series:
@@ -583,7 +601,11 @@ def _assert_native_asec_partition(
 def _assert_asec_record_type_unreviewed(
     *, household: pd.DataFrame, person: pd.DataFrame, asec_any: bool
 ) -> None:
-    """Guard the spine-level ASEC ruling against a vintage that outgrows it."""
+    """Guard the ruling that the ASEC sample frame equals the CPS SPM universe.
+
+    The ruling applies to the whole spine. We validate HRHTYPE separately
+    and require review of other known record-type fields.
+    """
     if not asec_any:
         return
     found = sorted(
@@ -595,9 +617,9 @@ def _assert_asec_record_type_unreviewed(
         not found,
         "SPM_UNIVERSE_ASEC_RECORD_TYPE_UNREVIEWED",
         f"the frame carries ASEC household record-type field(s) {found}. The "
-        f"ASEC ruling ({ASEC_SPM_INCLUDED_AUTHORITY}) was made at the spine "
-        f"with only {ASEC_HOUSEHOLD_KIND_COLUMN} reviewed; it must be "
-        "re-derived against the field rather than applied over it.",
+        f"ASEC ruling ({ASEC_SPM_INCLUDED_AUTHORITY}) applies to the whole spine. "
+        f"Validation of {ASEC_HOUSEHOLD_KIND_COLUMN} is separate. Review the "
+        "ruling against the unreviewed fields before applying it.",
     )
 
 
@@ -655,7 +677,7 @@ def classify_spm_universe(
     )
     arm = _household_arms(channel)
     kind = _household_kinds(household, arm)
-    _assert_asec_household_kinds(household, person, arm)
+    _assert_asec_household_kinds(household, person, arm, household_ids)
     kind_keys = _kind_keys(arm, kind)
     _assert_one_kind_per_household(household_ids, kind_keys)
 

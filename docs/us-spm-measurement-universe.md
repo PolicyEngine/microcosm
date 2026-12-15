@@ -38,9 +38,11 @@ pool refuses mixed coverage. Codes 1–8 identify housing units and 9 and 10
 identify group quarters. Both belong to the CPS SPM sample.
 
 The classifier validates `HRHTYPE` separately from the SPM ruling. When the
-household column is present, each ASEC row must carry a whole numeric code
-from 1 to 10 and every other row must be null. The classifier refuses
-`HRHTYPE` on the person table.
+household column is present, each ASEC row must carry a code from 1 to 10
+and every other row must be null. Store the codes as integers or floating-point
+values. A float passes only if it equals one of the integers 1 to 10 exactly.
+The pool and classifier reject text and bool columns. The classifier also
+rejects `HRHTYPE` on the person table, even when every value is null.
 
 `UNRESOLVED` is the engine's *absence* sentinel, not a producer value. A
 producer that cannot decide refuses.
@@ -78,7 +80,9 @@ Every refusal is a named, fail-closed `ValueError`:
 | `SPM_UNIVERSE_COLUMN_EXISTS` | any entity table already carries a declaration |
 | `SPM_UNIVERSE_UNDECLARED_SPINE` | a provenance channel with no universe ruling, an untagged frame with no caller declaration, or a caller declaration over a frame that already declares |
 | `SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND` | an ACS household with missing or invalid `TYPEHUGQ` (allowed codes 1–3), or an ASEC household with missing or invalid `HRHTYPE` when the column is present |
-| `SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND` | `TYPEHUGQ` on a non-ACS household, a non-null `HRHTYPE` on a non-ASEC household, or an `HRHTYPE` column on the person table |
+| `SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND` | any non-null `TYPEHUGQ` on a non-ACS household, a non-null `HRHTYPE` on a non-ASEC household, or an `HRHTYPE` column on the person table |
+| `SPM_UNIVERSE_DUPLICATE_HOUSEHOLD_KIND_COLUMN` | more than one column named `HRHTYPE` on the household or person table |
+| `SPM_UNIVERSE_CONFLICTING_HOUSEHOLD_KIND` | repeated rows for one ASEC household id carry different `HRHTYPE` codes |
 | `SPM_UNIVERSE_MIXED_HOUSEHOLD` | one household id resolving to more than one kind |
 | `SPM_UNIVERSE_GQ_MULTI_PERSON` | an ACS group-quarters placeholder with more than one native person |
 | `SPM_UNIVERSE_ORPHAN_MEMBER` | a membership id matching no owning entity row |
