@@ -505,12 +505,12 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
-    # The US runtime stage functions building their results without copying
-    # every table move this digest: the attested us_runtime modules' bytes
-    # change.
+    # Any byte edit to an attested us_runtime module moves this digest: last,
+    # the SNAP state stage's supplied anchor and draw keys (microcosm#1712
+    # part B).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "7c9ef7e64ae6234e61543250ee6ef28e4a98da0db04f035ce36a3ecc10b13b51"
+        == "2a2caa0cafe904d2cd327e696bb029de08d4f85afae666c9644a0a4570172d54"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

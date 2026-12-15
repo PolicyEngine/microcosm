@@ -797,6 +797,22 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers.
 
+### SNAP take-up runs in the same pool
+
+After the ACA take-up, materialize assigns SNAP take-up to the ACS SPM units
+(microcosm#1712 part B, `acs_local_snap_take_up`). That step runs
+policyengine-us twice: `snap_benefit_month_share`, each SPM unit's share of
+2024's twelve months with a positive `snap_if_takes_up`, over the donor
+households, then over the ACS households. The runs use the pool as the SSI and
+Medicaid runs do. Their batch files go to `<checkpoint>/snap_take_up_batches/`
+and are removed when the step ends. Each worker runs the national release
+tool's `_snap_eligibility_batch` with `benefit_month_share`, and the
+materialize process places each batch's values by SPM unit, so
+`acs_local_snap_take_up.npz` and `assigned_sha256` are the serial step's,
+byte for byte. Workers are planned, capped, replaced and held for free memory
+as above. The receipt's `engine_prepass` (`run_identity.json` →
+`acs_local_snap_take_up`) records the runs under `engine_runs`.
+
 ## Where the chosen mode is recorded
 
 - `materialize_rss.json` in the checkpoint directory (`soi_mode`), written by

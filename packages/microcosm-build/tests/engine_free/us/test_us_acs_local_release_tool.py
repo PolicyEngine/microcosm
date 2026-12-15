@@ -1287,6 +1287,41 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert by_id["acs_take_up_engine_defaults"]["treatment"] == (
         "Tracked via microcosm#1720."
     )
+    # microcosm#1712 part B: the fiscal lane's state stage owns SNAP take-up
+    # on ACS rows; the engine-free draw is its first value.
+    assert "(acs_local_snap_take_up, microcosm#1712" in defaults
+    assert "over the local runtime's first draw" in defaults
+    snap = by_id["acs_local_snap_take_up"]
+    assert snap["status"] == "reviewed_modeling_decision"
+    assert snap["calibration_blocker"] is False
+    assert snap["affected_spines"] == ["acs_2024_1yr"]
+    assert snap["columns"] == ["takes_up_snap_if_eligible"]
+    for fragment in (
+        "snap_state_take_up stage",
+        "microcosm#1712 part B",
+        "first value only",
+        "owns the final value on every ACS SPM unit",
+        "snap_if_takes_up > 0",
+        "minus the donor rows' pooled take-up",
+        "floored at zero",
+        "acs_snap_receipt_anchor",
+        "always takes up",
+        "fill_propensity record",
+        "--donor-snap-take-up",
+        "acs_2024_1yr:SERIALNO and the unit's lowest SPORDER",
+        "several SPM units in a housing unit",
+    ):
+        assert fragment in snap["reason"], fragment
+    for fragment in (
+        "acs_local_snap_take_up_signal",
+        "us_local_snap_take_up_materialize",
+        "which stops the stage",
+        "minus the donor part",
+        "moved from the engine-free draw",
+        "us_local_take_up gate grades",
+        "reproduce its digest",
+    ):
+        assert fragment in snap["treatment"], fragment
     aca = by_id["acs_local_aca_take_up"]
     assert aca["status"] == "reviewed_modeling_decision"
     assert aca["calibration_blocker"] is False
@@ -3834,6 +3869,407 @@ def test_the_recorded_aca_assignment_file_round_trips(tmp_path) -> None:
         module._with_recorded_aca_take_up(frame, receipt, older)
 
 
+# ---------------------------------------------------------------------------
+# microcosm#1712 part B: the ACS rows' SNAP take-up
+# ---------------------------------------------------------------------------
+
+
+def _snap_fixtures():
+    """The SNAP take-up stage's own test frames and targets."""
+
+    spec = importlib.util.spec_from_file_location(
+        "acs_local_snap_take_up_fixtures",
+        Path(__file__).with_name("test_us_acs_local_snap_take_up.py"),
+    )
+    fixtures = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(fixtures)
+    return fixtures
+
+
+def _snap_receipt(module, checkpoint_dir: Path, **overrides) -> dict:
+    """A current SNAP materialize receipt whose recorded file exists (#1712)."""
+
+    path = checkpoint_dir / module.ACS_SNAP_TAKE_UP_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"recorded SNAP assignment")
+    receipt = {
+        "issue": "microcosm#1712",
+        "method": module.ACS_LOCAL_SNAP_TAKE_UP_METHOD,
+        "seed": 0,
+        "assigned_sha256": "d" * 64,
+        "gate": {"name": "acs_local_snap_take_up_signal", "passed": True},
+        "assignment_file": {"name": path.name, "sha256": module._sha256(path)},
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _snap_spec(name, state, value, *, level="state", groupby="state", role=None):
+    return _aca_spec(
+        name, role or "snap_households", state, value, level=level, groupby=groupby
+    )
+
+
+def _donor_snap_take_up(path: Path, record) -> Path:
+    """A donor release's us_snap_state_take_up.json holding ``record``."""
+
+    payload = {"states": [], "national": {}}
+    if record is not None:
+        payload["fill_propensity"] = record
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def test_donor_snap_take_up_is_an_optional_flag_that_materialize_requires(
+    tmp_path,
+) -> None:
+    """The flag parses as a path and is absent by default; materialize
+    refuses without it before reading anything."""
+
+    module = _load_tool_module()
+    assert module._parse_args(_materialize_argv(tmp_path)).donor_snap_take_up is None
+    args = module._parse_args(
+        _materialize_argv(tmp_path, "--donor-snap-take-up", "donor/snap.json")
+    )
+    assert args.donor_snap_take_up == Path("donor/snap.json")
+    with pytest.raises(SystemExit, match="--donor-snap-take-up is required"):
+        module.acs_local_snap_take_up_targets(
+            "facts.jsonl",
+            compiled=(SimpleNamespace(specs=[]), []),
+            donor_snap_take_up=None,
+        )
+
+
+def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
+    tmp_path, monkeypatch
+) -> None:
+    """The state FNS households come from the registry materialize already
+    compiled, read as the fiscal lane's SNAP stage reads them; the factors
+    come from the donor release's record, with its file's digest."""
+
+    module = _load_tool_module()
+    monkeypatch.setattr(
+        module,
+        "_compiled_fiscal_registry",
+        lambda feed: pytest.fail("the SNAP targets compiled the feed again"),
+    )
+    specs = [
+        _snap_spec("usda_snap.ca", "6", 1_900_000.0),
+        _snap_spec("usda_snap.ny", "36", 1_600_000.0),
+        # A district file's state total, a district row and another role
+        # stay out.
+        _snap_spec(
+            "usda_snap.cd.ca_total",
+            "6",
+            1_890_000.0,
+            groupby="irs_soi.congressional_district",
+        ),
+        _snap_spec("usda_snap.cd.ca01", "6", 9_000.0, level="cd"),
+        _snap_spec("usda_snap.persons.ca", "6", 5.0e6, role="snap_persons"),
+    ]
+    compiled = (SimpleNamespace(specs=specs), [])
+    record = _snap_fixtures()._propensity().record()
+    donor = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
+
+    targets = module.acs_local_snap_take_up_targets(
+        "facts.jsonl", compiled=compiled, donor_snap_take_up=donor
+    )
+
+    table = targets["state_targets"]
+    assert table["state_fips"].tolist() == ["06", "36"]
+    assert table["target"].tolist() == [1_900_000.0, 1_600_000.0]
+    assert table["source_record_id"].tolist() == ["usda_snap.ca", "usda_snap.ny"]
+    assert targets["fill_propensity"].record() == record
+    assert targets["fill_propensity_source"] == {
+        "name": "us_snap_state_take_up.json",
+        "sha256": module._sha256(donor),
+        "entry": "fill_propensity",
+    }
+
+
+@pytest.mark.parametrize(
+    ("case", "match"),
+    [
+        ("no_state_rows", "no state snap_households rows"),
+        ("duplicate_state", "duplicate state rows"),
+        ("missing_file", "Cannot read the donor's SNAP take-up file"),
+        ("not_json", "Cannot read the donor's SNAP take-up file"),
+        ("no_record", "holds no fill_propensity record"),
+        ("malformed_record", "fill_propensity record cannot be read"),
+    ],
+)
+def test_snap_take_up_targets_refuse_what_the_stage_cannot_use(
+    tmp_path, case, match
+) -> None:
+    module = _load_tool_module()
+    specs = [_snap_spec("usda_snap.ca", "6", 1_900_000.0)]
+    record = _snap_fixtures()._propensity().record()
+    donor = tmp_path / "us_snap_state_take_up.json"
+    if case == "no_state_rows":
+        specs = [_snap_spec("usda_snap.cd.ca01", "6", 9_000.0, level="cd")]
+    elif case == "duplicate_state":
+        specs.append(_snap_spec("usda_snap.ca.again", "06", 1_800_000.0))
+    if case == "not_json":
+        donor.write_text("{")
+    elif case == "no_record":
+        _donor_snap_take_up(donor, None)
+    elif case == "malformed_record":
+        record["bands"] = record["bands"][:-1]
+        _donor_snap_take_up(donor, record)
+    elif case != "missing_file":
+        _donor_snap_take_up(donor, record)
+    with pytest.raises(SystemExit) as raised:
+        module.acs_local_snap_take_up_targets(
+            "facts.jsonl",
+            compiled=(SimpleNamespace(specs=specs), []),
+            donor_snap_take_up=donor,
+        )
+    message = str(raised.value)
+    assert "microcosm#1712" in message
+    assert match in message
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "absent",
+        "wrong_issue",
+        "wrong_method",
+        "untyped_seed",
+        "failed_gate",
+        "no_file_record",
+        "missing_file",
+        "changed_file",
+    ],
+)
+def test_snap_consumers_refuse_a_checkpoint_without_the_assignment(
+    tmp_path, edit
+) -> None:
+    """microcosm#1712 part B: calibrate and the export need the recorded
+    ACS SNAP assignment and its passing gate; a checkpoint without them
+    holds the engine-free stage's national-rate draw."""
+
+    module = _load_tool_module()
+    receipt = _snap_receipt(module, tmp_path)
+    recorded = tmp_path / module.ACS_SNAP_TAKE_UP_FILENAME
+    if edit == "wrong_issue":
+        receipt["issue"] = "microcosm#1019"
+    elif edit == "wrong_method":
+        receipt["method"] = "engine_free_national_rate"
+    elif edit == "untyped_seed":
+        receipt["seed"] = "0"
+    elif edit == "failed_gate":
+        receipt["gate"] = {"passed": False, "failures": ["state 06: miss"]}
+    elif edit == "no_file_record":
+        del receipt["assignment_file"]
+    elif edit == "missing_file":
+        recorded.unlink()
+    elif edit == "changed_file":
+        recorded.write_bytes(b"another assignment")
+    identity = {} if edit == "absent" else {"acs_local_snap_take_up": receipt}
+    with pytest.raises(SystemExit, match=r"microcosm#1712.*Re-run --stage materialize"):
+        module._recorded_snap_take_up(identity, tmp_path)
+
+
+def test_snap_consumers_accept_a_current_checkpoint(tmp_path) -> None:
+    module = _load_tool_module()
+    receipt = _snap_receipt(module, tmp_path)
+    recorded, path = module._recorded_snap_take_up(
+        {"acs_local_snap_take_up": receipt}, tmp_path
+    )
+    assert recorded == receipt
+    assert path == tmp_path / module.ACS_SNAP_TAKE_UP_FILENAME
+
+
+def _snap_stage_receipt(share: float = 0.8) -> dict:
+    return {
+        "engine_prepass": {},
+        "national": {"assigned_households": 410.0, "residual_target": 400.0},
+        "engine_free_draw": {
+            "acs_units_changed": 12,
+            "weighted_take_up_share_after": share,
+            "engine_free_gate_share_band": [0.7, 0.95],
+        },
+    }
+
+
+def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
+    monkeypatch, capsys
+) -> None:
+    """The gate is release-blocking: a failure stops materialize before the
+    engine pass. A share of ACS units taking up outside the band finalize's
+    take-up gate grades is logged, not refused."""
+
+    module = _load_tool_module()
+    targets = {
+        "state_targets": pd.DataFrame({"state_fips": ["06"], "target": [1.0]}),
+        "fill_propensity": object(),
+        "fill_propensity_source": {"name": "us_snap_state_take_up.json"},
+    }
+    calls = []
+
+    def assign(frame, **kwargs):
+        calls.append(kwargs)
+        return frame, copy.deepcopy(_snap_stage_receipt(share=0.6))
+
+    monkeypatch.setattr(module, "with_acs_local_snap_take_up", assign)
+    monkeypatch.setattr(
+        module,
+        "acs_local_snap_take_up_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_snap_take_up_signal", passed=True
+        ),
+    )
+    frame, recorded = module._with_local_snap_take_up(
+        "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+    )
+    assert frame == "frame"
+    (call,) = calls
+    assert call["seed"] == 3
+    assert call["state_targets"] is targets["state_targets"]
+    assert call["fill_propensity"] is targets["fill_propensity"]
+    assert call["fill_propensity_source"] == targets["fill_propensity_source"]
+    assert callable(call["benefit_month_share"])
+    assert recorded["gate"] == {
+        "name": "acs_local_snap_take_up_signal",
+        "passed": True,
+        "failures": [],
+    }
+    assert recorded["engine_prepass"]["hh_chunk"] == 10
+    assert "engine_runs" not in recorded["engine_prepass"]
+    out = capsys.readouterr().out
+    assert "410 average-month households for a residual of 400" in out
+    assert "WARNING ACS SNAP take-up" in out and "0.600" in out
+
+    monkeypatch.setattr(
+        module,
+        "acs_local_snap_take_up_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_snap_take_up_signal",
+            passed=False,
+            failures=("state 06: invented miss.",),
+        ),
+    )
+    with pytest.raises(SystemExit, match="SNAP take-up gate failed: state 06"):
+        module._with_local_snap_take_up(
+            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
+
+    def unreadable(frame, **_k):
+        raise ValueError("no SERIALNO")
+
+    monkeypatch.setattr(module, "with_acs_local_snap_take_up", unreadable)
+    with pytest.raises(SystemExit, match="microcosm#1712.*no SERIALNO"):
+        module._with_local_snap_take_up(
+            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
+
+
+def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:
+    """The export re-derives the engine-free draw and then applies the
+    recorded file, which must reproduce the receipt's digest."""
+
+    module = _load_tool_module()
+    fixtures = _snap_fixtures()
+    frame = fixtures._frame(n_donor=40, n_acs_households=200)
+    assigned, receipt = fixtures._assign(frame)
+    path = tmp_path / module.ACS_SNAP_TAKE_UP_FILENAME
+    receipt["assignment_file"] = {
+        "name": path.name,
+        "sha256": module._write_snap_take_up(assigned, path),
+    }
+    assert receipt["assignment_file"]["sha256"] == module._sha256(path)
+    applied = module._with_recorded_snap_take_up(frame, receipt, path)
+    column = module.ACS_LOCAL_SNAP_TAKE_UP_COLUMN
+    assert (
+        applied.table("spm_unit")[column].tolist()
+        == assigned.table("spm_unit")[column].tolist()
+    )
+    with pytest.raises(SystemExit, match="microcosm#1712.*digest"):
+        module._with_recorded_snap_take_up(
+            frame, {**receipt, "assigned_sha256": "0" * 64}, path
+        )
+    unflagged = tmp_path / "unflagged.npz"
+    with np.load(path, allow_pickle=False) as recorded:
+        np.savez(unflagged, spm_unit_id=recorded["spm_unit_id"])
+    with pytest.raises(SystemExit, match="Re-run --stage materialize"):
+        module._with_recorded_snap_take_up(frame, receipt, unflagged)
+
+
+def test_materialize_reads_the_snap_counts_from_the_same_compile(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1712 part B: the SNAP counts and the donor's factors are
+    read from the surface's compile before the staging H5 is hashed; a run
+    without --donor-snap-take-up stops there."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_receipt_anchor_summary(),
+                "engine_versions": {
+                    "policyengine_us": module._installed_engine_version()
+                },
+            }
+        )
+    )
+    compiled_registry = SimpleNamespace(specs=[])
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface(
+            [], [], {}, compiled_registry=compiled_registry
+        ),
+    )
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    compiles = []
+    monkeypatch.setattr(
+        module,
+        "_compiled_fiscal_registry",
+        lambda *a, **k: compiles.append(a) or (SimpleNamespace(specs=[]), []),
+    )
+    monkeypatch.setattr(
+        module,
+        "acs_local_ssi_medicaid_take_up_targets",
+        lambda feed, *, compiled: {"compiled": compiled},
+    )
+    monkeypatch.setattr(
+        module,
+        "acs_local_aca_take_up_targets",
+        lambda feed, *, compiled: {"compiled": compiled},
+    )
+    with pytest.raises(SystemExit, match="--donor-snap-take-up is required"):
+        module.do_materialize(args)
+    assert touched == []
+
+    read = []
+
+    def snap_targets(feed, *, compiled, donor_snap_take_up):
+        read.append((compiled, donor_snap_take_up))
+        raise SystemExit("no SNAP counts")
+
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", snap_targets)
+    args = module._parse_args(
+        _materialize_argv(tmp_path, "--donor-snap-take-up", "donor/snap.json")
+    )
+    with pytest.raises(SystemExit, match="no SNAP counts"):
+        module.do_materialize(args)
+    assert read == [((compiled_registry, []), Path("donor/snap.json"))]
+    assert touched == []
+    assert compiles == []
+
+
 def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
     tmp_path, monkeypatch
 ) -> None:
@@ -3997,6 +4433,39 @@ def test_calibrate_refuses_a_checkpoint_without_the_aca_assignment(
         lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
     )
     with pytest.raises(SystemExit, match=r"no ACS local ACA take-up assignment"):
+        module.do_calibrate(args)
+
+
+def test_calibrate_refuses_a_checkpoint_without_the_snap_assignment(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1712 part B: a checkpoint materialized before the SNAP
+    stage holds the engine-free draw on ACS rows; it is refused before the
+    solve, as the export would refuse it."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {
+            "acs_local_take_up": _TAKE_UP_RECEIPT,
+            "acs_local_ssi_medicaid_take_up": _ssi_medicaid_receipt(
+                module, args.checkpoint_dir
+            ),
+            "acs_local_aca_take_up": _aca_receipt(module, args.checkpoint_dir),
+        },
+    )
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"no passing ACS local SNAP take-up"):
         module.do_calibrate(args)
 
 
@@ -4372,6 +4841,7 @@ def _record_current_materialization(module, args, identity: dict) -> dict:
         module, args.checkpoint_dir
     )
     identity["acs_local_aca_take_up"] = _aca_receipt(module, args.checkpoint_dir)
+    identity["acs_local_snap_take_up"] = _snap_receipt(module, args.checkpoint_dir)
     return identity
 
 
@@ -8862,6 +9332,7 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
         module, args.checkpoint_dir
     )
     identity["acs_local_aca_take_up"] = _aca_receipt(module, args.checkpoint_dir)
+    identity["acs_local_snap_take_up"] = _snap_receipt(module, args.checkpoint_dir)
     # A checkpoint materialized before #1019 is refused before any solve.
     monkeypatch.setattr(
         module, "_verify_run_identity", lambda args: {"staging_sha256": "s"}
@@ -9015,6 +9486,7 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     )
     monkeypatch.setattr(module, "_with_recorded_ssi_medicaid_take_up", lambda f, *a: f)
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda f, *a: f)
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda f, *a: f)
 
     def streamed_tables(args, staging, staged_frame, *, weights, **kwargs):
         # The retired-input step is the last collaborator before the H5.
@@ -9060,6 +9532,7 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
         module, args.checkpoint_dir
     )
     identity["acs_local_aca_take_up"] = _aca_receipt(module, args.checkpoint_dir)
+    identity["acs_local_snap_take_up"] = _snap_receipt(module, args.checkpoint_dir)
     return args, events
 
 
@@ -9788,12 +10261,18 @@ def _write_calibrated(
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(
         module, "_resample_like_materialize", lambda frame, identity: frame
     )
     monkeypatch.setattr(
         module, "_with_recorded_ssi_medicaid_take_up", lambda frame, *a: frame
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",

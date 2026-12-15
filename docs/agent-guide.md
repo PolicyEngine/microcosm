@@ -789,6 +789,9 @@ can replay it. See
 The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
+Its materialize also reads the donor's `us_snap_state_take_up.json`
+(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
+stage, so materialize runs locally.
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;

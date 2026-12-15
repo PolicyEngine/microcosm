@@ -1705,13 +1705,14 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    # The recorded SSI/Medicaid and ACA assignments (microcosm#1720) are
-    # materialize outputs, so they stay.
+    # The recorded SSI/Medicaid, ACA (microcosm#1720) and SNAP (microcosm#1712
+    # part B) assignments are materialize outputs, so they stay.
     assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
         [
             "weights_latest.npz",
             module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
             module.ACS_ACA_TAKE_UP_FILENAME,
+            module.ACS_SNAP_TAKE_UP_FILENAME,
         ]
     )
 

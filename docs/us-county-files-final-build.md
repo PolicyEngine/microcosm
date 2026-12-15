@@ -24,7 +24,8 @@ Before that, the same commands run files-only as a rehearsal (section 5).
   targets, so the proof of concept's 48 GiB does not bound it.
 - Time: about 8 hours for R1, the checks and R2, with 8 or more cores to use.
   R1's 2 hours are an estimate from timed parts: no run on the dense donor has
-  finished yet. The proof of concept's R1 took 4 hours on a donor six times
+  finished yet. R2's SNAP take-up pre-passes add up to about 4.5 hours to that
+  (step 3). The proof of concept's R1 took 4 hours on a donor six times
   smaller, before the draw stopped querying forests trained on a single value.
 - CPU: start every step from a Terminal, on mains power with the lid open, and
   under `caffeinate -ims` so that the machine stays awake. `ps -o pri,%cpu -p
@@ -48,6 +49,7 @@ export RUN=/abs/path/county-files-final                    # outside the checkou
 export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkout
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
+export DONOR_SNAP_TAKE_UP=/abs/path/us_snap_state_take_up.json  # beside that manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
 export FEED=/abs/path/consumer_facts_us_41b2fb2.jsonl
 export FEED_SHA256=1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07
@@ -60,6 +62,12 @@ export PYTHONUNBUFFERED=1
   release manifest from `releases/microcosm-us-2024-national/<build>/`, from
   the Hub once published or from the certified build's folder. R1 checks the
   H5's SHA-256 against the manifest's one microdata artifact.
+- `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
+  certification writes in the same release folder. R2's materialize reads
+  its `fill_propensity` record, the liquid-asset factors the donor's SNAP
+  stage measured, and records the file's SHA-256 (microcosm#1712). A national
+  built before `b225af4479` has no such record, `12693b9db` among them, and
+  materialize refuses its file in its first minutes.
 - The ladder is the one the proof of concept used. A copy is in the private
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
@@ -214,6 +222,7 @@ r2() {
 }
 clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo "dirty tree"; return 1; }; }
 clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
+  --donor-snap-take-up "$DONOR_SNAP_TAKE_UP" \
   --county-facts "$COUNTY_FACTS" --county-facts-sha256 "$COUNTY_FACTS_SHA256" --sample-fraction 1.0
 clean && r2 --stage calibrate
 r2 --stage qa
@@ -233,6 +242,19 @@ clean && r2 --stage package --out "$RUN/release"
   its remaining CMS APTC recipient count; as on the donor, the other takers
   follow each state's CMS 2024 FPL-band mix (microcosm#1905). Its grade in
   `run_identity.json` is report-only: it never stops the run.
+- After the ACA take-up, materialize assigns the ACS SPM units' SNAP take-up
+  with the national's state stage (microcosm#1712) and writes
+  `acs_local_snap_take_up.npz` to the checkpoint. Two more engine pre-passes
+  come first, over the donor households and then the ACS households, for
+  each unit's share of 2024's months with a SNAP benefit. Timed one batch at
+  a time on Colorado's rows and carried to the full file, in batches of
+  20,000 households, they take between about 16 minutes and about 4.5 hours,
+  depending on the engine's pace on the machine; the worker pool runs batches
+  side by side where memory allows. No full run has timed them yet. Units
+  that report receipt (`FS`) take up; the others are drawn to each state's
+  FNS households less the donor rows' part, ordered by the donor's
+  liquid-asset factors. Its gate stops the run on a failure, before the
+  engine pass.
 - If the register or the donor's lineage entry is not in the checkout yet,
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without

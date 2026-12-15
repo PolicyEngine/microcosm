@@ -90,9 +90,12 @@ rows, and the gate fails on any other ACS owned count.
 
 SNAP draws come from :func:`~microcosm.build.us_runtime.take_up._stable_unit_draws`,
 which keys a unit without complete source identity on its own ids, so the
-assignment depends only on ``seed``, the frame and its weights. The
-per-state recalibration of the ASEC lane is not applied; the release's state
-SNAP household targets reweight instead. Other ``takes_up_*`` flags on ACS
+assignment depends only on ``seed``, the frame and its weights. That draw is
+the flag's first value only: the engine pre-pass of the SNAP take-up stage
+needs every engine input filled, and that stage
+(:mod:`~microcosm.build.us_runtime.acs_local_snap_take_up`, microcosm#1712
+part B) then owns the final value on ACS rows, with the national lane's
+per-state recalibration to FNS households. Other ``takes_up_*`` flags on ACS
 rows are not this stage's: SSI and Medicaid take-up are assigned after an
 engine pre-pass by
 :mod:`~microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up`, ACA
@@ -671,6 +674,12 @@ def with_acs_local_take_up_inputs(
     frame: Frame, *, seed: int
 ) -> tuple[Frame, dict[str, object]]:
     """Fill missing ACS-row take-up and default-fill inputs; keep every other cell.
+
+    The SNAP flag this fills is the first value only: the local release's
+    SNAP take-up stage
+    (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`)
+    reads it as an engine input in its pre-pass and then assigns the final
+    value on every ACS SPM unit (microcosm#1712 part B).
 
     Args:
         frame: The local lane's multispine US frame. Its spm_unit and person

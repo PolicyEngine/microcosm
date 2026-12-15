@@ -103,15 +103,16 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # Moved by the entries that pin the thresholds they compare against
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
-        # take-up stage's diagnostic entry (microcosm#1720).
+        # take-up stage's diagnostic entry (microcosm#1720), then by the SNAP
+        # take-up stage's entry (microcosm#1712 part B).
         "gates_manifest_sha256": (
-            "910d0c0d7c3ac2ba03fbb1e6fedd2a1b40e0bea7f06f8738b0a37fad33c0c126"
+            "249fdcf8344d6464d4d266f1ceefe00f0189bd462b5e33bcb93b30dcb3944ab4"
         ),
         "policy_sha256": (
-            "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
+            "48a0ad5cee92a7d21041a7ba5c93804d2521571309b488adefe29b58c8fc6032"
         ),
         "spec_fingerprint": (
-            "5fe6a6082d8c58456d8964438593a60cde2a912636a0b7d49851ef317be63bc3"
+            "a1252d08bec6cfab0c4377d3d56ad2977892a0a7391a0a6e7e93a5471dd6f054"
         ),
     },
 }
