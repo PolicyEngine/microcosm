@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from collections import Counter
 from importlib import resources as importlib_resources
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,9 +19,13 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from microcosm.build.ledger_targets import LedgerTargetReference
 from microcosm.build.uk_runtime import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
     UK_NATIONAL_MASS_RULE,
@@ -1003,6 +1008,48 @@ def test_loss_family_equal_gives_each_spi_income_source_one_loss_family() -> Non
     )
 
 
+#: Each declared row as (register family, contract target), and rows of
+#: families the declaration leaves whole.
+_DECLARED_ROWS = tuple(
+    (family, target)
+    for family, split in UK_LOSS_FAMILIES.items()
+    for targets in split.values()
+    for target in targets
+)
+_WHOLE_ROWS = (("obr", None), ("ons_population", None), ("hmrc", "hmrc.not_split"))
+
+
+@given(st.lists(st.sampled_from(_DECLARED_ROWS + _WHOLE_ROWS), min_size=1))
+@example(
+    [
+        ("hmrc_spi", "hmrc.spi.employment_income.amount_by_total_income_band"),
+        ("hmrc_spi", "hmrc.spi.employment_income.count_by_total_income_band"),
+        ("hmrc_spi", "hmrc.spi.property_income.count_by_total_income_band"),
+        ("hmrc_spi_scotland_property", "hmrc.spi_scotland_property.amount"),
+        ("obr", None),
+    ]
+)
+def test_loss_family_sized_sizes_each_loss_family_by_its_rows(rows) -> None:
+    # The loss families of loss_family_equal; each takes a share in proportion
+    # to its row count to the declared power, split evenly inside.
+    families = [family for family, _ in rows]
+    targets = [target for _, target in rows]
+    labels = uk_loss_families(families, targets)
+    counts = Counter(labels)
+    total = sum(n**UK_LOSS_FAMILY_SIZE_POWER for n in counts.values())
+    sized = uk_national_target_loss_weights(
+        families, rule="loss_family_sized", contract_target_ids=targets
+    )
+    assert sized is not None
+    assert sized.tolist() == pytest.approx(
+        [
+            counts[label] ** UK_LOSS_FAMILY_SIZE_POWER / total / counts[label]
+            for label in labels
+        ]
+    )
+    assert float(sized.sum()) == pytest.approx(1.0)
+
+
 def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None:
     # The any-tenure housing element is in the contract but unbound: bound, it
     # would take a loss family only after review.
@@ -1012,8 +1059,9 @@ def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None
             rule="loss_family_equal",
             contract_target_ids=["dwp.uc.households_housing_element", None],
         )
-    with pytest.raises(ValueError, match="needs each row's contract target"):
-        uk_national_target_loss_weights([_UC], rule="loss_family_equal")
+    for rule in ("loss_family_equal", "loss_family_sized"):
+        with pytest.raises(ValueError, match=f"{rule} needs each row's contract"):
+            uk_national_target_loss_weights([_UC], rule=rule)
     with pytest.raises(ValueError, match="align row for row"):
         uk_loss_families([_UC, "obr"], ["dwp.uc.households"])
 

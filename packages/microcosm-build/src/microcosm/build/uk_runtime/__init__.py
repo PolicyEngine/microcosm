@@ -373,6 +373,7 @@ from microcosm.build.uk_runtime.local_targets import (
 )
 from microcosm.build.uk_runtime.loss_families import (
     UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
     uk_loss_families,
 )
 from microcosm.build.uk_runtime.national_calibration import (
@@ -774,6 +775,7 @@ __all__ = [
     "UK_NATIONAL_L0_LAMBDA",
     "UK_NATIONAL_LEARNING_RATE",
     "UK_LOSS_FAMILIES",
+    "UK_LOSS_FAMILY_SIZE_POWER",
     "UK_NATIONAL_MASS_RULE",
     "UK_NATIONAL_MAX_WEIGHT_RATIO",
     "UK_NATIONAL_SCHEMA",

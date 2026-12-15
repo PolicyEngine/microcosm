@@ -18,6 +18,10 @@ from microcosm.build.uk_runtime.geographic_expand import (
     UK_GEOGRAPHIC_CLONES,
     geographic_expand_operation_parameters,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_TARGET_WEIGHT_RULES
+from microcosm.build.uk_runtime.national_doctrine import (
+    UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+)
 from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_full_build_cli import *
 
@@ -273,16 +277,23 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     assert explicit._explicit_arguments == frozenset({"epochs", "n_clones"})
 
 
+#: The national role's rules that the dense role does not admit.
+_NATIONAL_ONLY_RULES = tuple(
+    rule
+    for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+    if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+)
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
         (["--reference-h5", "reference.h5"], "--reference-h5"),
-        (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
-        (
-            ["--target-weight-rule", "loss_family_equal"],
-            "--target-weight-rule loss_family_equal",
+        *(
+            (["--target-weight-rule", rule], f"--target-weight-rule {rule}")
+            for rule in _NATIONAL_ONLY_RULES
         ),
     ],
 )

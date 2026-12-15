@@ -511,6 +511,7 @@ class UKMeasuredRotatedHoldout(DiagnosticsModel):
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
         "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
     ]
     population: Literal["held_out_local_targets"]
     grains: list[Literal["constituency", "local_authority", "la"]] = Field(min_length=1)

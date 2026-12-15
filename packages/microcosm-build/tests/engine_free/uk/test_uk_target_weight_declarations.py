@@ -21,6 +21,7 @@ from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_TARGET_WEIGHT_RULES,
     uk_local_target_loss_weights,
 )
+from microcosm.build.uk_runtime.loss_families import UK_LOSS_FAMILY_SIZE_POWER
 from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_SOLVE_DOCTRINE,
     UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
@@ -125,7 +126,21 @@ def test_every_uk_rule_has_one_declaration() -> None:
         "uniform": TargetWeightRule("uniform"),
         "family_equal": TargetWeightRule("level_equal"),
         "loss_family_equal": TargetWeightRule("level_equal"),
+        "loss_family_sized": TargetWeightRule("level_equal", {"size_power": 0.25}),
     }
+    # A rule sizes family shares by row count exactly when its name says so,
+    # and every such rule reads the one UK power.
+    for declarations in (
+        UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+        UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+    ):
+        for rule, declaration in declarations.items():
+            sized = "sized" in rule.split("_")
+            assert ("size_power" in declaration.parameters) == sized
+            if sized:
+                assert declaration.parameters["size_power"] == (
+                    UK_LOSS_FAMILY_SIZE_POWER
+                )
 
 
 def test_the_doctrine_rules_are_shared_rules() -> None:

@@ -213,6 +213,7 @@ UK_LOCAL_ROW_METADATA_RULES = (
     "nation_grain_family_equal",
     "nation_grain_family_equal_sqrt_count",
     "nation_nested_loss_family_sqrt_count",
+    "nation_nested_loss_family_sized_sqrt_count",
 )
 #: The closed target-weighting vocabulary of the UK local solve.
 UK_LOCAL_TARGET_WEIGHT_RULES = ("uniform", "grain_equal", *UK_LOCAL_ROW_METADATA_RULES)

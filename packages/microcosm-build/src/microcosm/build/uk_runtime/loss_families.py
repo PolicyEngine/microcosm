@@ -21,7 +21,7 @@ from types import MappingProxyType
 
 from microcosm.calibrate.target_loss_rules import loss_families
 
-__all__ = ["UK_LOSS_FAMILIES", "uk_loss_families"]
+__all__ = ["UK_LOSS_FAMILIES", "UK_LOSS_FAMILY_SIZE_POWER", "uk_loss_families"]
 
 #: DWP's Universal Credit family bundles eleven Stat-Xplore tables, so under
 #: ``family_equal`` each of its composition rows weighed under 1/4,000 of the
@@ -124,6 +124,14 @@ _SCOTLAND_PROPERTY: Mapping[str, tuple[str, ...]] = MappingProxyType(
 
 #: The reviewed UK declaration: for each register family it splits or
 #: gathers, each loss family with the contract targets listed under it.
+#: The power of its row count that sizes a family's share under the UK's
+#: ``*_sized`` rules (``size_power`` of the shared rules): a family of 200 rows
+#: takes about 3.8 times the share of a one-row family, where an equal share
+#: gives it the same and a uniform weighting 200 times. Measured on the
+#: national problem of December 2026, it helped the fit of every family size
+#: at each epoch count tried.
+UK_LOSS_FAMILY_SIZE_POWER = 0.25
+
 UK_LOSS_FAMILIES: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
         "dwp_universal_credit": _UNIVERSAL_CREDIT,

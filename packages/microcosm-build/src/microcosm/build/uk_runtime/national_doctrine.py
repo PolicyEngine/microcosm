@@ -16,7 +16,10 @@ from types import MappingProxyType
 
 import numpy as np
 
-from microcosm.build.uk_runtime.loss_families import uk_loss_families
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILY_SIZE_POWER,
+    uk_loss_families,
+)
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
@@ -86,20 +89,36 @@ _ALLOWED_SCALE_RULES = ("default_target_loss_scales",)
 # months, holds, exclusions, the support floor, gates, diagnostics and the
 # mass reason). "family_equal" stays vocabulary: a receipted per-run override
 # that reproduces the weighting before loss families.
-_ALLOWED_TARGET_WEIGHT_RULES = ("uniform", "family_equal", "loss_family_equal")
+#
+# "loss_family_sized" is "loss_family_equal" with each loss family's share
+# sized by its row count to the power UK_LOSS_FAMILY_SIZE_POWER, instead of
+# equal: a receipted per-run override.
+_ALLOWED_TARGET_WEIGHT_RULES = (
+    "uniform",
+    "family_equal",
+    "loss_family_equal",
+    "loss_family_sized",
+)
+#: The national rules that weigh a row in its loss family.
+_LOSS_FAMILY_RULES = frozenset({"loss_family_equal", "loss_family_sized"})
 #: Each national rule name as a shared rule of
 #: :mod:`microcosm.calibrate.target_loss_rules`: the UK's declaration
 #: (microcosm#1729). ``family_equal`` is the shared ``level_equal`` with each
 #: family as one level: one equal share for each family, divided evenly among
 #: its members. ``loss_family_equal`` is the same shared rule with each loss
 #: family (:func:`~microcosm.build.uk_runtime.loss_families.uk_loss_families`)
-#: as one level.
+#: as one level. ``loss_family_sized`` sizes each loss family's share by its
+#: row count to the power
+#: :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`.
 UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS: Mapping[str, TargetWeightRule] = (
     MappingProxyType(
         {
             "uniform": TargetWeightRule("uniform"),
             "family_equal": TargetWeightRule("level_equal"),
             "loss_family_equal": TargetWeightRule("level_equal"),
+            "loss_family_sized": TargetWeightRule(
+                "level_equal", {"size_power": UK_LOSS_FAMILY_SIZE_POWER}
+            ),
         }
     )
 )
@@ -245,6 +264,9 @@ def uk_national_target_loss_weights(
     families (:func:`~microcosm.build.uk_runtime.loss_families.uk_loss_families`),
     and needs each row's
     ``contract_target_ids`` entry to place the rows of a split family.
+    ``loss_family_sized`` is ``loss_family_equal`` with each loss family's
+    share sized by its row count to the power
+    :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`.
 
     The vector is derived from the compiled register's declared families and
     contract targets and nothing else: it is a rule, not a per-target vector,
@@ -263,11 +285,11 @@ def uk_national_target_loss_weights(
         raise ValueError(f"{rule} weighting requires a non-empty register.")
     if any(not label for label in labels):
         raise ValueError(f"every target must declare a family for {rule}.")
-    if rule == "loss_family_equal":
+    if rule in _LOSS_FAMILY_RULES:
         if contract_target_ids is None:
             raise ValueError(
-                "loss_family_equal needs each row's contract target to place the "
-                "rows of a split family."
+                f"{rule} needs each row's contract target to place the rows of a "
+                "split family."
             )
         labels = uk_loss_families(labels, contract_target_ids)
     # The arithmetic is the shared rule's; this rule reads no target value.

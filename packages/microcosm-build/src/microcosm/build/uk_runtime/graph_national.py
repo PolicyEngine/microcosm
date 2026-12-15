@@ -948,7 +948,7 @@ def encode_uk_national_problem(
         floor_receipt = applied.receipt
     families = [spec.family for spec in registry.specs]
     rule = str(doctrine["target_weight_rule"])
-    # loss_family_equal places a split family's rows by contract target
+    # The loss-family rules place a split family's rows by contract target
     # (microcosm#1710); the register family stays every row's family below.
     target_loss_weights = uk_national_target_loss_weights(
         families,

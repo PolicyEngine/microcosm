@@ -59,6 +59,7 @@ from .local_doctrine import (
     UK_LOCAL_SOLVE_EPOCHS,
     UK_LOCAL_TARGET_WEIGHT_RULES,
 )
+from .national_doctrine import UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
 
 SIZE_SEARCH_TYPE = ArtifactType("microcosm.uk.size-search", 1)
 SIZE_DRAW_TYPE = ArtifactType("microcosm.uk.size-draw", 1)
@@ -122,7 +123,14 @@ class UKGraphCalibrationConfig:
                 )
             if self.dataset_households is None:
                 raise ValueError(f"A {stage} L2 penalty requires a dataset size.")
-        admitted = (*UK_LOCAL_TARGET_WEIGHT_RULES, "family_equal", "loss_family_equal")
+        admitted = (
+            *UK_LOCAL_TARGET_WEIGHT_RULES,
+            *(
+                rule
+                for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+                if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+            ),
+        )
         if self.target_weight_rule not in admitted:
             raise ValueError(
                 f"Unknown target_weight_rule {self.target_weight_rule!r}; admitted: "

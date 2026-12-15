@@ -63,6 +63,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
         "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
     )
     assert posture.gate_scope == tuple(UK_LOCAL_GATE_SCOPE)
     assert (posture.gate_posture, posture.gate_policy_suffix) == (
@@ -108,6 +109,7 @@ def test_uk_national_posture_is_the_seam_doctrine_with_no_overrides() -> None:
     assert posture.target_weight_rule == "loss_family_equal"
     assert posture.allowed_target_weight_rules == (
         "loss_family_equal",
+        "loss_family_sized",
         "family_equal",
         "uniform",
     )

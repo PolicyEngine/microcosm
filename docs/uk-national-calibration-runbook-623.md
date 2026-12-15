@@ -89,8 +89,10 @@ row's loss family is its register family, unless the UK declaration
 target under a loss family. DWP's Universal Credit family splits into award
 bands, composition, and housing with the single-row tables; HMRC's SPI family
 splits into its eight income sources, and Scotland's two property rows join
-the property source. `--target-weight-rule family_equal` or
-`uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
+the property source. `loss_family_sized` sizes each loss family's share by
+its row count to the power `UK_LOSS_FAMILY_SIZE_POWER` (0.25) instead of
+giving each the same share. `--target-weight-rule loss_family_sized`,
+`family_equal` or `uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses
 `--release-candidate` outright: its six-gate battery cannot claim

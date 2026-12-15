@@ -58,9 +58,11 @@ Any rule may carry `family_multipliers`.
   `UK_LOCAL_LOSS_FAMILY_SOURCES` names), and gives a family's UK and nation
   rows one budget (`nested_budget_levels`). The national build's `loss_family_equal`
   (`uk_runtime.national_doctrine`) is `level_equal` with each loss family as
-  one level. The vectors are the same as before, bit for
-  bit: the tests hold them to verbatim copies of the UK arithmetic as it
-  stood before the move.
+  one level. The `*_sized` rules of both lines add `size_power` 0.25
+  (`UK_LOSS_FAMILY_SIZE_POWER`): a family's share is sized by its row count.
+  The rules that existed at the move keep their vectors bit for bit: the
+  tests hold them to verbatim copies of the UK arithmetic as it stood before
+  the move.
 
   The shared module is in the hash of the UK nodes that bind loss weights
   (`uk.full.problem@1`, the two national kernels and the rotated holdout), so

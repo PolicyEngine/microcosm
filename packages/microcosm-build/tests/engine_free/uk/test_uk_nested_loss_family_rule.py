@@ -1,11 +1,12 @@
-"""The UK local rule that reads loss families and nests the national line.
+"""The UK local rules that read loss families and nest the national line.
 
 ``nation_nested_loss_family_sqrt_count`` is ``nation_grain_family_equal_sqrt_count``
 with two declared changes: a national row of the SPI's families weighs in its
 loss family, and a family's rows in the national and nation_region grains take
-one budget. These
-are properties over generated UK rows; the examples are the cases that
-motivated the rule. Every name, code and value is made up for the test.
+one budget. ``nation_nested_loss_family_sized_sqrt_count`` sizes each family's
+share inside a grain by its row count. These are properties over generated UK
+rows; the examples are the cases that motivated the rules. Every name, code
+and value is made up for the test.
 """
 
 from __future__ import annotations
@@ -16,7 +17,10 @@ import numpy as np
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from microcosm.build.uk_runtime.loss_families import UK_LOSS_FAMILIES
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
+)
 from microcosm.build.uk_runtime.target_weights import (
     NATION_REGION_GRAIN,
     NATIONAL_GRAIN,
@@ -30,6 +34,7 @@ from microcosm.build.uk_runtime.target_weights import (
 )
 
 NESTED = "nation_nested_loss_family_sqrt_count"
+SIZED = "nation_nested_loss_family_sized_sqrt_count"
 EARLIER = "nation_grain_family_equal_sqrt_count"
 
 _LOCAL = (
@@ -183,8 +188,8 @@ _NATION_EXAMPLE = _uk_rows(
 )
 
 
-def test_the_nested_rule_is_the_one_loss_family_rule() -> None:
-    assert UK_LOCAL_LOSS_FAMILY_RULES == {NESTED}
+def test_the_nested_rules_are_the_loss_family_rules() -> None:
+    assert UK_LOCAL_LOSS_FAMILY_RULES == {NESTED, SIZED}
     assert UK_LOCAL_NESTS == ((NATIONAL_GRAIN, NATION_REGION_GRAIN),)
     # The SPI's split is read locally; Universal Credit's stays national.
     assert UK_LOCAL_LOSS_FAMILY_SOURCES == ("hmrc_spi", "hmrc_spi_scotland_property")
@@ -248,6 +253,43 @@ def test_without_a_declared_family_or_a_split_one_the_rule_is_the_earlier_one(
         uk_target_loss_weights_for_rows(rows, rule=NESTED).tobytes()
         == uk_target_loss_weights_for_rows(rows, rule=EARLIER).tobytes()
     )
+
+
+@given(_surfaces())
+@example(_SPI_EXAMPLE)
+@example(_NATION_EXAMPLE)
+def test_the_sized_rule_sizes_each_family_by_its_rows_in_the_same_cells(
+    rows,
+) -> None:
+    nested = uk_target_loss_rows(rows, rule=NESTED)
+    sized = uk_target_loss_rows(rows, rule=SIZED)
+    # The same levels, families and bases: only the family budgets move.
+    assert (sized.levels, sized.families, sized.bases) == (
+        nested.levels,
+        nested.families,
+        nested.bases,
+    )
+    nested_weights = uk_target_loss_weights_for_rows(rows, rule=NESTED)
+    sized_weights = uk_target_loss_weights_for_rows(rows, rule=SIZED)
+    levels = np.asarray(nested.levels, dtype=object)
+    families = np.asarray(nested.families, dtype=object)
+    for level in set(nested.levels):
+        in_level = levels == level
+        # Each grain keeps its equal share.
+        assert abs(sized_weights[in_level].sum() - 1 / len(set(nested.levels))) < 1e-12
+        cells = Counter(families[in_level])
+        total = sum(n**UK_LOSS_FAMILY_SIZE_POWER for n in cells.values())
+        for family, n in cells.items():
+            cell = in_level & (families == family)
+            share = sized_weights[cell].sum() * len(set(nested.levels))
+            assert abs(share - n**UK_LOSS_FAMILY_SIZE_POWER / total) < 1e-12
+            # Inside the cell the rows split as they do under the nested rule.
+            np.testing.assert_allclose(
+                sized_weights[cell] / sized_weights[cell].sum(),
+                nested_weights[cell] / nested_weights[cell].sum(),
+                rtol=1e-12,
+                atol=0,
+            )
 
 
 def test_the_spi_example_weighs_each_source_once() -> None:

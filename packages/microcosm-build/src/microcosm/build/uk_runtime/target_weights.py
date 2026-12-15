@@ -51,6 +51,11 @@ every vector sums to one):
     the grain that holds most of them
     (:func:`~microcosm.calibrate.target_loss_rules.nested_budget_levels`).
     Local rows keep their census families and their grains.
+``nation_nested_loss_family_sized_sqrt_count``
+    ``nation_nested_loss_family_sqrt_count`` with each family's share inside
+    a grain sized by its row count to the power
+    :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`,
+    instead of equal. Each grain keeps its equal share.
 ``*_sqrt_count``
     Inside each (grain, family) cell the count rows share the cell's count
     budget in proportion to ``max(|value|, 1) ** 0.5`` (the US value-weight
@@ -83,7 +88,10 @@ from microcosm.build.uk_runtime.local_doctrine import (
     uk_local_target_loss_weights,
 )
 from microcosm.build.uk_runtime.local_targets import AREA_TYPES, area_groups_from_codes
-from microcosm.build.uk_runtime.loss_families import UK_LOSS_FAMILIES
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
+)
 from microcosm.calibrate.geography_constants import UK_WIDE_GEOGRAPHY_IDS
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
@@ -150,6 +158,13 @@ UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS: Mapping[str, TargetWeightRule] = (
             "nation_nested_loss_family_sqrt_count": TargetWeightRule(
                 "level_family_equal", {"count_power": UK_LOCAL_COUNT_POWER}
             ),
+            "nation_nested_loss_family_sized_sqrt_count": TargetWeightRule(
+                "level_family_equal",
+                {
+                    "count_power": UK_LOCAL_COUNT_POWER,
+                    "size_power": UK_LOSS_FAMILY_SIZE_POWER,
+                },
+            ),
         }
     )
 )
@@ -162,12 +177,18 @@ UK_LOCAL_NATION_LEVEL_RULES = frozenset(
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
         "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
     }
 )
 #: The rules under which a national row weighs in its loss family
 #: (:func:`uk_local_loss_families`) and
 #: each family takes one budget inside each nest of :data:`UK_LOCAL_NESTS`.
-UK_LOCAL_LOSS_FAMILY_RULES = frozenset({"nation_nested_loss_family_sqrt_count"})
+UK_LOCAL_LOSS_FAMILY_RULES = frozenset(
+    {
+        "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
+    }
+)
 #: The register families of
 #: :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILIES` whose
 #: loss families the local loss-family rules read: the SPI's income sources
