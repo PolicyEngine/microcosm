@@ -125,6 +125,10 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # recorded re-application and report-only gate (#1720); exact
         # boundary functions are pinned below.
         "acs_local_aca_take_up.py",
+        # Local-lane ACS-row SNAP take-up from the national state stage,
+        # recorded re-application and release gate (#1712 part B); the
+        # exact boundary function is pinned below.
+        "acs_local_snap_take_up.py",
         # Local-lane ACS-unit voluntary-filing fill (#1720); the exact
         # boundary function is pinned below.
         "acs_local_voluntary_filing.py",
@@ -303,6 +307,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Legacy local-lane ACA take-up and plan-ratio assignment and its
         # report-only gate (#1720); outside the registry.
         "acs_local_aca_take_up.py",
+        # Local-lane SNAP take-up from the national state stage and its
+        # release gate (#1712 part B); outside the registry.
+        "acs_local_snap_take_up.py",
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
@@ -4017,6 +4024,37 @@ def test_acs_local_aca_take_up_provenance_is_limited_to_reviewed_boundaries() ->
         )
         == boundaries
     )
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_local_snap_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the ACS-row SNAP take-up boundary (#1712 part B).
+
+    The state targets, month shares, draw keys, state sums, receipt grading
+    and digest read no origin tag. Only ``_origin_masks`` does, four times:
+    it refuses incomplete tags on the SPM-unit, person and household tables
+    and an unknown spine, and picks the ACS SPM units for the stage, the
+    recorded re-application, the assignment export and the gate, and the
+    ACS persons for the stage.
+    """
+
+    source = (_US_RUNTIME / "acs_local_snap_take_up.py").read_text()
+    boundaries = ("_origin_masks",)
+    assert tuple(
+        sorted(caller for caller, _line in _function_callers(source, "spine_column"))
+    ) == tuple(sorted(boundaries * 4))
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[
