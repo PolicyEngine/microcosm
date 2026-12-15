@@ -49,7 +49,7 @@ UK_NATIONAL_SEED = 0
 UK_NATIONAL_TARGET_LOSS_CAP = 10.0
 UK_NATIONAL_L0_LAMBDA = 0.0
 UK_NATIONAL_MASS_RULE = "free"
-UK_NATIONAL_TARGET_WEIGHT_RULE = "loss_family_equal"
+UK_NATIONAL_TARGET_WEIGHT_RULE = "loss_family_sized"
 
 _ALLOWED_SCALE_RULES = ("default_target_loss_scales",)
 
@@ -92,7 +92,12 @@ _ALLOWED_SCALE_RULES = ("default_target_loss_scales",)
 #
 # "loss_family_sized" is "loss_family_equal" with each loss family's share
 # sized by its row count to the power UK_LOSS_FAMILY_SIZE_POWER, instead of
-# equal: a receipted per-run override.
+# equal, and it is the doctrine. On the national problem of December 2026
+# (the cut at 2c9067a5e), re-solved at the doctrine's 1,500 epochs and set
+# against loss_family_equal before the SPI split, it cut the objective by
+# 13% (both scored with that rule's weights) and the plain mean error by 35%;
+# 12 families fitted better than that rule's reruns and 2 a little worse.
+# "loss_family_equal" stays vocabulary: a receipted per-run override.
 _ALLOWED_TARGET_WEIGHT_RULES = (
     "uniform",
     "family_equal",

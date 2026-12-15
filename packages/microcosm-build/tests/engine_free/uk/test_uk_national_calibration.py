@@ -508,7 +508,7 @@ def test_uc_calibration_compiles_and_moves_weighted_count_towards_fact() -> None
     assert manifest["solve"]["n_targets"] == 1
     assert manifest["solve"]["n_households"] == 4
     assert (
-        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_equal"
+        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_sized"
     )
 
 
@@ -857,7 +857,8 @@ def test_national_doctrine_constants_are_the_declared_contract() -> None:
     # campaign national run overrode to — 1,500 epochs, family_equal — is
     # the doctrine, so a certified national cut records no overrides. Her
     # ruling of 2026-11-25 (microcosm#1710) moves the rule to loss_family_equal,
-    # which splits DWP's Universal Credit family into three loss families.
+    # which splits DWP's Universal Credit family into three loss families, and
+    # loss_family_sized sizes each loss family's share by its row count.
     assert UK_NATIONAL_SOLVE_EPOCHS == 1500
     assert UK_NATIONAL_LEARNING_RATE == 0.02
     assert UK_NATIONAL_MAX_WEIGHT_RATIO == 10.0
@@ -867,10 +868,10 @@ def test_national_doctrine_constants_are_the_declared_contract() -> None:
     assert UK_NATIONAL_MASS_RULE == "free"
     # "uniform" (the 2026-08-24 default) stays vocabulary: an explicit,
     # receipted per-run override, never silently reachable.
-    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "loss_family_equal"
+    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "loss_family_sized"
     assert UK_NATIONAL_SOLVE_DOCTRINE == UKNationalSolveDoctrine()
     assert UK_NATIONAL_SOLVE_DOCTRINE.scale_rule == "default_target_loss_scales"
-    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_equal"
+    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_sized"
     assert UKNationalSolveDoctrine(target_weight_rule="uniform")
     assert UKNationalSolveDoctrine(target_weight_rule="family_equal")
 
@@ -901,7 +902,7 @@ def test_uk_doctrine_with_overrides_receipts_effective_diffs_only() -> None:
         "epochs": {"default": 1500, "effective": 128},
         "learning_rate": {"default": 0.02, "effective": 0.01},
         "target_loss_cap": {"default": 10.0, "effective": 5.0},
-        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"},
+        "target_weight_rule": {"default": "loss_family_sized", "effective": "uniform"},
     }
 
 

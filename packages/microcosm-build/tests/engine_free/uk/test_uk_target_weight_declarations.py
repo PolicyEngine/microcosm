@@ -155,7 +155,7 @@ def test_the_doctrine_rules_are_shared_rules() -> None:
     }
     assert UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS[
         UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule
-    ].to_json() == {"rule": "level_equal", "parameters": {}}
+    ].to_json() == {"rule": "level_equal", "parameters": {"size_power": 0.25}}
 
 
 #: The row-metadata rules that existed at the move; the loss-family rules

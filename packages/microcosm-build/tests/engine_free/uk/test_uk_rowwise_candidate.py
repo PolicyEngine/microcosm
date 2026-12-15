@@ -792,7 +792,7 @@ def test_release_role_supplies_the_solve_defaults(tmp_path) -> None:
     assert national._posture is posture
     assert national.n_clones is None
     assert (national.seed, national.epochs, national.learning_rate) == (0, 1500, 0.02)
-    assert national.target_weight_rule == "loss_family_equal"
+    assert national.target_weight_rule == "loss_family_sized"
     builder._validate_cli_args(national)
     explicit = builder._parse_args(_role_argv(tmp_path, "national", "--epochs", "5"))
     assert explicit.epochs == 5

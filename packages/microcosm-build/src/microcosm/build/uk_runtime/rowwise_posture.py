@@ -248,8 +248,8 @@ UK_ROWWISE_NATIONAL_POSTURE = UKRowwisePosture(
     seed=UK_NATIONAL_SOLVE_DOCTRINE.seed,
     target_weight_rule=UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule,
     allowed_target_weight_rules=(
-        "loss_family_equal",
         "loss_family_sized",
+        "loss_family_equal",
         "family_equal",
         "uniform",
     ),
