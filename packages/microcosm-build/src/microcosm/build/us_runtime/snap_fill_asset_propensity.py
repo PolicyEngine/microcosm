@@ -30,8 +30,12 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 
+from microcosm.build.us_runtime.alimony import US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS
 from microcosm.build.us_runtime.population_structure_holdout import (
     SOCIAL_SECURITY_COMPONENTS,
+)
+from microcosm.build.us_runtime.retirement_distributions import (
+    US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.spm_composition import spm_independence_role
 from microcosm.calibrate.geography_constants import US_STATE_POSTAL_TO_NUMERIC_FIPS
@@ -351,12 +355,9 @@ SNAP_FILL_INCOME_COLUMNS = (
     "tax_exempt_private_pension_income",
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
-    "taxable_ira_distributions",
-    "taxable_401k_distributions",
-    "taxable_403b_distributions",
-    "taxable_sep_distributions",
+    *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+    *US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS,
     "unemployment_compensation",
-    "alimony_income",
     "child_support_received",
     "veterans_benefits",
     "workers_compensation",
@@ -411,9 +412,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
     child = ~adult & ~head
     if "is_related_to_head_or_spouse" in person:
-        child &= (
-            person["is_related_to_head_or_spouse"].fillna(False).to_numpy(dtype=bool)
-        )
+        related = person["is_related_to_head_or_spouse"]
+        child &= related.fillna(True).to_numpy(dtype=bool)
     children = np.bincount(pos[child], minlength=len(units))
 
     # Within each priority level reduce ties to the first person. No sorting

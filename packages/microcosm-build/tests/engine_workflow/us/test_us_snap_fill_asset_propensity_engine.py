@@ -8,6 +8,9 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime import snap_state_take_up as stage
+from microcosm.build.us_runtime.population_structure_holdout import (
+    SOCIAL_SECURITY_COMPONENTS,
+)
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
     SNAP_FILL_INCOME_COLUMNS,
@@ -136,7 +139,8 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
             dataset=builder._dataset_from_frame(frame, period_only=True),
             reform=policy,
         )
-        for column in SNAP_FILL_INCOME_COLUMNS:
+        reported = tuple(f"{name}_reported" for name in SOCIAL_SECURITY_COMPONENTS)
+        for column in (*SNAP_FILL_INCOME_COLUMNS, *reported):
             assert sim.tax_benefit_system.variables[column].is_input_variable(), column
         assert (
             sim.tax_benefit_system.parameters(
