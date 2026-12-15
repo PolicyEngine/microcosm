@@ -1,17 +1,15 @@
 # Council tax by authority, checked against published totals (microcosm#1521)
 
-Workstream 3 of microcosm#1521 prices each household's council tax at its own
-band and its assigned authority's Band D (`council_tax_localise`,
-microcosm#931), then compares the bills with each authority's published
-totals. `uk_runtime.council_tax_collection_check` holds the comparison, a
-loader for the published totals, and a report-only gate. It is a diagnostic:
-it never feeds the weight solve, and this change wires it into no build.
+Workstream 3 of microcosm#1521 checks council tax bills after
+`council_tax_localise` applies each household's own band and its assigned
+authority's Band D (microcosm#931). The diagnostic in
+`uk_runtime.council_tax_collection_check` compares weighted bills with
+published totals. It has no effect on the weight solve. No build runs it yet.
 
 ## What it compares
 
-The published totals are the per-authority record sets that
-PolicyEngine/chronicle#415 registered. Each one has a basis, and a nation's
-published measure is compared only with the modelled amount on the same basis.
+The check pairs each authority measure from PolicyEngine/chronicle#415
+with the bill after reduction or with the reduction itself.
 
 | Nation | Published measure (Chronicle concept) | Record sets | Basis |
 |---|---|---|---|
@@ -20,30 +18,28 @@ published measure is compared only with the modelled amount on the same basis.
 | Scotland | SLGFS 2024-25, Table 2.8, council tax income after council tax reduction (`scotgov.council_tax.income_after_ctr`) | `scotgov.slgfs_2024_25.table_2_8.council_tax_income_after_ctr.councils` | after reduction |
 | Scotland | SLGFS 2024-25, Table 2.11, reduction in liability (`scotgov.council_tax_reduction.reduction_in_liability`) | `scotgov.slgfs_2024_25.table_2_11.ctr_reduction_in_liability.councils` | reduction |
 
-The bases are the bill before reduction, the bill after reduction, and the
-reduction itself. A household's three modelled amounts are its `council_tax`,
-its bill after reduction (`with_council_tax_after_reduction`:
-`max(council_tax - council_tax_rebate, 0)`, the expression
-`council_tax_localise` keeps the FRS bill by), and their difference.
+`with_council_tax_after_reduction` calculates the net bill as
+`max(council_tax - council_tax_rebate, 0)`. Subtracting that bill from
+`council_tax` gives the reduction. These record sets lack authority totals
+before reduction. Only Scotland has a separate reduction measure.
 
-- Wales's publisher note 3 states the net collectable debit net of the
-  council tax reduction scheme.
-- England's net collectable debit is read as net of council tax support, as
-  the `england_council_tax_net` row of `uk/local_validation_levels.json`
-  reads it.
-- No nation publishes a per-authority bill before reduction in these record
-  sets, so that basis is listed as not compared. England and Wales publish no
-  per-authority reduction here either.
-- MHCLG's Table 9a restates line 1 for 2025-26, and Chronicle does not port it
-  again, so England's totals come from Table 6a. Table 9a's other lines are
-  receipts and arrears, not liabilities, and are not compared.
+England follows `england_council_tax_net` in `uk/local_validation_levels.json`.
+MHCLG Table 9a repeats Table 6a's debit for 2025-26. Chronicle registers that
+line once, in Table 6a. Table 9a's other lines cover receipts and arrears.
+Welsh publisher note 3 confirms that the debit accounts for reductions.
+
+Scotland's Table 2.8 records income received during the year. Receipts can
+include earlier bills and exclude current bills still unpaid, so the total
+can differ from the year's net collectable debit in either direction.
+In all three nations published totals can include charges and premiums on
+second and empty homes that have no resident household in the model (D8).
 
 ## How it reports
 
 For each compared nation and basis the check lists every authority that has
 household rows or a published total. Each row carries the modelled total
 (the weighted sum of its households' amounts), the published total, their
-ratio, the fold gap `max(ratio, 1 / ratio) - 1` and a status:
+ratio, the fold gap `max(ratio, 1 / ratio) - 1` and one of six statuses.
 
 | Status | Meaning |
 |---|---|
@@ -60,51 +56,52 @@ The plan leaves the thresholds open, so they are parameters
 and the report says so until they are fixed before a run. A larger threshold
 never flags more authorities.
 
-Each nation's totals are computed from its household rows and its published
-rows directly, so they equal the sums of its authorities only when no row is
-lost on the way. Northern Ireland levies domestic rates, not council tax: its
-rows are left out and the report says so.
+An absent total appears as `NaN`. The check computes nation totals directly
+from input rows so they can be checked against the sums over authorities.
+It lists Northern Ireland as excluded because it uses domestic rates.
 
-**Missing codes and code changes.** A household row without an authority code
-is refused, never dropped: a frame whose households carry no area cannot be
-checked by authority. Chronicle's Table 6a package prints Barnsley and
-Sheffield under E08000016 and E08000019, the April 2023 roster's codes, and
-its Table 9a package under E08000038 and E08000039, the codes ONS gave them in
-2025. `code_changes` maps a code to the code it is compared under, on both
-sides. The default maps the 2025 codes to the roster's. Codes that merge are
-summed, each row names the codes it merges, and the summary lists every
-change applied. A table that prints both codes of one change for the same
-measure and year is refused, since it would count one authority twice.
+**Codes.** Every household needs an authority code. Great Britain rows must
+use a billing-authority prefix (`E06`, `E07`, `E08`, `E09`, `W06` or `S12`).
+This prevents a country total from counting twice. Table 6a uses the April
+2023 roster codes for Barnsley and Sheffield (E08000016 and E08000019).
+Table 9a uses the codes ONS assigned in 2025 (E08000038 and E08000039).
+`code_changes` maps both inputs to the roster codes by default. Each authority row
+names the codes it merges and sums their values. The check rejects a table
+that prints both codes of one change for the same measure and year.
 
-**Years.** In these record sets England and Wales have 2024-25 and 2025-26,
-and Scotland 2024-25 only. `years` picks the year compared: one for all, one per nation, or none,
-in which case a measure published for two years is refused. The summary
-records each comparison's year.
+**Years.** Pass `years` as an integer fiscal opening year or a mapping from
+nation to opening year. A measure covering several years requires an explicit
+choice. The summary records each comparison's year. England and Wales have
+2024-25 and 2025-26. Scotland has only 2024-25 in these record sets.
 
-**Disclosure.** When the household table carries `household_id` and
-`source_household_id`, each authority's distinct source households are
-counted by the receipts' rule, and authorities below `UK_DISCLOSURE_FLOOR`
-(three) are marked `support_below_floor` and listed. The per-authority table
-stays in the run directory, as the high-value home support table and CT-C's
-cells do, until a disclosure check clears it. The summary carries nation
-totals, counts and authority codes.
+**Disclosure.** Keep `.authorities` and `.nations` in the run directory.
+With `household_id` and `source_household_id`, the check counts each distinct
+source household with positive weight once per group, including across clones.
+For authorities supported by one or two sources, `.summary` lists codes only
+under `below_floor` and omits their statuses from counts and gate decisions.
+It withholds the matched ratio when the matched group falls below
+`UK_DISCLOSURE_FLOOR`. It withholds the national modelled total when the
+nation or the unmatched remainder falls below the floor, so subtracting the
+matched total cannot reveal a small remainder.
+
+If the count did not run, `disclosure_checked` is false. Keep the summary
+and gate result in the run directory too. The gate then omits authority codes
+and withholds the ratio. Check all outputs together before publication.
 
 ## The published totals
 
-`load_published_council_tax_totals(path)` reads a local file and fetches
-nothing:
+`load_published_council_tax_totals(path)` reads one local file. It checks
+`expected_sha256` if supplied and refuses files with no registered totals.
 
-- `.json`: a vendored Chronicle facts resource, as
-  `tools/vendor_uk_ledger_facts.py` writes one;
-- `.jsonl`: Chronicle consumer facts, one per line, such as the pinned feed's
-  artifact or an extract of it, each normalised by `vendor_row`;
-- `.csv`: the table the check reads, with columns `authority_code`,
-  `measure`, `value`, `source` and `year`.
+- For vendored `.json` it verifies the recorded feed identity against the
+  committed UK pin before reading the rows.
+- For consumer-facts `.jsonl` it normalises each selected fact with
+  `vendor_row`. To verify the complete feed, pass its `facts_sha256` as
+  `expected_sha256`.
+- For `.csv` supply `authority_code`, `measure`, `value`, `source` and `year`.
 
-It keeps the local-authority rows of the registered concepts and leaves out
-the nation and class rows. Each must be a fiscal-year sum in GBP; the feed's
-values already carry their publisher's scale. `expected_sha256` checks the
-file before it is read.
+Both Chronicle formats select local-authority fiscal-year sums of the
+registered concepts. The feed already applies the publisher's scale.
 
 The pinned UK feed (`uk/chronicle_feed.json`) is built from Chronicle
 `e4d46c93`, which descends from PolicyEngine/chronicle#415's merge and whose
@@ -113,38 +110,32 @@ the country package.
 
 ## Wiring it into the dense build's reports
 
-This change adds the module and its tests only. The steps below would make
-the check part of a build's reports; each changes a committed resource or a
-registration, so each is its own reviewed change.
+The following steps remain for build integration.
 
 1. **Vendor the totals.** Add a resource to
-   `uk/ledger_fact_vendor_selections.json` with three selections, each at
-   `period_type: fiscal_year` and `geography_level: local_authority`:
-   MHCLG's `mhclg.council_tax.net_collectable_debit` for 2024 and 2025 (296
-   authorities a year), the Welsh Government's
-   `welshgov.council_tax.net_collectable_debit` for 2024 and 2025 (22 a year),
-   and the Scottish Government's `scotgov.council_tax.income_after_ctr` and
-   `scotgov.council_tax_reduction.reduction_in_liability` for 2024 (32 each).
-   Regenerate with `tools/vendor_uk_ledger_facts.py` against the pinned
-   artifact, and carry each source's licence block as the other vendored
-   resources do.
+   `uk/ledger_fact_vendor_selections.json` with one selection per concept in
+   the table above. Select `period_type: fiscal_year` and
+   `geography_level: local_authority` for the years listed above. Check the
+   expected row counts against the source record sets and regenerate with
+   `tools/vendor_uk_ledger_facts.py` against the pinned artifact.
 2. **Keep it out of the solve.** Name the resource in
    `solve_scope.UK_POST_SOLVE_RESOURCES`, so a change to the totals does not
-   re-key the solve; `test_uk_solve_scope.py` checks that no solve module
-   reads it.
+   re-key the solve. Run `test_uk_solve_scope.py` to verify this.
 3. **Compute the evidence once, on the calibrated pool.** In
-   `graph_terminal.py`, beside the high-value home evidence, read the
-   resource through `vendored_rows` (which refuses a copy taken from another
-   feed), run `with_council_tax_after_reduction` and
-   `uk_council_tax_collection_check` with the bills' fiscal year, put the
-   summary in `supporting["uk_council_tax_collection_evidence"]`, and write the
-   per-authority table as a candidate artifact that stays in the run
-   directory.
+   `graph_terminal.py`, beside the high-value home evidence, use
+   `published_totals_from_rows(vendored_rows(resource_name))` so the packaged
+   reader checks the feed pin. Run `with_council_tax_after_reduction`, then
+   `uk_council_tax_collection_check` with the bills' fiscal year and
+   `count_source_households=True`. Put only the checked summary in
+   `supporting["uk_council_tax_collection_evidence"]`.
 4. **Register the gate.** Bind `council_tax_collection_gate` in
    `battery_bindings.UK_GATE_REGISTRY` (artifact
-   `uk_council_tax_collection_evidence`, parameters `maximum_flagged_share`
-   and `allow_unmatched`, no frame), and add a `gates.json` row at phase
-   `terminal` with criticality `diagnostic`, so it reports and never blocks.
+   `uk_council_tax_collection_evidence`, no frame). Add a `gates.json` row at
+   phase `terminal` with criticality `diagnostic`. The gate checks
+   `maximum_flagged_share` and fails on unmatched authorities or missing
+   registered measures unless `allow_unmatched` or
+   `allow_uncompared_measures`, respectively, is set. An empty comparison
+   or a comparison without any reportable match always fails.
 5. **Fix the thresholds before the run.** Set the review and flag gaps and the
    flagged share, and pass `provisional=False`, before the first run whose
    reading counts.
@@ -153,25 +144,14 @@ registration, so each is its own reviewed change.
    authority, so a reading there is provisional. The national line carries no
    area yet, and the check refuses rows without an authority code.
 
-CT-C (`tools/compare_uk_council_tax_liability.py`) is the companion: it sizes
-what the engine's council tax formula leaves out, while this check compares
-the build's bills with what authorities collect.
+CT-C (`tools/compare_uk_council_tax_liability.py`) separately measures what
+the engine's council tax formula leaves out.
 
 ## Tests
 
 `tests/engine_free/uk/test_uk_council_tax_collection_check.py` uses synthetic
-authorities in unassigned code blocks (E99000001 and so on) and synthetic
-totals, except where a test needs the real Barnsley and Sheffield codes of the
-default code changes. Hypothesis checks that:
-
-- ratios do not change when weights and published totals are scaled together
-  (exactly for powers of two, to rounding for any factor);
-- every authority with household rows or a published total is listed, with
-  the ones missing from either side under `published_only` or
-  `modelled_only`;
-- raising either threshold never flags more authorities or raises a status;
-- each nation's totals equal the sums of its authorities and its households'
-  weighted bills.
-
-Unit tests cover the like-for-like pairing, the refusals, code changes, year
-choice, the support floor, the gate and the three loader forms.
+totals and illustrative codes such as E06900001. It uses real codes to check
+the default changes and rejection of aggregate geographies. Hypothesis checks
+ratio invariance under common scaling, missing authorities, monotone flags,
+nation sums and disclosure across groups of authorities. Unit tests cover
+the measures, year selection, code changes, the gate and all three file types.
