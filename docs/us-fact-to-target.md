@@ -122,10 +122,10 @@ exclusion register instead.
 - Name the gaps between the engine quantity and SOI's column. For line 22
   they run both ways: the engine has no excess advance premium tax credit
   repayment (A05780, $7.57B in TY2023, 0.36% of A06500), which SOI's line 18
-  includes, and no general business, prior-year minimum tax, adoption or
-  mortgage interest credit, which SOI's line 21 includes (at most $12.90B in
-  TY2023, 0.61% of A06500: A07100 less the seven credits Historic Table 2
-  itemizes). The engine's `income_tax` also subtracts the refundable credits
+  includes, and its nonrefundable credits leave out the general business,
+  prior-year minimum tax, adoption and mortgage interest credits, which SOI's
+  line 21 includes (at most $12.90B in TY2023, 0.61% of A06500: A07100 less
+  the seven credits Historic Table 2 itemizes). The engine's `income_tax` also subtracts the refundable credits
   and adds the net investment income tax, so it matches no Historic Table 2
   income tax column. The out-of-sample benchmark `soi_income_tax_net`
   (`us/soi_baseline_levels.json`) compares it with Publication 1304 Table
