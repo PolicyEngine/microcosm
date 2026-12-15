@@ -537,7 +537,7 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     assert report["seed"] == 42
 
 
-def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
+def _take_up_feed(tmp_path, *, medicaid=500, aptc=100, include_bronze=True):
     """A natural California Medicaid row supplies the template for missing RI."""
     from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.fiscal_targets import (
@@ -546,17 +546,6 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
     )
     from test_support.microcosm_build import us_fiscal_targets as facts
 
-    bronze = facts._dynamic_ledger_fact(
-        source_record_id="cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
-        source_name="cms_aca",
-        measure_id="bronze_aptc_consumers",
-        value=30,
-        geography_level="state",
-        geography_id="0400000US44",
-        groupby_value_id="ri",
-        layout_record_set_id="cms_aca.oep2024.state_metal",
-    )
-    bronze["observed_measure"]["unit"] = "count"
     rows = [
         # The compiler always resolves these references.
         *(
@@ -571,8 +560,20 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
             value=medicaid,
         ),
         facts._cms_aptc_recipients_fact(st="ri", fips="44", value=aptc),
-        bronze,
     ]
+    if include_bronze:
+        bronze = facts._dynamic_ledger_fact(
+            source_record_id="cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
+            source_name="cms_aca",
+            measure_id="bronze_aptc_consumers",
+            value=30,
+            geography_level="state",
+            geography_id="0400000US44",
+            groupby_value_id="ri",
+            layout_record_set_id="cms_aca.oep2024.state_metal",
+        )
+        bronze["observed_measure"]["unit"] = "count"
+        rows.append(bronze)
     for band, lower, upper, value in (
         ("under_18", 0, 18, 10),
         ("age_18_to_64", 18, 65, 20),
@@ -635,15 +636,41 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100):
     return feed
 
 
+@pytest.fixture(params=[False, True], ids=["aptc-only", "aptc-and-bronze"])
+def include_bronze(request):
+    return request.param
+
+
+def _expected_aca_tables(include_bronze):
+    tables = {
+        "cms_aca_aptc_recipients_by_state": [
+            {
+                "state_fips": "44",
+                "target": 100,
+                "source_record_id": "cms_aca.oep2024.state_marketplace.ri.aptc_recipients",
+            }
+        ]
+    }
+    if include_bronze:
+        tables["cms_aca_bronze_aptc_consumers_by_state"] = [
+            {
+                "state_fips": "44",
+                "target": 30,
+                "source_record_id": "cms_aca.oep2024.state_metal.ri.bronze_aptc_consumers",
+            }
+        ]
+    return tables
+
+
 def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
-    check, tmp_path, monkeypatch
+    check, tmp_path, monkeypatch, include_bronze
 ) -> None:
     from microcosm.build import us_runtime
     from microcosm.build.us_runtime import target_nesting
     from test_support.microcosm_build import us_county_tier, us_population_tier
 
     release = check._release_tool()
-    feed = _take_up_feed(tmp_path)
+    feed = _take_up_feed(tmp_path, include_bronze=include_bronze)
     ladder = target_nesting.LadderPopulations(
         districts={4401: 1_000},
         counties={44007: 1_000},
@@ -689,12 +716,6 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
             feed, compiled=compiled
         )
         aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
-        assert {
-            name: table["target"].item() for name, table in aca["target_tables"].items()
-        } == {
-            "cms_aca_aptc_recipients_by_state": 100,
-            "cms_aca_bronze_aptc_consumers_by_state": 30,
-        }
         ssi_medicaid["medicaid_state_targets"] = ssi_medicaid[
             "medicaid_state_targets"
         ].to_dict("records")
@@ -702,6 +723,7 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
             name: table.to_dict("records")
             for name, table in aca["target_tables"].items()
         }
+        assert aca["target_tables"] == _expected_aca_tables(include_bronze)
         return ssi_medicaid, aca
 
     ssi_medicaid, aca = targets(precheck)
@@ -744,7 +766,7 @@ def feed_command(check, tmp_path, monkeypatch):
 @pytest.mark.parametrize("directory", [False, True], ids=["file", "directory"])
 @pytest.mark.parametrize("restore", ["never", "before_compile", "after_compile"])
 def test_take_up_uses_one_private_feed_copy(
-    check, feed_command, tmp_path, monkeypatch, directory, restore
+    check, feed_command, tmp_path, monkeypatch, directory, restore, include_bronze
 ):
     release, arguments = feed_command
     source = tmp_path / "source"
@@ -752,8 +774,8 @@ def test_take_up_uses_one_private_feed_copy(
     (source / "unused.json").write_text("{}")
     out = tmp_path / "report.json"
 
-    def write_source(**values):
-        facts = _take_up_feed(source, **values)
+    def write_source(*, bronze=include_bronze, **values):
+        facts = _take_up_feed(source, include_bronze=bronze, **values)
         digest = hashlib.sha256(facts.read_bytes()).hexdigest()
         if directory:
             manifest = _write_manifest(source, digest)
@@ -763,7 +785,7 @@ def test_take_up_uses_one_private_feed_copy(
     feed, digest, manifest_digest = write_source()
 
     def load_staging(path):
-        write_source(medicaid=600, aptc=200)
+        write_source(medicaid=600, aptc=200, bronze=not include_bronze)
         if restore == "before_compile":
             write_source()
         return _frame()
@@ -794,8 +816,11 @@ def test_take_up_uses_one_private_feed_copy(
     monkeypatch.setattr(check, "household_agi", lambda *a, **kw: (np.ones(6), {}))
     assert check.main([*arguments, "--feed", str(feed), "--out", str(out)]) == 0
     medicaid = received["medicaid_state_targets"].set_index("state_fips")
-    aca = received["target_tables"]["cms_aca_aptc_recipients_by_state"]
-    assert (medicaid.loc["06", "target"], aca["target"].item()) == (500, 100)
+    assert medicaid.loc["06", "target"] == 500
+    assert {
+        name: table.to_dict("records")
+        for name, table in received["target_tables"].items()
+    } == _expected_aca_tables(include_bronze)
     [(copy, files)] = compiled_from
     assert copy != feed
     assert files == (

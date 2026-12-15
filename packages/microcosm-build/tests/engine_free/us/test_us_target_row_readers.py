@@ -496,8 +496,39 @@ def test_legacy_aca_inputs_absent_for_scoring_year(
 
 
 @pytest.mark.parametrize("population", ["filers", "all-tax-units"])
+def test_legacy_aca_draw_root_soft_link(monkeypatch, tmp_path, population):
+    frame = _nested_frame()
+    scorer = _fiscal_soi_scorer(monkeypatch, frame)
+    path = tmp_path / "legacy.h5"
+    _write_legacy_frame(scorer, monkeypatch, path, frame)
+    name = "aca_take_up_draw"
+    with h5py.File(path, "a") as h5:
+        del h5[name]
+        # The fixture's zero coshares also make valid draws.
+        h5[name] = h5py.SoftLink("/aca_take_up_reference_coshare/2024")
+
+    result, _, compilation, _ = _score_legacy(scorer, path, population)
+    assert result.diagnostics[0].final_estimate == (1 if population == "filers" else 24)
+    layout = compilation["legacy_pe_flat_h5"]
+    assert name in layout["loaded_columns_by_entity"]["tax_unit"]
+    assert layout["absent_aca_price_response_inputs"] == []
+    assert layout["unreadable_aca_price_response_inputs"] == []
+    assert layout["skipped_columns"] == []
+
+
+@pytest.mark.parametrize("population", ["filers", "all-tax-units"])
 @pytest.mark.parametrize(
-    "draw", ["other_year", "matrix", "group", "broken_link", "datatype"]
+    "draw",
+    [
+        "other_year",
+        "matrix",
+        "group",
+        "broken_link",
+        "datatype",
+        "dangling_root_link",
+        "open_error",
+        "wrong_length",
+    ],
 )
 def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population, draw):
     frame = _nested_frame()
@@ -507,9 +538,12 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
     name = "aca_take_up_draw"
     with h5py.File(path, "a") as h5:
         group = h5[name]
-        group.move("2024", "2023")
+        if draw != "open_error":
+            group.move("2024", "2023")
         if draw == "matrix":
             group["2024"] = np.zeros((frame.n("tax_unit"), 1))
+        elif draw == "wrong_length":
+            group["2024"] = np.zeros(frame.n("tax_unit") + 1)
         elif draw == "group":
             group.create_group("2024")
         elif draw == "broken_link":
@@ -517,6 +551,19 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
         elif draw == "datatype":
             del h5[name]
             h5[name] = np.dtype("float64")
+        elif draw == "dangling_root_link":
+            del h5[name]
+            h5[name] = h5py.SoftLink("/missing")
+
+    if draw == "open_error":
+        getitem = h5py.File.__getitem__
+
+        def open_root(h5, key):
+            if key == name:
+                raise OSError("cannot open draw object")
+            return getitem(h5, key)
+
+        monkeypatch.setattr(h5py.File, "__getitem__", open_root)
 
     if population == "filers":
         if draw == "other_year":
@@ -527,11 +574,14 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
         else:
             with pytest.raises(ValueError, match="cannot be read: aca_take_up_draw"):
                 _score_legacy(scorer, path, population)
-        return
+        # Refused scores have no compilation report.
+        _, layout = scorer._load_legacy_pe_flat_frame(path)
+    else:
+        result, _, compilation, _ = _score_legacy(scorer, path, population)
+        assert result.diagnostics[0].final_estimate == 24
+        layout = compilation["legacy_pe_flat_h5"]
 
-    result, _, compilation, _ = _score_legacy(scorer, path, population)
-    assert result.diagnostics[0].final_estimate == 24
-    layout = compilation["legacy_pe_flat_h5"]
+    assert name not in layout["loaded_columns_by_entity"]["tax_unit"]
     if draw == "other_year":
         assert layout["absent_aca_price_response_inputs"] == [name]
         assert layout["unreadable_aca_price_response_inputs"] == []
@@ -548,6 +598,11 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
             assert "not a dataset" in skipped["reason"]
         elif draw == "datatype":
             assert "not a dataset or group" in skipped["reason"]
+        elif draw == "open_error":
+            assert skipped["reason"] == "cannot open draw object"
+        elif draw == "wrong_length":
+            expected = frame.n("tax_unit")
+            assert f"expects {expected} rows, found {expected + 1}" in skipped["reason"]
 
 
 def test_legacy_unreadable_draw_is_not_an_absent_price_response(monkeypatch, tmp_path):
@@ -630,19 +685,20 @@ def test_other_filer_scorers_refuse_unreadable_legacy_aca_inputs(monkeypatch, tm
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-def test_state_scorer_requires_aca_flag_for_filers(monkeypatch, tmp_path, legacy):
+@pytest.mark.parametrize(
+    "flag", ["would_file_taxes_voluntarily", "takes_up_aca_if_eligible"]
+)
+def test_state_scorer_requires_filer_flags_per_file(
+    monkeypatch, tmp_path, legacy, flag
+):
     state = _load_tool("score_us_state_files")
     frame = _nested_frame()
-    frame = frame.replace_tables(
-        tax_unit=frame.table("tax_unit").drop(columns="takes_up_aca_if_eligible")
-    )
+    frame = frame.replace_tables(tax_unit=frame.table("tax_unit").drop(columns=flag))
     scorer = _fiscal_soi_scorer(monkeypatch, frame)
     path = tmp_path / "CA.h5"
     if legacy:
         _write_legacy_frame(scorer, monkeypatch, path, frame)
-    with pytest.raises(
-        RuntimeError, match="scores filers only.*takes_up_aca_if_eligible"
-    ) as error:
+    with pytest.raises(RuntimeError, match=f"scores filers only.*{flag}") as error:
         state._load_state_frame(
             path,
             release=scorer.release,
@@ -650,6 +706,7 @@ def test_state_scorer_requires_aca_flag_for_filers(monkeypatch, tmp_path, legacy
             state_abbreviation="CA",
             legacy_pe_flat_h5=legacy,
         )
+    assert str(path) in str(error.value)
     assert "--soi-population" not in str(error.value)
 
 
@@ -720,14 +777,7 @@ def test_fiscal_soi_population(monkeypatch, tmp_path, capsys, legacy):
     assert json.loads(capsys.readouterr().out) == summary
 
 
-@pytest.mark.parametrize(
-    "population,total,count", [("filers", 50, 2), ("all-tax-units", 950, 3)]
-)
-def test_ctc_audit_soi_population(
-    monkeypatch, tmp_path, capsys, population, total, count
-):
-    import pandas as pd
-
+def _ctc_audit(monkeypatch, population):
     audit = _load_tool("audit_us_ctc_line19_proxies")
     frame = _nested_frame()
     ids = frame.table("tax_unit").tax_unit_id.to_numpy()
@@ -740,12 +790,14 @@ def test_ctc_audit_soi_population(
     monkeypatch.setattr(audit, "_load_frame", lambda path: frame)
     monkeypatch.setattr(audit, "_dataset_from_frame", lambda frame: frame)
     system = SimpleNamespace(variables={"files_return_for_aca_ptc", "ctc"})
+    amounts = np.select([ids == 10, ids == 20], [900.0, 25.0])
+    ctc = amounts.copy()
 
     def calculate(variable, period):
         if variable == "files_return_for_aca_ptc":
             assert population == "filers"
             return ids == 20
-        return np.select([ids == 10, ids == 20], [900, 25])
+        return ctc if variable == "ctc" else amounts
 
     monkeypatch.setitem(
         sys.modules,
@@ -770,6 +822,38 @@ def test_ctc_audit_soi_population(
             for measure, target in (("ctc_amount", 0), ("ctc_claims", 1))
         ],
     )
+    return audit, ctc
+
+
+def test_ctc_audit_preserves_previous_outputs_on_nonfinite_estimate(
+    monkeypatch, tmp_path
+):
+    audit, ctc = _ctc_audit(monkeypatch, "filers")
+    args = (tmp_path / "base.h5", tmp_path / "facts", tmp_path)
+    audit.audit(*args)
+    outputs = [
+        tmp_path / "ctc_line19_proxy_by_agi.csv",
+        tmp_path / "ctc_line19_components.csv",
+        tmp_path / "summary.json",
+    ]
+    before = [path.read_bytes() for path in outputs]
+
+    ctc[ctc == 25] = np.nan  # The filer's AGI stays in the national bin.
+    with pytest.raises(ValueError) as error:
+        audit.audit(*args)
+    assert [path.read_bytes() for path in outputs] == before
+    assert "national[0].estimate" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "population,total,count", [("filers", 50, 2), ("all-tax-units", 950, 3)]
+)
+def test_ctc_audit_soi_population(
+    monkeypatch, tmp_path, capsys, population, total, count
+):
+    import pandas as pd
+
+    audit, _ = _ctc_audit(monkeypatch, population)
     argv = [
         "audit",
         "--base-h5",

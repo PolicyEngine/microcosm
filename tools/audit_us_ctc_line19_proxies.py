@@ -133,7 +133,6 @@ def audit(
 ) -> dict[str, object]:
     from policyengine_us import Microsimulation
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     frame = _load_frame(base_h5)
     simulation = Microsimulation(dataset=_dataset_from_frame(frame))
     weights = _tax_unit_weights(frame)
@@ -230,8 +229,6 @@ def audit(
 
     by_bin = pd.DataFrame(by_bin_rows).assign(soi_population=soi_population)
     components = pd.DataFrame(component_rows).assign(soi_population=soi_population)
-    by_bin.to_csv(out_dir / "ctc_line19_proxy_by_agi.csv", index=False)
-    components.to_csv(out_dir / "ctc_line19_components.csv", index=False)
 
     national = by_bin[by_bin["group"] == "all"].copy()
     # A mix of zero and positive targets makes pandas store None as NaN.
@@ -258,9 +255,18 @@ def audit(
             "components_csv": str(out_dir / "ctc_line19_components.csv"),
         },
     }
-    (out_dir / "summary.json").write_text(
-        json.dumps(summary, indent=2, allow_nan=False)
-    )
+    # Identify the first invalid JSON number before replacing any previous outputs.
+    for section in ("national", "component_totals"):
+        for index, row in enumerate(summary[section]):
+            for field, value in row.items():
+                if isinstance(value, float) and not np.isfinite(value):
+                    raise ValueError(f"Non-finite value at {section}[{index}].{field}")
+    summary_json = json.dumps(summary, indent=2, allow_nan=False)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    by_bin.to_csv(out_dir / "ctc_line19_proxy_by_agi.csv", index=False)
+    components.to_csv(out_dir / "ctc_line19_components.csv", index=False)
+    (out_dir / "summary.json").write_text(summary_json)
     return summary
 
 

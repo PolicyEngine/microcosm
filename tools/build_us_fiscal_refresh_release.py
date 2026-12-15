@@ -10878,9 +10878,9 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
-        # Says which population the SOI rows count (filing units only from
-        # version 14, microcosm#1644), so it is recorded even when checkpoint
-        # storage is disabled or the rows came from a hit.
+        # Release checkpoints count only filing units in SOI rows from
+        # version 14 onward (microcosm#1644). A scorer report records the
+        # population in its soi_population field.
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),

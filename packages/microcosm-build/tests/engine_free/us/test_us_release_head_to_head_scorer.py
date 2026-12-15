@@ -1412,6 +1412,15 @@ def test_fixture_end_to_end_is_deterministic_and_shares_one_path(
     assert "empty ACS side" in markdown
 
 
+def test_render_markdown_without_recorded_soi_population(monkeypatch) -> None:
+    module = _load_head_to_head_module()
+    artifact = _fixture_artifact(module, sha256="a" * 64, measure_values=(100, 300))
+    payload = _score_loaded_as_incumbent(module, monkeypatch, artifact)
+    del payload["yardstick"]["soi_population"]
+
+    assert "IRS SOI population: `unrecorded`" in module.render_markdown(payload)
+
+
 def test_chunked_scoring_recombination_matches_one_shot(monkeypatch) -> None:
     """Chunked materialize-and-score must reproduce a one-shot score_targets
     + production attribution bitwise: same aggregate, same per-target rows."""

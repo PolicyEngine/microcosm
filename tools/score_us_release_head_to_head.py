@@ -2739,7 +2739,7 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         "",
         "## Frozen yardstick",
         "",
-        f"- IRS SOI population: `{yardstick['soi_population']}`.",
+        f"- IRS SOI population: `{yardstick.get('soi_population', 'unrecorded')}`.",
         f"- Fiscal registry: `{registry['version']}` with "
         f"{registry['target_count']:,} targets from Ledger facts "
         f"`{registry['ledger_facts']['sha256']}`.",
