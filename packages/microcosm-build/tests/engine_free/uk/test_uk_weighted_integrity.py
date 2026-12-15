@@ -17,7 +17,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from microcosm.build.uk_runtime import weighted_integrity
+from microcosm.build import input_mass_policy
 from microcosm.build.uk_runtime.national_frame import (
     UK_LINEAGE_IDENTIFIER_COLUMNS,
     uk_national_frame,
@@ -146,8 +146,8 @@ def _synthetic_input_mass_gate(*args, **kwargs):
 
     kwargs.setdefault("descriptor", _descriptor())
     with patch.object(
-        weighted_integrity,
-        "_validate_input_mass_reference_for_descriptor",
+        input_mass_policy,
+        "validate_input_mass_reference_for_descriptor",
         return_value=None,
     ):
         return uk_input_mass_parity_gate(*args, **kwargs)

@@ -1,0 +1,954 @@
+"""Input-mass parity against the current build of a release line, for any country.
+
+A rebuilt artifact can zero or drain an input column no target binds while
+every calibrated target still fits (microcosm#278). The gate compares the
+candidate's weighted per-column totals with those of the current build of
+its own release line, as the Hub's ``releases.json`` names it when the run
+resolves its inputs (microcosm#1095). The design was the UK's
+(:mod:`microcosm.build.uk_runtime.weighted_integrity`); it is shared so the
+US and every later country run one rule (microcosm#2088, María's ruling of
+15 December 2026). A country declares its values, its receipts and its
+columns; this module holds the rule.
+
+For each reference column, after the declared structural columns leave both
+sides (identifiers and codes are not mass):
+
+1. a reference total at or below the floor is not judged;
+2. a receipt in force for this reference build excludes the column. It is
+   *stale*, and fails, when the column passes without it; it is *dormant*,
+   and reported, when the reference does not carry the column or carries it
+   at or below the floor;
+3. a column absent from the candidate fails;
+4. a candidate total of exactly zero fails at any tolerance (#278);
+5. ``|drift| > relative_tolerance`` fails, with ``drift = (candidate -
+   reference) / |reference|``;
+6. ``drift < -maximum_relative_drop`` fails: with a tolerance above one, the
+   symmetric band alone fails no drop short of zero;
+7. an expired or premature receipt fails.
+
+The reference is the record the run resolved, checked against its
+descriptor (identity and a digest of its totals) before any total is read.
+A country with a disclosure rule on small cells declares it as
+:class:`CarrierWithholding`: a column carried by fewer distinct units than
+its floor is still judged on the candidate side but its figures leave the
+report, and one that thin on the reference side is not judged at all.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, ClassVar
+
+from microcosm.build.gates import GateResult, input_mass_parity_gate
+from microcosm.build.input_mass import without_structural_columns
+from microcosm.build.reviewed_exclusions import (
+    ReviewedExclusion,
+    coerce_reviewed_exclusions,
+    exclusion_evaluation_date,
+    expired_exclusion_failure,
+    in_force_exclusion_reasons,
+    premature_exclusion_failure,
+)
+
+__all__ = [
+    "INPUT_MASS_PARITY_GATE_NAME",
+    "INPUT_MASS_REFERENCE_SCHEMA_VERSION",
+    "SINCE_BASELINE_LEFT_REASONS",
+    "CarrierWithholding",
+    "CurrentBuildReference",
+    "InputMassParityPolicy",
+    "InputMassReference",
+    "InputMassReferenceDescriptor",
+    "coerce_input_mass_reference_registry",
+    "continue_since_baseline",
+    "current_build_input_mass_parity_gate",
+    "excess_drops",
+    "input_mass_reference_evidence_sha256",
+    "load_input_mass_reference",
+    "thin_columns",
+    "thin_reference_columns",
+    "validate_input_mass_reference_for_descriptor",
+]
+
+INPUT_MASS_PARITY_GATE_NAME = "input_mass_parity"
+
+#: The input-mass reference file a run writes from its reference build
+#: (microcosm#1095): schema 2 names the build. Schema 1 held the enhanced
+#: FRS's totals, which retired with it.
+INPUT_MASS_REFERENCE_SCHEMA_VERSION = 2
+
+#: Why a column leaves the record of change since the baseline, where it
+#: stays listed with its last ratio (round 2 of the review of
+#: microcosm#1574): absent from the candidate or the reference, a zero
+#: reference total (no ratio continues), or a thin column on a side (its
+#: figures are withheld).
+SINCE_BASELINE_LEFT_REASONS = ("absent", "zero_reference_total", "thin")
+
+_SHA256_HEX = frozenset("0123456789abcdef")
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in _SHA256_HEX for character in value)
+    )
+
+
+@dataclass(frozen=True)
+class InputMassReferenceDescriptor:
+    """The reviewed identity of one input-mass reference.
+
+    :meth:`CurrentBuildReference.descriptor_for` makes it from the reference
+    file a run wrote, so the identity and the totals digest the gate checks
+    are the reference's own.
+    """
+
+    name: str
+    filename: str
+    revision: str
+    sha256: str
+    vintage: str
+    totals_sha256: str
+    scope_note: str
+
+    message_label: ClassVar[str] = "Input-mass reference descriptor"
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "name",
+            "filename",
+            "revision",
+            "sha256",
+            "vintage",
+            "totals_sha256",
+            "scope_note",
+        ):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{self.message_label} {field_name} must be a non-empty string."
+                )
+            if value != value.strip():
+                raise ValueError(
+                    f"{self.message_label} {field_name} must not "
+                    f"carry surrounding whitespace; got {value!r}."
+                )
+        for field_name in ("sha256", "totals_sha256"):
+            if not _is_sha256(getattr(self, field_name)):
+                raise ValueError(
+                    f"{self.message_label} {field_name} must be a lowercase sha256."
+                )
+
+    @property
+    def identity(self) -> dict[str, str]:
+        """The sidecar identity mapping shape."""
+
+        return {
+            "filename": self.filename,
+            "revision": self.revision,
+            "sha256": self.sha256,
+            "vintage": self.vintage,
+        }
+
+    def spec_payload(self) -> dict[str, object]:
+        """The gates.json registry entry shape."""
+
+        return {
+            "identity": self.identity,
+            "totals_sha256": self.totals_sha256,
+            "scope_note": self.scope_note,
+        }
+
+
+@dataclass(frozen=True)
+class InputMassReference:
+    """A reference build's totals and identity for input-mass parity.
+
+    The reference choice is load-bearing (#327): comparing a calibrated
+    artifact against a raw base flags correct target-aligned drift as
+    failure, so callers must name exactly which build the totals were
+    measured from. The identity is recorded in the gate details and bound
+    into the report's evidence digest.
+    """
+
+    totals: Mapping[str, float]
+    filename: str
+    revision: str
+    sha256: str
+    vintage: str
+    label: str | None = None
+    carriers: Mapping[str, int] | None = None
+    #: The reference's own change since a fixed baseline, which the gate
+    #: continues: ``{"baseline": "<release>@<build>", "ratios": {column:
+    #: total / baseline total}, "left": {column: {"reason", "last_ratio",
+    #: "last_build"}}}`` (the review of microcosm#1574).
+    since_baseline: Mapping[str, Any] | None = None
+
+    message_label: ClassVar[str] = "Input-mass reference"
+
+    def __post_init__(self) -> None:
+        if self.carriers is not None:
+            carriers: dict[str, int] = {}
+            for name, count in self.carriers.items():
+                if type(count) is not int or count < 0:
+                    raise ValueError(
+                        f"{self.message_label} carriers must be non-negative "
+                        f"integers; got {name!r} -> {count!r}."
+                    )
+                carriers[str(name)] = count
+            object.__setattr__(
+                self, "carriers", MappingProxyType(dict(sorted(carriers.items())))
+            )
+        if not isinstance(self.totals, Mapping) or not self.totals:
+            raise ValueError(
+                f"{self.message_label} totals must be a non-empty mapping."
+            )
+        normalized: dict[str, float] = {}
+        for name, total in self.totals.items():
+            column = str(name)
+            value = float(total)
+            if not column or not math.isfinite(value):
+                raise ValueError(
+                    f"{self.message_label} totals must map non-empty column "
+                    f"names to finite totals; got {name!r} -> {total!r}."
+                )
+            normalized[column] = value
+        object.__setattr__(
+            self, "totals", MappingProxyType(dict(sorted(normalized.items())))
+        )
+        for field_name in ("filename", "revision", "vintage"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{self.message_label} {field_name} must be non-empty."
+                )
+        if not _is_sha256(self.sha256):
+            raise ValueError(f"{self.message_label} sha256 must be a lowercase sha256.")
+
+    @property
+    def identity(self) -> dict[str, str]:
+        return {
+            "filename": self.filename,
+            "revision": self.revision,
+            "sha256": self.sha256,
+            "vintage": self.vintage,
+        }
+
+
+def input_mass_reference_evidence_sha256(reference: InputMassReference) -> str:
+    """The canonical digest of a reference's identity and totals."""
+
+    payload = {
+        "reference": {
+            "identity": reference.identity,
+            "totals": {name: float(total) for name, total in reference.totals.items()},
+        }
+    }
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+@dataclass(frozen=True)
+class CurrentBuildReference:
+    """The input-mass reference kind: the current build of the run's own line.
+
+    The spec names the kind, not a file (microcosm#1095): a run compares its
+    candidate with the build its line's ``releases.json`` named when the run
+    resolved its inputs, and every report records which build that was. The
+    concrete descriptor is made from the reference file the run wrote
+    (:meth:`descriptor_for`).
+    """
+
+    name: str
+    scope_note: str
+
+    message_label: ClassVar[str] = "Input-mass reference"
+    descriptor_class: ClassVar[type[InputMassReferenceDescriptor]] = (
+        InputMassReferenceDescriptor
+    )
+    no_build_message: ClassVar[str] = (
+        "The input-mass reference names no build; a run's reference file "
+        "records the build it was measured from."
+    )
+
+    def __post_init__(self) -> None:
+        for field_name in ("name", "scope_note"):
+            value = getattr(self, field_name)
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or value != value.strip()
+            ):
+                raise ValueError(
+                    f"{self.message_label} {field_name} must be a non-empty "
+                    "trimmed string."
+                )
+
+    def spec_payload(self) -> dict[str, object]:
+        """The gates.json registry entry shape."""
+
+        return {"kind": "current_build", "scope_note": self.scope_note}
+
+    def descriptor_for(
+        self, reference: InputMassReference
+    ) -> InputMassReferenceDescriptor:
+        if reference.label is None:
+            raise ValueError(self.no_build_message)
+        return self.descriptor_class(
+            name=self.name,
+            filename=reference.filename,
+            revision=reference.revision,
+            sha256=reference.sha256,
+            vintage=reference.vintage,
+            totals_sha256=input_mass_reference_evidence_sha256(reference),
+            scope_note=self.scope_note,
+        )
+
+
+def coerce_input_mass_reference_registry[Reference: CurrentBuildReference](
+    value: object,
+    *,
+    label: str,
+    reference_class: type[Reference] = CurrentBuildReference,
+) -> dict[str, Reference]:
+    """Validate the closed-world input-mass reference registry.
+
+    Its one kind is the current build of the run's own line
+    (``{"kind": "current_build", "scope_note": ...}``); a file pinned by
+    identity, as the enhanced-FRS entry was, is refused.
+    """
+
+    if not isinstance(value, Mapping) or not value:
+        raise TypeError(f"{label} reference_registry must be a non-empty mapping.")
+    records: dict[str, Reference] = {}
+    for name, entry in value.items():
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError(
+                f"{label} reference_registry names must be non-empty trimmed "
+                f"strings; got {name!r}."
+            )
+        if isinstance(entry, reference_class):
+            if entry.name != name:
+                raise ValueError(
+                    f"{label} reference_registry entry {name!r} carries "
+                    f"reference name {entry.name!r}."
+                )
+            records[name] = entry
+            continue
+        if not isinstance(entry, Mapping):
+            raise TypeError(
+                f"{label} reference_registry entry {name!r} must be an object."
+            )
+        if set(entry) != {"kind", "scope_note"} or entry.get("kind") != "current_build":
+            raise ValueError(
+                f"{label} reference_registry entry {name!r} must be exactly "
+                '{"kind": "current_build", "scope_note": ...}; a reference pinned '
+                "by file identity is no longer accepted (microcosm#1095)."
+            )
+        records[name] = reference_class(name=name, scope_note=entry["scope_note"])
+    return dict(sorted(records.items()))
+
+
+def validate_input_mass_reference_for_descriptor(
+    reference: InputMassReference,
+    descriptor: InputMassReferenceDescriptor,
+    *,
+    descriptor_class: type[InputMassReferenceDescriptor] = (
+        InputMassReferenceDescriptor
+    ),
+) -> None:
+    """Refuse a reference whose identity or totals are not the descriptor's."""
+
+    if not isinstance(descriptor, descriptor_class):
+        raise TypeError(f"descriptor must be {descriptor_class.__name__}.")
+    expected_identity = descriptor.identity
+    if reference.identity != expected_identity:
+        raise ValueError(
+            f"{reference.message_label} identity must match the reviewed "
+            f"{descriptor.name}; expected {expected_identity}, got "
+            f"{reference.identity}."
+        )
+    observed_digest = input_mass_reference_evidence_sha256(reference)
+    if observed_digest != descriptor.totals_sha256:
+        raise ValueError(
+            f"{reference.message_label} totals must match the reviewed "
+            f"{descriptor.name}; expected canonical evidence sha256 "
+            f"{descriptor.totals_sha256}, got {observed_digest}."
+        )
+
+
+def _is_ratio(value: object) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) >= 0.0
+    )
+
+
+def _left_chain_ok(left: object, ratios: Mapping[str, Any]) -> bool:
+    """Each column that left the chain: why, its last ratio and build."""
+
+    return isinstance(left, Mapping) and all(
+        isinstance(entry, Mapping)
+        and set(entry) == {"reason", "last_ratio", "last_build"}
+        and entry["reason"] in SINCE_BASELINE_LEFT_REASONS
+        and _is_ratio(entry["last_ratio"])
+        and isinstance(entry["last_build"], str)
+        and entry["last_build"].count("@") == 1
+        and column not in ratios
+        for column, entry in left.items()
+    )
+
+
+def load_input_mass_reference[Reference: InputMassReference](
+    source: str | Path,
+    *,
+    kind: str,
+    reference_class: type[Reference] = InputMassReference,
+    require_carriers: bool = False,
+    schema_hint: str = "write the reference from the line's current build",
+) -> Reference:
+    """Load the input-mass reference a run wrote from its reference build.
+
+    Schema 2: ``{"schema_version": 2, "kind": <kind>, "label":
+    "<release>@<build>", "identity": {filename, revision, sha256, vintage},
+    "totals": {column: weighted_total}}``, with ``"carriers": {column:
+    distinct units}`` where the country counts carriers
+    (``require_carriers``) and an optional ``since_baseline`` chain. The
+    revision is the build.
+    """
+
+    path = Path(source)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"{path}: input-mass reference must be a JSON object.")
+    if payload.get("schema_version") != INPUT_MASS_REFERENCE_SCHEMA_VERSION:
+        raise ValueError(
+            f"{path}: input-mass reference schema_version must be "
+            f"{INPUT_MASS_REFERENCE_SCHEMA_VERSION}, got "
+            f"{payload.get('schema_version')!r}; {schema_hint}."
+        )
+    if payload.get("kind") != kind:
+        raise ValueError(f"{path}: input-mass reference kind must be {kind!r}.")
+    identity = payload.get("identity")
+    if not isinstance(identity, Mapping):
+        raise ValueError(f"{path}: input-mass reference needs an 'identity' object.")
+    totals = payload.get("totals")
+    carriers = payload.get("carriers")
+    if require_carriers:
+        if not isinstance(totals, Mapping) or not isinstance(carriers, Mapping):
+            raise ValueError(
+                f"{path}: input-mass reference needs 'totals' and 'carriers' objects."
+            )
+    else:
+        if not isinstance(totals, Mapping):
+            raise ValueError(f"{path}: input-mass reference needs a 'totals' object.")
+        if carriers is not None and not isinstance(carriers, Mapping):
+            raise ValueError(
+                f"{path}: input-mass reference 'carriers', when present, must be "
+                "an object."
+            )
+    label = payload.get("label")
+    if not isinstance(label, str) or label.count("@") != 1:
+        raise ValueError(
+            f"{path}: input-mass reference label must be <release>@<build>."
+        )
+    if label.split("@", 1)[1] != identity.get("revision"):
+        raise ValueError(
+            f"{path}: input-mass reference label {label!r} does not name the "
+            f"build its identity records ({identity.get('revision')!r})."
+        )
+    since_baseline = payload.get("since_baseline")
+    if since_baseline is not None:
+        ratios = (
+            since_baseline.get("ratios")
+            if isinstance(since_baseline, Mapping)
+            else None
+        )
+        baseline = (
+            since_baseline.get("baseline")
+            if isinstance(since_baseline, Mapping)
+            else None
+        )
+        left = (
+            since_baseline.get("left") if isinstance(since_baseline, Mapping) else None
+        )
+        if (
+            not isinstance(baseline, str)
+            or baseline.count("@") != 1
+            or not isinstance(ratios, Mapping)
+            or not all(_is_ratio(value) for value in ratios.values())
+            or not _left_chain_ok(left, ratios)
+        ):
+            raise ValueError(
+                f"{path}: since_baseline names its baseline <release>@<build>, "
+                "a finite, non-negative ratio per column, and the columns that "
+                "left the chain, each with its reason, last ratio and last build."
+            )
+        since_baseline = {
+            "baseline": baseline,
+            "ratios": {str(name): float(value) for name, value in ratios.items()},
+            "left": {
+                str(name): {
+                    "reason": str(entry["reason"]),
+                    "last_ratio": float(entry["last_ratio"]),
+                    "last_build": str(entry["last_build"]),
+                }
+                for name, entry in left.items()
+            },
+        }
+    return reference_class(
+        totals=dict(totals),
+        filename=str(identity.get("filename", "")),
+        revision=str(identity.get("revision", "")),
+        sha256=str(identity.get("sha256", "")),
+        vintage=str(identity.get("vintage", "")),
+        label=label,
+        carriers=None if carriers is None else dict(carriers),
+        since_baseline=since_baseline,
+    )
+
+
+@dataclass(frozen=True)
+class InputMassParityPolicy:
+    """Reviewed thresholds and receipts for input-mass parity.
+
+    There are deliberately no defaults: each country measures its values
+    between consecutive certified builds of a line, the current build being
+    the reference (microcosm#1095), and records them with their derivation
+    in its gate declaration.
+    """
+
+    relative_tolerance: float
+    minimum_reference_total: float
+    #: The largest share of its reference total a column's total may lose
+    #: (microcosm#1095): with a symmetric tolerance above one, the drift test
+    #: alone fails no drop short of zero.
+    maximum_relative_drop: float
+    reviewed_exclusions: Mapping[str, ReviewedExclusion] = field(default_factory=dict)
+
+    message_label: ClassVar[str] = "Input-mass"
+    receipt_class: ClassVar[type[ReviewedExclusion]] = ReviewedExclusion
+
+    def __post_init__(self) -> None:
+        tolerance = float(self.relative_tolerance)
+        floor = float(self.minimum_reference_total)
+        drop = float(self.maximum_relative_drop)
+        if not math.isfinite(drop) or not 0.0 <= drop <= 1.0:
+            raise ValueError(
+                f"{self.message_label} maximum_relative_drop must be a share in "
+                f"[0, 1], got {self.maximum_relative_drop!r}."
+            )
+        object.__setattr__(self, "maximum_relative_drop", drop)
+        if not math.isfinite(tolerance) or tolerance < 0.0:
+            raise ValueError(
+                f"{self.message_label} relative_tolerance must be finite and "
+                f"non-negative, got {self.relative_tolerance!r}."
+            )
+        if not math.isfinite(floor) or floor < 0.0:
+            raise ValueError(
+                f"{self.message_label} minimum_reference_total must be finite and "
+                f"non-negative, got {self.minimum_reference_total!r}."
+            )
+        object.__setattr__(self, "relative_tolerance", tolerance)
+        object.__setattr__(self, "minimum_reference_total", floor)
+        object.__setattr__(
+            self,
+            "reviewed_exclusions",
+            MappingProxyType(
+                coerce_reviewed_exclusions(
+                    self.reviewed_exclusions,
+                    label=self.message_label,
+                    receipt=self.receipt_class,
+                )
+            ),
+        )
+
+    def policy_payload(self) -> dict[str, object]:
+        return {
+            "relative_tolerance": self.relative_tolerance,
+            "minimum_reference_total": self.minimum_reference_total,
+            "maximum_relative_drop": self.maximum_relative_drop,
+            "reviewed_exclusions": {
+                name: record.policy_payload()
+                for name, record in sorted(self.reviewed_exclusions.items())
+            },
+        }
+
+
+@dataclass(frozen=True)
+class CarrierWithholding:
+    """A country's disclosure rule on carriers, declared to the gate.
+
+    A column that fewer than ``floor`` distinct units carry on a side is
+    *thin*. On the candidate side it is still judged, but its figures never
+    reach the report: its failure reads ``failure_text`` (``{column}`` is
+    its name) and it leaves ``worst_drifts`` for ``withheld_thin_columns``.
+    Thin on the reference side, it is not judged at all: a total resting on
+    so few units is no population mass to hold a candidate to. The UK
+    declares its UKDS floor (microcosm#1095); a country whose totals may be
+    published declares none.
+    """
+
+    floor: int
+    failure_text: str
+
+    def __post_init__(self) -> None:
+        if type(self.floor) is not int or self.floor < 1:
+            raise ValueError(
+                f"carrier withholding floor must be a positive integer, got "
+                f"{self.floor!r}."
+            )
+        if "{column}" not in self.failure_text:
+            raise ValueError(
+                "carrier withholding failure_text must name the column as '{column}'."
+            )
+
+
+def thin_columns(
+    candidate_carriers: Mapping[str, int] | None,
+    reference_carriers: Mapping[str, int] | None,
+    *,
+    floor: int,
+) -> frozenset[str]:
+    """Columns fewer than ``floor`` units carry on either side.
+
+    Without both sides' carriers nothing is thin.
+    """
+
+    if candidate_carriers is None or reference_carriers is None:
+        return frozenset()
+    return frozenset(
+        column
+        for column in set(candidate_carriers) | set(reference_carriers)
+        if any(
+            0 < count < floor
+            for count in (
+                candidate_carriers.get(column),
+                reference_carriers.get(column),
+            )
+            if count is not None
+        )
+    )
+
+
+def thin_reference_columns(
+    reference_carriers: Mapping[str, int] | None,
+    *,
+    floor: int,
+) -> frozenset[str]:
+    """Columns fewer than ``floor`` units carry on the reference side."""
+
+    if reference_carriers is None:
+        return frozenset()
+    return frozenset(
+        column for column, count in reference_carriers.items() if 0 < count < floor
+    )
+
+
+def excess_drops(
+    candidate_totals: Mapping[str, float],
+    reference_totals: Mapping[str, float],
+    *,
+    maximum_relative_drop: float,
+    minimum_reference_total: float,
+) -> dict[str, float]:
+    """Columns whose total fell by more than the reviewed share of the reference's.
+
+    Drift is the shared gate's, signed: ``(candidate - reference) /
+    |reference|``. A column absent from the candidate or at exactly zero is
+    the shared gate's failure already, and a reference total at or below the
+    floor is skipped as the shared gate skips it.
+    """
+
+    drops: dict[str, float] = {}
+    for column, reference_total in reference_totals.items():
+        reference_total = float(reference_total)
+        if abs(reference_total) <= minimum_reference_total:
+            continue
+        if column not in candidate_totals:
+            continue
+        candidate_total = float(candidate_totals[column])
+        if candidate_total == 0.0:
+            continue
+        drift = (candidate_total - reference_total) / abs(reference_total)
+        if drift < -maximum_relative_drop:
+            drops[str(column)] = drift
+    return drops
+
+
+def continue_since_baseline(
+    candidate_totals: Mapping[str, float],
+    reference: InputMassReference,
+    thin: frozenset[str],
+) -> dict[str, Any] | None:
+    """Continue the reference's change since the baseline, or None without one.
+
+    A column leaves the chain where its ratio cannot be continued: absent on
+    a side, a zero reference total, or a thin column on a side (its figures
+    are withheld). It stays listed, with the reason and the last ratio the
+    chain recorded for it, as of the reference, and the reference's own list
+    carries forward (round 2 of the review of microcosm#1574): a column
+    driven down and then dropped, or carried to zero under a reviewed
+    exclusion, does not vanish from the record. The last ratio is one the
+    reference's own certification already recorded, so the list adds no
+    figure.
+    """
+
+    chain = reference.since_baseline
+    if not chain:
+        return None
+    ratios: dict[str, float] = {}
+    left: dict[str, dict[str, Any]] = {
+        column: dict(entry) for column, entry in chain["left"].items()
+    }
+    for column, ratio in chain["ratios"].items():
+        reference_total = reference.totals.get(column)
+        candidate_total = candidate_totals.get(column)
+        if reference_total is None or candidate_total is None:
+            reason = "absent"
+        elif float(reference_total) == 0.0:
+            reason = "zero_reference_total"
+        elif column in thin:
+            reason = "thin"
+        else:
+            ratios[column] = (
+                float(ratio) * float(candidate_total) / float(reference_total)
+            )
+            continue
+        left[column] = {
+            "reason": reason,
+            "last_ratio": float(ratio),
+            "last_build": reference.label,
+        }
+    return {
+        "baseline": chain["baseline"],
+        "ratios": dict(sorted(ratios.items())),
+        "left": dict(sorted(left.items())),
+    }
+
+
+def _withheld_failure(
+    message: str, thin: frozenset[str], withholding: CarrierWithholding | None
+) -> str:
+    column = message.split(":", 1)[0]
+    if withholding is None or column not in thin:
+        return message
+    return withholding.failure_text.format(column=column)
+
+
+def current_build_input_mass_parity_gate(
+    candidate_totals: Mapping[str, float],
+    reference: InputMassReference,
+    *,
+    descriptor: InputMassReferenceDescriptor,
+    policy: InputMassParityPolicy,
+    candidate_name: str,
+    gate_name: str = INPUT_MASS_PARITY_GATE_NAME,
+    now: date | None = None,
+    structural_columns: Iterable[str] = (),
+    candidate_carriers: Mapping[str, int] | None = None,
+    withholding: CarrierWithholding | None = None,
+    reference_class: type[InputMassReference] = InputMassReference,
+    descriptor_class: type[InputMassReferenceDescriptor] = (
+        InputMassReferenceDescriptor
+    ),
+    policy_class: type[InputMassParityPolicy] = InputMassParityPolicy,
+) -> GateResult:
+    """Grade ``candidate_totals`` against the current build (module docstring).
+
+    It reuses the shared :func:`microcosm.build.gates.input_mass_parity_gate`
+    for the band, the floor, zero and absence, and adds the drop limit and
+    the receipt discipline the shared band lacks: a receipt whose column is
+    now within tolerance and above the drop limit is stale and **fails**; a
+    receipt outside the audited surface (absent from the reference, or below
+    the reference floor) is dormant and reported. ``structural_columns``
+    leave both sides before any check, so a reference written before a
+    column joined the set, which still totals it, compares on the
+    candidate's columns (microcosm#931).
+
+    ``withholding`` applies a country's carrier floor to both sides'
+    carriers (``candidate_carriers`` and the reference's own, less the
+    structural columns); without it nothing is withheld and the details
+    carry no withholding keys.
+    """
+
+    if not isinstance(reference, reference_class):
+        raise TypeError(f"reference must be {reference_class.__name__}.")
+    if not isinstance(descriptor, descriptor_class):
+        raise TypeError(f"descriptor must be {descriptor_class.__name__}.")
+    if not isinstance(policy, policy_class):
+        raise TypeError(f"policy must be {policy_class.__name__}.")
+    validate_input_mass_reference_for_descriptor(
+        reference, descriptor, descriptor_class=descriptor_class
+    )
+    evaluated_on = exclusion_evaluation_date(now)
+    records = dict(policy.reviewed_exclusions)
+    exclusions, expired, premature = in_force_exclusion_reasons(
+        records, now=evaluated_on
+    )
+    skipped = frozenset(str(column) for column in structural_columns)
+
+    def _carriers(carriers: Mapping[str, int] | None) -> Mapping[str, int] | None:
+        if carriers is None:
+            return None
+        return without_structural_columns(carriers, skipped)
+
+    if withholding is None:
+        unjudged: frozenset[str] = frozenset()
+    else:
+        unjudged = thin_reference_columns(
+            _carriers(reference.carriers), floor=withholding.floor
+        )
+    judged_candidate = {
+        column: total
+        for column, total in candidate_totals.items()
+        if column not in unjudged
+    }
+    judged_reference = {
+        column: total
+        for column, total in reference.totals.items()
+        if column not in unjudged
+    }
+    base = input_mass_parity_gate(
+        judged_candidate,
+        judged_reference,
+        candidate_name=candidate_name,
+        reference_name=reference.filename,
+        relative_tolerance=policy.relative_tolerance,
+        minimum_reference_total=policy.minimum_reference_total,
+        reviewed_exclusions=exclusions,
+        structural_columns=skipped,
+    )
+    # The checks below read the columns the shared gate compared: both sides
+    # less the structural columns (microcosm#931) and the columns too thin on
+    # the reference side to judge.
+    candidate = without_structural_columns(candidate_totals, skipped)
+    reference_totals = without_structural_columns(reference.totals, skipped)
+    judged_candidate = without_structural_columns(judged_candidate, skipped)
+    judged_reference = without_structural_columns(judged_reference, skipped)
+    all_drops = excess_drops(
+        judged_candidate,
+        judged_reference,
+        maximum_relative_drop=policy.maximum_relative_drop,
+        minimum_reference_total=policy.minimum_reference_total,
+    )
+    drops = {
+        column: drift for column, drift in all_drops.items() if column not in exclusions
+    }
+
+    stale: list[str] = []
+    dormant: list[str] = []
+    for column in sorted(exclusions):
+        if column not in judged_reference:
+            dormant.append(column)
+            continue
+        if abs(judged_reference[column]) <= policy.minimum_reference_total:
+            dormant.append(column)
+            continue
+        # Re-check the single excluded column without its exclusion, reusing
+        # the shared gate's exact semantics (zero-fail, drift, absence).
+        probe = input_mass_parity_gate(
+            ({column: judged_candidate[column]} if column in judged_candidate else {}),
+            {column: judged_reference[column]},
+            candidate_name=candidate_name,
+            reference_name=reference.filename,
+            relative_tolerance=policy.relative_tolerance,
+            minimum_reference_total=policy.minimum_reference_total,
+        )
+        # Stale only if the column passes the drop limit too.
+        if probe.passed and column not in all_drops:
+            stale.append(column)
+
+    if withholding is None:
+        thin: frozenset[str] = frozenset()
+    else:
+        thin = (
+            thin_columns(
+                _carriers(candidate_carriers),
+                _carriers(reference.carriers),
+                floor=withholding.floor,
+            )
+            | unjudged
+        )
+    since_baseline = continue_since_baseline(candidate, reference, thin)
+    failures = [
+        _withheld_failure(message, thin, withholding) for message in base.failures
+    ]
+    for column, drift in sorted(drops.items()):
+        failures.append(
+            _withheld_failure(
+                f"{column}: {candidate_name} total fell by {-drift:.6g} of the "
+                f"reference's, beyond the reviewed maximum drop "
+                f"{policy.maximum_relative_drop:.6g}.",
+                thin,
+                withholding,
+            )
+        )
+    if stale:
+        failures.append(
+            "Stale reviewed input-mass exclusions — the column is within "
+            f"tolerance now, remove the exclusion: {stale}."
+        )
+    if expired:
+        failures.append(
+            expired_exclusion_failure(records, expired, family="input-mass")
+        )
+    if premature:
+        failures.append(
+            premature_exclusion_failure(records, premature, family="input-mass")
+        )
+    withheld_details: dict[str, object] = {}
+    if withholding is not None:
+        withheld_details = {
+            "withheld_thin_columns": sorted(
+                thin & (set(reference_totals) | set(candidate))
+            ),
+            # Names only: thin on the reference side, so not judged.
+            "unjudged_thin_reference_columns": sorted(
+                unjudged & (set(reference_totals) | set(candidate))
+            ),
+        }
+    return GateResult(
+        name=gate_name,
+        passed=not failures,
+        failures=tuple(failures),
+        details={
+            **dict(base.details),
+            "worst_drifts": {
+                name: drift
+                for name, drift in dict(base.details["worst_drifts"]).items()
+                if name not in thin
+            },
+            **withheld_details,
+            "maximum_relative_drop": policy.maximum_relative_drop,
+            # Names only: a column's drift is in worst_drifts unless it is thin.
+            "excess_drops": sorted(drops),
+            # Each column's total as a ratio of the fixed baseline's, the
+            # reference's ratio times this comparison's: a record, no verdict.
+            **({"since_baseline": since_baseline} if since_baseline else {}),
+            "stale_exclusions": stale,
+            "dormant_exclusions": dormant,
+            "expired_exclusions": expired,
+            "premature_exclusions": premature,
+            "exclusions_evaluated_on": evaluated_on.isoformat(),
+            "reference": descriptor.name,
+            "reference_scope_note": descriptor.scope_note,
+            "reference_identity": reference.identity,
+            "reference_label": reference.label,
+        },
+    )
