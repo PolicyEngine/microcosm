@@ -10,6 +10,19 @@ rewrites the model file in place for a person to review and commit. The
 packaged model (``stage_cost_model.json`` in ``microcosm.build``) is the
 default.
 
+Then, for the model as refreshed (in a dry run too), it prints each
+full-size step whose newest reading held more than
+:data:`ONE_WORKER_LIMIT_BYTES` (28 GiB) with one worker, largest first, with
+how that memory was counted, its run and its commit, and then how many steps
+are above it, within it and unmeasured (tracker task 3.1 · 2). A step's
+memory with one worker is the reading's ``one_worker_peak``, the build
+process and its largest child at one reading. A reading from before that
+figure gives, for a pooled step, at most its build process's peak plus its
+worker's peak, and for any other step its whole process tree's peak. A
+pooled step's entries for its batch bands count as one step, at the largest.
+Dry runs' entries are left out, since a release runs the same steps, and so
+are reduced-size runs' entries.
+
 Usage::
 
     # Every US run the collector holds that started at or after the newest
@@ -49,6 +62,7 @@ from collections.abc import Iterator, Sequence
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
+from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -57,7 +71,10 @@ from microcosm.build.stage_cost_model import (
     Figure,
     FigureChange,
     KeyedReading,
+    StageCost,
+    StageCostModel,
     StageCostModelError,
+    StageReading,
     load_stage_cost_model,
     merge_readings,
     model_text,
@@ -80,6 +97,17 @@ TOKEN_HEADER = "X-Telemetry-Read-Token"
 COUNTRY = "US"
 PAGE_SIZE = 50
 REQUEST_TIMEOUT_SECONDS = 120.0
+#: The most memory a step may hold with one worker to fit a 32 GB machine,
+#: as the US build memory project sets it (tracker task 3.1 · 2).
+ONE_WORKER_LIMIT_BYTES = 28 * 2**30
+#: The run kind whose entries the comparison leaves out: a dry run runs a
+#: release's steps.
+_DRY_RUN = "dry_run"
+#: How a step's memory with one worker was counted.
+_AT_ONE_READING = "the main process and its largest child at one reading"
+_AT_MOST = "at most the main process's peak plus one worker's peak"
+_WHOLE_TREE = "the whole process tree"
+_COMMIT_DIGITS = 12
 
 
 class _RefreshError(Exception):
@@ -320,6 +348,93 @@ def _change_line(change: FigureChange) -> str:
     )
 
 
+class _OneWorkerMemory(NamedTuple):
+    """An entry's memory with one worker in its newest reading, and how it
+    was counted. (A named tuple: the tests load this tool from its file,
+    without a module entry a dataclass needs.)"""
+
+    entry: StageCost
+    reading: StageReading
+    bytes: int
+    measure: str
+    counted: str
+
+
+def _memory_with_one_worker(entry: StageCost) -> _OneWorkerMemory | None:
+    """``entry``'s memory with one worker in its newest reading: its
+    ``one_worker_peak``; without it, a pooled entry's main process peak plus
+    its worker peak, at most, or else the whole process tree's peak. ``None``
+    when the entry is unmeasured or its newest reading has none of them."""
+    if not entry.readings:
+        return None
+    newest = max(entry.readings, key=StageReading.newness)
+    if newest.one_worker_peak is not None:
+        peak = newest.one_worker_peak
+        return _OneWorkerMemory(
+            entry, newest, peak.bytes, peak.measure, _AT_ONE_READING
+        )
+    main, worker = newest.main_process_peak, newest.worker_peak
+    if entry.pooled and main is not None and worker is not None:
+        measure = (
+            main.measure
+            if main.measure == worker.measure
+            else f"{main.measure} + {worker.measure}"
+        )
+        return _OneWorkerMemory(
+            entry, newest, main.bytes + worker.bytes, measure, _AT_MOST
+        )
+    if newest.tree_peak is not None:
+        tree = newest.tree_peak
+        return _OneWorkerMemory(entry, newest, tree.bytes, tree.measure, _WHOLE_TREE)
+    return None
+
+
+def _gib(value: int) -> str:
+    return f"{value / 2**30:.2f} GiB"
+
+
+def _print_one_worker_memory(model: StageCostModel) -> None:
+    """Print each full-size step above :data:`ONE_WORKER_LIMIT_BYTES` with
+    one worker, largest first, then how many steps are above, within and
+    unmeasured."""
+    steps: dict[tuple[str, str, str], list[_OneWorkerMemory | None]] = {}
+    for entry in model.entries:
+        if entry.key.sample_fraction != 1.0 or entry.key.run_kind == _DRY_RUN:
+            continue
+        step = (entry.key.pipeline, entry.key.run_kind, entry.key.stage)
+        steps.setdefault(step, []).append(_memory_with_one_worker(entry))
+    largest = []
+    unmeasured = 0
+    for memories in steps.values():
+        measured = [memory for memory in memories if memory is not None]
+        if not measured:
+            unmeasured += 1
+            continue
+        largest.append(max(measured, key=lambda memory: memory.bytes))
+    above = sorted(
+        (memory for memory in largest if memory.bytes > ONE_WORKER_LIMIT_BYTES),
+        key=lambda memory: (-memory.bytes, memory.entry.key.sort_key()),
+    )
+    limit = f"{ONE_WORKER_LIMIT_BYTES / 2**30:g} GiB"
+    print(
+        f"Memory with one worker above {limit}, from each full-size step's "
+        "newest reading, largest first:"
+    )
+    if not above:
+        print("  none")
+    for memory in above:
+        commit = memory.reading.commit
+        print(
+            f"  {memory.entry.key.describe()}: {_gib(memory.bytes)} "
+            f"{memory.measure}, {memory.counted} (run {memory.reading.run_id}, "
+            f"commit {commit[:_COMMIT_DIGITS] if commit else 'not recorded'})"
+        )
+    print(
+        f"Steps above {limit}: {len(above)}; "
+        f"within: {len(largest) - len(above)}; unmeasured: {unmeasured}."
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
@@ -372,6 +487,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(_change_line(change))
     else:
         print("No figure changed.")
+    _print_one_worker_memory(merged)
     if model_text(merged) == model_text(model):
         print(f"{args.model} is unchanged ({runs_read} runs read).")
         return 0

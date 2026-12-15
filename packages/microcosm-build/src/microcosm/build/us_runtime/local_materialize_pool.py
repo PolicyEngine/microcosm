@@ -191,7 +191,10 @@ class LocalMaterializeWorkerPlan:
             "mode": "serial" if self.serial else "pooled",
             "chosen_by": self.chosen_by,
             "workers": self.workers,
-            "batch_size": self.batch_size,
+            # The planner's key for the most households of one unit
+            # (``PooledStagePlan.record``), which the cost model's reader
+            # reads (tracker task 3.1 · 2).
+            "maximum_batch_size": self.batch_size,
             "worker_peak_bytes": self.worker_peak_bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,

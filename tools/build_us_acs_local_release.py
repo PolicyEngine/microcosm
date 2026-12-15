@@ -188,6 +188,10 @@ from microcosm.build.resource_plan import (
     read_invocation_plans,
     resource_plan,
 )
+from microcosm.build.stage_cost_readings import (
+    LOCAL_POOL_DETAIL,
+    MATERIALIZE_CHUNKS_POOL,
+)
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -2703,6 +2707,7 @@ class _MaterializeChunks:
         batch: int,
         workers: LocalMaterializeWorkerPlan | None,
         worker_setup: Callable[[ModuleType], None] | None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self._projected: Frame | None = projected
         self._pooled = pooled
@@ -2716,9 +2721,19 @@ class _MaterializeChunks:
         self._batch = batch
         self._workers = workers
         self._worker_setup = worker_setup
+        self._report_pool = report_pool
+        self._plan_reported = False
         n_households = len(household_ids)
         self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
         self._refuse = True if self._n_chunks > 1 else None
+
+    def _report_plan(self) -> None:
+        """Hand ``report_pool`` the plan, once, before any chunk file is
+        written or chunk runs (tracker task 3.1 · 2)."""
+        if self._plan_reported or self._report_pool is None or self._workers is None:
+            return
+        self._plan_reported = True
+        self._report_pool(MATERIALIZE_CHUNKS_POOL, {"plan": self._workers.record()})
 
     def __enter__(self) -> _MaterializeChunks:
         from microcosm.build.us_runtime.local_materialize_pool import (
@@ -2726,6 +2741,7 @@ class _MaterializeChunks:
             remove_chunk_files,
         )
 
+        self._report_plan()
         if self._chunk_directory is None:
             return self
         if not self._pooled:
@@ -2776,6 +2792,7 @@ class _MaterializeChunks:
 
     def materialize(self) -> MaterializedSurface:
         """Run every chunk and assemble the target matrix, in chunk order."""
+        self._report_plan()
         if not self._pooled:
             return self._materialize_here()
         if self._files is None:
@@ -2833,6 +2850,9 @@ class _MaterializeChunks:
             materialize_local_chunk,
             start_local_materialize_worker,
         )
+        from microcosm.build.us_runtime.target_compilation_pool import (
+            pool_report_record,
+        )
         from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
 
         n_chunks = len(self._files)
@@ -2885,6 +2905,11 @@ class _MaterializeChunks:
                 )
                 del result
             report = pool.report()
+        if self._report_pool is not None:
+            self._report_pool(
+                MATERIALIZE_CHUNKS_POOL,
+                {"plan": self._workers.record(), "pool": pool_report_record(report)},
+            )
         return assembly.surface(
             {
                 **self._workers.record(),
@@ -2957,6 +2982,7 @@ def prepare_materialize_chunks(
     workers: LocalMaterializeWorkerPlan | None = None,
     chunk_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
     """Prepare the frame for the engine pass and divide it into household chunks.
 
@@ -2986,6 +3012,12 @@ def prepare_materialize_chunks(
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first chunk; tests install a
     fake engine with it.
+
+    With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
+    their pool's name (``materialize_chunks``) and ``{"plan": ...}`` before
+    any chunk file is written or chunk runs, and, for a pooled plan, their
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed, as ``{"plan": ..., "pool": ...}`` (tracker task 3.1 · 2).
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -3056,6 +3088,7 @@ def prepare_materialize_chunks(
         batch=batch,
         workers=workers,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     )
 
 
@@ -4213,6 +4246,14 @@ def _acs_engine_values(
     return values
 
 
+#: The pool each take-up engine run reports under, by the variable it
+#: computes: the name the release build gives the run of the same pass
+#: (``LOCAL_POOLS`` in ``microcosm.build.stage_cost_readings``, tracker task
+#: 3.1 · 2).
+_TAKE_UP_POOL_NAMES = {
+    "uncapped_ssi": "december_ssi_amounts",
+    "is_medicaid_eligible": "medicaid_eligibility",
+}
 #: The take-up step's engine runs, by the variable they compute: the national
 #: release tool's batch loop over a whole view, its per-batch function (which
 #: returns the batch's person IDs and their values), the name of its pass in
@@ -4318,6 +4359,12 @@ class _TakeUpEngineRuns:
     persons, plan and wall time, and for a pooled run its batch count, whether
     it wrote or reused the batch files, the pool's report, each batch's
     figures and each worker's peak.
+
+    With a plan and ``report_pool``, each run hands ``report_pool`` its
+    pool's name (:data:`_TAKE_UP_POOL_NAMES`) and ``{"plan": ...}`` once it is
+    planned, before any batch file is written, and, for a pooled plan, its
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed (tracker task 3.1 · 2).
     """
 
     def __init__(
@@ -4328,6 +4375,7 @@ class _TakeUpEngineRuns:
         workers: LocalMaterializeWorkerPlan | None = None,
         batch_directory: Path | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         if workers is not None and not workers.serial and batch_directory is None:
             raise ValueError(
@@ -4341,6 +4389,7 @@ class _TakeUpEngineRuns:
             None if batch_directory is None else Path(batch_directory)
         )
         self._worker_setup = worker_setup
+        self._report_pool = report_pool
         self._files: MaterializeChunkFiles | None = None
         self._written: _WrittenTakeUpView | None = None
         self.records: list[dict[str, object]] = []
@@ -4390,6 +4439,8 @@ class _TakeUpEngineRuns:
             batch_size=self._hh_chunk,
         )
         log(plan.describe(work))
+        if self._report_pool is not None:
+            self._report_pool(_TAKE_UP_POOL_NAMES[variable], {"plan": plan.record()})
         record: dict[str, object] = {
             "variable": variable,
             "households": int(view.n("household")),
@@ -4488,6 +4539,9 @@ class _TakeUpEngineRuns:
             local_take_up_batch_values,
             start_local_take_up_worker,
         )
+        from microcosm.build.us_runtime.target_compilation_pool import (
+            pool_report_record,
+        )
         from microcosm.build.worker_pool import WorkerPool
 
         batches = batch_plan.batches
@@ -4564,6 +4618,11 @@ class _TakeUpEngineRuns:
                 )
                 del result
             report = pool.report()
+        if self._report_pool is not None:
+            self._report_pool(
+                _TAKE_UP_POOL_NAMES[variable],
+                {"plan": plan.record(), "pool": pool_report_record(report)},
+            )
         collect_pass_garbage()
         # Each worker's peak: the largest of its batches' peaks (Anthony, 7
         # December 2026); None for a worker whose footprint cannot be read.
@@ -4806,6 +4865,7 @@ def _with_local_ssi_medicaid_take_up(
     workers: LocalMaterializeWorkerPlan | None = None,
     batch_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
     """Assign and gate ACS-row SSI and Medicaid take-up (microcosm#1022).
 
@@ -4822,7 +4882,9 @@ def _with_local_ssi_medicaid_take_up(
     ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install a
-    stand-in engine with it.
+    stand-in engine with it. With ``workers``, each engine run hands
+    ``report_pool`` its plan and, once its pool has closed, the pool's report
+    (:class:`_TakeUpEngineRuns`, tracker task 3.1 · 2).
     """
 
     started = time.time()
@@ -4832,6 +4894,7 @@ def _with_local_ssi_medicaid_take_up(
         workers=workers,
         batch_directory=batch_directory,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     ) as engine:
         try:
             frame, receipt = with_acs_local_ssi_medicaid_take_up(
@@ -5217,7 +5280,12 @@ def _local_materialize_workers(args):
     return plan
 
 
-def do_materialize(args) -> None:
+def do_materialize(
+    args, *, report_pool: Callable[[str, dict[str, object]], None] | None = None
+) -> None:
+    """The ``materialize`` stage. ``report_pool``, when given, receives each
+    of the stage's pools' plan and, once the pool has closed, its report
+    (``main`` sends them to telemetry, tracker task 3.1 · 2)."""
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -5340,6 +5408,7 @@ def do_materialize(args) -> None:
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        report_pool=report_pool,
     )
     del ssi_medicaid_targets
     ssi_medicaid["assignment_file"] = {
@@ -5406,6 +5475,7 @@ def do_materialize(args) -> None:
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
         chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        report_pool=report_pool,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
         gc.collect()
@@ -12639,6 +12709,35 @@ def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
     )
 
 
+def _report_local_pool(telemetry, pool_name: str, record: dict[str, object]) -> None:
+    """Send one of materialize's pools' record to telemetry, as progress of
+    the ``materialize`` stage, under :data:`LOCAL_POOL_DETAIL` with the
+    pool's name: its plan before its work starts, and its plan and the
+    pool's report once it has closed. The per-stage cost model's reader
+    takes each pool's reading from them (tracker task 3.1 · 2). The record
+    is run metadata: when telemetry cannot take it, the stage goes on with a
+    warning."""
+    message = (
+        f"Planned where the {pool_name} pool's work runs."
+        if record.get("pool") is None
+        else f"The {pool_name} pool finished."
+    )
+    try:
+        telemetry.transition_stage(
+            "materialize",
+            status="progress",
+            message=message,
+            **{LOCAL_POOL_DETAIL: {pool_name: record}},
+        )
+    except Exception as error:
+        print(
+            f"warning: the {pool_name} pool's record did not reach telemetry "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def _start_local_stage(telemetry, args, stage: str) -> None:
     """Start ``stage`` in the telemetry run.
 
@@ -13217,7 +13316,10 @@ def main(argv: list[str] | None = None) -> int:
             if "materialize" in args.stages:
                 _start_local_stage(telemetry, args, "materialize")
                 with _local_gate_shadow_stage(args, "materialize"):
-                    do_materialize(args)
+                    do_materialize(
+                        args,
+                        report_pool=functools.partial(_report_local_pool, telemetry),
+                    )
                 invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 _start_local_stage(telemetry, args, "calibrate")

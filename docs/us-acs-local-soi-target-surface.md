@@ -767,6 +767,12 @@ is `serial` (tracker task 2.5 · 1):
   `materialize_peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.
+  The plan records the most households of one batch as
+  `maximum_batch_size` (`--batch`). The chunks' pool and the SSI and
+  Medicaid take-up runs' pools also send their plan, and once closed their
+  report, to telemetry as progress of the `materialize` stage
+  (`local_pool_workers`), which the per-stage cost model reads
+  (`docs/us-stage-cost-model.md`, tracker task 3.1 · 2).
 
 ### SSI and Medicaid take-up runs in the worker pool
 

@@ -22,9 +22,9 @@ planner plans (below), keyed by:
 - the pipeline (`us_fiscal_refresh`, `us_puf_support_base`,
   `us_acs_multispine_staging`, `us_acs_local_release`);
 - the run kind (`release`, `dry_run`, `certification`, `build`);
-- the stage ID: the telemetry stage's, or the pool's planner stage name
-  (`post_export_scoring`, `pooled_target_compilation`, or an input run's
-  name);
+- the stage ID: the telemetry stage's, or the pool's name
+  (`post_export_scoring`, `pooled_target_compilation`, an input run's name,
+  or, in the local-area release, `materialize_chunks`);
 - the sample fraction the run built at (1.0 for a full-size run);
 - for a pooled stage, the batch band: up to 2,000 households (`up_to_2000`) or
   more (`over_2000`). A whole-file batch, or a batch size not known, counts as
@@ -40,12 +40,21 @@ architecture, CPU model, logical CPUs, total memory), the run's
   stage ran;
 - `main_process_peak`: the largest memory of the build's own process;
 - `worker_peak`: for a pooled stage, the largest memory any one worker reached;
+- `one_worker_peak`: the largest total, at one reading of the process tree,
+  of the build's own process and its largest child process at that reading:
+  what the build process and one worker held at the same moment (tracker task
+  3.1 · 2). It is never `main_process_peak` and `worker_peak` added up, which
+  may come from different moments. A stage with no child process counts the
+  build process alone. Pooled and other stages both have it;
 - `cpu_seconds`: user and system CPU time;
 - `wall_seconds`: elapsed time.
 
 A figure the run did not measure is `null`. The planner reads each figure as
 the largest over the kept readings, with the run it came from
 (`StageCost.figure`). Readings from every machine go into the same entry.
+
+The file's `schema_version` is 2: version 2 added `one_worker_peak` to every
+reading, and the loader refuses a version 1 file.
 
 An entry that no run has measured keeps no readings. Its `unmeasured` field
 says why. A stage the model has no entry for has not been measured either.
@@ -90,7 +99,14 @@ first of these that the run sent:
 One more source is not one of these fallbacks: `pool_report`, a worker
 pool's own report of the largest footprint it read from any worker
 (`peak_worker_memory_bytes`). It is the only source of the worker peak of
-the release build's target compilation and input-run pools (below).
+the release build's target compilation and input-run pools and of the
+local-area release build's pools (below).
+
+`one_worker_peak` has one source only, `stage_end_figures`: the figure
+`main_and_largest_child_peak_footprint_bytes`, which the build sends from
+tracker task 3.1 · 2 on. A stage whose figures predate it, or that sent no
+stage-end figures, has none. Heartbeats and events record the tree's total
+only, so they cannot give it.
 
 The tree holds the build's own process, so when the two peaks have the same
 measure the tree's peak is at least the process's. This matters for a base
@@ -176,6 +192,34 @@ certification run give none. A pool's report travels in one telemetry event,
 whose details the emitter drops above 8 KiB (`MAX_TELEMETRY_DETAILS_BYTES`),
 so a pool with many failed attempts listed may give none either.
 
+### The local-area release build's pools
+
+The local-area release build (`us_acs_local_release` / `build`) runs two
+steps of its `materialize` stage in worker pools (tracker tasks 2.5 · 1 and
+2.5 · 2), and from tracker task 3.1 · 2 on reports them as the release
+build's pools report:
+
+- `materialize_chunks`: the engine pass over the matrix's household chunks;
+- `december_ssi_amounts` and `medicaid_eligibility`: the SSI and Medicaid
+  take-up step's engine runs, over the donor households and then the ACS
+  households, under the names the release build gives the run of the same
+  pass.
+
+Each sends its plan before any batch file is written, and its plan and the
+pool's report once the pool has closed, as progress of the `materialize`
+stage under the detail `local_pool_workers`, by the pool's name. A plan that
+ran in the build process sends its plan only. Each pool gets pooled entries
+under the local-area release build, one per batch band, read as the release
+build's pools are read: the largest worker peak the pool's reports read, and
+the build process's, the tree's and `one_worker_peak` from the figures
+`materialize` sent when it ended, which cover all of the stage's work. Both
+pools' plans name their largest batch `maximum_batch_size`, the planner's
+key: `--batch` for the chunks, `--hh-chunk` for the take-up runs.
+
+The release build's pool details are read only in a release build's run,
+and `local_pool_workers` only in a local-area release build's run, so the two
+builds' pools of the same name never share an entry.
+
 ### Sample runs and household limits
 
 A run that builds on a sample of its households records its sample in its
@@ -242,9 +286,6 @@ These entries are unmeasured, with their reasons:
   and reported it since. Until one does, the pooled-stage planner (tracker
   task 2.6 · 2) plans post-export scoring with its interim figures (tracker
   decision 1.4 · 6).
-- the local-area release's five stages (`materialize`, `calibrate`, `qa`,
-  `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
-  during `materialize`.
 - target compilation's and the five input runs' pools
   (`pooled_target_compilation` and the runs' names), in both batch bands,
   added with tracker task 2.6 · 5, after the model was last refreshed.
@@ -255,12 +296,22 @@ These entries are unmeasured, with their reasons:
   with post-export scoring's interim figure (tracker decision 1.4 · 6), and
   the build process from its footprint when the stage starts.
 
+Tracker task 3.1 · 2 (16 December 2026) moved the file to version 2, with
+`one_worker_peak` `null` in every reading already held, and read the five
+local-area release runs of 4 and 5 December 2026, saved from the collector:
+one run of each of `materialize`, `calibrate`, `qa`, `finalize` and
+`package`, at commit `5e8944bfa`, on the same Mac. They sent heartbeats
+only, so their peaks are the tree's, from heartbeats, and none has a
+main-process peak or `one_worker_peak`. The collector held no US release or
+staging run newer than the seed's.
+
 The model has no entries for:
 
 - 5% runs: no sample build has reported yet;
 - Route A's steps that send no telemetry (prefetch, the preflight checks, the
   publisher's dry run);
-- the QRF targets inside the base's `primary_qrf_chain`.
+- the QRF targets inside the base's `primary_qrf_chain`;
+- the local-area release build's pools: no run has reported them yet.
 
 ## Refreshing it
 
@@ -269,6 +320,27 @@ reading. Each entry keeps its three newest runs, a run's new reading replaces
 its old one, and no entry is ever removed. The tool prints each figure that
 moved, then rewrites the model file in place for review and a commit. It only
 reads the collector.
+
+After the figures that moved, and in a dry run too, it prints which steps
+need more than 28 GiB with one worker, the US build memory project's limit
+for a step to fit a 32 GB machine (tracker task 3.1 · 2). For the model as refreshed, it lists
+each full-size step whose newest reading is above 28 GiB, largest first,
+with how the figure was counted, its run and its commit, and then how many
+steps are above 28 GiB, within it and unmeasured. The figure is:
+
+- the reading's `one_worker_peak`, the build process and its largest child
+  at one reading;
+- for a pooled step's reading without it, its `main_process_peak` plus its
+  `worker_peak`, marked as at most that much, since the two peaks may come
+  from different moments;
+- for any other reading without it, its `tree_peak`, marked as the whole
+  process tree.
+
+It judges each step's newest reading, not the largest of the three kept, so
+a step that a change brought under 28 GiB counts as within once a run after
+the change has measured it. A pooled step's entries for its two batch bands
+count as one step, at the larger. Dry runs' entries are left out, since a
+dry run runs a release's steps, and so are reduced-size runs' entries.
 
 ```bash
 export MICROCOSM_TELEMETRY_URL=https://<collector host>
