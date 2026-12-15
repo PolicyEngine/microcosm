@@ -1,0 +1,1 @@
+Order the US SNAP take-up fill by reported SPM-unit income relative to poverty and household liquid assets, using joint receipt rates from small SIPP households. Reported recipients keep their flags and state household targets stay the same.
