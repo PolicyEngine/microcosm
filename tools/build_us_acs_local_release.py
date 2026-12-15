@@ -8128,16 +8128,18 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
 #: donor carries. Add a donor's build ID by hand, and only after
-#: ``tools/check_us_donor_social_security.py`` passes on its published H5, which
-#: shows its PUF-support CPS reporters keep at least the benefit they reported,
-#: once the national rescale of each component is divided out; until then the
-#: release discloses the inherited erasure. That tool needs an H5
-#: that marks its PUF-support rows; any other donor needs other evidence. The
-#: national built at 12693b9db
-#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
-#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
-#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
-#: modelled on the erasing default.
+#: ``tools/check_us_donor_social_security.py`` passes on its published H5.
+#: A pass shows that no CPS reporter is erased in any role. Once the factors
+#: inferred from native reporters are divided out, each primary PUF copy's
+#: components cover its reported amount within tolerance. A pass does not
+#: show that #1186 ran, that tail copies keep their amounts, or that the
+#: components match the CPS split. Until the donor is registered the release
+#: discloses the inherited erasure. The tool needs an H5 that marks its
+#: PUF-support rows. Other donors need other evidence. The national build at
+#: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
+#: build-wide since its H5 marks no PUF-support rows. Of its weighted people
+#: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
+#: and 55.9% modelled on the erasing default.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
     {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
 )

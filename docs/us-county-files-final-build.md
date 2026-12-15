@@ -113,17 +113,21 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 - `donor_sparse_selection_training_set`: the donor manifest's microdata
   artifact. It holds only for a sparse selection, and drops for a dense
   full-row donor.
-- `social_security_cps_reporters_erased_inherited` (microcosm#1178): whether
-  the build's PUF-support records keep their CPS-reported Social Security,
-  which microcosm#1186 fixed where a national base is built. Run
+- `social_security_cps_reporters_erased_inherited` (microcosm#1178) covers
+  the erasure of CPS-reported Social Security that microcosm#1186 fixed
+  where a national base is built. Run
   `tools/check_us_donor_social_security.py` on the donor's published H5. If it
   passes (exit 0), add the donor's build ID to
-  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool; the limitation
+  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. The limitation
   drops only then, because the release reads that register and never runs the
-  check. The tool reads `inconclusive` (exit 1) when no primary PUF copy reports
-  Social Security, or when the native CPS records don't show the factor the
-  release applied to a component that a copy rests on. It refuses an H5 without
-  support-role columns (exit 2). In these cases the review needs other evidence.
+  check. Any definite fault in any role gives `fail` (exit 1). An erased
+  ASEC-only reporter is enough, and a short primary PUF copy fails even
+  alongside an undetermined one. Only when there are no definite faults can
+  the result be `inconclusive` (exit 1). This happens when no primary PUF copy
+  reports Social Security or when a primary's coverage is undetermined because
+  a required factor is unavailable or its unscaled total is non-finite. The tool
+  refuses an H5 without valid support-role metadata (exit 2). An inconclusive
+  result or a refusal calls for other evidence.
 
 ## 4. Steps
 

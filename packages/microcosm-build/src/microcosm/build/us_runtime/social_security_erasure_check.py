@@ -11,8 +11,9 @@ adds the donor to the ACS-local release tool's register by hand; no build calls
 it.
 
 A person reports Social Security on the CPS when ``SS_VAL > 0``, the rule #1186
-restores on; a missing or non-numeric ``SS_VAL`` is no report. Every person
-carries their household's weight. The check counts two things:
+restores on. A missing ``SS_VAL`` is no report. The check refuses non-numeric
+reports. Every person carries their household's weight. The check counts
+erased and short reporters.
 
 - **Erased reporters**, #1178's own count, in every support role (``asec`` for
   native records, ``puf_tax_detail`` for PUF-support copies, resolved by
@@ -31,21 +32,28 @@ the CPS-carried producer puts a reporter's ``SS_VAL`` in exactly one component.
 So the native reporters with one positive component show each factor, as that
 component over ``SS_VAL``. The check divides it out before it compares. An
 unscaled frame reads a factor of one. A component has no factor when no native
-reporter shows it or when they disagree beyond the tolerance; a primary copy
-whose coverage depends on such a component is **undetermined**, not short.
+reporter shows it, when they disagree beyond the tolerance, or when the factor
+is non-positive or non-finite. A primary copy with well-formed components is
+**undetermined** if coverage depends on a missing factor or its unscaled
+total is non-finite.
 
-The status is ``fail`` when a reporter is erased or short; otherwise
-``inconclusive`` when no primary PUF copy reports Social Security, so nothing
-shows whether #1186 ran, or when one is undetermined; otherwise ``pass``. A
-frame without valid support-role metadata raises instead. A pass shows that
-reporters keep at least the amount they reported, before the rescale. It does
-not show that the components equal the CPS split, which only the source frame
-could.
+An erased or short reporter gives ``fail``. With no such faults the result is
+``inconclusive`` if no primary PUF copy reports Social Security or if any is
+undetermined. Otherwise the result is ``pass``. A frame without valid support-role
+metadata raises instead.
 
-When ``age`` is present the payload adds the 65+ shares with CPS-reported and
-with modeled receipt. It holds counts, weighted totals and shares, and neither
-it nor an error message holds a record's value. Weighted totals use
-:func:`math.fsum`, so the payload does not depend on row order.
+A pass shows that no CPS reporter is erased in any role. Once the factors
+inferred from native reporters are divided out, each primary PUF copy's
+components cover its reported amount within tolerance. A pass does not show
+that #1186 ran, that tail copies keep their amounts, or that the components
+match the CPS split.
+
+The payload holds counts, weighted totals, factors and, when ``age`` is present,
+the 65+ shares with CPS-reported and modeled receipt. It contains no record
+IDs or row values. A cell with few records can still reveal a record's value,
+so the JSON follows the same access rules as its source H5. Error messages
+contain no record values. Weighted totals use :func:`math.fsum` so the payload
+does not depend on row order.
 """
 
 from __future__ import annotations
@@ -60,12 +68,12 @@ import pandas as pd
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
-    has_support_role_metadata,
     puf_tax_detail_clone_mask,
     support_role_series,
 )
 
 __all__ = [
+    "ErasureCheckError",
     "US_SOCIAL_SECURITY_COMPONENTS",
     "US_SOCIAL_SECURITY_ERASURE_CHECK_ID",
     "US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS",
@@ -103,6 +111,10 @@ US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS = (
 _ROLES = (BASE_ASEC_SUPPORT_CHANNEL, PUF_TAX_DETAIL_SUPPORT_CHANNEL)
 
 
+class ErasureCheckError(ValueError):
+    """A refusal that can be displayed without disclosing record values."""
+
+
 class _Frame(Protocol):
     def table(self, entity: str) -> pd.DataFrame: ...
 
@@ -115,12 +127,11 @@ def us_social_security_erasure_check(
 ) -> dict[str, Any]:
     """Count CPS Social Security reporters the microcosm#1178 erasure hit.
 
-    ``household_weights`` maps each household id (the index) to its weight;
-    every person takes their household's. Raises ``ValueError`` when a
-    required column is missing, when the support-role metadata is missing,
-    incomplete or inconsistent, when a weight is negative or not finite, when a
-    household id repeats, when a person's household has no weight, or when
-    ``SS_VAL`` or a component holds an infinity.
+    Each person takes their household's weight from ``household_weights``,
+    indexed by household ID. Raises ``ErasureCheckError`` for missing columns,
+    invalid support-role metadata, duplicate household IDs, missing or invalid
+    weights, non-numeric ``SS_VAL`` entries or infinities in ``SS_VAL`` or a
+    component.
     """
 
     missing = [
@@ -129,15 +140,9 @@ def us_social_security_erasure_check(
         if column not in person
     ]
     if missing:
-        raise ValueError(
+        raise ErasureCheckError(
             "The Social Security erasure check needs person columns "
             f"{list(US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS)}; missing {missing}."
-        )
-    if not has_support_role_metadata(person, entity="person"):
-        raise ValueError(
-            "The Social Security erasure check needs the person support-role "
-            "metadata (the support channel or clone index) to tell native CPS "
-            "records from PUF-support copies."
         )
     roles, primary = _support_roles(person)
     household_ids = person[_PERSON_HOUSEHOLD].to_numpy()
@@ -166,18 +171,25 @@ def us_social_security_erasure_check(
         components, reported, positive & native_single[:, None]
     )
     has_factor = np.isfinite(factors)
-    unscaled = np.divide(
-        components, factors, out=np.zeros_like(components), where=positive & has_factor
-    )
-    covered = well_formed & (
-        unscaled.sum(axis=1) >= reported * (1.0 - _RELATIVE_TOLERANCE)
+    with np.errstate(over="ignore"):
+        unscaled_total = np.divide(
+            components,
+            factors,
+            out=np.zeros_like(components),
+            where=positive & has_factor,
+        ).sum(axis=1)
+    finite = np.isfinite(unscaled_total)
+    covered = (
+        well_formed
+        & finite
+        & (unscaled_total >= reported * (1.0 - _RELATIVE_TOLERANCE))
     )
     undetermined = (
         primary
         & reporters
         & well_formed
         & ~covered
-        & (positive & ~has_factor).any(axis=1)
+        & (~finite | (positive & ~has_factor).any(axis=1))
     )
     short = primary & reporters & ~covered & ~undetermined
     reported_dollars = np.where(reporters, reported, 0.0) * weights
@@ -230,8 +242,9 @@ def us_social_security_erasure_check(
             "when a component is missing or negative or when the components, "
             "each divided by its factor, sum to less than SS_VAL. A "
             "component's factor is its dollars per SS_VAL dollar on the native "
-            "reporters that hold only that component; a reporter whose "
-            "coverage depends on a component without one is undetermined."
+            "reporters that hold only that component. A primary with valid "
+            "components is undetermined if coverage depends on a missing "
+            "factor or the unscaled total is non-finite."
         ),
         "relative_tolerance": _RELATIVE_TOLERANCE,
         "component_factors": {
@@ -260,9 +273,9 @@ def us_social_security_erasure_check_frame(frame: _Frame) -> dict[str, Any]:
     """Run :func:`us_social_security_erasure_check` at a frame's household weights."""
 
     household = frame.table("household")
-    values = np.asarray(frame.weights_for("household").values, dtype=np.float64)
+    values = frame.weights_for("household").values
     if len(values) != len(household):
-        raise ValueError(
+        raise ErasureCheckError(
             f"The frame holds {len(household)} households but "
             f"{len(values)} household weights."
         )
@@ -280,10 +293,14 @@ def _support_roles(person: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         )
     except ValueError:
         # The resolver's messages quote the offending channel and index values.
-        raise ValueError(
-            "The person support-role metadata is incomplete or inconsistent, so "
-            "the Social Security erasure check cannot tell native CPS records "
-            "from PUF-support copies. support_role_series names the fault."
+        raise ErasureCheckError(
+            "The person support-role metadata is incomplete or inconsistent. "
+            "Every row needs a nonblank support channel. Any clone index must "
+            "be a nonnegative integer that fits in int64. Legacy channels must "
+            f"be {BASE_ASEC_SUPPORT_CHANNEL!r} or {PUF_TAX_DETAIL_SUPPORT_CHANNEL!r} "
+            "and agree with the index if present (zero or positive, respectively). "
+            "On tables with a spine source ID, the channel names a source and "
+            "each row also needs a clone index and a non-null source ID."
         ) from None
 
 
@@ -291,15 +308,17 @@ def _person_weights(
     household_ids: np.ndarray, household_weights: pd.Series
 ) -> np.ndarray:
     if household_weights.index.has_duplicates:
-        raise ValueError("Household weights repeat a household id.")
+        raise ErasureCheckError("Household weights repeat a household id.")
     values = pd.to_numeric(household_weights, errors="coerce").to_numpy(
-        dtype=np.float64
+        dtype=np.float64, na_value=np.nan
     )
     if not np.isfinite(values).all() or (values < 0.0).any():
-        raise ValueError("Household weights must be finite and nonnegative.")
+        raise ErasureCheckError(
+            "household_weight must be numeric, finite and nonnegative."
+        )
     positions = household_weights.index.get_indexer(household_ids)
     if (positions < 0).any():
-        raise ValueError(
+        raise ErasureCheckError(
             f"{int((positions < 0).sum())} person(s) belong to a household "
             "with no weight."
         )
@@ -307,9 +326,13 @@ def _person_weights(
 
 
 def _finite_or_missing(values: pd.Series, column: str) -> np.ndarray:
-    numbers = pd.to_numeric(values, errors="coerce").to_numpy(dtype=np.float64)
+    numbers = pd.to_numeric(values, errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    if column == _REPORTED and (np.isnan(numbers) & values.notna().to_numpy()).any():
+        raise ErasureCheckError(f"{column} holds a non-numeric value.")
     if np.isinf(numbers).any():
-        raise ValueError(f"{column} holds an infinite value.")
+        raise ErasureCheckError(f"{column} holds an infinite value.")
     return numbers
 
 
@@ -319,14 +342,20 @@ def _component_factors(
     """Return each component's factor over ``SS_VAL`` and its evidence count.
 
     ``evidence`` marks, for each component, the native reporters who hold it
-    alone. The factor is missing when there are none or when they disagree.
+    alone. Only a positive, finite factor supported by agreeing reporters counts.
     """
 
     factors = np.full(components.shape[1], np.nan)
-    for index, rows in enumerate(evidence.T):
-        ratios = components[rows, index] / reported[rows]
-        if ratios.size and ratios.max() <= ratios.min() * (1.0 + _RELATIVE_TOLERANCE):
-            factors[index] = np.median(ratios)
+    with np.errstate(over="ignore", under="ignore"):
+        for index, rows in enumerate(evidence.T):
+            ratios = components[rows, index] / reported[rows]
+            if not ratios.size or ratios.max() > ratios.min() * (
+                1.0 + _RELATIVE_TOLERANCE
+            ):
+                continue
+            factor = np.median(ratios)
+            if 0.0 < factor < math.inf:
+                factors[index] = factor
     return factors, evidence.sum(axis=0)
 
 

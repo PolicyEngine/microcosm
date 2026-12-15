@@ -33,10 +33,12 @@ only the columns it needs, and prints no record value in an error.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import statistics
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -58,6 +60,8 @@ from microcosm.build.us_runtime.puf_support import (
 from microcosm.build.us_runtime.social_security_erasure_check import (
     US_SOCIAL_SECURITY_COMPONENTS,
     US_SOCIAL_SECURITY_ERASURE_CHECK_ID,
+    ErasureCheckError,
+    _component_factors,
     us_social_security_erasure_check,
     us_social_security_erasure_check_frame,
 )
@@ -65,9 +69,12 @@ from microcosm.build.us_runtime.support_provenance import support_role_series
 from microcosm.frame import Frame
 from test_support.microcosm_build.us_puf_support import _minimal_us_frame
 from test_support.paths import paths_for
+from tools.build_us_fiscal_refresh_release import (
+    US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES,
+    _with_social_security_component_value_repair,
+)
 
 _ROLES = ("asec", "puf_tax_detail")
-_TALLIES = ("people", "reporters", "erased_reporters")
 _WEIGHTED = ("weighted_people", "weighted_reported_dollars")
 _COMPONENTS = list(US_SOCIAL_SECURITY_COMPONENTS)
 
@@ -223,6 +230,32 @@ def test_restored_reporters_pass() -> None:
     )
 
 
+def test_passing_payload_omits_record_ids_and_person_values() -> None:
+    # Distinct markers for raw fields, separate from any computed totals.
+    person = _assembled(
+        _person(
+            [
+                (0, 0, 1_234.5, (2_469.0, 0.0, 0.0, 0.0), 72.25),
+                (0, 1, 3_456.5, (6_913.0, 123.25, 234.75, 345.5), 68.75),
+            ]
+        ),
+        channel="fixture-source",
+    ).assign(
+        person_id=[712345, 712346],
+        person_source_id=812345,
+        person_spine_source_id=912345,
+        person_household_id=612345,
+    )
+    payload = us_social_security_erasure_check(person, pd.Series({612345: 7.0}))
+    assert payload["passed"]
+    encoded = json.dumps(payload)
+    # Zeroes and ones also occur as counts and shares.
+    for column in person:
+        for value in person[column]:
+            if value not in (0, 1):
+                assert str(value) not in encoded
+
+
 # The factors the release applied to two published files ran from 0.611 to 1.711.
 @pytest.mark.parametrize(
     "factors", [(1.0, 1.0, 1.0, 1.0), (1.126, 1.711, 0.611, 0.9), (1e3, 1e-3, 1.0, 7.0)]
@@ -298,6 +331,68 @@ def test_a_copy_resting_on_an_unknown_factor_is_undetermined(natives, factor) ->
     assert payload["status"] == ("inconclusive" if factor is None else "pass")
 
 
+def test_zero_factor_is_missing() -> None:
+    factors, _ = _component_factors(
+        np.array([[0.0]]), np.array([3.0]), np.array([[True]])
+    )
+    assert np.isnan(factors[0])
+
+
+@pytest.mark.parametrize(
+    ("report", "native", "primary", "factor"),
+    [
+        (3.0, 5e-324, 5e-324, None),  # The inferred ratio rounds to zero.
+        (5e-324, 1.0, 1.0, None),  # The ratio overflows.
+        (1.0, 5e-324, 1.0, 5e-324),  # Only unscaled coverage overflows.
+    ],
+)
+def test_unusable_factor_or_coverage_is_undetermined(
+    report, native, primary, factor
+) -> None:
+    person = _person(
+        [
+            (0, 0, report, (native, 0.0, 0.0, 0.0), 70.0),
+            (1, 1, 900.0, (primary, 0.0, 0.0, 0.0), 70.0),
+        ]
+    )
+    payload = us_social_security_erasure_check(person, _weights([1.0, 2.0]))
+
+    assert (
+        payload["component_factors"]["social_security_retirement"]["factor"] == factor
+    )
+    assert payload["primary_puf_copies"]["undetermined_reporters"]["records"] == 1
+    assert payload["primary_puf_copies"]["short_reporters"] == _NONE
+    assert payload["status"] == "inconclusive"
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_primary_totals_exclude_tail_copies_and_negative_reports(scale) -> None:
+    rows = [
+        (0, 1, 900.0, (0.0, 0.0, 0.0, 900.0), 70.0),
+        (1, 1, 50.0, (50.0, 0.0, 0.0, 0.0), 70.0),
+        (2, 0, 500.0, (500.0, 0.0, 0.0, 0.0), 70.0),
+        (2, 2, 200.0, (200.0, 0.0, 0.0, 0.0), 70.0),
+        (2, 1, -100.0, (0.0, 0.0, 0.0, 0.0), 70.0),
+    ]
+    payload = us_social_security_erasure_check(
+        _person(rows), _weights([2.0, 4.0, 1.0]) * scale
+    )
+    primary = payload["primary_puf_copies"]
+    assert primary["reporters"] == {
+        "records": 2,
+        "households": 2,
+        "weighted_people": 6.0 * scale,
+        "weighted_reported_dollars": 2_000.0 * scale,
+    }
+    assert primary["undetermined_reporters"] == {
+        "records": 1,
+        "households": 1,
+        "weighted_people": 2.0 * scale,
+        "weighted_reported_dollars": 1_800.0 * scale,
+    }
+    assert payload["status"] == "inconclusive"
+
+
 def test_an_unknown_factor_matters_only_when_coverage_rests_on_it() -> None:
     natives = [(1, 0, 500.0, (250.0, 0.0, 0.0, 0.0), 70.0)]
     covered = (0, 1, 900.0, (450.0, 0.0, 0.0, 5.0), 70.0)
@@ -319,7 +414,7 @@ def test_an_unknown_factor_matters_only_when_coverage_rests_on_it() -> None:
     assert payload["status"] == "fail"
 
 
-def test_only_a_primary_copy_shows_whether_1186_ran() -> None:
+def test_only_primary_copies_must_cover_the_reported_amount() -> None:
     # #1186 restores clone index 1 and no other, so an intact tail copy (index
     # 2) is no evidence, and a tail shortfall is not its failure.
     intact_tail = [(0, 2, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0)]
@@ -420,8 +515,9 @@ def test_age_is_optional_and_an_empty_band_has_no_share() -> None:
                 ),
                 w,
             ),
-            "support-role metadata",
+            "support-role metadata.*support channel",
         ),
+        (lambda p, w: (p.drop(columns="person_support_channel"), w), "support channel"),
         (lambda p, w: (p, w.where(w.index != 100, -1.0)), "finite and nonnegative"),
         (lambda p, w: (p, w.where(w.index != 100, np.nan)), "finite and nonnegative"),
         (lambda p, w: (p, w.drop(index=101)), "household with no weight"),
@@ -449,7 +545,7 @@ def test_age_is_optional_and_an_empty_band_has_no_share() -> None:
 def test_malformed_inputs_fail_closed(mutate, message: str) -> None:
     person, weights = mutate(_person(_EXAMPLE), _weights([1.0, 1.0, 1.0]))
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ErasureCheckError, match=message):
         us_social_security_erasure_check(person, weights)
 
 
@@ -457,7 +553,7 @@ def test_inconsistent_legacy_roles_fail_closed() -> None:
     person = _person(_EXAMPLE)
     person.loc[0, "person_support_clone_index"] = 1
 
-    with pytest.raises(ValueError, match="inconsistent"):
+    with pytest.raises(ErasureCheckError, match="inconsistent"):
         us_social_security_erasure_check(person, _weights([1.0, 1.0, 1.0]))
 
 
@@ -481,7 +577,7 @@ def test_role_errors_hold_no_record_value(corrupt) -> None:
     with pytest.raises(ValueError):
         support_role_series(person, entity="person")
 
-    with pytest.raises(ValueError, match="support-role metadata") as caught:
+    with pytest.raises(ErasureCheckError, match="support-role metadata") as caught:
         us_social_security_erasure_check(person, _weights([1.0, 1.0, 1.0]))
 
     assert "8675309" not in str(caught.value)
@@ -680,24 +776,14 @@ def test_power_of_two_weight_scaling_scales_only_weighted_totals(
     base = us_social_security_erasure_check(person, _weights(weights))
     scaled = us_social_security_erasure_check(person, _weights(weights) * factor)
 
-    assert scaled["status"] == base["status"]
-    assert scaled["weighted_people"] == base["weighted_people"] * factor
-    for role in _ROLES:
-        for tally in _TALLIES:
-            before = base["by_support_role"][role][tally]
-            after = scaled["by_support_role"][role][tally]
-            assert after["records"] == before["records"]
-            assert after["households"] == before["households"]
+    base["weighted_people"] *= factor
+    for band in base["aged_65_plus"].values():
+        band["weighted_people"] *= factor
+    for group in (*base["by_support_role"].values(), base["primary_puf_copies"]):
+        for tally in group.values():
             for field in _WEIGHTED:
-                assert after[field] == before[field] * factor
-        assert (
-            scaled["aged_65_plus"][role]["cps_reported_receipt_share"]
-            == (base["aged_65_plus"][role]["cps_reported_receipt_share"])
-        )
-        assert (
-            scaled["aged_65_plus"][role]["modeled_receipt_share"]
-            == (base["aged_65_plus"][role]["modeled_receipt_share"])
-        )
+                tally[field] *= factor
+    assert scaled == base
 
 
 @settings(max_examples=150, deadline=None)
@@ -771,16 +857,32 @@ def _finalize(frame: Frame, predictions: np.ndarray) -> Frame:
     )
 
 
-def _rescale(frame: Frame, targets) -> Frame:
-    """The release's national rescale: one factor a component, target over total."""
+def _rescale_with_native_support(frame: Frame, targets) -> Frame:
+    """Give the release rescale one extra native reporter per component."""
 
     person = frame.table("person")
-    weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
-    for component, target in zip(_COMPONENTS, targets, strict=True):
-        total = float((person[component].to_numpy(dtype=np.float64) * weights).sum())
-        if total > 0.0:
-            person[component] = person[component] * (target / total)
-    return frame
+    native = person.loc[person["person_support_clone_index"] == 0]
+    support = native.iloc[[0] * len(_COMPONENTS)].copy()
+    support["person_id"] = person["person_id"].max() + np.arange(1, 5)
+    support["person_source_id"] = support["person_id"]
+    support["SS_VAL"] = 500.0
+    support[_COMPONENTS] = 500.0 * np.eye(4)
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = pd.concat([person, support], ignore_index=True)
+    supported = Frame(
+        tables,
+        frame.schema,
+        {"household": frame.weights_for("household")},
+        pd.concat([frame.strata, frame.strata.loc[support.index]], ignore_index=True),
+    )
+    specs = [
+        SimpleNamespace(metadata={"target_role": role}, value=target)
+        for role, target in zip(
+            US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES, targets, strict=True
+        )
+    ]
+    repaired, _ = _with_social_security_component_value_repair(supported, specs)
+    return repaired
 
 
 # The CPS-carried producer puts a reporter's SS_VAL in exactly one component.
@@ -801,7 +903,7 @@ _puf_prediction = st.tuples(*(st.integers(0, 100_000) for _ in range(4)))
 )
 def test_finalizer_with_1186_never_fails_the_check(cps, predictions, targets) -> None:
     components = np.asarray(cps, dtype=np.float64)
-    result = _rescale(
+    result = _rescale_with_native_support(
         _finalize(
             _recipient_frame(components), np.asarray(predictions, dtype=np.float64)
         ),
@@ -812,8 +914,8 @@ def test_finalizer_with_1186_never_fails_the_check(cps, predictions, targets) ->
 
     reporters = int((components.sum(axis=1) > 0).sum())
     assert payload["status"] == ("pass" if reporters else "inconclusive")
-    for role in _ROLES:
-        assert payload["by_support_role"][role]["reporters"]["records"] == reporters
+    for role, count in (("asec", reporters + 4), ("puf_tax_detail", reporters)):
+        assert payload["by_support_role"][role]["reporters"]["records"] == count
         assert payload["by_support_role"][role]["erased_reporters"]["records"] == 0
 
 
@@ -858,7 +960,7 @@ def test_finalizer_without_1186_leaves_a_positive_shortfall(
         lambda *args, **kwargs: None,
     )
 
-    result = _rescale(
+    result = _rescale_with_native_support(
         _finalize(frame, np.tile([400.0, 0.0, 0.0, 0.0], (2, 1))), [target] * 4
     )
     person = result.table("person")
@@ -890,8 +992,27 @@ def test_frame_entry_point_refuses_misaligned_weights() -> None:
 
             return _W()
 
-    with pytest.raises(ValueError, match="household weights"):
+    with pytest.raises(ErasureCheckError, match="household weights"):
         us_social_security_erasure_check_frame(Misaligned())
+
+
+@pytest.mark.parametrize("column", ["household_weight", "SS_VAL"])
+def test_frame_refuses_malformed_numbers_without_quoting_them(column, capsys) -> None:
+    frame = _recipient_frame(np.zeros((3, 4)))
+    weights = frame.weights_for("household").values
+    if column == "household_weight":
+        weights = np.full(len(weights), _SENTINEL)
+    else:
+        frame.table("person")[column] = _SENTINEL
+    malformed = SimpleNamespace(
+        table=frame.table, weights_for=lambda entity: SimpleNamespace(values=weights)
+    )
+
+    with pytest.raises(ErasureCheckError, match=column) as caught:
+        us_social_security_erasure_check_frame(malformed)
+
+    printed = capsys.readouterr()
+    assert _SENTINEL not in str(caught.value) + printed.out + printed.err
 
 
 # --- the donor CLI ------------------------------------------------------------
@@ -929,32 +1050,160 @@ _INTACT = [
 ]
 
 
-def _write_h5(path: Path, person: pd.DataFrame, person_format: str = "table") -> Path:
+def _write_h5(
+    path: Path,
+    person: pd.DataFrame,
+    person_format: str = "table",
+    *,
+    household: pd.DataFrame | None = None,
+    household_format: str = "table",
+) -> Path:
+    if household is None:
+        household = _household([10.0, 20.0, 40.0])
     with pd.HDFStore(path, mode="w") as store:
         store.put("person", person, format=person_format)
-        store.put("household", _household([10.0, 20.0, 40.0]), format="table")
+        store.put("household", household, format=household_format)
     return path
 
 
 @requires_pytables
-@pytest.mark.parametrize("alias", ["same", "hard link", "symbolic link"])
+@pytest.mark.parametrize(
+    "alias", ["same", "missing parent", "hard link", "symbolic link"]
+)
 def test_cli_never_writes_over_the_h5_it_reads(
-    tmp_path: Path, capsys, alias: str
+    tmp_path: Path, capsys, monkeypatch, alias: str
 ) -> None:
+    cli = _load_cli()
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
     before = path.read_bytes()
+    digest = hashlib.sha256(before).hexdigest()
     out = tmp_path / "out.json"
     if alias == "same":
-        out = tmp_path / "." / "donor.h5"
+        out = path
+    elif alias == "missing parent":
+        out = tmp_path / "new" / ".." / "donor.h5"
     elif alias == "hard link":
         out.hardlink_to(path)
     else:
         out.symlink_to(path)
 
-    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+    monkeypatch.setattr(
+        cli, "_load_release_h5", lambda path: pytest.fail("read the donor")
+    )
+    assert cli.main([str(path), "--out", str(out)]) == 2
 
     assert path.read_bytes() == before
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    assert not (tmp_path / "new").exists()
     assert "is the H5 being checked" in capsys.readouterr().err
+
+
+@requires_pytables
+def test_cli_rechecks_the_open_output_before_truncation(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cli = _load_cli()
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    before = path.read_bytes()
+    out = tmp_path / "check.json"
+    load = cli._load_release_h5
+
+    def link_after_read(source):
+        result = load(source)
+        out.hardlink_to(source)
+        return result
+
+    monkeypatch.setattr(cli, "_load_release_h5", link_after_read)
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    assert "is the H5 being checked" in capsys.readouterr().err
+    assert path.read_bytes() == before
+    assert hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(before).digest()
+
+
+@requires_pytables
+def test_cli_refuses_a_directory_as_output(tmp_path: Path, capsys, monkeypatch) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    monkeypatch.chdir(tmp_path)
+    assert _load_cli().main([str(path), "--out", "."]) == 2
+    printed = capsys.readouterr()
+    assert printed.err.startswith("NOT CHECKED: ")
+    assert "Traceback" not in printed.err
+    assert not printed.out
+
+
+@requires_pytables
+def test_cli_refuses_fixed_household_table(tmp_path: Path, capsys) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT), household_format="fixed")
+    assert _load_cli().main([str(path)]) == 2
+    assert (
+        "NOT CHECKED: 'household' is not stored in table format"
+        in capsys.readouterr().err
+    )
+
+
+@requires_pytables
+@pytest.mark.parametrize("column", ["household_weight", "SS_VAL"])
+def test_cli_refuses_malformed_numbers_without_quoting_them(
+    tmp_path: Path, capsys, column: str
+) -> None:
+    person = _person(_INTACT)
+    household = _household([10.0, 20.0, 40.0])
+    table = household if column == "household_weight" else person
+    table[column] = _SENTINEL
+    path = _write_h5(tmp_path / "donor.h5", person, household=household)
+    assert _load_cli().main([str(path)]) == 2
+    printed = capsys.readouterr()
+    assert printed.err.startswith("NOT CHECKED: ")
+    assert _SENTINEL not in printed.err + printed.out
+
+
+@requires_pytables
+def test_cli_passes_raw_weights_to_the_check(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cli = _load_cli()
+    household = _household([1.0]).assign(household_weight=_SENTINEL)
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT[:1]), household=household)
+    # The shared deny-list check also converts weights. Exercise the loader
+    # separately so that an earlier conversion failure cannot mask a leak.
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(cli, "refuse_denied_pool_h5", lambda path, consumer: digest)
+    assert cli.main([str(path)]) == 2
+    printed = capsys.readouterr()
+    assert "household_weight" in printed.err
+    assert _SENTINEL not in printed.err + printed.out
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    ("step", "exception"),
+    [
+        ("reading the H5", ValueError),
+        ("checking it", KeyError),
+        ("writing the output", TypeError),
+    ],
+)
+def test_cli_redacts_unexpected_errors(
+    tmp_path: Path, monkeypatch, capsys, step: str, exception
+) -> None:
+    cli = _load_cli()
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    out = tmp_path / "check.json"
+
+    def unexpected(*args, **kwargs):
+        raise exception(_SENTINEL)
+
+    if step == "reading the H5":
+        monkeypatch.setattr(cli, "_load_release_h5", unexpected)
+    elif step == "checking it":
+        monkeypatch.setattr(cli, "us_social_security_erasure_check", unexpected)
+    else:
+        monkeypatch.setattr(cli, "json", SimpleNamespace(dumps=unexpected))
+    assert cli.main([str(path), "--out", str(out)]) == 2
+    printed = capsys.readouterr()
+    assert printed.err == f"NOT CHECKED: {exception.__name__} while {step}\n"
+    assert not printed.out
+    assert not out.exists()
 
 
 @requires_pytables
@@ -969,14 +1218,14 @@ def test_cli_refuses_a_denied_file_before_opening_it(
         raise ValueError("denied publication")
 
     def opened(*args, **kwargs):
-        raise AssertionError("opened a denied file")
+        pytest.fail("opened a denied file")
 
     monkeypatch.setattr(cli, "refuse_denied_pool_h5", refuse)
     monkeypatch.setattr(cli.pd, "HDFStore", opened)
     out = tmp_path / "check.json"
 
     assert cli.main([str(path), "--out", str(out)]) == 2
-    assert "denied publication" in capsys.readouterr().err
+    assert capsys.readouterr().err == "NOT CHECKED: ValueError while reading the H5\n"
     assert not out.exists()
 
 
@@ -1000,7 +1249,7 @@ def test_cli_refuses_a_file_that_changes_during_the_read(
     out = tmp_path / "check.json"
 
     assert cli.main([str(path), "--out", str(out)]) == 2
-    assert "changed while being read" in capsys.readouterr().err
+    assert capsys.readouterr().err == "NOT CHECKED: ValueError while reading the H5\n"
     assert not out.exists()
 
 
@@ -1109,7 +1358,7 @@ def test_cli_checks_a_release_h5_and_exits_on_its_status(tmp_path: Path) -> None
     cli = _load_cli()
     person = _person(_EXAMPLE).assign(employment_income=0.0)
     path = _write_h5(tmp_path / "populace_us_2024.h5", person)
-    out = tmp_path / "check.json"
+    out = tmp_path / "reports" / "check.json"
 
     assert cli.main([str(path), "--out", str(out), "--label", "fixture"]) == 1
 

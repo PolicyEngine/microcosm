@@ -8,10 +8,17 @@ read. ``--out`` may not name the H5 itself, through a link or otherwise. The
 fiscal release's target cache file holds target rows and weights but no person
 table, so the check reads release H5s only.
 
-The JSON names the source (its path, SHA-256 and the optional label) and holds
-counts, weighted totals, the 65+ receipt shares and the factor the release
-applied to each component. Neither it nor an error message holds a record's
-value.
+A pass shows that no CPS reporter is erased in any role. Once the factors
+inferred from native reporters are divided out, each primary PUF copy's
+components cover its reported amount within tolerance. A pass does not show
+that #1186 ran, that tail copies keep their amounts, or that the components
+match the CPS split.
+
+The JSON names the source (path, SHA-256 and optional label) and holds counts,
+weighted totals, 65+ receipt shares and inferred factors. It contains no record
+IDs or row values. A cell with few records can still reveal a record's value,
+so the JSON follows the same access rules as its source H5. Error messages
+contain no record values.
 
 The exit status is 0 when the check passes, 1 when it fails or reads
 inconclusive, and 2 when the file is refused or cannot be checked, so a script
@@ -28,12 +35,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.h5_io import (
@@ -42,6 +49,7 @@ from microcosm.build.us_runtime.h5_io import (
 )
 from microcosm.build.us_runtime.social_security_erasure_check import (
     US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS,
+    ErasureCheckError,
     us_social_security_erasure_check,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -76,55 +84,69 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    step = "reading the H5"
     try:
         _refuse_output_over_source(args.source, args.out)
         person, weights, source = _load_release_h5(args.source)
+        step = "checking it"
         if args.label:
             source["label"] = args.label
         payload = {
             "source": source,
             **us_social_security_erasure_check(person, weights),
         }
-    except (KeyError, OSError, RuntimeError, ValueError) as error:
+        step = "writing the output"
+        if args.out is not None:
+            _write_output(args.source, args.out, json.dumps(payload, indent=2) + "\n")
+        print(_summary_line(payload))
+    except (ErasureCheckError, OSError) as error:
         print(f"NOT CHECKED: {error}", file=sys.stderr)
         return 2
-    text = json.dumps(payload, indent=2, sort_keys=False) + "\n"
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text)
-    print(_summary_line(payload))
+    except Exception as error:
+        # Library exceptions can quote values, even during the deny-list check.
+        print(f"NOT CHECKED: {type(error).__name__} while {step}", file=sys.stderr)
+        return 2
     return 0 if payload["passed"] else 1
 
 
 def _refuse_output_over_source(source: Path, out: Path | None) -> None:
     """Refuse an output path that is the source, through a link or otherwise."""
 
-    if out is not None and out.exists() and out.samefile(source):
-        raise ValueError(f"--out {out} is the H5 being checked.")
+    if out is not None and (
+        os.path.realpath(out) == os.path.realpath(source)
+        or (out.exists() and out.samefile(source))
+    ):
+        raise ErasureCheckError(f"--out {out} is the H5 being checked.")
+
+
+def _write_output(source: Path, out: Path, text: str) -> None:
+    """Check the opened file before truncation in case the path changed."""
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        if os.path.samestat(os.fstat(fd), os.stat(source)):
+            raise ErasureCheckError(f"--out {out} is the H5 being checked.")
+        os.ftruncate(fd, 0)
+        output.write(text)
 
 
 def _load_release_h5(path: Path) -> tuple[pd.DataFrame, pd.Series, dict[str, Any]]:
     sha256 = refuse_denied_pool_h5(path, consumer=_CONSUMER)
     with pd.HDFStore(path, mode="r") as store:
-        available = _hdf_columns(store, "person")
+        available = _hdf_columns(
+            store, "person", US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS
+        )
+        household_columns = ["household_id", "household_weight"]
+        _hdf_columns(store, "household", household_columns)
         wanted = [
             *US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS,
             *(c for c in _OPTIONAL_PERSON_COLUMNS if c in available),
         ]
-        missing = [
-            c for c in US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS if c not in available
-        ]
-        if missing:
-            raise ValueError(f"{path} has no person column(s) {missing}.")
         person = store.select("person", columns=wanted)
-        household = store.select(
-            "household", columns=["household_id", "household_weight"]
-        )
+        household = store.select("household", columns=household_columns)
     assert_h5_unchanged(path, sha256, consumer=_CONSUMER)
-    weights = pd.Series(
-        household["household_weight"].to_numpy(dtype=np.float64),
-        index=household["household_id"].to_numpy(),
-    )
+    weights = household.set_index("household_id")["household_weight"]
     return (
         person,
         weights,
@@ -137,13 +159,17 @@ def _load_release_h5(path: Path) -> tuple[pd.DataFrame, pd.Series, dict[str, Any
     )
 
 
-def _hdf_columns(store: pd.HDFStore, key: str) -> list[str]:
+def _hdf_columns(store: pd.HDFStore, key: str, required: Sequence[str]) -> list[str]:
     storer = store.get_storer(key)
     if not storer.is_table:
-        raise ValueError(
-            f"{key!r} is not stored in table format; cannot select columns."
+        raise ErasureCheckError(
+            f"{key!r} is not stored in table format. Cannot select columns."
         )
-    return [str(column) for column in storer.attrs.non_index_axes[0][1]]
+    available = [str(column) for column in storer.attrs.non_index_axes[0][1]]
+    missing = [column for column in required if column not in available]
+    if missing:
+        raise ErasureCheckError(f"{store.filename} has no {key} column(s) {missing}.")
+    return available
 
 
 def _summary_line(payload: dict[str, Any]) -> str:
