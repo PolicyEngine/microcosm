@@ -184,14 +184,24 @@ def us_scoped_gate_manifest(
 def us_gate_scope_digests(
     scope: str, registry: Mapping[str, GateBinding]
 ) -> dict[str, str]:
-    """The scope's three pinned digests, as its run would attest them."""
+    """The scope's three pinned digests, as its run would attest them.
 
+    The digests do not depend on a run's conditions, so the run states each
+    condition the scope's entries apply under as true.
+    """
+
+    gates = us_scoped_gate_manifest(scope)
     run = GateBatteryRun(
-        us_scoped_gate_manifest(scope),
+        gates,
         release_id="us-gate-scope-digest-derivation",
         report_path=Path(os.devnull),
         release_candidate=False,
         registry=registry,
+        conditions={
+            entry.applies_when.condition: True
+            for entry in gates.gates
+            if entry.applies_when is not None
+        },
     )
     return {
         "gates_manifest_sha256": run.gates_manifest_sha256,

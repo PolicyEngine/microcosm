@@ -1103,7 +1103,8 @@ def assign_target_roles(
     """Hold out whole state/concept-family blocks to prevent sibling leakage.
 
     The shared :func:`microcosm.build.target_holdouts.assign_holdout_roles`
-    runs the declared county pass over the county rows (microcosm#1728).
+    runs the declared county pass over the county rows (microcosm#1728). Its
+    cap holds at most one family of each state (microcosm#1982).
     """
 
     return target_holdouts.assign_holdout_roles(
