@@ -84,9 +84,12 @@ Solve parameters are per-run overrides of the declared doctrine. Since the
 1,500 epochs, `loss_family_equal`, learning rate 0.02, seed 0, so a doctrine run
 passes no solve flags and records no overrides. `loss_family_equal` (María's
 ruling of 2026-11-25, microcosm#1710) is `family_equal` over loss families: a
-row's loss family is its register family, except that DWP's Universal Credit
-family splits into award bands, composition, and housing with the single-row
-tables (`UK_NATIONAL_LOSS_FAMILIES`). `--target-weight-rule family_equal` or
+row's loss family is its register family, unless the UK declaration
+(`UK_LOSS_FAMILIES` in `uk_runtime/loss_families.py`) lists its contract
+target under a loss family. DWP's Universal Credit family splits into award
+bands, composition, and housing with the single-row tables; HMRC's SPI family
+splits into its eight income sources, and Scotland's two property rows join
+the property source. `--target-weight-rule family_equal` or
 `uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses

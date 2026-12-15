@@ -271,7 +271,13 @@ def _size_solve_modules() -> tuple[object, ...]:
     import microcosm.calibrate.geography_constants as geography_constants
     import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
 
-    from . import local_doctrine, local_targets, national_doctrine, target_weights
+    from . import (
+        local_doctrine,
+        local_targets,
+        loss_families,
+        national_doctrine,
+        target_weights,
+    )
 
     return (
         target_weights,
@@ -280,8 +286,9 @@ def _size_solve_modules() -> tuple[object, ...]:
         national_doctrine,
         geography_constants,
         # target_weights and national_doctrine compute every weight with the
-        # shared rules (microcosm#1729).
+        # shared rules (microcosm#1729), on the loss families the UK declares.
         calibrate_target_loss_rules,
+        loss_families,
     )
 
 

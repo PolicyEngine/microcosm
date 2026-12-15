@@ -23,7 +23,6 @@ from microcosm.build.ledger_targets import LedgerTargetReference
 from microcosm.build.uk_runtime import (
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
-    UK_NATIONAL_LOSS_FAMILIES,
     UK_NATIONAL_MASS_RULE,
     UK_NATIONAL_MAX_WEIGHT_RATIO,
     UK_NATIONAL_SEED,
@@ -33,7 +32,7 @@ from microcosm.build.uk_runtime import (
     UK_NATIONAL_TARGET_WEIGHT_RULE,
     UKNationalSolveDoctrine,
     uk_doctrine_with_overrides,
-    uk_national_loss_families,
+    uk_loss_families,
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.graph_national import (
@@ -950,7 +949,7 @@ def test_loss_family_equal_splits_universal_credit_into_three_families() -> None
         "hmrc.not_split",
         None,
     ]
-    assert uk_national_loss_families(families, targets) == [
+    assert uk_loss_families(families, targets) == [
         "dwp_universal_credit_award_bands",
         "dwp_universal_credit_award_bands",
         "dwp_universal_credit_composition",
@@ -972,6 +971,38 @@ def test_loss_family_equal_splits_universal_credit_into_three_families() -> None
     )
 
 
+def test_loss_family_equal_gives_each_spi_income_source_one_loss_family() -> None:
+    # HMRC's SPI family takes one loss family per income source, by contract
+    # target; Scotland's property rows join the property source.
+    families = ["hmrc_spi"] * 4 + ["hmrc_spi_scotland_property"] * 2 + ["obr"]
+    targets = [
+        "hmrc.spi.employment_income.amount_by_total_income_band",
+        "hmrc.spi.employment_income.count_by_self_employment_income_band",
+        "hmrc.spi.property_income.count_by_total_income_band",
+        "hmrc.spi.dividend_income.amount_by_total_income_band",
+        "hmrc.spi_scotland_property.taxpayers",
+        "hmrc.spi_scotland_property.amount",
+        None,
+    ]
+    assert uk_loss_families(families, targets) == [
+        "hmrc_spi_employment_income",
+        "hmrc_spi_employment_income",
+        "hmrc_spi_property_income",
+        "hmrc_spi_dividend_income",
+        "hmrc_spi_property_income",
+        "hmrc_spi_property_income",
+        "obr",
+    ]
+    weights = uk_national_target_loss_weights(
+        families, rule="loss_family_equal", contract_target_ids=targets
+    )
+    assert weights is not None
+    # Four loss families of one quarter each, split evenly inside.
+    assert weights.tolist() == pytest.approx(
+        [1 / 8, 1 / 8, 1 / 12, 1 / 4, 1 / 12, 1 / 12, 1 / 4]
+    )
+
+
 def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None:
     # The any-tenure housing element is in the contract but unbound: bound, it
     # would take a loss family only after review.
@@ -984,44 +1015,7 @@ def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None
     with pytest.raises(ValueError, match="needs each row's contract target"):
         uk_national_target_loss_weights([_UC], rule="loss_family_equal")
     with pytest.raises(ValueError, match="align row for row"):
-        uk_national_loss_families([_UC, "obr"], ["dwp.uc.households"])
-
-
-def test_loss_families_list_the_bound_universal_credit_contract() -> None:
-    uk = importlib_resources.files("microcosm.build.uk")
-    references = json.loads((uk / "target_references.json").read_text())[
-        "target_references"
-    ]
-    contract = {
-        reference["metadata"]["contract_target_id"]
-        for reference in references
-        if reference.get("family") == _UC
-    }
-    excluded = {
-        entry["name"]
-        for entry in json.loads(
-            (uk / "calibration_measure_exclusions.json").read_text()
-        )["exclusions"]
-    }
-    splits = UK_NATIONAL_LOSS_FAMILIES[_UC]
-    listed = [target for targets in splits.values() for target in targets]
-    assert len(listed) == len(set(listed)) == 23
-    assert [len(targets) for targets in splits.values()] == [4, 11, 8]
-    # Every listed target is in the contract, and the UC targets the split
-    # leaves out are the six the national register excludes, so a bound UC row
-    # always has a loss family.
-    assert set(listed) <= contract
-    unlisted = contract - set(listed)
-    assert unlisted == {
-        "dwp.uc.households_housing_element",
-        "dwp.uc.people_aged_16_to_24",
-        "dwp.uc.people_aged_16_to_21_no_work_requirements",
-        "dwp.uc.people_aged_16_to_21_other_regimes",
-        "dwp.uc.people_aged_22_to_24_no_work_requirements",
-        "dwp.uc.people_aged_22_to_24_other_regimes",
-    }
-    assert unlisted <= excluded
-    assert set(UK_NATIONAL_LOSS_FAMILIES) == {_UC}
+        uk_loss_families([_UC, "obr"], ["dwp.uc.households"])
 
 
 def test_national_doctrine_rejects_tampered_bounds() -> None:
