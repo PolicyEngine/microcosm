@@ -451,11 +451,16 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: Measured again for the merge of main with microcosm#2121 (``6b54872b03cb``
 #: and ``5b1679e322d0`` before): the income tax after credits rows take Form
 #: 1040 line 22. No count moves.
+#: Measured again when each district population row became the sum of the
+#: district's ACS 2024 age bands as they nest in its state's age groups (the
+#: ruling of 15 December 2026 on microcosm#2036; ``9a1eed07ca05`` and
+#: ``3da4c6aa754c`` before): the 436 district rows' values and sources move.
+#: No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_224, "9a1eed07ca05")
-PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "3da4c6aa754c")
+PINNED_LOCAL_WITH_POPULATION = (5_224, "3c2e281efe8a")
+PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "6de991fae2c8")
 PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 6_040
 
 
@@ -1855,9 +1860,10 @@ def test_pinned_feed_local_state_mode_with_ladder_population(
             "US Census Bureau Vintage 2025 population estimates (PEP), state: the "
             "sum of its age rows"
         ),
+        # Each district row sums its nested ACS age bands (microcosm#2036).
         "district_source": (
-            "US Census Bureau 2020 PUMA ladder district share of the state's "
-            "Vintage 2025 population estimate"
+            "US Census Bureau 2024 ACS 1-year age bands (S0101), district: the "
+            "sum of its age rows, nested in the state's Vintage 2025 age groups"
         ),
     }
     assert {spec.source for spec in population_rows} == set(sources.values())

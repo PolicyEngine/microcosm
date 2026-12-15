@@ -666,17 +666,26 @@ def compile_us_fiscal_target_registry(
             the same value with them (microcosm#1760, ruling 5).
         population_ladder: The PUMA ladder's district and county populations
             (:class:`target_nesting.LadderPopulations`), which a local run
-            passes. The one call then adds the population tier (decision 4
-            of microcosm#1760): each state's total, the sum of its Census PEP
-            age rows, and the ladder's district and county rows as shares of
-            it. These rows are children too, and a national build passes no
-            ladder.
+            passes with ``district_age_band_targets``. The one call then adds
+            the population tier (decision 4 of microcosm#1760): each state's
+            total, the sum of its Census PEP age rows; each district's row,
+            the sum of its ACS age bands as they nest in the state's age
+            groups (the ruling of 15 December 2026 on microcosm#2036); and
+            the ladder's county rows as shares of the total. These rows are
+            children too, and a national build passes no ladder.
     """
     if district_age_band_targets and not state_age_band_targets:
         raise ValueError(
             "district_age_band_targets needs state_age_band_targets: the ACS "
             "district age bands are shares of their state's Census Vintage 2025 "
             "age groups (microcosm#1731)."
+        )
+    if population_ladder is not None and not district_age_band_targets:
+        raise ValueError(
+            "population_ladder needs district_age_band_targets: a district's "
+            "population row is the sum of its ACS age bands as they nest in its "
+            "state's Census age groups (microcosm#2036), and no district row "
+            "falls back on the ladder's populations."
         )
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     # The crosswalk puts the district facts on the current plan, and names the
@@ -753,6 +762,11 @@ def compile_us_fiscal_target_registry(
     # sources.
     registry = _with_typed_adjustments(registry)
     registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    # The district age bands nest first: with the ladder, the one call makes
+    # each district's population row as the sum of its nested bands
+    # (microcosm#2036). The call passes the bands as they are.
+    if district_age_band_targets:
+        registry = _nest_district_age_bands(registry, crosswalk=crosswalk)
     # One call reconciles the SOI country, state and district rows, and the
     # state AGI bands, which are shares of the state total as it binds: a band
     # follows its state total onto the newer national level.
@@ -764,8 +778,6 @@ def compile_us_fiscal_target_registry(
         target_period=target_period,
         population_ladder=population_ladder,
     )
-    if district_age_band_targets:
-        registry = _nest_district_age_bands(registry, crosswalk=crosswalk)
     # Fixes 1 and 3 of the quantities bound twice (ruled 4 December 2026): of
     # the national SOI rows that bind one column, a row over a universe that
     # the slice cannot apply leaves beside a row over one that it applies, and

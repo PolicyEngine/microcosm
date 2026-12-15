@@ -131,6 +131,12 @@ two income tax liability measures left the scored-only register
 (microcosm#1731): their 858 district rows join the draw. No count,
 registry or population digest moves, and ``full`` and ``state`` keep
 their bytes.
+The registry and role digests of ``full``, ``state`` and ``state_cd`` were
+measured again when each district population row became the sum of the
+district's ACS 2024 age bands as they nest in its state's age groups (the
+ruling of 15 December 2026 on microcosm#2036): the 436 district rows' values
+and sources move, and the district pro-rata populations of ``state_cd`` with
+them. No count, receipt or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -175,10 +181,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "c52607d5c1004f883b147008968b859b78280b7cfed9ec96ccd14da89cbeae07"
+            "94f3b08fd25938c8c8915f09dc326dcc5c8a01abbdaa7985a106827e7999a62b"
         ),
         "target_roles_sha256": (
-            "0cdfc19136b8b5de1e386ecdc7adad2ec29b3a51dcf909ee33d9d4233acd53b6"
+            "98d0ff28369490d7bbfaba47352667471566d263bd8366bf4a0964320a019d15"
         ),
         "receipts_sha256": (
             "443c964ade34e5e25904e0333f7f65d6004dc54e9a184bb92c271483d3dee781"
@@ -190,10 +196,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "6a9d2fa3cf4ef4c770ae92ba2fd6224401969fbe904390f3fb7fa6aa9d23f7a5"
+            "58b154893d7894d8010cd39b822d18473610f283c450302bc84502a37503e308"
         ),
         "target_roles_sha256": (
-            "048c393c7844181f78fa7388895d20bd9fd6324a1bea90b2db70a260710d4930"
+            "7664cb2ff07cddb358ab4a3cb5022697baae450286f2b1f64dc67df4951c1420"
         ),
         "receipts_sha256": (
             "a678d76f21ab2c1084ea41d997438528a6217b9e68c11570627efe433629dd24"
@@ -205,10 +211,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "c52607d5c1004f883b147008968b859b78280b7cfed9ec96ccd14da89cbeae07"
+            "94f3b08fd25938c8c8915f09dc326dcc5c8a01abbdaa7985a106827e7999a62b"
         ),
         "target_roles_sha256": (
-            "fdae821e4961cbfe9108d5196a76c5b2cc2d9e68732af6efcd52293ecb717815"
+            "305e08ee75da497d62c8c69e55837716ff02236fcedf03e601d070205e486576"
         ),
         "receipts_sha256": (
             "35d56dd64d524eae479addc6a6dd1667be36a839abd0511f04a2a061fa914afa"

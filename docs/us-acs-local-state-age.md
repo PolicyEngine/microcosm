@@ -145,10 +145,14 @@ newest Census PEP estimate that the compile holds (`pep_state_totals` in
 `us_runtime/target_nesting.py`). The ACS local release's compile always holds
 the Vintage 2025 groups, so there a state's total is the sum of its fifteen
 groups. The national compile holds none, so there it is the sum of the
-state's eighteen Vintage 2024 five-year groups. A state's congressional
-districts, and on the county rung its counties, are the 2020 PUMA ladder's
-shares of its total: the cross-grain operator gives each the same factor, so
-each keeps its 2020 share of its state and they sum to the state's total.
+state's eighteen Vintage 2024 five-year groups. Each of a state's
+congressional districts is the sum of its ACS 2024 1-year age bands (S0101)
+as they nest in the state's groups (the ruling of 15 December 2026 on
+microcosm#2036), so a district's row and its age rows agree and the
+districts sum to the state's total. On the county rung a state's counties
+are the 2020 PUMA ladder's shares of its total: the cross-grain operator
+gives each the same factor, so each keeps its 2020 share of its state and
+they sum to the state's total.
 
 With the family, `state_age_surface` also reads each state's all-ages row
 (`us_state_age_band_population_totals` in `us_runtime/fiscal_targets.py`) and
@@ -164,10 +168,14 @@ the feed's Vintage 2025 rows:
 | Indiana | 6,785,528 | 6,934,754 (+2.20%) |
 
 The state ratios run from 0.9853 (West Virginia) to 1.0880 (Idaho), median
-1.018, and each state's districts (436 in all) sum to its total. Against the
-national build's totals, the sums of the Vintage 2024 groups for the same
-day, a state's total moves by -1.56% (District of Columbia) to +0.68% (New
-York), and the US total by -0.03% (340,110,988 to 340,003,797).
+1.018: the factors of the county rows. Each state's districts (436 in all)
+sum to its total. Against the ladder's shares of the same totals, the
+median district row moves by 1.49%, and 37 districts move by more than 5%
+([US target nesting](us-target-nesting.md), "The population tier in the one
+call"). Against the national build's totals, the sums of the Vintage 2024
+groups for the same day, a state's total moves by -1.56% (District of
+Columbia) to +0.68% (New York), and the US total by -0.03% (340,110,988 to
+340,003,797).
 
 ## The surface
 
@@ -306,11 +314,12 @@ without the family:
 | Target | `source` |
 |---|---|
 | State | `US Census Bureau Vintage 2025 population estimates (PEP), state: the sum of its age rows` |
-| Congressional district | `US Census Bureau 2020 PUMA ladder district share of the state's Vintage 2025 population estimate` |
+| Congressional district | `US Census Bureau 2024 ACS 1-year age bands (S0101), district: the sum of its age rows, nested in the state's Vintage 2025 age groups` |
 
 The reviewed limitation `cd_population_marginal_vintage_2020` keeps its id
-and says that each district keeps its 2020 Census share of its state's
-Census estimate, which it names from the receipt.
+and says that each district's marginal is the sum of its ACS age bands,
+nested in its state's Census age groups, which it names from the receipt
+(microcosm#2036).
 
 ## Group quarters
 

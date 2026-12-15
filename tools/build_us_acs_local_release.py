@@ -41,9 +41,10 @@ package; each is separately resumable):
                 projection + reviewed-null fill), add the population
                 marginals (state and congressional district, and county when
                 ``--geographies`` names it: each state at the sum of its
-                Census Vintage 2025 age groups, with or without ``age``, and
-                the PUMA ladder's shares of it below; decision 4 of
-                microcosm#1760), assign the CD
+                Census Vintage 2025 age groups, with or without ``age``, each
+                district at the sum of its ACS age bands nested in them
+                (microcosm#2036), and each county at the PUMA ladder's share
+                of its state; decision 4 of microcosm#1760), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -498,10 +499,10 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
 #: at July 1, 2024; in ``full`` and ``state_cd`` it also turns on the ACS
 #: district age bands (``FAMILY_OF_CLAUSE``, microcosm#1731). Each state's
-#: population target is the same estimates' state total, and its districts'
-#: are the ladder's shares of it, with or without the family (decision 4 of
-#: microcosm#1760), so a state's age groups, its total and its districts
-#: agree.
+#: population target is the same estimates' state total, and each of its
+#: districts' is the sum of the district's ACS age bands nested in those groups,
+#: with or without the family (decision 4 of microcosm#1760, microcosm#2036),
+#: so a state's age groups, its total and its districts agree.
 AGE_FAMILY = "age"
 #: The ``--families`` member that binds the CMS 2024 Marketplace open
 #: enrollment APTC recipients of each state and DC (microcosm#1994): the
@@ -523,6 +524,10 @@ STATE_AGE_GROUPS_PER_STATE = 15
 #: The ``source`` of the population targets of a run before the compile made
 #: them (microcosm#1528 receipts): the PUMA ladder's 2020 counts.
 LADDER_POPULATION_SOURCE = "US Census Bureau 2020 PUMA population ladder"
+#: What the ``district_source`` of a run between decision 4 of microcosm#1760
+#: and microcosm#2036 says: its district rows were the PUMA ladder's shares of
+#: the state's Census estimate.
+LADDER_DISTRICT_SHARE_SOURCE = "PUMA ladder district share"
 
 #: The kernel's ``l2_basis`` and ``mass_parametrization`` values
 #: (``microcosm.calibrate.L2_BASES`` / ``MASS_PARAMETRIZATIONS``), spelled here
@@ -1083,8 +1088,9 @@ def state_admin_surface(
 
     ``population_ladder`` is the ladder's populations
     (:func:`population_ladder_input`), with which the compile makes each
-    state's Census total and the ladder's district and county rows as its
-    shares (decision 4 of microcosm#1760). The mode then selects the
+    state's Census total, its districts' rows as the sums of their nested ACS
+    age bands (microcosm#2036), and the ladder's county rows as its shares
+    (decision 4 of microcosm#1760). The mode then selects the
     population clauses of ``geographies`` (:data:`POPULATION_CLAUSES`), and
     the surface keeps those rows apart (``population_specs``).
     """
@@ -1400,10 +1406,12 @@ def state_population_receipt(surface: AdminSurface) -> dict:
     """Where a run's state, district and county population levels come from.
 
     The compile's population rows name it (decision 4 of microcosm#1760): each
-    state's total is the newest Census estimate that the feed gives, and its
-    districts and counties are the 2020 PUMA ladder's shares of it. The
-    receipt adds the age surface's receipt (microcosm#1528). A run without
-    the ladder has no population rows, and its receipt names no source.
+    state's total is the newest Census estimate that the feed gives, each of
+    its districts' is the sum of the district's ACS age bands nested in the
+    estimate's age groups (microcosm#2036), and its counties are the 2020
+    PUMA ladder's shares of it. The receipt adds the age surface's receipt
+    (microcosm#1528). A run without the ladder has no population rows, and
+    its receipt names no source.
     """
 
     compiled = (
@@ -3259,9 +3267,11 @@ def population_ladder_input(
 ):
     """The compile's ladder input: the district populations, and the county ones.
 
-    The compile divides each state's Census total by them (decision 4 of
-    microcosm#1760). A run with ``county`` in ``geographies`` passes its
-    county populations on ``county_column``.
+    The compile holds the ladder's districts to the current plan, and divides
+    each state's Census total among its counties by their ladder populations
+    (decision 4 of microcosm#1760); its district rows are the sums of the
+    districts' ACS age bands (microcosm#2036). A run with ``county`` in
+    ``geographies`` passes its county populations on ``county_column``.
     """
 
     from microcosm.build.us_runtime.target_nesting import LadderPopulations
@@ -5174,8 +5184,9 @@ def _attach_pro_rata_populations(targets: list[dict], cd_populations: dict) -> N
     """Give each district SOI target its district and state populations.
 
     The pro-rata baseline allocates the state parent by these; both come
-    from the PUMA ladder's 119th-plan district overlap populations, so a
-    state's district shares sum to one. The shared
+    from the compiled district population rows, each district's ACS age bands
+    nested in its state's Census age groups (microcosm#2036), so a state's
+    district shares sum to one. The shared
     :func:`microcosm.build.target_holdouts.attach_population_shares` reads the
     district hold-out's declared fields (microcosm#1728).
     """
@@ -5206,7 +5217,7 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
     if unpopulated:
         raise SystemExit(
             f"{len(unpopulated)} district SOI target(s) have no positive "
-            "ladder district or state population for the pro-rata "
+            "compiled district or state population for the pro-rata "
             f"baseline (e.g. {unpopulated[:3]}); refusing before the solve."
         )
 
@@ -5266,7 +5277,8 @@ def do_materialize(args) -> None:
         else None
     )
     # microcosm#1760, decision 4: the compile makes the population rows, each
-    # state's Census total with the ladder's district and county shares.
+    # state's Census total with its districts' ACS age band totals
+    # (microcosm#2036) and the ladder's county shares.
     population_ladder = population_ladder_input(
         args.ladder,
         geographies,
@@ -8634,13 +8646,32 @@ def _cd_population_marginal_levels(materialize_rss: dict | None) -> tuple[str, s
 
     Returns the opening and the closing sentence of the
     ``cd_population_marginal_vintage_2020`` limitation. The materialize
-    receipt names the source of the state populations: the compile's Census
-    estimate (decision 4 of microcosm#1760), or, in a receipt from before the
-    compile made the population rows, the PUMA ladder.
+    receipt names the sources of the population rows. Since microcosm#2036 a
+    district's row is the sum of its ACS age bands nested in its state's
+    Census age groups (``district_source``). A receipt from before it names
+    the PUMA ladder's district shares of the compile's Census estimate
+    (decision 4 of microcosm#1760), and one from before the compile made the
+    population rows names the PUMA ladder as the state source.
     """
 
     state_population = (materialize_rss or {}).get("state_population") or {}
     source = state_population.get("source")
+    district_source = state_population.get("district_source")
+    if (
+        source is not None
+        and source != LADDER_POPULATION_SOURCE
+        and district_source is not None
+        and LADDER_DISTRICT_SHARE_SOURCE not in district_source
+    ):
+        return (
+            "Congressional-district population marginals are each "
+            "119th-boundary district's ACS age bands, nested in its state's "
+            f"Census age groups and summed ({district_source}; microcosm#2036), "
+            "so a state's districts sum to its Census estimate. They carry the "
+            "ACS sampling error, and a household's district within its PUMA "
+            "still comes from 2020 Census geography.",
+            "Boundaries are 2020-census-drawn.",
+        )
     if source is not None and source != LADDER_POPULATION_SOURCE:
         return (
             "Congressional-district population marginals keep each "

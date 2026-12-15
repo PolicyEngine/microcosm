@@ -33,9 +33,10 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   one call" below). Decision 4 is in the code too: a run that passes the
   PUMA ladder gets its population rows from the same call. Each state's row
   is the sum of its Census PEP age rows of the newest estimate that the
-  compile holds, and the ladder gives only the
-  shares of its districts and counties (see "The population tier in the one
-  call" below).
+  compile holds. Each district's row is the sum of its ACS 2024 age bands
+  as they nest in its state's age groups (the ruling of 15 December 2026 on
+  microcosm#2036), and the ladder gives only the shares of a state's
+  counties (see "The population tier in the one call" below).
 - **Not in the code yet.** Decision 7. See "Not done yet" below.
 
 ## One operator, one declaration
@@ -70,9 +71,9 @@ coverage check (a test and a receipt).
 | Thing | What it is | In the US declaration |
 |---|---|---|
 | Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the Historic Table 2 state rows under the US row of their own file (`historic_table_2_states_under_their_us_row`); the invariant check reads it, and no pass scales by it. Its old entry, the ladder population of a state and of its counties, became the county population bridge (decision 4) |
-| Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows; the Census PEP state totals over the ladder's district populations, and over its county populations |
+| Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows; the Census PEP state totals over the districts' sums of their nested ACS age bands (microcosm#2036), and over the ladder's county populations |
 | Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-six SOI quantities (`scaled`): two of them through a concept bridge, two through a universe bridge, and two of one concept that Chronicle names with two ids (`concept_bridge: false`, fix 3) |
-| Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | The two SOI selectors: +0.25 and -0.20 around the median, `unbind`. The two population selectors: the same shift around one, `refuse` |
+| Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | The two SOI selectors: +0.25 and -0.20 around the median, `unbind`. The county population selector and the district age bands: the same shift around one, `refuse`. The district population selector: the closure tolerance (1e-9) around one, `refuse` (microcosm#2036) |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eleven `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
@@ -110,7 +111,7 @@ county population pass when the run passes county populations too.
 | 5 | `historic_table_2_state_vs_district_file` | `target_nesting.nest_soi_levels`, in the compile | The Historic Table 2 state row | District-file rows of the state |
 | 6 | `state_soi_vs_county_file` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The broad state SOI row that exists, after it took its national control | County facts of the state. One declared combined cell covers a county with no IRS row |
 | 7 | `acs_households_state_is_the_county_sum` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The sum of the county estimates. It is a new state target | The county estimates |
-| 8 | `pep_state_total_vs_ladder_districts`, `pep_state_total_vs_ladder_counties` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the ladder | The sum of the state's Census PEP age rows of the newest estimate in the compile (Vintage 2025 in a local run). It is a new state target | The ladder's district populations; the ladder's county overlaps, summed by county |
+| 8 | `pep_state_total_vs_acs_districts`, `pep_state_total_vs_ladder_counties` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the ladder | The sum of the state's Census PEP age rows of the newest estimate in the compile (Vintage 2025 in a local run). It is a new state target | Each district's sum of its nested ACS age bands (microcosm#2036); the ladder's county overlaps, summed by county |
 
 The county population function of the tool keeps its name and signature. It
 now gives the compile the ladder's own county counts and runs no pass. Each
@@ -162,16 +163,21 @@ These are US rules, with US texts.
   that the compile holds, of those that `PEP_STATE_AGE_ESTIMATES` declares
   by record set, and an age row of another record set is refused. The age
   rows of a state of that estimate cover every age once,
-  from zero with no upper bound, in one period: the period that the
-  population bridges declare for the state rows (`year_relation`). The
-  ladder's districts are the districts of the current plan, and its states
-  are the states of the age rows. With the county facts, its counties are
-  the counties of the ACS households table (see "County households"). A
-  compile with the ladder has a crosswalk. A state code with no Census name
-  is refused. The operator refuses a state with no positive ladder
-  population and a factor outside the declared shift. The surface is
-  checked again at the end of the compile: each block must add up to its
-  state row (`closure_rtol`).
+  from zero with no upper bound, in one period: the period that the county
+  bridge declares for the state rows (`year_relation`). A compile with the
+  ladder compiles the district age bands (`district_age_band_targets`), and
+  no district row falls back on the ladder: the bands are of the S0101
+  record set, nested in their state's groups, of the state rows' period,
+  finite and not negative, and a district's bands cover every age once; the
+  districts with bands are the districts of the current plan. The ladder's
+  districts are the districts of the current plan too, and its states are
+  the states of the age rows. With the county facts, its counties are the
+  counties of the ACS households table (see "County households"). A compile
+  with the ladder has a crosswalk. A state code with no Census name is
+  refused. The operator refuses a state with no positive lower total and a
+  factor outside the declared shift. The surface is checked again at the
+  end of the compile: each block must add up to its state row
+  (`closure_rtol`).
 - **County SOI.** Each fact is an all-return fact of a tax year, finite and
   not negative, with the unit of its parent. Return count and adjusted gross
   income need a state parent in every state. A block needs a positive sum.
@@ -1301,7 +1307,10 @@ aging. The other modes read no county facts, so none of their targets moves.
 ## The population tier in the one call
 
 Decision 4 of microcosm#1760: the current Census estimate holds the state
-level, and the ladder gives only the shares below it. Before, a local run
+level, and the ladder gave the shares below it. Since the ruling of 15
+December 2026 on microcosm#2036 the ladder gives only the shares of the
+counties, and each district's row is the sum of its ACS age bands. Before
+decision 4, a local run
 took each state's population from the 2020 PUMA ladder, and the national
 build bound the Census PEP age rows of the same state, so the two products
 bound two different state populations. Now both bind a Census estimate for
@@ -1322,33 +1331,56 @@ ladder, the one call adds these rows:
   age rows of the newest estimate that the compile holds
   (`pep_state_totals`): in a local run, which always compiles the Vintage
   2025 age groups, the sum of its fifteen groups; in a compile without them,
-  the sum of its eighteen Vintage 2024 five-year groups. It is a new state
+  the sum of its eighteen Vintage 2024 five-year groups. A compile with the
+  ladder always holds the Vintage 2025 groups, since the district age bands
+  that its district rows sum need them. It is a new state
   target (`new_state_target`), and every local mode selects it in place of
   the ladder's state total. The state rows of the run's sources name the
   estimate.
 - **The district rows** (`pop_cd_SSDD`, by
-  `pep_state_total_vs_ladder_districts`): the state row times each
-  district's share of the state's ladder districts.
+  `pep_state_total_vs_acs_districts`): the sum of the district's ACS 2024
+  1-year age bands (S0101) as the district age tier nests them in its
+  state's age groups (see "The district age bands" below; the ruling of 15
+  December 2026 on microcosm#2036). So a district's row and its age rows
+  agree, which the district's ACS share of the state row would not: the age
+  tier gives each interval of a state its own factor. The compile nests the
+  bands before the one call
+  (`fiscal_targets._nest_district_age_bands`), and a run that passes the
+  ladder without the bands is refused.
 - **The county rows** (`pop_county_SSCCC`, by
-  `pep_state_total_vs_ladder_counties`): the same with the ladder's
-  counties, when the run passes them.
+  `pep_state_total_vs_ladder_counties`): the state row times each county's
+  share of the state's ladder counties, when the run passes them.
 
-The two bridges declare their years (`year_relation`): the state rows are
-of 2024, and the ladder's counts of 2020 give only shares. A factor is the
-state row over the sum of the ladder's rows of the state. The bound is a
-shift of +0.25 and -0.20 around one, and a state outside it refuses the
-compile: a factor that far from one means that the two sources no longer
-count one population. On the pinned feed and ladder the Vintage 2025 states
-hold 340,003,797 people and the ladder 331,449,281. The factors of the 51
-states are from 0.9853 (West Virginia) to 1.0880 (Idaho), with a median of
-1.0183, for the districts and for the counties of both county columns: the
-ladder's districts and counties of a state hold the same people. On the
-Vintage 2024 groups (340,110,988 people) they are from 0.9835 (New York) to
-1.0884 (Idaho), with a median of 1.0192.
+The county bridge declares its years (`year_relation`): the state rows are
+of 2024, and the ladder's counts of 2020 give only shares. Its factor is
+the state row over the sum of the ladder's counties of the state. The bound
+is a shift of +0.25 and -0.20 around one, and a state outside it refuses
+the compile: a factor that far from one means that the two sources no
+longer count one population. On the pinned feed and ladder the Vintage
+2025 states hold 340,003,797 people and the ladder 331,449,281. The county
+factors of the 51 states are from 0.9853 (West Virginia) to 1.0880 (Idaho),
+with a median of 1.0183, for both county columns.
+
+The district bridge declares no year relation: its lower rows are levels of
+the state rows' year, not shares of another year. A state's district rows
+sum to its total by construction, since the district age tier divides the
+state's age groups among the bands, so the factor is one; the bound is the
+closure tolerance, a shift of 1e-9, and a factor off one means bands that
+were not nested in that state's groups. On the pinned feed the factors are
+0.9999999999999998 to 1.0000000000000002, and each district row is the sum
+of its eighteen bands to the last bits (a relative 4e-16 at most). Against
+the ladder's shares of the same state totals, the median district row moves
+by 1.49% (1.51% over the 429 districts of states with more than one), 37
+districts move by more than 5%, two by more than 10%, and the largest by
+14.8%. The rows that rise gain 3,570,181 people, and those that fall lose
+as many. A district's ACS total carries the survey's sampling error, which
+the ladder's 2020 census counts did not; a household's district within its
+PUMA still comes from the ladder.
 
 The rows are children, so they move no row that the call makes without the
 ladder. A property test holds this, with the sums and the shares, on
-generated registries (`test_us_national_soi_nesting.py`). On the pinned
+generated registries (`test_us_national_soi_nesting.py`), and refusal tests
+hold the district rows to their nested bands. On the pinned
 inputs the county rows are those of the code before, to the last bits, when
 that code divides the same Census state totals
 (`test_us_target_nesting_county.py`).
@@ -1365,7 +1397,11 @@ construction file loads
 
 No count moves. The values of the population rows of a local run move, and
 so do the registry and role digests of every local mode. Which age bands a
-local build binds stays with microcosm#1531: that is selection.
+local build binds stays with microcosm#1531: that is selection. At
+microcosm#2036 no count moves either: the values and sources of the 436
+district rows move, and with them the registry and role digests of `full`,
+`state` and `state_cd` and the versions of `state` with its population rows
+([US target sets](us-target-sets.md)). No other compiled row moves.
 
 ## The district age bands (microcosm#1731)
 
@@ -1385,8 +1421,10 @@ state's groups in it (`target_nesting.nest_district_age_bands`, the declared
 pass `pep_state_age_groups_vs_acs_district_age_bands`): one bridge for each
 interval, with the state's groups of the interval as its higher targets. So
 each band takes the factor of its state and interval, and names its state's
-groups of the interval, youngest first, in `cross_grain_parents`. The pass
-refuses:
+groups of the interval, youngest first, in `cross_grain_parents`. The
+compile runs this pass before the one call, since a district's population
+row is the sum of its nested bands (microcosm#2036; see "The population
+tier in the one call"). The pass refuses:
 
 - bands or groups of a state that do not run from 0 without a gap or an
   overlap;

@@ -306,10 +306,16 @@ def test_a_selector_is_the_operators_selector() -> None:
         county.shift_around,
         county.out_of_bound,
     ) == (0.25, -0.2, "median", "unbind")
-    # The population bridges pair a state's Census total with the ladder's
-    # rows of one quantity, and refuse a factor far from one: the ladder
-    # gives shares of the state total (microcosm#1760, decision 4).
-    for pass_id in (declarations.DISTRICT_POPULATION, declarations.COUNTY_POPULATION):
+    # The population bridges pair a state's Census total with its lower rows
+    # of one quantity, and refuse a factor far from one (microcosm#1760,
+    # decision 4). The ladder gives the county shares of the state total. A
+    # state's district rows are the sums of their nested ACS age bands, which
+    # sum to its total (microcosm#2036): their bound is the closure tolerance.
+    bounds = {
+        declarations.DISTRICT_POPULATION: (1e-9, -1e-9, "one", "refuse"),
+        declarations.COUNTY_POPULATION: (0.25, -0.2, "one", "refuse"),
+    }
+    for pass_id, bound in bounds.items():
         population = declarations.us_bridge_selector(pass_id)
         assert population.pair_on == ("quantity",)
         assert (
@@ -317,7 +323,11 @@ def test_a_selector_is_the_operators_selector() -> None:
             population.min_factor_shift,
             population.shift_around,
             population.out_of_bound,
-        ) == (0.25, -0.2, "one", "refuse")
+        ) == bound
+    assert (
+        declarations.us_population_nesting().closure_rtol
+        == bounds[declarations.DISTRICT_POPULATION][0]
+    )
     with pytest.raises(ValueError, match="Unknown US cross-grain bridge selector"):
         declarations.us_bridge_selector(declarations.COUNTY_ACS_HOUSEHOLDS)
 
@@ -717,6 +727,59 @@ def test_a_malformed_declaration_is_refused_when_the_file_loads(
     with pytest.raises(ValueError, match=message):
         declarations._validate(_tampered(change))
     declarations._validate(_tampered(lambda payload: None))
+
+
+def _selector(payload: dict, bridge_id: str) -> dict:
+    (entry,) = [
+        entry
+        for entry in payload["bridge_selectors"]
+        if entry["bridge_id"] == bridge_id
+    ]
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda d: _selector(d, declarations.DISTRICT_POPULATION).update(
+                year_relation={
+                    "higher_period": "2024",
+                    "lower_period": "2020",
+                    "lower_gives": "shares",
+                }
+            ),
+            "levels and not shares",
+        ),
+        (
+            lambda d: _selector(d, declarations.COUNTY_POPULATION).pop("year_relation"),
+            "must declare a year_relation",
+        ),
+        (
+            lambda d: _selector(d, declarations.COUNTY_POPULATION).update(
+                closure_rtol=1e-6
+            ),
+            "must agree on closure_rtol",
+        ),
+    ],
+)
+def test_only_the_county_population_selector_declares_a_year_relation(
+    monkeypatch, change, message
+) -> None:
+    """A state's district rows are the sums of its districts' nested ACS age
+    bands, of the state rows' year (microcosm#2036): their selector declares
+    no year relation. The ladder gives the county shares, of 2020, as the
+    county selector declares. The two divide one state row, with one closure
+    tolerance."""
+
+    nesting = declarations.us_population_nesting.__wrapped__()
+    assert (nesting.higher_period, nesting.ladder_period) == ("2024", "2020")
+    tampered = _tampered(change)
+    monkeypatch.setattr(
+        declarations, "load_us_cross_grain_declarations", lambda: tampered
+    )
+    with pytest.raises(ValueError, match=message):
+        declarations.us_population_nesting.__wrapped__()
 
 
 # --- One pass on the operator ------------------------------------------------

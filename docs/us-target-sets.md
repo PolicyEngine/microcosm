@@ -58,9 +58,10 @@ Each mode states three things:
    rows that the compile makes from the county facts, which only this mode
    passes (microcosm#1760). The three population clauses of each local mode
    (`population_state`, `population_cd` and `population_county`) select the
-   population rows that the compile makes from the PUMA ladder (decision 4 of
-   microcosm#1760). `--geographies` turns on the clause of each level that it
-   names.
+   population rows that the compile makes when a run passes the PUMA ladder
+   (decision 4 of microcosm#1760; since microcosm#2036 each district row is
+   the sum of the district's nested ACS age bands). `--geographies` turns on
+   the clause of each level that it names.
 2. **Built rows.** The rows a tool makes outside the compile. The selector
    does not make them, and the declaration names their family and levels so
    that it states the whole target set. No US mode has built rows since the
@@ -85,8 +86,9 @@ level_rule:
 ```
 
 - The level is the first of the two keys that has a value. A compiled target
-  names its level in `ledger_geography_level`. A row that the compile makes
-  from the PUMA ladder or the county facts names it in `geography_level`.
+  names its level in `ledger_geography_level`. A population row that the
+  compile makes when a run passes the PUMA ladder, or a row made from the
+  county facts, names it in `geography_level`.
 - The rule is closed: a compiled target has one of the four levels. A target
   at another level, a target with no level, and a target whose two keys
   disagree are refused.
@@ -159,7 +161,7 @@ three columns give the counts on
 |---|---|---:|---|---:|---:|---:|
 | `national` | `full` | 34,737 | `9e4ba7540017` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,457 | `76f12da6ac4f` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `a24d72d888f1` (without population), `9a1eed07ca05` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `a24d72d888f1` (without population), `3c2e281efe8a` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `052265c3064e` | 4,635 | 4,584 | 4,380 |
@@ -425,11 +427,21 @@ state SSI rows" below). It is off by default, so no count or version in the
 table above moves. With `--families` naming it, each local mode gains SSA's
 102 state SSI rows.
 
+Then each district's population row became the sum of the district's ACS
+2024 1-year age bands as they nest in its state's Census age groups, in
+place of the ladder's share of the state's total (the ruling of 15
+December 2026 on microcosm#2036; [US target nesting](us-target-nesting.md),
+"The population tier in the one call"). No count moves. The version of
+local `state` with its population rows goes from `9a1eed07ca05` to
+`3c2e281efe8a`, and with the `age` clause from `3da4c6aa754c` to
+`6de991fae2c8`. No version without population rows moves.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
-local run, the Vintage 2025 age groups), and 436 district rows, the shares
-of those totals of the ladder with SHA256 `39a2ab2a…` (`--geographies
-state,cd`).
+local run, the Vintage 2025 age groups), and 436 district rows, each the
+sum of its district's ACS 2024 age bands as they nest in its state's groups
+(microcosm#2036), with the ladder of SHA256 `39a2ab2a…` placing the
+households (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
 all of these. The pinned-feed tests run when `MICROCOSM_US_CHRONICLE_FACTS`
 names the feed. The population test also needs
@@ -451,7 +463,7 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `5bddc33d7522` (without population), `3da4c6aa754c` (with population) |
+| `state` | 5,502 compiled + 487 population = **5,989** | `5bddc33d7522` (without population), `6de991fae2c8` (with population) |
 | `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
 | `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
 | `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `b6c65fb00596` |
@@ -473,7 +485,9 @@ signed net-income rows of microcosm#1228, except `state_county`
 the merge of main with microcosm#2121 (`19540593d3a0`, `5b1679e322d0` and
 `a30000c0659c` before), when `state_county` was measured on the pinned
 county facts too (14,881 `d82bfb76ea45` before, from before the returns
-with itemized deductions and the SNAP persons rows).
+with itemized deductions and the SNAP persons rows). The district
+population rows of microcosm#2036 moved only the version of `state` with
+its population rows (`3da4c6aa754c` before).
 `test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487

@@ -241,8 +241,9 @@ clean && r2 --stage package --out "$RUN/release"
   `run_identity.json` is report-only: it never stops the run.
 - `age` in `--families` adds the Census Vintage 2025 state age groups, fifteen
   in each state and DC, and moves each state's population total to the same
-  estimates; the district and county totals keep their ladder shares of it
-  (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
+  estimates; each district total is the sum of its ACS age bands nested in
+  them (microcosm#2036), and the county totals keep their ladder shares of
+  it (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
 - `aca` in `--families` adds the CMS 2024 Marketplace APTC recipients of each
   state and DC, 51 rows: the counts the ACA take-up above aims at, so the
   solve targets them too instead of being free to move the takers' weights
