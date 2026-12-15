@@ -136,6 +136,16 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   amounts use `files_return_for_aca_ptc` (microcosm#1644). This includes
   units that file only to claim a positive ACA premium tax credit. Taking
   up coverage with a zero credit does not by itself count as filing.
+  The read-only tools `score_us_fiscal_targets.py`,
+  `score_us_release_head_to_head.py` and `audit_us_ctc_line19_proxies.py`
+  default to `--soi-population filers`, which requires the voluntary filing
+  flag and the ACA take-up flag. A file with none of the four ACA
+  price-response inputs is read on its stored take-up flag, as the engine
+  does; a file with only some of them is refused. For a file without the two
+  flags, including one read with `--legacy-pe-flat-h5`, choose
+  `--soi-population all-tax-units` to include nonfilers in SOI counts and
+  amounts. Reports record the choice. Head-to-head scoring applies it to
+  both artifacts. Release builds always use filers.
   The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
   The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.

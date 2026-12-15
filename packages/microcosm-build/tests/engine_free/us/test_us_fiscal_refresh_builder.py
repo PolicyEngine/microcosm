@@ -54,6 +54,7 @@ from test_support.microcosm_build.published_target_surfaces import (
     published_national_target_surfaces,
 )
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _household_with_target_rows,
 )
 from test_support.microcosm_diagnostics.json_schema import (
@@ -217,6 +218,7 @@ def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> N
         "congressional_district_vintage_crosswalk",
         "target_materialization_cache_dir",
         "legacy_pe_flat_h5",
+        "soi_population",
     }
 
 
@@ -13747,6 +13749,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -14261,6 +14264,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),

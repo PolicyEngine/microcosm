@@ -492,7 +492,10 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
         return np.ones(6), {}
 
     release._sha256 = check._release_tool()._sha256
-    release._compiled_fiscal_registry = lambda path: (path, ())
+    release.ACA_FAMILY = "aca"
+    release.state_admin_surface = lambda path, families: SimpleNamespace(
+        compiled_registry=path, ri_substitutions=()
+    )
     release.acs_local_ssi_medicaid_take_up_targets = lambda path, compiled: (
         "ssi",
         compiled,
@@ -509,6 +512,8 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
                 str(staging),
                 "--feed",
                 str(feed),
+                "--expect-feed-sha256",
+                hashlib.sha256(b"fixture").hexdigest(),
                 "--batch",
                 "1",
                 "--out",
@@ -525,7 +530,32 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     report = json.loads(out.read_text())
     assert report["feed"] == str(feed)
     assert report["feed_sha256"] == hashlib.sha256(b"fixture").hexdigest()
+    assert report["expect_feed_sha256"] == report["feed_sha256"]
     assert report["seed"] == 42
+
+
+def test_feed_pin_refuses_mismatch_before_staging_load(check, tmp_path):
+    feed = tmp_path / "feed"
+    feed.write_bytes(b"fixture")
+    staging = tmp_path / "staging.h5"
+    staging.with_suffix(".summary.json").write_text("{}")
+    with pytest.raises(SystemExit, match="feed.*sha256.*mismatch"):
+        check.main(
+            [
+                "--h5",
+                str(staging),
+                "--feed",
+                str(feed),
+                "--expect-feed-sha256",
+                "0" * 64,
+            ]
+        )
+
+
+def test_feed_pin_requires_feed(check, capsys):
+    with pytest.raises(SystemExit):
+        check._parse_args(["--h5", "staging.h5", "--expect-feed-sha256", "0" * 64])
+    assert "--expect-feed-sha256 requires --feed" in capsys.readouterr().err
 
 
 def test_explicit_seed_even_zero_requires_feed(check, capsys):
@@ -541,7 +571,15 @@ def test_agi_batches_preserve_order_and_check_both_id_vectors(
     import build_us_fiscal_refresh_release as fiscal
 
     release = check._release_tool()
-    frame = _frame().with_columns("tax_unit", would_file_taxes_voluntarily=[False] * 6)
+    from test_support.microcosm_build.us_batched_target_materialization import (
+        ACA_INPUTS,
+    )
+
+    frame = _frame().with_columns(
+        "tax_unit",
+        would_file_taxes_voluntarily=[False] * 6,
+        **{name: [value] * 6 for name, value in ACA_INPUTS.items()},
+    )
     sizes = []
     reverse = None
 

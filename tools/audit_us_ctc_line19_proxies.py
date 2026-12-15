@@ -19,13 +19,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+TOOLS = Path(__file__).resolve().parent
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
 
 from microcosm.build.us_runtime import fiscal_targets as us_fiscal_targets
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
-from tools.build_us_fiscal_refresh_release import (
+from score_us_fiscal_targets import add_soi_population_argument
+from build_us_fiscal_refresh_release import (
+    _soi_population_mask,
     _as_bound,
     _calculate_array,
     _dataset_from_frame,
@@ -125,13 +127,18 @@ def _available_sum(
     return total, missing
 
 
-def audit(base_h5: Path, ledger_facts: Path, out_dir: Path) -> dict[str, object]:
+def audit(
+    base_h5: Path, ledger_facts: Path, out_dir: Path, *, soi_population: str = "filers"
+) -> dict[str, object]:
     from policyengine_us import Microsimulation
 
     out_dir.mkdir(parents=True, exist_ok=True)
     frame = _load_frame(base_h5)
     simulation = Microsimulation(dataset=_dataset_from_frame(frame))
     weights = _tax_unit_weights(frame)
+    population = _soi_population_mask(
+        frame, simulation, simulation.tax_benefit_system, soi_population
+    )
 
     ctc = _positive(_calculate_array(simulation, "ctc"))
     non_refundable_ctc = _positive(_calculate_array(simulation, "non_refundable_ctc"))
@@ -171,7 +178,7 @@ def audit(base_h5: Path, ledger_facts: Path, out_dir: Path) -> dict[str, object]
     target_rows = _target_rows(ledger_facts)
     by_bin_rows: list[dict[str, object]] = []
     for row in target_rows:
-        mask = (agi >= row["agi_lower"]) & (agi < row["agi_upper"])
+        mask = population & (agi >= row["agi_lower"]) & (agi < row["agi_upper"])
         for proxy_name, values in proxies.items():
             is_count = row["measure_id"] == "ctc_claims"
             simulated = (
@@ -211,18 +218,23 @@ def audit(base_h5: Path, ledger_facts: Path, out_dir: Path) -> dict[str, object]
             {
                 "variable": variable,
                 "available": True,
-                "weighted_amount": float(np.sum(weights * values)),
-                "weighted_positive_count": float(np.sum(weights * (values > 0))),
+                "weighted_amount": float(
+                    np.sum(weights[population] * values[population])
+                ),
+                "weighted_positive_count": float(
+                    np.sum(weights[population] * (values[population] > 0))
+                ),
             }
         )
 
-    by_bin = pd.DataFrame(by_bin_rows)
-    components = pd.DataFrame(component_rows)
+    by_bin = pd.DataFrame(by_bin_rows).assign(soi_population=soi_population)
+    components = pd.DataFrame(component_rows).assign(soi_population=soi_population)
     by_bin.to_csv(out_dir / "ctc_line19_proxy_by_agi.csv", index=False)
     components.to_csv(out_dir / "ctc_line19_components.csv", index=False)
 
     national = by_bin[by_bin["group"] == "all"].copy()
     summary = {
+        "soi_population": soi_population,
         "base_h5": str(base_h5),
         "ledger_facts": str(ledger_facts),
         "missing_worksheet_line_2_variables": missing_worksheet_vars,
@@ -248,12 +260,23 @@ def audit(base_h5: Path, ledger_facts: Path, out_dir: Path) -> dict[str, object]
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    add_soi_population_argument(parser)
     parser.add_argument("--base-h5", type=Path, required=True)
     parser.add_argument("--ledger-facts", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args()
-    summary = audit(args.base_h5, args.ledger_facts, args.out_dir)
-    print(json.dumps(summary["national"], indent=2))
+    summary = audit(
+        args.base_h5,
+        args.ledger_facts,
+        args.out_dir,
+        soi_population=args.soi_population,
+    )
+    print(
+        json.dumps(
+            {"soi_population": args.soi_population, "national": summary["national"]},
+            indent=2,
+        )
+    )
     print(f"Wrote {summary['outputs']['by_agi_csv']}")
 
 

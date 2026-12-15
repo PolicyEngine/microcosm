@@ -25,8 +25,22 @@ from microcosm.calibrate.diagnostics import write_calibration_diagnostics
 from microcosm.calibrate.solve import CalibrationResult
 
 
+def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--soi-population",
+        choices=("filers", "all-tax-units"),
+        default="filers",
+        help=(
+            "Score IRS SOI counts and amounts for filers (default). For older "
+            "artifacts missing voluntary filing or ACA take-up inputs, use "
+            "all-tax-units to include nonfilers in every SOI comparison."
+        ),
+    )
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    add_soi_population_argument(parser)
     parser.add_argument(
         "--h5",
         type=Path,
@@ -396,6 +410,7 @@ def score_frame(
     congressional_district_vintage_crosswalk: Path | None = None,
     target_materialization_cache_dir: Path | None = None,
     legacy_pe_flat_h5: bool = False,
+    soi_population: str = "filers",
 ) -> tuple[CalibrationResult, object, dict[str, object], dict[str, object]]:
     if congressional_district_vintage_crosswalk is None:
         congressional_district_vintage_crosswalk = (
@@ -478,8 +493,10 @@ def score_frame(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             target_materialization_cache_dir=target_materialization_cache_dir,
             target_materialization_cache_context=target_materialization_cache_context,
+            soi_population=soi_population,
         )
     )
+    compilation = {**compilation, "soi_population": soi_population}
     target_loss_weights = release._fiscal_target_loss_weights(registry)
     result = score_targets(
         target_frame,
@@ -546,6 +563,7 @@ def _summary_payload(
 ) -> dict[str, object]:
     return {
         "scored_at": datetime.now(UTC).isoformat(),
+        "soi_population": compilation["soi_population"],
         "h5": str(h5),
         "h5_sha256": release._sha256(h5),
         "ledger_facts": str(ledger_facts),
@@ -596,6 +614,7 @@ def main() -> None:
             args.congressional_district_vintage_crosswalk
         ),
         legacy_pe_flat_h5=args.legacy_pe_flat_h5,
+        soi_population=args.soi_population,
         target_materialization_cache_dir=(
             None
             if args.no_target_materialization_cache

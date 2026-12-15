@@ -29,7 +29,9 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike, NDArray
 
 __all__ = [
+    "ACA_PRICE_RESPONSE_INPUTS",
     "POPULATION_AGGREGATE_VARIABLES",
+    "SOI_FILER_INPUTS",
     "SOI_FILER_VARIABLE",
     "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
     "engine_known_periods",
@@ -126,6 +128,23 @@ def signed_component(values: ArrayLike, source_variable: str) -> NDArray[np.floa
 #: (microcosm#1644).
 SOI_FILER_VARIABLE = "files_return_for_aca_ptc"
 
+#: The tax-unit inputs that variable always reads from the file. The engine
+#: has a default for each, so an absent one would change who files without an
+#: error.
+SOI_FILER_INPUTS = ("would_file_taxes_voluntarily", "takes_up_aca_if_eligible")
+
+#: The inputs of the ACA take-up price response, which that variable also
+#: reads. A file with none of them was built before the response: the engine
+#: then reads the stored take-up flag (``effective_takes_up_aca``), as the
+#: file's own build did. A file with only some would mix its own values with
+#: the engine's defaults.
+ACA_PRICE_RESPONSE_INPUTS = (
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
+
 
 def require_soi_filer_inputs(system: Any, tax_units: Any) -> None:
     """Refuse an engine or table that cannot reproduce the SOI population."""
@@ -135,8 +154,21 @@ def require_soi_filer_inputs(system: Any, tax_units: Any) -> None:
             f"IRS SOI targets require the engine variable {SOI_FILER_VARIABLE} "
             "(microcosm#1644)."
         )
-    if "would_file_taxes_voluntarily" not in tax_units.columns:
+    for column in SOI_FILER_INPUTS:
+        if column not in tax_units.columns:
+            raise RuntimeError(
+                f"IRS SOI targets require {column} in the tax_unit table "
+                "(microcosm#1644). To score an older artifact with a read-only "
+                "scorer, use --soi-population all-tax-units."
+            )
+    absent = [
+        column
+        for column in ACA_PRICE_RESPONSE_INPUTS
+        if column not in tax_units.columns
+    ]
+    if absent and len(absent) < len(ACA_PRICE_RESPONSE_INPUTS):
         raise RuntimeError(
-            "IRS SOI targets require would_file_taxes_voluntarily in the "
-            "tax_unit table (microcosm#1644)."
+            "IRS SOI targets require all of the ACA price-response inputs in "
+            f"the tax_unit table, or none; it lacks {', '.join(absent)} "
+            "(microcosm#1644)."
         )

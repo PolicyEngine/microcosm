@@ -74,22 +74,38 @@ def test_signed_component_keeps_net_losses_on_the_net_income_lines() -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", [None, "files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+    "missing",
+    [
+        None,
+        "files_return_for_aca_ptc",
+        "would_file_taxes_voluntarily",
+        "takes_up_aca_if_eligible",
+        "aca_take_up_draw",
+        "aca_take_up_reference_probability",
+        "aca_take_up_reference_net_premium_share",
+        "aca_take_up_reference_coshare",
+    ],
 )
 def test_soi_filer_inputs_are_required(missing) -> None:
     """SOI rows count filing units only (microcosm#1644), so an engine
-    without the filing variable, or a tax-unit table without the voluntary
-    filing input, is refused by name."""
+    without the filing variable, or a tax-unit table without one of the
+    inputs it reads, is refused by name. A table with none of the ACA
+    price-response inputs is read on its stored take-up flag."""
     from microcosm.data.us_engine_variables import (
+        ACA_PRICE_RESPONSE_INPUTS,
+        SOI_FILER_INPUTS,
         SOI_FILER_VARIABLE,
         require_soi_filer_inputs,
     )
 
     assert SOI_FILER_VARIABLE == "files_return_for_aca_ptc"
     system = SimpleNamespace(variables={SOI_FILER_VARIABLE} - {missing})
-    tax_units = SimpleNamespace(columns={"would_file_taxes_voluntarily"} - {missing})
+    columns = {*SOI_FILER_INPUTS, *ACA_PRICE_RESPONSE_INPUTS} - {missing}
+    tax_units = SimpleNamespace(columns=columns)
     if missing is None:
         require_soi_filer_inputs(system, tax_units)
+        older = SimpleNamespace(columns=set(SOI_FILER_INPUTS))
+        require_soi_filer_inputs(system, older)
         return
     with pytest.raises(RuntimeError, match=rf"{missing}(.|\n)*#1644"):
         require_soi_filer_inputs(system, tax_units)
