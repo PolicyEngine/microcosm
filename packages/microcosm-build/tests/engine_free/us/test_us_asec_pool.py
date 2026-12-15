@@ -382,6 +382,13 @@ def test_pool_refuses_conflicting_hrhtype_for_repeated_id(raw_asec_source, kinds
         pool_asec_sources([source])
 
 
+def test_pool_refuses_conflicting_hrhtype_beyond_cap_for_retained_id(raw_asec_source):
+    source = raw_asec_source(2024, [17, 23, 17], [9, 1, 10])
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*HRHTYPE.*conflict.*H_SEQ.*\[17\]"):
+        pool_asec_sources([capped])
+
+
 def test_pool_accepts_matching_hrhtype_for_repeated_id(raw_asec_source):
     source = raw_asec_source(2024, [17, 17], [9, 9])
     assert pool_asec_sources([source]).person["HRHTYPE"].tolist() == [9]
@@ -414,8 +421,9 @@ def test_pool_reports_invalid_hrhtype_before_missing_household(raw_asec_source):
 
 
 @pytest.mark.parametrize("kinds", [None, [9]])
-def test_pool_refuses_person_hrhtype(raw_asec_source, kinds):
-    person = pd.DataFrame([_asec_person(17, 1)]).assign(HRHTYPE=1)
+@pytest.mark.parametrize("person_kind", [1, None])
+def test_pool_refuses_person_hrhtype(raw_asec_source, kinds, person_kind):
+    person = pd.DataFrame([_asec_person(17, 1)]).assign(HRHTYPE=person_kind)
     source = raw_asec_source(2024, [17], kinds, person=person)
     with pytest.raises(ValueError, match=r"2024.*person.*HRHTYPE"):
         pool_asec_sources([source])
@@ -443,6 +451,11 @@ def test_pool_maps_hrhtype_only_for_households_kept_by_the_cap(tmp_path: Path):
         (2024, 3, 9),
         (2024, 1, 10),
     ]
+
+    frame, _ = build_pooled_asec_unit_frame(sources, target_year=2024)
+    # Pooled IDs follow source order, then ascending H_SEQ within each year.
+    assert frame.table("household")["HRHTYPE"].tolist() == [4, 1, 10, 9]
+    assert "HRHTYPE" not in frame.table("person")
 
 
 def test_build_pooled_asec_unit_frame_aligns_household_weights_by_remapped_id(

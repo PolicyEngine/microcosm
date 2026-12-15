@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_us_spm_universe_source.py."""
 
 # ruff: noqa: F403, F405
+from decimal import Decimal
+from types import SimpleNamespace
+
 from microcosm.build.us_runtime.asec_household_type import (
     ASEC_GROUP_QUARTERS_KINDS,
     ASEC_HOUSING_UNIT_KINDS,
@@ -119,7 +122,7 @@ def test_a_pooled_frame_declares_each_arm_from_its_own_rule():
     assert result.provenance["units_unresolved"] == 0
 
 
-@pytest.mark.parametrize("dtype", ["Int64", "category", "int64[pyarrow]"])
+@pytest.mark.parametrize("dtype", ["Int64", "object", "int64[pyarrow]"])
 def test_interleaved_arms_keep_acs_evidence_at_household_positions(dtype):
     if dtype == "int64[pyarrow]":
         pytest.importorskip("pyarrow")
@@ -144,6 +147,29 @@ def test_interleaved_arms_keep_acs_evidence_at_household_positions(dtype):
     )
     assert result.provenance["households_by_acs_record_type"] == {3: 1, 1: 1}
     assert result.status.tolist() == [INCLUDED, OUTSIDE, INCLUDED, INCLUDED]
+
+
+@pytest.mark.parametrize(
+    "dtype", ["int64", "float64", "Int64", "Float64", "int64[pyarrow]", "object"]
+)
+def test_accepts_real_number_typehugq_storage(dtype):
+    if dtype.endswith("[pyarrow]"):
+        pytest.importorskip("pyarrow")
+    rows = [{"hid": i, "unit": i, "chan": _ACS_CHANNEL} for i in (1, 2, 3)]
+    codes = [2, np.int64(3), 1]
+    expected = [OUTSIDE, OUTSIDE, INCLUDED]
+    # Plain int64 cannot hold null padding for the ASEC arm.
+    if dtype != "int64":
+        rows.append({"hid": 4, "unit": 4, "chan": _ASEC_CHANNEL, "spm_id": 41})
+        codes.append(None)
+        expected.append(INCLUDED)
+    household, person, unit_ids = _tables(rows)
+    household["TYPEHUGQ"] = pd.Series(codes, dtype=dtype)
+
+    result = classify_spm_universe(
+        household=household, person=person, unit_ids=unit_ids
+    )
+    assert result.status.tolist() == expected
 
 
 def test_the_support_channel_column_is_read_when_no_spine_tag_is_present():
@@ -339,28 +365,58 @@ def test_refuses_non_null_datetime_typehugq_on_asec_households():
 
 
 @pytest.mark.parametrize(
-    "dtype",
+    ("dtype", "value"),
     [
-        "datetime64[ns]",
-        "datetime64[ns, UTC]",
-        "timedelta64[ns]",
-        "timestamp[ns][pyarrow]",
-        "duration[ns][pyarrow]",
+        ("complex128", 2 + 7j),
+        ("object", pd.Timestamp(2)),
+        ("object", pd.Timedelta(2, unit="ns")),
+        ("object", np.timedelta64(2, "ns")),
+        ("object", complex(2, 0)),
+        ("object", Decimal(2)),
+        ("object", "1"),
+        ("object", True),
+        ("object", np.bool_(True)),
+        ("boolean", True),
+        ("string", "1"),
+        ("category", 2),
+        ("category", pd.Timestamp(2)),
+        ("period[D]", pd.Period(ordinal=2, freq="D")),
+        ("interval", pd.Interval(1, 2)),
+        ("datetime64[ns]", 2),
+        ("datetime64[ns, UTC]", 2),
+        ("timedelta64[ns]", 2),
+        ("timestamp[ns][pyarrow]", 2),
+        ("duration[ns][pyarrow]", 2),
+        ("date32[pyarrow]", 2),
+        ("time64[ns][pyarrow]", 2),
+        ("decimal[pyarrow]", Decimal(2)),
+        ("string[pyarrow]", "1"),
     ],
 )
-def test_refuses_temporal_typehugq_on_acs_rows_of_a_mixed_frame(dtype):
+def test_refuses_invalid_typehugq_storage_on_acs_rows_of_a_mixed_frame(dtype, value):
     if dtype.endswith("[pyarrow]"):
-        pytest.importorskip("pyarrow")
+        pa = pytest.importorskip("pyarrow")
+        if dtype == "decimal[pyarrow]":
+            dtype = pd.ArrowDtype(pa.decimal128(4, 2))
+        elif dtype == "string[pyarrow]":
+            dtype = pd.ArrowDtype(pa.string())
     household, person, unit_ids = _tables(
         [
             {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL},
             {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 11},
         ]
     )
-    # Two nanoseconds would become group-quarters code 2 under numeric coercion.
-    household["TYPEHUGQ"] = pd.Series([2, pd.NaT], dtype=dtype)
-    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND"):
+    # The complex ASEC value is missing even though its real part is 1.
+    padding = complex(1, np.nan) if dtype == "complex128" else None
+    codes = pd.Series([value, padding], dtype=dtype)
+    household["TYPEHUGQ"] = codes
+    with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND") as exc:
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+    storage = (
+        f"type {type(value).__name__}" if dtype == "object" else f"dtype {codes.dtype}"
+    )
+    assert storage in str(exc.value)
+    assert repr(codes.iloc[0]) not in str(exc.value)
 
 
 def test_refuses_off_arm_typehugq_before_checking_acs_values():
@@ -465,6 +521,75 @@ def test_refuses_a_missing_household_membership_id():
             [{"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 1}],
             person_extra_columns={"person_household_id": [np.nan]},
         )
+
+
+@pytest.mark.parametrize("table", ["household", "person"])
+@pytest.mark.parametrize("storage", ["unmasked", "arrow", "masked"])
+def test_refuses_missing_household_ids_in_nullable_storage(table, storage):
+    if storage == "unmasked":
+        ids = pd.arrays.FloatingArray(np.array([1.0, np.nan]), np.array([False, False]))
+    elif storage == "arrow":
+        pa = pytest.importorskip("pyarrow")
+        ids = pd.arrays.ArrowExtensionArray(pa.array([1.0, np.nan]))
+    else:
+        ids = pd.array([1.0, pd.NA], dtype="Float64")
+    assert ids.isna().tolist() == [False, storage == "masked"]
+
+    household, person, unit_ids = _tables(
+        [
+            {"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11},
+            {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 12},
+        ]
+    )
+    household["HRHTYPE"] = [1, 9]
+    if table == "household":
+        household["household_id"] = ids
+        # No person references the missing id, so a lookup alone would miss it.
+        person = person.iloc[:1]
+        unit_ids = unit_ids[:1]
+    else:
+        person["person_household_id"] = ids
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID") as exc:
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+    assert f"{table} table" in str(exc.value)
+
+
+def test_missing_household_ids_refuse_before_conflicting_hrhtype():
+    household, person, unit_ids = _tables(
+        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}],
+        extra_household_rows=[
+            {"household_id": 2, HOUSEHOLD_SPINE_COLUMN: _ASEC_CHANNEL}
+        ],
+    )
+    household["household_id"] = [np.nan, np.nan]
+    household["HRHTYPE"] = [9, 10]
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID"):
+        classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
+
+
+@pytest.mark.parametrize(
+    ("table", "column"), [("household", "hh"), ("person", "member_of")]
+)
+def test_attach_refuses_missing_household_ids_in_schema_columns(table, column):
+    # Frame construction itself rejects missing ids and fixes the column names.
+    tables = {
+        "household": pd.DataFrame({"hh": [1], HOUSEHOLD_SPINE_COLUMN: [_ASEC_CHANNEL]}),
+        "person": pd.DataFrame({"member_of": [1], "unit": [1], "SPM_ID": [11]}),
+        "spm_unit": pd.DataFrame({"uid": [1]}),
+    }
+    tables[table][column] = np.nan
+    schema = SimpleNamespace(
+        person_entity="person",
+        id_column={"household": "hh", "spm_unit": "uid"}.__getitem__,
+        membership_column={"household": "member_of", "spm_unit": "unit"}.__getitem__,
+    )
+    frame = SimpleNamespace(
+        schema=schema, entities=tuple(tables), table=tables.__getitem__
+    )
+    with _refuses("SPM_UNIVERSE_MISSING_HOUSEHOLD_ID") as exc:
+        attach_spm_universe_status(frame)
+    assert f"{table} table" in str(exc.value)
+    assert repr(column) in str(exc.value)
 
 
 def test_refuses_a_unit_with_no_members():
@@ -794,6 +919,8 @@ def test_refuses_numeric_hrhtype_in_an_object_column():
     with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND") as exc:
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
     assert "dtype object" in str(exc.value)
+    assert "all-null household HRHTYPE column of any dtype" in str(exc.value)
+    assert "person table may not carry HRHTYPE" in str(exc.value)
 
 
 def test_refuses_hrhtype_on_an_acs_household():

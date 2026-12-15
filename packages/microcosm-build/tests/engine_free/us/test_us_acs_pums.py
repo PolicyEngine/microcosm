@@ -16,10 +16,22 @@ from microcosm.build.us_runtime.acs_pums import (
     build_acs_pums_unit_frame,
     load_acs_pums_tables,
 )
+from microcosm.build.us_runtime.base_pool import with_optional_acs_spine
+from microcosm.build.us_runtime.h5_io import (
+    US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
+    load_legacy_calibrated_us_h5,
+    write_nullable_us_h5,
+)
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
+from microcosm.build.us_runtime.spm_universe_source import (
+    INCLUDED,
+    OUTSIDE,
+    attach_spm_universe_status,
+)
+from microcosm.build.us_runtime.stacked_spine import assemble_stacked_spine
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 
@@ -849,6 +861,44 @@ def test_built_acs_lineage_assembles_with_asec_without_measured_coercion(
         raw_serials.reset_index(drop=True),
         check_dtype=False,
     )
+
+
+def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("microunit")
+    pytest.importorskip("tables")
+    source, _ = build_acs_pums_unit_frame(_bedrooms_source(tmp_path, allocation=False))
+    acs = map_acs_native_inputs(source).frame
+    asec = _asec_shaped_frame().with_columns("person", SPM_ID=[11])
+    assert acs.table("household")["TYPEHUGQ"].dtype == np.int64
+
+    local = with_optional_acs_spine(asec, acs)
+    stacked = assemble_stacked_spine(asec, acs, sample_fraction=1.0, sample_seed=42)
+    path = tmp_path / "stacked.h5"
+    write_nullable_us_h5(
+        stacked.frame,
+        path,
+        period=2024,
+        artifact_kind=US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
+    )
+    reloaded = load_legacy_calibrated_us_h5(path)
+
+    # Stacked assembly pads ASEC with None, while local pooling promotes to float.
+    assert local.table("household")["TYPEHUGQ"].dtype == np.float64
+    kinds = reloaded.table("household")["TYPEHUGQ"]
+    assert kinds.dtype == object
+    assert kinds.tolist() == [2, 3, 1, 1, 1, None]
+    expected = attach_spm_universe_status(local).status
+    assert expected.tolist() == [
+        OUTSIDE,
+        OUTSIDE,
+        INCLUDED,
+        INCLUDED,
+        INCLUDED,
+        INCLUDED,
+    ]
+    np.testing.assert_array_equal(attach_spm_universe_status(reloaded).status, expected)
 
 
 def test_build_acs_pums_unit_frame_canonicalizes_string_storage(

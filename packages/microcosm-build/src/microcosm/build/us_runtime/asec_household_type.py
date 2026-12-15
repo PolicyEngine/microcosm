@@ -16,7 +16,8 @@ ASEC_HOUSEHOLD_KIND_STORAGE = (
     "floating-point dtype. Numbers in an object column are rejected. "
     "Each ASEC code must equal an integer from 1 to 10 exactly. "
     "On frames without ASEC households, the SPM classifier accepts an "
-    "all-null HRHTYPE column of any dtype."
+    "all-null household HRHTYPE column of any dtype. "
+    "The person table may not carry HRHTYPE, even if every value is null."
 )
 
 

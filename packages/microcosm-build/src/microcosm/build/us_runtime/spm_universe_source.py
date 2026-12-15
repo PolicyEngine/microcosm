@@ -337,39 +337,67 @@ def _household_arms(channel: pd.Series) -> pd.Series:
     return arm.astype(object)
 
 
+def _assert_acs_kind_storage(codes: pd.Series) -> None:
+    """Stacked pools pad integer codes with None, producing an object column."""
+    if codes.dtype == object:
+        # NumPy durations are instances of np.integer, and bool subclasses int.
+        invalid_type = next(
+            (
+                type(value).__name__
+                for value in codes.dropna()
+                if isinstance(value, (bool, np.bool_, np.timedelta64))
+                or not isinstance(value, (int, float, np.integer, np.floating))
+            ),
+            None,
+        )
+        _require(
+            invalid_type is None,
+            "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
+            f"ACS {ACS_HOUSEHOLD_KIND_COLUMN} requires real numbers in an "
+            f"object column. Found type {invalid_type}.",
+        )
+        return
+    _require(
+        pd.api.types.is_integer_dtype(codes.dtype)
+        or pd.api.types.is_float_dtype(codes.dtype),
+        "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
+        f"ACS {ACS_HOUSEHOLD_KIND_COLUMN} requires integer, floating-point or "
+        f"real-number object storage. Found dtype {codes.dtype}.",
+    )
+
+
 def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     """Validate the ACS record type and its confinement to the ACS arm."""
     acs = arm.eq(ACS_ARM).to_numpy()
     kind = pd.Series(np.nan, index=household.index, dtype=float)
-    if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
-        raw = household[ACS_HOUSEHOLD_KIND_COLUMN]
-        kind.name = raw.name
-        # Coercion would hide nonnumeric values on the ASEC arm as missing.
-        off_arm = ~acs & raw.notna().to_numpy()
+    if ACS_HOUSEHOLD_KIND_COLUMN not in household.columns:
         _require(
-            not off_arm.any(),
-            "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
-            f"{int(off_arm.sum())} non-ACS household row(s) carry an ACS "
-            f"{ACS_HOUSEHOLD_KIND_COLUMN} value "
-            f"({raw[off_arm].head(_MAX_REPORTED_EXAMPLES).tolist()}).",
+            not acs.any(),
+            "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
+            f"ACS households require the {ACS_HOUSEHOLD_KIND_COLUMN} column.",
         )
-        # Numeric conversion can turn two nanoseconds into group-quarters code 2.
-        # Leave temporal values (NumPy, time-zone and Arrow dtypes, kinds "M"
-        # and "m") missing for the ACS validation below.
-        if getattr(raw.dtype, "kind", "") not in ("M", "m"):
-            kind.iloc[acs] = pd.to_numeric(raw[acs], errors="coerce").astype(float)
-    unknown = acs & ~kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
-    if ACS_HOUSEHOLD_KIND_COLUMN in household.columns:
-        offending = _examples(household.loc[unknown, ACS_HOUSEHOLD_KIND_COLUMN])
-    else:
-        offending = "<column absent>"
+        return kind
+
+    raw = household[ACS_HOUSEHOLD_KIND_COLUMN]
+    kind.name = raw.name
+    off_arm = ~acs & raw.notna().to_numpy()
     _require(
-        not unknown.any(),
-        "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
-        f"{int(unknown.sum())} ACS household row(s) carry a "
-        f"{ACS_HOUSEHOLD_KIND_COLUMN} outside {list(ACS_HOUSEHOLD_KINDS)} "
-        f"(missing counts as outside): {offending}.",
+        not off_arm.any(),
+        "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
+        f"{int(off_arm.sum())} non-ACS household row(s) carry an ACS "
+        f"{ACS_HOUSEHOLD_KIND_COLUMN} value.",
     )
+    if acs.any():
+        codes = raw[acs]
+        _assert_acs_kind_storage(codes)
+        unknown = ~codes.isin(ACS_HOUSEHOLD_KINDS)
+        _require(
+            not unknown.any(),
+            "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
+            f"{int(unknown.sum())} ACS household row(s) carry a missing or invalid "
+            f"{ACS_HOUSEHOLD_KIND_COLUMN} code. Expected one of {list(ACS_HOUSEHOLD_KINDS)}.",
+        )
+        kind.iloc[acs] = codes.to_numpy(dtype=float)
     return kind
 
 
@@ -679,8 +707,9 @@ def classify_spm_universe(
     household_ids = household[household_id_column]
     person_household_ids = person[household_membership_column]
     for label, ids in (("household", household_ids), ("person", person_household_ids)):
+        # Nullable floats can hold a NaN that the validity mask marks as present.
         _require(
-            not ids.isna().any(),
+            not (ids.isna().any() or pd.isna(ids.to_numpy()).any()),
             "SPM_UNIVERSE_MISSING_HOUSEHOLD_ID",
             f"The {label} table has missing household ids in {ids.name!r}.",
         )

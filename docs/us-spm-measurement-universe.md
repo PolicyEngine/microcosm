@@ -46,6 +46,14 @@ On frames without ASEC households, the classifier accepts an all-null
 `HRHTYPE` household column of any dtype. It rejects `HRHTYPE` on the person
 table even when every value is null.
 
+Each ACS household must have a `TYPEHUGQ` code of 1, 2 or 3. The classifier
+accepts integer and floating-point columns, including nullable and Arrow
+types. It also accepts an `object` column when each ACS code is a Python or
+NumPy integer or floating-point number. Stacked pools use this storage
+because they pad the ASEC rows with `None`. Booleans, text, complex numbers,
+dates and durations cannot supply codes. Every non-ACS row must be null.
+On frames without ACS households, an all-null column of any dtype passes.
+
 `UNRESOLVED` is the engine's *absence* sentinel, not a producer value. A
 producer that cannot decide refuses.
 
