@@ -115,6 +115,18 @@ public files and records aggregate counts only
   across the four pinned vintages (income years 2022 to 2025). It is never
   true where the ASEC rule is false. The cases it misses are reference persons
   and spouses of unrelated subfamilies, almost all adults.
+- **One-person units, for the split partition.**
+  `experiments/acs_spm_role_split_heads.py` tests the split partition's premise
+  on the same pinned ASEC person files: the only person of a one-person SPM
+  unit is its head
+  ([receipt](../experiments/acs-spm-role-split-heads-receipt.json)). It read
+  three vintages (income years 2022 to 2024); the receipt lists the pinned
+  vintage it did not read. Each of the 55,258 one-person SPM units is headed by
+  its person, and the ASEC rule holds for each. Census counts each of the 114
+  aged 15 to 17 among them as one adult and no child. The split's analog gives
+  the same answer. It is a one-person unit whose person is not the reference
+  person of a household of several SPM units. Each of the 6,835 such units is
+  headed by its person, and each of the 107 aged 15 to 17 is one adult.
 - **ACS.** The derivation run on the full pinned 2024 1-year PUMS (3,422,888
   persons in 1,531,614 one-household SPM units, 183,206 of them
   group-quarters records) gives the role to 2,216,180 persons:
