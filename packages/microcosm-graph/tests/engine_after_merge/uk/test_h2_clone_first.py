@@ -53,7 +53,8 @@ engine-uk-after-merge job on pushes to main.
   share near one clone's (private_rent's ranks and scales pool over the clones, so its
   rents nest only so, and so do the main residences the WAS chain's area home
   values read at a keyed point inside each owner's weighted slice of its
-  cell or fallback constituency and clone, G8,
+  rank group and clone, G8: the cell readers of its region, IMD decile and
+  band, or every owner of its fallback constituency,
   and the regional uprating that divides by their kept draw), and every node
   keeps K = 1's household mass.
 - **Receipts:** the clone count in geographic_expand's, spi_support_channel's
@@ -133,6 +134,7 @@ from microcosm.build.uk_runtime.area_home_values import (
     BAND_OBSERVED_COLUMN,
     FRS_REGION_TO_KNOTS_REGION,
     MSOA_COLUMN,
+    cell_rank_groups,
     home_value_band_available,
     home_value_keys,
     load_committed_area_home_values_resources,
@@ -241,7 +243,7 @@ SPI = UK_SPI_SUPPORT_STAGE_NAME
 DONORS = UK_SPI_INCOME_BAND_DONORS_STAGE_NAME
 COPY_AREAS = SPI_COPY_AREAS_STAGE_NAME
 COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
-#: The packaged spine's stage count (microcosm#931): 67. The area stages G1,
+#: The packaged spine's stage count (microcosm#931): 68. The area stages G1,
 #: G1b, atomic_area_assign, local_authority, rfdr, spi_copy_areas,
 #: private_rent, area_brma (in frs_brma's place) and council_tax_localise are
 #: among them, regional_home_values is not (the WAS chain reads England and
@@ -249,8 +251,9 @@ COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
 #: last, with its uc_housing_costs_claim (B1 of microcosm#1710) after
 #: uc_limited_capability. The FRS year ager (frs_year_aging) and the Scottish
 #: council tax level (scottish_council_tax_level) run before G1 at every
-#: year count (microcosm#1765).
-_STAGE_COUNT = 67
+#: year count (microcosm#1765), and the TV licence draw (tv_licence_holding)
+#: right after pension_credit_take_up (microcosm#2040).
+_STAGE_COUNT = 68
 #: The area stages before the draws, which key each row's area on its
 #: geography key, as G1b left it.
 _AREA_STAGES = (
@@ -463,6 +466,10 @@ _POOLS_THE_CLONES: Mapping[str, str] = {
     "etb_services": (
         "divides each published NHS cell total by the frame's weighted "
         "people of the cell"
+    ),
+    "tv_licence_holding": (
+        "shifts the LCFS licence gate by one logit so that the weighted paid "
+        "licences meet the BBC's (microcosm#2040)"
     ),
     "hmrc_cgt_gains_spine": (
         "rakes the gainers' cells to HMRC's Tables 3, 5 and 6 and walks each "
@@ -1854,8 +1861,10 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     )
     tenure = household["tenure_type"].to_numpy()
     # Method v3 (microcosm#1521): an England and Wales owner reads its (MSOA,
-    # band) cell at its rank among the owners reading that cell, else its
-    # constituency at its rank among every owner there, in its clone.
+    # band) cell at its rank among the owners that read a cell in its region,
+    # IMD decile and band (the area draw's cell; María's review of
+    # microcosm#2117), else its constituency at its rank among every owner
+    # there, in its clone.
     codes = household["constituency_code"].to_numpy(dtype=object).astype(str)
     msoa = household[MSOA_COLUMN].astype(object).to_numpy(dtype=object).astype(str)
     band = household[BAND_COLUMN].astype(object).to_numpy(dtype=object).astype(str)
@@ -1887,8 +1896,7 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
         & (cell_row >= 0)
     )
     cell_rank, _ = owner_slice_uniforms(
-        cell=np.where(reads_cell, np.char.add(np.char.add(msoa, "|"), band), ""),
-        **ranked,
+        cell=cell_rank_groups(household, reads_cell), **ranked
     )
     rank = np.where(reads_cell, cell_rank, seat_rank)
     read = read_home_values(

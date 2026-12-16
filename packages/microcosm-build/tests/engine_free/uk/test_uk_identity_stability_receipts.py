@@ -110,10 +110,15 @@ def _toy_area_resources(regional_reference=None):
 def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
     """``household`` with the keys the area home values read first
     (microcosm#1521): each row's toy MSOA in its constituency's nation, band
-    D, observed. London owners read their illustrative cell and Welsh
-    owners fall back to constituency knots."""
+    D, observed, and, unless the table has one, an IMD decile for none
+    observed, which the cell rank reads. London owners read their
+    illustrative cell and Welsh owners fall back to constituency knots."""
 
     codes = household["constituency_code"].astype(object).to_numpy()
+    if "imd_decile" not in household.columns:
+        household = household.assign(
+            imd_decile=np.zeros(len(household), dtype=np.int64)
+        )
     return household.assign(
         msoa_code=pd.array(
             [
@@ -3885,8 +3890,6 @@ class _E4Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "tv_ownership_rate": 0.5,
-        "tv_licence_evasion_rate": 0.5,
         "first_time_buyer_rate": 0.5,
         "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
@@ -4049,9 +4052,7 @@ def _e4_propensity() -> pd.DataFrame:
                 "gender": gender,
                 "age_band": lower,
                 "band": band,
-                "band_weight": 1.0,
-                "cell_weight": 10.0,
-                "propensity": 0.1,
+                "target_share": 0.1,
             }
             for region in _E4_REGIONS
             for gender in ("MALE", "FEMALE")

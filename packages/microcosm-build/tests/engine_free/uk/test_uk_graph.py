@@ -98,8 +98,9 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # trading_allowance_receipts; and B1 of microcosm#1710
     # uc_housing_costs_claim after uc_limited_capability; and microcosm#1765
     # frs_year_aging after frs_annual_income_spells, and
-    # scottish_council_tax_level after it.
-    assert len(expected) == 67
+    # scottish_council_tax_level after it; and microcosm#2040
+    # tv_licence_holding just after pension_credit_take_up.
+    assert len(expected) == 68
     assert "frs_brma" not in expected
     assert "regional_home_values" not in expected
     assert {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.isdisjoint(expected)
@@ -3942,6 +3943,50 @@ def test_property_components_reads_cover_the_stage_inputs() -> None:
     assert declared is not None
     required = {("person", column) for column in PROPERTY_COMPONENTS_PERSON_INPUTS}
     assert required <= declared, sorted(required - declared)
+
+
+def test_every_node_reading_the_cgt_income_proxy_reads_loss_relief() -> None:
+    """The CGT income proxy takes each person's losses brought forward off
+    their trading profit when the frame carries loss relief (microcosm#1095),
+    and sums the profit before losses when it does not. A node receives its
+    declared cells alone, so every stage whose module calls the proxy, and
+    whose surface is finite, declares loss relief: the CGT gains redraw did
+    not, and on the H2 fixture it banded gainers with losses brought forward
+    on their profit before losses and drew other gains than the legacy plan
+    (microcosm#1879). The incidence clone and anchor call it too, and the
+    anchor's surface is finite."""
+    import ast
+    import inspect
+    from pathlib import Path
+
+    from microcosm.build.uk_runtime import graph_kernels
+    from microcosm.build.uk_runtime.graph import _STAGE_CONSUMES
+    from microcosm.build.uk_runtime.hmrc_income import LOSS_RELIEF_COLUMN
+
+    proxy = {"uk_cgt_component_sum_income", "uk_cgt_taxable_income_proxy"}
+    runtime = Path(inspect.getfile(graph_kernels)).parent
+    readers = {}
+    for stage, module in graph_kernels._STAGE_MODULES.items():
+        tree = ast.parse((runtime / f"{module}.py").read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in proxy
+            for node in ast.walk(tree)
+        ):
+            readers[stage] = _STAGE_CONSUMES.get(stage)
+    assert {
+        "hmrc_cgt_gains_spine",
+        "isa_subscriptions",
+        "cgt_incidence_clone",
+        "cgt_incidence_anchor",
+    } <= set(readers)
+    missing = sorted(
+        stage
+        for stage, consumes in readers.items()
+        if consumes is not None and ("person", LOSS_RELIEF_COLUMN) not in consumes
+    )
+    assert not missing, missing
 
 
 def test_spi_benefit_coherence_reads_cover_its_work_tests() -> None:

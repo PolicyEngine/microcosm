@@ -3,8 +3,9 @@
 Form F (C-15), method ``uk-spine-area-home-values-v3`` (microcosm#1521, on
 the key agreed on PolicyEngine/uk-land-value-tax#20). After segment 2 of the
 WAS chain, each England and Wales owner with a positive drawn main residence
-``v2`` reads a home value at a keyed point inside its weighted slice of its
-key and geographic clone, divided by the factor ``regional_property_uprating``
+``v2`` reads a home value off its key's knots at a keyed point inside its
+weighted slice of its rank group and geographic clone, divided by the factor
+``regional_property_uprating``
 computes on geographic clone 0's ``v2``; that stage, declaring the kept
 ``v2`` (``main_residence_value_rank_basis``) its denominator, returns it to
 the value read to one rounding, and a home read at its knots' cap to the cap
@@ -16,7 +17,9 @@ The key is the household's cell of the stock table's value block
 assigned ``msoa_code`` and its ``council_tax_band``, using the
 survey's observed band on FRS rows and the housing shell's draw on SPI rows.
 The owner reads its cell's knots at a point inside its slice of the owners
-reading that cell in its clone. An owner without a usable band, a matching
+that read a cell in its region, IMD decile and band in its clone: the cell
+the area draw draws its area in, so the point does not depend on the MSOA
+drawn (María's review of microcosm#2117). An owner without a usable band, a matching
 cell or any owner-occupied homes in the cell (``private_count`` times
 ``owner_share_of_private`` is zero) falls back to method v2: its assigned constituency's knots
 (``high_value_home_value_knots.json``) at a point inside its slice of every
@@ -30,7 +33,8 @@ stream with seed source NONE (C-43), so geographic clone 0's values are the
 one-clone frame's, to rounding. The evidence counts clone 0's distinct true
 sources, rounded or banded, with no value, sum or factor (C-16, C-44); the
 module's own refusals name columns and declared constants only. It reads the
-areas the spine assigns and the observed or drawn council tax band. The
+areas the spine assigns, the observed or drawn council tax band and the root's
+IMD decile. The
 packaged WAS stage declares it, and the regional property uprating the kept
 draw as its denominator (:func:`area_home_values_declared`), in place of the
 retired ``regional_home_values`` stage (microcosm#931).
@@ -53,6 +57,8 @@ import pandas as pd
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime.frs_area_draw_columns import (
     FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+    FRS_IMD_DECILE_COLUMN,
+    FRS_IMD_DECILE_UNOBSERVED,
 )
 from microcosm.build.uk_runtime.geographic_clones import (
     geographic_clone_count,
@@ -72,6 +78,7 @@ from microcosm.build.uk_runtime.property_localisation import (
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_COUNTED_AMONG_CLONE_ZERO,
     distinct_count,
+    floored_share,
     rounded_count,
     source_household_ids,
     support_band,
@@ -104,6 +111,7 @@ __all__ = [
     "CELLS_LEVEL",
     "CELLS_RESOURCE",
     "CELL_RANK_BASIS",
+    "DECILE_COLUMN",
     "FRS_REGION_TO_KNOTS_REGION",
     "HOME_VALUE_SOURCES",
     "KNOTS_ARTIFACT_ROLE",
@@ -112,16 +120,20 @@ __all__ = [
     "METHOD_VERSION",
     "MSOA_COLUMN",
     "REGIONAL_REFERENCE_ARTIFACT_ROLE",
+    "SUPPORT_CHANNEL_COLUMN",
     "UKAreaHomeValues",
     "UKAreaHomeValuesLocaliser",
     "UKAreaHomeValuesReread",
     "UKAreaHomeValuesResources",
+    "UKHomeValueCellKeys",
     "UKHomeValueCells",
     "UKHomeValuesRead",
     "area_home_values_declared",
     "area_home_values_operation_parameters",
+    "cell_rank_groups",
     "clone_zero_rows",
     "home_value_band_available",
+    "home_value_cell_keys",
     "home_value_keys",
     "load_area_home_values_resources",
     "load_committed_area_home_values_resources",
@@ -166,15 +178,18 @@ _ARTIFACTS = (
 CELLS_LEVEL = "msoa_council_tax_band"
 #: The knots' level the fallback reads at.
 KNOTS_LEVEL = "constituency"
-#: The rank basis of the owners that read their cell, beside the
-#: constituency rank of the owners that fall back
+#: The rank basis of the owners that read their cell: their region, IMD
+#: decile and band, the area draw's cell (:func:`cell_rank_groups`), and
+#: their clone, beside the constituency rank of the owners that fall back
 #: (``property_localisation.OWNER_RANK_BASIS``).
-CELL_RANK_BASIS = "weighted_slice_within_msoa_band_cell_and_clone"
+CELL_RANK_BASIS = "weighted_slice_within_region_imd_decile_band_and_clone"
 #: The household columns of the key: the assigned MSOA, the band and whether
-#: the survey gave the band.
+#: the survey gave the band; and the root's IMD decile, which with the region
+#: and the band sets the group a cell reader ranks in.
 MSOA_COLUMN = AREA_TYPE_TO_CROSSWALK_COLUMN["msoa"]
 BAND_COLUMN = "council_tax_band"
 BAND_OBSERVED_COLUMN = FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN
+DECILE_COLUMN = FRS_IMD_DECILE_COLUMN
 #: The sources an owner's home is read off, as the evidence counts them: its
 #: cell, or its constituency for one of three reasons. The codes the reader
 #: returns index this tuple from 1; 0 is a row the step does not read.
@@ -216,6 +231,9 @@ _SUPPORT_BRANCH = next(
     if branch.name == "spi_support_channel"
 )
 _CHANNEL_COLUMN = _SUPPORT_BRANCH.marker
+#: The household column whose SPI marker :func:`home_value_band_available`
+#: reads, for a caller that applies the band rule to its own columns.
+SUPPORT_CHANNEL_COLUMN = _CHANNEL_COLUMN
 #: The household columns the step reads, besides ``source_household_id``,
 #: the true source its evidence counts by, the support channel the factor's
 #: mean leaves SPI rows out of, and the clone index the evidence counts clone
@@ -228,8 +246,12 @@ AREA_HOME_VALUES_INPUTS = (
     MSOA_COLUMN,
     BAND_COLUMN,
     BAND_OBSERVED_COLUMN,
+    DECILE_COLUMN,
 )
 _CLONE_INDEX_COLUMN = ladder_clone_index_column("household")
+#: The top decile code the root writes; it writes the unobserved code
+#: (``FRS_IMD_DECILE_UNOBSERVED``) where none is observed.
+_IMD_DECILE_TOP = 10
 _WHAT = "The area home values"
 
 
@@ -258,9 +280,11 @@ def area_home_values_operation_parameters() -> dict[str, object]:
             "a draw keyed on the household id, each row's slice as wide as its "
             "weight and its point drawn keyed on the household id; the key is "
             "the row's (msoa_code, council_tax_band) cell where it reads one, "
-            "ranked among the owners that read that cell, and otherwise its "
-            "assigned constituency, ranked among every England and Wales owner "
-            "there"
+            "ranked among the owners that read a cell in its region, imd_decile "
+            "and council_tax_band, the cell the area draw draws its area in, "
+            "the decile missing on SPI rows and where the survey observes "
+            "none, as the draw has it; and otherwise its assigned constituency, "
+            "ranked among every England and Wales owner there"
         ),
         "stream": list(AREA_HOME_VALUES_STREAM),
         "cells": CELLS_RESOURCE,
@@ -268,6 +292,7 @@ def area_home_values_operation_parameters() -> dict[str, object]:
         "msoa_column": MSOA_COLUMN,
         "band_column": BAND_COLUMN,
         "band_observed_column": BAND_OBSERVED_COLUMN,
+        "decile_column": DECILE_COLUMN,
         "knots": KNOTS_RESOURCE,
         "knots_level": KNOTS_LEVEL,
         "constituency_column": _CONSTITUENCY_COLUMN,
@@ -408,6 +433,37 @@ class UKHomeValueCells:
     sha256: str
 
 
+@dataclass(frozen=True)
+class UKHomeValueCellKeys:
+    """A value block's cells as :func:`home_value_keys` reads them.
+
+    ``keys`` holds each row's ``"<msoa>|<band>"`` in the block's row order and
+    ``owner_homes`` each row's owner-occupied homes (private count × owner
+    share), which a cell must hold to be read.
+    """
+
+    keys: pd.Index = field(repr=False)
+    owner_homes: np.ndarray = field(repr=False)
+
+
+def home_value_cell_keys(values: StockCellValues) -> UKHomeValueCellKeys:
+    """The keys and owner-occupied homes of the parsed value block ``values``.
+
+    This is the index :func:`load_home_value_cells` builds, for a caller that
+    holds the parsed block, such as the household land overlay
+    (microcosm#1521).
+    """
+
+    keys = pd.Index(
+        np.char.add(
+            np.char.add(values.msoa.astype(str), "|"), values.band.astype(str)
+        ).astype(object)
+    )
+    return UKHomeValueCellKeys(
+        keys=keys, owner_homes=values.private_count * values.owner_share
+    )
+
+
 #: Value blocks already parsed, by their bytes' SHA-256: the copy hold and
 #: the stage read the same 14 MB block, which takes a second to parse.
 _CELLS_BY_SHA256: dict[str, UKHomeValueCells] = {}
@@ -427,15 +483,11 @@ def load_home_value_cells(payload: bytes) -> UKHomeValueCells:
     basis_year = json.loads(payload.decode("utf-8")).get("basis_year")
     if isinstance(basis_year, bool) or not isinstance(basis_year, int):
         raise ValueError(f"{CELLS_RESOURCE} declares no integer basis_year.")
-    keys = pd.Index(
-        np.char.add(
-            np.char.add(values.msoa.astype(str), "|"), values.band.astype(str)
-        ).astype(object)
-    )
+    index = home_value_cell_keys(values)
     cells = UKHomeValueCells(
         values=values,
-        keys=keys,
-        owner_homes=values.private_count * values.owner_share,
+        keys=index.keys,
+        owner_homes=index.owner_homes,
         basis_year=int(basis_year),
         sha256=digest,
     )
@@ -506,6 +558,18 @@ def _as_strings(values: object) -> np.ndarray:
     return array if array.dtype.kind == "U" else array.astype(str)
 
 
+def _drawn_band_rows(household: pd.DataFrame) -> np.ndarray:
+    """Whether each row is an SPI copy, whose band the housing shell drew: the
+    rows the area draw reads a drawn band and no decile on
+    (``atomic_area_conditioning.uk_draw_inputs``). A table without the
+    support channel's marker has none."""
+
+    if _CHANNEL_COLUMN not in household:
+        return np.zeros(len(household), dtype=bool)
+    drawn = household[_CHANNEL_COLUMN].eq(_SUPPORT_BRANCH.copy)
+    return drawn.to_numpy(dtype=bool, na_value=False)
+
+
 def home_value_band_available(household: pd.DataFrame) -> np.ndarray:
     """Use the same bands as the area draw (atomic_area_conditioning.uk_draw_inputs).
 
@@ -519,11 +583,70 @@ def home_value_band_available(household: pd.DataFrame) -> np.ndarray:
             f"{_WHAT} read {BAND_OBSERVED_COLUMN!r} as a complete boolean column, "
             "as the root writes it (microcosm#931)."
         )
-    observed = flag.to_numpy(dtype=bool)
-    if _CHANNEL_COLUMN not in household:
-        return observed
-    drawn = household[_CHANNEL_COLUMN].eq(_SUPPORT_BRANCH.copy)
-    return observed | drawn.to_numpy(dtype=bool, na_value=False)
+    return flag.to_numpy(dtype=bool) | _drawn_band_rows(household)
+
+
+def _imd_deciles(household: pd.DataFrame) -> np.ndarray:
+    """The root's IMD decile on every row, refused by name unless it is the
+    complete integer column of codes the root writes (microcosm#931)."""
+
+    decile = household[DECILE_COLUMN]
+    if (
+        not pd.api.types.is_integer_dtype(decile.dtype)
+        or pd.api.types.is_bool_dtype(decile.dtype)
+        or decile.isna().any()
+    ):
+        raise ValueError(
+            f"{_WHAT} read {DECILE_COLUMN!r} as a complete integer column, as "
+            "the root writes it (microcosm#931)."
+        )
+    values = decile.to_numpy(dtype=np.int64)
+    if np.any((values < FRS_IMD_DECILE_UNOBSERVED) | (values > _IMD_DECILE_TOP)):
+        raise ValueError(
+            f"{_WHAT} read {DECILE_COLUMN!r} as a decile or the root's code for "
+            "none observed (microcosm#931)."
+        )
+    return values
+
+
+def cell_rank_groups(household: pd.DataFrame, reads_cell: np.ndarray) -> np.ndarray:
+    """Each row's rank group: a label on the rows that read their cell, ``""``
+    on every other row.
+
+    A row that reads its (MSOA, band) cell ranks among the rows that read a
+    cell in its region, IMD decile and council tax band: the cell the area
+    draw draws its area in (``atomic_area_conditioning.uk_draw_inputs``), so
+    its point does not depend on the MSOA it drew (María's review of
+    microcosm#2117). As in the draw, the decile is missing on an SPI copy
+    and where the survey observes none, so those rows rank in their region
+    and band. The caller ranks each group within each geographic clone. The
+    label opens with the knots' region code, an England or Wales code, which
+    :func:`owner_slice_uniforms` ranks; a label names no household.
+
+    Refused, by name: an IMD decile column that is not the root's, and a row
+    that reads its cell outside the knots' regions.
+    """
+
+    reads = np.asarray(reads_cell, dtype=bool)
+    if reads.shape != (len(household),):
+        raise ValueError(f"{_WHAT} rank one flag per household row.")
+    decile = _imd_deciles(household)
+    region = household["region"].astype(str).to_numpy()
+    code = np.asarray(
+        [FRS_REGION_TO_KNOTS_REGION.get(name, "") for name in region], dtype=str
+    )
+    if np.any(reads & (code == "")):
+        raise ValueError(
+            f"{_WHAT} rank a cell reader within its FRS region, which must be "
+            "one of the knots' regions (microcosm#1521)."
+        )
+    no_decile = _drawn_band_rows(household) | (decile == FRS_IMD_DECILE_UNOBSERVED)
+    decile_text = np.where(no_decile, "", decile.astype(str))
+    band = _as_strings(household[BAND_COLUMN])
+    label = np.char.add(
+        np.char.add(np.char.add(np.char.add(code, "|"), decile_text), "|"), band
+    )
+    return np.where(reads, label, "").astype(object)
 
 
 def home_value_keys(
@@ -531,7 +654,7 @@ def home_value_keys(
     msoa_code: np.ndarray,
     council_tax_band: np.ndarray,
     band_available: np.ndarray,
-    cells: UKHomeValueCells,
+    cells: UKHomeValueCells | UKHomeValueCellKeys,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each row's cell of the value block and the source it would read.
 
@@ -656,11 +779,13 @@ def read_home_values(
 class UKAreaHomeValues:
     """The step on one household table: every row's value, rank basis and
     slice point, the rows rewritten, each row's source code, and what the
-    evidence counts among clone-0 rows. The slice point is the uniform a
-    rewritten row read its knots at; on every other row it is a keyed uniform
-    that nothing reads. The source counts are exact and print only rounded or
-    banded; nothing here prints in the repr but the clone count, the knots'
-    basis year and the digests."""
+    evidence counts among clone-0 rows: the sources by region, by what they
+    read and at the cap, and the cell rank's groups, the sources it ranks and
+    those alone in their group or sharing it. The slice point is the uniform
+    a rewritten row read its knots at; on every other row it is a keyed
+    uniform that nothing reads. The counts are exact and print only rounded
+    or banded; nothing here prints in the repr but the clone count, the
+    knots' basis year and the digests."""
 
     value: np.ndarray = field(repr=False)
     rank_basis: np.ndarray = field(repr=False)
@@ -673,6 +798,10 @@ class UKAreaHomeValues:
     sources_at_cap: int = field(repr=False)
     ranking: str = field(repr=False)
     fallback_ranking: str = field(repr=False)
+    rank_groups: int = field(repr=False)
+    ranked_sources: int = field(repr=False)
+    sources_alone_in_group: int = field(repr=False)
+    sources_sharing_group: int = field(repr=False)
     knots_basis_year: int
     knots_sha256: str
     regional_reference_sha256: str
@@ -681,8 +810,25 @@ class UKAreaHomeValues:
     def evidence(self) -> dict[str, object]:
         """The step's evidence block (C-16): rounded and banded counts of
         clone-0 sources, digests and declared constants; no value, sum or
-        factor."""
+        factor.
 
+        ``cell_rank`` is the cell rank's receipt (Vahid's review of
+        microcosm#2117): the groups clone 0's cell readers of positive weight
+        rank in, the sources it ranks, and those with a row alone in its
+        group, whose point is its keyed slice uniform whatever its draw. The
+        groups print rounded as a count does. The share alone prints floored
+        only where neither the sources alone nor the sources sharing a group
+        print in a band, so it narrows no banded count; elsewhere it prints
+        the band of the sources alone (``household_lineage``'s rule).
+        """
+
+        alone = rounded_count(self.sources_alone_in_group)
+        sharing = rounded_count(self.sources_sharing_group)
+        share_given = (
+            self.sources_alone_in_group > 0
+            and not isinstance(alone, str)
+            and not isinstance(sharing, str)
+        )
         return {
             "clone_count": int(self.clone_count),
             "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
@@ -704,6 +850,16 @@ class UKAreaHomeValues:
             "ranking": {
                 "rank_basis": self.ranking,
                 "fallback_rank_basis": self.fallback_ranking,
+            },
+            "cell_rank": {
+                "groups": rounded_count(self.rank_groups),
+                "ranked_sources": rounded_count(self.ranked_sources),
+                "sources_alone_in_group": alone,
+                "share_alone_in_group": (
+                    floored_share(self.sources_alone_in_group / self.ranked_sources)
+                    if share_given
+                    else alone
+                ),
             },
             "rank_basis_column": RANK_BASIS_COLUMN,
             "slice_point_column": SLICE_POINT_COLUMN,
@@ -807,24 +963,31 @@ def localise_area_home_values(
     ``value`` is the WAS chain's segment-2 draw in ``household``'s row order,
     ``weights`` the stage's household weights in that order. Each England and
     Wales owner with a positive draw reads its key's knots at a keyed point
-    inside its weighted slice of its key and geographic clone
-    (:func:`owner_slice_uniforms`): its (MSOA, band) cell where it reads one,
-    among the owners that read that cell, else its constituency, among every
-    England and Wales owner there, so a fallback row takes method v2's value
-    bit for bit (:func:`home_value_keys`, :func:`read_home_values`). The value
-    is divided by its region's factor on geographic clone 0's draws; a home
-    read at its knots' cap takes the largest quotient the factor multiplies
-    back to the cap or below. Every other row keeps its draw bit for bit. A
-    row's value depends on its own key, its cell's or constituency's rows in
-    its clone and its region's clone-0 factor, never on the table's row
-    order; geographic clone 0's values are the one-clone frame's, to rounding.
+    inside its weighted slice of its rank group and geographic clone
+    (:func:`owner_slice_uniforms`): where it reads its (MSOA, band) cell,
+    among the owners that read a cell in its region, IMD decile and band, the
+    cell the area draw draws its area in (:func:`cell_rank_groups`), so its
+    point does not depend on the MSOA it drew; else its constituency, among
+    every England and Wales owner there, so a fallback row takes method v2's
+    value bit for bit (:func:`home_value_keys`, :func:`read_home_values`). The
+    value is divided by its region's factor on geographic clone 0's draws; a
+    home read at its knots' cap takes the largest quotient the factor
+    multiplies back to the cap or below. Every other row keeps its draw bit
+    for bit. A row's value depends on its own key, its rank group's or
+    constituency's rows in its clone, its key's knots and its region's
+    clone-0 factor, never on the table's row order; geographic clone 0's
+    values are the one-clone frame's, to rounding.
 
     The evidence counts a source among clone 0's rows of positive weight: a
     row of zero weight carries no localised value into a weighted figure
-    (``receipt_counts.distinct_count``, microcosm#1262).
+    (``receipt_counts.distinct_count``, microcosm#1262). So does the cell
+    rank's receipt: a row of zero weight holds a slice of no width, so a row
+    of positive weight is alone in its group when no other row of positive
+    weight ranks there.
 
-    Refused, by name: a missing input column or a band flag that is not a
-    boolean column; weights or draws that do not align or are not finite; an
+    Refused, by name: a missing input column, a band flag that is not a
+    boolean column or an IMD decile column that is not the root's; weights or
+    draws that do not align or are not finite; an
     England and Wales owner with a positive draw whose ``constituency_code``
     or ``msoa_code`` is not in England and Wales, or another owner with a
     positive draw whose code is; a constituency without knots; a localised
@@ -864,6 +1027,7 @@ def localise_area_home_values(
         cells=resources.cells,
     )
     reads_cell = owners & in_england_wales & (key_source == _CELL)
+    group = cell_rank_groups(household, reads_cell)
     # Method v2's rank over every England and Wales owner of each
     # constituency, which the owners that fall back read at.
     seat_rank, seat_receipt = owner_slice_uniforms(
@@ -875,12 +1039,12 @@ def localise_area_home_values(
         weight=weight,
         stream=AREA_HOME_VALUES_STREAM,
     )
-    # The rank over the owners that read each cell; every other row's cell is
-    # blank, which ranks nothing.
-    cell_key = np.where(reads_cell, np.char.add(np.char.add(msoa, "|"), band), "")
+    # The rank over the owners that read a cell in each region, IMD decile and
+    # band, the area draw's cell; every other row's group is blank, which
+    # ranks nothing.
     cell_rank, _ = owner_slice_uniforms(
         key=key,
-        cell=cell_key,
+        cell=group,
         stratum=stratum,
         tenure_type=tenure,
         value=drawn,
@@ -942,6 +1106,11 @@ def localise_area_home_values(
     at_cap = distinct_count(
         sources, rewritten & counted & (knot_value >= read.cap), weight
     )
+    # The cell rank's receipt: clone 0's cell readers of positive weight, the
+    # groups they rank in, and the rows alone in theirs.
+    ranked = reads_cell & counted & (weight > 0)
+    labels, members = np.unique(group[ranked].astype(str), return_counts=True)
+    alone = ranked & np.isin(group.astype(str), labels[members == 1])
     return UKAreaHomeValues(
         value=localised,
         rank_basis=drawn.copy(),
@@ -954,6 +1123,10 @@ def localise_area_home_values(
         sources_at_cap=int(at_cap),
         ranking=CELL_RANK_BASIS,
         fallback_ranking=str(seat_receipt["rank_basis"]),
+        rank_groups=int(len(labels)),
+        ranked_sources=int(distinct_count(sources, ranked, weight)),
+        sources_alone_in_group=int(distinct_count(sources, alone, weight)),
+        sources_sharing_group=int(distinct_count(sources, ranked & ~alone, weight)),
         knots_basis_year=int(resources.knots.basis_year),
         knots_sha256=resources.knots_sha256,
         regional_reference_sha256=resources.regional_reference_sha256,

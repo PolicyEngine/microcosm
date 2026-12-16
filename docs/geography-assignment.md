@@ -302,11 +302,14 @@ order:
    - In `was_wealth`, each England and Wales owner with a positive drawn main
      residence reads its value off its (MSOA, council tax band) cell of the
      stock table when it has an observed FRS band or a drawn SPI band
-     and the cell holds owner-occupied homes. Otherwise it reads its
-     constituency's sale-price
-     distribution, at a keyed point inside its weighted slice of that key and
-     its geographic clone, and the chain's later wealth draws condition on it
-     (María's rulings of 6 and 17 November 2026; method v3, microcosm#1521,
+     and the cell holds owner-occupied homes. It reads at a keyed point
+     inside its weighted slice of the cell readers of its region, IMD decile
+     and band (the cell in which the area draw draws its area) and its
+     geographic clone. Otherwise it reads its constituency's sale-price
+     distribution, at a keyed point inside its weighted slice of that
+     constituency and its clone. The chain's later wealth draws condition on
+     the value (María's rulings of 6 and 17 November 2026 and her review of
+     microcosm#2117; method v3, microcosm#1521,
      [uk-home-value-key-1521.md](uk-home-value-key-1521.md)).
 9. `high_value_home_support` gives each copy it makes a place of its own, as
    another clone of its household would get (María's ruling of 25 November
@@ -371,7 +374,7 @@ the one-clone spine's values there (microcosm#1815): the band donors' mass
 scale, the gift anchor, the high-value stratum, the benefit coherence
 residual, the rental walk and the purchase threshold.
 
-Sixteen later stages pool the clones by design (María's ruling of 4 December
+Seventeen later stages pool the clones by design (María's ruling of 4 December
 2026). Each rakes, walks, solves, ranks or scales against a total, a rate or a
 share that it reads with the frame's weights. K clones at 1/K of each weight
 sum to one clone's weight, so the whole frame meets each figure at every K,
@@ -393,6 +396,7 @@ source households, or weight. What pooling costs:
 | `uc_take_up` | DWP's caseload by family type and award band, and DWP's counts behind the odds ratios |
 | `uc_legacy_closure_take_up` | DWP's rate for each legacy combination, given the weighted share that already claims |
 | `pension_credit_take_up` | Each band's take-up rate, given the entitled and the reporter weights |
+| `tv_licence_holding` | The BBC's paid licences, by one logit shift of the LCFS licence gate |
 | `child_benefit_take_up` | HMRC's claim rate at each age, and the published opt-out share |
 | `cgt_support_split` | The published support mass of each income band, walked by wealth |
 | `hmrc_cgt_gains_spine` | HMRC's Tables 3, 5 and 6, and the published gain-band masses and means |

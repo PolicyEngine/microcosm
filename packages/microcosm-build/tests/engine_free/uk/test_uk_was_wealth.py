@@ -1428,8 +1428,12 @@ def _doubling_localiser(calls: list, *, rows: np.ndarray | None = None):
             sources_rewritten_by_region={},
             sources_by_home_value_source={},
             sources_at_cap=0,
-            ranking="weighted_slice_within_msoa_band_cell_and_clone",
+            ranking="weighted_slice_within_region_imd_decile_band_and_clone",
             fallback_ranking="weighted_slice_within_constituency_and_clone",
+            rank_groups=0,
+            ranked_sources=0,
+            sources_alone_in_group=0,
+            sources_sharing_group=0,
             knots_basis_year=2024,
             knots_sha256="0" * 64,
             regional_reference_sha256="0" * 64,
@@ -1849,6 +1853,9 @@ def _area_frame() -> object:
     household["msoa_code"] = pd.array([msoa, welsh_msoa], dtype="string")
     household["council_tax_band"] = [band, "D"]
     household["council_tax_band_observed"] = np.array([True, False])
+    # The root's IMD decile, which the cell rank reads beside the region and
+    # the band; the Welsh row's is the code for none observed.
+    household["imd_decile"] = np.array([3, 0], dtype=np.int64)
     household["source_household_id"] = household["household_id"].to_numpy()
     household["household_support_channel"] = ["frs", "frs"]
     return uk_national_frame(

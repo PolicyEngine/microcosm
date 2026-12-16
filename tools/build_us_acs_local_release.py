@@ -255,6 +255,12 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
     ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_GATE_NAME,
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    ACS_LOCAL_SPM_UNIT_METHOD,
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
     ACS_LOCAL_SSI_DISABILITY_GATE_NAME,
@@ -504,6 +510,10 @@ AGE_FAMILY = "age"
 #: (:func:`acs_local_aca_take_up_targets`), so the solve targets them too,
 #: also where the stage misses one.
 ACA_FAMILY = "aca"
+#: The ``--families`` member that binds SSA's state rows of SSI recipients and
+#: federal SSI payments (microcosm#1973). Not in the default: a run asks for
+#: it, as the County Files runbook does.
+SSA_FAMILY = "ssa"
 DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
@@ -1014,7 +1024,7 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY)
+FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1037,13 +1047,15 @@ def state_admin_surface(
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
     {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
-    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
-    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
-    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
-    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
-    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
-    id. The SOI slice follows :func:`soi_surface_predicate`. The compile
-    reconciled every level before the mode selects (microcosm#1760): a
+    Vintage 2025 state age groups, with ``aca`` the CMS 2024 APTC recipients
+    (cms_aca[aca_ptc_recipients], microcosm#1994), and with ``ssa`` SSA's
+    state SSI rows (microcosm#1973). The clauses ``snap``, ``medicaid``,
+    ``soi``, ``age``, ``aca`` and ``ssa`` of the mode's declaration in
+    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick
+    them, in that order; ``families`` turns clauses on by id, and an id that
+    names no family clause of the mode is refused before the compile
+    (microcosm#1973). The SOI slice follows :func:`soi_surface_predicate`.
+    The compile reconciled every level before the mode selects (microcosm#1760): a
     district row that a mode keeps is already nested in its Historic Table 2
     state row, and the SOI receipt of a mode that keeps district rows is the
     compile's receipt of the district surface, with the counts of the mode's
@@ -1087,6 +1099,18 @@ def state_admin_surface(
     from microcosm.calibrate.target_sets import select_target_set
 
     declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    # A --families id that no family clause of the mode has would turn
+    # nothing on, and the run would calibrate without the family it names
+    # (microcosm#1973).
+    family_clauses = [
+        clause_id for clause_id in declaration.clause_ids if clause_id in FAMILY_CLAUSES
+    ]
+    unknown = sorted(set(families) - set(family_clauses))
+    if unknown:
+        raise ValueError(
+            f"--families names {unknown}, which no family clause of --soi-mode "
+            f"{soi_mode} has; its family clauses are {family_clauses}."
+        )
     population_clauses = (
         set()
         if population_ladder is None
@@ -1776,8 +1800,10 @@ class DeclaredSourceInputNullError(UnregisteredNullError):
 _DECLARED_SOURCE_INPUT_REMEDY = (
     "Rebuild the ACS multispine staging (tools/build_us_acs_multispine_base.py): "
     "it derives is_spm_independent_minor_role for ACS persons from RELSHIPP on "
-    "the household SPM partition "
-    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role) "
+    "the staged SPM partition, the household partition with each split-off "
+    "adult roommate or other nonrelative heading a unit of their own "
+    f"({ACS_LOCAL_SPM_UNIT_ISSUE}) "
+    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role), "
     "and refuses to register it as a reviewed null. Staging built before that "
     "carries the role only on donor rows."
 )
@@ -5269,14 +5295,15 @@ def do_materialize(args) -> None:
             "reviewed_engine_input_nulls register."
         )
     staging_summary = _load_json(summary_path)
-    # microcosm#1020/#1021/#1022: refuse a pre-change staging run
-    # (including one without the native SNAP receipt anchor) before hashing
-    # or loading.
+    # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
+    # (including one without the native SNAP receipt anchor or the ACS
+    # SPM-unit split) before hashing or loading.
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -6249,16 +6276,20 @@ def calibration_evidence(
 ) -> dict:
     """The sparse-surface evidence the calibration summary adds.
 
-    The CD holdout scored against the pro-rata baseline, and ESS over rows
-    and distinct households with household-weight share by spine, at the
-    design and the calibrated weights. With the checkpoint directory and run
-    identity, a county run also scores its held-out ACS validation families
-    (microcosm#922), which never reach the loss. ``county_target_loss_cap``
-    is the cap the county evidence is scored at when the county rows have a
-    cap of their own; ``None`` scores it at ``target_loss_cap``.
+    The CD holdout scored against the pro-rata baseline; ESS over rows and
+    distinct households with household-weight share by spine, and what the
+    weights do to each district (``weight_origin``); and the fit of every
+    target row by family, level and role (``fit_by_family_level_role``), at
+    the design and the calibrated weights. All of it is report-only. With the
+    checkpoint directory and run identity, a county run also scores its
+    held-out ACS validation families (microcosm#922), which never reach the
+    loss. ``county_target_loss_cap`` is the cap the county evidence is scored
+    at when the county rows have a cap of their own; ``None`` scores it at
+    ``target_loss_cap``.
     """
 
     origin = _origin_columns(frame)
+    targets = np.asarray([float(record["value"]) for record in roles])
     return {
         "n_targets_on_surface": len(roles),
         "n_holdout_targets": len(cd_surface.holdout_rows(roles)),
@@ -6271,6 +6302,15 @@ def calibration_evidence(
             "design": cd_surface.weight_origin_summary(design_weights, **origin),
             "calibrated": cd_surface.weight_origin_summary(weights, **origin),
         },
+        "fit_by_family_level_role": cd_surface.fit_by_family_level_role(
+            roles,
+            targets,
+            {
+                "design": cd_surface.row_estimates(matrix, design_weights),
+                "calibrated": cd_surface.row_estimates(matrix, weights),
+            },
+            cap=target_loss_cap,
+        ),
         "cd_holdout": cd_surface.score_cd_holdout(
             roles,
             matrix,
@@ -6312,6 +6352,7 @@ def do_calibrate(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -7446,6 +7487,7 @@ def _write_calibrated_artifact(
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -7828,13 +7870,162 @@ def snap_december_eligible_snapshot(units: pd.DataFrame) -> dict[str, object]:
     }
 
 
+#: What the QA's SSI comparison with SSA is (microcosm#1973).
+SSA_SSI_COMPARISON_DEFINITION = (
+    "Weighted SSI recipients (people with a positive annual modeled ssi, the "
+    "federal payment) and SSI dollars against SSA. SSA's state figures are "
+    "the run's own SSA target rows (family ssa: roles ssi_recipients and "
+    "ssi_state_payments; none when --families leaves ssa out), and its "
+    "national figure is their sum. By age band, recipients are compared with "
+    "SSA's December counts of federal-payment recipients under 18, 18 to 64 "
+    "and 65 and over, the counts the take-up stage assigns receipt by "
+    "(run_identity.json), with each person's age as the calibrated file "
+    "gives it. Each ratio is the model's figure over SSA's. SSA's state "
+    "recipient counts include people paid only a state supplement; its age "
+    "bands do not. Recorded, never graded."
+)
+
+
+def _accumulate_qa_ssi(
+    totals: dict, sub_frame, values, *, person_weight: np.ndarray
+) -> None:
+    """Add one QA chunk's weighted SSI to ``totals``, by state and age band.
+
+    The state is the household's ``state_code_str``; the age band is one of
+    the take-up stage's SSA bands, read from the person's ``age``. A file
+    without ``age`` gives no band figures (``totals["age_missing"]``).
+    """
+
+    from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_AGE_TARGETS
+
+    person = sub_frame.table("person")
+    ssi = np.asarray(values["ssi"], dtype=np.float64)
+    receives = ssi > 0
+    state = (
+        pd.Series(
+            np.asarray(values["state_code_str"]).astype(str),
+            index=sub_frame.table("household")["household_id"].to_numpy(),
+        )
+        .reindex(person["person_household_id"].to_numpy())
+        .to_numpy()
+    )
+    sums = (
+        pd.DataFrame(
+            {
+                "state": state,
+                "recipients": np.where(receives, person_weight, 0.0),
+                "payments": np.where(receives, person_weight * ssi, 0.0),
+            }
+        )
+        .groupby("state", sort=True)[["recipients", "payments"]]
+        .sum()
+    )
+    by_state = totals.setdefault("by_state", {})
+    for code, row in sums.iterrows():
+        cell = by_state.setdefault(str(code), {"recipients": 0.0, "payments": 0.0})
+        cell["recipients"] += float(row["recipients"])
+        cell["payments"] += float(row["payments"])
+    if "age" not in person:
+        totals["age_missing"] = True
+        return
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(dtype=np.float64)
+    by_band = totals.setdefault(
+        "by_age_band", {band.key: 0.0 for band in US_SSI_TAKE_UP_AGE_TARGETS}
+    )
+    for band in US_SSI_TAKE_UP_AGE_TARGETS:
+        by_band[band.key] += float(person_weight[band.contains(age) & receives].sum())
+
+
+def ssa_ssi_comparison(
+    totals: dict, *, ssa_rows: list[dict], bands: list[dict]
+) -> dict[str, object]:
+    """SSI recipients and payments against SSA: by state, nationally, by age.
+
+    ``totals`` is :func:`_accumulate_qa_ssi`'s sum over every QA chunk.
+    ``ssa_rows`` are the run's SSA target records (``target_roles.json``,
+    family ``ssa``), keyed by ``state_fips`` and ``source_measure_id``;
+    ``bands`` the take-up stage's band records from the run identity
+    (``age_band``, ``label``, ``national_target``). A figure SSA does not
+    give, or gives as no finite number, is ``None``, as is its ratio: the
+    record never stops QA. Recorded, never graded (microcosm#1973).
+    """
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    def number(value: object) -> float | None:
+        try:
+            result = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        return result if np.isfinite(result) else None
+
+    def pair(model: float, ssa: float | None) -> dict[str, float | None]:
+        return {"model": model, "ssa": ssa, "ratio": model / ssa if ssa else None}
+
+    measures = {"recipient_count": "recipients", "payment_amount": "payments"}
+    ssa_by_state: dict[str, dict[str, float]] = {}
+    for row in ssa_rows:
+        measure = measures.get(str(row.get("source_measure_id")))
+        postal = US_STATE_FIPS_TO_POSTAL.get(str(row.get("state_fips") or ""))
+        value = number(row.get("value"))
+        if measure is not None and postal is not None and value is not None:
+            ssa_by_state.setdefault(postal, {})[measure] = value
+    model_by_state = totals.get("by_state", {})
+    by_state = {
+        postal: {
+            measure: pair(
+                float(model_by_state.get(postal, {}).get(measure, 0.0)),
+                ssa_by_state.get(postal, {}).get(measure),
+            )
+            for measure in ("recipients", "payments")
+        }
+        for postal in sorted(set(model_by_state) | set(ssa_by_state))
+    }
+    national = {}
+    for measure in ("recipients", "payments"):
+        given = [cells[measure] for cells in ssa_by_state.values() if measure in cells]
+        national[measure] = pair(
+            sum(float(cell[measure]) for cell in model_by_state.values()),
+            sum(given) if given else None,
+        )
+    record: dict[str, object] = {
+        "issue": "microcosm#1973",
+        "graded": False,
+        "definition": SSA_SSI_COMPARISON_DEFINITION,
+        "ssa_state_rows": len(ssa_rows),
+        "national": national,
+        "by_state": by_state,
+    }
+    if totals.get("age_missing"):
+        record["by_age_band"] = None
+        record["by_age_band_note"] = "The calibrated file has no person age."
+        return record
+    ssa_by_band = {
+        str(band.get("age_band")): band for band in bands if isinstance(band, dict)
+    }
+    model_by_band = totals.get("by_age_band", {})
+    record["by_age_band"] = {
+        key: {
+            "label": ssa_by_band.get(key, {}).get("label"),
+            **pair(model, number(ssa_by_band.get(key, {}).get("national_target"))),
+        }
+        for key, model in model_by_band.items()
+    }
+    record["recipients_outside_age_bands"] = national["recipients"]["model"] - sum(
+        model_by_band.values()
+    )
+    return record
+
+
 def do_qa(args) -> None:
     """Chunked engine probe on the calibrated artifact.
 
     Records per-spine SSI incidence and, informationally, a December-eligible
     SNAP take-up snapshot (unit- and person-weighted; not the FNS fiscal-year
     participation rate) by spine, state and household type (microcosm#1051
-    review). Reads the packaged artifact bytes PLAIN — no
+    review), and SSI recipients and payments against SSA by state, nationally
+    and by age band (:func:`ssa_ssi_comparison`, microcosm#1973). Reads the
+    packaged artifact bytes PLAIN — no
     private projection or fill — so the probe doubles as the proof that
     ordinary ``USSingleYearDataset``/``Microsimulation`` consumers can load
     the file (the engine-pass contract was applied at export).
@@ -7864,6 +8055,7 @@ def do_qa(args) -> None:
         adapter = PolicyEngineUSEngine()
         per_spine: dict[str, dict[str, float]] = {}
         snap_units: list[pd.DataFrame] = []
+        ssi_totals: dict = {}
         n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
         for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
             high = min(low + args.hh_chunk, n_households)
@@ -7885,6 +8077,9 @@ def do_qa(args) -> None:
             ].to_numpy()
             sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
             person_weight = household_weights[sub_positions.astype(np.int64)]
+            _accumulate_qa_ssi(
+                ssi_totals, sub_frame, values, person_weight=person_weight
+            )
             sub_tags = sub_frame.table("person")[spine_column("person")].to_numpy()
             for spine in np.unique(sub_tags):
                 spine_mask = sub_tags == spine
@@ -7914,6 +8109,16 @@ def do_qa(args) -> None:
         )
     # Recorded, not re-verified: finalize and package verify the identity.
     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
+    roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
+    take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
+    ssa_ssi = ssa_ssi_comparison(
+        ssi_totals,
+        ssa_rows=[
+            row for row in roles if isinstance(row, dict) and row.get("family") == "ssa"
+        ],
+        bands=list((take_up.get("ssi") or {}).get("bands") or []),
+    )
     payload = {
         "run_identity_sha256": (
             _run_identity_digest(qa_identity) if qa_identity else None
@@ -7946,6 +8151,7 @@ def do_qa(args) -> None:
                 else pd.DataFrame(columns=list(_QA_SNAP_UNIT_COLUMNS))
             ),
         },
+        "ssa_ssi_comparison": ssa_ssi,
         "note": (
             "microcosm#403 re-measure: per-spine SSI incidence and intensity, "
             "computed by loading the packaged artifact bytes PLAIN (no "
@@ -7957,6 +8163,15 @@ def do_qa(args) -> None:
         ),
     }
     (args.checkpoint_dir / "spine_qa.json").write_text(json.dumps(payload, indent=2))
+    ratios = {
+        measure: "n/a" if cell["ratio"] is None else f"{cell['ratio']:.4f}"
+        for measure, cell in ssa_ssi["national"].items()
+    }
+    log(
+        "qa SSI against SSA's state rows (model/SSA): recipients "
+        f"{ratios['recipients']}, payments {ratios['payments']} "
+        f"({ssa_ssi['ssa_state_rows']} SSA rows)"
+    )
     log(
         f"qa stage complete: {json.dumps({k: round(v['ssi_incidence'], 4) for k, v in per_spine.items()})}"
     )
@@ -8847,6 +9062,84 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_spm_unit_adult_nonrelatives",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "reason": (
+                "The ACS has no SPM unit id, so the loader makes each ACS "
+                "housing unit one SPM unit. Staging "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}) gives every roommate or "
+                "housemate (RELSHIPP 34) aged 15 or over an SPM unit of their "
+                "own, per the Census SPM unit definition (related people, "
+                "co-resident unrelated children cared for by the family, and "
+                "cohabiting partners and their children). An other "
+                "nonrelative (36) aged 15 or over gets their own unit unless "
+                "the household has an unmarried partner (22 or 24) whose age "
+                "differs from theirs by at least 15 years (the closest-aged "
+                "partner, if several): the ACS records relationship to the "
+                "householder only, so a partner's child or parent is coded "
+                "36, and a generation's age gap makes a 36 plausibly one "
+                "(microcosm#1061 review, C2). This generational rule is a "
+                "documented proxy, not an exact SPM partition: the ACS codes "
+                "relationship to Person 1 only, so code 36 cannot separate a "
+                "partner's kin from an unrelated adult, and no fixed age "
+                "threshold can. Known misclassifications: a 31-year-old "
+                "partner's 17-year-old child coded 36 (a gap under 15) is "
+                "wrongly split from the couple, and a 50-year-old unrelated "
+                "lodger coded 36 living with a 25-year-old partner (a gap of "
+                "15 or more) is wrongly kept with them; a partner's sibling "
+                "or cousin near the partner's age is also split. The staging "
+                "receipt counts the 36s on each side, and benefit "
+                "sensitivity is measured in the first real build "
+                "(microcosm#1093). A build with the split also changes the "
+                "transfer's SPM-unit draws in households the split does not "
+                "touch, because the QRF draws by row; there, SNAP after the "
+                "receipt anchor is set from FS and does not change. RELSHIPP "
+                "relates each person to the reference person only, so a "
+                "couple or a parent and child among the nonrelatives is not "
+                "identifiable: each mover is a one-person unit, and a 36 "
+                "moved from a household that also holds a roommate, who may "
+                "be the roommate's child, is counted in the staging receipt, "
+                "with the unit-size sensitivity under the 34-only, "
+                "34-and-every-36 and 34-and-36-with-partner-kin rules. A "
+                "mover aged 15 to 17 heads their own unit and holds the SPM "
+                "independence role, as an independent minor "
+                "(docs/us-acs-spm-role.md). Census keeps a teen whose parent "
+                "also lives in the household as a nonrelative in that "
+                "parent's unit, as a child; RELSHIPP cannot link the two, so "
+                "the staging receipt counts the movers aged 15 to 17 and, as "
+                "an upper bound on such teens, those sharing a household with "
+                "a 34 or 36 at least 15 years older. Nonrelatives under 15 "
+                "stay in the reference person's unit, whose tax unit claims "
+                "them. Unmarried partners (22, 24), foster children (35) and "
+                "every relative stay with the reference person. Foster "
+                "children stay at every age, although the Census SPM unit "
+                "includes foster children only under 22 (SPM technical "
+                "documentation, footnote 12), so a foster child aged 22 or "
+                "over is kept in a unit Census would not count them in. New "
+                "units take the "
+                "household's tenure through SPM membership; the household's "
+                "measured housing amounts stay on the reference person, and "
+                "the transferred pre_subsidy_rent is a person-level fit. "
+                "ACS families remain whole households. Related adults who "
+                "buy and prepare food apart are not split: SNAP-unit "
+                "construction is option 2 of the same issue."
+            ),
+            "treatment": (
+                "Gated by acs_local_spm_unit_signal at staging and finalize: "
+                "no ACS SPM unit holds a mover together with the reference "
+                "person (a roommate aged 15 or over, or an other nonrelative "
+                "aged 15 or over in a household with no unmarried partner or "
+                "within 15 years of the closest partner's age), no other "
+                "nonrelative aged 15 or over at least 15 years from the "
+                "closest partner's age is outside the reference person's "
+                "unit, the ACS partition is exactly the rule, ACS tax units "
+                "nest in SPM units, and the staging receipt moved and kept as "
+                "many people as the packaged ACS rows hold."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_local_aca_take_up",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -8968,30 +9261,26 @@ def finalize_reviewed_limitations(
                 "is a constraint that at least one SPM unit of the housing "
                 "unit received SNAP (microcosm#1062 review): the only SPM "
                 "unit of a single-unit housing unit is True. The ACS loader "
-                "makes each ACS housing unit one SPM unit, so in this build "
-                "FS decides that unit directly. Known limitation: that unit "
-                "also holds any unrelated adult roommate (RELSHIPP 34/36) who "
-                "buys and prepares food apart, a SNAP household of their own "
-                "(7 U.S.C. 2012(m)(1)) and a separate Census SPM unit, so when "
-                "FS == 1 the combined unit is anchored as receiving SNAP and "
-                "takes it up, and the roommate's income and size enter the "
-                "recipient's SNAP test, which can change its eligibility and "
-                "benefit. This is the loader's household fallback "
-                "(microcosm#1023). The held adult-nonrelative split (microcosm#1061) "
-                "would give every roommate or housemate (RELSHIPP 34) aged 15+ a unit "
-                "of their own, and an other nonrelative (36) one too unless an "
-                "unmarried partner is present and the two are at least 15 years apart. "
-                "microcosm#1353 would replace that age-gap rule for code-36 adults in "
-                "partner households with an ASEC-estimated probability once a split is "
-                "restored. The size of this one-unit roommate error is unmeasured; "
-                "microcosm#1093 lists it. If a reconstructed SPM "
-                "partition puts several SPM units in a housing unit (a "
-                "roommate's own unit, say), each unit keeps its transferred "
-                "QRF value, which is conditioned on the unit's own size, "
-                "ages, income and tenure, and the reference person's unit is "
-                "set True when the QRF names none, so a roommate who buys and "
-                "prepares food apart is not forced to report the family's "
-                "receipt. Census "
+                "makes each ACS housing unit one SPM unit, and staging then "
+                "gives every roommate or housemate (RELSHIPP 34) aged 15+ a "
+                "unit of their own, and an other nonrelative (36) one too "
+                "unless an unmarried partner is present and the two are at "
+                "least 15 years apart (microcosm#1023, microcosm#1061). Where "
+                "that puts several SPM units in a housing unit, each unit "
+                "keeps its transferred QRF value, which is conditioned on the "
+                "unit's own size, ages, income and tenure, and the reference "
+                "person's unit is set True when the QRF names none, so a "
+                "roommate who buys and prepares food apart, a SNAP household "
+                "of their own (7 U.S.C. 2012(m)(1)), is not forced to report "
+                "the family's receipt. Known limitation: a 36 the split keeps "
+                "with an unmarried partner still shares the reference "
+                "person's unit, which is right for a partner's child or "
+                "parent and wrong for an unrelated lodger, whose income and "
+                "size then enter the recipient's SNAP test when FS == 1. "
+                "microcosm#1353 would replace that age-gap rule for code-36 "
+                "adults in partner households with an ASEC-estimated "
+                "probability. The size of the remaining error is unmeasured; "
+                "microcosm#1093 lists it. Census "
                 "prorates a household SNAP amount to every SPM unit (the "
                 "donor's SPM_SNAPSUB > 0) to measure poverty resources, which "
                 "does not establish that every unit enrolled. FS == 2 marks "
@@ -9419,17 +9708,17 @@ DISTRICT_ESS_GATE = "district_ess_collapse"
 DISTRICT_ESS_LEVEL = "congressional_district"
 
 
-def _district_ess(weight_summary) -> dict[str, float] | None:
+def _district_ess(
+    weight_summary, key: str = "effective_sample_size_by_district"
+) -> dict[str, float] | None:
     """A weight summary's per-district Kish ESS as finite, nonnegative floats.
 
-    None when the summary records none, or any value is not such a number.
+    ``key`` names the map: ESS over rows by default, or over distinct source
+    households (``cd_surface.DISTINCT_ESS_BY_DISTRICT``). None when the
+    summary records none, or any value is not such a number.
     """
 
-    by_district = (
-        weight_summary.get("effective_sample_size_by_district")
-        if isinstance(weight_summary, dict)
-        else None
-    )
+    by_district = weight_summary.get(key) if isinstance(weight_summary, dict) else None
     if not isinstance(by_district, dict) or not by_district:
         return None
     values = {}
@@ -9446,83 +9735,23 @@ def _district_ess(weight_summary) -> dict[str, float] | None:
     return values
 
 
-def district_ess_collapse_gate(
-    weight_origin: dict | None,
-    *,
-    relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
-    absolute_floor: float = DISTRICT_ESS_FLOOR,
-    blocking: bool = False,
-) -> dict:
-    """The district ESS gate entry, from the calibration summary's weight origin.
+def _district_ess_floors(relative_floor: float, absolute_floor: float) -> dict:
+    """The district floors as the shared area support gate takes them.
 
-    Reads ``effective_sample_size_by_district`` at the design and the
-    calibrated weights. A district collapses when its calibrated Kish ESS is
-    below ``relative_floor`` times its design-weight Kish ESS, and is below
-    the floor when its calibrated Kish ESS is below ``absolute_floor``; a
-    floor of 0 turns its check off. ``criteria_met`` says whether no district
-    does either (None when the evidence is missing or malformed).
-
-    The release contract publishes only gates that pass, so a report-only
-    entry passes whatever it measured. Under ``blocking`` the entry passes
-    only when the criteria are met.
+    A floor of 0 is a floor that is not declared.
     """
 
-    if not 0.0 <= relative_floor <= 1.0:
-        raise ValueError(f"relative_floor must be in [0, 1], got {relative_floor!r}.")
-    if not (np.isfinite(absolute_floor) and absolute_floor >= 0.0):
-        raise ValueError(
-            f"absolute_floor must be finite and >= 0, got {absolute_floor!r}."
-        )
-    origin = weight_origin if isinstance(weight_origin, dict) else {}
-    design = _district_ess(origin.get("design"))
-    calibrated = _district_ess(origin.get("calibrated"))
-    gate = {
-        "blocking": bool(blocking),
-        "report_only": not blocking,
-        "relative_floor": float(relative_floor),
-        "absolute_floor": float(absolute_floor),
-        "note": (
-            "A congressional district collapses when its calibrated Kish ESS "
-            "is below relative_floor x its design-weight Kish ESS, and is "
-            "below the floor when its calibrated Kish ESS is below "
-            "absolute_floor (0 turns a check off); from "
-            "calibration_summary.json weight_origin."
-        ),
-    }
-    failures = []
-    if design is None or calibrated is None:
-        failures.append(
-            "calibration_summary.json weight_origin records no finite, "
-            "nonnegative effective_sample_size_by_district at both the design "
-            "and the calibrated weights"
-        )
-    elif set(design) != set(calibrated):
-        failures.append(
-            "the design and calibrated per-district ESS cover different districts"
-        )
-    if failures:
-        return {
-            **gate,
-            "passed": not blocking,
-            "criteria_met": None,
-            "failures": failures,
-        }
-
-    # The floors, the comparisons and the verdict are the shared area support
-    # gate's (microcosm#1729): this function declares the district floors to
-    # it and lays its answer out as the release's gate entry. A floor of 0 is
-    # a floor that is not declared.
-    from microcosm.build.area_support import (
-        area_support_floor_table,
-        area_support_gate,
-    )
-
-    districts = sorted(design)
-    floors = {
+    return {
         "minimum_effective_sample_size": absolute_floor or None,
         "minimum_effective_sample_size_ratio": relative_floor or None,
     }
-    support = pd.DataFrame(
+
+
+def _district_ess_support(design: dict, calibrated: dict) -> pd.DataFrame:
+    """The shared area support table of per-district ESS, districts sorted."""
+
+    districts = sorted(design)
+    return pd.DataFrame(
         {
             "geography_level": DISTRICT_ESS_LEVEL,
             "area_code": districts,
@@ -9532,13 +9761,17 @@ def district_ess_collapse_gate(
             ],
         }
     )
-    verdict = area_support_gate(
-        support,
-        area_roster={DISTRICT_ESS_LEVEL: districts},
-        geography_levels=(DISTRICT_ESS_LEVEL,),
-        **floors,
-    )
-    checked = area_support_floor_table(support, **floors)
+
+
+def _district_ess_findings(checked: pd.DataFrame) -> dict:
+    """The districts the shared floor table flags, laid out as the gate entry.
+
+    ``checked`` is :func:`microcosm.build.area_support.area_support_floor_table`
+    of :func:`_district_ess_support`: the collapsed districts worst ratio
+    first, the districts below the floor smallest first, and the smallest
+    calibrated ESS and ratio, each with its district.
+    """
+
     rows = [
         {
             "district": row.area_code,
@@ -9572,12 +9805,7 @@ def district_ess_collapse_gate(
     lowest = (
         min(rated, key=lambda row: (row["ratio"], row["district"])) if rated else None
     )
-    criteria_met = verdict.passed
     return {
-        **gate,
-        "passed": criteria_met or not blocking,
-        "criteria_met": criteria_met,
-        "failures": [],
         "n_districts": len(rows),
         "n_collapsed": len(collapsed),
         "n_below_floor": len(below_floor),
@@ -9587,6 +9815,159 @@ def district_ess_collapse_gate(
         "min_ess_ratio_district": lowest["district"] if lowest else None,
         "collapsed": collapsed,
         "below_floor": below_floor,
+    }
+
+
+def _distinct_household_ess_entry(origin: dict, floors: dict) -> dict:
+    """The gate entry's report on district ESS over distinct source households.
+
+    ``{}`` when the calibration summary records no such ESS at either weight
+    vector (a summary written before it), so the entry is what it was.
+    Otherwise ``{"distinct_households": ...}``: the gate's own floors checked
+    on ESS over distinct source households by the shared area support
+    table, laid out as the entry lays out rows. It is report only: the
+    entry's verdict, ``passed`` and ``criteria_met`` read ESS over rows.
+    """
+
+    key = cd_surface.DISTINCT_ESS_BY_DISTRICT
+    halves = [origin.get("design"), origin.get("calibrated")]
+    if not any(isinstance(half, dict) and key in half for half in halves):
+        return {}
+    report = {
+        "report_only": True,
+        "note": (
+            "Kish ESS over distinct source households (copies of one "
+            "household_spine x household_source_id in a district pooled) "
+            "against the gate's floors. Report only: the gate's verdict reads "
+            "ESS over rows."
+        ),
+    }
+    design, calibrated = (_district_ess(half, key) for half in halves)
+    if design is None or calibrated is None:
+        return {
+            "distinct_households": {
+                **report,
+                "unavailable": (
+                    f"calibration_summary.json weight_origin records no finite, "
+                    f"nonnegative {key} at both the design and the calibrated "
+                    "weights"
+                ),
+            }
+        }
+    if set(design) != set(calibrated):
+        return {
+            "distinct_households": {
+                **report,
+                "unavailable": (
+                    "the design and calibrated per-district ESS over distinct "
+                    "households cover different districts"
+                ),
+            }
+        }
+    from microcosm.build.area_support import area_support_floor_table
+
+    checked = area_support_floor_table(
+        _district_ess_support(design, calibrated), **floors
+    )
+    return {"distinct_households": {**report, **_district_ess_findings(checked)}}
+
+
+def district_ess_collapse_gate(
+    weight_origin: dict | None,
+    *,
+    relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
+    absolute_floor: float = DISTRICT_ESS_FLOOR,
+    blocking: bool = False,
+) -> dict:
+    """The district ESS gate entry, from the calibration summary's weight origin.
+
+    Reads ``effective_sample_size_by_district`` at the design and the
+    calibrated weights. A district collapses when its calibrated Kish ESS is
+    below ``relative_floor`` times its design-weight Kish ESS, and is below
+    the floor when its calibrated Kish ESS is below ``absolute_floor``; a
+    floor of 0 turns its check off. ``criteria_met`` says whether no district
+    does either (None when the evidence is missing or malformed).
+
+    The release contract publishes only gates that pass, so a report-only
+    entry passes whatever it measured. Under ``blocking`` the entry passes
+    only when the criteria are met.
+
+    When the summary records ESS over distinct source households by district
+    too, the entry also reports the same floors on it
+    (``distinct_households``, :func:`_distinct_household_ess_entry`), report
+    only: it changes neither ``passed`` nor ``criteria_met``.
+    """
+
+    if not 0.0 <= relative_floor <= 1.0:
+        raise ValueError(f"relative_floor must be in [0, 1], got {relative_floor!r}.")
+    if not (np.isfinite(absolute_floor) and absolute_floor >= 0.0):
+        raise ValueError(
+            f"absolute_floor must be finite and >= 0, got {absolute_floor!r}."
+        )
+    origin = weight_origin if isinstance(weight_origin, dict) else {}
+    design = _district_ess(origin.get("design"))
+    calibrated = _district_ess(origin.get("calibrated"))
+    floors = _district_ess_floors(relative_floor, absolute_floor)
+    distinct = _distinct_household_ess_entry(origin, floors)
+    gate = {
+        "blocking": bool(blocking),
+        "report_only": not blocking,
+        "relative_floor": float(relative_floor),
+        "absolute_floor": float(absolute_floor),
+        "note": (
+            "A congressional district collapses when its calibrated Kish ESS "
+            "is below relative_floor x its design-weight Kish ESS, and is "
+            "below the floor when its calibrated Kish ESS is below "
+            "absolute_floor (0 turns a check off); from "
+            "calibration_summary.json weight_origin."
+        ),
+    }
+    failures = []
+    if design is None or calibrated is None:
+        failures.append(
+            "calibration_summary.json weight_origin records no finite, "
+            "nonnegative effective_sample_size_by_district at both the design "
+            "and the calibrated weights"
+        )
+    elif set(design) != set(calibrated):
+        failures.append(
+            "the design and calibrated per-district ESS cover different districts"
+        )
+    if failures:
+        return {
+            **gate,
+            "passed": not blocking,
+            "criteria_met": None,
+            "failures": failures,
+            **distinct,
+        }
+
+    # The floors, the comparisons and the verdict are the shared area support
+    # gate's (microcosm#1729): this function declares the district floors to
+    # it and lays its answer out as the release's gate entry. A floor of 0 is
+    # a floor that is not declared.
+    from microcosm.build.area_support import (
+        area_support_floor_table,
+        area_support_gate,
+    )
+
+    districts = sorted(design)
+    support = _district_ess_support(design, calibrated)
+    verdict = area_support_gate(
+        support,
+        area_roster={DISTRICT_ESS_LEVEL: districts},
+        geography_levels=(DISTRICT_ESS_LEVEL,),
+        **floors,
+    )
+    findings = _district_ess_findings(area_support_floor_table(support, **floors))
+    criteria_met = verdict.passed
+    return {
+        **gate,
+        "passed": criteria_met or not blocking,
+        "criteria_met": criteria_met,
+        "failures": [],
+        **findings,
+        **distinct,
     }
 
 
@@ -9620,8 +10001,57 @@ def district_ess_collapse_failures(gate: dict) -> list[str]:
     ]
 
 
+def _distinct_household_ess_sentence(gate: dict) -> str:
+    """The limitation's sentence on the gate's report over distinct households.
+
+    Empty when the entry carries no such report (a summary written before it).
+    """
+
+    report = gate.get("distinct_households")
+    if not isinstance(report, dict):
+        return ""
+    if "unavailable" in report:
+        return (
+            " Over distinct source households (report only), the district ESS "
+            f"could not be read: {report['unavailable']}."
+        )
+    n = report["n_districts"]
+    checks = []
+    if gate["relative_floor"] > 0:
+        checks.append(
+            f"below {gate['relative_floor']:g} x their design-weight Kish ESS: "
+            f"{report['n_collapsed']} of {n}"
+        )
+    if gate["absolute_floor"] > 0:
+        checks.append(
+            f"below {gate['absolute_floor']:g}: {report['n_below_floor']} of {n}"
+        )
+    ratio = report["min_ess_ratio"]
+    return (
+        (
+            " Over distinct source households (report only), congressional "
+            "districts with a calibrated Kish ESS " + "; ".join(checks) + "."
+            if checks
+            else " Over distinct source households (report only), no check is on."
+        )
+        + " Smallest calibrated district ESS over distinct households: "
+        f"{report['min_calibrated_ess']:.1f} "
+        f"({report['min_calibrated_ess_district']})"
+        + (
+            f"; smallest ratio to design: {ratio:.3f} "
+            f"({report['min_ess_ratio_district']})."
+            if ratio is not None
+            else "."
+        )
+    )
+
+
 def district_ess_collapse_limitation(gate: dict) -> dict:
-    """The reviewed-limitations entry stating the district ESS gate's result."""
+    """The reviewed-limitations entry stating the district ESS gate's result.
+
+    When the entry reports ESS over distinct source households too, a sentence
+    says what it found, before whether the gate blocks.
+    """
 
     if gate["criteria_met"] is None:
         measured = (
@@ -9675,7 +10105,7 @@ def district_ess_collapse_limitation(gate: dict) -> dict:
     return {
         "id": "district_effective_sample_size_gate",
         "status": "recorded_concentration",
-        "reason": measured + mode,
+        "reason": measured + _distinct_household_ess_sentence(gate) + mode,
         "gate": DISTRICT_ESS_GATE,
         "criteria_met": gate["criteria_met"],
         "n_collapsed": gate.get("n_collapsed"),
@@ -10007,6 +10437,44 @@ def _require_local_receipt_anchors(staging_summary: dict) -> dict:
             "The staging summary records no passing native SNAP receipt anchor "
             f"({ACS_LOCAL_RECEIPT_ANCHOR_ISSUE}): the ACS rows' receives_snap "
             "would be the QRF transfer, not household FS. Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return receipt
+
+
+def _require_local_spm_units(staging_summary: dict) -> dict:
+    """The staging ACS SPM-unit receipt (microcosm#1023), or refuse it.
+
+    Staging gives every ACS roommate (``RELSHIPP`` 34) aged 15 or over, and
+    every other nonrelative (36) aged 15 or over unless an unmarried partner
+    (22/24) in the household is a generation (15+ years) from their age, an
+    SPM unit of their own, per the Census SPM unit definition, and gates the
+    partition before writing the H5. A summary without a passing receipt and
+    gate, or with an earlier method, is a pre-change staging run:
+    whole-household ACS SPM units, a partner's child split from the partner,
+    or an independent adult merged into a partner's household.
+    """
+
+    receipt = staging_summary.get("acs_local_spm_units")
+    gate = staging_summary.get("acs_local_spm_units_gate")
+    counted = (
+        isinstance(receipt, dict)
+        and type(receipt.get("persons_moved")) is int
+        and type(receipt.get("units_created")) is int
+        and receipt["persons_moved"] == receipt["units_created"]
+    )
+    if (
+        not counted
+        or receipt.get("issue") != ACS_LOCAL_SPM_UNIT_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SPM_UNIT_METHOD
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+    ):
+        raise SystemExit(
+            "The staging summary records no passing ACS SPM-unit split "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}): every ACS household would be one "
+            "SPM unit, with adult roommates and other nonrelatives in the "
+            "reference person's unit. Re-run staging "
             "(tools/build_us_acs_multispine_base.py) with the current builder."
         )
     return receipt
@@ -10521,6 +10989,19 @@ def do_finalize(args) -> None:
             frame=frame, artifacts={"time_period": PERIOD}
         ),
     )
+    # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
+    # other nonrelative with the reference person on the packaged bytes, or a
+    # staging receipt that did not split them.
+    spm_unit_gate = shadow_gate(
+        "us_local_spm_units",
+        lambda frame=frame: acs_local_spm_unit_signal_gate(
+            frame, receipt=staging_summary.get("acs_local_spm_units")
+        ),
+        lambda frame=frame: EvidenceContext(
+            frame=frame,
+            artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
+        ),
+    )
     del frame
     gc.collect()
     if _sha256(args.out_h5) != hours_artifact_sha:
@@ -10638,6 +11119,12 @@ def do_finalize(args) -> None:
             "detail": dict(reviewed_fill_gate.details),
             "artifact_sha256": hours_artifact_sha,
         },
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: {
+            "passed": bool(spm_unit_gate.passed),
+            "failures": list(spm_unit_gate.failures),
+            "detail": dict(spm_unit_gate.details),
+            "artifact_sha256": hours_artifact_sha,
+        },
         "calibration": {
             # The cap criterion alone is near-tautological (the solver clips
             # per-row losses at the same cap); the solve must also have
@@ -10690,7 +11177,10 @@ def do_finalize(args) -> None:
             "note": (
                 "Household-weight share by spine and Kish ESS over rows and "
                 "over distinct households (household_spine, "
-                "household_source_id), at design and calibrated weights."
+                "household_source_id), and by congressional district the "
+                "weight share of the 5 heaviest rows and of the heaviest 1%, "
+                "the rows holding half the weight and the donor rows' share, "
+                "at design and calibrated weights."
             ),
             "detail": diagnostics.get("weight_origin"),
         },
@@ -10782,7 +11272,14 @@ def do_finalize(args) -> None:
                 "acs_local_reviewed_fill_consumers.yaml, gated by "
                 "acs_local_reviewed_fill_consumers "
                 f"({ACS_LOCAL_REVIEWED_FILL_CONSUMERS_ISSUE}; reviewed limitation "
-                "acs_reviewed_default_fill_consumers)."
+                "acs_reviewed_default_fill_consumers). ACS SPM units are not the "
+                "loader's whole households: staging gives each ACS roommate "
+                "and other nonrelative aged 15 or over (except a 36 a "
+                "generation from an unmarried partner's age) an SPM unit of "
+                "their own before the transfer, gated by "
+                "acs_local_spm_unit_signal "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}; reviewed limitation "
+                "acs_spm_unit_adult_nonrelatives)."
             ),
         },
         "spine_composition": {
@@ -10871,6 +11368,7 @@ def do_finalize(args) -> None:
             ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
             ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME,
+            ACS_LOCAL_SPM_UNIT_GATE_NAME,
             "calibration",
             "consumer_ready",
         )
@@ -11316,6 +11814,9 @@ def do_package(
     _require_bound_finalize_gate(
         gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha
     )
+    # microcosm#1023: nor, before the SPM-unit gate existed, for the packaged
+    # ACS SPM units.
+    _require_bound_finalize_gate(gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha)
     # Old summaries can say simulation_ready despite #765. Recheck the
     # actual artifact and the source-null evidence before packaging it, and
     # bind that result to the bytes being packaged: the finalize-time report
@@ -11884,7 +12385,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "population targets at the same estimates' totals; microcosm#1528) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
-            "microcosm#1994)."
+            "microcosm#1994) by default, and "
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

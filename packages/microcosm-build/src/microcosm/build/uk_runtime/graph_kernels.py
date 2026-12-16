@@ -69,6 +69,7 @@ from .. import (
     derived_resource,
     gates,
     ledger_targets,
+    logit_level,
     raking,
     replicate_strata,
     source_lineage,
@@ -246,6 +247,7 @@ _STAGE_MODULES = {
     "uc_take_up": "uc_take_up",
     "uc_legacy_closure_take_up": "legacy_closure_take_up",
     "pension_credit_take_up": "pension_credit_take_up",
+    "tv_licence_holding": "tv_licence_holding",
     "child_benefit_take_up": "child_benefit_take_up",
     "carers_allowance_take_up": "carers_allowance_take_up",
     "uc_deduction_attributes": "uc_deduction_attributes",
@@ -672,7 +674,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The band donors read HMRC's ITL band taxpayers as vendored facts and the
-    # donors' age model through spi_income (microcosm#931).
+    # donors' age model through spi_income (microcosm#931), and share each
+    # band's carriers over the region-tier areas geography_constants names
+    # (microcosm#1879).
     "spi_income_band_donors": (
         support_channel_names,
         float_tolerance,
@@ -680,6 +684,7 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         *_FEED_FACT_MODULES,
         frs_take_up,
+        geography_constants,
         spi_income,
         frame_materialize,
         stochastic_assignment,
@@ -758,12 +763,18 @@ _STAGE_HELPER_MODULES = {
         target_materialization,
         stochastic_assignment,
     ),
+    # The clone's prior and the anchor band carriers on the CGT income proxy,
+    # whose trading profit counts after the losses brought forward through
+    # hmrc_income's declared term, which target_materialization evaluates
+    # (microcosm#1095, microcosm#1879).
     "cgt_incidence_clone": (
         rowwise_geography,
         copy_id_table,
         advani_summers,
         cgt_imputation,
+        hmrc_income,
         spi_support,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_incidence_anchor": (
@@ -772,6 +783,8 @@ _STAGE_HELPER_MODULES = {
         advani_summers,
         cgt_imputation,
         hmrc_capital_gains,
+        hmrc_income,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_residential_split": (
@@ -1094,6 +1107,18 @@ _STAGE_HELPER_MODULES = {
         take_up_contract,
         stochastic_assignment,
     ),
+    # The TV licence draw reads the engine's free licence share and HBAI
+    # income through the adapter, ranks its receipt's deciles by the shared
+    # household income helpers and levels the LCFS gate's probability through
+    # logit_level to the BBC rates it reads from the take-up contract
+    # (microcosm#2040).
+    "tv_licence_holding": (
+        *_ENGINE_STAGE_MODULES,
+        household_income,
+        logit_level,
+        take_up_contract,
+        stochastic_assignment,
+    ),
     # The Child Benefit redraw shares the weight mapping and the adapter, and
     # reads the vendored Child Benefit statistics; its receipt counts the
     # eligible child rows among geographic clone 0's rows, read through
@@ -1334,6 +1359,7 @@ _COUNTING_STAGES = frozenset(
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "salary_sacrifice",
         "carers_allowance_take_up",
@@ -1750,6 +1776,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
+    from .tv_licence_holding import UKTVLicenceHoldingStageTransform
     from .uc_capital_coherence import UKUCCapitalCoherenceStageTransform
     from .uc_deduction_attributes import UKUCDeductionAttributesStageTransform
     from .uc_housing_costs_claim import UKUCHousingCostsClaimStageTransform
@@ -2031,6 +2058,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
                 stage=stages["pension_credit_take_up"], engine=engine
+            ),
+            "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+                stage=stages["tv_licence_holding"], engine=engine
             ),
             "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
                 stage=stages["child_benefit_take_up"], engine=engine

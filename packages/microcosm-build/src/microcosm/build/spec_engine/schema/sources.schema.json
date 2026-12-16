@@ -11701,6 +11701,7 @@
       "msoa_column",
       "band_column",
       "band_observed_column",
+      "decile_column",
       "knots",
       "knots_level",
       "constituency_column",
@@ -11755,6 +11756,9 @@
        "type": "string"
       },
       "band_observed_column": {
+       "type": "string"
+      },
+      "decile_column": {
        "type": "string"
       },
       "knots": {
@@ -12516,6 +12520,10 @@
       "candidate_order",
       "draw",
       "propensity",
+      "region_share_resource",
+      "region_share_period",
+      "region_share",
+      "sex_age_share",
       "tape_preparation",
       "tape_preparation_seed",
       "seed",
@@ -12584,6 +12592,18 @@
        "type": "string"
       },
       "propensity": {
+       "type": "string"
+      },
+      "region_share_resource": {
+       "type": "string"
+      },
+      "region_share_period": {
+       "type": "integer"
+      },
+      "region_share": {
+       "type": "string"
+      },
+      "sex_age_share": {
        "type": "string"
       },
       "tape_preparation": {
@@ -16399,12 +16419,11 @@
       "codes",
       "rule",
       "seed",
-      "salt",
       "n_estimators"
      ],
      "properties": {
       "kind": {
-       "const": "impute_prepayment_meter"
+       "const": "impute_lcfs_flag"
       },
       "output": {
        "type": "string"
@@ -16434,6 +16453,117 @@
         "in_sample",
         "cross_fitted"
        ]
+      },
+      "extra_predictors": {
+       "type": "object",
+       "additionalProperties": false,
+       "minProperties": 1,
+       "properties": {
+        "oldest_person_age_band": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "number"
+         }
+        }
+       }
+      },
+      "exclude_donors": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "rule",
+        "minimum_oldest_person_age",
+        "person_codes"
+       ],
+       "properties": {
+        "rule": {
+         "enum": [
+          "oldest_person_age_and_person_code_positive"
+         ]
+        },
+        "minimum_oldest_person_age": {
+         "type": "number",
+         "exclusiveMinimum": 0
+        },
+        "person_codes": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "probability_output": {
+       "type": "string"
+      }
+     },
+     "if": {
+      "required": [
+       "probability_output"
+      ]
+     },
+     "then": {
+      "not": {
+       "required": [
+        "salt"
+       ]
+      }
+     },
+     "else": {
+      "required": [
+       "salt"
+      ]
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "rule",
+      "probability",
+      "free_licence",
+      "required_rate_key",
+      "evasion_rate_key",
+      "owns_tv",
+      "evades",
+      "seed",
+      "salt"
+     ],
+     "properties": {
+      "kind": {
+       "const": "level_tv_licence_holding"
+      },
+      "rule": {
+       "enum": [
+        "bbc_licence_holding"
+       ]
+      },
+      "probability": {
+       "type": "string"
+      },
+      "free_licence": {
+       "type": "string"
+      },
+      "required_rate_key": {
+       "type": "string"
+      },
+      "evasion_rate_key": {
+       "type": "string"
+      },
+      "owns_tv": {
+       "type": "string"
+      },
+      "evades": {
+       "type": "string"
+      },
+      "seed": {
+       "type": "integer"
+      },
+      "salt": {
+       "type": "string"
       }
      }
     },
