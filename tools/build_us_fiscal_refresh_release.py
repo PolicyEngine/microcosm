@@ -168,6 +168,7 @@ from microcosm.build.us_runtime import (
     SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
     SIPP_VEHICLE_SOURCE_COLUMNS,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+    SOI_DIFFERENCE_CONCEPTS,
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
@@ -212,6 +213,7 @@ from microcosm.build.us_runtime import (
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     reported_unsubsidized_marketplace_coverage_at_interview,
+    soi_difference_concept_values,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
@@ -951,7 +953,12 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
 # 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 14
+# 15: SOI's income tax after credits rows (A06500 amounts, N06500 returns)
+# measure Form 1040 line 22, tax before credits less the nonrefundable
+# credits, floored at zero and rounded to whole dollars
+# (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
+# (microcosm#1539).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -10774,6 +10781,18 @@ def _person_variable_to_tax_unit(*, frame: Frame, values: np.ndarray) -> np.ndar
     return out
 
 
+def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
+    """``variable`` per tax unit: a tax-unit variable as is, a person one summed."""
+
+    entity = _variable_entity(system, variable)
+    raw = _calculate_array(simulation, variable)
+    if entity == "tax_unit":
+        return raw.astype(np.float64)
+    if entity == "person":
+        return _person_variable_to_tax_unit(frame=frame, values=raw)
+    raise ValueError(f"SOI variable {variable!r} has unsupported entity {entity!r}.")
+
+
 def _make_zero_variable_reform(system, variable_name: str):
     from policyengine_us.model_api import Reform, Variable
 
@@ -10828,9 +10847,11 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
-        # Says which population the SOI rows count (filing units only from
-        # version 14, microcosm#1644), so it is recorded even when checkpoint
-        # storage is disabled or the rows came from a hit.
+        # Says how release checkpoints build the SOI rows: filing units only
+        # from version 14 (microcosm#1644), and income tax after credits as
+        # Form 1040 line 22 from version 15 (microcosm#1539). It is recorded
+        # even when checkpoint storage is disabled or the rows came from a
+        # hit. A scorer report records its population in soi_population.
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
@@ -10968,10 +10989,29 @@ def _load_or_materialize_target_frame(
     return target_frame, target_rows, registry, compilation
 
 
+def _soi_population_mask(frame, simulation, system, soi_population: str) -> np.ndarray:
+    """The tax units the IRS SOI rows count: the units that file, or every unit.
+
+    Only the read-only scorers may ask for every unit, for a file that lacks
+    the filing inputs. A release build always counts the units that file.
+    """
+
+    if soi_population == "all-tax-units":
+        return np.ones(frame.n("tax_unit"), dtype=bool)
+    if soi_population != "filers":
+        raise ValueError(f"Unknown SOI population {soi_population!r}")
+    us_engine_variables.require_soi_filer_inputs(system, frame.table("tax_unit"))
+    return np.asarray(
+        _calculate_array(simulation, us_engine_variables.SOI_FILER_VARIABLE),
+        dtype=bool,
+    )
+
+
 def _base_simulation_household_columns(
     frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     simulation,
     system,
 ) -> dict[str, np.ndarray]:
@@ -10993,10 +11033,8 @@ def _base_simulation_household_columns(
 
     soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
     if soi_specs:
-        us_engine_variables.require_soi_filer_inputs(system, frame.table("tax_unit"))
-        soi_filers = np.asarray(
-            _calculate_array(simulation, us_engine_variables.SOI_FILER_VARIABLE),
-            dtype=bool,
+        soi_population_mask = _soi_population_mask(
+            frame, simulation, system, soi_population
         )
 
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
@@ -11261,19 +11299,20 @@ def _base_simulation_household_columns(
             continue
         if pe_name not in system.variables:
             continue
-        entity = _variable_entity(system, pe_name)
-        raw = _calculate_array(simulation, pe_name)
-        if entity == "tax_unit":
-            variable_cache[source_name] = raw.astype(np.float64)
-        elif entity == "person":
-            variable_cache[source_name] = _person_variable_to_tax_unit(
-                frame=frame,
-                values=raw,
-            )
-        else:
-            raise ValueError(
-                f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
-            )
+        variable_cache[source_name] = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
+        if minuend not in system.variables or subtrahend not in system.variables:
+            continue
+        variable_cache[source_name] = soi_difference_concept_values(
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=minuend
+            ),
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=subtrahend
+            ),
+        )
 
     for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
@@ -11281,7 +11320,7 @@ def _base_simulation_household_columns(
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = soi_filers & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = soi_population_mask & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]
@@ -11407,6 +11446,7 @@ def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
@@ -11479,6 +11519,7 @@ def _materialize_base_simulation_rows(
             batch_columns = _base_batch_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 system=system,
                 microsimulation_cls=microsimulation_cls,
                 batch=batch,
@@ -11562,6 +11603,7 @@ def _base_batch_household_columns(
     batch_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     batch: int,
@@ -11590,6 +11632,7 @@ def _base_batch_household_columns(
             batch_columns = _base_simulation_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 simulation=batch_simulation,
                 system=system,
             )
@@ -12278,6 +12321,7 @@ def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_materialization_cache_dir: Path | None = None,
     target_materialization_cache_context: Mapping[str, object] | None = None,
@@ -12309,6 +12353,10 @@ def _materialize_target_frame_and_rows(
     report. The frame, the rows, the registry and the rest of the record are
     the same either way.
     """
+    # Scorers partition their own work. The release compilation pool always
+    # uses the filing population, including its serial fallback.
+    if target_compilation_workers is not None and soi_population != "filers":
+        raise ValueError("Release target compilation requires SOI filers.")
     if (
         target_materialization_cache_dir is not None
         and target_materialization_cache_context is None
@@ -12371,6 +12419,7 @@ def _materialize_target_frame_and_rows(
         base_simulation_batching, jct_reform_families_simulated = _compile_targets_here(
             base_frame,
             target_specs,
+            soi_population=soi_population,
             requested_reforms=requested_reforms,
             cache=cache,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -12478,6 +12527,7 @@ def _compile_targets_here(
     base_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     requested_reforms: tuple[SimpleTaxExpenditureReform, ...],
     cache: _ReformIncomeTaxCache,
     maximum_microsim_batch_size: int | None,
@@ -12498,6 +12548,7 @@ def _compile_targets_here(
     whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
+        soi_population=soi_population,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -25737,8 +25788,8 @@ def _score_against_comparison_build(
     the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
     Without it, the tool's own command scores in a separate process, under
     the tool's 20 GiB check of that process's own peak. A rerun reuses a
-    kept scorecard that scored the same two H5s, feed, crosswalk and target
-    options at this commit. The scorecard is copied
+    kept scorecard that scored the same two H5s, feed, crosswalk, target
+    options and filing units at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
     the returned record names the build compared with, the scorecard's
     digest and its losses; the certification record's ``comparison`` names
@@ -25764,6 +25815,7 @@ def _score_against_comparison_build(
         ),
         "age_targets": comparison.age_targets,
         "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
+        "soi_population": "filers",
         "microcosm_commit": certification.commit,
     }
     kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY

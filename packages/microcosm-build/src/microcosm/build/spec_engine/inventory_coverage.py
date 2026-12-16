@@ -488,11 +488,14 @@ EXPECTED_HASHES = {
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
+    # microcosm#2040's positive_probability on the fitted regime-gated QRF in
+    # microcosm.fit.qrf, the gate probability its sign draw uses, which the UK
+    # TV licence level reads, moves both again; no draw changes.
     # Taking the national gates' thresholds from us/gates.json alone, once the
     # battery decided (microcosm#1585 item 11), moves both again: eight
     # attested modules' bytes change; no draw does.
-    "seed_map": '7ec40e9b208685d71d6983b017c023d2838ff0dc2f1236a18100a22739ce39b2',
-    "seed_protocol": 'd2462bfd7f2e66aee125314641707179fa08cd883eff183ca457b7fa6d0198bf',
+    "seed_map": '4958999cf547bfecfe691edbc0aff7312c656c12299b384c42f9e9031a8b45b3',
+    "seed_protocol": 'aacaaee4e14f8c26900c24994be0d2b4f321c9936d1adfcfed6e6b903036d461',
     "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

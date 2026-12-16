@@ -874,11 +874,32 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "acs_immigration_status_method",
         "acs_work_disability_inputs",
         "acs_local_ssi_medicaid_take_up",
+        "acs_spm_unit_adult_nonrelatives",
         "acs_snap_receipt_anchor",
         "acs_household_vehicle_value_default",
     ):
         assert required in by_id, required
         assert by_id[required]["calibration_blocker"] is False
+    # microcosm#1023: adult nonrelatives' own SPM units are a reviewed method.
+    spm_units = by_id["acs_spm_unit_adult_nonrelatives"]
+    assert spm_units["status"] == "reviewed_modeling_decision"
+    assert spm_units["affected_spines"] == ["acs_2024_1yr"]
+    assert "acs_local_spm_unit_signal" in spm_units["treatment"]
+    for fragment in (
+        "microcosm#1023",
+        "RELSHIPP 34",
+        "under 15",
+        "foster",
+        "unmarried partner (22 or 24) whose age",
+        "at least 15 years",
+        "a partner's sibling or cousin",
+        "34-and-36-with-partner-kin",
+        "the roommate's child",
+        # microcosm#2122 review, items 2 and 3.
+        "foster children only under 22",
+        "the movers aged 15 to 17",
+    ):
+        assert fragment in spm_units["reason"]
     # microcosm#1022: the native FS receipt anchor is a reviewed method; PAP
     # is recorded, not applied.
     anchor = by_id["acs_snap_receipt_anchor"]
@@ -897,15 +918,16 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "SPM_SNAPSUB",
         "PAP > 0 is not TANF receipt",
         "microcosm#591",
-        # microcosm#1062 review C2: the one-unit partition's roommate case.
+        # microcosm#1062 review C2: the roommate case, which the microcosm#1023
+        # split now gives a unit of its own, and the 36s it keeps.
         "Known limitation",
         "buys and prepares food apart",
         "microcosm#1023",
         "microcosm#1061",
         "microcosm#1353",
         "roommate or housemate (RELSHIPP 34)",
-        "once a split is restored",
-        "one-unit roommate error",
+        "a 36 the split keeps",
+        "remaining error is unmeasured",
     ):
         assert fragment in anchor["reason"], fragment
     assert "acs_snap_receipt_anchor" in (by_id["acs_take_up_engine_defaults"]["reason"])
@@ -3139,6 +3161,184 @@ def test_consumer_export_refuses_a_pre_anchor_staging_before_loading_it(
 
 
 # ---------------------------------------------------------------------------
+# microcosm#1023: ACS adult-nonrelative SPM units
+# ---------------------------------------------------------------------------
+
+
+def _spm_unit_receipt(**overrides) -> dict:
+    receipt = {
+        "issue": "microcosm#1023",
+        "method": (
+            "roommates_and_other_nonrelatives_own_spm_unit_except_partner_generation"
+        ),
+        "persons_moved": 3,
+        "units_created": 3,
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _staging_spm_unit_summary(**overrides) -> dict:
+    """A current staging run through the SPM-unit split (microcosm#1023)."""
+
+    summary = _staging_receipt_anchor_summary(
+        acs_local_spm_units=_spm_unit_receipt(),
+        acs_local_spm_units_gate={
+            "name": "acs_local_spm_unit_signal",
+            "passed": True,
+            "failures": [],
+        },
+    )
+    summary.update(overrides)
+    return summary
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        _staging_receipt_anchor_summary(),
+        _staging_spm_unit_summary(acs_local_spm_units_gate=None),
+        _staging_spm_unit_summary(acs_local_spm_units=None),
+        _staging_spm_unit_summary(
+            acs_local_spm_units_gate={"passed": False, "failures": ["x"]}
+        ),
+        _staging_spm_unit_summary(acs_local_spm_units_gate={"passed": "true"}),
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(issue="microcosm#1022")
+        ),
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(method="household")
+        ),
+        # microcosm#1061 review: staging split with the pre-review rule, which
+        # moved a partner's child coded 36 out of the partner's unit.
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(
+                method="adult_nonrelative_own_spm_unit"
+            )
+        ),
+        # microcosm#1061 review (C2): staging split with the partner-kin rule,
+        # which kept every 36 in a partner's household with the partner.
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(
+                method="roommates_and_unpartnered_other_nonrelatives_own_spm_unit"
+            )
+        ),
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(persons_moved="3")
+        ),
+        _staging_spm_unit_summary(
+            acs_local_spm_units=_spm_unit_receipt(units_created=2)
+        ),
+    ],
+    ids=[
+        "pre-1023-staging",
+        "no-gate",
+        "no-receipt",
+        "failed-gate",
+        "truthy-gate",
+        "wrong-issue",
+        "wrong-method",
+        "pre-review-method",
+        "partner-kin-method",
+        "untyped-count",
+        "unit-count-mismatch",
+    ],
+)
+def test_spm_unit_consumers_refuse_a_staging_run_without_the_split(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"microcosm#1023.*Re-run staging"):
+        module._require_local_spm_units(summary)
+
+
+def test_spm_unit_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_spm_unit_summary()
+    assert module._require_local_spm_units(summary) == summary["acs_local_spm_units"]
+
+
+def test_materialize_refuses_a_pre_spm_unit_staging_before_hashing_it(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1023: a staging run whose ACS SPM units are whole
+    households is refused before the staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_receipt_anchor_summary(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface([], [], {}),
+    )
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    with pytest.raises(SystemExit, match=r"ACS SPM-unit split \(microcosm#1023\)"):
+        module.do_materialize(args)
+    assert touched == []
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+def test_calibrate_refuses_a_pre_spm_unit_staging_before_solving(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"ACS SPM-unit split \(microcosm#1023\)"):
+        module.do_calibrate(args)
+
+
+def test_consumer_export_refuses_a_pre_spm_unit_staging_before_loading_it(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
+    )
+    with pytest.raises(SystemExit, match=r"ACS SPM-unit split \(microcosm#1023\)"):
+        module._write_calibrated_artifact(
+            args,
+            np.ones(1),
+            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {},
+            code=_STARTED_CODE,
+        )
+
+
+# ---------------------------------------------------------------------------
 # microcosm#1022: ACS SSI and Medicaid take-up
 # ---------------------------------------------------------------------------
 
@@ -3633,7 +3833,7 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
-                **_staging_receipt_anchor_summary(),
+                **_staging_spm_unit_summary(),
                 "engine_versions": {
                     "policyengine_us": module._installed_engine_version()
                 },
@@ -3692,7 +3892,7 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
-                **_staging_receipt_anchor_summary(),
+                **_staging_spm_unit_summary(),
                 "engine_versions": {
                     "policyengine_us": module._installed_engine_version()
                 },
@@ -3739,7 +3939,7 @@ def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_receipt_anchor_summary())
+        json.dumps(_staging_spm_unit_summary())
     )
     monkeypatch.setattr(
         module,
@@ -3764,7 +3964,7 @@ def test_calibrate_refuses_a_checkpoint_without_the_aca_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_receipt_anchor_summary())
+        json.dumps(_staging_spm_unit_summary())
     )
     monkeypatch.setattr(
         module,
@@ -3792,7 +3992,7 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_receipt_anchor_summary())
+        json.dumps(_staging_spm_unit_summary())
     )
     monkeypatch.setattr(
         module,
@@ -4153,7 +4353,7 @@ def _record_current_materialization(module, args, identity: dict) -> dict:
     identity["acs_local_take_up"] = dict(_TAKE_UP_RECEIPT)
     summary = module._staging_summary_path(args)
     summary.parent.mkdir(parents=True, exist_ok=True)
-    summary.write_text(json.dumps(_staging_receipt_anchor_summary()))
+    summary.write_text(json.dumps(_staging_spm_unit_summary()))
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
     )
@@ -4239,6 +4439,12 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
             "artifact_sha256": artifact_sha,
         },
         "acs_local_receipt_anchor_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_spm_unit_signal": {
             "passed": True,
             "failures": [],
             "detail": {},
@@ -5544,6 +5750,29 @@ def _stub_local_receipt_anchor_gate(
     monkeypatch.setattr(module, "acs_local_receipt_anchor_signal_gate", gate)
 
 
+def _stub_local_spm_unit_gate(
+    module, monkeypatch, *, passed=True, receipts=None
+) -> None:
+    """Make the ACS SPM-unit gate pass (or fail); its tests
+    (test_us_acs_local_spm_units.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt):
+        if receipts is not None:
+            receipts.append(receipt)
+        return GateResult(
+            name="acs_local_spm_unit_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: 3 adult roommate(s) share an SPM unit",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_spm_unit_signal_gate", gate)
+
+
 def _patch_finalize_collaborators(
     module, monkeypatch, frame=None, *, identity=True, esi_premiums=True
 ):
@@ -5572,6 +5801,7 @@ def _patch_finalize_collaborators(
     _stub_local_ssi_disability_gate(module, monkeypatch)
     _stub_local_ssi_medicaid_take_up_gate(module, monkeypatch)
     _stub_local_receipt_anchor_gate(module, monkeypatch)
+    _stub_local_spm_unit_gate(module, monkeypatch)
     if esi_premiums:
         _stub_esi_premium_gates(module, monkeypatch)
     if frame is not None:
@@ -6101,6 +6331,105 @@ def test_package_requires_a_current_receipt_anchor_gate(
         receipt_anchor_state=receipt_anchor_state,
     )
     with pytest.raises(SystemExit, match="acs_local_receipt_anchor_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def test_do_finalize_hard_fails_on_a_failed_spm_unit_gate(tmp_path, monkeypatch):
+    """microcosm#1023: a failed SPM-unit gate, graded against the staging
+    receipt, blocks simulation readiness and is recorded bound to the
+    evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    summary_path = tmp_path / "staging.summary.json"
+    staging_summary = json.loads(summary_path.read_text())
+    staging_summary["acs_local_spm_units"] = _spm_unit_receipt()
+    summary_path.write_text(json.dumps(staging_summary))
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    receipts: list = []
+    _stub_local_spm_unit_gate(module, monkeypatch, passed=False, receipts=receipts)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_spm_unit_signal" in str(exc.value)
+    assert receipts == [_spm_unit_receipt()]
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_spm_unit_signal"]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert "acs_local_spm_unit_signal" in summary["simulation_readiness_blockers"]
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_finalize_with_the_shadow_armed_grades_the_spm_unit_entry_on_its_receipt(
+    tmp_path, monkeypatch, passed
+):
+    """microcosm#1023 in the gate battery (microcosm#1585 item 11). Armed,
+    the shadow's us_local_spm_units entry calls the gate finalize calls, on
+    the same staging receipt, and grades as finalize does, line for line."""
+
+    from microcosm.build.us_runtime.gate_shadow import shadow_file_paths
+    from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
+
+    arm_us_tool_gate_shadows(monkeypatch)
+    module = _load_tool_module()
+    assert module.tool_gate_shadows_enabled()
+    args = _finalize_args(module, tmp_path)
+    summary_path = tmp_path / "staging.summary.json"
+    staging_summary = json.loads(summary_path.read_text())
+    staging_summary["acs_local_spm_units"] = _spm_unit_receipt()
+    summary_path.write_text(json.dumps(staging_summary))
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    receipts: list = []
+    _stub_local_spm_unit_gate(module, monkeypatch, passed=passed, receipts=receipts)
+
+    with pytest.raises(SystemExit) as exc:  # consumer_ready: no export here
+        with module._local_gate_shadow_stage(args, "finalize"):
+            module.do_finalize(args)
+
+    assert ("acs_local_spm_unit_signal" in str(exc.value)) is not passed
+    # Once for finalize's own verdict, once for the battery's.
+    assert receipts == [_spm_unit_receipt(), _spm_unit_receipt()]
+    today = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_spm_unit_signal"
+    ]
+    assert today["passed"] is passed
+    _, comparison_path = shadow_file_paths(
+        module._local_gate_shadow_directory(args), "us_local"
+    )
+    entries = {
+        entry["id"]: entry
+        for entry in json.loads(comparison_path.read_text())["entries"]
+    }
+    entry = entries["us_local_spm_units"]
+    status = "passed" if passed else "failed"
+    assert entry["match"] is True, entry["difference"]
+    assert entry["legacy"]["status"] == entry["battery"]["status"] == status
+    assert entry["legacy"]["failures"] == today["failures"]
+    assert entry["battery"]["failures"] == today["failures"]
+
+
+@requires_pytables
+@pytest.mark.parametrize("spm_unit_state", ["missing", "failed", "truthy", "stale"])
+def test_package_requires_a_current_spm_unit_gate(
+    tmp_path, monkeypatch, spm_unit_state
+):
+    """microcosm#1023: a report finalized before the SPM-unit gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        spm_unit_state=spm_unit_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_spm_unit_signal"):
         module.do_package(args)
     assert not (args.out / "package_result.json").exists()
     assert not list((args.out / "releases").rglob("*.json"))
@@ -6805,6 +7134,7 @@ def _package_args_with_hours(
     ssi_medicaid_state="passed",
     receipt_anchor_state="passed",
     reviewed_fill_state="passed",
+    spm_unit_state="passed",
 ):
     """Real tiny H5 bytes; gate edits model stale separately resumed finalize."""
 
@@ -6916,6 +7246,15 @@ def _package_args_with_hours(
         fill_gate["artifact_sha256"] = "0" * 64
     if gates and reviewed_fill_state != "missing":
         gates["acs_local_reviewed_fill_consumers"] = fill_gate
+    spm_unit_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if spm_unit_state == "failed":
+        spm_unit_gate.update(passed=False, failures=["invented shared unit"])
+    elif spm_unit_state == "truthy":
+        spm_unit_gate["passed"] = "true"
+    elif spm_unit_state == "stale":
+        spm_unit_gate["artifact_sha256"] = "0" * 64
+    if gates and spm_unit_state != "missing":
+        gates["acs_local_spm_unit_signal"] = spm_unit_gate
     # microcosm#454: package checks the ESI premium verdict before these gates.
     gates = {**_passing_esi_premium_gates(artifact_sha), **gates}
     args.gate_report.write_text(json.dumps({"gates": gates}))
@@ -8559,7 +8898,7 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_receipt_anchor_summary())
+        json.dumps(_staging_spm_unit_summary())
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -8757,7 +9096,7 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_receipt_anchor_summary())
+        json.dumps(_staging_spm_unit_summary())
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -9469,6 +9808,7 @@ def _write_calibrated(
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
+        "_require_local_spm_units",
         "_require_acs_self_employment_identity",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
