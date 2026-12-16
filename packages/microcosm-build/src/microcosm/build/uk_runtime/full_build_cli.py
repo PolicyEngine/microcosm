@@ -1135,19 +1135,23 @@ def _calibration_resource_plan(
     With ``--input-h5``, the survey years and copies its spine's record
     names, which the per-stage cost model keeps builds apart by, and the
     sample of a sampled spine; a record read early that names none it can
-    take plans neither.
+    take plans neither. A calibration resumed from a stored size search
+    (``--resume-size-checkpoint``) skips the dense solve and the search, so
+    its figures are not a whole build's: it plans no recipe, and the cost
+    model's readings skip it for that.
     """
     binding = _early_spine_binding(args)
     recipe: HouseholdRecipe | None = None
     sample: SampleSize | None = None
     if binding is not None:
-        try:
-            recipe = HouseholdRecipe(
-                survey_years=len(binding["frs_vintages"]),
-                household_copies=binding["geographic_clone_count"],
-            )
-        except ValueError:
-            recipe = None
+        if getattr(args, "resume_size_checkpoint", None) is None:
+            try:
+                recipe = HouseholdRecipe(
+                    survey_years=len(binding["frs_vintages"]),
+                    household_copies=binding["geographic_clone_count"],
+                )
+            except ValueError:
+                recipe = None
         fraction = binding["sampling"]["fraction"]
         if fraction < 1:
             sample = SampleSize(fraction)
@@ -4090,10 +4094,12 @@ def _national_attempt(
         # These checks must precede input loading. The emitter is already
         # running so a refusal is visible as a failed attempt.
         refuse_occupied_national_output(args)
-        _keep_stage_resource_file(args, build_id=state.build_id)
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)
+        # Once every check has passed: a refused attempt writes nothing into
+        # --out. The file takes the steps that ended before it was opened.
+        _keep_stage_resource_file(args, build_id=state.build_id)
     except BaseException as error:
         fail_staging_run_bundle(None, error)
         raise
@@ -4310,10 +4316,11 @@ def _dense_attempt(
         # the emitter records their failures; a second build's occupied
         # --out is refused first, before anything is written into it.
         refuse_occupied_solve_reuse_output(args)
-        _keep_stage_resource_file(args, build_id=state.build_id)
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)
+        # Once every check has passed, as on the national role.
+        _keep_stage_resource_file(args, build_id=state.build_id)
     except BaseException as error:
         fail_staging_run_bundle(None, error)
         raise

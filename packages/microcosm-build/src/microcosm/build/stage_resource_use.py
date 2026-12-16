@@ -604,12 +604,17 @@ class StageResourceRecorder:
             return stage.figures(cpu, now)
 
     def take_reading(self) -> None:
-        """Read the tree's footprint into the run's peak and the open stage's."""
+        """Read the tree's footprint into the run's peak, and into the open
+        stage's peaks when the stage open before the read is still open
+        after it: the tree is read outside the lock, so a reading taken
+        while one stage ends and the next starts counts in neither."""
+        with self._lock:
+            stage = self._stage
         reading = self._read_footprints()
         with self._lock:
             self._count_in_run(reading)
-            if self._stage is not None:
-                self._stage.add(reading)
+            if stage is not None and self._stage is stage:
+                stage.add(reading)
 
     def due_report(self) -> tuple[str, int] | None:
         """The open stage's ID and serial number when a report is due.
