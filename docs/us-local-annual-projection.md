@@ -185,11 +185,61 @@ step.
    `$CANDIDATE/microcosm_us_2026_acs_local.h5` and
    `$CANDIDATE/microcosm_us_2027_acs_local.h5`. This projection builder does
    not compute or attach those measures.
-4. **Write the acceptance report.** Run the independent acceptance checks on
-   2024, 2026 and 2027. Write a passing schema-1
-   `us_annual_projection_acceptance` report bound to the SHA-256 of
-   `$CANDIDATE/annual_manifest.json`, as in the national guide's step 3.
-   This branch validates that report; it provides no acceptance-runner CLI.
+4. **Measure and review acceptance.** A person sets all four tolerances.
+   There are no defaults. Give each as a finite, nonnegative fraction. The
+   first two bound absolute changes in weighted household shares. The last
+   two bound relative errors against population targets and expected weighted
+   totals. A target of zero requires an actual value of zero.
+
+   ```sh
+   uv run --no-sync python tools/us_annual_projection_acceptance.py \
+     --base-build-dir "$PKG/releases/microcosm-us-2024-local" \
+     --base-artifact-root "$PKG" --candidate-dir "$CANDIDATE" \
+     --chronicle-root "$CHRONICLE" \
+     --max-state-share-change "$MAX_STATE_SHARE_CHANGE" \
+     --max-county-share-change "$MAX_COUNTY_SHARE_CHANGE" \
+     --max-demographic-relative-error "$MAX_DEMOGRAPHIC_RELATIVE_ERROR" \
+     --max-total-relative-error "$MAX_TOTAL_RELATIVE_ERROR" \
+     --out-evidence "$ACCEPTANCE_EVIDENCE" --out-report "$ACCEPTANCE_REPORT"
+   ```
+
+   Use trusted, stationary copies of the files and the intended US model
+   and Core environment. Omit `--base-artifact-root` when the build folder
+   holds its H5. `--chronicle-root` can relocate the builder's pinned
+   checkout. Otherwise the runner uses the recorded paths. Any explicit
+   population CSVs must still be available at their recorded paths.
+
+   The runner checks every declared year, including 2024. It checks the
+   H5 and receipt digests, the stored and native-loader years, all six
+   fixed tables, column order, dtypes, row counts, metadata and root
+   attributes. It requires **identical dtypes** even when the builder
+   promotes a factored integer to float64. It counts people at their
+   household weights, derives targets from the pinned population series
+   and checks every original cell against the receipt, including cells
+   pooled by raking. For 2024 the targets are the frame's own weighted
+   counts. Each later receipt must reproduce those counts. It checks
+   carried columns exactly, reweights base amounts with each year's
+   factors (including separate gains and losses) and measures state
+   and county drift. The base sets the unscaled totals and zero drift.
+
+   Each simulation uses whole-household batches, the declared earlier
+   files and the current file. In the 2024, 2026, 2027 family only 2025
+   comes from an engine extension of 2024. The evidence distinguishes
+   those inputs from the declared files. A 2025 projection file is used
+   instead when 2025 is declared. No inputs are extended beyond the
+   calculation year.
+
+   Review `$ACCEPTANCE_EVIDENCE` for the measurements and any failures.
+   A failure exits nonzero and leaves no passing report. A rerun at the
+   same output paths clears the previous report. Only a complete pass
+   writes the schema-1 `us_annual_projection_acceptance` report, including
+   the tolerances and SHA-256 digests of the evidence and candidate
+   manifest. The validator allows the extra top-level `tolerances` and
+   `evidence_sha256` fields but does not grade them. The report's
+   `model` must contain exactly `version`, `commit` and
+   `source_tree_sha256`. Keep the evidence separately for review. The
+   assembler takes only the report.
+
 5. **Assemble the build:**
 
    ```sh
@@ -222,7 +272,17 @@ step.
    it when the Hub cannot be asked. Assemble from an unedited copy of the
    published base build.
 
-**Memory.** Let S be the base frame's size in memory. The H5 is about 10 GB
+**Acceptance resources.** Run acceptance alone on the 128 GiB host with
+fast local storage. The file checks hold the base and one year at a time.
+The runtime pass reloads the current year, retains only changed columns
+from earlier files and computes all measures in batches of 5,000 households.
+For 1.6 million households in each of three years, allow for 960 batch
+simulations plus H5 reads and hashing. The runner prints each batch time
+and records it in the evidence. At 30 seconds per batch, for example,
+simulation alone would take about eight hours. Full-scale acceptance has
+not been timed.
+
+**Builder memory.** Let S be the base frame's size in memory. The H5 is about 10 GB
 on disk, and fixed-format numeric blocks load at about their stored size, so
 S is about 10 GB, or more if its text columns expand in memory. The peak
 comes inside the per-year export. It holds about five full copies of the
@@ -241,7 +301,7 @@ shares the calibrated frame's tables instead of copying them, and the result is
 released before the export. The write and the loader check each hold
 about 2.5 × S.
 
-**Wall time.** Roughly 30 to 60 minutes for two years on an otherwise idle
+**Builder wall time.** Roughly 30 to 60 minutes for two years on an otherwise idle
 host. This is an estimate; the builder has not been run at this scale. The
 setup takes about 5 to 10 minutes: loading and hashing the base, building the
 tax-benefit system, and the uprating map. Each year takes about 12 to 25
