@@ -10,6 +10,8 @@ tool does, and return their values in reverse person order.
 from __future__ import annotations
 
 import copy
+import gc
+import tracemalloc
 
 import numpy as np
 import pandas as pd
@@ -802,6 +804,99 @@ def test_the_step_reads_only_the_columns_it_names() -> None:
         acs_local_ssi_medicaid_take_up_assignment(whole),
     )
     assert reduced_receipt == whole_receipt
+
+
+#: Person columns the step never reads, added to measure what it copies.
+_UNREAD_COLUMNS = 300
+
+
+def _with_unread_person_columns(frame: Frame, count: int) -> Frame:
+    person = frame.table("person")
+    unread = pd.DataFrame(
+        np.random.default_rng(3).random((len(person), count)),
+        columns=[f"unread_{position}" for position in range(count)],
+        index=person.index,
+    )
+    return _with_person(frame, pd.concat([person, unread], axis=1))
+
+
+def _stored_engine_values(frame: Frame):
+    """Engine callables that return the stub columns by person ID and build
+    no view, so a measurement of the step counts only the step's copies."""
+
+    person = frame.table("person")
+    person_ids = person["person_id"].to_numpy()
+
+    def stub(column: str):
+        stored = person[column].to_numpy()
+
+        def call(mask: np.ndarray, _columns) -> pd.Series:
+            return pd.Series(stored[mask], index=person_ids[mask])
+
+        return call
+
+    return stub(UNCAPPED), stub(ELIGIBLE)
+
+
+def _peak_allocation(run) -> int:
+    """Bytes ``run()`` allocates at its peak, by ``tracemalloc``, after one
+    run outside the measurement."""
+
+    run()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        baseline, _ = tracemalloc.get_traced_memory()
+        run()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return peak - baseline
+
+
+def test_the_step_copies_no_whole_person_rows() -> None:
+    """Person columns the step does not read add nothing to what it
+    allocates: it reads each column it needs, not the donor's or the ACS
+    persons' whole rows (tracker task 3.1 · 4). Half the persons are ACS
+    persons and half donors, so a whole-row copy of either group, or of the
+    ACS rows after the assignment, would allocate about half the unread
+    columns' bytes. The same holds for the assignment table the release tool
+    records."""
+
+    narrow = _frame(n_donor=6000, n_acs_households=3000)
+    wide = _with_unread_person_columns(narrow, _UNREAD_COLUMNS)
+    ssi, medicaid = _targets(narrow)
+    unread_bytes = int(
+        wide.table("person")[
+            [f"unread_{position}" for position in range(_UNREAD_COLUMNS)]
+        ]
+        .memory_usage(index=False)
+        .sum()
+    )
+
+    def step(frame: Frame):
+        uncapped, eligible = _stored_engine_values(frame)
+        return lambda: with_acs_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            ssi_band_targets=ssi,
+            medicaid_state_targets=medicaid,
+            uncapped_ssi=uncapped,
+            medicaid_eligibility=eligible,
+        )
+
+    step_growth = _peak_allocation(step(wide)) - _peak_allocation(step(narrow))
+    assigned_wide, _ = step(wide)()
+    assigned_narrow, _ = step(narrow)()
+    assignment_growth = _peak_allocation(
+        lambda: acs_local_ssi_medicaid_take_up_assignment(assigned_wide)
+    ) - _peak_allocation(
+        lambda: acs_local_ssi_medicaid_take_up_assignment(assigned_narrow)
+    )
+
+    assert step_growth < 0.05 * unread_bytes, (step_growth, unread_bytes)
+    assert assignment_growth < 0.05 * unread_bytes, (assignment_growth, unread_bytes)
 
 
 def test_refuses_incomplete_donor_take_up_cells() -> None:
