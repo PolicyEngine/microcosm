@@ -153,6 +153,10 @@ from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
     acs_local_receipt_anchor_signal_gate,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_ISSUE,
     acs_local_ssi_disability_signal_gate,
@@ -870,6 +874,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # microcosm#1720: ACS MAR, MIL and OCCP under the donor's rules.
         status_inputs=True,
         income_transfer=True,
+        # microcosm#1023: adult roommates and other nonrelatives get SPM
+        # units of their own on the loader frame.
+        split_adult_nonrelative_spm_units=True,
         # microcosm#1720: the donor's self-employed premium attribution, and
         # weeks unemployed and three deferrals from the ASEC observations.
         se_health_premiums=True,
@@ -911,6 +918,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     receipt_anchors = _require_local_receipt_anchors(result)
     self_employment_gate = _require_acs_self_employment_identity(result.frame)
     _require_pooled_spm_independence_role(result)
+    # microcosm#1023: the ACS rows' adult roommates and other nonrelatives got
+    # SPM units of their own on the loader frame; gate the pooled partition.
+    spm_units = _require_local_spm_units(result)
     transfer_coverage = _require_default_transfer_coverage(
         result,
         base,
@@ -1093,6 +1103,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # car-loan interest from the donor's own models; recorded, never graded.
     for key in _OBBBA_INPUT_RECEIPTS:
         summary[key] = result.provenance.get(key)
+    summary.update(spm_units)
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
@@ -1336,6 +1347,39 @@ def _require_local_receipt_anchors(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_receipt_anchors": receipt,
         "acs_local_receipt_anchors_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_spm_units(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS adult-nonrelative SPM units; return the summary entries.
+
+    ``build_optional_acs_multispine(split_adult_nonrelative_spm_units=True)``
+    splits the loader frame's household SPM units and records the receipt in
+    its provenance. The gate must pass before the staging H5 is written, and
+    the release tool refuses a staging summary without both entries
+    (``acs_local_spm_units`` and ``acs_local_spm_units_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_spm_units")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no SPM-unit receipt "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}); the ACS rows' adult roommates and "
+            "other nonrelatives would share the reference person's SPM unit."
+        )
+    gate = acs_local_spm_unit_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SPM-unit gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_spm_units": receipt,
+        "acs_local_spm_units_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -2684,46 +2728,84 @@ def _group_quarters_children_limitation(
     }
 
 
-def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
-    """Document the ACS arm of the SPM independence role and what it cannot see."""
+_SPM_ROLE_GROUP_QUARTERS_CHILDREN = (
+    "Group-quarters persons under 15 have no classified adult under any role; "
+    "the source places group quarters outside the ACS SPM universe. When the "
+    "staging drops them, the acs_group_quarters_children_outside_spm_universe "
+    "limitation records it."
+)
 
-    return {
-        "id": "acs_spm_independence_role_household_partition",
+
+def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
+    """Document the ACS arm of the SPM independence role and what it cannot see.
+
+    A receipt that counts split-off SPM units was derived on the local lane's
+    split partition (microcosm#1023); any other, on the household partition.
+    """
+
+    counts = [
+        "persons",
+        "role_true_persons",
+        "independent_minor_persons",
+        "housing_units_classified_only_by_role",
+        "group_quarters_units_without_classified_adult",
+    ]
+    split = "split_off_spm_units" in receipt
+    if split:
+        counts += ["split_off_spm_units", "split_off_persons_aged_15_to_17"]
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID. The staging "
+            "splits each ACS household's SPM unit: adult roommates and other "
+            "nonrelatives (RELSHIPP 34 or 36, aged 15 or over) head one-person "
+            f"units of their own ({ACS_LOCAL_SPM_UNIT_ISSUE}), and everyone else "
+            "stays in the reference person's unit. There the ASEC rule's unit "
+            "head is the reference person and its family branch is the "
+            "reference person's spouse; a split-off unit's head is its only "
+            "person, as is a group-quarters record's."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP and the split; never default it. A "
+            "split-off person holds the role as their unit's head, so a "
+            "split-off 15-to-17-year-old is an independent minor. The ASEC "
+            "rule's unrelated-subfamily branch has no ACS counterpart. "
+            + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    else:
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
+            "household is one SPM unit. On that partition the ASEC rule's unit "
+            "head is the reference person (or a group-quarters record's sole "
+            "person) and its family branch is the reference person's spouse."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP on the household partition; never "
+            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
+            "counterpart, and a household unit cannot see a teen who would head "
+            "a separate Census SPM unit. " + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    limitation: dict[str, object] = {
+        "id": (
+            "acs_spm_independence_role_split_partition"
+            if split
+            else "acs_spm_independence_role_household_partition"
+        ),
         "status": "reviewed_source_derivation",
         "affected_spine": ACS_2024_1YR_SPINE,
         "affected_columns": {"person": [NATIVE_SPM_ROLE]},
         "rule": receipt.get("rule"),
         "partition": receipt.get("partition"),
         "asec_rule": receipt.get("asec_rule"),
-        "reason": (
-            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
-            "household is one SPM unit. On that partition the ASEC rule's unit "
-            "head is the reference person (or a group-quarters record's sole "
-            "person) and its family branch is the reference person's spouse."
-        ),
-        "treatment": (
-            "Derive the role from RELSHIPP on the household partition; never "
-            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
-            "counterpart, and a household unit cannot see a teen who would head "
-            "a separate Census SPM unit. Group-quarters persons under 15 have "
-            "no classified adult under any role; the source places group "
-            "quarters outside the ACS SPM universe. When the staging drops "
-            "them, the acs_group_quarters_children_outside_spm_universe "
-            "limitation records it."
-        ),
-        "counts": {
-            key: receipt.get(key)
-            for key in (
-                "persons",
-                "role_true_persons",
-                "independent_minor_persons",
-                "housing_units_classified_only_by_role",
-                "group_quarters_units_without_classified_adult",
-            )
-        },
+        "reason": reason,
+        "treatment": treatment,
+        "counts": {key: receipt.get(key) for key in counts},
         "validation": "experiments/acs-spm-role-asec-validation.md",
         "calibration_blocker": False,
     }
+    if split:
+        limitation["split_validation"] = (
+            "experiments/acs-spm-role-split-heads-receipt.json"
+        )
+    return limitation
 
 
 def _block_v1_sub_puma_limitation(geography: dict[str, object]) -> dict[str, object]:
