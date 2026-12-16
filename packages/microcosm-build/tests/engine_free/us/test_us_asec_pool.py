@@ -257,9 +257,9 @@ def raw_asec_source(monkeypatch, tmp_path):
     tables = {}
     monkeypatch.setattr(asec_pool, "load_asec_h5_tables", tables.__getitem__)
 
-    def source(year, household_ids, kinds=None, *, person=None):
+    def source(year, household_ids, kinds=None, *, person=None, weights=10_000):
         path = tmp_path / f"asec_{year}.h5"
-        household = pd.DataFrame({"H_SEQ": household_ids, "HSUP_WGT": 10_000})
+        household = pd.DataFrame({"H_SEQ": household_ids, "HSUP_WGT": weights})
         if kinds is not None:
             household["HRHTYPE"] = kinds
         if person is None:
@@ -270,6 +270,79 @@ def raw_asec_source(monkeypatch, tmp_path):
         return AsecSource(year, path)
 
     return source
+
+
+def test_pool_refuses_missing_household_id(raw_asec_source):
+    source = raw_asec_source(2024, [17, np.nan])
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*1 missing.*rows \[1\]"):
+        pool_asec_sources([source])
+
+
+@pytest.mark.parametrize("kinds", [None, [1, 9, 9], [1, 1, 9], [1, 9, 1]])
+def test_pool_refuses_repeated_household_id_regardless_of_hrhtype(
+    raw_asec_source, kinds
+):
+    source = raw_asec_source(2024, [23, 17, 17], kinds)
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*2 rows.*repeated.*\[17\]"):
+        pool_asec_sources([source])
+
+
+def test_pool_refuses_repeated_household_id_outside_cap(raw_asec_source):
+    source = raw_asec_source(2024, [17, 23, 23], [9, 1, 10])
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*2 rows.*repeated.*\[23\]"):
+        pool_asec_sources([capped])
+
+
+@pytest.mark.parametrize(
+    "bad", [np.nan, "unusable", np.inf, -np.inf, -1.5, True, np.bool_(False)]
+)
+def test_pool_refuses_invalid_household_weight(raw_asec_source, bad):
+    source = raw_asec_source(2023, [17, 23], weights=[10_000, bad])
+    with pytest.raises(ValueError, match=r"2023.*HSUP_WGT.*1 invalid.*23") as exc:
+        pool_asec_sources([source])
+    assert str(bad) in str(exc.value)
+
+
+def test_pool_counts_bad_weights_before_cap_and_shows_five_examples(raw_asec_source):
+    source = raw_asec_source(
+        2024,
+        [11, 12, 13, 14, 15, 16, 17],
+        weights=[10_000, -1, -2, -3, -4, -5, -6],
+        person=pd.DataFrame([_asec_person(11, 1)]),
+    )
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*HSUP_WGT.*6 invalid") as exc:
+        pool_asec_sources([capped])
+    assert all(f"-{n}" in str(exc.value) for n in range(1, 6))
+    assert "-6" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [0, 12_500],
+        [0.0, 12_500.0],
+        ["0", "12500"],
+        pd.Series([0, 12_500], dtype="Int64"),
+    ],
+)
+def test_pool_keeps_zero_and_convertible_household_weights(raw_asec_source, weights):
+    source = raw_asec_source(2024, [17, 23], weights=weights)
+    pooled = pool_asec_sources([source])
+    assert pooled.person["source_household_id"].tolist() == [17, 23]
+    assert pooled.person[ASEC_PERSON_WEIGHT_COLUMN].tolist() == [0.0, 125.0]
+    assert pooled.household_weights.values.tolist() == [0.0, 125.0]
+    assert pooled.metadata["weighted_person_population"] == 125.0
+
+
+def test_pool_reports_person_whose_household_is_absent(raw_asec_source):
+    person = pd.DataFrame([_asec_person(17, 1), _asec_person(23, 1)])
+    source = raw_asec_source(2024, [17], person=person)
+    with pytest.raises(
+        ValueError, match=r"household ids missing from household: \[23\]"
+    ):
+        pool_asec_sources([source])
 
 
 @pytest.mark.parametrize("years", [(2023, 2024), (2024, 2023)])
@@ -340,8 +413,8 @@ def test_pool_refuses_mixed_object_hrhtype(raw_asec_source, bad):
     assert repr(bad) not in str(exc.value)
 
 
-def test_pool_reports_at_most_five_distinct_invalid_hrhtype_ids(raw_asec_source):
-    source = raw_asec_source(2024, [11, 11, 12, 13, 14, 15, 16], [0] * 7)
+def test_pool_reports_at_most_five_invalid_hrhtype_ids(raw_asec_source):
+    source = raw_asec_source(2024, [11, 12, 13, 14, 15, 16], [0] * 6)
     with pytest.raises(
         ValueError, match=r"2024.*HRHTYPE.*H_SEQ.*\[11, 12, 13, 14, 15\]"
     ):
@@ -374,38 +447,13 @@ def test_pool_normalizes_mixed_year_hrhtype_storage_to_int64(raw_asec_source):
     assert kinds.tolist() == [9, 2, 3, 8, 1, 10]
 
 
-@pytest.mark.parametrize(
-    "ids, kinds",
-    [
-        ([17, 23], pd.Series([9, pd.NA], dtype="Int64")),
-        ([23, 23], [9, np.nan]),
-    ],
-)
-def test_pool_refuses_missing_hrhtype_codes(raw_asec_source, ids, kinds):
-    source = raw_asec_source(2024, ids, kinds)
+@pytest.mark.parametrize("kinds", [pd.Series([9, pd.NA], dtype="Int64"), [9, np.nan]])
+def test_pool_refuses_missing_hrhtype_codes(raw_asec_source, kinds):
+    source = raw_asec_source(2024, [17, 23], kinds)
     with pytest.raises(
         ValueError, match=r"2024.*HRHTYPE requires.*codes.*H_SEQ.*\[23\]"
     ):
         pool_asec_sources([source])
-
-
-@pytest.mark.parametrize("kinds", [[1, 9], [9, 1]])
-def test_pool_refuses_conflicting_hrhtype_for_repeated_id(raw_asec_source, kinds):
-    source = raw_asec_source(2024, [17, 17], kinds)
-    with pytest.raises(ValueError, match=r"2024.*HRHTYPE.*conflict.*H_SEQ.*\[17\]"):
-        pool_asec_sources([source])
-
-
-def test_pool_refuses_conflicting_hrhtype_beyond_cap_for_retained_id(raw_asec_source):
-    source = raw_asec_source(2024, [17, 23, 17], [9, 1, 10])
-    capped = AsecSource(source.year, source.path, max_households=1)
-    with pytest.raises(ValueError, match=r"2024.*HRHTYPE.*conflict.*H_SEQ.*\[17\]"):
-        pool_asec_sources([capped])
-
-
-def test_pool_accepts_matching_hrhtype_for_repeated_id(raw_asec_source):
-    source = raw_asec_source(2024, [17, 17], [9, 9])
-    assert pool_asec_sources([source]).person["HRHTYPE"].tolist() == [9]
 
 
 def test_pool_checks_hrhtype_even_without_people(raw_asec_source):
@@ -423,6 +471,8 @@ def test_pool_accepts_valid_hrhtype_for_household_without_people(raw_asec_source
     pooled = pool_asec_sources([source])
     assert pooled.metadata["sources"][0]["raw_household_rows"] == 2
     assert pooled.person["HRHTYPE"].tolist() == [1]
+    assert pooled.household_weights.values.tolist() == [100.0]
+    assert pooled.metadata["weighted_person_population"] == 100.0
 
 
 def test_pool_reports_invalid_hrhtype_before_missing_household(raw_asec_source):
