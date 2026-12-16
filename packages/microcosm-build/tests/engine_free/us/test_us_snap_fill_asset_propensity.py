@@ -228,10 +228,9 @@ def test_measurement_requires_both_state_limits() -> None:
 
 
 def _with_reported_inputs(person: pd.DataFrame) -> pd.DataFrame:
-    """Add each required input a test leaves out: zero income, no head, ASEC row."""
+    """Add each required input a test leaves out: zero income and no head."""
     defaults: dict[str, object] = dict.fromkeys(SNAP_FILL_INCOME_COLUMNS, 0.0)
     defaults["is_household_head"] = False
-    defaults[support_channel_column("person")] = "asec"
     for name in SOCIAL_SECURITY_COMPONENTS:
         if f"{name}_reported" not in person:
             defaults[name] = 0.0
@@ -302,8 +301,7 @@ def test_spm_units_take_their_household_liquid_assets() -> None:
 
 def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
     # Two units sharing one household, deliberately out of unit order. Unit 10
-    # (person 1) has half of its threshold and unit 20 (person 2) all of it,
-    # counting the $100 of interest reported behind $68 of taxable interest.
+    # (person 1) has half of its threshold and unit 20 (person 2) all of it.
     person = pd.DataFrame(
         {
             "person_id": [2, 1],
@@ -319,7 +317,8 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
             "keogh_distributions": [200, 0],
             "strike_benefits": [300, 0],
             "miscellaneous_income": [400, 0],
-            "taxable_interest_income": [68, 0],
+            "taxable_interest_income": [60, 0],
+            "tax_exempt_interest_income": [40, 0],
             "qualified_dividend_income": [300, 0],
             "rental_income": [500, 0],
             "unemployment_compensation": [1000, 0],
@@ -343,19 +342,9 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
     np.testing.assert_allclose(us_snap_unit_income_ratio(frame), [0.5, 1])
 
 
-@pytest.mark.parametrize("assembled", [False, True])
-def test_only_native_asec_rows_recover_their_untaxed_interest(assembled) -> None:
-    # ASEC carries 68% of $1,000 of reported interest as taxable and no
-    # tax-exempt part. A PUF copy keeps its own split. On an assembled frame a
-    # native ACS row and an ASEC row's PUF copy keep theirs too.
-    channels, clones, interest = ["asec", "puf_tax_detail"], [0, 1], [1_000, 780]
-    if assembled:
-        channels, clones, interest = (
-            ["asec", "asec", "acs"],
-            [0, 1, 0],
-            [1_000, 780, 780],
-        )
-    ids = np.arange(len(channels)) + 1
+def test_unit_income_ignores_the_source_of_a_row() -> None:
+    # A native ASEC row, its PUF copy and an ACS row report the same amounts.
+    ids = np.arange(3) + 1
     person = pd.DataFrame(
         {
             "person_id": ids,
@@ -367,18 +356,38 @@ def test_only_native_asec_rows_recover_their_untaxed_interest(assembled) -> None
             "age": 40,
             "employment_income_before_lsr": 15_500.0,
             "taxable_interest_income": 680.0,
-            "tax_exempt_interest_income": np.where(np.array(interest) == 780, 100, 0),
-            support_channel_column("person"): channels,
-            support_clone_index_column("person"): clones,
+            "tax_exempt_interest_income": 140.0,
+            support_channel_column("person"): ["asec", "asec", "acs"],
+            support_clone_index_column("person"): [0, 1, 0],
+            spine_source_id_column("person"): ids,
+            support_source_id_column("person"): ids,
         }
     )
-    if assembled:
-        person[spine_source_id_column("person")] = ids
-        person[support_source_id_column("person")] = ids
-    np.testing.assert_allclose(
-        us_snap_unit_income_ratio(_frame(_with_reported_inputs(person))),
-        (15_500 + np.array(interest)) / 16_320,
+    np.testing.assert_array_equal(
+        us_snap_unit_income_ratio(_frame(_with_reported_inputs(person))), np.ones(3)
     )
+
+
+def test_split_income_that_adds_up_to_the_threshold_reaches_it() -> None:
+    # The 59/41 pension split adds back to a fraction of a cent too little.
+    pension = 3_492
+    parts = [16_320.0 - pension, pension * 0.59, pension * (1 - 0.59)]
+    assert parts[0] + parts[1] + parts[2] < 16_320
+    person = pd.DataFrame(
+        {
+            "person_id": [1],
+            "person_household_id": [1],
+            "person_spm_unit_id": [10],
+            "person_tax_unit_id": [1_001],
+            "person_family_id": [3_001],
+            "person_marital_unit_id": [4_001],
+            "age": [40],
+            "employment_income_before_lsr": parts[:1],
+            "taxable_private_pension_income": parts[1:2],
+            "tax_exempt_private_pension_income": parts[2:],
+        }
+    )
+    assert us_snap_unit_income_ratio(_frame(_with_reported_inputs(person)))[0] == 1
 
 
 def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
@@ -429,6 +438,8 @@ def test_thresholds_are_the_2024_census_table() -> None:
         ([40, 38, 9, 7], 31_812),  # four people, two children
         ([50, *[30] * 7, 9], 69_810),  # nine people, one child
         ([45, *[9] * 9], 60_645),  # ten people, eight or more children
+        ([17, 40], 21_621),  # a minor head is a child too
+        ([17, 8], 21_621),  # only minors: the last published cell for two
     ]
     # With no household head, the first adult is the reference person.
     headless = len(units) + 1
@@ -444,6 +455,8 @@ def test_thresholds_are_the_2024_census_table() -> None:
                     "person_family_id": unit + 3_000,
                     "age": age,
                     "is_household_head": member == 0 and unit != headless,
+                    # Children count whether or not they are related.
+                    "is_related_to_head_or_spouse": age >= 18,
                     "employment_income_before_lsr": threshold if member == 0 else 0,
                 }
             )
@@ -478,7 +491,7 @@ def test_threshold_cells_are_filled_exactly_where_a_unit_can_reach() -> None:
         "age",
         "is_household_head",
         "taxable_interest_income",
-        "person_support_channel",
+        "tax_exempt_interest_income",
     ],
 )
 def test_unit_income_refuses_a_missing_person_input(column) -> None:

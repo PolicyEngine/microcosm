@@ -20,10 +20,6 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     us_snap_unit_fill_propensity,
     us_snap_unit_income_ratio,
 )
-from microcosm.build.us_runtime.support_provenance import (
-    BASE_ASEC_SUPPORT_CHANNEL,
-    PERSON_SUPPORT_CHANNEL_COLUMN,
-)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
     _load_builder_module,
@@ -84,7 +80,6 @@ def _households() -> Frame:
                     "age": age,
                     "is_household_head": head,
                     "is_household_spouse": not head and age >= 18,
-                    PERSON_SUPPORT_CHANNEL_COLUMN: BASE_ASEC_SUPPORT_CHANNEL,
                     **dict.fromkeys(_REPORTED_INCOME, 0.0),
                     "employment_income_before_lsr": wages if head else 0,
                     "bank_account_assets": bank if head else 0,
@@ -168,7 +163,7 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
 
     monkeypatch.setattr(stage, "us_snap_source_spm_unit_table", capture)
     common = None
-    shares, flags, negative_controls = [], [], []
+    shares, flags, negative_controls, computed = [], [], [], []
     for policy in (None, reform):
         sim = Microsimulation(
             dataset=builder._dataset_from_frame(frame, period_only=True),
@@ -186,10 +181,20 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
             frame, simulation=sim, benefit_month_share=True
         )
         shares.append(share)
-        net = np.asarray(sim.calculate("spm_unit_net_income", 2026, map_to="spm_unit"))
-        # Supply the real computed column as a decoy after constructing the
-        # simulation. Neither side may use this income to order recipients.
-        inputs = frame.with_columns("spm_unit", spm_unit_net_income=net).with_columns(
+        # Supply the real computed income, eligibility and benefit as decoys
+        # after constructing the simulation. Neither side may use them to
+        # order recipients.
+        decoys = {
+            column: np.asarray(sim.calculate(column, 2026, map_to="spm_unit"))
+            for column in (
+                "spm_unit_net_income",
+                "is_snap_eligible",
+                "snap_if_takes_up",
+                "snap",
+            )
+        }
+        computed.append(decoys)
+        inputs = frame.with_columns("spm_unit", **decoys).with_columns(
             "person", SPM_SNAPSUB=0.0
         )
         builder._with_snap_state_take_up_outputs(
@@ -232,7 +237,10 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
         )
         del sim
 
-    assert (shares[0] > shares[1]).any()
+    # The reform ends eligibility for some units and moves every decoy.
+    assert ((shares[0] > 0) & (shares[1] == 0)).any()
+    for column in computed[0]:
+        assert (computed[0][column] != computed[1][column]).any(), column
     assert (negative_controls[0] != negative_controls[1]).any()
     assert len(draws) == 4
     for draw in draws[1:]:

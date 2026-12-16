@@ -37,17 +37,11 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.alimony import US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS
-from microcosm.build.us_runtime.cps_carried import TAXABLE_INTEREST_FRACTION
 from microcosm.build.us_runtime.population_structure_holdout import (
     SOCIAL_SECURITY_COMPONENTS,
 )
 from microcosm.build.us_runtime.retirement_distributions import (
     US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
-)
-from microcosm.build.us_runtime.support_provenance import (
-    BASE_ASEC_SUPPORT_CHANNEL,
-    PERSON_SUPPORT_CHANNEL_COLUMN,
-    support_role_series,
 )
 from microcosm.calibrate.geography_constants import US_STATE_POSTAL_TO_NUMERIC_FIPS
 from microcosm.frame import Frame, copy_for_pandas_writes
@@ -393,8 +387,10 @@ SNAP_FILL_INCOME_COLUMNS = (
 # Rows 0-8 are units of one to nine or more people with a reference person
 # under 65 (the size alone sets the row from three people up). Rows 9 and 10
 # are one and two people with a reference person aged 65 or older. Columns
-# count children from none to eight or more. A unit cannot have as many
-# children as people, so those cells are NaN and must never be read.
+# count children from none to eight or more. Census counts children besides
+# the reference person, so it has no row with as many children as people.
+# Those cells are NaN, and a unit made up only of minors reads the last cell
+# before them.
 _NA = math.nan
 _POVERTY_THRESHOLDS_2024 = np.array(
     [
@@ -421,7 +417,6 @@ SNAP_FILL_PERSON_INPUT_COLUMNS = (
     *SNAP_FILL_INCOME_COLUMNS,
     "age",
     "is_household_head",
-    PERSON_SUPPORT_CHANNEL_COLUMN,
 )
 
 
@@ -432,9 +427,9 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     SPM units use the first adult in frame order (first member if none).
     Children are the unit's members under 18, as SIPP's RHPOV counts them.
 
-    Native ASEC rows carry only the taxable part of reported interest, a fixed
-    share, and no tax-exempt part. Add the missing part back there. Other rows
-    keep the split their own source gave them.
+    Interest is the taxable plus the tax-exempt part on every row, as in the
+    SIPP asset stages. The total is rounded to the cent, so split amounts that
+    add up to a band edge reach it.
 
     Raises:
         ValueError: If the person table lacks any of
@@ -468,17 +463,7 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     income = np.zeros(len(person))
     for column in (*SNAP_FILL_INCOME_COLUMNS, *sources):
         income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
-    native_asec = (
-        person[PERSON_SUPPORT_CHANNEL_COLUMN].eq(BASE_ASEC_SUPPORT_CHANNEL)
-        & support_role_series(person, entity="person").eq(BASE_ASEC_SUPPORT_CHANNEL)
-    ).to_numpy(dtype=bool)
-    taxable_interest = pd.to_numeric(
-        person["taxable_interest_income"], errors="coerce"
-    ).fillna(0)
-    income += np.where(
-        native_asec, taxable_interest * (1 / TAXABLE_INTEREST_FRACTION - 1), 0
-    )
-    total = np.bincount(pos, weights=income, minlength=len(units))
+    total = np.round(np.bincount(pos, weights=income, minlength=len(units)), 2)
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(age).all():
