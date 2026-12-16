@@ -339,6 +339,24 @@ HDF_WRITE_EXCLUSIONS = (
         ),
     ),
     HdfWriteExclusion(
+        exclusion_id="us_processed_asec_source",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/us_runtime/"
+            "asec_processed_source.py",
+            "write_asec_processed_store",
+        ),
+        reason=(
+            "Writes a processed CPS ASEC source file (census_cps_YYYY.h5) in "
+            "the archived loader's format: the Census person, family, "
+            "household, tax_unit and spm_unit tables as fixed-format pandas "
+            "frames. Before writing, it refuses any table the loader could "
+            "not have written: a column or index with a non-NumPy dtype, a "
+            "missing value, or an object column holding anything but str and "
+            "int. It therefore cannot store a Frame's own column types; "
+            "accepts no Frame (microcosm#1204)."
+        ),
+    ),
+    HdfWriteExclusion(
         exclusion_id="release_simulation_household_sample",
         writer=HdfWriteSite(
             "packages/microcosm-build/src/microcosm/build/release_simulation_script.py",

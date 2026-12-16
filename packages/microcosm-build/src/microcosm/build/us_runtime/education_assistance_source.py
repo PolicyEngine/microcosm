@@ -42,6 +42,7 @@ __all__ = [
     "EDUCATION_ASSISTANCE_ARCHIVED_DERIVATION_URL",
     "EDUCATION_ASSISTANCE_ARCHIVED_SOURCE_URL",
     "AsecEducationArchive",
+    "asec_education_cache_paths",
     "fetch_asec_education_assistance_source",
     "fill_asec_education_assistance_source",
     "load_asec_education_assistance_sources",
@@ -255,6 +256,33 @@ def _verified_member_info(
     return info
 
 
+def asec_education_cache_paths(
+    income_year: int, cache_dir: str | Path | None = None
+) -> dict[str, Path]:
+    """Return the files the cache keeps, or writes on the way, for a year.
+
+    ``archive`` and ``person_member`` are the verified archive and its
+    extracted person file. ``archive_download`` and ``person_extraction`` are
+    the temporary files :func:`fetch_asec_education_assistance_source` writes
+    while it downloads and extracts them.
+    """
+
+    pins = ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year]
+    root = (
+        Path(cache_dir).expanduser()
+        if cache_dir is not None
+        else Path.home() / ".cache" / "microcosm" / "cps" / "asec_education"
+    )
+    archive = root / f"asecpub{str(pins.survey_year)[2:]}csv.zip"
+    member = root / pins.member
+    return {
+        "archive": archive,
+        "archive_download": archive.with_suffix(".zip.part"),
+        "person_member": member,
+        "person_extraction": member.with_suffix(".csv.part"),
+    }
+
+
 def fetch_asec_education_assistance_source(
     income_year: int,
     cache_dir: str | Path | None = None,
@@ -270,17 +298,13 @@ def fetch_asec_education_assistance_source(
             f"{list(ASEC_EDUCATION_ASSISTANCE_INCOME_YEARS)}."
         )
     pins = ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year]
-    root = (
-        Path(cache_dir).expanduser()
-        if cache_dir is not None
-        else Path.home() / ".cache" / "microcosm" / "cps" / "asec_education"
-    )
-    root.mkdir(parents=True, exist_ok=True)
-    archive_path = root / f"asecpub{str(pins.survey_year)[2:]}csv.zip"
-    member_path = root / pins.member
+    paths = asec_education_cache_paths(income_year, cache_dir)
+    archive_path = paths["archive"]
+    member_path = paths["person_member"]
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not archive_path.exists():
-        temporary = archive_path.with_suffix(".zip.part")
+        temporary = paths["archive_download"]
         request = urllib.request.Request(
             pins.zip_url,
             headers={"User-Agent": "microcosm-build/asec-education-assistance"},
@@ -327,7 +351,7 @@ def fetch_asec_education_assistance_source(
                 chunk_size=chunk_size,
             )
             return member_path
-        temporary = member_path.with_suffix(".csv.part")
+        temporary = paths["person_extraction"]
         try:
             with archive_file.open(info) as source, temporary.open("wb") as out:
                 digest = hashlib.sha256()
