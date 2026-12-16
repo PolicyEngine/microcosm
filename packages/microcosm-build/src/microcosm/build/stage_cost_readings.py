@@ -143,9 +143,9 @@ SAMPLE_RUN_ID_SEGMENT: Final = "-sample-"
 #: has none.
 POOL_WORKERS_DETAIL: Final = "workers"
 
-#: The detail of a US build's stage progress that holds each pool's plan
-#: and, once the pool has closed, its plan and the pool's report, by the
-#: pool's stage name in the pooled-stage planner, ``{"plan": ..., "pool":
+#: The detail of a US build's stage progress that holds the plan of each
+#: pool planned when it starts and, once the pool has closed, its plan and
+#: the pool's report, by the pool's stage name in the pooled-stage planner, ``{"plan": ..., "pool":
 #: ...}`` (tracker task 3.1 · 2): the release build's target compilation and
 #: input runs (``_target_compilation_pooling`` and ``_input_run_pooling`` in
 #: ``tools/build_us_fiscal_refresh_release.py``) and the local-area release

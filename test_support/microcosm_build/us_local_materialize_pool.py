@@ -159,12 +159,13 @@ def materialize_stand_in(module, materialize, *, calls: list | None = None):
         def run():
             surface = materialize(frame, specs, **options)
             if getattr(surface, "workers", None) is None:
-                surface.workers = module._plan_materialize_chunks(
+                chunk_plan = module._plan_materialize_chunks(
                     options["workers"],
                     households=households,
                     hh_chunk=options["hh_chunk"],
                     batch=options["batch"],
-                ).record()
+                )
+                surface.workers = None if chunk_plan is None else chunk_plan.record()
             return surface
 
         yield SimpleNamespace(

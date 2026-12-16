@@ -4370,7 +4370,8 @@ class _TakeUpEngineRuns:
       the view's household batches of up to ``hh_chunk`` households and the
       largest batch's households. A plan that runs the batches in this
       process (the setting's ``serial``, one batch, or no room for one
-      worker) runs the batch loop here. A pooled plan
+      worker) runs the batch loop here, as does a view with no households,
+      which is not planned. A pooled plan
       writes each household batch of the view to a file of its own in
       ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
       last view written hold the same view, divided the same way: the
@@ -4456,26 +4457,31 @@ class _TakeUpEngineRuns:
         work = f"Engine pre-pass {variable}"
         # The batches the run's loop makes, counted without its checks, which
         # the loop runs (or, for a pooled run, ``household_batch_plan`` below).
+        # A view with no households has no batch, and no pool to plan.
         batch_sizes = [
             len(positions)
             for positions in household_position_batches(
                 view.n("household"), self._hh_chunk
             )
         ]
-        plan = self._workers.plan(
-            _TAKE_UP_STAGES[variable],
-            units=max(1, len(batch_sizes)),
-            maximum_batch_size=max(batch_sizes, default=None),
+        plan = (
+            None
+            if not batch_sizes
+            else self._workers.plan(
+                _TAKE_UP_STAGES[variable],
+                units=len(batch_sizes),
+                maximum_batch_size=max(batch_sizes),
+            )
         )
-        if self._report_pool is not None:
+        if self._report_pool is not None and plan is not None:
             self._report_pool(_TAKE_UP_STAGES[variable], {"plan": plan.record()})
         record: dict[str, object] = {
             "variable": variable,
             "households": int(view.n("household")),
             "persons": int(view.n("person")),
-            "plan": plan.record(),
+            "plan": None if plan is None else plan.record(),
         }
-        if plan.serial:
+        if plan is None or plan.serial:
             # The same calls as a run without a plan, after the same
             # preparation (which leaves a prepared view as it is).
             values = getattr(release_tool, loop_name)(
@@ -5367,16 +5373,18 @@ class _LocalPoolPlanning:
 
 def _plan_materialize_chunks(
     planning: _LocalPoolPlanning, *, households: int, hh_chunk: int, batch: int
-) -> PooledStagePlan:
+) -> PooledStagePlan | None:
     """The pool of ``households`` households' chunks of up to ``hh_chunk``,
     planned now: one unit per chunk, and the largest engine batch, which is
     ``batch`` households (``--batch``) or, for ``0`` (each chunk in one
     simulation) or a chunk smaller than that, the largest chunk's
-    households."""
+    households. ``None`` for no households, which make no chunk."""
+    if households < 1:
+        return None
     largest_chunk = min(hh_chunk, households)
     return planning.plan(
         MATERIALIZE_CHUNKS_STAGE,
-        units=max(1, -(-households // hh_chunk)),
+        units=-(-households // hh_chunk),
         maximum_batch_size=largest_chunk if batch <= 0 else min(batch, largest_chunk),
     )
 
@@ -12844,7 +12852,7 @@ def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
 def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
     """Send one of materialize's pools' record to telemetry, as progress of
     the ``materialize`` stage, under ``pool_records`` by the pool's stage
-    name, the detail every US pool reports under
+    name, the detail every US pool planned when it starts reports under
     (``stage_cost_readings.POOL_RECORDS_DETAIL``): its plan before its work
     starts, and its plan and the pool's report once it has closed. The
     per-stage cost model's reader takes each pool's reading from them

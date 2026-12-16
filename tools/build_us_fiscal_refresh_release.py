@@ -5656,9 +5656,9 @@ def _input_run_pooling(
     (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
     plan and pool report again once its pool has closed (the run's stage is
     still the current one, so that is progress within it), under
-    ``pool_records`` by the record's name, the detail every US pool reports
-    under (tracker task 3.1 · 2); a telemetry failure is printed as a warning
-    and the run goes on."""
+    ``pool_records`` by the record's name, the detail every US pool planned
+    when it starts reports under (tracker task 3.1 · 2); a telemetry failure
+    is printed as a warning and the run goes on."""
 
     report = None
     if telemetry is not None:
@@ -11827,8 +11827,8 @@ def _target_compilation_pooling(
     (the stage is still the current one, so that is progress within it, from
     which the stage cost model's reader reads the pool's figures), under
     ``pool_records`` by the planner's stage name, the detail every US pool
-    reports under (tracker task 3.1 · 2); a telemetry failure is printed as a
-    warning and the compilation goes on."""
+    planned when it starts reports under (tracker task 3.1 · 2); a telemetry
+    failure is printed as a warning and the compilation goes on."""
 
     report = None
     if telemetry is not None:

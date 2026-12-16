@@ -167,7 +167,8 @@ as before.
 Each pool reports its plan and, once it has closed, its plan, units and the
 pool's report, as progress within its telemetry stage, under the detail
 `pool_records` by its stage's name in the pooled-stage planner, the one
-detail every US pool reports under (tracker task 3.1 · 2): target
+detail every US pool planned when it starts reports under (tracker task
+3.1 · 2): target
 compilation as `pooled_target_compilation` (stages `target_compilation`
 and, for the export audit's compilation, `post_export_audit`), and each
 input run by its record name (stages `ssi_take_up`, `source_inputs`,
@@ -307,12 +308,14 @@ These entries are unmeasured, with their reasons:
 - target compilation's and the five input runs' pools
   (`pooled_target_compilation` and the runs' names), in both batch bands,
   added with tracker task 2.6 · 5, after the model was last refreshed.
-  Target compilation sends its pool's report from that task on; the input
-  runs have sent theirs since tracker task 2.3 · 2, so the next refresh
-  reads any full-size release build since then that ran them in the pool.
-  Until a refresh reads one, the pooled-stage planner plans their workers
-  with post-export scoring's interim figure (tracker decision 1.4 · 6), and
-  the build process from its footprint when the stage starts.
+  Builds before tracker task 3.1 · 2 sent these pools' reports under keys
+  the reader no longer reads (`target_compilation_workers`,
+  `input_run_workers`); from that task on they send them under
+  `pool_records`, so the first refresh after a full-size release build at
+  that commit or later that ran them in the pool reads them. Until a
+  refresh reads one, the pooled-stage planner plans their workers with
+  post-export scoring's interim figure (tracker decision 1.4 · 6), and the
+  build process from its footprint when the stage starts.
 
 Tracker task 3.1 · 2 (16 December 2026) moved the file to version 2, with
 `one_worker_peak` `null` in every reading already held, and read the five
