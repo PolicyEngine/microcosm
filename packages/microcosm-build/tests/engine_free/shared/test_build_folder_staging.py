@@ -427,6 +427,115 @@ def test_a_problem_found_before_the_hand_over_is_raised_and_nothing_is_handed_ov
     assert _snapshot(folder) == before
 
 
+def _nested_artifact(manifest: dict, folder: Path) -> None:
+    """Declare an artifact in a subfolder of the build folder."""
+    nested = folder / "nested" / "extra.json"
+    nested.parent.mkdir()
+    nested.write_text("{}")
+    manifest["artifacts"]["extra"] = {
+        "role": "diagnostics",
+        "path": "nested/extra.json",
+        "repo_id": "policyengine/populace-us",
+        "sha256": _sha(nested.read_bytes()),
+    }
+
+
+def _backslash_artifact(manifest: dict, folder: Path) -> None:
+    """Declare an artifact whose name holds a backslash."""
+    odd = folder / "odd\\name.json"
+    odd.write_text("{}")
+    manifest["artifacts"]["odd"] = {
+        "role": "diagnostics",
+        "path": odd.name,
+        "repo_id": "policyengine/populace-us",
+        "sha256": _sha(odd.read_bytes()),
+    }
+
+
+@pytest.mark.parametrize(
+    "malform",
+    [
+        _nested_artifact,
+        _backslash_artifact,
+        lambda manifest, _folder: manifest["artifacts"]["calibration_diagnostics"].pop(
+            "role"
+        ),
+        lambda manifest, _folder: manifest["artifacts"]["calibration_diagnostics"].pop(
+            "sha256"
+        ),
+        lambda manifest, _folder: manifest["artifacts"].update(extra="not an object"),
+        lambda manifest, _folder: manifest.update(artifacts=["not", "a", "mapping"]),
+    ],
+    ids=[
+        "a file in a subfolder",
+        "a backslash in a name",
+        "no role",
+        "no sha256",
+        "an entry that is not an object",
+        "artifacts that are not a mapping",
+    ],
+)
+def test_a_release_manifest_the_emitter_would_refuse_is_raised_before_any_write(
+    us_national, tmp_path, malform
+):
+    """Staging runs no release contract, so the bundle checks each declared
+    artifact's shape and name itself: a problem is a ``ValueError`` before
+    the sidecar folder is created, never a ``KeyError``, a refused hand-over
+    or a ``sha256sums.txt`` that does not verify."""
+    folder, root = us_national
+    _rewrite_release_manifest(folder, lambda manifest: malform(manifest, folder))
+    sidecars = tmp_path / "sidecars"
+    emitter, hub = _emitter(tmp_path)
+
+    for local_only in (False, True):
+        with pytest.raises(ValueError):
+            build_folder_staging.stage_build_folder(
+                folder,
+                emitter=emitter,
+                artifact_root=root,
+                sidecar_dir=sidecars,
+                local_only=local_only,
+            )
+
+    assert not sidecars.exists()
+    assert emitter.bundle_requests == []
+    assert hub.commits == []
+
+
+@pytest.mark.parametrize(
+    "sidecar_folder",
+    ["another build folder", "a new folder under releases"],
+)
+def test_the_sidecar_folder_is_never_a_build_folder(
+    us_national, tmp_path, sidecar_folder
+):
+    """Sidecars written into another build folder would overwrite its
+    checksum list, and a new folder under ``releases/`` would be read as a
+    release."""
+    folder, root = us_national
+    if sidecar_folder == "another build folder":
+        other = folder.parent / "microcosm-us-2024-local"
+        other.mkdir()
+        (other / "release_manifest.json").write_text("{}")
+        (other / "sha256sums.txt").write_text("unchanged\n")
+        before = _snapshot(other)
+    else:
+        other = folder.parent / "staged-sidecars"
+        before = None
+    emitter, _hub = _emitter(tmp_path)
+
+    with pytest.raises(StagedDatasetError, match="build folder"):
+        build_folder_staging.stage_build_folder(
+            folder, emitter=emitter, artifact_root=root, sidecar_dir=other
+        )
+
+    assert emitter.bundle_requests == []
+    if before is None:
+        assert not other.exists()
+    else:
+        assert _snapshot(other) == before
+
+
 def test_a_missing_file_is_raised_before_the_hand_over(us_national, tmp_path):
     folder, root = us_national
     (root / US_NATIONAL_DATASET).unlink()
