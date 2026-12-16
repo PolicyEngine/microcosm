@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from microcosm.build import qrf_thread_controls
 from microcosm.build.spec_engine.compiler_ir import CompiledSpecIR, compile_spec
 from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
 from microcosm.build.spec_engine.loader import load_bundle
@@ -44,7 +45,7 @@ def _reuse_real_worker_binding_for_pin_checks() -> object:
             cached(
                 os.environ.get("POPULACE_FIT_N_JOBS"),
                 os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-                worker_identity_module._default_predict_workers(),
+                qrf_thread_controls.default_predict_workers(),
             )
         )
 
