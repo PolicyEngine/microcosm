@@ -4202,6 +4202,72 @@ def test_an_unavailable_emitter_still_ends_a_failed_staging_step(
 
 
 @pytest.mark.parametrize("role", ["dense", "national"])
+@pytest.mark.parametrize(
+    "check",
+    ["preflight_staged_dataset", "resolve_predecessor", "create_staging_run_bundle"],
+)
+def test_a_refused_preflight_check_writes_nothing_into_out(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role, check
+):
+    """Write access, the predecessor row and the staging run are checked
+    before anything is written into --out, figures file included, so a
+    refused attempt leaves --out as it was and a rerun is no retry
+    (``run_uk_cut``'s national step takes a ``build/`` folder for an
+    unfinished attempt). The refused step's figures are in its telemetry."""
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def refuse(*positional, **options):
+        raise ValueError(f"synthetic refusal by {check}")
+
+    monkeypatch.setattr(cli, check, refuse)
+
+    with pytest.raises(ValueError, match="synthetic refusal"):
+        cli.main([])
+
+    out = Path(args.out)
+    assert not out.exists() or list(out.iterdir()) == []
+    [emitter] = fake_telemetry_emitters
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("preflight", "failed")]
+
+
+def test_a_calibration_resumed_from_a_stored_size_search_plans_no_recipe(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """With ``--resume-size-checkpoint`` the calibration imports a stored
+    size search and skips the dense solve and the search, so its figures are
+    not a whole build's: its plan names no household recipe, and the
+    per-stage cost model's readings skip the run for that (tracker task
+    3.2 · 1). The sample its spine's record names is still recorded."""
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=5,
+        frs_vintages=["2022_23", "2023_24", "2024_25"],
+        sampling={"fraction": 0.1, "seed": 7},
+    )
+    args = arguments(tmp_path)
+    args.resume_size_checkpoint = tmp_path / "size-checkpoint"
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    monkeypatch.setattr(cli, "prepare_full_build", lambda *args, **kwargs: object())
+    monkeypatch.setattr(cli, "execute_full_build", lambda *args, **kwargs: 0)
+
+    assert cli.main([]) == 0
+
+    [emitter] = fake_telemetry_emitters
+    plan = emitter.start_options["resource_plan"]
+    assert "household_recipe" not in plan
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+    assert args._resource_plan == plan
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
 @pytest.mark.parametrize("outcome", [0, 7, "error", "interrupt"])
 def test_build_lifecycle_handles_returned_errors_and_exceptions(
     tmp_path, monkeypatch, fake_telemetry_emitters, role, outcome

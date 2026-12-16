@@ -345,6 +345,44 @@ def test_a_reading_with_nothing_read_leaves_the_run_s_peak_unset() -> None:
     assert recorder.run_tree_peak_footprint_bytes is None
 
 
+def test_a_reading_taken_while_one_step_ends_and_the_next_starts_counts_in_neither() -> (
+    None
+):
+    """The background thread reads the process tree outside the recorder's
+    lock, and the build's thread may end one step and start the next while
+    it reads: that reading counts in the run's peak, but in neither step's
+    figures, which telemetry and the US manifests carry."""
+    readings = ChosenReadings()
+    switch_during_the_next_read = {"pending": False}
+
+    def read_footprints() -> TreeFootprints:
+        if not switch_during_the_next_read["pending"]:
+            return readings.footprints
+        switch_during_the_next_read["pending"] = False
+        recorder.end_stage("completed")
+        recorder.start_stage("calibrate")
+        return TreeFootprints(main_process_bytes=5000, child_bytes=())
+
+    recorder = StageResourceRecorder(
+        run_id="run-1",
+        read_footprints=read_footprints,
+        read_cpu=readings.read_cpu,
+        clock=readings.clock,
+    )
+    recorder.start_stage("materialize")
+    switch_during_the_next_read["pending"] = True
+    recorder.take_reading()
+    recorder.end_stage("completed")
+
+    [first, second] = recorder.completed_stages()
+    assert (first["stage_id"], second["stage_id"]) == ("materialize", "calibrate")
+    for entry in (first, second):
+        assert entry["tree_peak_footprint_bytes"] == 100
+        assert entry["main_process_peak_footprint_bytes"] == 100
+        assert entry["footprint_readings"] == 2
+    assert recorder.run_tree_peak_footprint_bytes == 5000
+
+
 def test_a_reading_listener_receives_the_running_step_s_figures_at_each_report() -> (
     None
 ):
