@@ -931,6 +931,22 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
   pooled run it leaves out the workers.
 
+### SNAP take-up runs in the same pool
+
+After the ACA take-up, materialize assigns SNAP take-up to the ACS SPM units
+(microcosm#1712 part B, `acs_local_snap_take_up`). That step runs
+policyengine-us twice: `snap_benefit_month_share`, each SPM unit's share of
+2024's twelve months with a positive `snap_if_takes_up`, over the donor
+households, then over the ACS households. The runs use the pool as the SSI and
+Medicaid runs do. Their batch files go to `<checkpoint>/snap_take_up_batches/`
+and are removed when the step ends. Each worker runs the national release
+tool's `_snap_eligibility_batch` with `benefit_month_share`, and the
+materialize process places each batch's values by SPM unit, so
+`acs_local_snap_take_up.npz` and `assigned_sha256` are the serial step's,
+byte for byte. Workers are planned, capped, replaced and held for free memory
+as above. The receipt's `engine_prepass` (`run_identity.json` →
+`acs_local_snap_take_up`) records the runs under `engine_runs`.
+
 ## Where the chosen mode is recorded
 
 - `materialize_rss.json` in the checkpoint directory (`soi_mode`), written by
@@ -968,16 +984,20 @@ record one of the four modes, before any release directory exists.
   sha256, the run-identity digest, the solver settings and a digest of the
   calibrated weights, which `calibration_summary.json` also records;
   `spine_qa.json` records the run-identity digest and the sha256 of the bytes
-  it loaded. Before any release directory exists, finalize and package
+  it loaded, and the sha256 of each SNAP report QA writes beside it
+  (`us_snap_caseload_composition_holdout.json` and `us_snap_state_fit.json`,
+  microcosm#1712). Before any release directory exists, finalize and package
   refuse an H5 whose bytes are not the export's, an export and summary that
   describe different weights (a recalibration that stopped part way), and QA
-  evidence from another materialization or of other bytes. The H5's path is
-  not compared; its sha binds the bytes wherever they are reached from.
+  evidence from another materialization or of other bytes; package also
+  refuses a recorded SNAP report whose bytes changed. The H5's path is not
+  compared; its sha binds the bytes wherever they are reached from.
 - A new materialize deletes the previous calibration outputs, consumer
-  export, spine QA and gate report. A solve deletes the previous summary,
-  diagnostics, consumer export, null-fill manifest and spine QA (keeping the
-  resume weights) before it starts; a calibrated H5 or gate report left from
-  before fails the sha checks above. The "already complete" shortcut also
+  export, spine QA with its SNAP reports, and gate report. A solve deletes
+  the previous summary, diagnostics, consumer export, null-fill manifest and
+  spine QA with its SNAP reports (keeping the resume weights) before it
+  starts; a calibrated H5 or gate report left from before fails the sha
+  checks above. The "already complete" shortcut also
   requires the summary to record the saved weights' digest.
 - Materialize refuses a district row without a positive ladder district and
   state population, since the pro-rata baseline could not score it.
