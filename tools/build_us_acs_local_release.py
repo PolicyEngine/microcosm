@@ -3602,6 +3602,7 @@ _BATTERY_GATE_FUNCTIONS = (
     acs_local_immigration_signal_gate,
     acs_local_income_transfer_signal_gate,
     acs_local_receipt_anchor_signal_gate,
+    acs_local_spm_unit_signal_gate,
     acs_local_ssi_disability_signal_gate,
     acs_local_ssi_medicaid_take_up_signal_gate,
     acs_local_take_up_signal_gate,
@@ -3630,6 +3631,7 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME: "us_local_receipt_anchors",
         "esi_premiums_signal": "us_local_esi_premiums_signal",
         "esi_premiums_anchor": "us_local_esi_premiums_anchor",
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: "us_local_spm_units",
         ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: (
             "us_local_reviewed_fill_consumers_finalize"
         ),
@@ -11310,15 +11312,13 @@ def do_finalize(args) -> None:
     # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
     # other nonrelative with the reference person on the packaged bytes, or a
     # staging receipt that did not split them.
-    spm_unit_gate = shadow_gate(
+    spm_unit_gate = _battery_evaluate(
         "us_local_spm_units",
-        lambda frame=frame: acs_local_spm_unit_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_spm_units")
-        ),
-        lambda frame=frame: EvidenceContext(
+        EvidenceContext(
             frame=frame,
             artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
         ),
+        stage_outcomes,
     )
     del frame
     gc.collect()
