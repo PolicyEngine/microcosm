@@ -1,4 +1,4 @@
-"""SNAP take-up fill propensity by reported income and liquid assets (microcosm#1712 part 2)."""
+"""SNAP take-up fill propensity by carried income and liquid assets (microcosm#1712 part 2)."""
 
 from __future__ import annotations
 
@@ -301,7 +301,7 @@ def test_spm_units_take_their_household_liquid_assets() -> None:
         )
 
 
-def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
+def test_unit_income_uses_only_input_leaves_in_spm_unit_order() -> None:
     # Two units sharing one household, deliberately out of unit order. Unit 10
     # (person 1) has half of its threshold and unit 20 (person 2) all of it.
     person = pd.DataFrame(
@@ -345,7 +345,7 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
 
 
 def test_unit_income_ignores_the_source_of_a_row() -> None:
-    # A native ASEC row, its PUF copy and an ACS row report the same amounts.
+    # A native ASEC row, its PUF copy and an ACS row carry the same amounts.
     ids = np.arange(3) + 1
     person = pd.DataFrame(
         {

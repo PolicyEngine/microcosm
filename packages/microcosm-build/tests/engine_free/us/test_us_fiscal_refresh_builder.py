@@ -17010,8 +17010,8 @@ def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
         )
 
     complete = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
-    # The relationship, retirement-distribution and eligibility stages, the
-    # only stages before the fill that write one of its inputs.
+    # Outputs of the relationship, retirement-distribution and eligibility
+    # stages, the only stages before the fill that can add a missing input.
     later = {
         "is_household_head",
         "veterans_benefits",

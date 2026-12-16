@@ -7200,7 +7200,8 @@ def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) ->
     eligibility stages can still supply their outputs, so those pass here. Each
     stage has its own gate, and the retirement-distribution stage leaves a frame
     with support roles as it is, so the fill checks again before its eligibility
-    batches. A pooled base skips those stages and must have every input.
+    batches. A pooled base skips those stages, so it gets no allowance for
+    their outputs.
     """
     us_snap_fill_income_columns(
         frame.table("person").columns,

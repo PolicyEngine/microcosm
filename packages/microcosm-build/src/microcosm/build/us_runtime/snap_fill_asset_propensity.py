@@ -433,8 +433,8 @@ _POVERTY_THRESHOLDS_2024.flags.writeable = False
 del _NA
 
 #: Person inputs the income ratio reads. A missing one would silently read as
-#: zero and move units into lower income bands, so the fill refuses a frame
-#: without one, except a whole group in ``_SNAP_FILL_OLDER_BASE_GROUPS``.
+#: zero and could move units into the wrong income band, so the fill refuses a
+#: frame without one, except a whole group in ``_SNAP_FILL_OLDER_BASE_GROUPS``.
 SNAP_FILL_PERSON_INPUT_COLUMNS = (
     *SNAP_FILL_INCOME_COLUMNS,
     "age",

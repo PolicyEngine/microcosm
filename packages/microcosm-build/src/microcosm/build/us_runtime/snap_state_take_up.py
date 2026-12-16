@@ -41,10 +41,10 @@ weight-calibration target (``snap_persons``, microcosm#1843) over the
 SNAP-unit members of these units, so it moves weight between taker units
 rather than choosing them.
 
-**Fill order by reported income and assets.** Both the rate prior and
-count calibration use ``snap_fill_draw``, the stable draw divided by the
-joint propensity for the SPM unit's reported income relative to its 2024
-Census poverty threshold and its household's liquid assets. Higher observed
+**Fill order by income and assets.** Both the rate prior and count
+calibration use ``snap_fill_draw``, the stable draw divided by the joint
+propensity for the SPM unit's carried income relative to its 2024 Census
+poverty threshold and its household's imputed liquid assets. Higher observed
 receipt brings a unit forward at the same draw. The builder measures the
 factors once on small December SIPP households
 (:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`). Eligibility
