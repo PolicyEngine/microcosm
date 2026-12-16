@@ -4252,8 +4252,13 @@ def test_a_calibration_resumed_from_a_stored_size_search_plans_no_recipe(
         frs_vintages=["2022_23", "2023_24", "2024_25"],
         sampling={"fraction": 0.1, "seed": 7},
     )
-    args = arguments(tmp_path)
-    args.resume_size_checkpoint = tmp_path / "size-checkpoint"
+    args = arguments(
+        tmp_path,
+        "--dataset-households",
+        "1000",
+        "--resume-size-checkpoint",
+        str(tmp_path / "size-checkpoint"),
+    )
     monkeypatch.setattr(cli, "parse_args", lambda argv: args)
     monkeypatch.setattr(cli, "prepare_full_build", lambda *args, **kwargs: object())
     monkeypatch.setattr(cli, "execute_full_build", lambda *args, **kwargs: 0)
