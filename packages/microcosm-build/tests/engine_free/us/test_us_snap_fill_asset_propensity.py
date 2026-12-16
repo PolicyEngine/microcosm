@@ -20,6 +20,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_PERSON_INPUT_COLUMNS,
     measure_snap_fill_asset_propensity,
     snap_bbce_measurement_state_fips,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
     us_snap_unit_income_ratio,
 )
@@ -535,3 +536,74 @@ def test_unit_income_needs_each_social_security_component_by_either_name() -> No
         us_snap_unit_income_ratio(
             _frame(person.drop(columns=["social_security_disability"]))
         )
+
+
+def _one_person(**income: float) -> pd.DataFrame:
+    return _with_reported_inputs(
+        pd.DataFrame(
+            {
+                "person_id": [1],
+                "person_household_id": [1],
+                "person_spm_unit_id": [10],
+                "person_tax_unit_id": [1_001],
+                "person_family_id": [3_001],
+                "person_marital_unit_id": [4_001],
+                "age": [40],
+                **{column: [amount] for column, amount in income.items()},
+            }
+        )
+    )
+
+
+PUBLIC_PENSIONS = ["taxable_public_pension_income", "tax_exempt_public_pension_income"]
+
+
+def test_a_base_from_before_the_public_pension_split_gets_the_same_ratio() -> None:
+    split = _one_person(
+        taxable_private_pension_income=5_000.0,
+        tax_exempt_private_pension_income=1_000.0,
+        taxable_public_pension_income=2_000.0,
+        tax_exempt_public_pension_income=160.0,
+    )
+    # Before the split, the private leaves held every pension.
+    older = _one_person(
+        taxable_private_pension_income=7_000.0,
+        tax_exempt_private_pension_income=1_160.0,
+    ).drop(columns=PUBLIC_PENSIONS)
+    for person in (split, older):
+        np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(person)), [0.5])
+
+
+@pytest.mark.parametrize("column", PUBLIC_PENSIONS)
+def test_a_base_with_half_of_the_public_pension_split_is_refused(column) -> None:
+    with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+        us_snap_unit_income_ratio(_frame(_one_person().drop(columns=[column])))
+
+
+def test_a_base_without_strike_benefits_counts_them_as_zero() -> None:
+    person = _one_person(miscellaneous_income=8_160.0)
+    older = person.drop(columns=["strike_benefits"])
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(older)), [0.5])
+    # Where a base has the column, its amounts count.
+    person["strike_benefits"] = 8_160.0
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(person)), [1])
+
+
+def test_only_the_older_base_groups_can_be_missing() -> None:
+    columns = set(_one_person().columns)
+    optional = {*PUBLIC_PENSIONS, "strike_benefits"}
+    needed = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    for column in sorted(needed - optional):
+        with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+            us_snap_fill_income_columns(columns - optional - {column})
+    assert optional.isdisjoint(us_snap_fill_income_columns(columns - optional))
+    assert optional < set(us_snap_fill_income_columns(columns))
+
+
+def test_an_input_a_later_stage_adds_passes_the_early_check() -> None:
+    columns = set(_one_person().columns) - {"keogh_distributions"}
+    with pytest.raises(ValueError, match=r"\['keogh_distributions'\]"):
+        us_snap_fill_income_columns(columns)
+    assert "keogh_distributions" in us_snap_fill_income_columns(
+        columns, added_later=["keogh_distributions"]
+    )

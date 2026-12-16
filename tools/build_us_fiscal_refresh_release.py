@@ -174,6 +174,8 @@ from microcosm.build.us_runtime import (
     US_JCT_TAX_EXPENDITURE_REFORMS,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
     US_MEDICAID_TAKE_UP_VARIABLE,
+    US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+    US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
     US_SOURCE_MANIFEST,
     SimpleTaxExpenditureReform,
     apply_us_medicaid_enrollment_substitutions,
@@ -597,6 +599,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SnapFillAssetPropensity,
     measure_snap_fill_asset_propensity,
     snap_bbce_measurement_state_fips,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
@@ -7183,6 +7186,24 @@ def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
 
 def _engine_bbce_gross_limits(instant: str) -> dict[str, float]:
     return _engine_bbce_limits(instant, "income_limit/gross")
+
+
+def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) -> None:
+    """Stop a build whose base the SNAP take-up fill can't read, before long steps.
+
+    The relationship and retirement-distribution stages supply their inputs
+    after the load, each with its own gate. A pooled base skips those stages, so
+    it must already have them.
+    """
+    us_snap_fill_income_columns(
+        frame.table("person").columns,
+        added_later=()
+        if pooled_base
+        else (
+            *US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+            *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+        ),
+    )
 
 
 def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
@@ -22246,6 +22267,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"--base-h5 {base_h5} holds {base_frame.n('household')} households, "
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
+    _refuse_base_without_snap_fill_inputs(
+        base_frame, pooled_base=pool_frame is not None
+    )
     capital_gains_tail_presence = _shadow_tail_survival(
         "us_national_capital_gains_tail_presence", base_frame, base_frame
     )

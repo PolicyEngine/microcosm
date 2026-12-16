@@ -9043,6 +9043,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         return FakeFrame()
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
+
+    def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
+        captured["source_stage_events"].append("snap_fill_base_check")
+        captured["snap_fill_base_check_pooled"] = pooled_base
+
+    monkeypatch.setattr(
+        builder,
+        "_refuse_base_without_snap_fill_inputs",
+        fake_refuse_base_without_snap_fill_inputs,
+    )
     if prepared_pool:
 
         def fake_load_pool(path, *, expected_manifest_sha256):
@@ -10728,6 +10738,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # coverage/parity evaluation errors on the fake frame may append
         # further lines after them.
         message = str(exc)
+        assert captured["snap_fill_base_check_pooled"] is prepared_pool
         if terminal_mode == "spm_missing_pool":
             assert message == (
                 "Release gates failed: SPM independence role signal failed: "
@@ -11202,6 +11213,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("voluntary_filing", True, {}),
     ]
     assert captured["sipp_person_rows_alive_at_tip_stage"] is False
+    # A base the SNAP fill can't read stops before any source stage.
+    assert captured["source_stage_events"][:3] == [
+        "load_frame",
+        "snap_fill_base_check",
+        "load_weeks_source",
+    ]
     # The SNAP fill propensity is measured from the one shared SIPP read
     # (microcosm#1712 part 2).
     assert captured["snap_fill_propensity_measured_from_shared_rows"] is True
@@ -16973,6 +16990,49 @@ def test_calibration_runtime_records_the_solve_thread_geometry(monkeypatch) -> N
         "omp_num_threads": "7",
     }
     json.dumps(runtime, allow_nan=False)
+
+
+def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+
+    def check(columns, *, pooled_base):
+        person = pd.DataFrame(columns=sorted(columns))
+        builder._refuse_base_without_snap_fill_inputs(
+            SimpleNamespace(table={"person": person}.__getitem__),
+            pooled_base=pooled_base,
+        )
+
+    complete = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    later = {
+        "is_household_head",
+        "taxable_401k_distributions",
+        "taxable_403b_distributions",
+        "tax_exempt_ira_distributions",
+        "taxable_ira_distributions",
+        "keogh_distributions",
+        "taxable_sep_distributions",
+    }
+    older = {
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+        "strike_benefits",
+    }
+    check(complete - later - older, pooled_base=False)
+    check(complete - older, pooled_base=True)
+    for column in sorted(later):
+        with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+            check(complete - {column}, pooled_base=True)
+    for column in sorted(complete - later - older):
+        for pooled_base in (False, True):
+            with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+                check(complete - {column}, pooled_base=pooled_base)
 
 
 def test_pool_owned_fiscal_transforms_are_guarded_for_prepared_pool_input() -> None:

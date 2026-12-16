@@ -30,7 +30,7 @@ single-person SIPP asset imputation limitation (#1215).
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -60,6 +60,7 @@ __all__ = [
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
     "snap_bbce_measurement_state_fips",
+    "us_snap_fill_income_columns",
     "us_snap_unit_fill_propensity",
     "us_snap_unit_income_ratio",
 ]
@@ -419,6 +420,56 @@ SNAP_FILL_PERSON_INPUT_COLUMNS = (
     "is_household_head",
 )
 
+#: Income inputs an older base can lack, as a whole group, with its total still
+#: right. Before the public pension split (#1068) the private leaves held every
+#: pension. ASEC strike benefits are zero on every row for 2022-2024.
+_SNAP_FILL_OLDER_BASE_GROUPS = (
+    ("taxable_public_pension_income", "tax_exempt_public_pension_income"),
+    ("strike_benefits",),
+)
+
+
+def us_snap_fill_income_columns(
+    person_columns: Iterable[str], *, added_later: Iterable[str] = ()
+) -> list[str]:
+    """The income columns the fill adds up, for a person table's columns.
+
+    ``added_later`` names inputs that a later build stage supplies, so a build
+    can check its base before the long steps.
+
+    Raises:
+        ValueError: If the columns lack an input the fill needs. A base built
+            before an ``_SNAP_FILL_OLDER_BASE_GROUPS`` group existed passes; one
+            with part of a group doesn't.
+    """
+    present = {*person_columns, *added_later}
+    older = {
+        column
+        for group in _SNAP_FILL_OLDER_BASE_GROUPS
+        if present.isdisjoint(group)
+        for column in group
+    }
+    # The US dataset constructor migrates the frame's four Social Security
+    # component columns to *_reported. Read those same inputs exactly once.
+    social_security = [
+        f"{name}_reported" if f"{name}_reported" in present else name
+        for name in SOCIAL_SECURITY_COMPONENTS
+    ]
+    missing = [
+        column
+        for column in (*SNAP_FILL_PERSON_INPUT_COLUMNS, *social_security)
+        if column not in present | older
+    ]
+    if missing:
+        raise ValueError(
+            f"SNAP fill income needs the reported person inputs {missing}."
+        )
+    return [
+        column
+        for column in (*SNAP_FILL_INCOME_COLUMNS, *social_security)
+        if column not in older
+    ]
+
 
 def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     """Annual reported money income over a fixed threshold, in SPM-unit order.
@@ -432,26 +483,11 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     add up to a band edge reach it.
 
     Raises:
-        ValueError: If the person table lacks any of
-            ``SNAP_FILL_PERSON_INPUT_COLUMNS`` or a Social Security component
-            (plain or ``_reported``), or a unit has no members.
+        ValueError: If the person table lacks an input
+            (:func:`us_snap_fill_income_columns`) or a unit has no members.
     """
     person = frame.table("person")
-    # The US dataset constructor migrates the frame's four Social Security
-    # component columns to *_reported. Read those same inputs exactly once.
-    sources = [
-        f"{name}_reported" if f"{name}_reported" in person else name
-        for name in SOCIAL_SECURITY_COMPONENTS
-    ]
-    missing = [
-        column
-        for column in (*SNAP_FILL_PERSON_INPUT_COLUMNS, *sources)
-        if column not in person
-    ]
-    if missing:
-        raise ValueError(
-            f"SNAP fill income needs the reported person inputs {missing}."
-        )
+    income_columns = us_snap_fill_income_columns(person.columns)
     units = pd.Index(frame.table("spm_unit")["spm_unit_id"])
     pos = units.get_indexer(person["person_spm_unit_id"])
     if (pos < 0).any():
@@ -461,7 +497,7 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         raise ValueError("SNAP fill requires members for every SPM unit.")
 
     income = np.zeros(len(person))
-    for column in (*SNAP_FILL_INCOME_COLUMNS, *sources):
+    for column in income_columns:
         income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
     total = np.round(np.bincount(pos, weights=income, minlength=len(units)), 2)
 
