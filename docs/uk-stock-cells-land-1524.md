@@ -435,8 +435,9 @@ alone is not a difference. A full build takes about 12 minutes and peaks near
 
 ## Each household's main home
 
-The [household land overlay](uk-household-land-overlay-1521.md) applies a
-cell's land share to each owner's home value in England and Wales. It uses
-G8's supplied rank for the decile estimate only where G8 reads the cell.
-Other eligible owners receive a regional share for both estimates. The
-overlay note describes the checks and the remaining dense build work.
+The [household land overlay](uk-household-land-overlay-1521.md) gives each
+owner in England and Wales that G8 reads at its cell the cell's land per home,
+capped at a share of its home's value. Its variants are the cell's land share
+× the home's value, and the share at the home's value decile, read at G8's
+point. Other eligible owners receive a regional share. The overlay note
+describes the checks and the remaining dense build work.
