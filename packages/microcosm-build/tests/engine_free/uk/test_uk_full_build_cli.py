@@ -19,6 +19,7 @@ from microcosm.build.uk_runtime.geographic_expand import (
     geographic_expand_operation_parameters,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.telemetry import steps_without_figures
 from test_support.microcosm_build.uk_full_build_cli import *
 
 #: The dense line's own geography and lineage flags, retired with its area
@@ -1916,7 +1917,7 @@ def test_dense_dry_run_starts_and_finishes_hosted_telemetry(tmp_path, monkeypatc
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind, close_service_on_finish: (
+        lambda requested, *, build_id, run_kind, **options: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -1960,7 +1961,7 @@ def test_dense_preflight_failure_is_reported_by_early_emitter(tmp_path, monkeypa
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind, close_service_on_finish: (
+        lambda requested, *, build_id, run_kind, **options: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -3974,6 +3975,232 @@ def test_dense_validation_result_matches_emitted_run_status(
     ]
 
 
+def _spine_record(tmp_path, **fields) -> None:
+    """Write the stand-in spine's build record, beside ``spine.h5``."""
+    (tmp_path / "spine.build.json").write_text(json.dumps(fields))
+
+
+def test_a_dense_build_records_each_step_s_memory_and_cpu_figures(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """Tracker task 3.2 · 2: the local-area calibration plans its run with
+    the survey years and copies its spine's record names, read before the
+    run starts, and records each step's memory and CPU figures on its end
+    event, in the figures file in its --out folder and in its manifest."""
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=5,
+        frs_vintages=["2022_23", "2023_24", "2024_25"],
+        sampling={"fraction": 1.0, "seed": None},
+    )
+
+    status, out = run_dense_main(tmp_path, monkeypatch)
+
+    assert status == 0
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options["record_stage_resources"] is True
+    plan = emitter.start_options["resource_plan"]
+    assert plan["household_recipe"] == {"survey_years": 3, "household_copies": 5}
+    assert "sample" not in plan
+    assert steps_without_figures(emitter.events) == []
+    ended = emitter.completed_stage_resource_use()
+    assert "preflight" in [entry["stage_id"] for entry in ended]
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["resource_plan"] == plan
+    block = manifest["stage_resource_use"]
+    recorded = block["stages"]
+    # Rewritten once the staging run closed; the step open then ends later.
+    assert recorded and recorded == ended[: len(recorded)]
+    assert block["run_tree_peak_footprint_bytes"] >= max(
+        entry["tree_peak_footprint_bytes"] for entry in recorded
+    )
+    [figures] = (out / "stage-resource-use").iterdir()
+    assert figures.name == f"{emitter.run.run_id}.json"
+    assert json.loads(figures.read_text()) == ended
+
+
+def test_the_calibration_plans_its_run_from_its_spine_s_record(tmp_path):
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    _spine_record(
+        tmp_path,
+        geographic_clone_count=15,
+        frs_vintages=["2023_24", "2024_25"],
+        sampling={"fraction": 0.1, "seed": 7},
+    )
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    binding = cli._early_spine_binding(args)
+    plan = cli._calibration_resource_plan(args, budget)
+
+    assert binding["geographic_clone_count"] == 15
+    assert binding["frs_vintages"] == ["2023_24", "2024_25"]
+    assert binding["sampling"]["fraction"] == 0.1
+    assert plan["household_recipe"] == {"survey_years": 2, "household_copies": 15}
+    assert plan["sample"] == {"fraction": 0.1, "households": None}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [None, "{not json", "[]", '{"geographic_clone_count": "five"}'],
+)
+def test_a_spine_record_the_calibration_cannot_read_early_plans_no_recipe(
+    tmp_path, record
+):
+    """The build goes on: the spine's authentication refuses the record
+    later, as it does today."""
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    if record is not None:
+        (tmp_path / "spine.build.json").write_text(record)
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    assert cli._early_spine_binding(args) is None
+    plan = cli._calibration_resource_plan(args, budget)
+    assert "household_recipe" not in plan and "sample" not in plan
+
+
+def test_a_spine_record_naming_no_copies_plans_no_recipe(tmp_path):
+    from microcosm.build import host_resources
+
+    args = arguments(tmp_path)
+    _spine_record(tmp_path, geographic_clone_count=0)
+    budget = host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    plan = cli._calibration_resource_plan(args, budget)
+
+    assert "household_recipe" not in plan
+
+
+def test_a_calibration_from_a_spine_request_plans_no_recipe(tmp_path):
+    """It builds its own households in its own graph, so no record exists
+    before the run starts."""
+    request = SimpleNamespace(input_h5=None, input_sidecar=None)
+
+    assert cli._early_spine_binding(request) is None
+
+
+def test_a_refused_memory_budget_stops_a_calibration_before_its_first_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "lots")
+
+    with pytest.raises(SystemExit) as refused:
+        run_dense_main(tmp_path, monkeypatch)
+
+    assert "MICROCOSM_MEMORY_BUDGET" in str(refused.value)
+    assert fake_telemetry_emitters == []
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+@pytest.mark.parametrize("outcome", [0, "error", "interrupt"])
+def test_an_unavailable_emitter_still_ends_the_open_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role, outcome
+):
+    """Every outcome reaches the adapter whether or not its emitter runs,
+    so the step open when the build ends gets its figures."""
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    monkeypatch.setattr(cli, "_record_failure", lambda *args, **kwargs: None)
+    prepare_name = "prepare_full_build" if role == "dense" else "prepare_national_build"
+    execute_name = "execute_full_build" if role == "dense" else "execute_national_build"
+    monkeypatch.setattr(cli, prepare_name, lambda *args, **kwargs: object())
+
+    def execute(*args, **kwargs):
+        if outcome == "error":
+            raise ValueError("synthetic build error")
+        if outcome == "interrupt":
+            raise KeyboardInterrupt("synthetic interrupt")
+        return 0
+
+    monkeypatch.setattr(cli, execute_name, execute)
+    if outcome == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            cli.main([])
+    else:
+        cli.main([])
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("preflight", "completed" if outcome == 0 else "failed")]
+
+
+def test_an_unavailable_emitter_still_ends_a_refused_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+    from microcosm.build.uk_runtime import rowwise_staging
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = arguments(tmp_path)
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="refused-attempt",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
+    emitter.transition_stage("release_check_evaluation")
+    refusal = GateBatteryBlockedError(
+        "terminal",
+        ["[uk_aggregate_admin] refused"],
+        tmp_path / "absent-report.json",
+        blocking_gate_ids=["uk_aggregate_admin"],
+    )
+
+    rowwise_staging.fail_staging_run_bundle(None, refusal)
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("release_check_evaluation", "completed")]
+
+
+def test_an_unavailable_emitter_still_ends_a_failed_staging_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    from microcosm.build.uk_runtime import rowwise_staging
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    args = arguments(tmp_path)
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="failed-attempt",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
+    emitter.transition_stage("output_bundle")
+
+    rowwise_staging.fail_staging_run_bundle(None, MemoryError("out of memory"))
+
+    assert [
+        (entry["stage_id"], entry["status"])
+        for entry in emitter.completed_stage_resource_use()
+    ] == [("output_bundle", "failed")]
+    assert rowwise_staging.active_emitter() is emitter
+
+
 @pytest.mark.parametrize("role", ["dense", "national"])
 @pytest.mark.parametrize("outcome", [0, 7, "error", "interrupt"])
 def test_build_lifecycle_handles_returned_errors_and_exceptions(
@@ -4051,7 +4278,13 @@ def test_staging_bundle_finalization_does_not_complete_hosted_run(
     from microcosm.build.uk_runtime import rowwise_staging
 
     args = arguments(tmp_path)
-    emitter = rowwise_staging.start_telemetry_emitter(args, build_id="cleanup-only")
+    emitter = rowwise_staging.start_telemetry_emitter(
+        args,
+        build_id="cleanup-only",
+        pipeline=cli.posture_of(args).pipeline,
+        run_kind="calibration",
+        resource_plan=None,
+    )
     rowwise_staging.finalize_staging_run_bundle(args, None)
     assert emitter.events == []
     assert emitter.available
