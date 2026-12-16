@@ -85,6 +85,21 @@ digests.
   through `receipt_counts` (floor 3, "3-9"), so a count does not grow with
   the clone count. The report holds no household's value, no minimum and no
   maximum.
+- **The readings** (the second review of microcosm#2115), in the report
+  under `readings`, report-only. `cap` reads the overlay at the cap shares
+  0.8, 0.9 and 1.0 (`CAP_SWEEP_SHARES`). At each it gives the households the
+  cap binds on and the share of land it removes, as the overlay's summary
+  gives them at that share, and the weighted share of the removed land in
+  council tax bands A and B (`LOW_BANDS`). That part tells whether the stock
+  table or the cap sets a cheap home's land. `fallback` gives, among the
+  owners the overlay gives land, the weighted share of their land and of
+  them on rows read at their region's share. A share split in two is "<3"
+  where one or two distinct source households carry either side
+  (`receipt_counts.split_share`), since the other side's share is its
+  complement. Both readings count among clone 0's rows, as the summary
+  does. The cap reading reads the overlay's land before the cap
+  (`main_residence_land_value_before_cap`), which neither the sidecar nor
+  the release carries.
 - **The seat comparison** (step 5), in the report: owners' main-home land by
   2024 constituency against the stock table's owner-occupied land, by rank
   correlation and largest share ratio, through the shared

@@ -10,9 +10,10 @@ clones count once; the leaf needs every column the overlay needs and reads
 the clone index where the population carries it; the leaf changes no weight
 and no column already on the frame, and no node appended before it depends
 on it; what its inputs alone can refuse is refused when the graph is
-composed; and the build writes its sidecar and report beside its other
-evidence, while the release keeps only its two columns, as allowed extra
-columns.
+composed; the report's readings give the overlay at each cap share and
+withhold a split share where either side is small; and the build writes its
+sidecar and report beside its other evidence, while the release keeps only
+its two columns, as allowed extra columns.
 
 Every MSOA, seat, value and count here is invented.
 """
@@ -22,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import math
 from collections.abc import Mapping
 
 import numpy as np
@@ -35,11 +37,13 @@ from microcosm.build.area_comparison import AreaComparisonThresholds
 from microcosm.build.uk_runtime import household_land_leaf as leaf
 from microcosm.build.uk_runtime import household_land_overlay as overlay
 from microcosm.build.uk_runtime import stock_cells
+from microcosm.build.uk_runtime.council_tax_constants import UK_COUNCIL_TAX_BANDS
 from microcosm.build.uk_runtime.household_lineage import UK_COPY_LINEAGE
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.property_localisation import SLICE_POINT_COLUMN
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_BELOW_TEN_BAND,
+    UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
     rounded_count,
 )
@@ -256,10 +260,10 @@ def _households(draw, cells: list[dict]) -> tuple[pd.DataFrame, np.ndarray]:
     return _household_table(rows), weights
 
 
-def _overlay_on(households: pd.DataFrame, weights, blocks, *, kappa=None):
+def _overlay_on(households: pd.DataFrame, weights, blocks, *, kappa=None, **options):
     frame = households.set_index(pd.Index(households["household_id"]))
     cells = overlay.overlay_cells(blocks.value, blocks.structure, kappa=kappa)
-    return overlay.main_residence_land(frame, cells, weights=weights)
+    return overlay.main_residence_land(frame, cells, weights=weights, **options)
 
 
 # ----------------------------------------------------------------------------
@@ -362,6 +366,7 @@ _REPORT_KEYS = {
     "households_with_land_without_seat",
     "seat_comparison",
     "stock_cells",
+    "readings",
 }
 #: The report's own counts, beside the overlay's summary.
 _OWN_COUNTS = (
@@ -369,6 +374,23 @@ _OWN_COUNTS = (
     "households_with_land",
     "households_with_land_without_seat",
 )
+
+
+def _agree(first: object, second: object) -> bool:
+    """Two payloads agree: each share to its four decimals' rounding, all
+    else exactly."""
+
+    if isinstance(first, float) and isinstance(second, float):
+        return abs(first - second) <= 1.5e-4
+    if isinstance(first, Mapping) and isinstance(second, Mapping):
+        return first.keys() == second.keys() and all(
+            _agree(first[key], second[key]) for key in first
+        )
+    if isinstance(first, list) and isinstance(second, list):
+        return len(first) == len(second) and all(
+            _agree(a, b) for a, b in zip(first, second, strict=True)
+        )
+    return first == second
 
 
 def _summary_counts(summary: Mapping) -> list[object]:
@@ -389,9 +411,9 @@ def test_every_count_is_of_distinct_source_households_and_clones_count_once(
     """The report carries the overlay's summary whole, and its counts are
     banded counts of distinct source households of positive weight among
     clone 0's rows. Copying every household, at a share of its weight,
-    changes no count and no seat statistic; geographic clones that sit
-    elsewhere change no count. The report holds no other field, so it holds
-    no household's value."""
+    changes no count, no seat statistic and no reading; geographic clones
+    that sit elsewhere change no count and no reading. The report holds no
+    other field, so it holds no household's value."""
 
     cells = data.draw(_synthetic_cells())
     blocks = _blocks(cells)
@@ -467,6 +489,7 @@ def test_every_count_is_of_distinct_source_households_and_clones_count_once(
         assert other == pytest.approx(share, abs=1.5e-4)
     else:
         assert other == share
+    assert _agree(again.report["readings"], report["readings"])
 
     # Geographic clones: copy k carries clone index k, and the clones above 0
     # sit in another row's place, tenure and value. The counts are taken
@@ -480,7 +503,7 @@ def test_every_count_is_of_distinct_source_households_and_clones_count_once(
     spread = pd.concat(parts, ignore_index=True)
     spread["household_id"] = np.arange(1, len(spread) + 1, dtype=np.int64)
     elsewhere = leaf.household_land(spread, np.tile(weights, copies), blocks).report
-    for key in ("counted_among", "overlay_summary", *_OWN_COUNTS):
+    for key in ("counted_among", "overlay_summary", "readings", *_OWN_COUNTS):
         assert elsewhere[key] == report[key]
 
     first, second = report["seat_comparison"], again.report["seat_comparison"]
@@ -493,24 +516,26 @@ def test_every_count_is_of_distinct_source_households_and_clones_count_once(
             assert second[key] == pytest.approx(first[key], rel=1e-6, abs=1e-9)
 
 
+def _owner(source, seat, *, msoa="E02999901", band="D", value=400_000.0) -> dict:
+    return {
+        "source": source,
+        "tenure": "OWNED_OUTRIGHT",
+        "region": _FRS_REGION[_MSOAS.get(msoa, "E12000007")],
+        "msoa": msoa,
+        "band": band,
+        "observed": True,
+        "channel": _BASE_CHANNEL,
+        "value": value,
+        "rank": 0.5,
+        "seat": seat,
+    }
+
+
 def _fixed_households() -> tuple[pd.DataFrame, np.ndarray]:
     """Owners in two seats, each held by three source households, and one
     seat held by one; a renter and a Scottish owner beside them."""
 
-    def owner(source, seat, *, msoa="E02999901", band="D", value=400_000.0):
-        return {
-            "source": source,
-            "tenure": "OWNED_OUTRIGHT",
-            "region": _FRS_REGION[_MSOAS.get(msoa, "E12000007")],
-            "msoa": msoa,
-            "band": band,
-            "observed": True,
-            "channel": _BASE_CHANNEL,
-            "value": value,
-            "rank": 0.5,
-            "seat": seat,
-        }
-
+    owner = _owner
     rows = [
         *(owner(source, "E14999901") for source in (1, 2, 3)),
         *(
@@ -556,6 +581,156 @@ def test_a_seat_fewer_than_three_source_households_carry_is_not_compared() -> No
     ).report["seat_comparison"]
     # A threshold missed reads "outside" and refuses nothing.
     assert stated["status"] == "outside"
+
+
+# ----------------------------------------------------------------------------
+# The readings
+
+
+def _split_by_hand(weights, values, rows, inside, keys) -> float | str | None:
+    """A split share by its definition: over the rows of positive weight and
+    value, the weighted share the inside rows carry, to four decimals; "<3"
+    where one or two distinct source households carry either side; None
+    where nothing is carried."""
+
+    carrying = [
+        i for i in range(len(weights)) if rows[i] and weights[i] > 0 and values[i] > 0
+    ]
+    if not carrying:
+        return None
+    sides = (
+        {int(keys[i]) for i in carrying if inside[i]},
+        {int(keys[i]) for i in carrying if not inside[i]},
+    )
+    if any(0 < len(side) < UK_DISCLOSURE_FLOOR for side in sides):
+        return UK_WITHHELD
+    part = math.fsum(weights[i] * values[i] for i in carrying if inside[i])
+    total = math.fsum(weights[i] * values[i] for i in carrying)
+    return round(part / total, 4)
+
+
+@settings(max_examples=100, deadline=None)
+@given(data=st.data())
+def test_the_readings_are_the_overlay_at_each_cap_and_withhold_a_small_side(
+    data,
+) -> None:
+    """The two readings for dense build 2 (the second review of #2115). At
+    each cap share the report gives the overlay's own count and removed share
+    at that cap, the central one the summary's, and the weighted share of the
+    land the cap removes that falls in bands A and B. Among the owners the
+    overlay gives land, it gives the weighted shares of their land and of
+    them on fallback rows. A share split in two is withheld where one or two
+    distinct source households carry either side, since the other side's
+    share is its complement."""
+
+    cells = data.draw(_synthetic_cells())
+    blocks = _blocks(cells)
+    households, weights = data.draw(_households(cells))
+    report = leaf.household_land(households, weights, blocks).report
+    readings = report["readings"]
+    assert set(readings) == {"cap", "fallback"}
+    assert set(leaf.LOW_BANDS) <= set(UK_COUNCIL_TAX_BANDS)
+    assert overlay.DEFAULT_LAND_CAP_SHARE in leaf.CAP_SWEEP_SHARES
+    keys = households["source_household_id"].to_numpy()
+    every_row = np.ones(len(households), dtype=bool)
+
+    cap = readings["cap"]
+    assert cap["low_bands"] == list(leaf.LOW_BANDS)
+    low = households[cap["band_column"]].isin(leaf.LOW_BANDS).to_numpy(dtype=bool)
+    entries = cap["by_land_cap_share"]
+    assert [entry["land_cap_share"] for entry in entries] == list(leaf.CAP_SWEEP_SHARES)
+    for entry, share in zip(entries, leaf.CAP_SWEEP_SHARES, strict=True):
+        run = _overlay_on(households, weights, blocks, land_cap_share=share)
+        assert entry["sources_capped"] == run.summary.sources_capped
+        assert entry["capped_land_share"] == run.summary.capped_land_share
+        removed = run.frame[overlay.LAND_BEFORE_CAP_COLUMN].to_numpy() - (
+            run.frame[overlay.LAND_COLUMN].to_numpy()
+        )
+        assert entry["removed_land_share_in_low_bands"] == _split_by_hand(
+            weights, removed, every_row, low, keys
+        )
+        if share == overlay.DEFAULT_LAND_CAP_SHARE:
+            for key in ("sources_capped", "capped_land_share"):
+                assert entry[key] == report["overlay_summary"][key]
+
+    central = _overlay_on(households, weights, blocks).frame
+    source = central[overlay.SOURCE_COLUMN].astype(str).to_numpy()
+    owner = np.isin(source, [overlay.SOURCE_CELL, *overlay.REGION_SOURCES])
+    fallback = np.isin(source, list(overlay.REGION_SOURCES))
+    land = central[overlay.LAND_COLUMN].to_numpy()
+    reading = readings["fallback"]
+    assert reading["sources"] == list(overlay.REGION_SOURCES)
+    assert reading["land_share"] == _split_by_hand(weights, land, owner, fallback, keys)
+    assert reading["owner_share"] == _split_by_hand(
+        weights, np.ones(len(land)), owner, fallback, keys
+    )
+
+
+def _reading_households(
+    *, fallback_sources=(7, 8, 9), dear_home: int | None = None
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Three owners in band A and three in band C whose homes are cheap
+    beside their cells' land per home, so that every cap binds on them, and
+    three owners on fallback rows, on whom no cap binds. ``dear_home`` names
+    a band C owner whose home is dear, so that no cap binds on it."""
+
+    rows = [
+        *(_owner(s, "E14999901", band="A", value=100_000.0) for s in (1, 2, 3)),
+        *(
+            _owner(
+                s,
+                "E14999902",
+                msoa="E02999903",
+                band="C",
+                value=1_000_000.0 if s == dear_home else 100_000.0,
+            )
+            for s in (4, 5, 6)
+        ),
+        *(_owner(s, "E14999901", band="Z", value=200_000.0) for s in fallback_sources),
+    ]
+    return _household_table(rows), np.full(len(rows), 100.0)
+
+
+def test_the_readings_on_invented_owners() -> None:
+    """Each cell's land per home is 300,000 - 0.9 x 150,000 = 165,000 and
+    each region's land share 0.55. The six cheap homes are worth 100,000, so
+    the cap removes the same land from each at every cap share, half of it
+    in band A. The fallback owners' land is 0.55 x 200,000 = 110,000, beside
+    90,000 on each cheap home at the central cap. A band C owner with a dear
+    home leaves two source households outside band A among the capped, and
+    fallback rows from two source households withhold the fallback shares."""
+
+    blocks = _blocks(
+        [
+            _cell("E02999901", "A"),
+            _cell("E02999903", "C"),
+            _cell("W02999904", "E"),
+        ]
+    )
+    households, weights = _reading_households()
+    readings = leaf.household_land(households, weights, blocks).report["readings"]
+    entries = readings["cap"]["by_land_cap_share"]
+    # Land before the cap: 6 x 165,000 + 3 x 110,000 = 1,320,000. Removed at
+    # a cap share s: 6 x (165,000 - s x 100,000).
+    assert [entry["capped_land_share"] for entry in entries] == [
+        0.3864,
+        0.3409,
+        0.2955,
+    ]
+    assert [entry["sources_capped"] for entry in entries] == [UK_BELOW_TEN_BAND] * 3
+    assert [entry["removed_land_share_in_low_bands"] for entry in entries] == [0.5] * 3
+    # Owner land: 6 x 90,000 + 3 x 110,000, of which 330,000 on fallback rows.
+    assert readings["fallback"]["land_share"] == 0.3793
+    assert readings["fallback"]["owner_share"] == 0.3333
+
+    households, weights = _reading_households(fallback_sources=(7, 7, 8), dear_home=6)
+    readings = leaf.household_land(households, weights, blocks).report["readings"]
+    for entry in readings["cap"]["by_land_cap_share"]:
+        # Five source households are capped, so the total stays shown.
+        assert isinstance(entry["capped_land_share"], float)
+        assert entry["removed_land_share_in_low_bands"] == UK_WITHHELD
+    assert readings["fallback"]["land_share"] == UK_WITHHELD
+    assert readings["fallback"]["owner_share"] == UK_WITHHELD
 
 
 # ----------------------------------------------------------------------------

@@ -64,6 +64,7 @@ lacks), a band flag that is not boolean, and stock blocks that do not align.
 from __future__ import annotations
 
 import functools
+import math
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
@@ -120,10 +121,14 @@ from .household_land_overlay import (
     DEFAULT_COLUMNS,
     LAND_AT_RANK_COLUMN,
     LAND_AT_SHARE_COLUMN,
+    LAND_BEFORE_CAP_COLUMN,
     LAND_COLUMN,
     LAND_SHARE_COLUMN,
     RANK_BIN_COLUMN,
+    REGION_SOURCES,
+    SOURCE_CELL,
     SOURCE_COLUMN,
+    LandOverlay,
     LandOverlayCells,
     LandOverlaySummary,
     OverlayColumns,
@@ -138,6 +143,7 @@ from .receipt_counts import (
     distinct_count,
     rounded_count,
     source_household_ids,
+    split_share,
 )
 from .stock_cells import (
     StockCellStructure,
@@ -208,6 +214,15 @@ SEAT_COLUMN = "constituency_code"
 SEAT_COMPARISON_THRESHOLDS = AreaComparisonThresholds(
     min_rank_correlation=None, max_share_ratio=None
 )
+#: The cap shares the report reads the overlay at, the central one among
+#: them. At each it gives the households the cap binds on, the share of land
+#: the cap removes and the part of that in :data:`LOW_BANDS` (the second
+#: review of microcosm#2115).
+CAP_SWEEP_SHARES = (0.8, 0.9, 1.0)
+#: The council tax bands of the cheapest homes. The part of the cap's effect
+#: that falls in them tells whether the stock table or the cap sets the land
+#: of a cheap home.
+LOW_BANDS = ("A", "B")
 
 SIDECAR_TYPE = ArtifactType("microcosm.uk.household-land-sidecar", 1)
 REPORT_TYPE = ArtifactType("microcosm.uk.household-land-report", 1)
@@ -416,6 +431,101 @@ def _summary_payload(summary: LandOverlaySummary) -> dict[str, object]:
     return payload
 
 
+def _split(
+    weights: np.ndarray,
+    values: np.ndarray,
+    rows: np.ndarray,
+    inside: np.ndarray,
+    sources: np.ndarray,
+) -> float | str | None:
+    """The weighted share of ``values`` over ``rows`` that the ``inside``
+    rows carry, to four decimals, as ``receipt_counts.split_share`` gives it:
+    "<3" where one or two source households carry either side. None where
+    the rows carry nothing. The carriers are the rows of positive weight and
+    positive value, counted in distinct source households."""
+
+    carrying = rows & (weights > 0) & (values > 0)
+    total = math.fsum(weights[carrying] * values[carrying])
+    if not total > 0:
+        return None
+    within = carrying & inside
+    return split_share(
+        round(math.fsum(weights[within] * values[within]) / total, 4),
+        distinct_count(sources, within, weights),
+        distinct_count(sources, carrying & ~inside, weights),
+    )
+
+
+def _readings(
+    frame: pd.DataFrame,
+    cells: LandOverlayCells,
+    central: LandOverlay,
+    *,
+    weights: np.ndarray,
+    land: np.ndarray,
+    counted: np.ndarray,
+    sources: np.ndarray,
+) -> dict[str, object]:
+    """The cap and the fallback rows, read for dense build 2 (the second
+    review of microcosm#2115). Report-only: neither reading judges anything.
+
+    The cap: at each of :data:`CAP_SWEEP_SHARES`, the overlay's own count of
+    the households the cap binds on and share of land it removes, and the
+    weighted share of that removed land in :data:`LOW_BANDS`. The fallback:
+    among the owners the overlay gives land, the weighted share of their land
+    and of them on rows read at their region's share. Each is counted among
+    clone 0's rows (``counted``), as the summary counts.
+    """
+
+    band = frame[DEFAULT_COLUMNS.band].astype("string").fillna("")
+    low_band = np.isin(band.to_numpy(dtype=object).astype(str), LOW_BANDS)
+    runs = {central.summary.land_cap_share: central}
+    sweep = []
+    for share in CAP_SWEEP_SHARES:
+        run = runs.get(share)
+        if run is None:
+            run = main_residence_land(
+                frame, cells, weights=weights, land_cap_share=share, at_rank=False
+            )
+        removed = run.frame[LAND_BEFORE_CAP_COLUMN].to_numpy(dtype=float)
+        removed = removed - run.frame[LAND_COLUMN].to_numpy(dtype=float)
+        sweep.append(
+            {
+                "land_cap_share": run.summary.land_cap_share,
+                "sources_capped": run.summary.sources_capped,
+                "capped_land_share": run.summary.capped_land_share,
+                "removed_land_share_in_low_bands": _split(
+                    weights, removed, counted, low_band, sources
+                ),
+            }
+        )
+    source = central.frame[SOURCE_COLUMN].astype(str).to_numpy()
+    owner = np.isin(source, [SOURCE_CELL, *REGION_SOURCES])
+    fallback = np.isin(source, list(REGION_SOURCES))
+    return {
+        "cap": {
+            "band_column": DEFAULT_COLUMNS.band,
+            "low_bands": list(LOW_BANDS),
+            "removed_land_share_in_low_bands": (
+                "the weighted share of the land the cap removes that falls in "
+                "the low bands"
+            ),
+            "by_land_cap_share": sweep,
+        },
+        "fallback": {
+            "sources": list(REGION_SOURCES),
+            "of": (
+                "the owners the overlay gives land: rows read at their cell or "
+                "at their region's share"
+            ),
+            "land_share": _split(weights, land, counted & owner, fallback, sources),
+            "owner_share": _split(
+                weights, np.ones(len(land)), counted & owner, fallback, sources
+            ),
+        },
+    }
+
+
 def household_land(
     households: pd.DataFrame,
     weights: np.ndarray,
@@ -540,6 +650,15 @@ def household_land(
             "value_block_sha256": blocks.value.digest,
             "structure_block_sha256": blocks.structure.digest,
         },
+        "readings": _readings(
+            frame,
+            cells,
+            central,
+            weights=weights,
+            land=land,
+            counted=counted,
+            sources=sources,
+        ),
     }
     return HouseholdLand(
         land=pd.Series(land, index=frame.index, name=LAND_COLUMN, dtype="float64"),
