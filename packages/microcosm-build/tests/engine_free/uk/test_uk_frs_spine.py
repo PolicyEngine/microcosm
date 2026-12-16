@@ -1080,16 +1080,6 @@ def _synthetic_spec(
                     operations=[
                         {
                             "kind": "assign_binary_from_rate",
-                            "output": "household_owns_tv",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
-                            "output": "would_evade_tv_licence_fee",
-                            "seed": 0,
-                        },
-                        {
-                            "kind": "assign_binary_from_rate",
                             "output": "main_residential_property_purchased_is_first_home",
                             "seed": 0,
                         },
@@ -1100,8 +1090,6 @@ def _synthetic_spec(
                         },
                     ],
                     outputs=(
-                        "household_owns_tv",
-                        "would_evade_tv_licence_fee",
                         "main_residential_property_purchased_is_first_home",
                         "property_purchased",
                     ),
@@ -3270,7 +3258,7 @@ def _patch_spi_spine_driver_runtime(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> tuple[Path, Path]:
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     hmrc_ods = tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"
     spi_tab.write_text("synthetic\\n", encoding="utf-8")
     hmrc_ods.write_text("synthetic\\n", encoding="utf-8")
@@ -3409,8 +3397,6 @@ def test_driver_writes_spine_h5_sidecars_and_logbook(
         "max_free_entitlement_hours_used",
     } <= set(frame.table("person"))
     assert {
-        "household_owns_tv",
-        "would_evade_tv_licence_fee",
         "main_residential_property_purchased_is_first_home",
         "property_purchased",
     } <= set(frame.table("household"))
@@ -3819,7 +3805,7 @@ def test_driver_refuses_a_clone_count_outside_the_copy_id_fields_bound(
 ) -> None:
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     with pytest.raises(SystemExit):
         tool._parse_args([*base, "--n-clones", value])
@@ -3843,7 +3829,7 @@ def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     for years in ((), ("--frs-years", "2022", "2023", "2024")):
         asked = "['2024_25']" if not years else "['2022_23', '2023_24', '2024_25']"
@@ -3876,7 +3862,7 @@ def test_the_spine_reads_frs_years_and_each_years_raw_directory(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     assert tool._parse_args(base).frs_pool.vintages == ("2024_25",)
     older = {"2022": tmp_path / "frs_2022_23", "2023_24": tmp_path / "frs_2023_24"}
@@ -3950,7 +3936,7 @@ def test_a_pooled_spine_needs_the_anchor_years_time_period(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     moved = dataclasses.replace(
         tool.load_uk_frs_release(), base_year=2025, time_period="2025"
@@ -3975,7 +3961,7 @@ def test_a_release_candidate_pools_only_a_release_lines_years(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
     refused = (
@@ -4011,7 +3997,7 @@ def test_the_logbook_digest_names_pooled_years_only_when_there_are_several(
 ) -> None:
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
 
     def config(argv):
@@ -4060,7 +4046,7 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
     release = [*base, *pooled, "--release-candidate", "--n-clones", "5"]
@@ -4219,7 +4205,7 @@ def _validation_arguments(tmp_path: Path) -> list[str]:
 
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir(exist_ok=True)
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     spi_tab.write_text("", encoding="utf-8")
     hmrc_ods = tmp_path / "hmrc.ods"
     hmrc_ods.write_bytes(b"")
@@ -4306,7 +4292,7 @@ def test_the_logbook_identity_takes_a_clone_count_other_than_one(
 
     tool = _load_tool()
     base = _driver_arguments(
-        tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
+        tmp_path, tmp_path / "spine.h5", tmp_path / "put2324uk.tab", tmp_path / "x"
     )
     configs = {
         clones: tool._logbook_run_config(
@@ -4340,7 +4326,7 @@ def test_driver_refuses_missing_spi_tab(tmp_path: Path) -> None:
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(hmrc_ods),
         ]
@@ -4387,7 +4373,7 @@ def test_driver_reports_validation_failure_through_early_emitter(
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "missing-put2223uk.tab"),
+            str(tmp_path / "missing-put2324uk.tab"),
             "--hmrc-ods",
             str(hmrc_ods),
             "--no-staging",
@@ -4422,7 +4408,7 @@ def test_driver_refuses_misnamed_spi_tab(tmp_path: Path) -> None:
         ]
     )
 
-    with pytest.raises(ValueError, match="--spi-tab must name put2223uk.tab"):
+    with pytest.raises(ValueError, match="--spi-tab must name put2324uk.tab"):
         tool._validate_args(args)
 
 
@@ -4430,7 +4416,7 @@ def test_driver_refuses_missing_hmrc_ods(tmp_path: Path) -> None:
     tool = _load_tool()
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     spi_tab.write_text("synthetic\n", encoding="utf-8")
     args = tool._parse_args(
         [
@@ -4453,7 +4439,7 @@ def test_driver_refuses_misnamed_hmrc_ods(tmp_path: Path) -> None:
     tool = _load_tool()
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab = tmp_path / "put2223uk.tab"
+    spi_tab = tmp_path / "put2324uk.tab"
     spi_tab.write_text("synthetic\n", encoding="utf-8")
     hmrc_ods = tmp_path / "hmrc.txt"
     hmrc_ods.write_text("synthetic\n", encoding="utf-8")
@@ -4485,7 +4471,7 @@ def test_driver_rejects_non_rung_sample_fraction(tmp_path: Path) -> None:
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 "--sample-fraction",
@@ -4512,7 +4498,7 @@ def test_driver_accepts_full_fixture_smoke_posture(tmp_path: Path) -> None:
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(tmp_path / "hmrc.ods"),
             "--sample-seed",
@@ -4573,7 +4559,7 @@ def test_driver_refuses_incompatible_smoke_or_sampling_options(
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 *extra,
@@ -4609,7 +4595,7 @@ def test_remote_spine_staging_hands_its_run_files_to_the_build_emitter(
             "--spine-h5",
             str(tmp_path / "spine.h5"),
             "--spi-tab",
-            str(tmp_path / "put2223uk.tab"),
+            str(tmp_path / "put2324uk.tab"),
             "--hmrc-ods",
             str(tmp_path / "hmrc.ods"),
         ]
@@ -4642,7 +4628,7 @@ def test_driver_exposes_all_staging_modes_and_rejects_empty_remote(
         "--spine-h5",
         str(tmp_path / "spine.h5"),
         "--spi-tab",
-        str(tmp_path / "put2223uk.tab"),
+        str(tmp_path / "put2324uk.tab"),
         "--hmrc-ods",
         str(tmp_path / "hmrc.ods"),
     ]
@@ -4672,7 +4658,7 @@ def test_driver_refuses_checkpoint_dir_on_sampled_rung(tmp_path: Path) -> None:
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "hmrc.ods"),
                 "--sample-fraction",
@@ -5481,7 +5467,12 @@ def test_e8_manifest_seeds_all_reach_the_build_sidecar_harvester() -> None:
         "gas_disconnection": 0,
         # The prepayment-meter flag (microcosm#1110).
         "uses_energy_prepayment_meter": 0,
+        # The TV licence gate, whose forest the seed fits (microcosm#2040).
+        "pays_tv_licence_fee": 0,
     }
+    # The TV licence draw, under the salt its uniforms are keyed with
+    # (microcosm#2040).
+    assert declared["tv_licence_holding"] == {"lcfs_tv_licence": 0}
     assert declared["uc_capital_coherence"] == {"frs_benunit_capital": 0}
     assert declared["uc_deduction_attributes"] == {
         "uc_deduction_random_draw": 0,
@@ -5897,7 +5888,7 @@ def test_spine_interrupt_fails_emitter_and_preserves_exception(
                 "--spine-h5",
                 str(tmp_path / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"),
                 "--no-staging",
@@ -7033,7 +7024,7 @@ def test_a_spine_build_that_must_send_telemetry_stops_before_any_input_without_a
                 "--spine-h5",
                 str(tmp_path / "out" / "spine.h5"),
                 "--spi-tab",
-                str(tmp_path / "put2223uk.tab"),
+                str(tmp_path / "put2324uk.tab"),
                 "--hmrc-ods",
                 str(tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"),
                 "--no-staging",
@@ -7258,7 +7249,7 @@ def test_the_spine_cli_holds_each_support_to_the_register_before_its_engine(
     monkeypatch.setattr(tool, "_rules_engine", rules_engine)
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
-    spi_tab, hmrc_ods = tmp_path / "put2223uk.tab", tmp_path / "hmrc.ods"
+    spi_tab, hmrc_ods = tmp_path / "put2324uk.tab", tmp_path / "hmrc.ods"
     spi_tab.write_bytes(b"")
     hmrc_ods.write_bytes(b"")
     private = [
@@ -7648,7 +7639,7 @@ def _floor_args(tool, tmp_path, *extra):
 
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir(exist_ok=True)
-    spi = tmp_path / "put2223uk.tab"
+    spi = tmp_path / "put2324uk.tab"
     spi.write_text("synthetic\n", encoding="utf-8")
     hmrc_ods = tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"
     hmrc_ods.write_text("synthetic\n", encoding="utf-8")

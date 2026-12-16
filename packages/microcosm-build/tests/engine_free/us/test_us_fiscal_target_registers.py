@@ -16,7 +16,12 @@ exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
 year 2023 cells. microcosm#1228 binds six HT2 and district measures to
 three signed concepts and includes SSTB income in both business legs,
-changing the two measure maps and the SOI variable map.
+changing the two measure maps and the SOI variable map. microcosm#1539 binds
+SOI's income tax after credits (A06500, N06500) to Form 1040 line 22, which
+the new ``soi_difference_concepts`` register declares as tax before credits
+less the nonrefundable credits: the two measure maps take that concept and
+``income_tax`` leaves the SOI variable map. The new register's digest is that
+of the literal microcosm#1539's draft held in ``fiscal_targets.py``.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -46,16 +51,20 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "04706dcfb37e1108e137906871852ff1a00a3c8977a39e8e384decd19871628a"
+        "a1e3fe73a5cca2f090e133d3518b8b788d92656855e897130d23b8056ea6e298"
     ),
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "1df63dbe165e85d00f1af7a9afd38b7b01e11d23fd12c171fefcfbe5a2fb3982"
+        "ba5b252b8a2560007c0bba0c6c5e089cdfe1fcd1fc42725773231734d63124a8"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
-        "fe04d4884888b6181ab80244a43aa4a2099b51dbcb441b0ed4606794291a392a"
+        "47ccfc5f5112a7443b0edc87e2587fe3254fa30302e07893d7a0f4b1fcecd50e"
     ),
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "3104dff5c88f8de11c3f80c9e362da7e7c6d2a4dfe5102b7a063a22142b93a17"
+    ),
+    # The literal of microcosm#1539's draft, declared in the file.
+    ("fiscal_targets", "SOI_DIFFERENCE_CONCEPTS"): (
+        "2eebf3b3be9806126eaaadf03687614a2cfab11157e2997ebe202410e35dc0e3"
     ),
     ("fiscal_targets", "DIRECT_LEDGER_TARGETS"): (
         "c991f34caf1e9bde876777a2785f42f736b0331013ce0a72c4e25c627863e9e5"
@@ -147,26 +156,31 @@ PINNED_REGISTERS = {
 #: measures change bindings and labels on 312 Historic Table 2 rows and
 #: 2,548 district rows. All four compiles keep every target and value
 #: (27,391 targets, or 27,521 with student loans).
+#: Measured again for microcosm#1539 (15 December 2026): the 962 rows of SOI's
+#: income tax after credits under each flag set (A06500 and N06500: 2
+#: national, 102 state and 858 district rows) bind Form 1040 line 22 in place
+#: of ``income_tax``, which changes their metadata and hierarchy. All four
+#: compiles keep every target and value.
 PINNED_COMPILES = {
     "unaged": (
         27_391,
-        "c20e53fadcfd",
-        "3c5a6ce979d54225072439b34ebec13e6c9c26663d8b8f278ab092309dbfeaaf",
+        "437b791a0a51",
+        "eacb749d36847790a285e314d8c75207daf2862f4cb31aeee096a8e5e07c56d3",
     ),
     "aged": (
         27_391,
-        "7ae584bc7438",
-        "3a1dc0d486d83017177947149c9d9c11943598b36682f2027ea012063533c113",
+        "ee72996ee253",
+        "05011e5957baf22b73e07bfb28bdad4038fd721f44f7776abc4e0d71ba414f89",
     ),
     "unaged_student_loans": (
         27_521,
-        "5e383b91e6fd",
-        "f54ef0ed3de7b917c2212d0b02f567e2a62a1a0da0e262798056f1d2289eb33d",
+        "6ef1a2ac1b40",
+        "d878ef4de3c68ab169826e88b154cc9e63c34e74447410bc7fd862c4849cd5e7",
     ),
     "aged_student_loans": (
         27_521,
-        "4ed6e0d0fc73",
-        "83e97e1617f302d4e81da0133ec9dfddce959d48415d4fa9325e4c23259a062f",
+        "d3efbdc0608a",
+        "7ea6d1fe1d71e9f22a3b768492285e8252d557d9f0e83e8c2f16890ea96075d6",
     ),
 }
 COMPILE_FLAGS = {
@@ -198,6 +212,7 @@ SECTIONS = {
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
     "soi_variables": "SOI_VARIABLE_MAP",
     "soi_base_variable_overrides": "_SOI_BASE_VARIABLE_OVERRIDES",
+    "soi_difference_concepts": "SOI_DIFFERENCE_CONCEPTS",
     "direct_targets": "DIRECT_LEDGER_TARGETS",
     "indicator_targets": "INDICATOR_LEDGER_TARGETS",
     "m_chip_state_fips": "_M_CHIP_STATE_FIPS",
