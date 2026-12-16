@@ -116,3 +116,66 @@ def test_signed_component_is_the_release_tools(release_tool, values, source):
         recert.signed_component(values, source),
         release_tool._signed_component(np.asarray(values), source),
     )
+
+
+def test_soi_difference_concepts_are_the_release_tools(release_tool):
+    assert recert.SOI_DIFFERENCE_SOURCE_VARIABLES == frozenset(
+        release_tool.SOI_DIFFERENCE_CONCEPTS
+    )
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    pairs=st.lists(
+        st.tuples(
+            st.floats(-1e9, 1e9, allow_nan=False, allow_infinity=False),
+            st.floats(-1e9, 1e9, allow_nan=False, allow_infinity=False),
+        ),
+        min_size=1,
+        max_size=16,
+    )
+)
+def test_soi_difference_values_are_the_release_tools(release_tool, pairs):
+    minuend = np.asarray([pair[0] for pair in pairs])
+    subtrahend = np.asarray([pair[1] for pair in pairs])
+    np.testing.assert_array_equal(
+        recert.soi_difference_values(minuend, subtrahend),
+        release_tool.soi_difference_concept_values(minuend, subtrahend),
+    )
+
+
+def test_line_22_rows_score_as_soi_differences():
+    """A national A06500 row scores tax before credits less the credits, as
+    the release tool materializes it, not their sum."""
+
+    target = {
+        "name": (
+            "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
+        ),
+        "metadata": {
+            "materializer": "irs_soi_slice",
+            "source_variable": "income_tax_after_nonrefundable_credits",
+            "variable": "income_tax_after_nonrefundable_credits",
+            "base_variables": (
+                "income_tax_before_credits,income_tax_non_refundable_credits"
+            ),
+            "measure_mode": "sum",
+            "agi_lower_bound": "-inf",
+            "agi_upper_bound": "inf",
+            "filing_status": "All",
+        },
+    }
+    metric = recert._soi_row_metric(target, "federal_income_tax_amount")
+    assert metric.combine == "soi_difference"
+    assert metric.variables == (
+        "income_tax_before_credits",
+        "income_tax_non_refundable_credits",
+    )
+    assert metric.statistic == recert.STATISTIC_POSITIVE_SUM
+    returns = {
+        **target,
+        "metadata": {**target["metadata"], "measure_mode": "indicator_sum"},
+    }
+    assert recert._soi_row_metric(returns, None).statistic == (
+        recert.STATISTIC_POSITIVE_COUNT
+    )

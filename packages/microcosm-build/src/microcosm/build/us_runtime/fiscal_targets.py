@@ -65,6 +65,7 @@ __all__ = [
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
+    "SOI_DIFFERENCE_CONCEPTS",
     "SOI_VARIABLE_MAP",
     "US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND",
     "US_SOI_FISCAL_TARGET_SPECS",
@@ -73,6 +74,7 @@ __all__ = [
     "US_STATE_INCOME_TAX_TARGET_REFERENCES",
     "SimpleTaxExpenditureReform",
     "compile_us_fiscal_target_registry",
+    "soi_difference_concept_values",
     "us_fiscal_target_exclusion_receipt",
 ]
 
@@ -126,7 +128,11 @@ SOI_AMOUNT_MEASURE_VARIABLES: dict[str, str] = {
     "eitc_total": "eitc",
     "eitc_two_children_amount": "eitc",
     "income_tax_before_credits_amount": "income_tax_before_credits",
-    "income_tax_liability_amount": "income_tax",
+    # SOI's income tax after credits (A06500): Form 1040 line 22, a
+    # SOI_DIFFERENCE_CONCEPTS entry. The engine's income_tax nets the
+    # refundable credits and adds the net investment income tax
+    # (microcosm#1539).
+    "income_tax_liability_amount": "income_tax_after_nonrefundable_credits",
     "interest_paid_deduction_amount": "interest_deduction",
     "itemized_deductions_amount": "itemized_taxable_income_deductions",
     "limited_state_local_taxes_amount": "salt_deduction",
@@ -234,7 +240,9 @@ SOI_RETURN_MEASURE_VARIABLES: dict[str, str] = {
     "eitc_three_or_more_children_claims": "eitc",
     "eitc_two_children_claims": "eitc",
     "income_tax_before_credits_returns": "income_tax_before_credits",
-    "income_tax_liability_returns": "income_tax",
+    # N06500, the returns with income tax after credits: the concept of
+    # the A06500 amount row (microcosm#1539).
+    "income_tax_liability_returns": "income_tax_after_nonrefundable_credits",
     "interest_paid_deduction_returns": "interest_deduction",
     "limited_state_local_taxes_returns": "salt_deduction",
     "medical_dental_expense_returns": "medical_expense_deduction",
@@ -315,7 +323,6 @@ SOI_VARIABLE_MAP: dict[str, str] = {
     # the Schedule-A universe.
     "deductible_mortgage_interest": "deductible_mortgage_interest_tax_unit",
     "exempt_interest": "tax_exempt_interest_income",
-    "income_tax": "income_tax",
     "income_tax_before_credits": "income_tax_before_credits",
     "interest_deduction": "interest_deduction",
     "ira_distributions": "taxable_ira_distributions",
@@ -359,6 +366,57 @@ _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = {
     "rent_and_royalty_net_income": ("rental_income", "farm_rent_income"),
     "rent_and_royalty_net_losses": ("rental_income", "farm_rent_income"),
 }
+
+#: SOI concepts that no single locked PolicyEngine-US variable carries, each as
+#: ``(minuend, subtrahend)`` (microcosm#1539). A tax unit's value is
+#: :func:`soi_difference_concept_values` of the two, which the release tool
+#: (``tools/build_us_fiscal_refresh_release.py``) materializes. A concept here
+#: is never also a ``SOI_VARIABLE_MAP`` key.
+#:
+#: ``income_tax_after_nonrefundable_credits`` is SOI's "income tax after
+#: credits", A06500 and N06500 in Historic Table 2 and the district file. SOI's
+#: guides place it at Form 1040 line 22 for TY2021 through TY2023: income tax
+#: before credits (A05800, line 18) less the nonrefundable credits of line 21,
+#: floored at zero, before every refundable credit and without the Schedule 2
+#: Part II taxes (line 23), among them the net investment income tax (A85300).
+#: The engine's ``income_tax`` nets the refundable credits and adds those
+#: taxes, so it is not this concept. The subtrahend is the engine's credits
+#: before it caps them at the tax, on purpose:
+#: ``income_tax_capped_non_refundable_credits`` is ``credits - (credits -
+#: min(tax, credits))`` in float32, so where the credits exceed the tax, the
+#: tax less the capped credits can miss zero by a fraction of a cent and count
+#: a unit that owes nothing as a return with tax. microcosm#2121 carries the
+#: Historic Table 2 evidence
+#: (``experiments/1539-soi-income-tax-after-credits-receipts.md``).
+SOI_DIFFERENCE_CONCEPTS: dict[str, tuple[str, str]] = {
+    "income_tax_after_nonrefundable_credits": (
+        "income_tax_before_credits",
+        "income_tax_non_refundable_credits",
+    ),
+}
+
+
+def soi_difference_concept_values(minuend, subtrahend):
+    """A ``SOI_DIFFERENCE_CONCEPTS`` concept per tax unit.
+
+    The value is ``minuend - subtrahend`` floored at zero and rounded half up
+    to whole dollars, as Form 1040 computes line 22 from lines 18 and 21 and
+    lets filers round. Both arguments hold one value per tax unit, in the same
+    order. The release tool reads the result as every SOI column's value, so
+    a returns row counts a unit exactly when its rounded value reaches $1.
+    """
+
+    import numpy as np
+
+    minuend = np.asarray(minuend, dtype=np.float64)
+    subtrahend = np.asarray(subtrahend, dtype=np.float64)
+    if minuend.shape != subtrahend.shape:
+        raise ValueError(
+            "A SOI difference concept takes one minuend and one subtrahend value "
+            f"per tax unit; got shapes {minuend.shape} and {subtrahend.shape}."
+        )
+    return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
+
 
 _SOI_EITC_CHILD_COUNT_LAYOUT_DIMENSIONS = frozenset(
     {
@@ -3341,6 +3399,8 @@ def _soi_display_variable(variable: str) -> str:
 def _soi_base_variables(variable: str) -> tuple[str, ...]:
     if variable == "count":
         return ()
+    if variable in SOI_DIFFERENCE_CONCEPTS:
+        return SOI_DIFFERENCE_CONCEPTS[variable]
     return _SOI_BASE_VARIABLE_OVERRIDES.get(variable, (SOI_VARIABLE_MAP[variable],))
 
 
@@ -4330,11 +4390,14 @@ def _state_agi_top_tail_requirements() -> tuple[TargetCoverageRequirement, ...]:
 US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = (
     TargetCoverageRequirement(
         requirement_id="federal_income_tax_total",
-        label="Federal individual income tax return liability total",
+        label=(
+            "Federal income tax after nonrefundable credits (Form 1040 line 22) total"
+        ),
         accepted_families=("irs_soi",),
         required_metadata=(("target_role", "federal_income_tax_total"),),
         notes=(
-            "Must be the IRS SOI return-level income tax liability total. "
+            "Must be the IRS SOI return-level total of income tax after "
+            "nonrefundable credits (Form 1040 line 22, column A06500). "
             "CBO individual income tax receipts are macro cash receipts and "
             "remain reference diagnostics, not hard return-level calibration "
             "targets."

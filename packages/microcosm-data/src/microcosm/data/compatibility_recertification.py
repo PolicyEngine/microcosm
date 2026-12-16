@@ -1608,7 +1608,10 @@ class DriftMetric:
     ``variables`` are summed per unit of ``entity`` (a person variable over a
     tax-unit metric is first summed to the tax unit), except ``combine =
     "nonrefundable_ctc"``, which is ``max(min(ctc, ctc_limiting_tax_liability),
-    0)`` as the release tool scores the SOI CTC rows, and ``combine =
+    0)`` as the release tool scores the SOI CTC rows, ``combine =
+    "soi_difference"``, which is :func:`soi_difference_values` of the two
+    variables as the release tool scores the SOI income tax after credits
+    rows (Form 1040 line 22), and ``combine =
     "part_b_irmaa"``, which is ``(gross_medicare_part_b_premium_if_enrolled -
     base_part_b_premium) * medicare_enrolled``. ``entity =
     "household_members"`` sums a person variable over each household, as the
@@ -1791,6 +1794,28 @@ def signed_component(values, source_variable: str):
     return np.maximum(values, 0.0)
 
 
+#: The SOI ``source_variable`` names the release tool scores as one engine
+#: variable less another (its ``SOI_DIFFERENCE_CONCEPTS``, microcosm#1539).
+#: Such a row's ``base_variables`` are the minuend and the subtrahend, in that
+#: order.
+SOI_DIFFERENCE_SOURCE_VARIABLES = frozenset({"income_tax_after_nonrefundable_credits"})
+
+
+def soi_difference_values(minuend, subtrahend):
+    """A SOI difference concept per unit, as the release tool computes it.
+
+    ``minuend - subtrahend`` floored at zero and rounded half up to whole
+    dollars: the release tool's ``soi_difference_concept_values``, which the
+    data shard cannot import.
+    """
+
+    import numpy as np
+
+    minuend = np.asarray(minuend, dtype=np.float64)
+    subtrahend = np.asarray(subtrahend, dtype=np.float64)
+    return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
+
+
 def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric | None:
     """A national, all-AGI, all-status SOI or SSA row as a metric, else ``None``.
 
@@ -1859,6 +1884,10 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
     combine = "add"
     if source_variable == "ctc":
         combine, variables = "nonrefundable_ctc", ("ctc", "ctc_limiting_tax_liability")
+    elif source_variable in SOI_DIFFERENCE_SOURCE_VARIABLES:
+        if len(variables) != 2:
+            return None
+        combine = "soi_difference"
     return DriftMetric(
         f"target:{name}",
         str(metadata.get("diagnostic_target_label") or name),

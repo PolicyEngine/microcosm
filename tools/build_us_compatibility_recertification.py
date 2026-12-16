@@ -559,6 +559,9 @@ class _BatchScorer:
         if metric["combine"] == "nonrefundable_ctc":
             ctc, limit = arrays
             values = np.maximum(np.minimum(ctc, limit), 0.0)
+        elif metric["combine"] == "soi_difference":
+            minuend, subtrahend = arrays
+            values = recert.soi_difference_values(minuend, subtrahend)
         elif metric["combine"] == "part_b_irmaa":
             gross, base, enrolled = arrays
             values = (gross - base) * enrolled
