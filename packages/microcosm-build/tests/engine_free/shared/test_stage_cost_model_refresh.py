@@ -458,6 +458,55 @@ def test_each_country_is_read_from_its_newest_run_in_the_model(
     assert "skipped" not in capsys.readouterr().out
 
 
+def test_a_country_the_model_has_no_reading_of_is_read_from_its_first_run(
+    tmp_path, monkeypatch, collector_with
+) -> None:
+    """Review round 1: with a model that holds only a UK build's entry, every
+    US run is listed, and the UK runs from the model's newest UK run on."""
+    tool = _load_tool()
+    model = tmp_path / "stage_cost_model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "kind": "microcosm_stage_cost_model",
+                "schema_version": 2,
+                "runs_kept": RUNS_KEPT,
+                "entries": [
+                    _entry(
+                        "older-uk-run",
+                        "2026-12-05T00:00:00Z",
+                        pipeline="uk-frs-calibration",
+                        run_kind="calibration",
+                        recipe=RECIPE,
+                    )
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    collector = collector_with(
+        [
+            _run_document("old-run", "2026-12-01T00:00:00Z", peak=30 * GIB),
+            _run_document(
+                "old-uk-run", "2026-12-04T00:00:00Z", peak=9 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "older-uk-run", "2026-12-05T00:00:00Z", peak=7 * GIB, country_code="GB"
+            ),
+        ]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    monkeypatch.delenv(URL_VARIABLE, raising=False)
+    assert tool.main(["--model", str(model), "--collector-url", collector.url]) == 0
+    read = [path for path in collector.requests if path.startswith("/v2/runs/")]
+    assert read == ["/v2/runs/older-uk-run", "/v2/runs/old-run"]
+    entry, tree_peak = _calibrating(model)
+    assert [reading.run_id for reading in entry.readings] == ["old-run"]
+    assert tree_peak == 30 * GIB
+
+
 def test_the_collectors_address_may_come_from_its_variable(
     tmp_path, monkeypatch, collector_with
 ) -> None:

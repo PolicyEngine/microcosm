@@ -138,7 +138,7 @@ def _run(
     run_kind: str = "release",
     run_id: str = "populace-us-build-20261206T090000Z-0a1b2c3d",
     environment: dict[str, object] | None = None,
-    resource_plan: dict[str, object] | None = None,
+    resource_plan: object | None = None,
     country_code: str = "US",
 ) -> dict[str, object]:
     environment = DARWIN if environment is None else environment
@@ -1168,9 +1168,9 @@ def test_a_uk_run_with_no_resource_plan_is_skipped_for_its_missing_recipe() -> N
 
 
 def test_a_uk_calibration_whose_plan_has_no_recipe_is_skipped() -> None:
-    """A calibration started from a spine request (``--spine-request``)
-    builds its households in another run, so its plan records no recipe; it
-    is skipped, and the reason names the missing recipe."""
+    """A UK calibration whose plan records no recipe does not say which
+    households it calibrated; it is skipped, and the reason names the missing
+    recipe."""
     plan = {key: value for key, value in UK_PLAN.items() if key != "household_recipe"}
     result = readings_from_run(
         _run(
@@ -1185,6 +1185,76 @@ def test_a_uk_calibration_whose_plan_has_no_recipe_is_skipped() -> None:
     assert result.readings == ()
     assert result.skipped is not None
     assert "resource plan records no household_recipe" in result.skipped
+
+
+@pytest.mark.parametrize(
+    ("resource_plan", "reason"),
+    [
+        (None, "no resource plan"),
+        (
+            {key: value for key, value in UK_PLAN.items() if key != "household_recipe"},
+            "resource plan records no household_recipe",
+        ),
+    ],
+    ids=["no plan", "no recipe"],
+)
+def test_a_uk_run_without_its_recipe_is_skipped_for_it_even_after_reusing_steps(
+    resource_plan, reason
+) -> None:
+    """Review round 1: a UK run that sent no plan, or no recipe in it, is
+    skipped for the missing recipe, also when it loaded stored steps."""
+    result = readings_from_run(
+        _run(
+            _uk_events(nodes_reused=3),
+            pipeline="uk-frs-calibration",
+            run_kind="calibration",
+            run_id=UK_CALIBRATION_RUN,
+            resource_plan=resource_plan,
+            country_code="GB",
+        )
+    )
+    assert result.readings == ()
+    assert result.skipped is not None
+    assert reason in result.skipped and "household_recipe" in result.skipped
+
+
+def test_a_uk_run_whose_plan_is_not_an_object_is_skipped_as_sending_none() -> None:
+    result = readings_from_run(
+        _run(
+            _uk_events(),
+            pipeline="uk-frs-spine",
+            run_kind="spine",
+            run_id=UK_SPINE_RUN,
+            resource_plan="16 cores",
+            country_code="GB",
+        )
+    )
+    assert result.readings == ()
+    assert result.skipped is not None and "no resource plan" in result.skipped
+
+
+def test_a_us_run_whose_plan_records_a_recipe_is_skipped() -> None:
+    """Only a UK build records a household recipe, and the refresh tool takes
+    an entry with survey years to hold UK runs; a US run whose plan records
+    one is skipped instead of being filed under it."""
+    events = (
+        _Events()
+        .stage("calibrating", "started", 0)
+        .heartbeat(30, ["calibrating"], 3 * GIB)
+        .stage("calibrating", "completed", 40)
+    )
+    result = readings_from_run(
+        _run(
+            events,
+            resource_plan={
+                **FULL_RELEASE_PLAN,
+                "household_recipe": {"survey_years": 1, "household_copies": 1},
+            },
+        )
+    )
+    assert result.readings == ()
+    assert result.skipped is not None
+    assert "household_recipe" in result.skipped and "GB" in result.skipped
 
 
 def test_a_uk_run_that_reports_no_reuse_count_is_skipped() -> None:
@@ -1259,7 +1329,8 @@ def test_a_uk_build_is_read_under_its_survey_years_and_household_copies() -> Non
     assert keyed.reading.threads == "16"
 
 
-def test_a_us_build_names_no_survey_years_or_household_copies() -> None:
+@pytest.mark.parametrize("reports_reuse", [False, True], ids=["no count", "count 0"])
+def test_a_us_build_names_no_survey_years_or_household_copies(reports_reuse) -> None:
     """A US build records no recipe and is read as before: both numbers are
     ``None``, whether or not it reports ``nodes_reused``."""
     events = (
@@ -1268,6 +1339,8 @@ def test_a_us_build_names_no_survey_years_or_household_copies() -> None:
         .heartbeat(30, ["calibrating"], 3 * GIB)
         .stage("calibrating", "completed", 40)
     )
+    if reports_reuse:
+        events.stage("graph_steps", "completed", 41, nodes_reused=0)
     result = readings_from_run(_run(events, resource_plan=FULL_RELEASE_PLAN))
     assert result.skipped is None
     key = _only(result.readings, "calibrating").key
