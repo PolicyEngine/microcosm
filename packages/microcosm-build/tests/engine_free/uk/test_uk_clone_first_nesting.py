@@ -268,6 +268,7 @@ _NESTING_HELD: Mapping[str, str] = {
     **dict.fromkeys(
         (
             "hmrc_spi_income_spine",
+            "state_pension_split",
             "company_cars",
             "spi_employment_shell",
             "aps_occupation",
