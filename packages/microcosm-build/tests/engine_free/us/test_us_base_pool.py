@@ -999,6 +999,62 @@ def test__given_assigned_geography__then_the_preflight_budgets_a_household_copy(
     )
 
 
+def _with_household_numbers(frame: Frame, count: int) -> Frame:
+    """``frame`` with ``count`` number columns added to its household table,
+    so that their 8 bytes a row dominate the table's size."""
+
+    household = frame.table("household")
+    numbers = {
+        f"household_number_{position}": np.arange(len(household), dtype=np.float64)
+        for position in range(count)
+    }
+    return frame.replace_tables(household=household.assign(**numbers))
+
+
+def test__given_a_puma_ladder__then_the_preflight_budgets_two_household_tables() -> (
+    None
+):
+    """The PUMA ladder copies the pooled household table, and pandas merges
+    that copy's one-column blocks into one block per type, so a join that
+    assigns geography from the ladder holds two household tables beside the
+    pooled tables for a moment."""
+
+    # Given
+    def base() -> Frame:
+        return _with_household_numbers(_base_frame(), 200)
+
+    def acs() -> Frame:
+        return _with_household_numbers(_acs_frame(), 200)
+
+    options = {
+        "puma_ladder": _test_puma_ladder(),
+        "geography_seed": 17,
+        "expected_congressional_district_vintage": "119th_congress",
+    }
+    without_geography = estimate_optional_acs_pool_peak_bytes(base(), acs())
+    household_bytes = int(
+        with_optional_acs_spine(base(), acs())
+        .table("household")
+        .memory_usage(index=True, deep=True)
+        .sum()
+    )
+
+    # When / Then
+    with pytest.raises(MemoryError, match="estimated to require"):
+        with_optional_acs_spine(
+            base(),
+            acs(),
+            max_peak_bytes=without_geography + household_bytes * 3 // 2,
+            **options,
+        )
+    with_optional_acs_spine(
+        base(),
+        acs(),
+        max_peak_bytes=without_geography + household_bytes * 5 // 2,
+        **options,
+    )
+
+
 @pytest.mark.parametrize(
     ("columns", "match"),
     [
