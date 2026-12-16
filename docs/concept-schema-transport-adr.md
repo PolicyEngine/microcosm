@@ -219,12 +219,23 @@ it relies on.
      per-component mapping, not a per-component distribution;
    - keep zeros as zeros, and map positive and negative amounts separately, so
      participation stays a margin that calibration controls.
+     A donor profile can still set a participation margin before any map:
+     version 3's rent fill (see Consequences) gives a rent to rented-tenure
+     households the donor left at zero, at CREATE. New Zealand's calibration
+     has no rent-participation target, so nothing downstream corrects that
+     margin.
 
    Mapping by rank within a component preserves the donor's dependence between
    components (its copula); the joint distribution follows the donor except
    along the mapped and calibrated margins. Where the donor lacks a target
    structure, the build flags it rather than imputing it silently. For example,
    US renters report no property tax, but UK occupiers pay council tax.
+   Where a donor profile does impute, as version 3's rent fill does, the flag
+   is CREATE's receipt: the `payer_zeros` block under `donor_profile`, with
+   its counts and `fill_map_sha256`. No per-row flag survives CREATE, so a
+   frame cannot show which rows were filled, and a release candidate may not
+   carry filled values; a country that selects the fill keeps its release
+   candidate off with a test.
 4. **Carry take-up seeds.** `take_up_seed` is generated, persistent state, so it
    is carried. Each target program derives its own draw with
    `derive_take_up_draws(seed, "<country>.<program>")`, keyed by country and
@@ -423,10 +434,21 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   `donor_sha256` and `choices`. `parse_donor_profile` refuses an unknown or
   missing field and any choice outside the closed sets in
   `DONOR_PROFILE_CHOICES`, and a profile has no defaults: the document states
-  every choice. The one profile, `populace-us-cps-asec` version 1, stages
+  every choice. The profile `populace-us-cps-asec` version 1 stages
   household `tenure` from `tenure_type`, `H_TENURE` and the SPM units'
   tenure and housing assistance, person `legal_marital_status` from
   `A_MARITL`, and person `enrolled_full_time` from `A_ENRLW` and `A_FTPT`.
+  Version 2 stages the same and also person `education_enrollment` from
+  `A_HSCOL` and age, with three more closed choices: the level codes 2 and 1
+  stage, and the value for persons under 16, whose codes it replaces (an
+  assumed universal-schooling band by age, or `not_enrolled`). From age 16,
+  code 0 stages `not_enrolled`. A choice maps every person aged 16 or over
+  who has its code, so staging one code two ways would need a new choice.
+  Its record adds the counts by value, the persons under 16 and the under-16
+  codes 1 and 2 the age rule replaced. Version 1's frame and record are
+  unchanged. Adding version 2
+  edited only the reader's module, so it moved six of the seven refs listed
+  below, all but `transport.boundary@1`.
   The reader refuses a document whose `donor_sha256` names other bytes
   before it opens the file. It checks the raw codes, in their own integer or
   float storage, and the SPM joins before decoding. It checks each rent and
@@ -452,6 +474,142 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   offer needs a further edit to the reader's module, which moves every one
   of these refs again except `transport.boundary@1`, whose hash reads
   CREATE's module but not the reader's.
+- Version 3 of `populace-us-cps-asec` declares version 1's three choices and
+  one more, `zero_rent_in_rented_tenure`. It is built on version 1, not
+  version 2, so it stages no education enrollment; a profile that wants
+  both takes a later version. `keep_zero` keeps every zero rent and only
+  counts it. `draw_from_paying_renters` reads an exact zero `rent` on a
+  household staged in a rented tenure, after
+  `housing_cost_contradicting_tenure` has run, as missing: the CPS ASEC
+  carries no rent amount, so such a zero on a household that answered that
+  it rents is a build artefact, not a reported zero. A rent of `-0.0`
+  equals `0.0`, as it does under `tenure_wins`, so it counts as a zero and
+  the fill fills it; `keep_zero` keeps its sign bit. When the fill changes a
+  rent, it writes the column as float64, as `tenure_wins` does when it zeroes
+  one. A renter whose SPM unit
+  says owner keeps its zero under either value and is counted as excluded,
+  because its answers conflict on whether it rents. The pool is every
+  rented-tenure household with a positive rent (conflicting renters
+  included), one entry per row, unweighted, ordered by amount and then
+  structural household id. Each eligible household's draw is
+  `k = derive_transport_seed([id], "donor-profile.payer-zero-fill:rent")`
+  times `2**53`, an exact integer, and it copies the rent of the pool member
+  at `(k * n) >> 53`, where `n` is the pool size. The index is computed on
+  Python integers, because `k * n` overflows int64 once `n` passes 1,024 and
+  uint64 once it passes 2,048. No arithmetic touches an amount, so a filled
+  value is a bitwise copy of a pool member's.
+
+  The draw keys on an identity, so it ignores row order and design weights,
+  and adding a zero-rent household changes no other household's value. It
+  does not keep support copies of one source household on one value; that
+  would need a lineage column, which the key does not read. Adding or
+  removing one pool member can re-pair many recipients, and the fill map
+  changes, but each filled value stays within one pool rank of its old
+  pick: `floor(u * (n + 1))` and `floor(u * (n - 1))` differ from
+  `floor(u * n)` by at most one, and amount is the first sort key, so in
+  the larger of the two pools the new value lies between the neighbours of
+  the old one. After a removal that is the old pool; after an addition it
+  is the new pool, so an added amount above the old maximum, or below the
+  old minimum, can be drawn.
+
+  CREATE's receipt carries a `payer_zeros` block under `donor_profile`, only
+  under version 3, with one entry per reconciled cost: the households and
+  weight in its paying tenures, their zeros by tenure, the excluded
+  renters, the pool, what the fill changed and the donors it used, the
+  totals after, the draw rule and `fill_map_sha256`. That digest is the
+  SHA-256 of the UTF-8 bytes of
+  `json.dumps(["microcosm.donor-profile.payer-zero-fill-map/1", pairs],
+  separators=(",", ":"))`, where `pairs` is the list of
+  `[recipient id, donor id]` integer pairs sorted by recipient id; it is
+  `null` when nothing was filled. The `draw` rule is `null` unless the
+  choice is `draw_from_paying_renters`, so a `keep_zero` or `not_offered`
+  entry names no draw it did not make. Every value is a count, a sum or a
+  digest, so the receipt stays aggregate, and anyone holding the donor,
+  the document and this code can recompute the map and check it against
+  the digest. Mortgage interest and principal are `not_offered`: counted,
+  never filled. Under the fill, the reader refuses when the donor has no
+  rent column, when eligible zeros meet an empty pool, and when eligible
+  zeros exceed four per pool member, each time naming the counts. A
+  document that pairs the fill with `housing_cost_contradicting_tenure:
+  refuse` refuses on any contradiction before the fill runs. Final
+  validation still runs on the filled frame.
+
+  The fill is a bridge for one donor. The document names that donor's
+  SHA-256, so a new donor needs a new document and a fresh choice. A
+  country retires the fill by moving to a donor whose build gives its
+  renters a rent, selecting `keep_zero`, and reading any residual renter
+  zeros in the receipt.
+
+  Versions 1 and 2 keep their frames and records byte for byte, and the
+  no-profile path is unchanged; the profiled baseline under
+  `packages/microcosm-build/tests/fixtures/transport_create_profiled_baseline/`
+  pins both versions under both CREATE versions. Their one visible change is refusal text: the
+  unknown-profile refusal lists every declared (name, version) pair, so it
+  now names version 3, and a version 3 document carrying version 1 or 2
+  choices refuses for its choice fields, not as an unknown version.
+
+  Adding version 3 edited only the reader's module. A kernel's hash moves
+  when its hash list names any object whose defining module is the reader's
+  module: the module itself, its dotted name, or a function or class
+  defined in it. `source_hash` finds each object's defining module with
+  `inspect.getmodule` and follows no imports. The map below covers every
+  `source_hash(` call in `packages/microcosm-frame/src`,
+  `microcosm/build/transport`, `microcosm/build/us_runtime` and `tools`
+  (none in `tools`), with the dynamic lists resolved: `self._modules` in
+  the column kernels, `INCOME_EVIDENCE_KERNEL_MODULES`, `_COMPILE_MODULES`,
+  `_MATRIX_MODULES`, the adapter classes and the engine types. Five sites
+  name the reader's module, and they move six refs: `transport.create@1`
+  and `@2`, `transport.currency@1`, `transport.quantile_map@1` and `@2`,
+  and `transport.support_bounds@1`. `transport.boundary@1` does not move.
+  Outside those folders, the transport registry imports two kernel modules,
+  `build/graph_atomic_geography.py` and `calibrate/ordered_kernels.py`, and
+  neither hash list names the reader's module. New Zealand's and Belgium's
+  graphs use kernels only from that registry. Of the six, New Zealand's graph runs `create@1`,
+  `quantile_map@1`, `quantile_map@2` and `support_bounds@1`, and Belgium's
+  runs `create@2` and `support_bounds@1`; their nodes and descendants
+  re-key, and no committed digest moves. Call sites below are under
+  `packages/microcosm-frame/src/microcosm/` (`frame/`) and
+  `packages/microcosm-build/src/microcosm/build/` (`transport/`,
+  `us_runtime/`).
+
+  | # | Call site | Kernel refs | Names the reader's module or an object defined in it |
+  |---|---|---|---|
+  | 1 | `frame/kernels.py`:124 | the simulate kernel | no |
+  | 2 | `frame/rules_kernels.py`:135 | rules kernels | no |
+  | 3 | `frame/rules_kernels.py`:253 | rules kernels | no |
+  | 4 | `transport/column_kernels.py`:332 | column kernels, through `*self._modules` | no |
+  | 5 | `transport/column_kernels.py`:790 | `takeup.assign@1` | no |
+  | 6 | `transport/evidence_contract.py`:264 | evidence kernels, by module name | **yes**, for `transport.support_bounds@1` only (`"microcosm.frame.transport"` at :210) |
+  | 7 | `transport/gate_kernels.py`:790 | `gates.battery@1` | no |
+  | 8 | `transport/geography_kernels.py`:281 | geography kernels | no |
+  | 9 | `transport/income_evidence_kernels.py`:255 | income evidence kernels, through `INCOME_EVIDENCE_KERNEL_MODULES` | no |
+  | 10 | `transport/measure_kernels.py`:289 | `measure.combine@1` | no |
+  | 11 | `transport/money_kernels.py`:187 | money kernels | no |
+  | 12 | `transport/money_kernels.py`:421 | money kernels | no |
+  | 13 | `transport/money_kernels.py`:517 | money kernels | no |
+  | 14 | `transport/person_location_kernels.py`:102 | person location | no |
+  | 15 | `transport/population_kernels.py`:182 | `transport.create@1`, and `@2` by inheritance | **yes**, the module at :187 |
+  | 16 | `transport/population_kernels.py`:413 | `transport.boundary@1` | no: `type(self)`, `_whole_rows`, `graph_inputs` |
+  | 17 | `transport/population_kernels.py`:446 | `transport.currency@1` | **yes**, the module at :451 |
+  | 18 | `transport/population_kernels.py`:577 | `transport.quantile_map@1` | **yes**, the module at :584 |
+  | 19 | `transport/quantile_kernels.py`:122 | `transport.quantile_map@2` | **yes**, the module at :128 |
+  | 20 | `transport/reporting_kernels.py`:184 | reporting | no |
+  | 21 | `transport/takeup_kernels.py`:623 | take-up kernels, through `_COMPILE_MODULES` and `_MATRIX_MODULES` | no |
+  | 22 | `transport/takeup_kernels.py`:884 | take-up kernels | no |
+  | 23 | `transport/takeup_kernels.py`:1010 | take-up kernels | no |
+  | 24 | `transport/target_kernels.py`:611 | target kernels, through `_COMPILE_MODULES` (`TRANSPORT_COMPILE_MODULE_NAMES`) and `_MATRIX_MODULES` | no |
+  | 25 | `transport/target_kernels.py`:932 | target kernels | no |
+  | 26 | `transport/target_kernels.py`:977 | target kernels | no |
+  | 27 | `transport/target_kernels.py`:1093 | target kernels | no |
+  | 28 | `transport/terminal_kernels.py`:215 | terminal kernels | no |
+  | 29 | `transport/terminal_kernels.py`:568 | terminal kernels | no |
+  | 30 | `transport/terminal_kernels.py`:661 | terminal kernels | no |
+  | 31 | `transport/terminal_kernels.py`:717 | terminal kernels | no |
+  | 32 | `us_runtime/graph_kernels.py`:272 | US kernels | no |
+  | 33 | `us_runtime/graph_kernels.py`:323 | US kernels | no |
+  | 34 | `us_runtime/graph_kernels.py`:343 | US kernels | no |
+  | 35 | `us_runtime/graph_kernels.py`:402 | US kernels | no |
+  | 36 | `us_runtime/graph_kernels.py`:441 | US kernels | no |
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

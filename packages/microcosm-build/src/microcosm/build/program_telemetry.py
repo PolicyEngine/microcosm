@@ -40,6 +40,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
@@ -122,15 +123,21 @@ def program_telemetry(
     country_code: str = "US",
     run_kind: str = "build",
     environ: Mapping[str, str] | None = None,
+    resource_plan: Mapping[str, Any] | None = None,
+    record_stage_resources: bool = False,
 ) -> Iterator[LocalTelemetryEmitter]:
     """Start this program's emitter, and record its outcome on the way out.
 
     Yields the adapter, unavailable when the emitter could not be used and
-    telemetry is not required; every call on it is then a no-op.
+    telemetry is not required; every call on it is then a no-op. With
+    ``record_stage_resources`` the adapter records each stage's memory
+    footprint and CPU time (:mod:`microcosm.build.stage_resource_use`), also
+    without an emitter.
     ``TelemetryRequiredError`` from the adapter, and ``ValueError`` for a
     run ID the collector would refuse, propagate before the body runs. A
     SIGTERM in the body ends it with ``SystemExit(143)`` after the
-    termination is recorded.
+    termination is recorded. ``resource_plan`` goes in the run's first event
+    (tracker task 1.8 · 4).
     """
 
     run_id, candidate_id = telemetry_run_identity(pipeline, environ=environ)
@@ -140,6 +147,8 @@ def program_telemetry(
         pipeline=pipeline,
         candidate_id=candidate_id,
         run_kind=run_kind,
+        resource_plan=resource_plan,
+        record_stage_resources=record_stage_resources,
     )
     try:
         with raise_on_sigterm():

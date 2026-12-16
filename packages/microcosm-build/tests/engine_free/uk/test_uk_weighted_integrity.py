@@ -515,6 +515,20 @@ def test_committed_exclusion_registers_load() -> None:
         "microcosm-uk-2024-25-national@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e": {
             "self_employment_gross_receipts"
         },
+        # microcosm#1765: the pooled local line's reported tax credits, and
+        # the lineage ids whose skip in input mass (microcosm#931) this
+        # reference predates.
+        "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+            "benunit_build_id",
+            "benunit_source_id",
+            "child_tax_credit_reported",
+            "household_build_id",
+            "household_source_id",
+            "person_build_id",
+            "person_source_id",
+            "source_household_id",
+            "working_tax_credit_reported",
+        },
     }
     assert uk_default_input_mass_reviewed_exclusions() is (
         uk_default_input_mass_reviewed_exclusions()
@@ -558,7 +572,7 @@ def test_the_islands_are_pre_signed_gate_only_on_the_local_line(
     assert record.applies_on("national") is False
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-10-16"
-    assert record.expires_on == "2027-01-16"
+    assert record.expires_on == "2027-02-15"
     assert "microcosm#1301" in record.adjudication
     assert f"{name} ({code})" in record.reason
     assert "Gate-only" in record.reason
@@ -864,6 +878,7 @@ def test_uk_input_mass_gate_is_the_shared_gate_plus_recorded_identity() -> None:
         "reference_identity",
         "reference_label",
         "withheld_thin_columns",
+        "unjudged_thin_reference_columns",
         "maximum_relative_drop",
         "excess_drops",
     }
@@ -978,6 +993,71 @@ def test_carriers_count_source_households_not_rows() -> None:
     assert carriers["rare_flag"] == 1
     assert carriers["employment_income"] == 3
     assert carriers["council_tax"] == 3
+
+
+def test_lineage_identifiers_are_not_input_mass() -> None:
+    """Renumbering copy rows moves no total and no carrier count (microcosm#931).
+
+    The copy id table renumbers copy rows, so a weighted sum of their build
+    ids, source ids or true sources means nothing. The shared helper skips
+    the true source for every country and sums the UK's own build and source
+    ids unless told; the UK names those, so it skips each of them as it skips
+    entity ids.
+    """
+
+    from microcosm.build.input_mass import input_mass_totals
+    from microcosm.build.uk_runtime.national_frame import (
+        UK_LINEAGE_IDENTIFIER_COLUMNS,
+    )
+
+    def frame(offset: int):
+        household_ids = np.arange(1, 5, dtype=np.int64)
+        person_ids = np.arange(101, 105, dtype=np.int64)
+        benunit_ids = np.arange(201, 205, dtype=np.int64)
+        return uk_national_frame(
+            person=pd.DataFrame(
+                {
+                    "person_id": person_ids,
+                    "person_household_id": household_ids,
+                    "person_benunit_id": benunit_ids,
+                    "person_build_id": person_ids + offset,
+                    "person_source_id": person_ids + offset,
+                    "employment_income": np.arange(1, 5, dtype=float),
+                }
+            ),
+            benunit=pd.DataFrame(
+                {
+                    "benunit_id": benunit_ids,
+                    "benunit_build_id": benunit_ids + offset,
+                    "benunit_source_id": benunit_ids + offset,
+                }
+            ),
+            household=pd.DataFrame(
+                {
+                    "household_id": household_ids,
+                    "household_weight": np.full(4, 2.0),
+                    "council_tax": np.full(4, 10.0),
+                    "household_build_id": household_ids + offset,
+                    "household_source_id": household_ids + offset,
+                    "source_household_id": np.array([7, 7, 8, 9], dtype=np.int64),
+                }
+            ),
+            time_period="2023",
+        )
+
+    identifiers = set(UK_LINEAGE_IDENTIFIER_COLUMNS)
+    base, renumbered = frame(0), frame(10**11)
+
+    assert len(identifiers) == 6
+    shared = set(input_mass_totals(base))
+    assert identifiers <= shared
+    assert "source_household_id" not in shared
+    for helper in (uk_input_mass_totals, uk_input_mass_carriers):
+        assert not (identifiers | {"source_household_id"}) & set(helper(base))
+        assert helper(renumbered) == helper(base)
+    totals = uk_input_mass_totals(base)
+    assert totals == {"employment_income": 2.0 * 10.0, "council_tax": 4 * 2.0 * 10.0}
+    assert uk_input_mass_carriers(base) == {"employment_income": 3, "council_tax": 3}
 
 
 def test_expired_exclusion_stops_suppressing_and_names_its_receipt() -> None:

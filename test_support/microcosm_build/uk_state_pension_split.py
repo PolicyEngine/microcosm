@@ -1,13 +1,45 @@
 """Synthetic inputs shared by the State Pension split stage and model tests."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
+import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.frs_release import resolve_uk_year_rule
-from microcosm.build.uk_runtime.national_frame import uk_national_frame
-from microcosm.build.uk_runtime.state_pension_split_stage import STAGE
+from microcosm.build.uk_runtime.national_frame import (
+    load_uk_national_frame,
+    uk_national_frame,
+    uk_time_period,
+)
+from microcosm.build.uk_runtime.state_pension_split import (
+    STATE_PENSION_COMPONENT_COLUMNS,
+    STATE_PENSION_SPLIT_TYPE,
+)
+from microcosm.build.uk_runtime.state_pension_split_stage import STAGE, TYPE
 from microcosm.frame import WeightKind
+
+
+def require_split_input(engine):
+    # Earlier engines have the warning but cannot check the fitted type.
+    if STATE_PENSION_SPLIT_TYPE not in engine.variables():
+        pytest.skip(f"policyengine-uk lacks the {STATE_PENSION_SPLIT_TYPE} split input")
+
+
+def check_split_landing(path, engine):
+    """Read the finished H5 and check even people without a positive report."""
+    require_split_input(engine)
+    from policyengine_uk.utils.state_pension import StatePensionSplitIgnoredWarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", StatePensionSplitIgnoredWarning)
+        frame, _ = load_uk_national_frame(path)
+        stored = frame.table("person")[STATE_PENSION_SPLIT_TYPE]
+        answers = engine.materialize(
+            frame, [TYPE, *STATE_PENSION_COMPONENT_COLUMNS], uk_time_period(frame)
+        )
+        np.testing.assert_array_equal(stored, answers[TYPE])
 
 
 def state_pension_stage():

@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter, TelemetryRun
 from test_support.microcosm_build.emitter import FakeEmitterClient
+
+if TYPE_CHECKING:
+    from microcosm.build.stage_resource_use import StageResourceRecorder
 
 BUILD_COMPLETED_MESSAGE = "Microcosm build completed."
 BUILD_BLOCKED_MESSAGE = "Validation checks refused the candidate at {phase}."
@@ -237,12 +240,14 @@ class FakeTelemetryEmitter(LocalTelemetryEmitter):
         *,
         close_service_on_finish: bool = True,
         client: FakeEmitterClient | None = None,
+        stage_resources: StageResourceRecorder | None = None,
     ) -> None:
         super().__init__(
             run=run,
             client=client if client is not None else client_factory(),
             close_service_on_finish=close_service_on_finish,
         )
+        self.stage_resources = stage_resources
 
     @property
     def events(self) -> list[dict[str, Any]]:

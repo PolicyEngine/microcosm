@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_spec_engine_loader.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from test_support.microcosm_build.spec_engine_loader import *
 
 
@@ -43,8 +44,31 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # move it again.
     # Importing torch inside the solve functions that use it, and the QRF chain
     # passing its workers a lock-file check record, move it again.
+    # #931's additions to stochastic_assignment move it again.
+    # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
+    # again.
+    # microcosm#1841's helpers for the QRF chain's target order and each
+    # target's profile record name move puf_qrf_chain's attested bytes.
+    # microcosm#1883's two exact-k target-set inputs (target names and target
+    # values in place of the full target-set hash) move it again.
+    # microcosm#1943's per-batch premium function in other_health_insurance,
+    # for the input runs' worker pool, moves it again through the seed protocol.
+    # Calibration from stored target rows (the target_rows argument of
+    # microcosm.calibrate.solve's entries) moves it again.
+    # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
+    # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again the
+    # same way, and through microcosm.fit.qrf's attested bytes.
+    # Counting own children within person_household_id in scf_wealth and
+    # scf_auto_loans moves it again through the seed protocol.
+    # The US runtime stage functions building their results without
+    # copying every table move the attested us_runtime modules' bytes again.
+    # microcosm#2040's positive_probability in microcosm.fit.qrf moves it
+    # again through the module's attested bytes; no draw changes.
     assert first.spec_sha256 == (
-        '86beda0ff2c9964a6feaf6eaa09ff6639fa8b89f32bd303b9d7d8d92e77245e8'
+        '154169f0acfc53b60016bc7c470ebf461de9510e818387abe885c596da802ce9'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
@@ -88,7 +112,9 @@ def test_loads_typed_domains_injects_defaults_and_emits_valid_lock(tmp_path) -> 
     assert spec.spec_binding.attestation == "mirror-attested"
     lock = bundle_lock_payload(spec)
     load_schema_registry().validate(lock, "locks.schema.json#/$defs/bundle_lock")
-    assert bundle_lock_bytes(spec) == bundle_lock_bytes(spec)
+    emitted = bundle_lock_bytes(spec)
+    assert emitted == canonical_json_bytes(lock)
+    assert bundle_lock_bytes(spec) == emitted
     assert spec.seed_protocol is LEGACY_V1_PROTOCOL
     assert lock["seed_protocol"] == spec.seed_protocol.to_wire()
 

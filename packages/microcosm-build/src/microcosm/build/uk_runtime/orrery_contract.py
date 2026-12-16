@@ -347,13 +347,8 @@ UK_GROUPS = (
     (
         "population",
         "Population pool",
-        "Checkpoint admission, sampling, normalisation, expansion into K "
-        "geographic copies and the pooled problem checkpoint.",
-    ),
-    (
-        "geography",
-        "Geography",
-        "Location draws, derived geographies and the geography integrity gate.",
+        "Checkpoint admission and the pool checkpoint: the bound spine whole, "
+        "with its geographic clones, areas and sampling.",
     ),
     (
         "targets",
@@ -381,25 +376,7 @@ UK_GROUPS = (
 _FULL_BUILD_GROUPS = {
     "population": (
         "uk.full.spine_checkpoint",
-        "uk.full.sample",
-        "uk.full.normalize",
-        "uk.full.expand",
         "uk.full.pool",
-    ),
-    "geography": (
-        "uk.full.identity",
-        "uk.full.locations",
-        "uk.full.geography_mapping",
-        "uk.full.geography_gate",
-        "uk.full.geography.assign",
-        "uk.full.geography.derive",
-        "uk.full.geography.local_authority",
-        "uk.full.geography.brma",
-        "uk.full.geography.rfdr",
-        "uk.full.private_rent",
-        "uk.full.property.value",
-        "uk.full.property.band",
-        "uk.full.geography.gate",
     ),
     "targets": (
         "uk.full.target_compilation",
@@ -521,8 +498,14 @@ def save_uk_graph_schema(
     return save_graph_schema(graph, Path(directory), presentation=contract)
 
 
-def persist_uk_run_evidence(graph, manifest, store, args, *, phase: str) -> Path:
-    """Preserve native evidence; the build's graph step later writes the overlay."""
+def persist_uk_run_evidence(
+    graph, manifest, store, args, *, phase: str, directory: Path | None = None
+) -> Path:
+    """Preserve native evidence; the build's graph step later writes the overlay.
+
+    ``directory`` is where the build writes its graph files, by default
+    ``args.out`` (a national build's is its folder's ``build/``).
+    """
     attempt_id = Path(args.attempt_evidence).name
     index_path = save_run_evidence(
         compile_graph(graph),
@@ -536,4 +519,6 @@ def persist_uk_run_evidence(graph, manifest, store, args, *, phase: str) -> Path
     # The build publisher transacts over files in one directory. Keep the
     # published evidence flat and merged across attempts, while retaining the
     # durable attempt bundle.
-    return publish_run_evidence(index_path, Path(args.out))
+    return publish_run_evidence(
+        index_path, Path(args.out) if directory is None else Path(directory)
+    )

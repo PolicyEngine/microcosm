@@ -93,6 +93,7 @@ from microcosm.build.us_runtime.spine_agreement import (
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
 from microcosm.build.us_runtime.support_provenance import (
+    support_channel_column,
     support_clone_index_column,
     support_source_id_column,
 )
@@ -188,6 +189,7 @@ def _overlap_person_table() -> pd.DataFrame:
 
 _EXPECTED_SOURCE_OPERATOR_WRAPPERS = {
     "with_us_hours_worked_inputs": "_with_gated_us_hours_worked_inputs",
+    "with_us_housing_inputs": "housing_inputs",
     "with_us_qbi_input_reconciliation": "reconcile_qbi_with_receipt",
 }
 
@@ -322,6 +324,7 @@ def _real_pre_clone_source_frame() -> Frame:
             "PH_SEQ": [10, 10, 20, 20],
             "P_SEQ": [1, 2, 1, 2],
             "A_MARITL": [7, 7, 7, 7],
+            "PERRP": [40, 48, 41, 48],
             "A_LINENO": [1, 2, 1, 2],
             "PEPAR1": [-1, 1, -1, 1],
             "PEPAR2": [-1, -1, -1, -1],
@@ -389,10 +392,8 @@ def _rent_donor() -> pd.DataFrame:
         np.array(["NONE", "OWNED_WITH_MORTGAGE", "RENTED"]),
         len(donor),
     )
-    donor["state_code_str"] = np.resize(
-        np.array(["06", "36", "48"]),
-        len(donor),
-    )
+    states = np.array(["06", "36", "48"])
+    donor["state_code_str"] = states[(np.arange(len(donor)) // 3) % len(states)]
     rented = donor["tenure_type"].eq("RENTED")
     donor["rent"] = np.where(rented, 12_000.0, 0.0)
     donor["rent_is_allocated"] = False
@@ -400,6 +401,32 @@ def _rent_donor() -> pd.DataFrame:
     donor["real_estate_taxes_is_allocated"] = False
     donor["household_weight"] = np.linspace(1.0, 2.0, len(donor))
     return donor
+
+
+def _bedroom_donor() -> pd.DataFrame:
+    """Already prepared, synthetic renter support for the pool callback."""
+    return pd.DataFrame(
+        {
+            "SERIALNO": ["bedroom-1", "bedroom-2"],
+            "state_fips": [6, 36],
+            "tenure": [2, 2],
+            "household_size": [2, 2],
+            "children": [1, 1],
+            "head_age": [40, 41],
+            "rent_rank": [0.5, 0.5],
+            "rent_missing": [False, False],
+            "bedrooms": [2, 5],
+            "household_weight": [1.0, 1.0],
+        }
+    )
+
+
+def _bedroom_acs_source(native_bedrooms: int) -> Frame:
+    frame = _source_frame(offset=100.0)
+    frame.table("person")["PERIDNUM"] = ["", "   "]
+    frame.table("household")["bedrooms"] = [float(native_bedrooms), np.nan]
+    frame.table("household")["TYPEHUGQ"] = [1, 2]
+    return frame
 
 
 class _RowSensitiveRentFitted:
@@ -561,6 +588,23 @@ def _operator_mapping_structure(
             )
             assert value.id == expected_kernel
             assert not calls
+            local_wrapper = next(
+                (
+                    node
+                    for node in function.body
+                    if isinstance(node, ast.FunctionDef) and node.name == value.id
+                ),
+                None,
+            )
+            if local_wrapper is not None:
+                # A named wrapper's body remains visible to the orchestration
+                # allowlist, including the QBI receipt and transition checks.
+                wrapper_calls = [
+                    call_name(node)
+                    for node in ast.walk(local_wrapper)
+                    if isinstance(node, ast.Call)
+                ]
+                assert wrapper_calls.count(operator_name) == 1
         else:
             assert isinstance(value, ast.Lambda)
             assert [call_name(call) for call in calls] == [operator_name]
@@ -754,6 +798,7 @@ def _producer_dtype_acs_source_frame() -> Frame:
     person = tables["person"]
     person["is_female"] = [True, False]
     person["is_household_head"] = [True, True]
+    person["is_unmarried_partner_of_household_head"] = [False, False]
     # Each ACS person heads a one-person tax unit; production ACS spines carry
     # the role from assign_us_unit_structure, and the PUF demographic
     # predictors refuse a person without one (microcosm#982).
@@ -961,7 +1006,7 @@ def _assert_pool_transfer_produced_encodings(
     # (microcosm#982).
     assert primary_predictors == puf_support_module.PUF_TAX_DETAIL_DEFAULT_PREDICTORS
     assert len(primary_predictors) == 8
-    assert len(primary_targets) == 66
+    assert len(primary_targets) == 65
 
     primary_qrf_observations = [
         observation

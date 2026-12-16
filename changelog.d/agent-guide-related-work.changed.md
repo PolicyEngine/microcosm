@@ -1,0 +1,1 @@
+The agent guide now asks agents to search PolicyEngine's issues and PRs for work on the same program, source or code before they start, and to agree ownership and align builds with a colleague whose work overlaps.

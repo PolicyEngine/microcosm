@@ -3,7 +3,19 @@
 # ruff: noqa: F403, F405
 from dataclasses import replace as _replace
 
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
+from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.national_frame import uk_national_frame as _uk_frame
+from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPIDominantDrawRule,
+    cell_fold_ids,
+    cross_fit_transport,
+    identity_uniforms,
+)
+from microcosm.build.uk_runtime.spi_support import support_source_id_column
+from test_support.microcosm_build.uk_clone_first_frames import GEOGRAPHIC_RADIX
 from test_support.microcosm_build.uk_geographic_clones import with_geographic_clones
 from test_support.microcosm_build.uk_spi_income import *
 
@@ -185,6 +197,67 @@ def test_spi_carer_link_is_taken_again_from_the_channels_benefits() -> None:
     )
     assert none is None
     assert column not in passed
+
+
+def test_spi_carer_link_share_counts_the_frs_channels_true_sources() -> None:
+    """On the clone-first spine the FRS channel holds every geographic clone
+    (microcosm#931): the share the copies' outside carers are drawn at rests
+    on two survey households here, in four clone households, so the receipt
+    withholds it, as it would at one clone. The draw still reads the share."""
+
+    from microcosm.build.uk_runtime.frs_spine import (
+        FRS_CARE_HELPER_BIT,
+        FRS_CARE_OUTSIDE_BIT,
+    )
+
+    column = frs_disability.CARER_LINK_COLUMN
+    member = (1 << FRS_CARE_HELPER_BIT) | (1 << 2)
+    outside = (1 << FRS_CARE_HELPER_BIT) | (1 << FRS_CARE_OUTSIDE_BIT)
+    rows = []
+    # Survey households 1 and 2 at two clones: each clone's carer gives the
+    # line to member 2, whose daily living component qualifies.
+    for clone in (0, 1):
+        for survey in (1, 2):
+            household = survey + clone * GEOGRAPHIC_RADIX
+            shift = clone * GEOGRAPHIC_RADIX
+            rows.append((survey * 1000 + 1 + shift, household, member, 35.0, "NONE"))
+            rows.append((survey * 1000 + 2 + shift, household, 0, 0.0, "STANDARD"))
+    # An SPI copy of survey household 1 whose carer cares outside the home.
+    rows.append((101001, 101, outside, 35.0, "NONE"))
+    person = pd.DataFrame(
+        rows,
+        columns=[
+            "person_id",
+            "person_household_id",
+            "frs_care_recipients",
+            "care_hours",
+            "pip_dl_category",
+        ],
+    ).assign(
+        aa_category="NONE",
+        dla_sc_category="NONE",
+        carers_allowance_reported=0.0,
+        **{column: False},
+    )
+    household_ids = [1, 2, 1 + GEOGRAPHIC_RADIX, 2 + GEOGRAPHIC_RADIX, 101]
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "household_weight": [1.0] * len(household_ids),
+            "household_source_id": [1, 2, 1, 2, 1],
+            "source_household_id": [1, 2, 1, 2, 1],
+        }
+    )
+    spi_channel = person["person_household_id"].eq(101)
+
+    result, receipt = spi_income._refresh_carer_link(
+        person.copy(), household, spi_channel=spi_channel, min_hours=35.0
+    )
+
+    assert receipt["share"] == "<3"
+    assert receipt["share_support"] == "<3"
+    by_id = dict(zip(result["person_id"], result[column], strict=True))
+    assert by_id[101001]
 
 
 def test_spi_esa_group_returns_to_the_engines_default_on_redrawn_rows() -> None:
@@ -668,6 +741,42 @@ def test_hmrc_earned_income_reads_the_profit_after_loss_relief(tmp_path) -> None
         np.testing.assert_array_equal(after[column], before[column])
 
 
+def test_hmrc_employed_income_is_floored_at_zero(tmp_path) -> None:
+    """A negative miscellaneous employment leaf can take the employed-income
+    identity below zero: the column holds zero there, the earned and assessable
+    totals are those of a zero identity, and the helper names that row alone
+    (microcosm#931)."""
+
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    raw = pd.read_csv(donor_path, delimiter="\t")
+    donor = spi_income._prepare_spi_donor(raw, seed=7).assign(
+        tax_free_savings_income=0.0, loss_relief=0.0
+    )
+    misc = SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN
+    others = [c for c in spi_income.SPI_HMRC_EMPLOYED_INCOME_LEAF_COLUMNS if c != misc]
+    first, second = donor.index[0], donor.index[1]
+    donor.loc[[first, second], others] = 0.0
+    donor.loc[[first, second], misc] = -500.0
+    donor.loc[second, SPI_HMRC_PAY_COLUMN] = 1_000.0
+
+    floored = spi_income.hmrc_employed_income_floored(donor)
+    derived = spi_income.derive_hmrc_income_auxiliaries(donor)
+    zero_identity = donor.copy()
+    zero_identity.loc[first, misc] = 0.0
+    reference = spi_income.derive_hmrc_income_auxiliaries(zero_identity)
+
+    assert floored[0] and not floored[1]
+    assert derived.loc[second, SPI_HMRC_EMPLOYED_INCOME_COLUMN] == 500.0
+    assert (derived[SPI_HMRC_EMPLOYED_INCOME_COLUMN] >= 0.0).all()
+    for column in (
+        SPI_HMRC_EMPLOYED_INCOME_COLUMN,
+        SPI_HMRC_TOTAL_EARNED_INCOME_COLUMN,
+        HMRC_SPI_ASSESSABLE_INCOME_COLUMN,
+    ):
+        assert derived.loc[first, column] == reference.loc[first, column]
+
+
 def test_spi_donor_rejects_leaf_reconciliation_drift(tmp_path) -> None:
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
@@ -681,20 +790,134 @@ def test_spi_donor_rejects_leaf_reconciliation_drift(tmp_path) -> None:
         spi_income._prepare_spi_donor(raw, seed=7)
 
 
-def test_spi_donor_accepts_reviewed_composite_reconciliation_envelope(
+def test_spi_donor_accepts_a_composite_within_its_clipped_term_slack(
     tmp_path,
 ) -> None:
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
     raw = pd.read_csv(donor_path, delimiter="\t")
+    # Record 0 as a composite whose averaged EXPS is 1,000: averaged after the
+    # floor, its published TEI and TI may stand up to min(PAY + EPB, EXPS) =
+    # 1,000 above the formulas on its averaged leaves (microcosm#1879).
     raw.loc[0, "AGERANGE"] = -1
-    raw.loc[0, ["TEI", "TI"]] += 180.0
-
+    raw.loc[0, "EXPS"] = 1_000.0
     spi_income._prepare_spi_donor(raw, seed=7)
-
-    raw.loc[0, ["TEI", "TI"]] += 5.0
+    # Not further above them than the slack and the £15 rounding envelope,
+    over = raw.copy()
+    over.loc[0, ["TEI", "TI"]] += 20.0
     with pytest.raises(ValueError, match="composite TEI"):
-        spi_income._prepare_spi_donor(raw, seed=7)
+        spi_income._prepare_spi_donor(over, seed=7)
+    # never below them by more than the rounding envelope,
+    under = raw.copy()
+    under.loc[0, "EXPS"] = 0.0
+    under.loc[0, ["TEI", "TI"]] -= 20.0
+    with pytest.raises(ValueError, match="composite TEI"):
+        spi_income._prepare_spi_donor(under, seed=7)
+    # and an ordinary record carries no slack.
+    ordinary = raw.copy()
+    ordinary.loc[0, "AGERANGE"] = 2
+    with pytest.raises(ValueError, match="ordinary TEI"):
+        spi_income._prepare_spi_donor(ordinary, seed=7)
+
+
+_SPI_SOURCE_LEAVES = (
+    "PAY",
+    "EPB",
+    "EXPS",
+    "INCPBEN",
+    "OSSBEN",
+    "TAXTERM",
+    "UBISJA",
+    "OTHERINC",
+    "SRP",
+    "PENSION",
+    "PROFITS",
+    "CAPALL",
+    "LOSSBF",
+    "OTHERINV",
+    "DIVIDENDS",
+    "INCPROP",
+    "INCBBS",
+)
+_SPI_AMOUNT = st.one_of(
+    st.just(0.0), st.floats(min_value=0.0, max_value=250_000.0, allow_nan=False)
+)
+#: Annex A documents a negative CAPALL as a net balancing charge, and PROFITS
+#: from zero; both trade leaves are drawn signed, for the general case.
+_SPI_SIGNED_AMOUNT = st.one_of(
+    _SPI_AMOUNT, st.floats(min_value=-50_000.0, max_value=0.0, allow_nan=False)
+)
+
+
+def _spi_member(**leaves: float) -> dict[str, float]:
+    return {**dict.fromkeys((*_SPI_SOURCE_LEAVES, "MOTHINC"), 0.0), **leaves}
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    members=st.lists(
+        st.fixed_dictionaries(
+            {
+                **{leaf: _SPI_AMOUNT for leaf in _SPI_SOURCE_LEAVES},
+                "PROFITS": _SPI_SIGNED_AMOUNT,
+                "CAPALL": _SPI_SIGNED_AMOUNT,
+                "MOTHINC": st.floats(min_value=-5_000.0, max_value=5_000.0),
+            }
+        ),
+        min_size=2,
+        max_size=12,
+    )
+)
+# The microcosm#2018 review's case: a member's net balancing charge carries
+# the gap past the slack the averaged leaves give, and the check refuses.
+@example(
+    members=[
+        _spi_member(PROFITS=10_000.0, CAPALL=-5_000.0),
+        _spi_member(CAPALL=20_000.0),
+    ]
+)
+def test_a_composite_of_exact_records_reconciles_within_its_clipped_term_slack(
+    members,
+) -> None:
+    # SN 9638 Annex B: a composite record averages the records it stands for,
+    # each exact against Annex A's formulas. max(0, x) does not commute with
+    # the average, so the composite's TEI and TI exceed the formulas on its
+    # averaged leaves, never fall short of them, by at most the slack its own
+    # leaves give where every trade leaf is non-negative (microcosm#1879). A
+    # member's net balancing charge or loss can carry the gap past the slack;
+    # the check then refuses the tape, never accepts it.
+    composite = (
+        _with_exact_spi_totals(pd.DataFrame(members)).mean().to_frame().T
+    ).assign(AGERANGE=-1)
+    formula = _with_exact_spi_totals(composite)
+    slack = float(spi_income._spi_composite_clipped_term_slack(composite)[0])
+    gap = float(composite.loc[0, "TEI"] - formula.loc[0, "TEI"])
+    assert gap >= -1e-6
+    if all(min(member["PROFITS"], member["CAPALL"]) >= 0.0 for member in members):
+        assert gap <= slack + 1e-6
+    assert composite.loc[0, "TI"] - formula.loc[0, "TI"] == pytest.approx(gap, abs=1e-6)
+    assert composite.loc[0, "TII"] == pytest.approx(formula.loc[0, "TII"], abs=1e-6)
+    tolerance = spi_income.SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP[
+        "composite"
+    ]["TEI"]
+    if gap > slack + tolerance + 1e-6:
+        with pytest.raises(ValueError, match="composite TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(composite)
+    elif gap < slack + tolerance - 1e-6:
+        spi_income._validate_spi_source_leaf_reconciliation(composite)
+    for shift in (slack + tolerance + 1.0, -tolerance - 1.0):
+        moved = composite.copy()
+        moved["TEI"] = formula["TEI"] + shift
+        moved["TI"] = moved["TEI"] + moved["TII"]
+        with pytest.raises(ValueError, match="composite TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(moved)
+    # The same leaves on an ordinary record carry no slack.
+    ordinary = composite.assign(AGERANGE=1)
+    if gap > tolerance + 1e-6:
+        with pytest.raises(ValueError, match="ordinary TEI"):
+            spi_income._validate_spi_source_leaf_reconciliation(ordinary)
+    elif gap < tolerance - 1e-6:
+        spi_income._validate_spi_source_leaf_reconciliation(ordinary)
 
 
 @pytest.mark.skipif(
@@ -703,11 +926,28 @@ def test_spi_donor_accepts_reviewed_composite_reconciliation_envelope(
 )
 def test_real_pinned_spi_donor_reconciles_documented_source_leaves() -> None:
     spi_income._verify_spi_donor_identity(_PINNED_SPI_DONOR_PATH)
-    raw = pd.read_csv(_PINNED_SPI_DONOR_PATH, delimiter="\t")
+    raw = spi_income.read_spi_donor_tape(_PINNED_SPI_DONOR_PATH)
 
     donor = spi_income._prepare_spi_donor(raw, seed=42)
 
-    assert len(donor) == 836_850
+    assert len(donor) == 1_039_943
+
+
+def test_the_tape_reader_takes_the_documented_names_in_any_case(tmp_path) -> None:
+    # The 2023-24 tape's header is lower case and the 2022-23 tape's upper
+    # case (microcosm#1879); every reader of the tape takes the documented
+    # names, in upper case, from read_spi_donor_tape.
+    path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(path)
+    upper = pd.read_csv(path, sep="\t")
+    lower = upper.rename(columns=lambda name: f" {name.lower()}")
+    lower.to_csv(path, sep="\t", index=False)
+    pd.testing.assert_frame_equal(spi_income.read_spi_donor_tape(path), upper)
+    # Two names that differ only in case or spacing are refused, not merged.
+    lower.insert(0, "Sex", lower[" sex"])
+    lower.to_csv(path, sep="\t", index=False)
+    with pytest.raises(ValueError, match="differ only in case or spacing"):
+        spi_income.read_spi_donor_tape(path)
 
 
 def test_spi_donor_rejects_undocumented_sex_code(tmp_path) -> None:
@@ -1076,6 +1316,116 @@ def test_spi_donor_bridge_is_validated_against_the_published_codes(tmp_path) -> 
         spi_income.prepare_spi_donor_table(disagreeing, seed=1)
 
 
+def test_state_pension_led_records_coded_other_are_reported_not_validated(
+    tmp_path,
+) -> None:
+    # HMRC's MAINSRCE counts the State Pension as pension only beside a
+    # private pension, so a record whose largest source is the State Pension
+    # alone is coded other, where the bridge, as the FRS twin, counts it as
+    # pension. Such records are reported with their published codes and
+    # excused from the agreement (microcosm#1879).
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    raw = pd.read_csv(donor_path, sep="\t")
+    led = raw.copy()
+    led.loc[3, ["PAY", "EPB", "EXPS", "PENSION", "PROFITS", "CAPALL", "LOSSBF"]] = 0.0
+    led.loc[3, "SRP"] = 10_000.0
+    led.loc[3, ["MAINSRCE", "SEINC_NUM"]] = [5, 0]
+    led = _with_exact_spi_totals(led)
+    prepared = spi_income.prepare_spi_donor_table(led, seed=1)
+    assert prepared.loc[3, "main_source"] == "pension"
+    main_source = prepared.attrs["bridge"]["main_source"]
+    # Records 0 to 2 carry 6 of the 10 weight, all of it agreeing.
+    assert main_source["weighted_agreement"] == 1.0
+    assert main_source["by_published_code"]["main source other"]["agreement"] is None
+    state_pension_led = main_source["state_pension_led"]
+    assert state_pension_led["excused_when_published_as"] == "other"
+    assert state_pension_led["classified_weighted_share"] == pytest.approx(0.4)
+    assert state_pension_led["excused_weighted_share"] == pytest.approx(0.4)
+    assert state_pension_led["published_code_shares"] == {
+        "main source pay": 0.0,
+        "main source other": 1.0,
+    }
+    # Beside a private pension the record is validated, and disagrees.
+    private = led.copy()
+    private.loc[3, "PENSION"] = 100.0
+    private = _with_exact_spi_totals(private)
+    with pytest.raises(ValueError, match="no longer translates"):
+        spi_income.prepare_spi_donor_table(private, seed=1)
+
+
+#: The microcosm#2018 review's made-up tapes: 60 percent of the weight
+#: State-Pension-led, which HMRC codes pay (a mismatch the check must refuse)
+#: or other (what its rule for the State Pension gives those records).
+_STATE_PENSION_LED_TAPES = {
+    code: [
+        {"FACT": 40.0, "MAINSRCE": 1, "main_source": "pay", "pension": 0.0},
+        {"FACT": 60.0, "MAINSRCE": code, "main_source": "pension", "pension": 0.0},
+    ]
+    for code in (1, 5)
+}
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    records=st.lists(
+        st.fixed_dictionaries(
+            {
+                "FACT": st.floats(min_value=0.5, max_value=100.0),
+                "MAINSRCE": st.sampled_from(tuple(spi_income.SPI_MAINSRCE_CODES)),
+                "main_source": st.sampled_from(spi_income.SPI_MAIN_SOURCE_LEVELS),
+                "pension": st.sampled_from((0.0, 100.0)),
+            }
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+@example(records=_STATE_PENSION_LED_TAPES[1])
+@example(records=_STATE_PENSION_LED_TAPES[5])
+def test_the_bridge_excuses_only_the_state_pension_led_records_coded_other(
+    records,
+) -> None:
+    # The leaf-defined main source must match MAINSRCE on 0.95 of the
+    # classified weight, less the State-Pension-led records (pension, no
+    # private pension) that HMRC codes other, as its rule for the State
+    # Pension gives them; those it codes otherwise stay in (microcosm#1879).
+    tape = pd.DataFrame(records)
+    numeric = tape[["FACT", "MAINSRCE"]].assign(
+        PAY=0.0, PROFITS=0.0, SEINC_NUM=0, SRP=0.0, SPA=0
+    )
+    donor = tape[["main_source"]].assign(private_pension_income=tape["pension"])
+    weight = tape["FACT"].to_numpy()
+    published = tape["MAINSRCE"].map(spi_income.SPI_MAINSRCE_CODES).to_numpy()
+    classified = published != "composite"
+    led = (tape["main_source"].eq("pension") & tape["pension"].le(0.0)).to_numpy()
+    excused = classified & led & (published == "other")
+    checked = classified & ~excused
+    agree = checked & (tape["main_source"].to_numpy() == published)
+    expected = weight[agree].sum() / weight[checked].sum() if checked.any() else None
+    floor = spi_income.SPI_MAIN_SOURCE_MINIMUM_AGREEMENT
+    if expected is not None and expected < floor - 1e-9:
+        with pytest.raises(ValueError, match="no longer translates"):
+            spi_income._spi_bridge_receipt(numeric, donor)
+        return
+    if expected is not None and expected < floor + 1e-9:
+        return
+    main_source = spi_income._spi_bridge_receipt(numeric, donor)["main_source"]
+    if expected is None:
+        assert main_source["weighted_agreement"] is None
+    else:
+        assert main_source["weighted_agreement"] == pytest.approx(expected)
+    if classified.any():
+        state_pension_led = main_source["state_pension_led"]
+        total = weight[classified].sum()
+        assert state_pension_led["classified_weighted_share"] == pytest.approx(
+            weight[classified & led].sum() / total
+        )
+        assert state_pension_led["excused_weighted_share"] == pytest.approx(
+            weight[excused].sum() / total
+        )
+
+
 class _Tape:
     def __init__(self, classes: dict[str, tuple[int, ...]]) -> None:
         self._classes = classes
@@ -1397,6 +1747,34 @@ def test_spi_pay_floor_receipt_counts_source_households_not_copies() -> None:
     )
 
 
+def test_spi_pay_floor_counts_are_source_households_at_three_clones() -> None:
+    """Three geographic clones of every row, each at a third of its weight,
+    give the one-clone receipt's counts: support and the rows left below their
+    floor count distinct source households (microcosm#931)."""
+
+    rows = [
+        {"age": 40, "weekly_hours": 35, "pay": pay, "source": 100 + index // 2}
+        for index, pay in enumerate([1_000.0] * 12 + [90_000.0] * 10)
+    ]
+    receipts = {}
+    for clones in (1, 3):
+        cloned = [
+            {**row, "weight": 100.0 / clones} for _ in range(clones) for row in rows
+        ]
+        receipts[clones] = _floor(*_pay_floor_frames(cloned))[1]
+    for receipt in receipts.values():
+        assert receipt["eligible"]["source_households"] == 10
+        assert receipt["floored"]["source_households"] == "3-9"
+    check = {
+        clones: receipt["hourly_pay_check"] for clones, receipt in receipts.items()
+    }
+    assert check[3]["eligible_rows_below_their_floor_after"] == 0
+    assert (
+        check[3]["spi_drawn_employees"]["source_households"]
+        == (check[1]["spi_drawn_employees"]["source_households"])
+    )
+
+
 def test_spi_pay_floor_compares_the_drawn_rows_with_frs_employees() -> None:
     # Ten FRS employees on the minimum wage and ten below it beside twelve
     # drawn rows the floor lifts: half the FRS rows are below the minimum wage.
@@ -1535,6 +1913,50 @@ def _geographic_clones_of(support):
     )
 
 
+#: The id columns a geographic clone mints, with each copy's source id: the
+#: support channel runs after the geographic expansion on the clone-first
+#: spine, so each clone's copies copy that clone's own FRS rows.
+_CLONE_MINTED_COLUMNS = {
+    "person": ("person_id", "person_household_id", "person_benunit_id"),
+    "benunit": ("benunit_id",),
+    "household": ("household_id",),
+}
+
+
+def _clone_first_support(support, n_clones: int):
+    """The support as the clone-first spine makes it, at ``n_clones`` clones.
+
+    Clone ``k`` repeats every row, SPI copies included, with its ids and its
+    copy's source id minted at ``k`` in the copy-id table's
+    ``geographic_support`` field, its household's ``household_clone_index``
+    ``k``, the same ``source_household_id`` and its household's weight over
+    ``n_clones``. Each table is in id order, as the spine stacks the support
+    channel's copies after every clone's FRS rows.
+    """
+
+    tables = {}
+    for entity, columns in _CLONE_MINTED_COLUMNS.items():
+        table = getattr(support, entity)
+        clones = []
+        for k in range(n_clones):
+            clone = table.copy()
+            for column in (*columns, support_source_id_column(entity)):
+                if k:
+                    clone[column] = copy_id_table.mint(
+                        clone[column], "geographic_support", k
+                    )
+            if entity == "household":
+                clone["household_clone_index"] = np.full(len(clone), k, np.int64)
+                clone["household_weight"] = clone["household_weight"] / n_clones
+            clones.append(clone)
+        tables[entity] = (
+            pd.concat(clones, ignore_index=True)
+            .sort_values(columns[0], kind="stable")
+            .reset_index(drop=True)
+        )
+    return _replace(support, **tables)
+
+
 def test_a_household_table_carrying_the_artifact_clone_index_is_refused(
     monkeypatch, tmp_path
 ) -> None:
@@ -1612,3 +2034,338 @@ def test_geographic_clones_train_the_frs_forests_as_their_survey_records(
         assert (cloned_kind, cloned_gate) == (kind, gate)
         np.testing.assert_array_equal(cloned_groups, groups)
         np.testing.assert_array_equal(cloned_weights, weights)
+
+
+def _impute_recording_transport(
+    monkeypatch, frame, donor_path, *, translate=True, **stage_options
+):
+    """Run the stage on ``frame``, recording what it hands the transport.
+
+    Returns the stage's result, the transport call's keyword arguments and
+    the transport's result. ``translate=False`` drops the twin identities
+    the stage passes, so the twin check reads each copy's own identity, as
+    it did before the stage translated it through its fold.
+
+    The stage reads the DWP disability rates from the engine when none are
+    supplied, and the engine-free tier installs no engine: fixed stand-in
+    rates keep the helper hermetic, whatever ran before it in the process
+    (microcosm#931).
+    """
+
+    from microcosm.build.uk_runtime import frs_disability
+    from test_support.microcosm_build.uk_frs_disability import _category_rates, _flags
+
+    monkeypatch.setattr(
+        frs_disability,
+        "uk_dwp_disability_category_rates",
+        lambda year: _category_rates(),
+    )
+    monkeypatch.setattr(
+        frs_disability, "uk_dwp_disability_flag_rates", lambda year: _flags()
+    )
+    calls = []
+
+    def recording(*args, **kwargs):
+        kwargs = {**kwargs, "allow_in_sample": True}
+        if not translate:
+            kwargs.pop("twin_identities")
+        transport = cross_fit_transport(*args, **kwargs)
+        calls.append((kwargs, transport))
+        return transport
+
+    monkeypatch.setattr(spi_income, "cross_fit_transport", recording)
+    result = impute_uk_spi_income_support(
+        frame,
+        donor_path,
+        seed=9,
+        n_estimators=3,
+        donor_sample_size=None,
+        state_pension_age=66,
+        allow_in_sample_reference=True,
+        stage1_gate_calibration="cross_fitted",
+        **stage_options,
+    )
+    ((kwargs, transport),) = calls
+    return result, kwargs, transport
+
+
+def _same_transport(first, second) -> bool:
+    return first.receipt == second.receipt and all(
+        first.quantiles[target].tobytes() == second.quantiles[target].tobytes()
+        and first.sign_uniforms[target].tobytes()
+        == second.sign_uniforms[target].tobytes()
+        for target in SPI_INCOME_QRF_OUTPUT_COLUMNS
+    )
+
+
+def test_the_forests_fold_receipt_is_absent_at_one_clone_and_rounded_at_three(
+    monkeypatch, tmp_path
+) -> None:
+    """The stage records how its forests' geographic fold met their survey
+    records only on more than one clone, counted in true source households
+    and rounded (microcosm#931)."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    alone, _, _ = _impute_recording_transport(monkeypatch, support, donor_path)
+    assert alone.geographic_fold is None
+    one, _, _ = _impute_recording_transport(
+        monkeypatch, _clone_first_support(support, 1), donor_path
+    )
+    assert one.geographic_fold is None
+    three, _, _ = _impute_recording_transport(
+        monkeypatch, _clone_first_support(support, 3), donor_path
+    )
+    # Four FRS households train the forests; no clone differs from another.
+    assert three.geographic_fold == {
+        "clone_count": 3,
+        "records": "3-9",
+        "varied_records": 0,
+        "varied_share": 0,
+    }
+
+
+def test_the_twin_check_reaches_every_clones_copies(monkeypatch, tmp_path) -> None:
+    """On the clone-first spine each clone's SPI copies copy that clone's own
+    FRS rows, and the forests train on clone 0's rows, which the other
+    clones fold into. The stage translates each copy's twin through the fold
+    for the twin check alone: clone 1's copies are checked against their
+    twin's fold too, and a fold-key cell moved on one of them is refused,
+    while every copy's uniforms stay keyed on its own twin, so clone 1 draws
+    apart from clone 0. On one clone the two keys are the same and the
+    transport is the one the untranslated check gives (microcosm#931)."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+
+    alone, kwargs, transport = _impute_recording_transport(
+        monkeypatch, support, donor_path
+    )
+    assert kwargs["twin_identities"].tobytes() == kwargs["identities"].tobytes()
+    untranslated, _, before = _impute_recording_transport(
+        monkeypatch, support, donor_path, translate=False
+    )
+    assert _same_transport(transport, before)
+    pd.testing.assert_frame_equal(alone.person, untranslated.person, check_exact=True)
+
+    two = _clone_first_support(support, 2)
+    _, kwargs, transport = _impute_recording_transport(monkeypatch, two, donor_path)
+    identities, twins = kwargs["identities"], kwargs["twin_identities"]
+    clone_one = identities >= GEOGRAPHIC_RADIX
+    assert int(clone_one.sum()) == int((~clone_one).sum()) == 4
+    # Each copy keeps its own twin's id; the check reads clone 1's twins on
+    # the clone-0 rows they folded into, which the forests train on.
+    assert twins[~clone_one].tolist() == identities[~clone_one].tolist()
+    assert (
+        twins[clone_one].tolist() == (identities[clone_one] - GEOGRAPHIC_RADIX).tolist()
+    )
+    assert set(twins.tolist()) <= set(kwargs["training_identities"].tolist())
+    for target in SPI_INCOME_QRF_OUTPUT_COLUMNS:
+        placed = identity_uniforms(identities, target=target, part="quantile", seed=9)
+        np.testing.assert_array_equal(transport.quantiles[target], placed)
+        assert not np.isin(placed[clone_one], placed[~clone_one]).any()
+
+    # A gender flip that moves a clone-1 copy off its twin's fold.
+    predictors = kwargs["recipient_predictors"]
+    fold_call = {
+        "folds": kwargs["folds"],
+        "seed": kwargs["seed"],
+        "used": kwargs["used"],
+    }
+    flipped = predictors["gender"].map({"MALE": "FEMALE", "FEMALE": "MALE"})
+    folds, _ = cell_fold_ids(predictors, **fold_call)
+    moved, _ = cell_fold_ids(predictors.assign(gender=flipped), **fold_call)
+    candidates = np.flatnonzero(clone_one & (moved != folds))
+    assert candidates.size
+    label = predictors.index[candidates[0]]
+    person = two.person.copy()
+    person.loc[label, "gender"] = flipped.loc[label]
+    mutated = _replace(two, person=person)
+    # Before the translation the check could not see clone 1's twins.
+    _impute_recording_transport(monkeypatch, mutated, donor_path, translate=False)
+    with pytest.raises(ValueError, match="differs from its twin's"):
+        _impute_recording_transport(monkeypatch, mutated, donor_path)
+
+
+def _with_one_differing_clone(support):
+    """``support`` with clone 1 of its first FRS record reporting more dividends.
+
+    Dividends are a forest input that moves no fold-key cell and keeps the
+    row a reference row, so the record's two clones differ only on what the
+    forests read, as a stage run per area could leave them. Returns the
+    support and the transport key of the clone that differs.
+    """
+
+    person = support.person.copy()
+    clone = person["person_household_id"].map(
+        support.household.set_index("household_id")["household_clone_index"]
+    )
+    frs = person[support_channel_column("person")].eq(
+        spi_income.BASE_FRS_SUPPORT_CHANNEL
+    )
+    clone_one = frs & clone.eq(1)
+    first = person.loc[clone_one, "person_id"].min()
+    varied = clone_one & person["person_id"].eq(first)
+    person.loc[varied, "dividend_income"] += 1.0
+    key = person.loc[varied, "person_source_id"].item()
+    return _replace(support, person=person), key
+
+
+def test_differing_clones_with_spine_keys_leave_the_training_rows_as_they_are(
+    monkeypatch, tmp_path
+) -> None:
+    """On the clone-first spine geographic_expand mints each clone's ids
+    before the support channel keys every row on its own id, so each clone's
+    FRS rows carry their own transport key. The forests train on geographic
+    clone 0's rows alone (microcosm#1815), so a record whose clone 1 differs
+    on what the forests read trains as it trains when its clones agree:
+    clone 1's key reaches neither the training rows nor the twins, which
+    stay clone 0's. The receipt still counts the record that varies."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    two = _clone_first_support(support, 2)
+    agreeing_result, agreeing, _ = _impute_recording_transport(
+        monkeypatch, two, donor_path
+    )
+    differing_support, key = _with_one_differing_clone(two)
+    folded_keys = agreeing["training_identities"].tolist()
+    assert key not in folded_keys
+
+    differing_result, differing, _ = _impute_recording_transport(
+        monkeypatch, differing_support, donor_path
+    )
+    keys = differing["training_identities"]
+    assert pd.Index(keys).is_unique
+    assert keys.tolist() == folded_keys
+    assert key not in differing["twin_identities"].tolist()
+    assert differing["twin_identities"].tolist() == agreeing["twin_identities"].tolist()
+    assert agreeing_result.geographic_fold["varied_records"] == 0
+    assert differing_result.geographic_fold["varied_records"] != 0
+
+
+def test_differing_clones_that_share_a_key_meet_the_transport_once(
+    monkeypatch, tmp_path
+) -> None:
+    """Clones made after the support channel, as the dense pool makes them,
+    keep their record's transport key. Two that differ on what the forests
+    read no longer meet the transport under one key: only clone 0's row
+    trains (microcosm#1815), so the stage runs, on the training rows it takes
+    when the clones agree."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    agreeing_support = _geographic_clones_of(support)
+    pooled, key = _with_one_differing_clone(agreeing_support)
+    frs = pooled.person[support_channel_column("person")].eq(
+        spi_income.BASE_FRS_SUPPORT_CHANNEL
+    )
+    assert int((frs & pooled.person["person_source_id"].eq(key)).sum()) == 2
+
+    _, agreeing, _ = _impute_recording_transport(
+        monkeypatch, agreeing_support, donor_path
+    )
+    _, differing, _ = _impute_recording_transport(monkeypatch, pooled, donor_path)
+    keys = differing["training_identities"]
+    assert pd.Index(keys).is_unique
+    assert keys.tolist() == agreeing["training_identities"].tolist()
+    assert keys.tolist().count(key) == 1
+
+
+def test_the_dominant_draw_rule_reads_each_recipients_clone_and_true_source(
+    monkeypatch, tmp_path
+) -> None:
+    """With the redraw rule on, the stage hands it the stage-1 draws with each
+    recipient's clone, true source household, prior weight and eligibility,
+    and its redraw draws the rows it selects through the fitted forest at the
+    uniforms given, in their order. Where no clone carries enough copies to
+    be judged, the stage's output is the output without the rule
+    (microcosm#1765)."""
+
+    support = _dead_support()
+    donor_path = tmp_path / SPI_DONOR_FILENAME
+    _write_donor(donor_path)
+    monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
+    _bypass_reviewed_donor_identity(monkeypatch)
+    seen = []
+    original = _FakeFittedQRF.predict_from_uniforms
+
+    def predict_from_uniforms(self, predictors, *, quantiles, sign_uniforms):
+        seen.append((list(predictors.index), quantiles, sign_uniforms))
+        return original(
+            self, predictors, quantiles=quantiles, sign_uniforms=sign_uniforms
+        )
+
+    monkeypatch.setattr(_FakeFittedQRF, "predict_from_uniforms", predict_from_uniforms)
+    real = spi_income.redraw_dominant_identity_draws
+    calls = []
+
+    def recording(draws, **kwargs):
+        # Probe the redraw while the stage's forest is alive: every other
+        # recipient, at uniforms of its own.
+        rows = np.zeros(len(draws), dtype=bool)
+        rows[::2] = True
+        quantiles = {
+            target: np.full(int(rows.sum()), 0.25) for target in kwargs["quantiles"]
+        }
+        signs = {
+            target: np.full(int(rows.sum()), 0.75) for target in kwargs["sign_uniforms"]
+        }
+        before = len(seen)
+        redrawn = kwargs["redraw"](rows, quantiles, signs)
+        values, receipt = real(draws, **kwargs)
+        calls.append((draws, kwargs, receipt, rows, redrawn, seen[before:]))
+        return values, receipt
+
+    monkeypatch.setattr(spi_income, "redraw_dominant_identity_draws", recording)
+    frame = _clone_first_support(support, 3)
+    without, _, _ = _impute_recording_transport(monkeypatch, frame, donor_path)
+    assert calls == []
+    rule = SPIDominantDrawRule(
+        maximum_copy_share=0.5, minimum_carrying_copies=20, tries=8
+    )
+    with_rule, _, _ = _impute_recording_transport(
+        monkeypatch, frame, donor_path, dominant_draw_rule=rule
+    )
+
+    ((draws, kwargs, receipt, rows, redrawn, probe),) = calls
+    assert kwargs["rule"] is rule
+    assert with_rule.dominant_draw_redraw == receipt
+    assert receipt["source_households_drawn_again"] == 0
+    pd.testing.assert_frame_equal(with_rule.person, without.person)
+    # Every clone's recipients copy the same true source households, and no
+    # reserved band carrier is on this frame.
+    for name in ("identities", "weights", "sources", "clones", "eligible", "counted"):
+        assert len(kwargs[name]) == len(draws)
+    clones = np.asarray(kwargs["clones"])
+    # The receipt reads clone 0's recipients (microcosm#1815).
+    np.testing.assert_array_equal(
+        np.asarray(kwargs["counted"], dtype=bool), clones == 0
+    )
+    sources = np.asarray(kwargs["sources"])
+    assert sorted(set(clones.tolist())) == [0, 1, 2]
+    for k in (1, 2):
+        np.testing.assert_array_equal(
+            np.sort(sources[clones == k]), np.sort(sources[clones == 0])
+        )
+    assert np.asarray(kwargs["eligible"], dtype=bool).all()
+    # The probe drew the rows it selected, in their order, at its uniforms.
+    ((index, quantiles, signs),) = probe
+    assert index == list(draws.index[rows])
+    assert list(redrawn.index) == index
+    assert list(redrawn.columns) == list(draws.columns)
+    for target in draws.columns:
+        np.testing.assert_array_equal(quantiles[target], 0.25)
+        np.testing.assert_array_equal(signs[target], 0.75)

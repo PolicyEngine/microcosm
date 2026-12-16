@@ -59,7 +59,7 @@ def test_official_hmrc_sources_and_sampling_weights_remain_bound():
     artifacts = {artifact["role"]: artifact for artifact in stage["artifacts"]}
     assert (
         artifacts["qrf_donor"]["sha256"]
-        == "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66"
+        == "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954"
     )
     assert (
         artifacts["published_fact_surface"]["sha256"]
@@ -118,6 +118,42 @@ def test_official_hmrc_sources_and_sampling_weights_remain_bound():
             "count",
             0,
             "count drifted",
+        ),
+        # The keyed Bernoulli share and its gate (microcosm#931).
+        (
+            "spi_support_channel",
+            "stack_zero_weight_donors",
+            "draw",
+            "uniform_without_replacement",
+            "keyed Bernoulli share draw",
+        ),
+        (
+            "spi_support_channel",
+            "stack_zero_weight_donors",
+            "salt",
+            "spi_support_channel",
+            "salt drifted",
+        ),
+        (
+            "spi_support_channel",
+            "gate_zero_weight_strata",
+            "declarations",
+            [
+                {
+                    "name": "e7_spi_synthetic_share",
+                    "selector": {"household_is_spi_synthetic": True},
+                    "maximum_zero_weight_rows": 10000,
+                    "reason": "an exact count",
+                }
+            ],
+            "share gate declaration drifted",
+        ),
+        (
+            "spi_support_channel",
+            "allocate_zero_weight_prior_mass",
+            "geographic_clone_stratum",
+            "clone_index",
+            "by geographic clone",
         ),
         (INCOME, "strict_read_private_table", "weight", "uniform", "strict.weight"),
         (

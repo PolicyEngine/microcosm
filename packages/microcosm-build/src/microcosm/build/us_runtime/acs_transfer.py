@@ -46,7 +46,13 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.fit import DEFAULT_ZERO_ATOL, QRFChainState
 from microcosm.fit.qrf import detect_regime
-from microcosm.frame import EntitySchema, Frame, Weights
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 QRF: Any | None = None
 
@@ -271,6 +277,8 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
     _RETIREMENT_FEATURE: (
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
     ),
     _INVESTMENT_FEATURE: (
@@ -307,6 +315,11 @@ _TENURE_CODES: Mapping[str, float] = {
 #: can never be mistaken for, or written as, a frame column.
 _EXTENSION_FEATURE_PREFIX = "__acs_transfer_"
 
+_AVAILABILITY_PATTERN_DTYPE = np.uint64
+_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS = np.iinfo(
+    _AVAILABILITY_PATTERN_DTYPE
+).bits
+
 
 @dataclass(frozen=True)
 class AcsPersonPredictorExtension:
@@ -319,7 +332,8 @@ class AcsPersonPredictorExtension:
     the row's feature missing, as for the shared combined analogs); on the
     recipient it is the ``recipient_source`` column. With ``replaces=None``
     the feature follows the shared optional predictors; otherwise it stands
-    in, at the same position, for that shared combined predictor.
+    in, at the same position, for that shared combined predictor. Each family
+    can have up to 64 optional predictors, including the shared ones.
     """
 
     feature: str
@@ -607,6 +621,7 @@ _DECLARED_ACS_TRANSFER_TARGET_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = 
             "over_the_counter_health_expenses",
             "stock_assets",
             "tax_exempt_private_pension_income",
+            "tax_exempt_public_pension_income",
             "unemployment_compensation",
             "veterans_benefits",
         ),
@@ -643,7 +658,6 @@ _DECLARED_ACS_TRANSFER_TARGET_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = 
             if target
             not in {
                 "second_home_mortgage_balance",
-                "second_home_mortgage_interest",
                 "second_home_mortgage_origination_year",
             }
         ),
@@ -1753,6 +1767,7 @@ def _finalize_pregnancy_structural_receipt(
     }
 
 
+@fragmentation_warnings_silenced()
 def transfer_acs_inputs(
     recipient: Frame,
     donor: Frame,
@@ -2009,7 +2024,8 @@ def transfer_acs_inputs(
         fit_donor, resolved_channel = resolve_acs_donor_channel(donor, donor_channel)
     assert fit_donor is not None
     output_tables = {
-        entity: recipient.table(entity).copy() for entity in recipient.entities
+        entity: copy_for_pandas_writes(recipient.table(entity))
+        for entity in recipient.entities
     }
     provenance = list(structural_records)
     fit_records: list[FitWeightRecord] = []
@@ -2182,19 +2198,7 @@ def transfer_acs_inputs(
         ),
     )
 
-    tables: dict[str, pd.DataFrame] = dict(output_tables)
-    tables.update({name: recipient.link(name) for name in recipient.links})
-    frame = Frame(
-        tables,
-        recipient.schema,
-        {
-            entity: recipient.weights_for(entity)
-            for entity in recipient.weighted_entities
-        },
-        recipient.strata,
-        mass_log=recipient.mass_log,
-        metadata=recipient.metadata,
-    )
+    frame = recipient.replace_tables(**output_tables)
     frame = canonicalize_frame_string_dtypes(
         frame,
         boundary="ACS transfer result",
@@ -2885,7 +2889,7 @@ def _fit_family_patterns(
     family_seed = _family_seed(seed, entity=entity, family=family)
 
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -3093,7 +3097,7 @@ def _fit_family_patterns_banked(
     pattern_records: list[AcsTransferPattern] = []
     fit_records: list[FitWeightRecord] = []
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -3396,11 +3400,18 @@ def _availability_patterns(
     surface: _FeatureSurface,
     *,
     eligible: np.ndarray,
+    family: str,
 ) -> list[tuple[tuple[str, ...], np.ndarray]]:
-    codes = np.zeros(len(surface.recipient), dtype=np.uint16)
+    if len(surface.optional) > _AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS:
+        raise ValueError(
+            f"ACS transfer family {family!r} has {len(surface.optional)} optional "
+            "predictors, but availability patterns support at most "
+            f"{_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS}."
+        )
+    codes = np.zeros(len(surface.recipient), dtype=_AVAILABILITY_PATTERN_DTYPE)
     for bit, predictor in enumerate(surface.optional):
         observed = np.isfinite(_as_float_array(surface.recipient[predictor]))
-        codes |= observed.astype(np.uint16) << bit
+        codes |= observed.astype(_AVAILABILITY_PATTERN_DTYPE) << np.uint64(bit)
 
     patterns: list[tuple[tuple[str, ...], np.ndarray]] = []
     for code in np.unique(codes[eligible]):

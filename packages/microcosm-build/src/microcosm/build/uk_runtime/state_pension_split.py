@@ -13,15 +13,27 @@ from microcosm.build.stochastic_assignment import (
     stable_identity_uniforms,
 )
 from microcosm.build.uk_runtime import receipt_counts
-from microcosm.build.uk_runtime.frs_spine import WEEKS_IN_YEAR
+from microcosm.build.uk_runtime.weekly_annualisation import WEEKS_IN_YEAR
 
 __all__ = [
     "STATE_PENSION_COMPONENT_COLUMNS",
+    "STATE_PENSION_SPLIT_COLUMNS",
+    "STATE_PENSION_SPLIT_PAIR",
+    "STATE_PENSION_SPLIT_TYPE",
+    "STATE_PENSION_TYPES",
+    "check_state_pension_export",
     "SharePrior",
     "refuse_state_pension_components",
     "split_state_pension",
 ]
 
+STATE_PENSION_SPLIT_TYPE = "state_pension_split_type"
+STATE_PENSION_SPLIT_PAIR = (
+    "state_pension_flat_share",
+    "state_pension_addon_weekly_base",
+)
+STATE_PENSION_SPLIT_COLUMNS = (*STATE_PENSION_SPLIT_PAIR, STATE_PENSION_SPLIT_TYPE)
+STATE_PENSION_TYPES = ("BASIC", "NEW", "NONE")
 STATE_PENSION_SPLIT_SEED = 0
 STATE_PENSION_SPLIT_SALT = "state_pension_flat_share"
 # policyengine-uk drops the stored split for every person in a period where any
@@ -77,6 +89,31 @@ def refuse_state_pension_components(columns: Sequence[Hashable], where: str) -> 
             "policyengine-uk would then ignore the State Pension split for "
             "every person."
         )
+
+
+def check_state_pension_export(person, receipt: object, period: str) -> None:
+    """Require the fitted inputs and their own data-year evidence before writing."""
+    if not isinstance(receipt, Mapping):
+        raise ValueError("UK export requires a state_pension_split receipt.")
+    data_year = receipt.get("data_year")
+    if type(data_year) is not int:
+        raise ValueError("state_pension_split receipt requires an integer data_year.")
+    if int(period) != data_year:
+        raise ValueError(
+            f"UK export period {period} differs from the State Pension split data year {data_year}."
+        )
+    refuse_state_pension_components(person.columns, "UK export frame")
+    missing = sorted(set(STATE_PENSION_SPLIT_COLUMNS) - set(person))
+    if missing:
+        raise ValueError(f"UK export lacks state_pension_split inputs {missing}.")
+    names = person[STATE_PENSION_SPLIT_TYPE]
+    if not names.isin(STATE_PENSION_TYPES).all():
+        raise ValueError(
+            f"UK export has missing or unknown {STATE_PENSION_SPLIT_TYPE}."
+        )
+    share, _ = STATE_PENSION_SPLIT_PAIR
+    if (person.loc[names == "NONE", share] != 0).any():
+        raise ValueError(f"UK export has non-zero {share} on a stored NONE.")
 
 
 def _fit_cell(

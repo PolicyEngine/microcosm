@@ -38,7 +38,7 @@ _SCHEMA_1_WORKER_IDENTITY_SCHEMA_VERSION = 1
 PRIMARY_QRF_WORKER_MODULE = "microcosm.build.us_runtime.puf_qrf_worker"
 PRIMARY_QRF_INTERPRETER_PLACEHOLDER = "{python_interpreter}"
 APPROVED_UV_LOCK_SHA256 = (
-    "4271387ed14b888ad012a2e11530892259a8f638469699b366970902531f2079"
+    "af2a7ff4e86c8c97df694c2fd36a81d8ab57194627c4e3bbfcdd8e9a4459b1c7"
 )
 LEGACY_CAMPAIGN_UV_LOCK_SHA256 = (
     "27f47e385cfa35e2644a37410d1804b361ad9aee123577551c8421547bda65ee"
@@ -1349,8 +1349,12 @@ def _thread_controls(
     }
 
 
-def _audit_thread_controls() -> dict[str, object]:
-    """The thread counts this process would launch the worker with."""
+def audit_thread_controls() -> dict[str, object]:
+    """The thread counts this process would launch the worker with.
+
+    The run's resource plan records them too
+    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4).
+    """
 
     return _thread_controls(
         unset_predict_workers=_default_predict_workers,
@@ -1521,7 +1525,7 @@ def primary_qrf_worker_execution_binding() -> dict[str, object]:
     """
 
     # Checked before the attestation, so a malformed count fails fast.
-    thread_controls = _audit_thread_controls()
+    thread_controls = audit_thread_controls()
     raw_executable = sys.executable
     executable = Path(raw_executable).absolute()
     # Execution bindings become mutable artifact payloads; their edits must

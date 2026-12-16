@@ -24,9 +24,9 @@ import pandas as pd
 import pytest
 
 from microcosm.build import outer_stage_runtime
-from microcosm.build.us_runtime.gate_shadow import current_gate_shadow
+from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
-from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
+from test_support.microcosm_build.us_gate_shadow import stand_in_gates
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -292,6 +292,14 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
     return buffers
 
 
+def _battery_armed() -> bool:
+    try:
+        current_gate_enforcement("us_base")
+    except RuntimeError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize("stage", _FRAME_WRITING_STEPS)
 def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
     builder,
@@ -301,11 +309,10 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
 ) -> None:
     """At the checkpoint write, nothing holds the frame the step was given.
 
-    The steps run their real ``_run_outer_stage`` branch with the shadow
-    check run on (the second evaluation of the ``us/gates.json`` validation
-    checks, which the package conftest turns off for every test); the capital
-    gain distribution split and the post-QRF step dispatch also run their
-    real step functions. Garbage collection is off
+    The steps run their real ``_run_outer_stage`` branch, whose gates the
+    gate battery evaluates (stand-in gates that pass) and saves before the
+    step is recorded; the capital gain distribution split and the post-QRF
+    step dispatch also run their real step functions. Garbage collection is off
     while the step runs, so only reference counting can free the input.
     Column arrays the result itself holds and weights the step passes
     through to its result stay alive with the result, as they should.
@@ -323,7 +330,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
     else:
         transform = lambda frame: _with_person_column(frame, stage)  # noqa: E731
     _patch_step(monkeypatch, builder, stage, transform)
-    arm_us_tool_gate_shadows(monkeypatch)
+    stand_in_gates(monkeypatch, "us_base", builder)
 
     input_objects: list[weakref.ref] = []
     input_buffers: list[weakref.ref] = []
@@ -355,7 +362,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
                     buffer is not None and id(buffer) not in result_buffers
                     for buffer in live_buffers
                 ),
-                "shadow_active": current_gate_shadow() is not None,
+                "battery_armed": _battery_armed(),
             }
         )
         del live_buffers
@@ -387,8 +394,9 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
         f"{len(input_buffers)} column arrays were alive at the checkpoint write "
         "without being part of the result"
     )
-    assert record["shadow_active"]
-    assert builder._stage_gate_shadow_observations(args, stage).is_file()
+    assert record["battery_armed"]
+    # The step saved its gate outcomes before it was recorded.
+    assert builder._stage_gate_outcomes_path(args, stage).is_file()
     assert _completed_steps(builder, tmp_path, stage)[-1] == stage
 
 

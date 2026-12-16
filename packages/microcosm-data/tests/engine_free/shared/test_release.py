@@ -1,7 +1,6 @@
 """Tests split from packages/microcosm-data/tests/test_release.py."""
 
 # ruff: noqa: F403, F405
-from huggingface_hub.errors import LocalEntryNotFoundError
 
 # The annual build-folder fixtures, which build on this module's release_dir.
 from test_support.microcosm_data.annual_projections import (  # noqa: F401
@@ -10,90 +9,6 @@ from test_support.microcosm_data.annual_projections import (  # noqa: F401
     national_build,
 )
 from test_support.microcosm_data.release import *
-
-
-def test_pointer_payload_names_every_contract_file() -> None:
-    payload = latest_pointer_payload(RELEASE_ID, updated_at="2026-06-11T13:53:15+00:00")
-    assert payload["schema_version"] == LATEST_POINTER_SCHEMA_VERSION
-    assert payload["release_id"] == RELEASE_ID
-    assert set(payload["paths"]) == {
-        name.removesuffix(".json") for name in required_release_files(RELEASE_ID)
-    }
-    assert (
-        payload["paths"]["build_manifest"]
-        == f"releases/{RELEASE_ID}/build_manifest.json"
-    )
-    assert (
-        payload["paths"]["us_source_coverage"]
-        == f"releases/{RELEASE_ID}/{US_SOURCE_COVERAGE_DIAGNOSTICS_FILE}"
-    )
-
-
-@pytest.mark.parametrize(
-    ("release_id", "line", "revision"),
-    [
-        (UK_NATIONAL_RELEASE_ID, "national", UK_NATIONAL_CUT_TAG),
-        (UK_LOCAL_RELEASE_ID, "local-k55000", UK_LOCAL_RELEASE_ID),
-    ],
-)
-def test_line_pointer_payload_round_trips_for_each_line_path(
-    hub: FakeHub, release_id: str, line: str, revision: str
-) -> None:
-    payload = line_pointer_payload(
-        release_id,
-        line=line,
-        revision=revision,
-        updated_at="2026-09-20T12:00:00+00:00",
-    )
-    pointer_path = line_pointer_path(line)
-    hub.seed_main_file(pointer_path, json.dumps(payload).encode())
-
-    pointer = latest_line_release("policyengine/populace-us", line=line, api=hub)
-
-    assert pointer.release_id == release_id
-    assert pointer.revision == revision
-    assert pointer.line == line
-    assert pointer.updated_at == "2026-09-20T12:00:00+00:00"
-    assert payload["schema_version"] == LATEST_POINTER_SCHEMA_VERSION
-    assert pointer_path == f"latest-{line}.json"
-
-
-@pytest.mark.parametrize(
-    "line",
-    ["", "National", "local-k0", "local-k01", "national/other"],
-)
-def test_line_pointer_path_refuses_invalid_lines(line: str) -> None:
-    with pytest.raises(ValueError, match="invalid release line"):
-        line_pointer_path(line)
-
-
-@pytest.mark.parametrize(
-    "revision",
-    [
-        "",
-        UK_NATIONAL_RELEASE_ID + "-hotfix",
-        UK_NATIONAL_RELEASE_ID + "-20260920t120000Z-deadbeef",
-        UK_NATIONAL_RELEASE_ID + "-20260920T120000Z-DEADBEEF",
-    ],
-)
-def test_line_pointer_payload_refuses_revisions_outside_the_cut_family(
-    revision: str,
-) -> None:
-    with pytest.raises(ValueError, match="per-cut tag"):
-        line_pointer_payload(
-            UK_NATIONAL_RELEASE_ID,
-            line="national",
-            revision=revision,
-        )
-
-
-def test_line_pointer_payload_refuses_a_line_id_mismatch() -> None:
-    with pytest.raises(ValueError, match="belongs to line 'national'"):
-        line_pointer_payload(
-            UK_NATIONAL_RELEASE_ID,
-            line="local-k55000",
-            revision=UK_NATIONAL_CUT_TAG,
-        )
 
 
 def test_prepare_build_folder_release_lists_each_file_with_its_role(
@@ -247,224 +162,6 @@ def test_prepare_build_folder_release_publishes_to_one_repository(
         )
 
 
-def test_latest_release_reads_a_certified_pointer(hub: FakeHub) -> None:
-    payload = latest_pointer_payload(RELEASE_ID, updated_at="2026-06-11T13:53:15+00:00")
-    hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-
-    pointer = latest_release("policyengine/populace-us", api=hub)
-
-    assert pointer.release_id == RELEASE_ID
-    assert pointer.revision == RELEASE_ID
-    assert pointer.line is None
-    assert pointer.updated_at == "2026-06-11T13:53:15+00:00"
-    assert pointer.paths == payload["paths"]
-
-
-@pytest.mark.parametrize("field", ["line", "revision"])
-def test_latest_release_refuses_line_pointer_fields(hub: FakeHub, field: str) -> None:
-    payload = latest_pointer_payload(RELEASE_ID)
-    payload[field] = None
-    hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match=field):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
-        ("line", "local-k55000", "declares line"),
-        ("revision", None, "revision"),
-        ("revision", "", "revision"),
-        ("revision", UK_NATIONAL_RELEASE_ID + "-hotfix", "revision"),
-        ("tier", "certified", "tier"),
-    ],
-)
-def test_latest_line_release_refuses_foreign_pointer_fields(
-    hub: FakeHub, field: str, value: object, message: str
-) -> None:
-    payload = line_pointer_payload(
-        UK_NATIONAL_RELEASE_ID,
-        line="national",
-        revision=UK_NATIONAL_CUT_TAG,
-    )
-    payload[field] = value
-    hub.seed_main_file(line_pointer_path("national"), json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match=message):
-        latest_line_release("policyengine/populace-us", line="national", api=hub)
-
-
-def test_latest_line_release_refuses_a_release_from_another_line(
-    hub: FakeHub,
-) -> None:
-    payload = latest_pointer_payload(UK_LOCAL_RELEASE_ID)
-    payload.update(line="national", revision=UK_LOCAL_RELEASE_ID)
-    hub.seed_main_file(line_pointer_path("national"), json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match="belongs to line 'local-k55000'"):
-        latest_line_release("policyengine/populace-us", line="national", api=hub)
-
-
-def test_future_pointer_schema_is_refused(hub: FakeHub) -> None:
-    hub.seed_main_file(
-        LATEST_POINTER_PATH,
-        json.dumps({"schema_version": LATEST_POINTER_SCHEMA_VERSION + 1}).encode(),
-    )
-    with pytest.raises(ValueError, match="Upgrade microcosm-data"):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-def test_pointer_without_release_id_is_refused(hub: FakeHub) -> None:
-    hub.seed_main_file(
-        LATEST_POINTER_PATH,
-        json.dumps({"schema_version": LATEST_POINTER_SCHEMA_VERSION}).encode(),
-    )
-    with pytest.raises(ValueError, match="release_id"):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-def test_pointer_without_contract_paths_is_refused(hub: FakeHub) -> None:
-    hub.seed_main_file(
-        LATEST_POINTER_PATH,
-        json.dumps(
-            {
-                "schema_version": LATEST_POINTER_SCHEMA_VERSION,
-                "release_id": RELEASE_ID,
-                "paths": {"build_manifest": "releases/x/build_manifest.json"},
-            }
-        ).encode(),
-    )
-    with pytest.raises(ValueError, match="paths"):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-def test_pointer_with_swapped_contract_path_is_refused(hub: FakeHub) -> None:
-    payload = latest_pointer_payload(RELEASE_ID)
-    payload["paths"]["build_manifest"] = (
-        f"releases/{RELEASE_ID}/calibration_diagnostics.json"
-    )
-    hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match="malformed=\\['build_manifest'\\]"):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-def test_evidence_pointer_payload_mirrors_the_certified_payload() -> None:
-    updated_at = "2026-07-22T13:53:15+00:00"
-    certified_shape = latest_pointer_payload(EVIDENCE_RELEASE_ID, updated_at=updated_at)
-    payload = latest_evidence_pointer_payload(
-        EVIDENCE_RELEASE_ID, updated_at=updated_at
-    )
-    assert payload == {**certified_shape, "tier": "evidence"}
-
-
-def test_latest_evidence_release_reads_an_evidence_pointer(hub: FakeHub) -> None:
-    payload = latest_evidence_pointer_payload(
-        EVIDENCE_RELEASE_ID, updated_at="2026-07-22T13:53:15+00:00"
-    )
-    hub.seed_main_file(LATEST_EVIDENCE_POINTER_PATH, json.dumps(payload).encode())
-
-    pointer = latest_evidence_release("policyengine/populace-us", api=hub)
-
-    assert pointer.release_id == EVIDENCE_RELEASE_ID
-    assert pointer.revision == EVIDENCE_RELEASE_ID
-    assert pointer.line is None
-    assert pointer.tier == "evidence"
-    assert pointer.updated_at == "2026-07-22T13:53:15+00:00"
-    assert (
-        pointer.paths["build_manifest"]
-        == f"releases/{EVIDENCE_RELEASE_ID}/build_manifest.json"
-    )
-
-
-def test_latest_release_refuses_an_evidence_tier_pointer(hub: FakeHub) -> None:
-    """Tier defense on the certified consumer: if an evidence payload ever
-    lands in latest.json, readers refuse it rather than certify it."""
-    payload = latest_evidence_pointer_payload(EVIDENCE_RELEASE_ID)
-    hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match="tier"):
-        latest_release("policyengine/populace-us", api=hub)
-
-
-def test_latest_evidence_release_requires_the_evidence_tier(hub: FakeHub) -> None:
-    payload = latest_pointer_payload(EVIDENCE_RELEASE_ID)
-    hub.seed_main_file(LATEST_EVIDENCE_POINTER_PATH, json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match="tier"):
-        latest_evidence_release("policyengine/populace-us", api=hub)
-
-
-def test_latest_evidence_release_requires_the_id_segment(hub: FakeHub) -> None:
-    payload = latest_evidence_pointer_payload(RELEASE_ID)
-    hub.seed_main_file(LATEST_EVIDENCE_POINTER_PATH, json.dumps(payload).encode())
-
-    with pytest.raises(ValueError, match="-evidence-"):
-        latest_evidence_release("policyengine/populace-us", api=hub)
-
-
-#: An evidence-tier build of the US evidence release (microcosm#1570).
-US_EVIDENCE_BUILD = "populace-us-2024-0fb05b6-evidence-20261201T000000Z"
-
-
-def _seed_us_releases_record(hub: FakeHub, *, evidence_current: str | None) -> None:
-    """The US repository's releases.json after its switch, with the evidence
-    release's current build ``evidence_current``."""
-    from microcosm.data.contract import US_EVIDENCE_RELEASE_ID, US_NATIONAL_RELEASE_ID
-
-    record = {
-        "schema_version": 1,
-        "default": US_NATIONAL_RELEASE_ID,
-        "releases": {
-            US_NATIONAL_RELEASE_ID: {"role": "national", "current": None, "builds": {}},
-            US_EVIDENCE_RELEASE_ID: {
-                "role": "national",
-                "current": evidence_current,
-                "builds": {
-                    US_EVIDENCE_BUILD: {
-                        "published_at": "2026-12-01T00:00:00+00:00",
-                        "withdrawn": False,
-                    }
-                },
-            },
-        },
-    }
-    hub.seed_main_file("releases.json", json.dumps(record).encode())
-
-
-def test_latest_evidence_release_reads_the_evidence_releases_current_build(
-    hub: FakeHub,
-) -> None:
-    """Once the US repository records its builds in releases.json, the
-    evidence tier is the evidence release, and its current build takes the
-    place of latest-evidence.json (microcosm#1570)."""
-    from microcosm.data.contract import US_EVIDENCE_RELEASE_ID
-
-    _seed_us_releases_record(hub, evidence_current=US_EVIDENCE_BUILD)
-
-    pointer = latest_evidence_release("policyengine/populace-us", api=hub)
-
-    folder = f"releases/{US_EVIDENCE_RELEASE_ID}/{US_EVIDENCE_BUILD}"
-    assert pointer.release_id == US_EVIDENCE_BUILD
-    # A build folder never changes, so its files are read at main.
-    assert pointer.revision == "main"
-    assert pointer.tier == "evidence"
-    assert pointer.line is None
-    assert pointer.updated_at == "2026-12-01T00:00:00+00:00"
-    assert pointer.paths["release_manifest"] == f"{folder}/release_manifest.json"
-    assert pointer.paths["build_manifest"] == f"{folder}/build_manifest.json"
-
-
-def test_latest_evidence_release_refuses_an_evidence_release_without_a_current_build(
-    hub: FakeHub,
-) -> None:
-    _seed_us_releases_record(hub, evidence_current=None)
-
-    with pytest.raises(ValueError, match="no current build"):
-        latest_evidence_release("policyengine/populace-us", api=hub)
-
-
 @pytest.mark.parametrize("status_code", [None, 403, 503])
 def test_a_hub_that_could_not_be_asked_is_not_an_absent_file(
     status_code: int | None,
@@ -482,74 +179,6 @@ def test_a_hub_that_could_not_be_asked_is_not_an_absent_file(
     )
 
 
-def _evidence_pointer_without_releases_record(hub: FakeHub, monkeypatch) -> None:
-    """A repository before its switch, with latest-evidence.json, whose
-    releases.json the Hub cannot be asked for."""
-    from test_support.microcosm_data import hub_errors
-
-    payload = latest_evidence_pointer_payload(EVIDENCE_RELEASE_ID)
-    hub.seed_main_file(LATEST_EVIDENCE_POINTER_PATH, json.dumps(payload).encode())
-    download = hub.hf_hub_download
-
-    def no_releases_record(*, repo_id, filename, repo_type, revision=None):
-        if filename == "releases.json":
-            raise hub_errors.hub_unreachable(repo_id, filename, revision)
-        return download(
-            repo_id=repo_id, filename=filename, repo_type=repo_type, revision=revision
-        )
-
-    monkeypatch.setattr(hub, "hf_hub_download", no_releases_record)
-
-
-def test_latest_evidence_release_offline_reads_a_cached_pointer_before_the_switch(
-    hub: FakeHub, monkeypatch
-) -> None:
-    """Offline, a releases.json that was never cached reads as absent, as in
-    the loader, so the cached latest-evidence.json still answers (review of
-    #1571)."""
-    from huggingface_hub import constants
-
-    _evidence_pointer_without_releases_record(hub, monkeypatch)
-    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
-
-    pointer = latest_evidence_release("policyengine/populace-us", api=hub)
-
-    assert pointer.release_id == EVIDENCE_RELEASE_ID
-
-
-def test_latest_evidence_release_online_refuses_when_the_hub_cannot_be_asked(
-    hub: FakeHub, monkeypatch
-) -> None:
-    from huggingface_hub import constants
-
-    _evidence_pointer_without_releases_record(hub, monkeypatch)
-    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
-
-    with pytest.raises(LocalEntryNotFoundError):
-        latest_evidence_release("policyengine/populace-us", api=hub)
-
-
-def test_certified_latest_pointer_keeps_its_certified_shape(hub: FakeHub) -> None:
-    """The certified pointer payload gains no tier field — its bytes are the
-    pre-#506 shape, so existing consumers see no drift."""
-    payload = latest_pointer_payload(RELEASE_ID, updated_at="2026-06-11T00:00:00+00:00")
-    assert "tier" not in payload
-    hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-    pointer = latest_release("policyengine/populace-us", api=hub)
-    assert pointer.tier == "certified"
-
-
-def test_latest_release_refuses_any_tier_field(hub: FakeHub) -> None:
-    """No certified producer writes a tier field; even 'certified' or null is
-    foreign and refused rather than consumed as the default."""
-    for tier_value in ("certified", None):
-        payload = latest_pointer_payload(RELEASE_ID)
-        payload["tier"] = tier_value
-        hub.seed_main_file(LATEST_POINTER_PATH, json.dumps(payload).encode())
-        with pytest.raises(ValueError, match="tier"):
-            latest_release("policyengine/populace-us", api=hub)
-
-
 #: Synthetic contract warnings, worded as the dense line's disclosure walk
 #: worded them until María's ruling of 2026-10-26 dropped it: a file and the
 #: paths in it, never a value (microcosm#1301).
@@ -560,11 +189,6 @@ _CONTRACT_WARNINGS = [
     "other.json cannot be read and walked as JSON, so the disclosure walk "
     "cannot rule out a per-area support figure in it (microcosm#1301).",
 ]
-
-
-def test_line_pointer_path_refuses_the_evidence_line() -> None:
-    with pytest.raises(ValueError, match="collides with the evidence-tier pointer"):
-        line_pointer_path("evidence")
 
 
 def _microcosm_named_artifacts(artifact_root: Path) -> Path:
@@ -749,7 +373,7 @@ def test_prepare_build_folder_release_checks_an_evidence_build_with_its_contract
     monkeypatch.setattr(
         release_module,
         "validate_evidence_release_dir",
-        lambda path: checked.append(Path(path)),
+        lambda path, **_options: checked.append(Path(path)),
     )
 
     prepared = release_module.prepare_build_folder_release(
@@ -809,3 +433,282 @@ def test_prepare_build_folder_release_refuses_parent_inputs_for_a_plain_build(
             artifact_root=_microcosm_named_artifacts(artifact_root),
             parent_h5=tmp_path / "parent.h5",
         )
+
+
+def _record_the_build_checks(release_dir: Path, *, record: object = None) -> None:
+    """Write the record a build's own checks leave in its build manifest once
+    they pass (or ``record`` in its place)."""
+    manifest_path = release_dir / "build_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["build_checks"] = (
+        record
+        if record is not None
+        else {
+            "schema_version": 1,
+            "build": manifest["build"],
+            "command": "tools/certify_build.py",
+            "overrides": [],
+        }
+    )
+    manifest_path.write_text(json.dumps(manifest))
+
+
+def test_prepare_build_folder_release_leaves_the_data_checks_to_a_build_that_ran_them(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    """Upload repeats the release contract's data checks (the US critical
+    targets, source coverage, stored inputs and local-area check results) only
+    for a build made before the build ran them itself; a build whose manifest
+    records its own checks gets the files, SHA-256 and manifest checks only."""
+    national = _as_us_national_build_folder_release(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    data_checks_seen = []
+
+    def contract(_path, **kwargs):
+        data_checks_seen.append(kwargs.get("data_checks", True))
+        return []
+
+    monkeypatch.setattr(release_module, "validate_release_dir", contract)
+
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+    _record_the_build_checks(national)
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+
+    assert data_checks_seen == [True, False]
+
+
+def test_prepare_build_folder_release_leaves_an_evidence_build_s_data_checks_to_it(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+    evidence = national.rename(national.with_name("microcosm-us-2024-evidence"))
+    for name in ("release_manifest.json", "build_manifest.json"):
+        manifest = json.loads((evidence / name).read_text())
+        manifest["release"] = "microcosm-us-2024-evidence"
+        (evidence / name).write_text(json.dumps(manifest))
+    _record_the_build_checks(evidence)
+    data_checks_seen = []
+    monkeypatch.setattr(
+        release_module,
+        "validate_evidence_release_dir",
+        lambda _path, **kwargs: data_checks_seen.append(
+            kwargs.get("data_checks", True)
+        ),
+    )
+
+    release_module.prepare_build_folder_release(
+        evidence, artifact_root=_microcosm_named_artifacts(artifact_root)
+    )
+
+    assert data_checks_seen == [False]
+
+
+def test_prepare_build_folder_release_refuses_a_malformed_record_of_the_build_checks(
+    release_dir: Path, artifact_root: Path, monkeypatch
+) -> None:
+    national = _as_us_national_build_folder_release(release_dir)
+    _record_the_build_checks(national, record={"schema_version": 1})
+    monkeypatch.setattr(
+        release_module, "validate_release_dir", lambda _path, **_kwargs: []
+    )
+
+    with pytest.raises(ValueError, match="build_checks"):
+        release_module.prepare_build_folder_release(
+            national, artifact_root=_microcosm_named_artifacts(artifact_root)
+        )
+
+
+# --- Upload finishes the checks a US certification could not (7b · 6) ---
+#
+# US certification writes release_certification.json before its final build
+# checks run. When they refuse a scored build, both manifests stay without
+# the build checks' record, and upload runs those checks. It records them,
+# with the overrides certification was given and its own, so the published
+# build manifest lists every override the build was given.
+
+PUBLICATION_COMMAND = "microcosm-publish-release-build"
+
+
+@pytest.fixture
+def build_check_contracts(monkeypatch) -> list[tuple[str, Path, dict]]:
+    """Each release contract the build checks run, in place of the real ones."""
+    from microcosm.data import contract as contract_module
+
+    calls: list[tuple[str, Path, dict]] = []
+
+    def certified_contract(path, **kwargs):
+        calls.append(("certified", Path(path), kwargs))
+        return []
+
+    def evidence_contract(path, **kwargs):
+        calls.append(("evidence", Path(path), kwargs))
+
+    monkeypatch.setattr(contract_module, "validate_release_dir", certified_contract)
+    monkeypatch.setattr(
+        contract_module, "validate_evidence_release_dir", evidence_contract
+    )
+    return calls
+
+
+def _a_certified_us_build_without_its_checks(
+    release_dir: Path,
+    *,
+    certification_overrides: list[str] | None = None,
+    reform_validation: dict | None = None,
+    staging: dict | None = None,
+) -> Path:
+    """A US national build whose certification wrote its record and both
+    manifests, and whose final build checks then refused it."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    write_us_release_certification(
+        national,
+        lambda record: record.update(overrides=list(certification_overrides or [])),
+    )
+    if reform_validation is not None:
+        (national / "reform_validation.json").write_text(json.dumps(reform_validation))
+    if staging is not None:
+        manifest_path = national / "build_manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["staging"] = staging
+        manifest_path.write_text(json.dumps(manifest))
+    return national
+
+
+def test_upload_runs_and_records_the_checks_a_refused_certification_left(
+    release_dir: Path, artifact_root: Path, build_check_contracts, monkeypatch
+) -> None:
+    national = _a_certified_us_build_without_its_checks(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    manifest_path = national / "build_manifest.json"
+    before = manifest_path.read_bytes()
+
+    # A US national calibration build needs its reform validation, complete
+    # unless upload is told to go on.
+    with pytest.raises(ReleaseContractError, match="reform_validation.json is missing"):
+        release_module.complete_build_checks_at_upload(national, artifact_root=root)
+    (national / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": False})
+    )
+    with pytest.raises(ReleaseContractError, match="out_of_sample_simulated=false"):
+        release_module.complete_build_checks_at_upload(national, artifact_root=root)
+    assert manifest_path.read_bytes() == before
+    assert build_check_contracts == []
+
+    assert release_module.complete_build_checks_at_upload(
+        national, artifact_root=root, allow_incomplete_reform_validation=True
+    )
+
+    assert build_check_contracts == [("certified", national, {"artifact_root": root})]
+    assert json.loads(manifest_path.read_text())["build_checks"] == {
+        "schema_version": 1,
+        "build": RELEASE_ID,
+        "command": PUBLICATION_COMMAND,
+        "overrides": ["--allow-incomplete-reform-validation"],
+    }
+    # The build now carries the record, so the upload checks alone run when
+    # its files are listed.
+    data_checks_seen = []
+    monkeypatch.setattr(
+        release_module,
+        "validate_release_dir",
+        lambda _path, **kwargs: data_checks_seen.append(kwargs["data_checks"]) or [],
+    )
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+    assert data_checks_seen == [False]
+
+
+def test_upload_records_the_overrides_certification_was_given_with_its_own(
+    release_dir: Path, artifact_root: Path, build_check_contracts
+) -> None:
+    national = _a_certified_us_build_without_its_checks(
+        release_dir,
+        certification_overrides=["--allow-missing-staging"],
+        reform_validation={"out_of_sample_simulated": True},
+        staging={"enabled": True, "run_id": "r", "uploads_succeeded": 3},
+    )
+
+    assert release_module.complete_build_checks_at_upload(
+        national, artifact_root=_microcosm_named_artifacts(artifact_root)
+    )
+
+    record = json.loads((national / "build_manifest.json").read_text())["build_checks"]
+    assert record["command"] == PUBLICATION_COMMAND
+    assert record["overrides"] == ["--allow-missing-staging"]
+
+
+def test_upload_runs_an_evidence_build_s_checks_with_the_evidence_contract(
+    release_dir: Path, build_check_contracts
+) -> None:
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    evidence = national.rename(national.with_name("microcosm-us-2024-evidence"))
+    for name in ("release_manifest.json", "build_manifest.json"):
+        manifest = json.loads((evidence / name).read_text())
+        manifest["release"] = "microcosm-us-2024-evidence"
+        (evidence / name).write_text(json.dumps(manifest))
+    write_us_release_certification(evidence)
+    (evidence / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": True})
+    )
+
+    assert release_module.complete_build_checks_at_upload(evidence)
+
+    assert [kind for kind, _path, _kwargs in build_check_contracts] == ["evidence"]
+    record = json.loads((evidence / "build_manifest.json").read_text())["build_checks"]
+    assert record["command"] == PUBLICATION_COMMAND
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        "certified-before-the-record",
+        "record-of-another-build",
+        "record-of-another-kind",
+        "checks-recorded",
+    ],
+)
+def test_upload_leaves_every_other_build_as_it_is(
+    release_dir: Path, artifact_root: Path, build_check_contracts, build
+) -> None:
+    """A build certified before the record existed, one that carries
+    another build's record (an annual build carries its base build's), and
+    one whose checks ran and recorded themselves keep their build manifest
+    byte for byte: upload checks them as before."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    (national / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": False})
+    )
+    if build == "record-of-another-build":
+        write_us_release_certification(
+            national,
+            lambda record: record.update(build="populace-us-2024-the-base-build"),
+        )
+    elif build == "record-of-another-kind":
+        write_us_release_certification(
+            national, lambda record: record.update(kind="uk_release_certification")
+        )
+    elif build == "checks-recorded":
+        write_us_release_certification(national)
+        _record_the_build_checks(national)
+    manifest_path = national / "build_manifest.json"
+    before = manifest_path.read_bytes()
+
+    assert not release_module.complete_build_checks_at_upload(
+        national,
+        artifact_root=_microcosm_named_artifacts(artifact_root),
+        allow_incomplete_reform_validation=True,
+    )
+
+    assert manifest_path.read_bytes() == before
+    assert build_check_contracts == []

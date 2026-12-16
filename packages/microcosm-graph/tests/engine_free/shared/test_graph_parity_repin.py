@@ -43,6 +43,22 @@ def _pins(case: Path) -> dict:
     return json.loads((case / "pins.json").read_text(encoding="utf-8"))
 
 
+# A platform the fit.qrf pins do not record. A test that needs a foreign entry
+# adds one under this fingerprint, since the fixture pins only its authoring
+# platform.
+_FOREIGN_PLATFORM = "x86_64/linux/py3.14"
+
+
+def _add_foreign_pin_with_an_unreproducible_key(pins: dict) -> str:
+    """Pin ``_FOREIGN_PLATFORM`` with a key no recorded hash produces."""
+
+    pins["platforms"][_FOREIGN_PLATFORM] = {
+        "node_key": "0" * 64,
+        "direct": "direct.csv",
+    }
+    return _FOREIGN_PLATFORM
+
+
 def _skip_unless_this_platform_is_pinned(case: Path) -> None:
     """The tool refuses a platform with no pin before the step under test.
 
@@ -136,12 +152,7 @@ def test_a_foreign_pin_the_recorded_hash_cannot_reproduce_refuses(
     pins = _pins(case)
     # Keep the authoring entry consistent with the top-level key so this
     # reaches the foreign-key reproduction check on every pinned platform.
-    foreign = next(
-        p
-        for p in pins["platforms"]
-        if p not in {platform_fingerprint(), pins["platform"]}
-    )
-    pins["platforms"][foreign]["node_key"] = "0" * 64
+    foreign = _add_foreign_pin_with_an_unreproducible_key(pins)
     _write(case, pins)
 
     with pytest.raises(SystemExit) as raised:
@@ -191,8 +202,7 @@ def test_the_direct_bytes_compared_are_this_platform_s_own_pin(
     (case / "direct.csv").write_bytes(b"not,the,direct,call\n")
     # Force a refusal strictly after the byte comparison, so the message says
     # which check the run reached.
-    foreign = next(p for p in pins["platforms"] if p not in {local, pins["platform"]})
-    pins["platforms"][foreign]["node_key"] = "0" * 64
+    _add_foreign_pin_with_an_unreproducible_key(pins)
     _write(case, pins)
 
     with pytest.raises(SystemExit) as raised:

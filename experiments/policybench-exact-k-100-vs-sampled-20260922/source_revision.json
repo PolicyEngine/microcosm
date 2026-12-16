@@ -1,7 +1,7 @@
 {
   "purpose": "Verify reporting-only changes after the completed numerical run without rewriting its recorded producer hash.",
   "producer_sha256": "12ee1e6fca64eee09ad2521851be5015cf54826471c8a210db55a1011a9fe0ad",
-  "current_sha256": "fc572811249482ae77cd0b50158bb9a88b3e5c2e31f492a5cfc45b5e8de56787",
+  "current_sha256": "a9ecfc60e79b4a20acc6dbef824f2e14899067a332a0249fec78f371836cb6fe",
   "changes": [
     "Count an AGI band only when its bound is finite; unbounded totals are not bands.",
     "Correct the description of the two exported household sets.",
@@ -12,7 +12,9 @@
     "State that most of each exact-k support comes from one Sampford boundary draw over closed gates (review r1, S2).",
     "Say what the AGI-band count counts (review r1, N3).",
     "Set the Table 2.5 cell's points against each sampled design's capped-MAPE gap, summing min(error, cap) over the cell (review r2).",
-    "Report a design's capped MAPE without the cell exactly when its smallest weight exceeds every error outside its five largest, and say why (review r2)."
+    "Report a design's capped MAPE without the cell exactly when its smallest weight exceeds every error outside its five largest, and say why (review r2).",
+    "Read each target's values from the target rows target compilation returns, since it no longer adds a household column per target; the values read are the same (microcosm#1947).",
+    "Import household_values from microcosm.calibrate.target_rows, where the target rows module now lives; the values read are the same (microcosm#2004)."
   ],
   "numerical_outputs_unchanged": true,
   "edits": [
@@ -29,8 +31,51 @@
       ]
     },
     {
+      "old_start": 519,
+      "new_start": 524,
+      "old_lines": [
+        "    \"\"\"Run the maintained materializer on one household batch.\"\"\"\n"
+      ],
+      "new_lines": [
+        "    \"\"\"Run the maintained materializer on one household batch.\n",
+        "\n",
+        "    Each measure and filter is sent as one float64 value per household: its\n",
+        "    target row laid out over the batch, or its household input column.\n",
+        "    \"\"\"\n"
+      ]
+    },
+    {
+      "old_start": 521,
+      "new_start": 530,
+      "old_lines": [],
+      "new_lines": [
+        "\n",
+        "    from microcosm.calibrate.target_rows import household_values\n"
+      ]
+    },
+    {
+      "old_start": 527,
+      "new_start": 538,
+      "old_lines": [
+        "        target_frame, compiled, compilation = tool._materialize_target_frame(\n"
+      ],
+      "new_lines": [
+        "        target_frame, target_rows, compiled, compilation = tool._materialize_target_frame_and_rows(\n"
+      ]
+    },
+    {
+      "old_start": 538,
+      "new_start": 549,
+      "old_lines": [
+        "                \"columns\": {c: hh[c].to_numpy(dtype=np.float64) for c in columns},\n"
+      ],
+      "new_lines": [
+        "                \"columns\": {c: household_values(target_rows, c, household=hh) for c in columns},\n"
+      ]
+    },
+    {
       "old_start": 724,
-      "new_start": 729,
+      "new_start": 735,
       "old_lines": [
         "    \"\"\"Use compiled measure and band metadata rather than target-name spelling.\"\"\"\n"
       ],
@@ -40,7 +85,7 @@
     },
     {
       "old_start": 728,
-      "new_start": 733,
+      "new_start": 739,
       "old_lines": [
         "        and any(s.metadata.get(key) is not None for key in (\"agi_lower_bound\", \"agi_upper_bound\"))\n"
       ],
@@ -53,8 +98,18 @@
       ]
     },
     {
+      "old_start": 1757,
+      "new_start": 1772,
+      "old_lines": [
+        "                \"function\": \"tools/build_us_fiscal_refresh_release.py::_materialize_target_frame\",\n"
+      ],
+      "new_lines": [
+        "                \"function\": \"tools/build_us_fiscal_refresh_release.py::_materialize_target_frame_and_rows\",\n"
+      ]
+    },
+    {
       "old_start": 2138,
-      "new_start": 2147,
+      "new_start": 2153,
       "old_lines": [
         "            f\"National AGI-by-band rows in the compiled set: {len(inputs['national_agi_by_band_rows'])}.\",\n"
       ],
@@ -65,7 +120,7 @@
     },
     {
       "old_start": 2326,
-      "new_start": 2336,
+      "new_start": 2342,
       "old_lines": [],
       "new_lines": [
         "        nat_draw = ek[\"runs\"].get(\"national_all\", {}).get(\"draw\") or {}\n",
@@ -83,7 +138,7 @@
     },
     {
       "old_start": 2330,
-      "new_start": 2351,
+      "new_start": 2357,
       "old_lines": [
         "        \"sorted by employment income. The selected identifiers, including the headline-target sensitivity, \"\n",
         "        \"are in [household_ids.json](household_ids.json).\"\n"
@@ -95,7 +150,7 @@
     },
     {
       "old_start": 2389,
-      "new_start": 2410,
+      "new_start": 2416,
       "old_lines": [
         "                f\"boundary draw needed: {draw['boundary_draw_needed']}.\",\n"
       ],
@@ -108,7 +163,7 @@
     },
     {
       "old_start": 2425,
-      "new_start": 2449,
+      "new_start": 2455,
       "old_lines": [],
       "new_lines": [
         "    cap = st[\"capped_mape_cap\"]\n"
@@ -116,7 +171,7 @@
     },
     {
       "old_start": 2426,
-      "new_start": 2451,
+      "new_start": 2457,
       "old_lines": [],
       "new_lines": [
         "        f0 = fit[key][\"full_file\"]\n"
@@ -124,7 +179,7 @@
     },
     {
       "old_start": 2429,
-      "new_start": 2455,
+      "new_start": 2461,
       "old_lines": [
         "        sentence = (\n",
         "            f\"On {key}, uncapped MAPE is {_pct(f1['uncapped_mape'])} for the frozen self-weighted sample \"\n",
@@ -276,7 +331,7 @@
     },
     {
       "old_start": 2433,
-      "new_start": 2597,
+      "new_start": 2603,
       "old_lines": [
         "        sentence += f\", versus {_pct(f3['uncapped_mape'])} for exact-k.\" if f3 else \"; exact-k did not complete.\"\n",
         "        summaries.append(sentence)\n"
@@ -285,7 +340,7 @@
     },
     {
       "old_start": 2437,
-      "new_start": 2599,
+      "new_start": 2605,
       "old_lines": [
         "        \"Post-stratification can improve aggregate fit on those same households, but changes their influence. Exact-k spends the household \"\n",
         "        \"budget on fitting the chosen aggregates across the full source population; its weight concentration, eligibility and receipt \"\n",
@@ -299,7 +354,7 @@
     },
     {
       "old_start": 2578,
-      "new_start": 2740,
+      "new_start": 2746,
       "old_lines": [
         "Own-median thresholds use each design's positive output weights; equal-share\n",
         "thresholds use full-file mass divided by support size.\n"
@@ -312,7 +367,7 @@
     },
     {
       "old_start": 2625,
-      "new_start": 2788,
+      "new_start": 2794,
       "old_lines": [],
       "new_lines": [
         "\n",
@@ -378,7 +433,7 @@
     },
     {
       "old_start": 2782,
-      "new_start": 3004,
+      "new_start": 3010,
       "old_lines": [
         "            check(\"source.script_sha256\", inputs[\"source\"][\"script_sha256\"] == _sha256(Path(__file__)))\n"
       ],

@@ -1,1 +1,5 @@
-Add the engine-free core of the UK State Pension split (`uk_runtime/state_pension_split.py`), which computes `state_pension_flat_share` and `state_pension_addon_weekly_base` from arrays. The UK spine now stores both survey-year inputs at s = 1 using the engine's default cap split.
+The UK spine stores the State Pension flat-rate share, weekly CPI-linked
+add-on and fitted type for the survey year. To preserve the fitted split
+for 2024 data, date reforms after the data year, for example
+`2026-01-01.2100-12-31`. If a later policyengine-uk changes its type rules,
+people whose type changes get the default split, with a warning.

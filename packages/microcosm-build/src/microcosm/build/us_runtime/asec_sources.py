@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from microcosm.build.source_pool import newest_years
+
 __all__ = [
     "ASEC_DEFAULT_POOL_INCOME_YEARS",
     "ASEC_DEFAULT_POOL_SIZE",
@@ -123,14 +125,7 @@ def newest_pinned_income_years(
 ) -> tuple[int, ...]:
     """Return the ``size`` newest pinned income years, oldest first."""
 
-    if size < 1:
-        raise ValueError(f"A pool needs at least one income year, got {size}.")
-    if size > len(artifacts):
-        raise ValueError(
-            f"Cannot pool the {size} newest income years; only "
-            f"{sorted(artifacts)} are pinned."
-        )
-    return tuple(sorted(artifacts)[-size:])
+    return newest_years(artifacts, size, unit="income year")
 
 
 #: The default pool: income years 2023, 2024 and 2025 (ASEC 2024-2026).

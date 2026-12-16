@@ -435,7 +435,7 @@ read the setting only when started as commands, not when imported.
 
 The release tool's step runs on import too, as it always has, so other commands
 that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
-`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`certify_build.py` (on a US build), `score_us_fiscal_targets.py` and
 `score_us_release_head_to_head.py` import it before numpy loads. Code that
 imports it later, such as the release-gate preflight
 (`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
@@ -551,6 +551,102 @@ record shows what Modal sets in the `acs-staging` class. The tools at `4b57d15a2
 and `74f5e6123`, the commits pinned by the historical base plan and the ACS
 staging plan, predate the setting and ignore it.
 
+## Memory budget and core limit
+
+The same commands take `--memory-budget` and `--max-cores` (tracker task
+1.8 · 1). Each copies a given option into `MICROCOSM_MEMORY_BUDGET` or
+`MICROCOSM_MAX_CORES` before numpy loads, so child processes and pool workers
+inherit it, and refuses an option that disagrees with its variable. A Modal plan
+sets either variable in its `env`; its `options` take only the flags each tool
+lists, which do not include these two.
+
+- `--memory-budget`: the memory a build may plan to use, a share of total memory
+  from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
+  `24GiB`. A bare number above 1, and a budget above total memory, are refused.
+  The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
+  2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
+  2.6 · 5) the target compilation pool and the input runs' pools, each when
+  it starts. The ACS local-area release's materialize pool and its SSI and
+  Medicaid take-up runs are sized within it by their own formulas
+  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
+- `--max-cores N`: the most threads any library may use, and the most cores the
+  pooled-stage planner, the local-area materialize pool's formula and the
+  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
+  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
+  `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
+  N). The thread count becomes
+  the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
+  already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
+  and a `MICROCOSM_THREADS` above N is refused. N binds only below the
+  machine's CPU count, because no library uses more threads than that: only
+  then does a command with no count of its own fill N (the ACS local-release
+  command and the release-gate dry run fill the release default, held to N),
+  a blank variable (which leaves the library its own count) become N, or a
+  value that is not a count get refused. The CPU count is `os.cpu_count()`,
+  which Python 3.13 takes from `PYTHON_CPU_COUNT` when that is set; the
+  libraries do not, so with `PYTHON_CPU_COUNT` below N the cap binds nothing
+  although they may use more than N threads. So
+  a cap at or above every count a build uses changes nothing, as without the
+  option. A count below the one a build uses otherwise can change output bytes
+  on Linux (above), so leave it unset for a build whose outputs must match an
+  earlier one. Programs that are not build commands and load numpy before the
+  release tool, such as the post-export probe (`tools/probe_us_post_export.py`)
+  and the base preflight, get the cap only for the libraries they load
+  afterwards and, for the probe, its worker count.
+
+Total memory, free memory and the machine's CPU count are read through
+`microcosm.build.host_resources`, except three readings that stay as they were:
+the QRF's own worker sizing (`joblib.cpu_count()`, which `--max-cores` reaches
+through `LOKY_MAX_CPU_COUNT`), the Modal runner's record of what the container
+shows (`_cpu_visibility`), and the worker identity's reproduction of older
+records (`os.cpu_count()`).
+Total memory is physical memory, or a Linux cgroup memory limit where lower;
+usable cores are `os.process_cpu_count()`, or a cgroup CPU quota rounded up
+where lower. Inside a Modal stage container both come from
+`MICROCOSM_MODAL_RESOURCES` instead (Anthony, 1 December 2026): total memory is
+the class's `memory_mib`, because no class sets a memory limit and gVisor
+reports the host's memory; usable cores are the class's `cpu_limit`, or its
+`cpu` request when it sets none, rounded up (4 for `heavy`, so its default
+budget is 96 GiB of 128 GiB). A value of that variable that is not the
+runner's request stops the command rather than letting it size itself from the
+host.
+
+### The resource plan each run records
+
+Each run records the plan it ran under, as run metadata that no output and no
+output comparison depends on (tracker task 1.8 · 4,
+`microcosm.build.resource_plan`): the machine's memory and usable cores and
+where each reading came from, the memory budget and the core limit with their
+sources (the option, its variable or the default), the value of
+`MICROCOSM_THREADS` and of every thread variable it fills, the QRF's fit jobs
+and prediction workers, the command's batch or chunk option, and, for a run
+that scores the written H5, the post-export workers the planner chose, with
+their caps and where the planned peaks came from. The run's first
+telemetry event carries it (`details.identity.resource_plan`), and:
+
+- the national release's build run records its plan in `build_record.json`
+  (schema 4 added it; certification refuses a record of another schema and
+  names the code that built it), and certification writes it, with its own plan, into both
+  manifests as `resource_plan` (`build` and `certification`);
+- the local-area release keeps each invocation's plan, with the stages it
+  finished, in `resource_plans.json` in its checkpoint directory, so stages
+  run on separate machines each keep theirs. A stage finished again moves to
+  the later entry, and an invocation that finishes nothing (refused by its
+  own checks, say) leaves no entry. The package stage writes every plan, its
+  own included, into both manifests, and the file takes the stage once it
+  returns;
+- the base and the ACS staging commands write `resource_plan.json` beside
+  their summary, because the base's resume check hashes the summary: one
+  entry per invocation, with the steps it finished. A resumed base run lists
+  the steps it added to the checkpoint run context; a base run that starts
+  with nothing finished (a new checkpoint directory, or no checkpoint
+  directory) starts a new build, so once it finishes a step the file
+  describes that build alone, whose outputs replace the earlier build's in
+  `--out` when it finishes; and a base child stage leaves the file to its
+  parent;
+- the post-export probe's report holds its plan.
+
 ## Resources and cost
 
 The heavy and light classes are sized from the #974 measured peaks
@@ -585,9 +681,13 @@ higher: about $3.63 an hour for the heavy class. The base and acs-staging
 classes set CPU limits equal to their requests; the others are request-only
 for CPU,
 and every class is request-only for memory, so a stage that used more cores
-or more memory than its request would be billed for them. The engine pass in
-materialize is single-threaded (CPU seconds roughly equal wall seconds), so
-extra cores would not speed it up. The table leaves out volume storage and
+or more memory than its request would be billed for them. In the measured
+runs the engine pass in materialize ran its household chunks one at a time in
+one process (CPU seconds roughly equal wall seconds). It now runs them in a
+pool of worker processes (`MICROCOSM_LOCAL_MATERIALIZE_WORKERS`; "Chunks in
+the worker pool" in `docs/us-acs-local-soi-target-surface.md`), 3 workers on
+the heavy class by default, so the materialize row's figures predate it. The
+table leaves out volume storage and
 image builds. The base class is sized in "Route A's base stage" below;
 the acs-staging class is sized in "ACS multispine staging".
 
@@ -923,9 +1023,14 @@ against 1.6 hours locally. At the preemption rate this run saw, a 5- to
 7-hour preemptible run finishes uninterrupted 1 to 3% of the time, so
 non-preemptible is the practical placement for it. The Modal path works,
 but it does not yet make this stage cheaper or faster. The run did show that the stage runs as one long single-core
-loop over 80 chunks of households. If the chunks are independent, which
-this runbook has not checked in `materialize_chunked`, fanning them out
-across containers would let preemption lose one chunk instead of the run.
+loop over 80 chunks of households. Two tests compare the target matrix
+`materialize_chunked` returns at several `--hh-chunk` and `--batch` values
+with one chunk in one batch, bit for bit: a fake-engine test in
+`packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py`
+and a real-engine test on six households in
+`packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_materialize_chunks.py`.
+The chunks are independent in those tests, so fanning them out across
+containers would let preemption lose one chunk instead of the run.
 
 ## Route A's base stage
 
@@ -993,17 +1098,28 @@ is this registration's, flag for flag.
 
 ### The historical base plan
 
-On 29 September 2026 Max ruled to run only Route A's base stage on Modal:
-non-preemptible, capped at 4 hours of wall, about $15. The release, its
-preflight and certification stay on the build machine.
+On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
+non-preemptible, and capped it at four hours of elapsed time and about $15.
+He kept the release, its preflight and certification on the build machine.
 
-**How this change reads the cap (not confirmed by Max).** The ruling caps
-the run at 4 hours of wall and about $15; it does not say whose wall, the
-tool's or the container's. This registration reads the 4 hours as the
-tool's wall: the plan's `max_wall_seconds` is 14,400. Each container may
-then execute for up to the class timeout, 16,500 seconds (4 hours 35
-minutes): the tool's 4 hours, 5 minutes for staging and 30 minutes for
-stopping the tool, mirroring and the receipt. It holds the $15 at $14.90,
+On 29 November 2026 Max answered "modal also fine". The d3307 ruling reads
+that answer, with an earlier remark of his that day, as a yes for later
+certified US builds. Route A's `prefetch`,
+`release`, `preflight-base`, `certify` and `preflight-release` stages may run
+in the `policyengine` workspace, and the files they make from the PUF may sit
+on its volumes (see "Data placement"). Each paid launch, its cost cap and its
+placement class still need his go. The yes doesn't cover publishing, the
+`publisher-preflight` stage included. No registered tool runs those five
+stages yet; "What this does not cover yet" lists the work that comes first.
+
+**The September cap's four hours: this registration's reading, which Max
+has not confirmed.** The 29 September ruling caps the base run at four hours
+of elapsed time and about $15; it does not say whose clock, the tool's or
+the container's. This registration reads the four hours as the tool's: the
+plan sets `max_wall_seconds` to 14,400. Each container may then execute for
+up to the class timeout, 16,500 seconds (4 hours 35 minutes): the tool's
+4 hours, 5 minutes for staging and 30 minutes for stopping the tool,
+mirroring and the receipt. It holds the $15 at $14.90,
 the class's request for the whole timeout at the non-preemptible list
 price. If Max means the container's execution time, the other reading is a
 14,400-second class timeout with `max_wall_seconds` cut to 12,300 (the same
@@ -1562,8 +1678,8 @@ LINEAGE=./modal-runs/$R/compare-lineage.json
     --reference docs/us-modal-stage-route-a-base-local-reference.json \
     --run-context "$CONTEXT" > "$LINEAGE"
   mkdir -p "$RUN/base-out"
-  # -R: the base writes its gate-shadow files in base-out/gate_battery_shadow/,
-  # and the receipt lists them with the rest of base-out.
+  # -R: the base writes its gate battery report in base-out/gate_battery/,
+  # and the receipt lists it with the rest of base-out.
   cp -pR ./modal-runs/$R/state/base-out/* "$RUN/base-out/"
   # The copies, in place, against the receipt (COMPLETED only, nothing extra).
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \
@@ -1598,7 +1714,8 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally. Route A's driver takes
+The release and certification still run locally: no registered tool runs
+them on Modal yet (see "What this does not cover yet"). Route A's driver takes
 the base H5 from its run directory and runs the preflight, the release and
 the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
@@ -1954,13 +2071,17 @@ allowed there. On 29 September 2026 Max ruled that the IRS PUF files may sit
 on the `policyengine` Modal volumes for Route A's base ("puf there is
 fine"): the processed PUF (`puf_2024.h5`, `--puf-h5`) and the restricted
 TY2015 IRS PUF CSV (`puf_2015.csv`, `--puf-source-year-csv`), both on
-`microcosm-us-stage-inputs` under `cas/sha256/`. The ruling covers that
-workspace's volumes and the base stage; it does not put the PUF anywhere
-else (the Hub, logs, receipts). The base's checkpoints and output on
-`microcosm-us-stage-runs` are built from the PUF. This change reads the
-ruling as covering them too; that is this change's reading, not Max's
-words, which named the PUF. Logs hold only what the tool prints. Receipts
-hold digests, sizes and paths, never file contents.
+`microcosm-us-stage-inputs` under `cas/sha256/`. On 29 November 2026 he
+answered "modal also fine". The d3486 ruling keeps `puf_2015.csv` and
+`puf_2024.h5` there. The d3307 ruling reads his answer, with an earlier
+remark of his that day, as a yes for licensed and PUF-derived files on the
+workspace's volumes. That yes covers the base's checkpoints and
+output on `microcosm-us-stage-runs` and, for later certified builds, the
+release's checkpoints, weights and artifacts, the national H5 and the
+certification files. Neither ruling puts the PUF files anywhere else (the
+Hub, logs, receipts), and neither covers publishing. Logs hold only
+what the tool prints. Receipts hold digests, sizes and paths, never file
+contents.
 
 ## What this does not cover yet
 
@@ -1999,4 +2120,21 @@ hold digests, sizes and paths, never file contents.
   it; none exists yet.
 - **Certification.** A receipt proves which bytes a stage produced. It does
   not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
-  and certification still run on the output as before.
+  and certification still run on the output as before, on the build machine.
+- **`prefetch`, the release, its two release-gate preflights
+  (`preflight-base`, `preflight-release`) and certification on Modal.** They
+  may run there under d3307 (see "The historical base plan"); publishing,
+  the publisher's preflight included, stays outside it. No registered tool
+  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
+  yet. Four pieces of work come first:
+  - register the stages;
+  - measure the build's wall time since the build/certify split;
+  - pin, as inputs, the run-time donors that `prefetch` fetches today: the
+    ASEC unemployment archive, the SCF extracts, the SIPP donors and the ORG
+    donor;
+  - split certification so that each piece's class timeout, plus the hour
+    the launch adds (`TELEMETRY_TOKEN_EXTRA_SECONDS`), fits the collector's
+    24-hour token cap (`COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS` in
+    `tools/modal_us_stage_plan.py`). On the 24 October Route A build, the
+    work after calibration, most of which certification now runs, took 52.8
+    of 56.5 hours ([the release build rule](us-release-build-rule.md)).

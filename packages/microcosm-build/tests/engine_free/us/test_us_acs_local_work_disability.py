@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -15,7 +16,7 @@ from microcosm.build.us_runtime.acs_local_work_disability import (
     ACS_DISABILITY_ITEMS,
     ACS_LOCAL_WORK_DISABILITY_GATE_NAME,
     ACS_NATIVE_PROVENANCE,
-    WEEKS_WORKED_EXPORT_BLOCKER,
+    WEEKS_WORKED_INPUT_CHANGE,
     acs_local_work_disability_signal_gate,
     map_acs_local_work_disability_inputs,
     record_acs_local_work_disability_transfer,
@@ -27,6 +28,15 @@ from microcosm.build.us_runtime.acs_pums import (
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 TAG = spine_column("person")
 _NO = {item: 2 for item in ACS_DISABILITY_ITEMS}
@@ -341,8 +351,9 @@ def test_weeks_worked_follows_the_hours_universe_and_is_staging_only() -> None:
     assert receipt["source_universe_unavailable_rows"] == 2
     assert receipt["source_unresolved_rows"] == 0
     assert receipt["hours_paired_rows"] == 3
-    assert receipt["exported"] is False
-    assert receipt["export_blocker"] == WEEKS_WORKED_EXPORT_BLOCKER
+    assert receipt["exported"] is True
+    assert receipt["input_since"] == WEEKS_WORKED_INPUT_CHANGE
+    assert "2.145.3" in receipt["export_note"]
     assert result.native_inputs["weeks_worked"]["missing_rows"] == 2
 
 
@@ -536,7 +547,7 @@ def test_gate_requires_native_paired_weeks_at_staging_only(staged) -> None:
     )
     assert finalize.passed, finalize.failures
     assert finalize.details["weeks_worked"]["evaluated"] is False
-    assert WEEKS_WORKED_EXPORT_BLOCKER in finalize.details["weeks_worked"]["reason"]
+    assert WEEKS_WORKED_INPUT_CHANGE in finalize.details["weeks_worked"]["reason"]
 
     changed = list(_EXPECTED_WEEKS)
     changed[1] = 30.0
@@ -565,3 +576,51 @@ def test_gate_refuses_frames_without_origin_tags(staged) -> None:
     frame = _with_person(staged.frame, **{TAG: None})
     gate = acs_local_work_disability_signal_gate(frame, receipt=_receipt(staged))
     assert gate.failures == (f"Missing person origin tags: {TAG}.",)
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the mapped fixture, measured before the
+#: mapper stopped copying every table.
+_WORK_DISABILITY_RESULT_SHA256 = (
+    "30940c8b5fe4a545d8923118c645a0f2214ba1fe8bf5bf265ca01a0254381b1b"
+)
+
+
+def _work_disability_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_mapped())
+    return frame, map_acs_local_work_disability_inputs(frame).frame
+
+
+def test_work_disability_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _work_disability_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_work_disability_mapper_leaves_its_input_unchanged() -> None:
+    frame = with_receipts(_mapped())
+    before = frame_contents_sha256(frame)
+
+    map_acs_local_work_disability_inputs(frame)
+
+    assert frame_contents_sha256(frame) == before
+
+
+def test_work_disability_result_contents_are_unchanged() -> None:
+    _, result = _work_disability_input_and_result()
+
+    assert frame_contents_sha256(result) == _WORK_DISABILITY_RESULT_SHA256
+
+
+def test_work_disability_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_mapped(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        map_acs_local_work_disability_inputs(frame)
+
+    assert fragmentation_warning_messages(recorded) == []

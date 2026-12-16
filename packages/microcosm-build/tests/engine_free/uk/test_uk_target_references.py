@@ -146,8 +146,10 @@ _TEST_PATHS = paths_for("microcosm-build")
 # checks held out of the solve, and DWP's young people with the UC health
 # element in England and Wales (Table 28), bound; microcosm#1399: + 5, CenTax's
 # parent cells of age-eligible 3- and 4-year-olds in England (its non-employee
-# cell is a diagnostic, María's ruling of 2026-11-24)
-ACTIVE_REFERENCE_COUNT = 1719
+# cell is a diagnostic, María's ruling of 2026-11-24); microcosm#1868: + 2,
+# Scottish taxpayers' property income, count and amount, from the Scottish
+# Government's published 2023-24 shares of SPI Table 3.11's Scottish totals
+ACTIVE_REFERENCE_COUNT = 1721
 REGION_TIER_LEVEL = {code: level for level, code in UK_REGION_TIER}
 
 

@@ -1299,14 +1299,14 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 #: Off the lane, anchored to main before microcosm#1387: the declared plan
 #: (also pinned in test_us_acs_transfer.py) and the pass-through targets.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "e22a1cd59f976224a044664296d6597af9f732a9a70f5258f21d854815395821"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "5d9c94b6441a510093335ee66ea6006c3105d1c25bde7a55aaf0713852094ecd"
+    "8c4807621cfe0bbbdcd41929213e2028d12cf4580e5d56aae609a86d1aa2136a"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "77efd0fc5931ab0cdea12bc99c3d4c8627655304ead2fd3f435cbc990039e668"
+    "3a40d1a878b3deb17b2020afc8402312a37032c82d91e208f0f283a5c18a757d"
 )
 
 

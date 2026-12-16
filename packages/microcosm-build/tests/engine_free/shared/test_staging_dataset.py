@@ -1057,17 +1057,23 @@ def test_an_emitter_that_stops_answering_ends_the_wait(tmp_path, capsys):
     assert "the collector had not accepted the submissions" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("attempts", [None, "1"], ids=["missing", "text"])
+@pytest.mark.parametrize(
+    ("earlier_attempts", "later_attempts"),
+    [(None, None), (None, 2), ("1", "1"), ("1", "2")],
+    ids=["missing", "missing-then-counted", "text", "text-changed"],
+)
 def test_a_receipt_without_a_usable_attempt_count_waits_the_whole_time(
-    tmp_path, attempts
+    tmp_path, earlier_attempts, later_attempts
 ):
     bundle = _bundle(tmp_path)
-    receipt = {
-        "status": "pending",
-        "error_code": "COLLECTOR_UNAVAILABLE",
-        "attempts": attempts,
-    }
-    emitter = FakeEmitterClient(hub_api=FakeHub(tmp_path), collector_receipts=[receipt])
+    receipt = {"status": "pending", "error_code": "COLLECTOR_UNAVAILABLE"}
+    emitter = FakeEmitterClient(
+        hub_api=FakeHub(tmp_path),
+        collector_receipts=[
+            {**receipt, "attempts": earlier_attempts},
+            {**receipt, "attempts": later_attempts},
+        ],
+    )
     clock = Clock()
 
     staging_dataset.stage_bundle(
@@ -1602,10 +1608,15 @@ def test_refresh_sha256sums_entry_redigests_one_listed_file(tmp_path):
             {**json.loads((run_dir / MANIFEST).read_text()), "staged_dataset": {}}
         )
     )
+    # Leave another file's checksum stale so re-digesting it changes the sums.
+    other_output = run_dir / "solve_diagnostics.csv"
+    other_output.write_bytes(b"a,b\n3,4\n")
+
     digest = refresh_sha256sums_entry(run_dir, MANIFEST)
     after = dict((name, sha) for sha, name in parse_sha256sums(sums.read_text()))
     assert digest == _sha((run_dir / MANIFEST).read_bytes()) == after[MANIFEST]
     assert after[MANIFEST] != before[MANIFEST]
+    assert after[other_output.name] == before[other_output.name]
     assert {k: v for k, v in after.items() if k != MANIFEST} == {
         k: v for k, v in before.items() if k != MANIFEST
     }
@@ -1632,6 +1643,13 @@ def test_delivery_covers_bundle_only_for_a_landed_record_of_these_outputs(tmp_pa
         {**landed, "status": "already_staged"}, bundle, repository=REPOSITORY
     )
     assert not delivery_covers_bundle(landed, bundle, repository="other/repo")
+    changed_files = {
+        **landed["files"],
+        DATASET: {**landed["files"][DATASET], "sha256": _sha(b"different bytes")},
+    }
+    assert not delivery_covers_bundle(
+        {**landed, "files": changed_files}, bundle, repository=REPOSITORY
+    )
     for error_code in ("UPLOAD_FAILED", "UPLOAD_PENDING", "EMITTER_UNAVAILABLE"):
         assert not delivery_covers_bundle(
             {**landed, "status": "failed", "revision": None, "error_code": error_code},

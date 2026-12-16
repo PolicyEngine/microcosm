@@ -43,9 +43,12 @@ The build ID is ``<base build>-annual-<YYYYMMDDTHHMMSSZ>-<hex8>``: the time
 is when the tool ran, in UTC, and ``<hex8>`` is the first eight hex digits of
 the candidate manifest's SHA-256, so the ID names the candidate it publishes.
 
-The build is written in a private directory under ``--out`` and validated
-there with the release contract; only a build that passes is moved into
-place. The summary printed on success gives the build, the release directory
+The build is written in a private directory under ``--out``, and the build
+checks run there: the release contract, data checks included, and then the
+record in the build manifest that they ran, in place of the base build's
+record, so upload runs the contract's upload checks only. The base build's
+reform validation and staging record are the base's, which its own checks
+judged. Only a build that passes is moved into place. The summary printed on success gives the build, the release directory
 and the two emitter commands: ``publish_command`` publishes the build, and
 ``promote_command`` makes it the annual release's current build. The annual
 release is never the repository's default release.
@@ -82,6 +85,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from microcosm.data.build_checks import complete_build_checks
 from microcosm.data.build_folder_manifests import publication_commands
 from microcosm.data.contract import (
     CHECKSUMS_FILE,
@@ -89,7 +93,6 @@ from microcosm.data.contract import (
     US_LOCAL_RELEASE_ID,
     US_NATIONAL_RELEASE_ID,
     release_artifact_role,
-    validate_release_dir,
 )
 
 _RELEASE_MANIFEST = "release_manifest.json"
@@ -461,7 +464,12 @@ def assemble_annual_release_dir(
                 staged_artifacts,
                 added_names=[name for *_, name, _sha, _h5 in added],
             )
-        validate_release_dir(staged_release, artifact_root=staged_artifacts)
+        complete_build_checks(
+            staged_release,
+            command="tools/assemble_us_annual_release_dir.py",
+            artifact_root=staged_artifacts,
+            check_reform_validation_and_staging=False,
+        )
         # Only a build that passed its contract moves into place. The H5 files
         # land first and the release directory is the commit point: if it
         # cannot move, the H5 files go back.

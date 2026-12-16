@@ -1142,7 +1142,7 @@ def test_canonical_authority_objects_are_deeply_immutable() -> None:
         calibration["scope"]["reference"] = "forged"
 
 
-def test_canonical_metric_registry_covers_the_declared_136_target_split() -> None:
+def test_canonical_metric_registry_covers_the_declared_139_target_split() -> None:
     surface = stacked_spine_module.CANONICAL_STACKED_DECLARED_SURFACE
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     surface_targets = {
@@ -1152,11 +1152,11 @@ def test_canonical_metric_registry_covers_the_declared_136_target_split() -> Non
         for target in targets
     }
 
-    assert len(surface_targets) == 136
+    assert len(surface_targets) == 142
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 116,
+        "person": 121,
         "tax_unit": 12,
-        "spm_unit": 8,
+        "spm_unit": 9,
     }
     assert (
         len(
@@ -1170,8 +1170,8 @@ def test_canonical_metric_registry_covers_the_declared_136_target_split() -> Non
     )
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 81,
-        "boolean_incidence": 51,
+        "monetary_sign_separated": 82,
+        "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
     assert (
@@ -1210,14 +1210,14 @@ def test_canonical_metric_registry_covers_the_declared_136_target_split() -> Non
         for family, targets in families.items()
         for target in targets
     }
-    assert len(gap_targets) == 48
-    assert len(post_puf_targets) == 72
-    assert len(puf_producer_targets) == 45
+    assert len(gap_targets) == 50
+    assert len(post_puf_targets) == 71
+    assert len(puf_producer_targets) == 44
     assert len(source_producer_targets) == 29
     assert len(puf_producer_targets & source_producer_targets) == 2
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 120
+    assert len(gap_targets | post_puf_targets) == 121
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1241,8 +1241,8 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 81,
-        "boolean_incidence": 51,
+        "monetary_sign_separated": 82,
+        "boolean_incidence": 56,
         "categorical_tvd": 4,
     }
     for (entity, _family, column, _clone_index), metric in registry.items():
@@ -1337,12 +1337,16 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
     }
     seeded_numpy_booleans = terminal_registry - transferred_registry
     assert seeded_numpy_booleans == {
+        ("person", "takes_up_ak_permanent_fund_dividend_if_eligible"),
         ("person", "takes_up_basic_health_program_if_eligible"),
         ("person", "takes_up_chip_if_eligible"),
+        ("person", "takes_up_csfp_if_eligible"),
         ("person", "takes_up_early_head_start_if_eligible"),
         ("person", "takes_up_head_start_if_eligible"),
         ("person", "takes_up_medicaid_if_eligible"),
+        ("person", "takes_up_medicare_part_d_if_eligible"),
         ("person", "takes_up_ssi_if_eligible"),
+        ("spm_unit", "takes_up_school_meals_if_eligible"),
         ("spm_unit", "takes_up_snap_if_eligible"),
         ("spm_unit", "takes_up_tanf_if_eligible"),
         ("tax_unit", "takes_up_aca_if_eligible"),
@@ -1351,8 +1355,9 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("tax_unit", "takes_up_dc_ptc"),
         ("tax_unit", "takes_up_eitc"),
         ("tax_unit", "takes_up_nm_premium_assistance_if_eligible"),
+        ("tax_unit", "takes_up_unsubsidized_aca_marketplace"),
     }
-    assert len(seeded_numpy_booleans) == 14
+    assert len(seeded_numpy_booleans) == 19
     assembled_strings = {
         ("person", "PERIDNUM"),
         ("person", "source_person_id"),
@@ -1409,7 +1414,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 136
+    assert len(by_column) == len(registry) == 142
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -1451,11 +1456,11 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 167
+    assert len(registered_occurrences) == 166
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
-        "monetary_sign_separated": 124,
+        "monetary_sign_separated": 123,
         "boolean_incidence": 37,
         "categorical_tvd": 6,
     }
@@ -2053,9 +2058,9 @@ def test_every_declared_direction_producer_precedes_its_activation_check() -> No
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
     assert receipt["direction_count"] == 2
-    assert receipt["target_count"] == 48
+    assert receipt["target_count"] == 50
     assert [direction["target_count"] for direction in receipt["directions"]] == [
-        47,
+        49,
         1,
     ]
 
@@ -2360,7 +2365,9 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     """Donor identity distinguishes equal-valued IEEE-754 signed zeros."""
 
     stacked = _stacked_gap_fixture()
-    person = stacked.table("person")
+    # Frame tables are read-only: change a copy and store it with
+    # replace_tables, since the stacked frame shares its columns' memory.
+    person = stacked.table("person").copy()
     channel_column = support_channel_column("person")
     donor_rows = person[channel_column].astype(str).eq("asec")
     donor_index = person.index[
@@ -2368,6 +2375,7 @@ def test_gap_fill_rejects_signed_zero_donor_byte_change(
     ][0]
     person.loc[donor_index, "unemployment_compensation"] = -0.0
     assert np.signbit(person.loc[donor_index, "unemployment_compensation"])
+    stacked = stacked.replace_tables(person=person)
 
     transfer = stacked_spine_module.transfer_acs_inputs
 
@@ -4118,7 +4126,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         stacked_spine_module.puf_capital_gains_tail_spec_identity()
     )
     assert execution["qrf"]["tail_bound_quantiles"] == {
-        "non_sch_d_capital_gains": 0.999
+        "long_term_capital_gains_on_collectibles": 0.999,
+        "non_sch_d_capital_gains": 0.999,
     }
     assert execution["qrf"]["recipient_share_bound"] == (
         stacked_spine_module.puf_tax_detail_recipient_share_bound_identity()
@@ -6948,6 +6957,10 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     ).frame
     tables = {entity: gap_filled.table(entity) for entity in gap_filled.entities}
     person = tables["person"].copy()
+    # Put dependents before heads in the multi-person fixture units (#2100).
+    person["tax_unit_role_input"] = np.where(
+        person["person_tax_unit_id"].duplicated(keep="last"), "DEPENDENT", "HEAD"
+    )
     for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
         person[column] = 0.0
     tables["person"] = person
@@ -7119,6 +7132,7 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     noncarrier = person["person_tax_unit_id"].eq(
         int(multi_person_record["tail_tax_unit_id"])
     ) & ~person["person_id"].eq(int(multi_person_record["tail_person_id"]))
+    assert person.loc[noncarrier, "tax_unit_role_input"].eq("DEPENDENT").all()
     person.loc[noncarrier, "short_term_capital_gains"] = 123_456_789.0
     noncarrier_tampered = Frame(
         {
@@ -7238,6 +7252,7 @@ def test_tail_preservation_pairs_clones_by_assembly_unique_source_id() -> None:
         )
         tables = {entity: source.table(entity).copy() for entity in source.entities}
         person = tables["person"]
+        person["tax_unit_role_input"] = "HEAD"
         person["employment_income_before_lsr"] = np.linspace(
             10_000.0 + income_shift,
             100_000.0 + income_shift,
@@ -7735,7 +7750,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 136
+    assert canonical.details["declared_targets"] == 142
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -8223,7 +8238,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 136 targets.*manifest emission is forbidden",
+        match="must declare exactly 142 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -8358,7 +8373,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 136 targets.*emission is forbidden",
+        match="coverage receipt must bind all 142 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -8772,7 +8787,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 136
+    assert metric_receipt["target_count"] == 142
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure

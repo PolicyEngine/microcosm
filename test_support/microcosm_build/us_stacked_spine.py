@@ -924,7 +924,16 @@ def _fill_late_contract_surface(
                     dtype="boolean",
                 )
             elif column.column in table:
-                table[column.column] = table[column.column].fillna(1)
+                series = table[column.column]
+                non_null = series.dropna()
+                if pd.api.types.is_string_dtype(series) or (
+                    series.dtype == object
+                    and not non_null.empty
+                    and non_null.map(lambda value: isinstance(value, str)).all()
+                ):
+                    table[column.column] = series.fillna("1")
+                else:
+                    table[column.column] = series.fillna(1)
             elif column.column != "person_support_clone_index":
                 table[column.column] = 1.0
     return Frame(

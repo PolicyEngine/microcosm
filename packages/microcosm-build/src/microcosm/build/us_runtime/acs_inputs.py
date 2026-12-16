@@ -34,7 +34,12 @@ from microcosm.build.us_runtime.spm_role_source import (
     SPM_ADULT_RULE,
     SPM_ROLE_RULE,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ACS_SPM_ROLE_PARTITION",
@@ -181,12 +186,15 @@ class AcsSpmRoleResult:
     provenance: Mapping[str, Any]
 
 
+@fragmentation_warnings_silenced()
 def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
     """Map measured ACS values without filling blanks or splitting totals."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS native input mapping requires the US schema.")
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     person = tables["person"]
     household = tables["household"]
     spm_unit = tables["spm_unit"]
@@ -232,6 +240,18 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             entity="person",
             source_columns=("RELSHIPP",),
             transformation="RELSHIPP == 20",
+            register=native,
+        )
+        # 22 and 24: the opposite-sex and same-sex unmarried partner of the
+        # reference person (2024 ACS PUMS data dictionary), the ACS spine's
+        # own answer to the ASEC PERRP 43/44/46/47 the CPS rows read (#38).
+        _add_native(
+            person,
+            "is_unmarried_partner_of_household_head",
+            relationship.isin([22, 24]).to_numpy(dtype=bool),
+            entity="person",
+            source_columns=("RELSHIPP",),
+            transformation="RELSHIPP in {22, 24}",
             register=native,
         )
 
@@ -288,6 +308,7 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             )
 
     _map_tenure(person, household, spm_unit, register=native)
+    _map_bedrooms(household, register=native)
     _map_housing_amounts(person, household, register=native)
 
     forbidden = sorted(
@@ -301,14 +322,7 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             f"column(s): {forbidden}."
         )
 
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    mapped = frame.replace_tables(**tables)
     return AcsNativeInputResult(mapped, native)
 
 
@@ -512,16 +526,7 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
         ),
     }
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][NATIVE_SPM_ROLE] = role
-    derived = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    derived = frame.with_columns("person", **{NATIVE_SPM_ROLE: role})
     return AcsSpmRoleResult(derived, provenance)
 
 
@@ -1083,6 +1088,7 @@ def _map_usual_hours(
     }
 
 
+@fragmentation_warnings_silenced()
 def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
     """Map ACS ``WKWN`` to ``weeks_worked`` under the ``WKHP`` universe rules.
 
@@ -1096,7 +1102,7 @@ def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS weeks-worked mapping requires the US schema.")
     tables = {entity: frame.table(entity) for entity in frame.entities}
-    person = tables["person"].copy()
+    person = copy_for_pandas_writes(tables["person"])
     tables["person"] = person
     native: dict[str, Mapping[str, Any]] = {}
     if "WKWN" in person:
@@ -1121,14 +1127,7 @@ def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
             **counts,
             "reference": ACS_WEEKS_WORKED_REFERENCE,
         }
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    mapped = frame.replace_tables(**tables)
     return AcsNativeInputResult(mapped, native)
 
 
@@ -1283,6 +1282,41 @@ def _map_tenure(
         entity="spm_unit",
         source_columns=("TEN",),
         transformation="ACS TEN enum recode through SPM membership",
+        register=register,
+    )
+
+
+def _map_bedrooms(
+    household: pd.DataFrame,
+    *,
+    register: dict[str, Mapping[str, Any]],
+) -> None:
+    # Fresh archives require BDSP; older mapped/checkpoint source frames may
+    # lack it. As with TEN, absence does not synthesize an engine default.
+    if "BDSP" not in household:
+        return
+    source = household["BDSP"]
+    values = pd.to_numeric(source, errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    invalid = source.notna().to_numpy() & (
+        ~np.isfinite(values)
+        | (values < 0)
+        | (values > 99)
+        | (values != np.floor(values))
+    )
+    if invalid.any():
+        raise ValueError("ACS BDSP must be an integer from 0 to 99 or missing.")
+    # The 2024 dictionary's full count domain includes Census top codes.
+    # Keep integer-valued float64, as other nullable native numeric inputs
+    # do, so a GQ blank remains NaN through frame/checkpoint serialization.
+    _add_native(
+        household,
+        "bedrooms",
+        values,
+        entity="household",
+        source_columns=("BDSP",),
+        transformation="ACS BDSP bedroom count; GQ blank stays missing",
         register=register,
     )
 

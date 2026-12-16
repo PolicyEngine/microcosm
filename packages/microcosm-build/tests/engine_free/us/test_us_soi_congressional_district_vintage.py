@@ -6,8 +6,8 @@ package such as ``irs_soi.ty2024.congressional_district_2024``. Every check
 that asks "is this the district file?" keys on the family, so that package
 meets the same guards with no code change:
 
-- ``fiscal_targets``: a district aggregate never keys a taxable-interest
-  rebase control (microcosm#489), a district fact of a measure the column
+- ``fiscal_targets``: a district aggregate is never the control of a pair
+  of the national pass (microcosm#489), a district fact of a measure the column
   register lists must name its IRS column, and the district PTC amount,
   read from A85530, never compiles (microcosm#1038);
 - ``release_target_parity``: the red line still requires the CD family
@@ -32,11 +32,22 @@ from importlib.resources import files
 
 import pytest
 
+from microcosm.build.ledger_cells import LedgerCellConflictError
 from microcosm.build.us_runtime import fiscal_targets, release_target_parity
 from microcosm.build.us_runtime.congressional_district_geography import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_distribution_from_ledger_facts,
 )
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN,
+    congressional_district_crosswalk_source_plan,
+    congressional_district_plan_of_prefix,
+    default_congressional_district_vintage_crosswalk_path,
+    load_congressional_district_vintage_crosswalk,
+    load_default_congressional_district_vintage_crosswalk,
+    packaged_congressional_district_vintage_crosswalk_path,
+)
+from microcosm.build.us_runtime.cross_grain_declarations import us_national_soi_nesting
 from microcosm.build.us_runtime.release_target_parity import (
     COMPILED_STATUS,
     RED_LINE_COMPILED_FAMILIES,
@@ -52,8 +63,10 @@ from microcosm.build.us_runtime.source_coverage import hard_target_package_alias
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     _soi_taxable_interest_fact,
+    _with_feed_universe,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
+    table_4_3_universe_bridge,  # noqa: F401 - the fixture of the bridge test
 )
 from test_support.paths import paths_for
 
@@ -155,15 +168,13 @@ def _column_excluded(
     )
 
 
-def _interest_control_key(record_set_id: str):
-    return fiscal_targets._soi_taxable_interest_control_key_from_fact(
-        _soi_taxable_interest_fact(
-            2024,
-            source_record_id=f"{record_set_id}.us.taxable_interest_amount",
-            value=1.0,
-            layout_record_set_id=record_set_id,
-        )
-    )
+def _controls_a_pair(record_set_id: str) -> bool:
+    """Whether a US row of the record set can be the control of a pair of the
+    national pass: a control is read from the pair's declared table only."""
+
+    return fiscal_targets._soi_record_set_family(record_set_id) in {
+        pair.control_record_set_family for pair in us_national_soi_nesting().pairs
+    }
 
 
 # --- fiscal_targets: the record-set family ------------------------------
@@ -227,7 +238,7 @@ def test_district_record_set_is_matched_by_family(
         assert not _column_excluded(record_set_id, "premium_tax_credit_amount")
     assert not _column_excluded(record_set_id, "return_count")
     if is_cd:
-        assert _interest_control_key(record_set_id) is None
+        assert not _controls_a_pair(record_set_id)
 
 
 def test_district_guards_hold_at_every_vintage() -> None:
@@ -236,9 +247,9 @@ def test_district_guards_hold_at_every_vintage() -> None:
     trailing segments):
 
     - a district file is a CD record set, its PTC amount must name its IRS
-      column and is dropped when the column is A85530, and it never keys a
-      taxable-interest control, while its Table 1.4 twin keys one and needs
-      no column;
+      column and is dropped when the column is A85530, and it is never the
+      control of a pair of the national pass, while its Table 1.4 twin can be
+      one and needs no column;
     - no other SOI family and no other source is a CD record set;
     - differential against the pinned literal this replaced: every id
       ``.congressional_district_2022.`` matched still matches, and the two
@@ -329,11 +340,9 @@ def test_district_guards_hold_at_every_vintage() -> None:
         assert _column_excluded(cd, "premium_tax_credit_amount", "A85530")
         assert not _column_excluded(cd, "premium_tax_credit_amount", "A85770")
         cd_all_returns = record_set("irs_soi", token, district_family, ["all_returns"])
-        assert _interest_control_key(cd_all_returns) is None
+        assert not _controls_a_pair(cd_all_returns)
         twin = record_set("irs_soi", token, "table_1_4", ["all_returns"])
-        twin_key = _interest_control_key(twin)
-        assert twin_key is not None
-        assert (twin_key[0], twin_key[2]) == ("taxable_interest_amount", "all_returns")
+        assert _controls_a_pair(twin)
         assert not _column_excluded(twin, "premium_tax_credit_amount")
 
         assert fiscal_targets._soi_record_set_family(other) == other_family
@@ -369,13 +378,18 @@ def test_district_guards_hold_at_every_vintage() -> None:
 
 
 @CD_RECORD_SETS
+@pytest.mark.usefixtures("table_4_3_universe_bridge")
 def test_district_taxable_interest_never_controls_the_rebase(
     cd_record_set: str,
 ) -> None:
-    """A district US aggregate never rebases the stale Historic Table 2
-    interest family (microcosm#489), whatever its vintage. A ty2024-stamped
-    district file out-dates the ty2023 Table 4.3 control, so on the pinned
-    literal it would have won the rebase outright."""
+    """A district US aggregate never rebases the Historic Table 2 interest
+    family (microcosm#489), whatever its vintage: the control of the pair is
+    read from Table 4.3 only, by its declared universe bridge (row 2 of
+    microcosm#1760, as declared until the re-pin to Chronicle 00151520; the
+    fixture declares it). A ty2024-stamped district file out-dates the ty2023
+    Table 4.3 control, so on the pinned literal it would have won the rebase
+    outright. Beside the bridged control it would be a second national level
+    of the quantity, so the compile refuses."""
     ht2 = [
         _soi_taxable_interest_fact(
             2022,
@@ -404,28 +418,40 @@ def test_district_taxable_interest_never_controls_the_rebase(
     )
     band = "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
 
+    # With no control the district US aggregate and the Historic Table 2 US
+    # row would both stay as national levels of one quantity, with two
+    # values, so the compile refuses (one value for each calibration cell).
+    with pytest.raises(LedgerCellConflictError, match="taxable_interest_amount"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2, cd_us],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *ht2, cd_us],
+        [*packaged_reference_facts(), *ht2],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )
     specs = {spec.name: spec for spec in registry.specs}
-    assert cd_us["lineage"]["source_record_id"] in specs
     assert specs[band].value == 20_000_000_000
     assert "uprating_factor" not in specs[band].metadata
 
+    control = _with_feed_universe(
+        _soi_taxable_interest_fact(
+            2023,
+            source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
+            value=235_000_000_000,
+            layout_record_set_id=_TABLE_4_3,
+        )
+    )
+    with pytest.raises(ValueError, match="declares a universe bridge"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2, cd_us, control],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *ht2,
-            cd_us,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
-                value=235_000_000_000,
-                layout_record_set_id=_TABLE_4_3,
-            ),
-        ],
+        [*packaged_reference_facts(), *ht2, control],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )
@@ -441,7 +467,9 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
     """The district file reads its PTC amount from A85530, additional
     Medicare tax, which is not the gross annual PTC that ``assigned_aca_ptc``
     measures (microcosm#1038). The column register drops it at any vintage,
-    while the file's other district and state-total rows compile."""
+    while the file's other district and state-total rows compile: the
+    district rows on the current plan's districts, through the crosswalk of
+    the facts' plan, under the file's own state row."""
     facts = [
         *packaged_reference_facts(),
         _cd_fact(cd_record_set, "return_count", 100_000),
@@ -455,6 +483,13 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         _cd_fact(cd_record_set, "adjusted_gross_income", 10_000_000_000),
         _cd_fact(
             cd_record_set,
+            "adjusted_gross_income",
+            20_000_000_000,
+            groupby_value_id="hi_02",
+            geography_id="5001700US1502",
+        ),
+        _cd_fact(
+            cd_record_set,
             "premium_tax_credit_amount",
             90_000_000,
             source_column_id="A85530",
@@ -462,7 +497,15 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         _cd_fact(
             cd_record_set,
             "return_count",
-            100_000,
+            315_360,
+            groupby_value_id="hi_total",
+            geography_level="state",
+            geography_id="0400000US15",
+        ),
+        _cd_fact(
+            cd_record_set,
+            "adjusted_gross_income",
+            30_000_000_000,
             groupby_value_id="hi_total",
             geography_level="state",
             geography_id="0400000US15",
@@ -478,18 +521,29 @@ def test_district_ptc_amount_never_compiles(cd_record_set: str) -> None:
         ),
     ]
     registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
+        facts,
+        allow_unaged_dollar_targets=True,
+        congressional_district_vintage_crosswalk=load_congressional_district_vintage_crosswalk(
+            packaged_congressional_district_vintage_crosswalk_path("117th_congress")
+        ),
     )
-    district_ids = {
-        spec.metadata["ledger_source_record_id"]
+    compiled = {
+        (
+            spec.metadata["ledger_geography_level"],
+            spec.metadata.get("congressional_district_geoid"),
+            spec.metadata["source_measure_id"],
+        )
         for spec in registry.specs
         if spec.metadata["ledger_source_record_id"].startswith(f"{cd_record_set}.")
     }
-    assert district_ids == {
-        f"{cd_record_set}.hi_01.return_count",
-        f"{cd_record_set}.hi_02.return_count",
-        f"{cd_record_set}.hi_01.adjusted_gross_income",
-        f"{cd_record_set}.hi_total.return_count",
+    assert compiled == {
+        (level, district, measure)
+        for measure in ("return_count", "adjusted_gross_income")
+        for level, district in (
+            ("state", None),
+            ("congressional_district", "1501"),
+            ("congressional_district", "1502"),
+        )
     }
 
 
@@ -667,7 +721,7 @@ def test_shipped_manifest_has_one_compiled_district_family_with_its_note() -> No
         if us_target_family_vintage_free_id(family.name) == _CD_FAMILY
     ]
     assert [family.name for family in district] == [
-        "irs_soi.congressional_district_2022"
+        f"irs_soi.{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.split('.')[2]}"
     ]
     assert district[0].status == COMPILED_STATUS
     assert district[0].note == tool._COMPILED_FAMILY_NOTES[_CD_FAMILY]
@@ -698,8 +752,30 @@ def test_exact_district_pins_name_the_pinned_feed_scope_district_file() -> None:
         SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID
     }
     package_ids = {pair["package_id"] for pair in pairs}
-    assert package_ids == {"soi-congressional-district-2022"}
+    assert len(package_ids) == 1
     assert package_ids <= set(hard_target_package_aliases())
+
+
+def test_the_default_crosswalk_maps_the_plan_of_the_scopes_district_file() -> None:
+    """The compile translates the district file with the packaged crosswalk of
+    the file's plan: the plan of the Congress in office in its tax year. The
+    1st Congress sat from 1789 and each sits two years, so tax year 2022 is on
+    the 117th plan and tax years 2023 and 2024 on the 118th. A repin to a
+    district file of another plan fails here until the default crosswalk moves
+    with it."""
+    (year,) = {int(pair["period_value"]) for pair in _scope_district_pairs()}
+    congress = (year - 1789) // 2 + 1
+    plan = congressional_district_plan_of_prefix(f"500{congress - 100:02d}00US")
+    assert DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN == plan
+    assert default_congressional_district_vintage_crosswalk_path() == (
+        packaged_congressional_district_vintage_crosswalk_path(plan)
+    )
+    assert (
+        congressional_district_crosswalk_source_plan(
+            load_default_congressional_district_vintage_crosswalk()
+        )
+        == plan
+    )
 
 
 def test_household_district_distribution_refuses_another_district_file() -> None:
@@ -724,12 +800,15 @@ def test_household_district_distribution_refuses_another_district_file() -> None
 
 
 def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
-    """On the pinned feed the family match decides exactly as the
-    ``.congressional_district_2022.`` literal it replaced, fact by fact, so
-    neither guard moves a target. It also agrees with the release tools'
+    """On the pinned feed the family match decides exactly as a literal of
+    the pinned district file's family (``.congressional_district_2022.`` when
+    it replaced one, ``.congressional_district_2023.`` since the move to tax
+    year 2023), fact by fact, so neither guard moves a target. It also agrees with the release tools'
     vintage-free spec prefix on every SOI fact's record-set spec id. The
-    column register drops district facts only, and every district PTC
-    amount (microcosm#1038)."""
+    column register drops district facts only (microcosm#1038). Since the
+    feed re-pin to Chronicle 13294b93 the district file reads the PTC from
+    its own column, and the deferred district measures drop every district
+    PTC amount instead (microcosm#1760)."""
     tool = _load_tool("build_us_target_parity_manifest")
     feed_path = tool.DEFAULT_FEED_PATH
     if not feed_path.exists():
@@ -742,18 +821,21 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
         expected_facts_sha256=load_us_chronicle_feed().facts_sha256,
         expected_manifest_sha256=None,
     ).facts
+    literal = f".{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.split('.')[2]}."
     matched = Counter()
     for fact in facts:
         record_set_id = fiscal_targets._str_at(fact, "layout", "record_set_id")
         is_cd = fiscal_targets._is_soi_congressional_district_record_set(fact)
-        assert is_cd is (".congressional_district_2022." in record_set_id), (
-            record_set_id
-        )
+        assert is_cd is (literal in record_set_id), record_set_id
         measure_id = fiscal_targets._measure_id(fact)
         excluded = fiscal_targets._is_source_column_concept_exclusion(fact)
         assert is_cd or not excluded, record_set_id
         if is_cd and measure_id == "premium_tax_credit_amount":
-            assert excluded, fiscal_targets._source_record_id(fact)
+            assert (
+                excluded
+                or measure_id
+                in fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+            ), fiscal_targets._source_record_id(fact)
         spec_id = fiscal_targets._str_at(fact, "layout", "record_set_spec_id")
         if fiscal_targets._source_name(fact) == "irs_soi" and spec_id:
             assert spec_id.startswith("irs_soi.congressional_district_") is is_cd

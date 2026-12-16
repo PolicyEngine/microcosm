@@ -9,7 +9,6 @@ section in the same commit.
 
 from __future__ import annotations
 
-import base64
 import json
 
 import pytest
@@ -23,10 +22,7 @@ from microcosm.build.gate_battery import (
     GateBatteryBlockedError,
     GateBatteryRun,
     GateStatus,
-    gate_signing_key_env,
 )
-
-KEY = base64.b64encode(b"\x2a" * 32).decode("ascii")
 
 #: The country's whole gate policy, as pure data. In a real country this is
 #: ``<cc>/gates.json`` declared in ``<cc>/country_package.json`` and loaded
@@ -76,10 +72,7 @@ EXAMPLE_GATES = {
 
 
 class TestContractWorkedExample:
-    def test_the_narrated_run(self, tmp_path, monkeypatch) -> None:
-        # Input (f) of the onboarding checklist: the per-country signing key.
-        monkeypatch.setenv(gate_signing_key_env("xx"), KEY)
-
+    def test_the_narrated_run(self, tmp_path) -> None:
         manifest = GatesManifest.from_mapping(EXAMPLE_GATES, country="xx")
         report_path = tmp_path / "terminal_gates.json"
         run = GateBatteryRun(

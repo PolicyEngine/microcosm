@@ -213,6 +213,7 @@ def finalize_graph(
     *,
     manifest: MutableMapping[str, Any] | None,
     published_root: Path | None = None,
+    output: Path | None = None,
 ) -> GraphFinalization:
     """Write the overlay and register the build's graph inputs and evidence.
 
@@ -223,11 +224,13 @@ def finalize_graph(
     is registered, none, and an earlier attempt's is removed from the build
     and published directories. ``published_root``
     is where the registered files will be published, by default the build's
-    output directory. A graph failure does not replace the dataset's
+    output directory. ``output`` is the directory the build wrote its graph
+    files and manifest into, by default ``args.out`` (a national build's is
+    its folder's ``build/``). A graph failure does not replace the dataset's
     verdict: it registers no graph file and says so.
     """
 
-    output = Path(args.out)
+    output = Path(args.out) if output is None else Path(output)
     if published_root is None:
         published_root = Path(getattr(args, "published_out", output))
     try:

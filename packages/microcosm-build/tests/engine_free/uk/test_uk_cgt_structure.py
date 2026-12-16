@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache
 
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceOperationSpec
@@ -35,9 +38,18 @@ from microcosm.build.uk_runtime.cgt_structure import (
     pair_clone_households,
     reporter_composition_quantiles,
 )
+from microcosm.build.uk_runtime.copy_id_table import radix
+from microcosm.build.uk_runtime.hmrc_income import (
+    LOSS_RELIEF_COLUMN,
+    self_employment_income_after_loss_relief,
+)
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
-from microcosm.build.uk_runtime.rowwise_geography import id_multiplier_for_values
 from microcosm.frame import MassChangeRecord, WeightKind
+from test_support.microcosm_build.uk_cgt_support import support_frame
+from test_support.microcosm_build.uk_clone_first_frames import (
+    assert_copy_ids_follow_lineage,
+    with_last_household_moved,
+)
 
 
 def _distribution(*, negative: bool = False) -> dict[str, object]:
@@ -156,8 +168,46 @@ def test_clone_splits_exact_mass_and_uses_oldest_adult_carriers() -> None:
         == 1
     )
     assert result.carrier_count == 2
-    assert result.negative_prior_count == 1
-    assert (gainers.capital_gains < 0.0).any()
+    # The priors key on each twin's own person_id, minted at the copy-id
+    # table's cgt_incidence_clone radix (microcosm#931): on this synthetic
+    # frame both carriers draw a negative prior (one did under the retired
+    # ids), and the receipt counts the negative ones the draw kept.
+    assert result.negative_prior_count == 2
+    assert result.negative_prior_count == int((gainers.capital_gains < 0.0).sum())
+
+
+def test_twins_take_their_originals_ids_plus_the_declared_radix() -> None:
+    # Originals come from the input by lineage (each household's council tax
+    # is its own here), never from the twin's id: every id column of a twin
+    # sits at its original's plus 10**17 (microcosm#931).
+    frame = support_frame(
+        weights=[10.0, 20.0, 30.0],
+        wealth=[0.0, 0.0, 0.0],
+        incomes=[20_000.0, 40_000.0, 60_000.0],
+        ages=[(45,), (50, 30, 8), (60, 58)],
+        benunits=[(0,), (0, 1, 1), (0, 1)],
+    )
+    result = clone_cgt_incidence(frame, distribution=_distribution())
+
+    checked = assert_copy_ids_follow_lineage(
+        frame,
+        result.frame,
+        field="cgt_incidence_clone",
+        key_columns=("council_tax",),
+    )
+    assert checked == 3
+
+
+def test_clone_refuses_incoming_ids_at_its_copy_id_radix_by_count() -> None:
+    frame = with_last_household_moved(_adult_frame(), radix("cgt_incidence_clone"))
+
+    with pytest.raises(
+        ValueError,
+        match=r"^2 of the incoming person_household_id values reach the "
+        r"'cgt_incidence_clone' copy-id field",
+    ) as caught:
+        clone_cgt_incidence(frame, distribution=_distribution())
+    assert str(2 + radix("cgt_incidence_clone")) not in str(caught.value)
 
 
 def test_prior_spline_keeps_negative_values_and_extrapolates_linearly() -> None:
@@ -285,11 +335,15 @@ def _anchor_input(
     weights: np.ndarray | None = None,
     support_copies: bool = True,
     permutation: np.ndarray | None = None,
+    carrier_income: Mapping[str, Sequence[float]] | None = None,
 ):
     """Two-person households cloned at equal mass with carrier gains set.
 
     Each source household holds a 40-year-old carrier and a 30-year-old; the
     clone stage draws the prior on the carrier and the pattern overwrites it.
+    With ``carrier_income`` each household's carrier takes the given values
+    of those person columns, in household order, before the copies and the
+    clone, so every copy and twin carries them.
     With ``support_copies`` the first household is split before the clone
     into a root and two copies at a third of its weight each, as the support
     split leaves them (microcosm#1045): pre-clone rows flagged as copies with
@@ -312,6 +366,10 @@ def _anchor_input(
     for column in UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS:
         if column not in person:
             person[column] = 0.0
+    for column, values in (carrier_income or {}).items():
+        if column not in person:
+            person[column] = 0.0
+        person.loc[person["age"].eq(40), column] = np.asarray(values, dtype=float)
     benunit = pd.DataFrame({"benunit_id": household_ids})
     household = pd.DataFrame(
         {
@@ -326,13 +384,9 @@ def _anchor_input(
     full_pattern = list(pattern)
     mass_log: tuple[MassChangeRecord, ...] = ()
     if support_copies:
-        multiplier = id_multiplier_for_values(
-            person["person_id"],
-            person["person_household_id"],
-            person["person_benunit_id"],
-            benunit["benunit_id"],
-            household["household_id"],
-        )
+        # The support split's copies, as the stage mints them: copy k at k
+        # times the copy-id table's cgt_support_split radix (microcosm#931).
+        multiplier = radix("cgt_support_split")
         family = SUPPORT_COPY_COUNT + 1
         old_total = float(source_weights.sum())
         source_weights[0] = source_weights[0] / family
@@ -417,8 +471,12 @@ def test_pairing_is_a_bijection_and_pairs_support_copies_with_their_clones() -> 
         person, benunit, household
     )
 
-    # The split copies' ids (1 + k x 100) push the clone multiplier to 1,000.
-    assert multiplier == 1_000
+    # The twin's radix is declared (microcosm#931): the split copies' largest
+    # ordinal has one digit, so ten to the frame's digit count (10**14) would
+    # miss every original, and the pairing still finds each one.
+    assert multiplier == radix("cgt_incidence_clone") == 10**17
+    originals = household.loc[~household[HOUSEHOLD_IS_CGT_CLONE], "household_id"]
+    assert 10 ** len(str(int(originals.max()))) == 10**14
     assert len(clone_positions) == len(ANCHOR_PATTERN) + SUPPORT_COPY_COUNT
     ids = household["household_id"].to_numpy()
     assert (ids[clone_positions] - multiplier == ids[original_positions]).all()
@@ -769,3 +827,187 @@ def test_anchor_transform_locks_the_manifest_and_reports_evidence() -> None:
     evidence = transform.checkpoint_metadata()["evidence"]
     assert evidence["stage"] == CGT_INCIDENCE_ANCHOR_STAGE_NAME
     assert evidence["annual_exempt_amount"] == 50.0
+
+
+# The clone's prior and the anchor band carriers on the CGT income proxy, whose
+# trading profit counts after the losses brought forward (microcosm#1095): the
+# same band the Table 3 redraw's sub-AEA remainder reads (microcosm#1879).
+
+
+def _carrier_households(
+    employment: Sequence[float],
+    profit: Sequence[float],
+    losses: Sequence[float],
+):
+    """One 40-year-old carrier per household, with pay, a trading profit
+    before the losses brought forward, and those losses."""
+
+    n = len(employment)
+    ids = np.arange(1, n + 1, dtype="int64")
+    person = pd.DataFrame(
+        {
+            "person_id": ids,
+            "person_benunit_id": ids,
+            "person_household_id": ids,
+            "age": np.full(n, 40),
+            "capital_gains": np.zeros(n),
+            "employment_income": np.asarray(employment, dtype=float),
+            "self_employment_income": np.asarray(profit, dtype=float),
+            LOSS_RELIEF_COLUMN: np.asarray(losses, dtype=float),
+        }
+    )
+    for column in UK_CGT_TAXABLE_INCOME_PROXY_COMPONENTS:
+        if column not in person:
+            person[column] = 0.0
+    return uk_national_frame(
+        person=person,
+        benunit=pd.DataFrame({"benunit_id": ids}),
+        household=pd.DataFrame({"household_id": ids}),
+        household_weights=np.linspace(1.0, 2.0, n),
+        time_period="2024",
+    )
+
+
+def _after_losses(profit: Sequence[float], losses: Sequence[float]) -> np.ndarray:
+    return np.asarray(
+        self_employment_income_after_loss_relief(
+            np.asarray(profit, dtype=float), np.asarray(losses, dtype=float)
+        ),
+        dtype=float,
+    )
+
+
+def _carriers(size: int | None = None, *, top: int = 200_000):
+    """Each carrier's pay, trading profit before losses, and losses brought
+    forward, in pounds."""
+
+    pounds = st.integers(min_value=0, max_value=top)
+    return st.lists(
+        st.tuples(pounds, pounds, pounds),
+        min_size=size or 1,
+        max_size=size or 8,
+    )
+
+
+def _twin_priors(frame, distribution) -> np.ndarray:
+    result = clone_cgt_incidence(frame, distribution=distribution)
+    household = result.frame.table("household")
+    person = result.frame.table("person")
+    twins = household.loc[household[HOUSEHOLD_IS_CGT_CLONE], "household_id"]
+    return person.loc[
+        person["person_household_id"].isin(twins), "capital_gains"
+    ].to_numpy()
+
+
+@settings(max_examples=60, deadline=None)
+@given(carriers=_carriers())
+def test_the_clone_prior_sees_losses_brought_forward_as_a_lower_profit(
+    carriers,
+) -> None:
+    """Invented carriers on the published Advani-Summers rows. For any pay,
+    profit and losses brought forward, the clone draws the priors of carriers
+    whose profit is already after those losses and who have none left to
+    bring forward."""
+
+    employment, profit, losses = (
+        list(column) for column in zip(*carriers, strict=True)
+    )
+    distribution = load_advani_summers_distribution()
+    with_losses = _twin_priors(
+        _carrier_households(employment, profit, losses), distribution
+    )
+    relieved = _twin_priors(
+        _carrier_households(
+            employment, _after_losses(profit, losses), [0.0] * len(profit)
+        ),
+        distribution,
+    )
+    assert np.array_equal(with_losses, relieved)
+
+
+def test_losses_brought_forward_move_a_carriers_prior_down_a_band() -> None:
+    """The review case of microcosm#1879, on the published Advani-Summers
+    rows: a carrier with a trading profit of 130,000 and 10,000 of losses
+    brought forward has a total income of 120,000, in the band from 90,100
+    rather than the band from 128,200. So it draws the prior of a carrier
+    with 120,000 and no losses, not that of a carrier with 130,000."""
+
+    distribution = load_advani_summers_distribution()
+
+    def prior(profit: float, losses: float) -> float:
+        frame = _carrier_households([0.0], [profit], [losses])
+        return float(_twin_priors(frame, distribution)[0])
+
+    assert prior(130_000.0, 10_000.0) == prior(120_000.0, 0.0)
+    assert prior(130_000.0, 10_000.0) != prior(130_000.0, 0.0)
+
+
+@settings(max_examples=40, deadline=None)
+@given(carriers=_carriers(len(ANCHOR_PATTERN), top=100_000))
+def test_the_anchor_sees_losses_brought_forward_as_a_lower_profit(carriers) -> None:
+    """Invented carriers on the two-band surface, whose edge is at 50,000.
+    For any pay, profit and losses brought forward, the anchor moves the
+    weights, and derives the targets, of carriers whose profit is already
+    after those losses and who have none left to bring forward."""
+
+    employment, profit, losses = (
+        list(column) for column in zip(*carriers, strict=True)
+    )
+    with_losses, relieved = (
+        anchor_cgt_incidence(
+            _anchor_input(
+                ANCHOR_PATTERN,
+                carrier_income={
+                    "employment_income": employment,
+                    "self_employment_income": trading,
+                    LOSS_RELIEF_COLUMN: relief,
+                },
+            ),
+            distribution=_anchor_distribution(),
+            parameters=_parameters(),
+        )
+        for trading, relief in (
+            (profit, losses),
+            (_after_losses(profit, losses), [0.0] * len(profit)),
+        )
+    )
+    assert np.array_equal(
+        with_losses.frame.weights_for("household").values,
+        relieved.frame.weights_for("household").values,
+    )
+    assert with_losses.targets == relieved.targets
+
+
+def test_losses_brought_forward_move_a_carrier_down_the_anchors_bands() -> None:
+    """The review case of microcosm#1879, on the two-band surface: household
+    2's carrier is paid 20,000 and makes a trading profit of 40,000, with
+    15,000 of losses brought forward. Its total income is 45,000, below the
+    band edge at 50,000, so the anchor gives its sub-exempt clone the lower
+    band's incidence (0.2, not 0.5). The weights are those of a carrier with
+    a profit of 25,000 and no losses, not those of one with 40,000."""
+
+    pay = np.linspace(10_000.0, 120_000.0, len(ANCHOR_PATTERN))
+    assert pay[1] == 20_000.0 and 0.0 < ANCHOR_PATTERN[1] <= 50.0
+
+    def weights(profit: float, losses: float) -> np.ndarray:
+        trading = np.zeros(len(ANCHOR_PATTERN))
+        relief = np.zeros(len(ANCHOR_PATTERN))
+        trading[1], relief[1] = profit, losses
+        frame = _anchor_input(
+            ANCHOR_PATTERN,
+            carrier_income={
+                "employment_income": pay,
+                "self_employment_income": trading,
+                LOSS_RELIEF_COLUMN: relief,
+            },
+        )
+        return np.asarray(
+            anchor_cgt_incidence(
+                frame, distribution=_anchor_distribution(), parameters=_parameters()
+            )
+            .frame.weights_for("household")
+            .values
+        )
+
+    assert np.array_equal(weights(40_000.0, 15_000.0), weights(25_000.0, 0.0))
+    assert not np.array_equal(weights(40_000.0, 15_000.0), weights(40_000.0, 0.0))

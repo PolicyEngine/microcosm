@@ -1,6 +1,9 @@
 """Acceptance of the UK spine writer against policyengine-uk's cap split."""
 
 import json
+import tomllib
+from importlib.metadata import version
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,13 +11,16 @@ from policyengine_core.reforms import Reform
 from policyengine_uk import Microsimulation
 from policyengine_uk.data import UKSingleYearDataset
 from policyengine_uk.model_api import YEAR, Person, Variable
-from policyengine_uk.utils.state_pension import current_law_state_pension
 
 from microcosm.build.uk_runtime.frs_release import resolve_uk_year_rule
 from microcosm.build.uk_runtime.frs_spine import WEEKS_IN_YEAR
 from microcosm.build.uk_runtime.national_frame import (
     uk_release_export_frame,
     write_uk_national_frame,
+)
+from microcosm.build.uk_runtime.state_pension_split import (
+    STATE_PENSION_SPLIT_PAIR,
+    STATE_PENSION_SPLIT_TYPE,
 )
 from microcosm.build.uk_runtime.state_pension_split_stage import (
     PREDICTORS,
@@ -26,15 +32,32 @@ from microcosm.build.uk_runtime.state_pension_split_stage import (
 from microcosm.build.uk_runtime.terminal_gates import STATE_PENSION_SPLIT_COLUMNS
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
 from test_support.microcosm_build.uk_state_pension_split import (
+    check_split_landing,
+    require_split_input,
     state_pension_frame,
     state_pension_stage,
 )
 
-ENGINE_COMMIT = "d93236f5e1893ae4f9e17255138fb5c9afd1a684"
+
+@pytest.fixture(scope="module", autouse=True)
+def require_split_inputs():
+    require_split_input(PolicyEngineUKEngine())
+
+
+def _locked_version():
+    lock = Path(__file__).resolve().parents[5] / "uv.lock"
+    with lock.open("rb") as stream:
+        packages = tomllib.load(stream)["package"]
+    (engine,) = (
+        package for package in packages if package["name"] == "policyengine-uk"
+    )
+    return engine["version"]
+
+
 D = resolve_uk_year_rule("survey_year")
 CALIBRATION = resolve_uk_year_rule("calibration_year")
 YEARS = (D, CALIBRATION, 2027, 2030, 2033, 2040)
-SHARE, ADDON = STATE_PENSION_SPLIT_COLUMNS
+SHARE, ADDON = STATE_PENSION_SPLIT_PAIR
 COMPONENTS = ("basic_state_pension", "new_state_pension", "additional_state_pension")
 TOTALS = (
     "state_pension",
@@ -76,6 +99,8 @@ def _record(age, annual, *, gender="MALE", region="LONDON", carer=False, months=
 
 
 def _rates():
+    from policyengine_uk.utils.state_pension import current_law_state_pension
+
     rates = current_law_state_pension()
     return {
         "BASIC": rates.basic_state_pension.amount(D),
@@ -91,9 +116,8 @@ def _stage(engine, frame):
     written = transform(frame)
     receipt = transform.checkpoint_metadata()
     install = receipt["engine"]
-    commit = install.get("direct_install", {}).get("commit_id")
-    print(f"policyengine-uk {install['version']} direct_url commit {commit}")
-    assert commit is None or commit == ENGINE_COMMIT
+    assert install["version"] == version("policyengine-uk") == _locked_version()
+    assert install["verified_revision"]
     assert receipt["data_year"] == D
     return uk_release_export_frame(written)
 
@@ -110,7 +134,16 @@ def _microsimulation(path, reform=None):
 
 
 def _read(sim, names, year):
-    return {name: np.asarray(sim.calculate(name, year)) for name in names}
+    answers = {}
+    for name in names:
+        value = sim.calculate(name, year)
+        if name in (TYPE, STATE_PENSION_SPLIT_TYPE):
+            if hasattr(value, "decode_to_str"):
+                value = value.decode_to_str()
+            else:
+                value = [getattr(item, "name", item) for item in value]
+        answers[name] = np.asarray(value)
+    return answers
 
 
 def _differences(label, actual, expected, rows, ok, result):
@@ -177,7 +210,13 @@ def test_stage_reproduces_current_law_components_and_carer_payments(tmp_path):
     assert paid_type[england] and paid_type[scotland]
 
     cap_sim = _microsimulation(_write(baseline, tmp_path / "cap.h5"))
-    split_sim = _microsimulation(_write(written, tmp_path / "split.h5"))
+    path = _write(written, tmp_path / "split.h5")
+    check_split_landing(path, engine)
+    split_sim = _microsimulation(path)
+    np.testing.assert_array_equal(
+        written.table("person")[STATE_PENSION_SPLIT_TYPE], kinds
+    )
+    np.testing.assert_array_equal(written.table("person")[ADDON], data[ADDON])
     assert set(STATE_PENSION_SPLIT_COLUMNS) <= set(split_sim.input_variables)
     assert not set(STATE_PENSION_SPLIT_COLUMNS) & set(cap_sim.input_variables)
     for column in STATE_PENSION_SPLIT_COLUMNS:
@@ -224,9 +263,7 @@ def test_stage_reproduces_current_law_components_and_carer_payments(tmp_path):
                 a,
                 b,
                 np.ones(len(a), dtype=bool),
-                a == b
-                if year == D and output in TOTALS
-                else np.isclose(a, b, rtol=1e-6, atol=0.01),
+                a == b if year == D else np.isclose(a, b, rtol=1e-6, atol=0.01),
                 failures,
             )
             if output in COMPONENTS:
@@ -288,20 +325,14 @@ def _positive_control(written, data, row, *, invalid=False):
     ],
     ids=["male-age", "new-pension-start", "is-sp-age-redefinition"],
 )
-def test_reforms_changing_data_year_rules_switch_off_the_split_for_everyone(
+def test_reforms_fall_back_only_for_retyped_people(
     reform_frames,
     reform,
     control_row,
     retypes,
     request,
 ):
-    """At ENGINE_COMMIT only the reform falls back, so reform minus baseline includes the split gap.
-
-    At s = 1 the gap is zero for State Pension at d and all below-cap components
-    in every tested year, with float32 rounding elsewhere. It becomes monetary
-    when the method fits s below 1.
-    A later policyengine-uk head that handles these reforms differently changes these expectations, positive controls included.
-    """
+    """An unchanged control keeps its nondefault split under the reform."""
     path, frame, written, data = reform_frames
     suffix = request.node.callspec.id
     cap = _microsimulation(_write(frame, path / f"{suffix}-cap.h5"), reform)
@@ -314,22 +345,23 @@ def test_reforms_changing_data_year_rules_switch_off_the_split_for_everyone(
     assert types[control_row] == data[TYPE][control_row]
     current_law = _microsimulation(control_path)
     assert _read(current_law, [COMPONENTS[2]], D)[COMPONENTS[2]][control_row] > 0
-    failures = []
+    changed = types != data[TYPE]
     for year in YEARS:
         expected = _read(cap, OUTPUTS, year)
-        for name, sim in (("writer", split), ("positive control", control)):
-            actual = _read(sim, OUTPUTS, year)
-            for output in OUTPUTS:
-                a, b = actual[output], expected[output]
-                _differences(
-                    f"{suffix} {name} {year} {output}",
-                    a,
-                    b,
-                    np.ones(len(a), dtype=bool),
-                    a == b,
-                    failures,
-                )
-    assert not failures, "\n".join(failures)
+        writer = _read(split, OUTPUTS, year)
+        actual = _read(control, OUTPUTS, year)
+        for output in OUTPUTS:
+            np.testing.assert_array_equal(
+                actual[output][changed], expected[output][changed]
+            )
+            np.testing.assert_array_equal(
+                writer[output][changed], expected[output][changed]
+            )
+        if year == D:
+            assert (
+                actual[COMPONENTS[2]][control_row]
+                > expected[COMPONENTS[2]][control_row]
+            )
 
 
 def test_a_reform_starting_after_d_keeps_the_data_year_split(reform_frames):
@@ -375,8 +407,10 @@ def test_controls_show_the_engine_reads_and_checks_a_supplied_split(reform_frame
     output = COMPONENTS[2]
     assert _read(valid, [output], D)[output][0] > _read(cap, [output], D)[output][0]
     invalid = _positive_control(written, data, 0, invalid=True)
-    with pytest.raises(
-        ValueError, match="must add up to the report excluding the age addition"
-    ):
+    from policyengine_uk.utils.state_pension import StatePensionSplitIgnoredWarning
+
+    with pytest.warns(StatePensionSplitIgnoredWarning):
         sim = _microsimulation(_write(invalid, path / "infeasible.h5"))
-        _read(sim, OUTPUTS, D)
+        fallback = _read(sim, OUTPUTS, D)
+    for name, values in _read(cap, OUTPUTS, D).items():
+        np.testing.assert_array_equal(fallback[name], values)

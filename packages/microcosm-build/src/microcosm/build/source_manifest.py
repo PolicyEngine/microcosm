@@ -42,6 +42,8 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
     {
         "aggregate_person_to_household",
         "aggregate_person_to_tax_unit",
+        # microcosm#168/#232 (d3800): CMS 2024 OEP FPL-band propensity fill draws.
+        "prepare_aca_fpl_fill_draws",
         "assign_by_plan_type",
         "assign_binary_from_banded_rates",
         "assign_binary_from_rate",
@@ -64,8 +66,9 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         # microcosm#1428: the self-employed's gross receipts.
         "assign_trading_allowance_receipts",
         # B1 of microcosm#1710: DWP's admin-linked UC housing element status.
-        "split_reported_state_pension",
         "assign_uc_housing_claim_from_admin_status",
+        # The survey-year State Pension split and the type it was fitted to.
+        "split_reported_state_pension",
         # microcosm#1095 (Y1): DWP's admin-linked UC limited capability status.
         "assign_uc_limited_capability_from_admin_status",
         # microcosm#1095: UC's new-claimant health element draw, by claim recency.
@@ -86,6 +89,29 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "classify_cgt_band_facts_with_reviewed_fence",
         "classify_hmrc_income_facts_with_reviewed_fences",
         "clone_records",
+        # microcosm#1765: each pooled FRS year's money moved to the anchor
+        # year's, record by record, before the geographic clones.
+        "age_records_to_anchor",
+        # microcosm#931: a frame's geographic clones, and each household's
+        # geography key from its source and clone path.
+        "expand_geographic_clones",
+        "key_households_by_clone_path",
+        # microcosm#931: each clone's atomic area, its local authority, BRMA
+        # and fuel-relief flag, the SPI copies' and the high-value support
+        # copies' own areas, and private rents read off the drawn area's BRMA.
+        "assign_atomic_area",
+        "resolve_local_authority",
+        "assign_area_brma",
+        "assign_rfdr_flags",
+        "assign_spi_copy_areas",
+        "assign_high_value_copy_areas",
+        "localise_private_rents",
+        # microcosm#931: England and Wales main residences read off each
+        # owner's constituency inside the WAS chain.
+        "localise_main_residence_value",
+        # microcosm#931: Great Britain council tax priced at each household's
+        # drawn local authority, just before the WAS chain.
+        "localise_council_tax",
         "clean_nts_travel_tables",
         "clean_was_lisa_donor",
         "clean_aps_occupation_table",
@@ -112,6 +138,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "compute_ratio",
         "declare_income_reference_offset",
         "derive",
+        "derive_aca_price_response_inputs",
         "derive_adult_care_inputs",
         "derive_annual_income_spells",
         "derive_childcare_inputs",
@@ -162,7 +189,6 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "gate_zero_weight_strata",
         "head_carry",
         "impute_annual_property_purchases",
-        "assign_regional_home_values",
         "draw_uc_claim_at_legacy_closure",
         "impute_bus_use_band",
         "impute_frs_property_finance_costs",
@@ -184,7 +210,8 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "impute_retirement_distributions_to_puf_support",
         "impute_workers_compensation_to_puf_support",
         "impute_weeks_unemployed_to_puf_support",
-        "impute_prepayment_meter",
+        "impute_lcfs_flag",
+        "level_tv_licence_holding",
         "iterative_proportional_fit",
         "level_road_fuel",
         "level_excise_quantities",
@@ -207,6 +234,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "read_tables",
         "read_acs_rent_donor",
         "redraw_columns_from_fitted_qrf",
+        "redraw_dominant_spi_identity_draws",
         "resample_band_donor_leaves",
         "restore_spi_channel_reports_from_source",
         "restore_spi_channel_reports_from_source_within_earnings_limit",

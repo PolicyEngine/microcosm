@@ -508,6 +508,7 @@ class TestUKManifest:
             {
                 "frs_hmrc_spine_leaves",
                 "frs_annual_income_spells",
+                "geographic_expand",
                 "spi_support_channel",
                 "spi_income_band_donors",
                 "hmrc_spi_income_spine",
@@ -520,6 +521,8 @@ class TestUKManifest:
                 "salary_sacrifice",
                 "student_loans",
                 "private_school_attendance",
+                "private_rent",
+                "council_tax_localise",
                 "was_wealth",
                 "was_lisa",
                 "isa_subscriptions",
@@ -532,11 +535,13 @@ class TestUKManifest:
                 "company_cars",
                 "regional_property_uprating",
                 "high_value_home_support",
-                "regional_home_values",
                 "property_components",
                 "property_purchases",
                 "nts_bus_travel",
                 "lcfs_consumption",
+                # The TV licence inputs, drawn from the LCFS gate after
+                # Pension Credit take-up (microcosm#2040).
+                "tv_licence_holding",
                 "etb_vat",
                 "etb_services",
             }

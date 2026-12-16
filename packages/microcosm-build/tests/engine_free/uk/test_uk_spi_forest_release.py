@@ -14,28 +14,45 @@ Two kinds of comparison:
   lifetimes and order the stage used to have. The inputs the stage passes it
   and the receipts it reports are checked against expressions written out here
   from what the stage computed before. These run on every platform.
-- Against SHA-256 digests recorded by running origin/main 402c3587d's
-  ``impute_uk_spi_income_support`` on the fixture. QRF draws are bitwise
+- Against SHA-256 digests recorded by running ``impute_uk_spi_income_support``
+  on the fixture with scikit-learn 1.9.1 and quantile-forest 1.5.0
+  (microcosm#1691). Before that they were recorded with quantile-forest 1.4.2
+  (microcosm#1893), and until then they were the geography-first spine's
+  (microcosm#931, at its merge of main 8c51b6eff) under scikit-learn 1.8.0;
+  scikit-learn 1.9 moved the output and receipts (the sign classifier's
+  ``HistGradientBoostingClassifier`` bins its inputs at new edges,
+  scikit-learn PR 29641, and some tree splits moved). quantile-forest 1.5.0
+  moved a few values in each of most income and benefit columns by
+  floating-point rounding alone (at most 1.7e-13 of the value, none between
+  zero and non-zero); that changed the in-sample scenario's digests but not
+  the cross-fitted scenario's, which compare floats at eight significant
+  digits (below). QRF draws are bitwise
   reproducible only within one platform (``docs/graph-qrf-cross-platform.md``),
-  so the digests are kept per operating system and machine: macOS arm64
-  natively, and Linux x86_64 (CI's platform) under Docker emulation on Apple
-  silicon. They are checked only where the platform and the versions of the
-  libraries that compute the draws match the recording; elsewhere those tests
-  skip. The in-sample scenario's digests are exact to the bit. The cross-fitted
-  scenario's compare floats at eight significant digits, because its gates are
-  calibrated through BLAS and the kernel BLAS loads on a given CPU moves the
-  last bits of the transport receipt; the same-run comparison stays exact.
+  so the digests are kept per operating system and machine. Only macOS arm64
+  is recorded; Linux x86_64 (CI's platform) has no recording, so the
+  frozen-digest tests skip there. On a platform without a recording the test
+  warns with the digests it observed before it skips, and the run's warnings
+  summary prints them, so a CI log can record the platform. They are checked
+  only where the platform and the versions of the libraries that compute the
+  draws match the recording; elsewhere those tests skip. Those versions must
+  be the ones ``uv.lock`` holds, so a lock change that moves one of them fails
+  here until the digests are recorded again. The in-sample scenario's digests
+  are exact to the bit. The cross-fitted scenario's compare floats at eight
+  significant digits, because its gates are calibrated through BLAS and the
+  kernel BLAS loads on a given CPU moves the last bits of the transport
+  receipt; the same-run comparison stays exact.
 
 A change that is meant to move these outputs records new digests from its own
 code on each platform with
 ``python -m test_support.microcosm_build.uk_spi_forest_release``, says why the
-outputs move, and renames what here says the digests come from origin/main
-402c3587d. Any other change must leave them passing.
+outputs move, and renames what here says where the digests come from. Any
+other change must leave them passing.
 """
 
 from __future__ import annotations
 
 import platform
+import warnings
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -82,6 +99,8 @@ from microcosm.build.uk_runtime.spi_support import (
     support_channel_column,
 )
 from microcosm.fit import RegimeGatedQRF
+from test_support.locked_versions import locked_versions
+from test_support.microcosm_build.qrf_chain_doubles import STORED_LEAF_ARRAYS
 from test_support.microcosm_build.uk_spi_forest_release import (
     REFERENCE_FIT,
     SPI_FOREST_ALL_SCENARIOS,
@@ -104,28 +123,32 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 )
 
 # ---------------------------------------------------------------------------
-# origin/main's digests, by platform
+# The recorded digests, by platform
 # ---------------------------------------------------------------------------
 
-_ORIGIN_MAIN_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
+#: Recorded from the SPI stage with scikit-learn 1.9.1 (microcosm#1893) and
+#: quantile-forest 1.5.0, which the forests ask to interpolate linearly
+#: (microcosm#1691), with
+#: ``python -m test_support.microcosm_build.uk_spi_forest_release``. Under
+#: quantile-forest 1.5.0 the in-sample scenario's digests changed and the
+#: cross-fitted scenario's person digest did not. The receipts' digests also
+#: carry the gift anchor's basis text, which says that its factors are clone
+#: 0's (microcosm#1815), and the dominant-draw redraw's receipt
+#: (microcosm#1765), which is None without the rule: without it the earlier
+#: receipts' digests come back and the person table does not move. The
+#: receipts' digests again on the SPI 2023-24 tape's code (microcosm#1879),
+#: with its fit name, tape year and bridge receipt, including the bridge's
+#: excused share (the microcosm#2018 review); the person tables' did not move.
+#: Linux x86_64 is not recorded.
+_RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
-            "person": "280c69c2248b6741e6b95cf26bd2c9eeb457131283bf1906fd327401340b9c13",
-            "receipts": "1250371e2c3c3fe425c9497dbeedc09fd6046ffcf532d7f05e7f9a3e950d2280",
+            "person": "c0b2e89071615ff012d0c63ca00a996eb0a718cb47a64d3b04f700aecf868260",
+            "receipts": "725142490bfb7c0216d2c5e2209cfcb3712f9efef85e4dd446304436b9be1416",
         },
         "cross_fitted_levels": {
-            "person": "52edfe4d85b27b421c14ed5ab3b8f7033ebf518c22a3ebee66fec80d3f8fb4e5",
-            "receipts": "8704bc3db1560d92f59da45f9482b20d82a21c300f97d4f8313b925842371264",
-        },
-    },
-    ("Linux", "x86_64"): {
-        "in_sample": {
-            "person": "5f582f65cb26446b52c5efa83abedcdcd294744b5dc0b059d9706279a1e15d39",
-            "receipts": "a6e3f464f10b7c037b908d75a39274f94e253df612b8a99eaa11bf6746cb547e",
-        },
-        "cross_fitted_levels": {
-            "person": "5c6f5ef054efa03ca36bf4166bb23a36448604b52cfe4adc4dd637496406816b",
-            "receipts": "72c45abb895e0014fadc8fc6d4a3a8252cb34f5c16563ae5e91711c50df366eb",
+            "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
+            "receipts": "8f4e8f6d57db29aca6707057c82918bb10d32c9510044ecb5552185d307ee73e",
         },
     },
 }
@@ -138,7 +161,9 @@ _STAGE2_SALT_NAMES_AS_RELEASED = {
 }
 
 #: Steps after stage 2 rewrite these on drawn rows, so the person table does not
-#: show the value stage 2 read or drew.
+#: show the value stage 2 read or drew. The owner-manager rule
+#: (_owner_manager_flags_from_draws) keeps a company's trade and property
+#: business to the owner's main employment, so it rewrites both flags.
 _INCOMES_REWRITTEN_AFTER_STAGE2 = frozenset({"self_employment_income"})
 _STAGE2_TARGETS_REWRITTEN_AFTER_THE_DRAW = frozenset(
     {
@@ -146,36 +171,63 @@ _STAGE2_TARGETS_REWRITTEN_AFTER_THE_DRAW = frozenset(
         "employer_pension_contributions",
         "trading_loss",
         "owned_company_carries_on_trade",
+        "owned_company_carries_on_property_business",
     }
 )
 
-#: Versions of the libraries that compute the draws, on both recordings.
+#: Versions of the libraries that compute the draws, on the recording.
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.8.0",
-    "quantile-forest": "1.4.2",
+    "scikit-learn": "1.9.1",
+    "quantile-forest": "1.5.0",
 }
 
 
-def _origin_main_digests(scenario: str) -> dict[str, str]:
-    """This platform's recorded digests, or a skip where they do not apply."""
+def _recorded_digests(scenario: str, observed: dict[str, str]) -> dict[str, str]:
+    """This platform's recorded digests, or a skip where they do not apply.
+
+    On a platform without a recording, ``observed``, this run's digests, go
+    out in a warning first: pytest's warnings summary prints it, from xdist's
+    workers too, so a CI run on that platform reports what to record
+    (microcosm#931). The digests are of the invented scenario's output.
+    """
 
     here = (platform.system(), platform.machine())
-    recorded = _ORIGIN_MAIN_DIGESTS.get(here)
+    recorded = _RECORDED_DIGESTS.get(here)
     if recorded is None:
+        warnings.warn(
+            f"No SPI forest digests are recorded for {here}; the {scenario!r} "
+            f"scenario gave {dict(observed)} with {_installed_dependencies()}.",
+            stacklevel=2,
+        )
         pytest.skip(
-            f"origin/main's digests were recorded on {sorted(_ORIGIN_MAIN_DIGESTS)}, "
+            f"The digests were recorded on {sorted(_RECORDED_DIGESTS)}, "
             f"not {here}; the same-run checks still run here."
         )
-    installed = {name: version(name) for name in _RECORDED_DEPENDENCIES}
+    installed = _installed_dependencies()
     if installed != _RECORDED_DEPENDENCIES:
         pytest.skip(
-            f"origin/main's digests were recorded with {_RECORDED_DEPENDENCIES}, "
+            f"The digests were recorded with {_RECORDED_DEPENDENCIES}, "
             f"not {installed}; the same-run checks still run here."
         )
     return recorded[scenario]
+
+
+def _installed_dependencies() -> dict[str, str]:
+    return {name: version(name) for name in _RECORDED_DEPENDENCIES}
+
+
+def test_the_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record the digests again.
+
+    Where the installed versions differ from ``_RECORDED_DEPENDENCIES`` the
+    digest tests skip, so without this check a lock change would leave them
+    skipping on every platform.
+    """
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 # ---------------------------------------------------------------------------
@@ -267,10 +319,11 @@ def reference_run(tmp_path_factory) -> Callable[[str], _ReferenceRun]:
 
 
 @pytest.mark.parametrize("scenario", SPI_FOREST_SCENARIOS)
-def test_output_and_receipts_reproduce_origin_main(scenario, tracked_run) -> None:
-    expected = _origin_main_digests(scenario)
+def test_output_and_receipts_reproduce_the_recording(scenario, tracked_run) -> None:
+    observed = spi_frozen_digests(scenario, tracked_run(scenario).result)
+    expected = _recorded_digests(scenario, observed)
 
-    assert spi_frozen_digests(scenario, tracked_run(scenario).result) == expected
+    assert observed == expected
 
 
 @pytest.mark.parametrize("scenario", SPI_FOREST_SCENARIOS)
@@ -603,7 +656,7 @@ _IN_SAMPLE_GATE_PARTS = (
             "tree",
             "compiled tree",
             "leaf sorter",
-            "leaf array",
+            *STORED_LEAF_ARRAYS,
         )
     ),
 )
@@ -626,8 +679,12 @@ def test_the_lifetime_check_notices_one_kept_part(gate_calibration, kept_kind) -
     lifetimes = SPIForestLifetimes(seed=SPI_FOREST_SEED)
     model = _fitted_forest_target(gate_calibration)
     lifetimes.record(STAGE1_FIT, 0, "target", model)
-    kept = next(part for kind, part in fitted_target_parts(model) if kind == kept_kind)
-    del model
+    kept_parts = [
+        part for kind, part in fitted_target_parts(model) if kind == kept_kind
+    ]
+    assert kept_parts, f"the fitted target has no {kept_kind}"
+    kept = kept_parts[0]
+    del model, kept_parts
 
     with pytest.raises(AssertionError, match=kept_kind):
         lifetimes.check_before_fit(STAGE2_FIT, 0, "next_target")

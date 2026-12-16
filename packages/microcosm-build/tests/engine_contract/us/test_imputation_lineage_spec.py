@@ -132,9 +132,9 @@ def test_complete_bundle_family_inventory(spec: dict[str, object]) -> None:
         "late_producer_dag": 19,
     }
     assert targets == {
-        "gap_fill_stacked_spine": 48,
-        "primary_puf_qrf": 66,
-        "late_producer_dag": 72,
+        "gap_fill_stacked_spine": 50,
+        "primary_puf_qrf": 65,
+        "late_producer_dag": 71,
     }
     for family in spec["families"]:
         keys = [(target["entity"], target["name"]) for target in family["targets"]]

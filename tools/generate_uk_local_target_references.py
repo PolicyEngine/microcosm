@@ -679,6 +679,100 @@ def _area_signed_deferrals(
         area_ids=("W06000010",),
         defer_if_compiles=True,
     )
+    # microcosm#931: the geography-first K=15 spines of microcosm#1538 leave
+    # constituency cells of the UC child buckets without a household: one in
+    # each of two buckets on the first spine (24 November), and two more
+    # three-or-more-children cells on the spine after the second review's
+    # fixes (28 November).
+    for target_id, area_id, seat, bucket, ruled_on in (
+        (
+            "dwp.uc.households_by_area_children_2",
+            "E14001593",
+            "Wokingham",
+            "two children",
+            "2026-11-24",
+        ),
+        (
+            "dwp.uc.households_by_area_children_3plus",
+            "E14001526",
+            "Stratford-on-Avon",
+            "three or more children",
+            "2026-11-24",
+        ),
+        (
+            "dwp.uc.households_by_area_children_3plus",
+            "E14001138",
+            "Bromsgrove",
+            "three or more children",
+            "2026-11-28",
+        ),
+        (
+            "dwp.uc.households_by_area_children_3plus",
+            "E14001523",
+            "Stone, Great Wyrley and Penkridge",
+            "three or more children",
+            "2026-11-28",
+        ),
+    ):
+        add(
+            target_id=target_id,
+            geography_level="constituency",
+            reason_id="uc_children_constituency_spine_support_absent",
+            rationale=(
+                "The dense pool on the geography-first K=15 spine of "
+                f"microcosm#1538 leaves {seat} ({area_id}) with no Universal "
+                f"Credit household with {bucket}: the rowwise driver's support "
+                "check refuses the cell (nonzero target, zero household "
+                "support) while every other Great Britain constituency cell of "
+                "the bucket draws at least one household and binds. The dense "
+                "pool on main's route carried the cell. Deferred so the spine "
+                "can be calibrated and compared with main's route; the "
+                "assignment's support for the cell stays open under "
+                f"microcosm#931 (María's ruling of {ruled_on})."
+            ),
+            area_ids=(area_id,),
+            defer_if_compiles=True,
+        )
+    # microcosm#931: the same spine leaves two council-tax band cells without
+    # a household. Its SPI copies now draw their area by their band's weight,
+    # as FRS rows do, so none lands in Sandwell's band G any more.
+    add(
+        target_id="mhclg.council_tax_stock.by_area.band_g",
+        geography_level="local_authority",
+        reason_id="council_tax_band_g_spine_support_absent",
+        rationale=(
+            "The dense pool on the geography-first K=15 spine of microcosm#1538 "
+            "leaves Sandwell (E08000028) with no band-G household: the rowwise "
+            "driver's support check refuses the cell (nonzero target, zero "
+            "household support) while every other English band-G cell on the "
+            "local line draws at least one household. The spine's SPI copies "
+            "draw their area by their band's weight, as FRS rows do, and none "
+            "lands in the cell. The dense pool on main's route carried the "
+            "cell. Deferred so the spine can be calibrated and compared with "
+            "main's route; the assignment's support for the cell stays open "
+            "under microcosm#931 (María's ruling of 2026-11-28)."
+        ),
+        area_ids=("E08000028",),
+        defer_if_compiles=True,
+    )
+    add(
+        target_id="welshgov.council_tax_stock.by_area.band_i",
+        geography_level="local_authority",
+        reason_id="council_tax_band_i_spine_support_absent",
+        rationale=(
+            "The dense pool on the geography-first K=15 spine of microcosm#1538 "
+            "leaves Rhondda Cynon Taf (W06000016) with no band-I household: the "
+            "rowwise driver's support check refuses the cell (nonzero target, "
+            "zero household support) while every other Welsh band-I cell above "
+            "the dwelling floor draws at least one band-I clone and binds. The "
+            "dense pool on main's route carried the cell. Deferred so the spine "
+            "can be calibrated and compared with main's route; the assignment's "
+            "support for the cell stays open under microcosm#931 (María's "
+            "ruling of 2026-11-28)."
+        ),
+        area_ids=("W06000016",),
+        defer_if_compiles=True,
+    )
     # microcosm#1301: the high-value homes family is controlled by its region
     # rows on the local line and binds its local-authority cells down to the
     # signed hvcts_la_household_floor rule, so its constituency level is

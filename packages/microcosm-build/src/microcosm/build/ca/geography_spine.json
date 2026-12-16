@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "country": "ca",
+  "policy": "One national Canadian dataset carries a province code for calibration. Each support household draws one of the 10 provinces nationally, weighted by the 1 July 2022 population of the 10 provinces; the territories are out of scope. Province is target-assigned on US donor support records, never observed donor geography.",
+  "geography_spine": {
+    "stage": "assign_ca_provinces",
+    "method": "clone_assign_uniform",
+    "geography_level": "province",
+    "code_system": "ca_sgc_2021_province",
+    "code_column": "province_code",
+    "vintage": "2021",
+    "vintage_policy": "error",
+    "clones_per_record": 1,
+    "collision_avoidance": true,
+    "constrain_to_column": "",
+    "assignment_source": {
+      "survey": "Statistics Canada table 17-10-0005-01, population estimates on July 1, reference date 1 July 2022 (10 provinces)",
+      "source": "https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1710000501",
+      "notes": "The 10 province totals are summed from the table, which also lists the territories. Codes are the Standard Geographical Classification 2021 province codes 10, 11, 12, 13, 24, 35, 46, 47, 48 and 59, as the Canadian Income Survey PUMF's PROV carries them. The province facts are a Chronicle harvest item; this package carries no value."
+    },
+    "notes": "One clone per record and no constraint, because the donor carries no Canadian geography. Calibration then fits province totals. The kernel ids are contract vocabulary only; no executable producer is bound."
+  }
+}

@@ -6,7 +6,7 @@ import hashlib
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, partial
 from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,13 @@ from microcosm.build.gates import FitWeightRecord
 from microcosm.build.stochastic_assignment import (
     integer_record_keys,
     stable_identity_uniforms,
+)
+from microcosm.build.uk_runtime.annuity_trust_column import (
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
+)
+from microcosm.build.uk_runtime.clone_strata import (
+    clone_strata,
+    clone_zero_training_fold,
 )
 from microcosm.build.uk_runtime.frs_annual_income import (
     ANNUAL_SHARE_COLUMNS,
@@ -38,17 +45,19 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     FRS_HMRC_UBISJA_COLUMN,
 )
 from microcosm.build.uk_runtime.frs_spine import (
-    ANNUITY_AND_TRUST_INCOME_COLUMN,
     FRS_LANDLORD_CARRIER_COLUMN,
     ISA_INTEREST_COLUMN,
     WEEKS_IN_YEAR,
     uc_gainful_self_employment,
 )
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
     LOSS_RELIEF_COLUMN,
     self_employment_income_after_loss_relief,
 )
-from microcosm.build.uk_runtime.household_lineage import collapse_geographic_clones
+from microcosm.build.uk_runtime.household_lineage import (
+    geographic_fold_receipt,
+)
 from microcosm.build.uk_runtime.pension_coherence import (
     cap_net_pay_contributions,
     coherence_receipt,
@@ -70,6 +79,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     distinct_count,
     extreme_count,
     floored_share,
+    record_clone_zero_rows,
     record_source_households,
     rounded_count,
     small_cell_share,
@@ -82,12 +92,14 @@ from microcosm.build.uk_runtime.spi_rank_transport import (
     SPI_TRANSPORT_FOLDS,
     SPI_TRANSPORT_KEY_COLUMN,
     SPI_TRANSPORT_SEED_OFFSET,
+    SPIDominantDrawRule,
     analogue_source_columns,
     analogue_targets,
     assert_analogue_map_covers,
     cell_fold_ids,
     cross_fit_transport,
     observed_analogues,
+    redraw_dominant_identity_draws,
 )
 from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
@@ -122,16 +134,20 @@ from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 
 QRF: Any | None = None
 
-SPI_DONOR_RELEASE = "spi_2022_23"
-SPI_DONOR_FILENAME = "put2223uk.tab"
-SPI_DONOR_VINTAGE = "2022-23"
-SPI_DONOR_UKDS_STUDY = "SN 9422"
-SPI_DONOR_DOI = "10.5255/UKDA-SN-9422-1"
+#: The SPI 2023-24 Public Use Tape (microcosm#1879), in place of 2022-23 (SN
+#: 9422, ``put2223uk.tab``).
+SPI_DONOR_RELEASE = "spi_2023_24"
+SPI_DONOR_FILENAME = "put2324uk.tab"
+SPI_DONOR_VINTAGE = "2023-24"
+SPI_DONOR_UKDS_STUDY = "SN 9638"
+SPI_DONOR_DOI = "10.5255/UKDA-SN-9638-1"
 SPI_DONOR_DOCUMENTATION_URL = (
-    "https://doc.ukdataservice.ac.uk/doc/9422/mrdoc/pdf/"
-    "9422_put_2223_full_documentation.pdf"
+    "https://doc.ukdataservice.ac.uk/doc/9638/mrdoc/pdf/"
+    "9638_put_23-24_full_documentation.pdf"
 )
-SPI_DONOR_FIT_NAME = "uk_spi_2022_23_income"
+#: The fit names carry the tape's release, so a receipt names the tape that
+#: fitted it. No draw reads them: the draws' salts are named apart.
+SPI_DONOR_FIT_NAME = f"uk_{SPI_DONOR_RELEASE}_income"
 FRS_ONLY_FIT_NAME = "uk_frs_only_spi_fill"
 #: The stage-2 draw salts keep the name each target had under the legacy gross
 #: layout, so moving to the additive contract redraws nothing (microcosm#1360).
@@ -163,9 +179,10 @@ SPI_DONOR_RARE_CARRIER_SHARE = 0.25
 #: band resample's (+2) and the reference forests' (+3).
 SPI_DONOR_FRAME_SEED_OFFSET = 4
 # Recipient guard matching the existing constructed SPI age support below.
-# SN 9422 Annex A labels the youngest band "Under 25"; it does not establish
-# a survey age minimum. Keep observed FRS inputs below the constructed lower
-# bound instead of extrapolating this coarsened donor age to younger children.
+# SN 9638 Annex A, as SN 9422's, labels the youngest band "Under 25"; it does
+# not establish a survey age minimum. Keep observed FRS inputs below the
+# constructed lower bound instead of extrapolating this coarsened donor age to
+# younger children.
 # FRS dependent-child status can extend to ages 16-19; this guard is an age
 # support boundary, not a crosswalk to that household-composition definition.
 SPI_MINIMUM_RECIPIENT_AGE = 16
@@ -182,8 +199,8 @@ SPI_RECIPIENT_ROLE_COLUMN = "is_uc_claimant"
 #: that tells tape-concept rows from FRS-concept ones reads it instead of
 #: re-deriving the recipient rule (property_components; microcosm#840).
 SPI_INCOME_RECIPIENT_COLUMN = "person_is_spi_income_recipient"
-#: The tape's bridge codes (SPI 2022-23 Public Use Tape documentation, Annex
-#: A): MAINSRCE "main source indicator", SEINC_NUM "indicator for
+#: The tape's bridge codes (SPI 2023-24 Public Use Tape documentation, Annex
+#: A, as 2022-23's): MAINSRCE "main source indicator", SEINC_NUM "indicator for
 #: self-employed cases (those submitting pages in their tax return for income
 #: from trades or partnerships)" and SPA "State Pension age indicator".
 #: Composite records (-1) carry none and derive theirs from their leaves.
@@ -235,11 +252,31 @@ SPI_STAGE1_PREDICTOR_COLUMNS = (
     *SPI_BRIDGE_PREDICTOR_COLUMNS,
 )
 #: The leaf-defined main source must translate the published MAINSRCE code
-#: on at least this weighted share of the classified tape records. The stage
-#: evidence's bridge_validation measured 0.969 on the full 2022-23 tape with
-#: this stage's preparation (pay 0.983, occupational pension 0.987, sole
-#: trader 0.851, partnership 0.744, other 0.916; composites 0.002).
+#: on at least this weighted share of the classified tape records, less the
+#: State-Pension-led records that HMRC codes other. HMRC's code counts the
+#: State Pension as pension only beside a private pension, so a record whose
+#: only pension is the State Pension, and whose State Pension leads its
+#: income, is "other" (code 5) there. The bridge counts it as pension on the
+#: tape and on the twin alike, so a twin with no other pension draws from such
+#: records. Those that HMRC codes other are excused; the State-Pension-led
+#: records it codes otherwise stay in the check, and the receipt reports the
+#: State-Pension-led share, the excused share and the codes (microcosm#1879).
+#: With HMRC's 2023-24 supplementary sample of State Pension recipients, the
+#: excused records are 6.6 percent of the classified weight (0.4 percent on
+#: 2022-23). The stage evidence's bridge_validation measured 0.973 on the full
+#: 2023-24 tape (0.972 on 2022-23) with this stage's preparation (pay 0.982,
+#: occupational pension 0.988, sole trader 0.857, partnership 0.716, other
+#: 0.981; composites 0.002 of the weight).
 SPI_MAIN_SOURCE_MINIMUM_AGREEMENT = 0.95
+#: The State-Pension-led records: the main source is pension and the private
+#: pension leaf is zero.
+SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE = (
+    "main_source pension with private_pension_income (PENSION) zero"
+)
+#: The published main source that excuses a State-Pension-led record from the
+#: agreement: HMRC's rule for the State Pension gives it that code (MAINSRCE 5
+#: or 6). A State-Pension-led record coded anything else stays in the check.
+SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE = "other"
 #: The no-record rule (microcosm#840): the tape holds people with an income
 #: tax record, so a twin with no taxable income has no population on it to
 #: condition on and its copy keeps the twin's values. Unearned income counts
@@ -253,10 +290,11 @@ SPI_RECIPIENT_INCOME_RULE = (
     "and miscellaneous income together, and always for a reserved band "
     "carrier; otherwise the twin has no tax record for the tape to condition "
     "on and the copy keeps the twin's values at stage 1 and stage 2; a twin "
-    "whose only record is the State Pension is drawn, against a tape that "
-    "mostly holds taxpayers, which can lift its pension leaves"
+    "whose only record is the State Pension is drawn, against a tape whose "
+    "2023-24 supplementary sample covers State Pension recipients without "
+    "other income"
 )
-SPI_DONOR_INCOME_YEAR = 2022
+SPI_DONOR_INCOME_YEAR = 2023
 #: The donor rebase moves each SPI component from the tape's year to the
 #: frame's survey year. Those years are history, so a component moves by the
 #: index its engine variable names (``Variable.uprating``). For every
@@ -303,8 +341,12 @@ SPI_TAXPAYER_CODES = (1, 2)
 #: The band factors assume the tape's FACT weights gross to the taxpayer
 #: population. A column whose banded tape amount is under this share of the
 #: published amount does not (a synthetic tape, whose factors would run to
-#: millions), and is left as it is. The production tape holds about 0.37 of
-#: the published interest and 0.6 of the other income.
+#: millions), and is left as it is. The 2023-24 tape's taxpayers hold the
+#: published amounts to within a tenth of a percent overall and each band's to
+#: within a few percent, so its factors correct the Public Use Tape's
+#: anonymisation band by band; the 2022-23 tape held about 0.37 of the
+#: published interest and 0.6 of the other income (microcosm#1879). The
+#: rebase does more again when the published table runs ahead of the tape.
 SPI_SAVINGS_REBASE_MINIMUM_GROSSING = 0.1
 SPI_SAVINGS_REBASE_YEAR = 2023
 SPI_SAVINGS_REBASE_CONCEPTS = {
@@ -338,8 +380,8 @@ SPI_INCOME_UPRATING_VARIABLES = {
     SPI_PROFIT_BEFORE_LOSSES_DRAW_COLUMN: "self_employment_income",
     SPI_LOSSES_BROUGHT_FORWARD_DRAW_COLUMN: "self_employment_income",
 }
-SPI_DONOR_SHA256 = "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66"
-SPI_DONOR_SIZE_BYTES = 141_323_762
+SPI_DONOR_SHA256 = "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954"
+SPI_DONOR_SIZE_BYTES = 173_538_265
 _SPI_DONOR_VERIFICATION_TOKEN = object()
 # The pinned donor's published TI field differs from TEI + TII by at most £5
 # because the public-use fields are rounded. Synthetic draws never inherit
@@ -347,9 +389,16 @@ _SPI_DONOR_VERIFICATION_TOKEN = object()
 SPI_TI_IDENTITY_ABS_TOLERANCE_GBP = 5.0
 # Annex A gives the exact leaf formulas. The pinned PUT first rounds source
 # fields, then averages composite records, then rounds remaining income fields
-# to £5. The two max() operations do not commute with composite averaging, so
-# source-leaf reconciliation has separate observed envelopes for the exact
-# sha-pinned ordinary and composite records. Synthetic identities remain exact.
+# to £5. Every record agrees with the formulas within the rounding envelope.
+# The two max() operations do not commute with composite averaging: averaged
+# over a composite's records, max(0, x) exceeds max(0, the average of x) by
+# the smaller of the records' averaged positive and negative parts. So a
+# composite's TEI and TI may also exceed the formulas by that slack, which its
+# own leaves bound (SPI_SOURCE_COMPOSITE_CLIPPED_TERM_SLACK): for pay, PAY +
+# EPB and EXPS; for trade, PROFITS and CAPALL + LOSSBF, where no member
+# carries a net balancing charge. The 2023-24 tape's composites need the
+# slack; the 2022-23 tape's met a fixed envelope (microcosm#1879). Synthetic
+# identities remain exact.
 SPI_SOURCE_TEI_FORMULA = (
     "max(0, PAY + EPB - EXPS) + INCPBEN + OSSBEN + TAXTERM + UBISJA + "
     "MOTHINC + OTHERINC + SRP + PENSION + "
@@ -360,8 +409,24 @@ SPI_SOURCE_TI_FORMULA = "TEI + TII"
 SPI_SOURCE_COMPOSITE_INDICATOR = "AGERANGE == -1"
 SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP = {
     "ordinary": {"TEI": 15.0, "TII": 10.0, "TI": 20.0},
-    "composite": {"TEI": 180.0, "TII": 10.0, "TI": 180.0},
+    "composite": {"TEI": 15.0, "TII": 10.0, "TI": 20.0},
 }
+SPI_SOURCE_COMPOSITE_CLIPPED_TERM_SLACK = (
+    "min(PAY + EPB, EXPS) + min(max(0, PROFITS), max(0, CAPALL) + LOSSBF)"
+)
+#: The fields whose formulas hold the two clipped terms.
+SPI_SOURCE_CLIPPED_TERM_FIELDS = ("TEI", "TI")
+SPI_SOURCE_LEAF_RECONCILIATION_RATIONALE = (
+    "The official PUT rounds source fields, averages documented composite "
+    "records, then rounds remaining income fields to GBP 5. Every record "
+    "agrees with the formulas within the rounding envelope. A composite "
+    "record's TEI and TI may also exceed the formulas, never fall short of "
+    "them, by the slack of the two max(0, ...) terms, which do not commute "
+    "with the averaging: "
+    f"{SPI_SOURCE_COMPOSITE_CLIPPED_TERM_SLACK}, from the composite's own "
+    "leaves, where no member carries a net balancing charge. Post-draw "
+    "synthetic identities remain exact."
+)
 
 SPI_POLICYENGINE_EMPLOYMENT_SOURCE_COLUMNS = ("PAY", "EPB", "TAXTERM")
 SPI_POLICYENGINE_EMPLOYMENT_FORMULA = (
@@ -378,11 +443,11 @@ SPI_HMRC_EMPLOYED_INCOME_SOURCE_COLUMN_MAP = {
     SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN: ("MOTHINC",),
 }
 SPI_HMRC_EMPLOYED_INCOME_FORMULA = (
-    "max(0, hmrc_spi_pay + hmrc_spi_employment_benefits - "
+    "max(0, max(0, hmrc_spi_pay + hmrc_spi_employment_benefits - "
     "hmrc_spi_employment_expenses) + hmrc_spi_incapacity_benefit_income + "
     "hmrc_spi_other_social_security_income + hmrc_spi_taxable_termination_pay + "
     "hmrc_spi_unemployment_benefit_income + "
-    "hmrc_spi_miscellaneous_employment_income"
+    "hmrc_spi_miscellaneous_employment_income)"
 )
 # The FRS instrument can source three full concepts and two explicitly named
 # subsets. The remaining full SPI concepts are donor-only: they must be absent
@@ -486,9 +551,10 @@ _DIRECT_SPI_OUTPUT_SOURCE_COLUMNS = {
     if output
     not in {"employment_income", "self_employment_income", *SPI_LOSS_DRAW_COLUMNS}
 }
-#: SPI 2022-23 AGERANGE codes as whole-year bands ``[low, high)``: code 6 is
-#: "65 to 74" and code 7 "75 and over", drawn over 75 to 89 and the ONS
-#: 90-and-over cell (ages 90 up to 91). Composite records (-1) carry no age.
+#: SPI AGERANGE codes (Annex A, 2022-23 and 2023-24) as whole-year bands
+#: ``[low, high)``: code 6 is "65 to 74" and code 7 "75 and over", drawn over
+#: 75 to 89 and the ONS 90-and-over cell (ages 90 up to 91). Composite records
+#: (-1) carry no age.
 _SPI_AGE_RANGES = {
     -1: (16, 70),
     1: (16, 25),
@@ -502,7 +568,8 @@ _SPI_AGE_RANGES = {
 #: The vendored ONS single-year population resource the donor age draw reads.
 SPI_DONOR_AGE_POPULATION_RESOURCE = "ons_single_year_age_populations.json"
 #: The ONS mid-year estimate period the resource is vendored at (mid-2023,
-#: the nearest estimate to the 2022-23 donor tape).
+#: the nearest estimate to the 2023-24 donor tape's tax year, which runs from
+#: April 2023 to April 2024).
 SPI_DONOR_AGE_POPULATION_PERIOD = 2023
 SPI_DONOR_AGE_DRAW_METHOD = (
     "whole-year age drawn within the AGERANGE band in proportion to the ONS "
@@ -521,7 +588,7 @@ SPI_DONOR_AGE_DRAW_METHOD = (
 #: The drawn ages stay on the donor for their other readers (the band pools'
 #: State Pension side).
 SPI_STAGE1_AGE_PREDICTOR_RULE = (
-    "the SPI 2022-23 AGERANGE band code, one-hot encoded: the tape's own code, "
+    "the SPI AGERANGE band code, one-hot encoded: the tape's own code, "
     "composite records (-1) as a band of their own, and the band of a frame "
     "person's whole-year age"
 )
@@ -1075,7 +1142,11 @@ def _floor_employment_pay_at_minimum_wage(
         * floor.weeks_in_year
         * floor.hourly_rate(reference["age"].to_numpy(dtype=np.float64))
     )
-    below_their_floor = int((eligible & (floored_pay < minimum * (1.0 - 1e-12))).sum())
+    # The source households whose eligible rows stay below their floor, over
+    # every clone: zero exactly when no row does (microcosm#931).
+    below_their_floor = distinct_count(
+        sources, eligible & (floored_pay < minimum * (1.0 - 1e-12))
+    )
     hourly_pay_check = {
         "spi_drawn_employees": {
             "source_households": rounded_count(eligible_sources),
@@ -1166,6 +1237,8 @@ class UKSPIIncomeImputationResult:
     pension_coherence: Mapping[str, object] | None = None
     employment_pay_floor: Mapping[str, object] | None = None
     gift_anchor: Mapping[str, object] | None = None
+    #: The employed-income identity's floor at zero on the SPI rows.
+    employed_income_floor: Mapping[str, object] | None = None
     #: Each gated target's gate outcome, for the fits not on the in-sample gate.
     gate_outcomes: Mapping[str, str] | None = None
     #: How the stage-1 donor frame was drawn, for a design other than the
@@ -1174,6 +1247,12 @@ class UKSPIIncomeImputationResult:
     #: The predictor levels each stage-1 gate's calibration offsets on their
     #: own, for a stage 1 that declares ``gate_level_columns``.
     gate_levels: Mapping[str, object] | None = None
+    #: How the FRS forests' geographic fold met their survey records
+    #: (``household_lineage.geographic_fold_receipt``); None on one clone.
+    geographic_fold: Mapping[str, object] | None = None
+    #: The dominant identity draws the stage drew again (microcosm#1765);
+    #: None where the stage declares no rule.
+    dominant_draw_redraw: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1283,22 +1362,22 @@ def verify_spi_donor_identity(path: str | Path) -> VerifiedSPIDonorIdentity:
             f"{donor.name!r}."
         )
     if not donor.is_file():
-        raise FileNotFoundError(f"SPI 2022-23 donor not found: {donor}.")
+        raise FileNotFoundError(f"SPI donor not found: {donor}.")
     before = _spi_donor_fingerprint(donor)
     if before.size_bytes != SPI_DONOR_SIZE_BYTES:
         raise ValueError(
-            "SPI 2022-23 donor size does not match the reviewed UKDS source "
+            "SPI donor size does not match the reviewed UKDS source "
             f"identity: expected {SPI_DONOR_SIZE_BYTES}, got {before.size_bytes}."
         )
     digest = _sha256(donor)
     after = _spi_donor_fingerprint(donor)
     if after != before:
         raise RuntimeError(
-            "SPI 2022-23 donor changed while its reviewed identity was being verified."
+            "SPI donor changed while its reviewed identity was being verified."
         )
     if digest != SPI_DONOR_SHA256:
         raise ValueError(
-            "SPI 2022-23 donor SHA-256 does not match the reviewed UKDS source "
+            "SPI donor SHA-256 does not match the reviewed UKDS source "
             f"identity: expected {SPI_DONOR_SHA256}, got {digest}."
         )
     return VerifiedSPIDonorIdentity(
@@ -1308,6 +1387,25 @@ def verify_spi_donor_identity(path: str | Path) -> VerifiedSPIDonorIdentity:
         fingerprint=before,
         _verification_token=_SPI_DONOR_VERIFICATION_TOKEN,
     )
+
+
+def read_spi_donor_tape(path: str | Path) -> pd.DataFrame:
+    """Read the tab-delimited tape with Annex A's upper-case column names.
+
+    The 2023-24 tape names its columns in lower case, the 2022-23 tape in
+    upper case, and Annex A and every reader use the upper-case names
+    (microcosm#1879). Two names that differ only in case are refused.
+    """
+
+    raw = pd.read_csv(path, delimiter="\t")
+    names = [str(column).strip().upper() for column in raw.columns]
+    if len(set(names)) != len(names):
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        raise ValueError(
+            f"SPI donor columns differ only in case or spacing: {repeated}."
+        )
+    raw.columns = names
+    return raw
 
 
 def assert_frs_hmrc_auxiliary_crosswalk_available(person: pd.DataFrame) -> None:
@@ -1361,6 +1459,7 @@ def impute_uk_spi_income_support(
     stage2_gate_calibration: str = UK_DEFAULT_GATE_CALIBRATION,
     donor_frame_design: str = SPI_DONOR_FRAME_FACT_BOOTSTRAP,
     stage1_gate_level_columns: Sequence[str] = (),
+    dominant_draw_rule: SPIDominantDrawRule | None = None,
 ) -> UKSPIIncomeImputationResult:
     """Run strict SPI-income and FRS-only QRFs on rebuilt positive support.
 
@@ -1393,6 +1492,12 @@ def impute_uk_spi_income_support(
     forests take them too: a copy's sign uniform is located in its twin's
     reference gate, so the copies keep the tape gate's rate in a level only
     where the reference gate holds the FRS rows' rate there.
+    ``dominant_draw_rule`` draws again, right after the stage-1 draw, the
+    identity-drawn leaves of a copy that holds more than the declared share
+    of its geographic clone's drawn mass of a leaf
+    (:func:`~microcosm.build.uk_runtime.spi_rank_transport.
+    redraw_dominant_identity_draws`, microcosm#1765); ``None`` keeps every
+    draw.
     """
 
     if support.household_weight_kind is not WeightKind.IMPORTANCE:
@@ -1426,7 +1531,7 @@ def impute_uk_spi_income_support(
             )
         if isinstance(verified_donor, VerifiedSPIDonorIdentity):
             _assert_verified_spi_donor_current(verified_donor)
-        raw_donor = pd.read_csv(donor_path, delimiter="\t")
+        raw_donor = read_spi_donor_tape(donor_path)
         if isinstance(verified_donor, VerifiedSPIDonorIdentity):
             _assert_verified_spi_donor_current(verified_donor)
     else:
@@ -1589,13 +1694,15 @@ def impute_uk_spi_income_support(
             person[column] = 0.0
 
     # The spine never carries the artifact's bare clone_index: geographic
-    # clones are read from the lineage and folded below, so a table that
-    # carried it would train clone 0 at clone 0's own weight (microcosm#931).
+    # clones are read from the lineage, and the forests train on clone 0's
+    # rows at the clone count times their weight below, so a table that
+    # carried it would not be read as a spine's (microcosm#931,
+    # microcosm#1815).
     if "clone_index" in household:
         raise ValueError(
             "The SPI income stage refuses a household table carrying the "
             "artifact's clone_index; geographic clones are read from the "
-            "household lineage and folded into their survey records."
+            "household lineage, and the forests train on geographic clone 0."
         )
     base_household = household[household_channel] == BASE_FRS_SUPPORT_CHANNEL
     training_household_ids = set(household.loc[base_household, "household_id"])
@@ -1604,21 +1711,28 @@ def impute_uk_spi_income_support(
     )
     if not training_people.any():
         raise ValueError("FRS-only stage has no canonical base training rows.")
-    # Both forests train on each survey record once: its geographic clones
-    # that agree on what the forests read fold into its first row with their
-    # weight, clones that differ stay rows of their own, and every other
-    # copy stays its own row; a frame without geographic clones keeps every
-    # row and weight (household_lineage.collapse_geographic_clones,
-    # microcosm#931).
-    kept, training_weight_values = collapse_geographic_clones(
-        {"person": person, "household": household},
+    # Both forests train on each survey record once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the evidence records how many records' clones differ on what
+    # the forests read, which the fit leaves out.
+    lineage_tables = {"person": person, "household": household}
+    fold = clone_zero_training_fold(
+        lineage_tables,
         "person",
         training_people.to_numpy(dtype=bool),
         person_weights.to_numpy(dtype=np.float64),
         inputs=_forest_inputs(person, household),
     )
-    training_people = pd.Series(kept, index=person.index)
-    training_weights = pd.Series(training_weight_values, index=person.index)
+    geographic_fold = geographic_fold_receipt(
+        lineage_tables, "person", fold, stage="The SPI income stage"
+    )
+    training_people = pd.Series(fold.kept, index=person.index)
+    training_weights = pd.Series(fold.weights, index=person.index)
     # The reference forest's population mirrors the draw's: FRS claimants and
     # partners aged 16 and over with taxable income under the same rule.
     reference_people = (
@@ -1733,23 +1847,59 @@ def impute_uk_spi_income_support(
             "the person table (the support lineage column the manifest declares)."
         )
     identity_column = SPI_TRANSPORT_KEY_COLUMN
+    # The transport keys its training rows on this column and refuses a key
+    # it meets twice. The forests train on geographic clone 0's rows alone
+    # (microcosm#1815), and clone 0 holds each survey record once, so its
+    # keys are a one-clone spine's: a record's other clones never reach the
+    # transport, whether they carry keys of their own (the clone-first
+    # spine, where geographic_expand mints each clone's ids before the
+    # support channel keys every row on its own id) or share their record's
+    # (clones made after the support channel). A key that repeats within
+    # clone 0 is refused here, by its cause.
+    training_identities = person.loc[reference_people, identity_column].to_numpy()
+    if not pd.Index(training_identities).is_unique:
+        raise ValueError(
+            "The SPI income stage's transport training rows repeat a "
+            f"{identity_column}: geographic clone 0 holds two training rows "
+            "under one key, where it holds each survey record once "
+            "(microcosm#931, microcosm#1815)."
+        )
+    recipient_identities = person.loc[spi_people, identity_column].to_numpy()
+    # The transport's uniformity receipt reads geographic clone 0's recipients
+    # and counts them in true source households (microcosm#931).
+    recipient_rows = spi_people.to_numpy(dtype=bool)
+    recipient_sources = record_source_households(
+        lineage_tables, "person", stage="The SPI income stage"
+    )[recipient_rows]
+    recipient_counted = record_clone_zero_rows(lineage_tables, "person")[recipient_rows]
     transport = cross_fit_transport(
         fit_reference,
         training_predictors=reference_predictors,
         encoded_training=encoded_reference,
         training_observed=observed_analogues(person.loc[reference_people]),
         training_folds=training_folds,
-        training_identities=person.loc[reference_people, identity_column].to_numpy(),
+        training_identities=training_identities,
         used=used_folds,
         recipient_predictors=recipient_predictors,
         encoded_recipients=encoded_recipient,
         observed=observed_analogues(person.loc[spi_people]),
-        identities=person.loc[spi_people, identity_column].to_numpy(),
+        identities=recipient_identities,
         groups=recipient_predictors["main_source"].to_numpy(),
         seed=seed,
         folds=SPI_TRANSPORT_FOLDS,
         allow_in_sample=allow_in_sample_reference,
         outputs=SPI_INCOME_QRF_OUTPUT_COLUMNS,
+        # A copy's twin in a later clone is no training row: its record
+        # trains on clone 0's row above, so the twin check finds the twin
+        # where the training rows hold it, while each copy's uniforms stay
+        # keyed on its own twin (microcosm#931, microcosm#1815).
+        twin_identities=_folded_twin_identities(
+            person[identity_column].to_numpy(),
+            fold.representative,
+            recipient_identities,
+        ),
+        sources=recipient_sources,
+        counted=recipient_counted,
     )
     # The tape forest reads a located sign uniform as the reference's gate
     # wrote it only when both gates order the same classes (microcosm#840): a
@@ -1768,6 +1918,37 @@ def impute_uk_spi_income_support(
         quantiles=transport.quantiles,
         sign_uniforms=transport.sign_uniforms,
     )
+    dominant_draw_receipt = None
+    if dominant_draw_rule is not None:
+        # A leaf drawn at identity uniforms carries nothing of the twin, so a
+        # copy whose draw there holds most of its clone's mass of the leaf is
+        # drawn again at new identity uniforms (microcosm#1765). The band
+        # carriers' leaves are drawn again from the band pool below, so the
+        # rule leaves them out; the transport receipt keeps the first
+        # uniforms.
+        recipient_band_carrier = (
+            person.loc[spi_people, SPI_INCOME_BAND_CARRIER_COLUMN]
+            .astype(bool)
+            .to_numpy()
+            if SPI_INCOME_BAND_CARRIER_COLUMN in person.columns
+            else np.zeros(int(spi_people.sum()), dtype=bool)
+        )
+        stage1_draws, dominant_draw_receipt = redraw_dominant_identity_draws(
+            stage1_draws,
+            redraw=partial(_redraw_stage1_rows, stage1, encoded_recipient),
+            quantiles=transport.quantiles,
+            sign_uniforms=transport.sign_uniforms,
+            identities=recipient_identities,
+            weights=_person_household_weights(person, household).to_numpy(
+                dtype=np.float64
+            )[recipient_rows],
+            sources=recipient_sources,
+            clones=_person_geographic_clones(person, household)[recipient_rows],
+            eligible=~recipient_band_carrier,
+            seed=seed,
+            rule=dominant_draw_rule,
+            counted=recipient_counted,
+        )
     # Nothing draws from the stage-1 forests again, so they are freed before
     # stage 2 is fitted.
     stage1_evidence = _fit_gate_evidence(
@@ -2034,6 +2215,9 @@ def impute_uk_spi_income_support(
     # Non-ISA interest is the stage-1 taxable draw; ISA interest is the stage-2
     # draw beside it (microcosm#1360).
     person.loc[spi_people, "savings_interest_income"] = taxable_interest_draw
+    employed_income_floor = _employed_income_floor_receipt(
+        person, household, spi_people=spi_people
+    )
     person = derive_hmrc_income_auxiliaries(person, row_mask=spi_people)
     person = _move_losses_brought_forward_to_loss_relief(person, spi_people=spi_people)
     person = _refresh_disability_derived_inputs(person, spi_people=spi_people)
@@ -2094,7 +2278,9 @@ def impute_uk_spi_income_support(
         pension_coherence=pension_coherence,
         employment_pay_floor=pay_floor_receipt,
         gift_anchor=gift_anchor,
+        employed_income_floor=employed_income_floor,
         donor_frame=donor_frame_receipt,
+        dominant_draw_redraw=dominant_draw_receipt,
         gate_outcomes={
             **gate_outcomes(SPI_DONOR_FIT_NAME, stage1_evidence),
             **pooled_gate_outcomes(SPI_TRANSPORT_FIT_NAME, reference_evidence),
@@ -2118,6 +2304,7 @@ def impute_uk_spi_income_support(
             if stage1_level_columns
             else None
         ),
+        geographic_fold=geographic_fold,
     )
 
 
@@ -2303,7 +2490,7 @@ def _resample_band_donor_leaves(
     total income (TEI + TII) held nominal. The bands are the calibration
     year's Table 2.5 bands and the reserved weights are that year's taxpayer
     counts, so membership is asserted on the uprated amount, not on the
-    tape's 2022-23 nominal one. The pool narrows to the carrier's region when
+    tape's own nominal one. The pool narrows to the carrier's region when
     that regional pool holds at least ``regional_pool_minimum`` records. With
     ``age_pool_minimum`` the band pool first narrows to the records in the
     carrier's published SPI age band (composites, which carry none, never
@@ -2546,7 +2733,7 @@ def _resample_band_donor_leaves(
         "draw_key": key_column,
         "weighting": "FACT",
         "with_replacement": True,
-        "total_income_basis": "published TEI + TII, 2022-23 terms",
+        "total_income_basis": f"published TEI + TII, {SPI_DONOR_VINTAGE} terms",
         "bands": band_rows,
     }
     return person, receipt
@@ -2561,7 +2748,7 @@ def _spi_income_uprating_factors(
     ``rebased_columns`` names the savings columns rebase_spi_donor_savings
     moved to 2023-24, which grow on the OBR's savings path from there; a
     savings column it left as it was (a tape that does not gross) grows on
-    its engine index from 2022-23. None takes every rebased concept.
+    its engine index from the tape's year. None takes every rebased concept.
     """
     from policyengine_uk import CountryTaxBenefitSystem
 
@@ -2679,7 +2866,7 @@ def prepare_spi_donor_table(
     seed: int,
     age_model: SPIDonorAgeModel | None = None,
 ) -> pd.DataFrame:
-    """Prepare a raw SPI 2022-23 tape exactly as the income stage does.
+    """Prepare a raw SPI tape exactly as the income stage does.
 
     The band-donor stage shares this preparation so its propensity table and
     the income stage's band pools read the same ages, regions and leaves.
@@ -2740,14 +2927,15 @@ def spi_savings_rebase_published(
 
 
 #: The rebase bands the tape once on its income moved to 2023-24, the year the
-#: published bands describe: each income leaf at its 2022-23 to 2023-24 factor,
-#: each rebased column at its factor over all bands, and the rest of the
-#: published total held nominal, as the band donors' realised income is built.
-#: Its consumers band again on income uprated to the frame's year, so banding
-#: on 2022-23 income counted the band-edge migration twice (microcosm#1428
-#: review, finding 6). Moving each record's savings by its own band's factor
-#: has no fixed point: the band sets the factor and the factor the band, and on
-#: the production tape records kept changing band from pass to pass.
+#: published bands describe: each income leaf at its factor from the tape's
+#: year to 2023-24 (one, on the 2023-24 tape), each rebased column at its
+#: factor over all bands, and the rest of the published total held nominal, as
+#: the band donors' realised income is built. Its consumers band again on
+#: income uprated to the frame's year, so banding the 2022-23 tape on its own
+#: income counted the band-edge migration twice (microcosm#1428 review, finding
+#: 6). Moving each record's savings by its own band's factor has no fixed
+#: point: the band sets the factor and the factor the band, and on the
+#: production tape records kept changing band from pass to pass.
 
 
 #: The tape's gift leaves relieve income rather than add to it, so a record's
@@ -2813,10 +3001,10 @@ def rebase_spi_donor_savings(
     published 2023-24 amount over the tape's FACT-weighted amount for the
     taxpayers in the same range of total income, since Table 3.7 counts
     taxpayers only. The tape is banded once on its income moved to 2023-24
-    (``_realised_total_income``): each income leaf at its 2022-23 to 2023-24
-    factor (``income_factors``; none holds the leaves nominal) and each
-    rebased column at its factor over all bands, the published total over the
-    taxpayers' tape total. A taxpayer is a record the tape flags (TAXPAYER 1)
+    (``_realised_total_income``): each income leaf at its factor from the
+    tape's year to 2023-24 (``income_factors``; none holds the leaves
+    nominal) and each rebased column at its factor over all bands, the
+    published total over the taxpayers' tape total. A taxpayer is a record the tape flags (TAXPAYER 1)
     or one whose income crosses the first band's lower bound, the Personal
     Allowance, by 2023-24, so a saver who becomes a taxpayer is counted once;
     the factor over all bands counts the same taxpayers, finding the crossers
@@ -2844,7 +3032,7 @@ def rebase_spi_donor_savings(
         if flagged
         else np.zeros(len(donor), dtype=bool)
     )
-    band_2022 = (
+    band_on_tape = (
         np.searchsorted(
             edges, donor["total_income"].to_numpy(dtype=np.float64), side="right"
         )
@@ -2878,7 +3066,7 @@ def rebase_spi_donor_savings(
         )
         - 1
     )
-    first_crossed = ~tape_taxpayer & (band_2022 < 0) & (first >= 0)
+    first_crossed = ~tape_taxpayer & (band_on_tape < 0) & (first >= 0)
     first_taxpayer = tape_taxpayer | first_crossed if flagged else (first >= 0)
     for column, by_bound in published.items():
         values = donor[column].to_numpy(dtype=np.float64)
@@ -2910,7 +3098,7 @@ def rebase_spi_donor_savings(
 
     income = _realised_total_income(donor, donor, {**factors_in, **banding_factors})
     band = np.searchsorted(edges, income, side="right") - 1
-    crossed = ~tape_taxpayer & (band_2022 < 0) & (band >= 0)
+    crossed = ~tape_taxpayer & (band_on_tape < 0) & (band >= 0)
     taxpayer = tape_taxpayer | crossed if flagged else (band >= 0)
     band = np.where(taxpayer, np.clip(band, 0, None), band)
     for column, values in original.items():
@@ -2964,23 +3152,23 @@ def _prepare_spi_donor(
     production stages always pass the model the manifest declares.
     """
 
-    _require_columns(raw, SPI_DONOR_REQUIRED_COLUMNS, label="SPI 2022-23 donor")
+    _require_columns(raw, SPI_DONOR_REQUIRED_COLUMNS, label="SPI donor")
     numeric = pd.DataFrame(
         {
             column: pd.to_numeric(raw[column], errors="coerce")
             for column in SPI_DONOR_REQUIRED_COLUMNS
         }
     )
-    _require_finite_numeric(numeric, label="SPI 2022-23 donor")
+    _require_finite_numeric(numeric, label="SPI donor")
     if not (numeric["FACT"] > 0.0).all():
-        raise ValueError("SPI 2022-23 FACT weights must be strictly positive.")
+        raise ValueError("SPI FACT weights must be strictly positive.")
     sex = numeric["SEX"]
     if not sex.isin([0, 1, 2]).all():
-        raise ValueError("SPI 2022-23 SEX must contain only documented codes 0/1/2.")
+        raise ValueError("SPI SEX must contain only documented codes 0/1/2.")
     age_codes = numeric["AGERANGE"].astype(int)
     unknown_age = sorted(set(age_codes) - set(_SPI_AGE_RANGES))
     if unknown_age:
-        raise ValueError(f"SPI 2022-23 has unknown AGERANGE code(s): {unknown_age}.")
+        raise ValueError(f"SPI has unknown AGERANGE code(s): {unknown_age}.")
     rng = np.random.default_rng(seed)
     gender = np.select((sex == 1, sex == 2), ("MALE", "FEMALE"), default="UNKNOWN")
     age_draw_receipt: list[dict[str, object]] | None = None
@@ -3087,7 +3275,7 @@ def _prepare_spi_donor(
     donor.attrs["property_finance_costs"] = _check_spi_property_finance_costs(numeric)
     _require_finite_numeric(
         donor[["age", "FACT", *SPI_INCOME_QRF_OUTPUT_COLUMNS]],
-        label="SPI 2022-23 derived donor",
+        label="SPI derived donor",
     )
     nonnegative_outputs = [
         column
@@ -3095,9 +3283,7 @@ def _prepare_spi_donor(
         if column != SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN
     ]
     if (donor[nonnegative_outputs].to_numpy(dtype=float) < 0.0).any():
-        raise ValueError(
-            "SPI 2022-23 non-negative donor outputs contain negative values."
-        )
+        raise ValueError("SPI non-negative donor outputs contain negative values.")
 
     # TI, TEI and TII remain source-validation fields only. The QRF draws the
     # documented leaves, and the synthetic aggregates are derived after every
@@ -3107,7 +3293,7 @@ def _prepare_spi_donor(
     if (ti_error > SPI_TI_IDENTITY_ABS_TOLERANCE_GBP).any():
         worst = float(ti_error.max())
         raise ValueError(
-            "SPI 2022-23 TI disagrees with the published TEI + TII identity; "
+            "SPI TI disagrees with the published TEI + TII identity; "
             f"worst absolute difference {worst:.6g} exceeds the reviewed "
             f"£{SPI_TI_IDENTITY_ABS_TOLERANCE_GBP:.0f} rounding tolerance."
         )
@@ -3118,7 +3304,7 @@ def _prepare_spi_donor(
 
 
 #: The tape's TAX_CRED carries the 20% basic-rate reduction on restricted
-#: residential finance costs (ITTOIA 2005 s. 274A; 2022-23) together with the
+#: residential finance costs (ITTOIA 2005 s. 274A; 2023-24) together with the
 #: other tax credits, so on landlords with restricted costs its median ratio
 #: to LLIR_RESTRICT_AMT_TOT sits at the relief rate. The band refuses a tape
 #: whose column means something else (microcosm#1106).
@@ -3132,7 +3318,7 @@ def _check_spi_property_finance_costs(numeric: pd.DataFrame) -> dict[str, object
     credits = numeric["TAX_CRED"].to_numpy(dtype=np.float64)
     weights = numeric["FACT"].to_numpy(dtype=np.float64)
     if (costs < 0.0).any():
-        raise ValueError("SPI 2022-23 LLIR_RESTRICT_AMT_TOT contains negative costs.")
+        raise ValueError("SPI LLIR_RESTRICT_AMT_TOT contains negative costs.")
     restricted = costs > 0.0
     low, high = SPI_PROPERTY_FINANCE_COST_RELIEF_RATIO_BOUNDS
     receipt: dict[str, object] = {
@@ -3153,7 +3339,7 @@ def _check_spi_property_finance_costs(numeric: pd.DataFrame) -> dict[str, object
     receipt["median_relief_ratio"] = ratio
     if not low <= ratio <= high:
         raise ValueError(
-            "SPI 2022-23 TAX_CRED does not carry the 20% finance-cost relief on "
+            "SPI TAX_CRED does not carry the 20% finance-cost relief on "
             f"LLIR_RESTRICT_AMT_TOT: median ratio {ratio:.4f} outside "
             f"[{low}, {high}]."
         )
@@ -3186,6 +3372,7 @@ def _validate_spi_source_leaf_reconciliation(numeric: pd.DataFrame) -> None:
     )
     derived = {"TEI": source_tei, "TII": source_tii, "TI": source_tei + source_tii}
     composite = numeric["AGERANGE"].eq(-1).to_numpy(dtype=bool)
+    slack = _spi_composite_clipped_term_slack(numeric)
     groups = {"ordinary": ~composite, "composite": composite}
     for group, mask in groups.items():
         if not mask.any():
@@ -3193,18 +3380,43 @@ def _validate_spi_source_leaf_reconciliation(numeric: pd.DataFrame) -> None:
         for field, tolerance in SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP[
             group
         ].items():
-            error = np.abs(
-                numeric.loc[mask, field].to_numpy(dtype=float)
-                - derived[field].loc[mask].to_numpy(dtype=float)
-            )
-            if (error > tolerance).any():
-                worst = float(error.max())
+            difference = numeric.loc[mask, field].to_numpy(dtype=float) - derived[
+                field
+            ].loc[mask].to_numpy(dtype=float)
+            clipped = group == "composite" and field in SPI_SOURCE_CLIPPED_TERM_FIELDS
+            upper = tolerance + (slack[mask] if clipped else 0.0)
+            # The refusal names no record's value (disclosure control).
+            if ((difference < -tolerance) | (difference > upper)).any():
+                envelope = f"£{tolerance:.0f}"
+                if clipped:
+                    envelope += ", and above the formula the clipped terms' slack"
                 raise ValueError(
-                    "SPI 2022-23 source-leaf reconciliation failed for "
-                    f"{group} {field}; worst absolute difference {worst:.6g} "
-                    f"exceeds the reviewed £{tolerance:.0f} PUT anonymization "
-                    "envelope."
+                    f"SPI source-leaf reconciliation failed for {group} {field}: "
+                    "a record lies outside the reviewed PUT anonymization "
+                    f"envelope ({envelope})."
                 )
+
+
+def _spi_composite_clipped_term_slack(numeric: pd.DataFrame) -> np.ndarray:
+    """SPI_SOURCE_COMPOSITE_CLIPPED_TERM_SLACK from each record's own leaves.
+
+    Averaged over a composite's records, max(0, x) exceeds max(0, the
+    average of x) by the smaller of x's averaged positive and negative parts.
+    For pay, x = PAY + EPB - EXPS, whose parts PAY + EPB and EXPS bound; for
+    trade, x = PROFITS - CAPALL - LOSSBF, whose parts PROFITS and CAPALL +
+    LOSSBF bound where no member carries a net balancing charge (a negative
+    CAPALL). The composite's leaves are those averages.
+    """
+
+    def column(name: str) -> np.ndarray:
+        return numeric[name].to_numpy(dtype=float)
+
+    pay = np.minimum(column("PAY") + column("EPB"), column("EXPS"))
+    trade = np.minimum(
+        np.maximum(column("PROFITS"), 0.0),
+        np.maximum(column("CAPALL"), 0.0) + column("LOSSBF"),
+    )
+    return np.maximum(pay, 0.0) + np.maximum(trade, 0.0)
 
 
 def _seed_frs_hmrc_auxiliary_leaves(
@@ -3245,6 +3457,77 @@ def _derive_policyengine_employment_input(
         result["employment_income"] = 0.0
     result.loc[spi_people, "employment_income"] = employment
     return result
+
+
+def _hmrc_employed_income_before_floor(numeric: pd.DataFrame) -> np.ndarray:
+    """The HMRC employed-income identity over its leaves, before its floor."""
+
+    return (
+        np.maximum(
+            numeric[SPI_HMRC_PAY_COLUMN]
+            + numeric[SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN]
+            - numeric[SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN],
+            0.0,
+        )
+        + numeric[SPI_HMRC_INCAPACITY_BENEFIT_INCOME_COLUMN]
+        + numeric[SPI_HMRC_OTHER_SOCIAL_SECURITY_INCOME_COLUMN]
+        + numeric[SPI_HMRC_TAXABLE_TERMINATION_PAY_COLUMN]
+        + numeric[SPI_HMRC_UNEMPLOYMENT_BENEFIT_INCOME_COLUMN]
+        + numeric[SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN]
+    ).to_numpy(dtype=float)
+
+
+def hmrc_employed_income_floored(
+    person: pd.DataFrame,
+    *,
+    row_mask: pd.Series | np.ndarray | None = None,
+) -> np.ndarray:
+    """Which rows' employed income :func:`derive_hmrc_income_auxiliaries` floors.
+
+    One boolean per row of ``person``: true on a selected row whose
+    employed-income identity is below zero before the floor, which only a
+    negative miscellaneous employment leaf can make (microcosm#931).
+    """
+
+    _require_columns(
+        person, SPI_HMRC_EMPLOYED_INCOME_LEAF_COLUMNS, label="HMRC employed income"
+    )
+    mask = _hmrc_auxiliary_row_mask(person, row_mask)
+    numeric = person.loc[mask, list(SPI_HMRC_EMPLOYED_INCOME_LEAF_COLUMNS)].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    _require_finite_numeric(numeric, label="HMRC employed income leaves")
+    floored = np.zeros(len(person), dtype=bool)
+    floored[mask] = _hmrc_employed_income_before_floor(numeric) < 0.0
+    return floored
+
+
+def _employed_income_floor_receipt(
+    person: pd.DataFrame, household: pd.DataFrame, *, spi_people: pd.Series
+) -> dict[str, object]:
+    """The employed-income floor on the SPI rows, as the receipts count.
+
+    The distinct source households among geographic clone 0's rows whose
+    identity the floor lifts to zero, rounded (``receipt_counts``): a count
+    of one or two is "<3", and no row's value is given (microcosm#931).
+    """
+
+    floored = hmrc_employed_income_floored(person, row_mask=spi_people)
+    tables = {"person": person, "household": household}
+    sources = record_source_households(tables, "person", stage="The SPI income stage")
+    counted = record_clone_zero_rows(tables, "person")
+    return {
+        "rule": (
+            "hmrc_spi_employed_income is the employed-income identity floored at "
+            "zero, which only a negative miscellaneous employment leaf can take "
+            "below it"
+        ),
+        "floored": {
+            "source_households": rounded_count(
+                distinct_count(sources, floored & counted)
+            )
+        },
+    }
 
 
 def derive_hmrc_income_auxiliaries(
@@ -3296,19 +3579,11 @@ def derive_hmrc_income_auxiliaries(
     # Taxable interest is the non-ISA interest the producer stores
     # (microcosm#1360), held non-negative with the other leaves above.
     taxable_interest = numeric["savings_interest_income"]
-    employed_income = (
-        np.maximum(
-            numeric[SPI_HMRC_PAY_COLUMN]
-            + numeric[SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN]
-            - numeric[SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN],
-            0.0,
-        )
-        + numeric[SPI_HMRC_INCAPACITY_BENEFIT_INCOME_COLUMN]
-        + numeric[SPI_HMRC_OTHER_SOCIAL_SECURITY_INCOME_COLUMN]
-        + numeric[SPI_HMRC_TAXABLE_TERMINATION_PAY_COLUMN]
-        + numeric[SPI_HMRC_UNEMPLOYMENT_BENEFIT_INCOME_COLUMN]
-        + numeric[SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN]
-    ).to_numpy(dtype=float)
+    # The miscellaneous employment leaf may be negative, as the tape's MOTHINC
+    # is on a few records, and can take the identity below zero; employed
+    # income is floored at zero there, as the stage declares it non-negative,
+    # and the earned and assessable totals add the floored value (microcosm#931).
+    employed_income = np.maximum(_hmrc_employed_income_before_floor(numeric), 0.0)
     total_earned = (
         employed_income
         + numeric[SPI_HMRC_OTHER_INCOME_COLUMN]
@@ -3381,10 +3656,11 @@ def _forest_inputs(person: pd.DataFrame, household: pd.DataFrame) -> pd.DataFram
     """What the reference and stage-2 forests read of each person, one row each.
 
     The columns their predictors derive from, the reference rows' rule, and
-    both forests' targets: a record's geographic clones fold where they
-    agree on these (microcosm#931). The stage's later steps derive the fit
-    frames from them deterministically, so clones that agree here agree
-    there.
+    both forests' targets. The forests train on geographic clone 0's rows
+    (microcosm#1815), and the stage's receipt counts the records whose
+    clones differ on these (microcosm#931). The stage's later steps derive
+    the fit frames from them deterministically, so clones that agree here
+    agree there.
     """
 
     columns = [
@@ -3410,6 +3686,40 @@ def _forest_inputs(person: pd.DataFrame, household: pd.DataFrame) -> pd.DataFram
         .reset_index(drop=True)
         .assign(household_region=person["person_household_id"].map(region).to_numpy())
     )
+
+
+def _folded_twin_identities(
+    identities: np.ndarray, representative: np.ndarray, recipients: np.ndarray
+) -> np.ndarray:
+    """Each recipient's twin as the training rows hold it.
+
+    ``identities`` is every person's transport key, ``representative`` the
+    map of each selected row to the row its survey record trains on, which
+    is geographic clone 0's (-1 off the selection, and where clone 0 holds
+    no training row of the record), and ``recipients`` the recipients' keys,
+    each its own twin's. A twin in a later clone is held by clone 0's row of
+    its record, so its key reads as that row's; every other key is returned
+    as it is. Without geographic clones every training row is its own, so
+    the recipients' keys come back unchanged (microcosm#931,
+    microcosm#1815).
+    """
+
+    rows = np.flatnonzero(representative >= 0)
+    folded = rows[representative[rows] != rows]
+    recipients = np.asarray(recipients)
+    if not folded.size:
+        return recipients
+    held = pd.Index(identities[folded])
+    if not held.is_unique:
+        raise ValueError(
+            "The SPI income forests' folded training rows repeat a transport "
+            "key, so a copy's twin would be ambiguous."
+        )
+    position = held.get_indexer(recipients)
+    twins = recipients.copy()
+    found = position >= 0
+    twins[found] = identities[representative[folded[position[found]]]]
+    return twins
 
 
 def _person_predictors(
@@ -3553,12 +3863,10 @@ def _validate_spi_bridge_codes(numeric: pd.DataFrame) -> None:
     ):
         values = numeric[column].to_numpy(dtype=np.float64)
         if (values != np.round(values)).any():
-            raise ValueError(f"SPI 2022-23 {column} must hold integer codes.")
+            raise ValueError(f"SPI {column} must hold integer codes.")
         unknown = sorted(set(values.astype(int).tolist()) - allowed)
         if unknown:
-            raise ValueError(
-                f"SPI 2022-23 {column} has undocumented code(s): {unknown}."
-            )
+            raise ValueError(f"SPI {column} has undocumented code(s): {unknown}.")
 
 
 def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str, Any]:
@@ -3566,7 +3874,12 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
 
     Weighted shares over the whole tape; the leaf-defined main source must
     agree with the published MAINSRCE code on at least
-    :data:`SPI_MAIN_SOURCE_MINIMUM_AGREEMENT` of the classified weight.
+    :data:`SPI_MAIN_SOURCE_MINIMUM_AGREEMENT` of the classified weight, less
+    the State-Pension-led records (:data:`SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE`)
+    that HMRC codes other, as its rule for the State Pension gives them
+    (:data:`SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE`). The
+    State-Pension-led records HMRC codes otherwise stay in. The receipt gives
+    the State-Pension-led share, the excused share and how HMRC codes them.
     """
 
     fact = numeric["FACT"].to_numpy(dtype=np.float64)
@@ -3576,7 +3889,16 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
     )
     classified = codes != -1
     derived = donor["main_source"].to_numpy()
-    agree = (derived == published) & classified
+    state_pension_led = (derived == "pension") & (
+        donor["private_pension_income"].to_numpy(dtype=np.float64) <= 0.0
+    )
+    excused = (
+        classified
+        & state_pension_led
+        & (published == SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE)
+    )
+    validated = classified & ~excused
+    agree = (derived == published) & validated
 
     def share(mask: np.ndarray, within: np.ndarray) -> float | None:
         denominator = float(fact[within].sum())
@@ -3585,14 +3907,19 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
         return float(fact[mask & within].sum() / denominator)
 
     by_code = {}
+    led_codes = {}
     for code in sorted(set(codes.tolist())):
         rows = codes == code
         by_code[SPI_MAINSRCE_CODE_LABELS[int(code)]] = {
             "code": int(code),
             "weighted_share": share(rows, np.ones(len(codes), dtype=bool)),
-            "agreement": share(agree, rows) if code != -1 else None,
+            "agreement": share(agree, rows & validated) if code != -1 else None,
         }
-    overall = share(agree, classified)
+        if code != -1:
+            led_codes[SPI_MAINSRCE_CODE_LABELS[int(code)]] = share(
+                rows, state_pension_led & classified
+            )
+    overall = share(agree, validated)
     pay = numeric["PAY"].to_numpy(dtype=np.float64) > 0.0
     profits = numeric["PROFITS"].to_numpy(dtype=np.float64) > 0.0
     seinc = numeric["SEINC_NUM"].astype(int).to_numpy() == 1
@@ -3610,6 +3937,15 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
             "minimum_agreement": SPI_MAIN_SOURCE_MINIMUM_AGREEMENT,
             "weighted_agreement": overall,
             "by_published_code": by_code,
+            "state_pension_led": {
+                "rule": SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE,
+                "excused_when_published_as": (
+                    SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE
+                ),
+                "classified_weighted_share": share(state_pension_led, classified),
+                "excused_weighted_share": share(excused, classified),
+                "published_code_shares": led_codes,
+            },
         },
         "has_pay": {
             "definition": "employment_income > 0",
@@ -3634,7 +3970,8 @@ def _spi_bridge_receipt(numeric: pd.DataFrame, donor: pd.DataFrame) -> dict[str,
     if overall is not None and overall < SPI_MAIN_SOURCE_MINIMUM_AGREEMENT:
         raise ValueError(
             "the leaf-defined main source no longer translates the published "
-            f"MAINSRCE code: weighted agreement {overall:.4f} is below "
+            f"MAINSRCE code: weighted agreement {overall:.4f}, less the "
+            "State-Pension-led records HMRC codes other, is below "
             f"{SPI_MAIN_SOURCE_MINIMUM_AGREEMENT}."
         )
     return receipt
@@ -3883,9 +4220,11 @@ def _spi_pension_coherence(
 #: columns are nominal, as their uprating mapping (None) keeps them.
 SPI_GIFT_ANCHOR_COLUMNS = ("gift_aid", "charitable_investment_gifts")
 SPI_GIFT_ANCHOR_BASIS = (
-    "each column's total over the drawn copies at the stage's household "
-    "weights equals the prepared tape's FACT-weighted total; a column the "
-    "tape or the copies carry none of is left as drawn"
+    "within each geographic clone, each column's total over the clone's drawn "
+    "copies, at the clone count times the stage's household weights, equals "
+    "the prepared tape's FACT-weighted total; a column the tape or the clone's "
+    "copies carry none of is left as drawn; the factors given are geographic "
+    "clone 0's"
 )
 
 
@@ -3898,29 +4237,87 @@ def _anchor_spi_gifts_to_tape(
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Scale the copies' gift leaves to the tape's FACT-weighted totals.
 
-    The receipt records each column's factor only, never a total or a count.
+    Each geographic clone's copies are scaled on their own, at the weights of
+    a one-clone spine (the clone count times the stage's), so every clone
+    carries the tape's total as a one-clone spine does and clone 0's values
+    do not depend on the other clones' draws (microcosm#1815). A frame of
+    one clone, with or without the clone index, is scaled as before.
+
+    The receipt records each column's factor only, clone 0's, never a total
+    or a count.
     """
 
     weights = _person_household_weights(person, household).to_numpy(dtype=np.float64)
     rows = spi_people.reindex(person.index).fillna(False).to_numpy(dtype=bool)
     fact = donor["FACT"].to_numpy(dtype=np.float64)
+    strata = clone_strata(
+        {"person": person, "household": household},
+        "person",
+        stage="The SPI income stage",
+    )
     factors: dict[str, float] = {}
     for column in SPI_GIFT_ANCHOR_COLUMNS:
         tape = float((fact * donor[column].to_numpy(dtype=np.float64)).sum())
         values = person[column].to_numpy(dtype=np.float64, copy=True)
-        drawn = float((weights[rows] * values[rows]).sum())
-        if tape <= 0.0 or drawn <= 0.0:
-            factors[column] = 1.0
-            continue
-        factor = tape / drawn
-        values[rows] = values[rows] * factor
-        person[column] = values
-        factors[column] = factor
+        clone_factors: list[float] = []
+        scaled = False
+        for stratum in strata:
+            copies = stratum.rows[rows[stratum.rows]]
+            drawn = float(
+                (weights[copies] * stratum.weight_factor * values[copies]).sum()
+            )
+            if tape <= 0.0 or drawn <= 0.0:
+                clone_factors.append(1.0)
+                continue
+            factor = tape / drawn
+            values[copies] = values[copies] * factor
+            clone_factors.append(factor)
+            scaled = True
+        if scaled:
+            person[column] = values
+        factors[column] = clone_factors[0]
     return person, {
         "columns": list(SPI_GIFT_ANCHOR_COLUMNS),
         "basis": SPI_GIFT_ANCHOR_BASIS,
         "factors": factors,
     }
+
+
+def _redraw_stage1_rows(
+    forest: Any,
+    encoded: pd.DataFrame,
+    rows: np.ndarray,
+    quantiles: Mapping[str, np.ndarray],
+    sign_uniforms: Mapping[str, np.ndarray],
+) -> pd.DataFrame:
+    """Draw the recipients ``rows`` selects through ``forest`` again, at the
+    uniforms given for them, in their order."""
+
+    return forest.predict_from_uniforms(
+        encoded.iloc[np.flatnonzero(rows)],
+        quantiles=dict(quantiles),
+        sign_uniforms=dict(sign_uniforms),
+    )
+
+
+def _person_geographic_clones(
+    person: pd.DataFrame,
+    household: pd.DataFrame,
+) -> np.ndarray:
+    """Each person's geographic clone: its household's clone index, or 0 on
+    a household table without the column (one clone, microcosm#931)."""
+
+    column = ladder_clone_index_column("household")
+    if column not in household.columns:
+        return np.zeros(len(person), dtype=np.int64)
+    mapped = person["person_household_id"].map(
+        household.set_index("household_id")[column]
+    )
+    if mapped.isna().any():
+        raise ValueError(
+            "Every person needs a household on the frame to read its geographic clone."
+        )
+    return mapped.to_numpy(dtype=np.int64)
 
 
 def _person_household_weights(
@@ -4008,7 +4405,7 @@ def _assert_verified_spi_donor_current(identity: VerifiedSPIDonorIdentity) -> No
         )
     if _spi_donor_fingerprint(identity.path) != identity.fingerprint:
         raise RuntimeError(
-            "SPI 2022-23 donor changed after identity verification; refusing "
+            "SPI donor changed after identity verification; refusing "
             "to parse bytes not bound to the reviewed SHA-256."
         )
 
@@ -4139,8 +4536,13 @@ def _refresh_carer_link(
         )
         .to_numpy()
     )
+    # The FRS channel holds every geographic clone of each survey household,
+    # so the share's households are counted as true sources (microcosm#931).
     share = frs_disability.carer_link_share(
-        person.loc[~channel], weights=weights[~channel], min_hours=float(min_hours)
+        person.loc[~channel],
+        weights=weights[~channel],
+        min_hours=float(min_hours),
+        support_keys=sources[~channel],
     )
     link, evidence = frs_disability.derive_carer_link(
         person.loc[channel],
@@ -4148,6 +4550,11 @@ def _refresh_carer_link(
         min_hours=float(min_hours),
         share=share,
         support_keys=sources[channel],
+        # The evidence counts the channel's carers in true source households
+        # among geographic clone 0's rows (microcosm#931).
+        counted=record_clone_zero_rows(
+            {"person": person, "household": household}, "person"
+        )[channel],
     )
     before = person.loc[channel, column].to_numpy(dtype=bool)
     changed = sources[channel][before != link]
@@ -4585,7 +4992,10 @@ __all__ = [
     "SPI_INCOME_BAND_LOWER_BOUND_COLUMN",
     "load_spi_employment_pay_floor",
     "prepare_spi_donor_table",
+    "SPI_SOURCE_CLIPPED_TERM_FIELDS",
+    "SPI_SOURCE_COMPOSITE_CLIPPED_TERM_SLACK",
     "SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP",
+    "SPI_SOURCE_LEAF_RECONCILIATION_RATIONALE",
     "SPI_SOURCE_TEI_FORMULA",
     "SPI_SOURCE_TII_FORMULA",
     "SPI_SOURCE_TI_FORMULA",
@@ -4596,6 +5006,8 @@ __all__ = [
     "SPI_MAINSRCE_CODES",
     "SPI_MAIN_SOURCE_LEVELS",
     "SPI_MAIN_SOURCE_MINIMUM_AGREEMENT",
+    "SPI_MAIN_SOURCE_STATE_PENSION_LED_EXCUSED_SOURCE",
+    "SPI_MAIN_SOURCE_STATE_PENSION_LED_RULE",
     "SPI_RECIPIENT_INCOME_RULE",
     "SPI_RECIPIENT_UNEARNED_INCOME_FLOOR_GBP",
     "SPI_STAGE1_ANALOGUE_COLUMNS",
@@ -4605,6 +5017,8 @@ __all__ = [
     "VerifiedSPIDonorIdentity",
     "assert_frs_hmrc_auxiliary_crosswalk_available",
     "derive_hmrc_income_auxiliaries",
+    "hmrc_employed_income_floored",
     "impute_uk_spi_income_support",
+    "read_spi_donor_tape",
     "verify_spi_donor_identity",
 ]

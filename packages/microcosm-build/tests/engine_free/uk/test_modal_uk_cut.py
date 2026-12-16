@@ -5,14 +5,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-
-from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
 
 ROOT = Path(__file__).resolve().parents[5]
 
@@ -36,23 +33,43 @@ def _load_app(monkeypatch, tool="modal_uk_cut.py"):
     return module, stub
 
 
-def test_a_deliberate_run_passes_the_registry_variable(monkeypatch):
+#: The retired UK report-signing variable, which no run sends any more.
+RETIRED_SIGNING_KEY_VARIABLE = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+
+
+def test_a_deliberate_run_sends_only_the_hub_token(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-test")
+    monkeypatch.setenv(RETIRED_SIGNING_KEY_VARIABLE, "key-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     module, stub = _load_app(monkeypatch)
-    assert module.registry.UK_GATE_SIGNING_KEY_ENV == UK_GATE_SIGNING_KEY_ENV
-    stub.Secret.from_dict.assert_called_once_with(
-        {"HF_TOKEN": "hf-test", UK_GATE_SIGNING_KEY_ENV: "key-test"}
-    )
+    stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
     assert module.cut.modal_options["secrets"] == [stub.Secret.from_dict.return_value]
+
+
+def test_planning_asks_for_no_signing_key(monkeypatch, capsys):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.delenv(RETIRED_SIGNING_KEY_VARIABLE, raising=False)
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    assert module.plan("a" * 40, "t") == []
+    assert "missing credentials: none" in capsys.readouterr().out
+
+
+def test_the_image_carries_no_local_file(monkeypatch):
+    """No signing-key registry rides into the container any more."""
+
+    _, stub = _load_app(monkeypatch)
+    assert not [
+        entry for entry in stub.mock_calls if entry[0].endswith("add_local_file")
+    ]
 
 
 def test_without_the_opt_in_no_credential_is_attached(monkeypatch):
     """modal run sends an app's secrets before its entrypoint runs."""
 
     monkeypatch.setenv("HF_TOKEN", "hf-test")
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-test")
     monkeypatch.delenv("MICROCOSM_UK_CUT_MODAL_RUN", raising=False)
     module, stub = _load_app(monkeypatch)
     stub.Secret.from_dict.assert_not_called()
@@ -98,14 +115,13 @@ def _launching_minimum():
 
 
 def test_planning_contacts_no_modal_service(monkeypatch, capsys):
-    monkeypatch.setenv("HF_TOKEN", "hf-test")
-    monkeypatch.delenv(UK_GATE_SIGNING_KEY_ENV, raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
     module, stub = _load_app(monkeypatch)
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
     stub.reset_mock()
-    assert module.plan("a" * 40, "t") == [UK_GATE_SIGNING_KEY_ENV]
+    assert module.plan("a" * 40, "t") == ["HF_TOKEN"]
     assert stub.mock_calls == []
     assert "missing credentials" in capsys.readouterr().out
 
@@ -149,28 +165,6 @@ def _load_us_plan(monkeypatch):
     return module
 
 
-def test_the_image_carries_the_registry_for_the_container(monkeypatch):
-    module, stub = _load_app(monkeypatch)
-    # The registry's copy is the last step, called on the image the emitter's
-    # install returns: Modal refuses build steps after a local file.
-    added = [
-        entry
-        for entry in stub.mock_calls
-        if entry[0]
-        == (
-            "Image.debian_slim().apt_install().run_commands().pip_install()"
-            ".env().run_commands().add_local_file"
-        )
-    ]
-    assert [entry.args for entry in added] == [
-        (str(module.REGISTRY_SOURCE), module.REGISTRY_REMOTE)
-    ]
-    assert _image_chain(stub)[-1][0] == "add_local_file"
-    assert module.REGISTRY_SOURCE.is_file()
-    # Modal places the app module in /root, beside the registry's copy.
-    assert Path(module.REGISTRY_REMOTE).parent == Path("/root")
-
-
 def test_the_image_trusts_no_compromised_certificate_authority(monkeypatch):
     """As the US Modal image does, before anything is downloaded.
 
@@ -189,7 +183,6 @@ def test_the_image_trusts_no_compromised_certificate_authority(monkeypatch):
         "pip_install",
         "env",
         "run_commands",
-        "add_local_file",
     ]
     assert "ca-certificates" in chain[1][1]
     assert chain[2][1] == (us_plan.image_pip_bootstrap_command(),)
@@ -335,17 +328,6 @@ def test_the_plan_accepts_a_commit_the_image_emitter_satisfies(
     module.plan("a" * 40, "t")
 
 
-def test_the_registry_loads_from_a_bare_copy(monkeypatch, tmp_path):
-    """In the container only the copied file exists, with no microcosm."""
-
-    module, _ = _load_app(monkeypatch)
-    copy = tmp_path / "gate_signing_keys.py"
-    shutil.copyfile(module.REGISTRY_SOURCE, copy)
-    loaded = module.load_gate_signing_keys(copy)
-    assert loaded.UK_GATE_SIGNING_KEY_ENV == UK_GATE_SIGNING_KEY_ENV
-    assert set(loaded.UK_GATE_SIGNING_KEYS) == set(module.registry.UK_GATE_SIGNING_KEYS)
-
-
 def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
@@ -357,7 +339,6 @@ def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch)
 def test_missing_credentials_are_asked_for_one_command(monkeypatch):
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     monkeypatch.delenv("HF_TOKEN", raising=False)
-    monkeypatch.delenv(UK_GATE_SIGNING_KEY_ENV, raising=False)
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
@@ -369,7 +350,6 @@ def test_missing_credentials_are_asked_for_one_command(monkeypatch):
 
 def test_the_container_syncs_without_credentials(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-test")
     module, _ = _load_app(monkeypatch)
     synced, ran = [], []
     monkeypatch.setattr(
@@ -384,9 +364,8 @@ def test_the_container_syncs_without_credentials(monkeypatch):
     )
     assert module.cut("a" * 40, "t", False, []) == 0
     sync_env = next(env for argv, env in synced if argv[:2] == ["uv", "sync"])
-    assert "HF_TOKEN" not in sync_env and UK_GATE_SIGNING_KEY_ENV not in sync_env
+    assert "HF_TOKEN" not in sync_env
     assert ran[0]["HF_TOKEN"] == "hf-test"
-    assert ran[0][UK_GATE_SIGNING_KEY_ENV] == "key-test"
 
 
 CHRONICLE = "modal_rebuild_uk_chronicle_artifact.py"

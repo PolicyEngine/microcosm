@@ -27,7 +27,7 @@ def _package_copy(tmp_path: Path, country: str) -> Path:
     return root
 
 
-@pytest.mark.parametrize("country", ["uk", "be", "am", "nz"])
+@pytest.mark.parametrize("country", ["uk", "be", "am", "ca", "nz"])
 def test_the_narrow_loader_returns_the_full_loaders_manifest(country) -> None:
     assert load_gates_manifest(country) == load_country_spec(country).gates
 

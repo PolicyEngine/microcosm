@@ -10,32 +10,34 @@ import numpy as np
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.frame import Frame, MassChange
-from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
 
 from . import receipt_counts
 from .frs_release import resolve_uk_year_rule
-from .frs_spine import WEEKS_IN_YEAR
 from .national_frame import uk_time_period
 from .spi_support import SPI_SYNTHETIC_SUPPORT_CHANNEL
 from .state_pension_split import (
+    STATE_PENSION_SPLIT_COLUMNS,
+    STATE_PENSION_SPLIT_PAIR,
     STATE_PENSION_SPLIT_SALT,
     STATE_PENSION_SPLIT_SEED,
+    STATE_PENSION_SPLIT_TYPE,
+    STATE_PENSION_TYPES,
     refuse_state_pension_components,
     split_state_pension,
 )
-from .terminal_gates import STATE_PENSION_COPY_KEY, STATE_PENSION_SPLIT_COLUMNS
+from .terminal_gates import STATE_PENSION_COPY_KEY
+from .weekly_annualisation import WEEKS_IN_YEAR
 
 STAGE = "state_pension_split"
 TYPE = "state_pension_type"
 REPORT = "state_pension_reported"
 REPORT_EXCLUDING_AGE_ADDITION = "state_pension_reported_excluding_age_addition"
-PREDICTORS = (TYPE, REPORT_EXCLUDING_AGE_ADDITION, *STATE_PENSION_SPLIT_COLUMNS)
+PREDICTORS = (TYPE, REPORT_EXCLUDING_AGE_ADDITION, *STATE_PENSION_SPLIT_PAIR)
 YEAR_RULE = "survey_year"
 MASS_REASON = (
     "State Pension split stored on the source spine: household weights pass "
     "through unchanged and total household mass is conserved."
 )
-_PENSION_TYPES = ("BASIC", "NEW", "NONE")
 # DWP State Pension age bands use the spine's age and gender columns, with
 # under-66 support kept as its own band.
 _AGE_EDGES = (66, 70, 75, 80, 85, 90)
@@ -149,6 +151,10 @@ def _check_pair(
                 | (zero & ((share32 != 0) | (addon32 != 0))),
                 "a pair outside the model's feasibility tolerance",
             ),
+            (
+                at_or_above & (addon32 != np.maximum(w32 - cap, 0).astype(np.float32)),
+                "an amount other than the engine's default add-on at or above the cap",
+            ),
         )
     for invalid, reason in checks:
         if invalid.any():
@@ -172,7 +178,7 @@ def _diagnostics(
     )
     age_band = np.asarray(_AGE_BANDS)[np.searchsorted(_AGE_EDGES, age, side="right")]
     cells: dict[str, dict[str, object]] = {}
-    for kind in _PENSION_TYPES:
+    for kind in STATE_PENSION_TYPES:
         group = positive & (names == kind)
         total = float(weights[group].sum())
         keys = []
@@ -208,6 +214,24 @@ def _diagnostics(
     return cells
 
 
+# An index wheel has no PEP 610 commit. Record each reviewed release's
+# source revision here when the UK engine and Core lock move together.
+_VERIFIED_UK_RELEASE_REVISIONS: dict[str, str] = {}
+
+
+def _split_engine_provenance() -> dict[str, object]:
+    from .spine_build import _rules_engine_provenance
+
+    engine = _rules_engine_provenance()
+    direct = engine.get("direct_install")
+    revision = (
+        direct.get("commit_id")
+        if isinstance(direct, dict)
+        else _VERIFIED_UK_RELEASE_REVISIONS.get(str(engine["version"]))
+    )
+    return {**engine, "verified_revision": revision}
+
+
 def _receipt(
     *,
     year: int,
@@ -223,10 +247,12 @@ def _receipt(
     sources: np.ndarray,
     fits: dict,
 ) -> dict[str, object]:
-    from .spine_build import _rules_engine_provenance
-
     basic = gb & (names == "BASIC") & (reported > 0) & (weights > 0)
     total = float(np.dot(weights[basic], reported[basic]))
+    denominator_support = receipt_counts.distinct_count(sources, basic, weights)
+    numerator_support = receipt_counts.distinct_count(
+        sources, basic & (addon > 0), weights
+    )
     spi_basic = basic & spi
     spi_total = float(np.dot(weights[spi_basic], reported[spi_basic]))
     spi_count = receipt_counts.distinct_count(sources, spi_basic, weights)
@@ -238,7 +264,7 @@ def _receipt(
     )
     return {
         "data_year": year,
-        "engine": _rules_engine_provenance(),
+        "engine": _split_engine_provenance(),
         "type_cap_report_sha256": hashlib.sha256(observed.tobytes()).hexdigest(),
         "seed": STATE_PENSION_SPLIT_SEED,
         "salt": STATE_PENSION_SPLIT_SALT,
@@ -260,9 +286,14 @@ def _receipt(
                 ("positive_report", (names == "NONE") & (reported > 0)),
             )
         },
-        "c_today": float(np.dot(weights[basic], addon[basic])) * WEEKS_IN_YEAR / total
-        if total
-        else 0.0,
+        "c_today_numerator_support": receipt_counts.support_band(numerator_support),
+        "c_today_denominator_support": receipt_counts.support_band(denominator_support),
+        "c_today": receipt_counts.small_cell_share(
+            float(np.dot(weights[basic], addon[basic])) * WEEKS_IN_YEAR / total
+            if total
+            else 0.0,
+            numerator_support,
+        ),
         "spi_clone_share": (
             receipt_counts.UK_WITHHELD
             if 0 < spi_count < receipt_counts.UK_DISCLOSURE_FLOOR
@@ -276,10 +307,10 @@ def _receipt(
 
 @dataclass
 class UKStatePensionSplitStageTransform:
-    """Store both engine defaults and retain an aggregate checkpoint receipt."""
+    """Store the engine defaults and fitted type with an aggregate receipt."""
 
     stage: SourceStageSpec
-    engine: PolicyEngineUKEngine
+    engine: object
     cap_reader: Callable[
         [np.ndarray, np.ndarray, int], tuple[np.ndarray, np.ndarray]
     ] = _read_caps
@@ -293,7 +324,7 @@ class UKStatePensionSplitStageTransform:
             self.stage.stage != STAGE
             or self.stage.grain != "person"
             or tuple(self.stage.outputs) != STATE_PENSION_SPLIT_COLUMNS
-            or tuple(self.stage.nonnegative_outputs) != STATE_PENSION_SPLIT_COLUMNS
+            or tuple(self.stage.nonnegative_outputs) != STATE_PENSION_SPLIT_PAIR
             or self.stage.rewrites
             or operations != _operation_parameters()
         ):
@@ -326,6 +357,8 @@ class UKStatePensionSplitStageTransform:
                 f"{STAGE} requires a complete, unique SPI lineage key at its slot."
             )
         answers = self.engine.materialize(frame, list(PREDICTORS), period)
+        if TYPE not in answers:
+            raise ValueError(f"{STAGE} received no State Pension type ({TYPE}).")
         arrays = [np.asarray(answers[name]) for name in PREDICTORS]
         for name, values in zip(PREDICTORS, arrays, strict=True):
             if values.shape != (len(person),):
@@ -333,7 +366,9 @@ class UKStatePensionSplitStageTransform:
         names, reported, share, addon = arrays
         if reported.dtype != np.dtype(np.float32):
             raise ValueError(f"{STAGE} requires the engine's float32 report.")
-        if not np.isin(names, _PENSION_TYPES).all():
+        if not all(
+            isinstance(name, str) and name in STATE_PENSION_TYPES for name in names
+        ):
             raise ValueError(f"{STAGE} received an unknown State Pension type.")
         pension_type = self.engine.enum_domain(TYPE).encode(names)
         cap, leaf = self.cap_reader(pension_type, names, year)
@@ -368,10 +403,9 @@ class UKStatePensionSplitStageTransform:
         result = frame.with_columns(
             "person",
             **{
-                name: values.astype(float)
-                for name, values in zip(
-                    STATE_PENSION_SPLIT_COLUMNS, (share, addon), strict=True
-                )
+                STATE_PENSION_SPLIT_PAIR[0]: share.astype(float),
+                STATE_PENSION_SPLIT_PAIR[1]: addon.astype(float),
+                STATE_PENSION_SPLIT_TYPE: names.astype(str),
             },
         )
         self.last_result = _receipt(
