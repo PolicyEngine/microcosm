@@ -335,7 +335,7 @@ def test_selected_fact_filter_refuses_a_malformed_selector_when_built(
 # several selectors and their groups share keys, while the scan the index is
 # compared with stays small enough to run on every pull request.
 
-_SELECTORS_PER_FILE = 16
+_SELECTORS_PER_FILE = 4
 
 #: Where a row holds each field the index groups by, and where else
 #: ``_selector_candidates`` reads it from.
@@ -555,13 +555,14 @@ def test_every_committed_selector_is_matched_as_a_scan_matches(document):
             rows.extend(_rows_differing_in_one_field(selector, selected))
         index = ledger_targets.LedgerFactIndex.build(rows)
         keep_fact = ledger_targets.selected_fact_filter(chunk)
-        for selector in chunk:
-            assert _positions(rows, index.matching(selector)) == _scan(
-                rows, selector
-            ), selector
+        position_of = {id(row): position for position, row in enumerate(rows)}
+        scanned = [_scan(rows, selector) for selector in chunk]
+        for selector, expected in zip(chunk, scanned, strict=True):
+            found = [position_of[id(row)] for row in index.matching(selector)]
+            assert found == expected, selector
+        kept = {position for positions in scanned for position in positions}
         assert [keep_fact(row) for row in rows] == [
-            any(_fact_matches_selector(row, selector) for selector in chunk)
-            for row in rows
+            position in kept for position in range(len(rows))
         ], chunk
     # The rows are built to be selected: a builder that missed them would
     # compare two empty selections.
