@@ -537,10 +537,17 @@ def test_command_replays_r2_take_up_in_order_before_checking_agi(
     assert report["seed"] == 42
 
 
-def _take_up_feed(tmp_path, *, medicaid=500, aptc=100, include_bronze=True):
-    """A natural California Medicaid row supplies the template for missing RI."""
+def _take_up_feed(
+    tmp_path, *, medicaid=500, aptc=100, include_bronze=True, district_bands=None
+):
+    """A natural California Medicaid row supplies the template for missing RI.
+
+    ``district_bands`` maps a district to its population: one ACS age band of
+    every age, which a run with the PUMA ladder needs (microcosm#2036).
+    """
     from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.fiscal_targets import (
+        US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID,
         US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
         US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
     )
@@ -607,6 +614,26 @@ def _take_up_feed(tmp_path, *, medicaid=500, aptc=100, include_bronze=True):
     )
     population["observed_measure"]["unit"] = "count"
     rows.append(population)
+    # A ladder run takes each district's population row from its ACS age
+    # bands as they nest in its state's age groups (microcosm#2036). Here one
+    # band holds every age, as the state's one group does.
+    for district, value in sorted((district_bands or {}).items()):
+        s0101 = f"census_acs.acs1_2024.s0101.congressional_district_age.{district:04d}"
+        band = facts._dynamic_ledger_fact(
+            source_record_id=f"{s0101}.all_ages.population",
+            source_name="census_acs",
+            measure_id="population",
+            value=value,
+            geography_level="congressional_district",
+            geography_id=f"5001900US{district:04d}",
+            groupby_dimension="age",
+            groupby_value_id="all_ages",
+            layout_record_set_id=s0101,
+            layout_record_set_spec_id=US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID,
+            universe_constraints=[{"variable": "age", "operator": ">=", "value": 0}],
+        )
+        band["observed_measure"]["unit"] = "count"
+        rows.append(band)
     record_set = "irs_soi.ty2022.historic_table_2.state_broad.ri"
     for measure, value, unit in (
         ("return_count", 500, "count"),
@@ -670,7 +697,9 @@ def test_take_up_targets_do_not_depend_on_the_rows_r2_adds(
     from test_support.microcosm_build import us_county_tier, us_population_tier
 
     release = check._release_tool()
-    feed = _take_up_feed(tmp_path, include_bronze=include_bronze)
+    feed = _take_up_feed(
+        tmp_path, include_bronze=include_bronze, district_bands={4401: 1_000}
+    )
     ladder = target_nesting.LadderPopulations(
         districts={4401: 1_000},
         counties={44007: 1_000},

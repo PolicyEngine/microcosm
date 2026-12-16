@@ -1,20 +1,24 @@
 """A stand-in engine a spawned pool worker can import, for pooled tests of the
-SSI and Medicaid take-up step (tracker task 2.5 · 2).
+SSI and Medicaid take-up step (tracker task 2.5 · 2) and of the SNAP take-up
+step (microcosm#1712 part B).
 
-The take-up step of ``tools/build_us_acs_local_release.py`` runs
+The take-up steps of ``tools/build_us_acs_local_release.py`` run
 policyengine-us in spawned pool workers, which a test's monkeypatches do not
 reach. A test passes :func:`install_take_up_stand_in` as ``worker_setup``:
 each worker runs it once, before its first batch. It replaces the national
-release tool's per-batch functions, ``_december_ssi_batch`` and
-``_medicaid_eligibility_batch``, which the tool's batch loops call too, so
-the same call installs the stand-in in the test's own process for a serial
-run.
+release tool's per-batch functions, ``_december_ssi_batch``,
+``_medicaid_eligibility_batch`` and ``_snap_eligibility_batch``, which the
+tool's batch loops call too, so the same call installs the stand-in in the
+test's own process for a serial run.
 
-The stand-in reads the frames of the take-up step's own tests
-(``test_us_acs_local_ssi_medicaid_take_up.py``):
+The stand-in reads the frames of the take-up steps' own tests
+(``test_us_acs_local_ssi_medicaid_take_up.py`` and
+``test_us_acs_local_snap_take_up.py``):
 
 - December ``uncapped_ssi`` is the person's ``stub_uncapped_ssi``;
-- ``is_medicaid_eligible`` is the person's ``stub_medicaid_eligible``.
+- ``is_medicaid_eligible`` is the person's ``stub_medicaid_eligible``;
+- an SPM unit's SNAP month share is its ``stub_snap_month_share`` (and
+  ``is_snap_eligible`` its positivity).
 
 Each run's log records the SSI take-up cells its batch read
 (``takes_up_ssi_if_eligible``) and their dtype, so a test can check that a
@@ -54,10 +58,12 @@ __all__ = [
     "REFUSE_ON_HOUSEHOLD",
     "SSI",
     "UNCAPPED",
+    "SNAP_MONTH_SHARE",
     "engine_log",
     "install_take_up_stand_in",
     "stand_in_medicaid_eligibility",
     "stand_in_medicaid_person_eligibility",
+    "stand_in_snap_eligibility",
     "stand_in_ssi_person_uncapped_amount",
     "stand_in_uncapped_ssi",
 ]
@@ -69,10 +75,13 @@ REFUSE_ON_HOUSEHOLD = "MICROCOSM_TEST_LOCAL_TAKE_UP_REFUSE_HOUSEHOLD"
 #: The stand-in engine's inputs, as the take-up tests' frames name them.
 UNCAPPED = "stub_uncapped_ssi"
 ELIGIBLE = "stub_medicaid_eligible"
+SNAP_MONTH_SHARE = "stub_snap_month_share"
 SSI = "takes_up_ssi_if_eligible"
 
 
-def _ssi_take_up(person: pd.DataFrame) -> list[bool | None]:
+def _ssi_take_up(person: pd.DataFrame) -> list[bool | None] | None:
+    if SSI not in person.columns:
+        return None
     return [None if pd.isna(value) else bool(value) for value in person[SSI]]
 
 
@@ -128,6 +137,30 @@ def stand_in_medicaid_eligibility(
     return person["person_id"].to_numpy(), person[ELIGIBLE].to_numpy(dtype=bool)
 
 
+def stand_in_snap_eligibility(
+    batch_frame,
+    *,
+    refuse_population_aggregates: bool,
+    batch: int,
+    batches: int,
+    benefit_month_share: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The batch's SPM unit IDs and each unit's ``stub_snap_month_share``
+    (with ``benefit_month_share``; otherwise whether it is positive), in the
+    batch's SPM-unit order, as ``_snap_eligibility_batch`` returns them."""
+
+    assert refuse_population_aggregates is True
+    _record(
+        "snap_benefit_month_share" if benefit_month_share else "is_snap_eligible",
+        batch_frame,
+        batch=batch,
+        batches=batches,
+    )
+    unit = batch_frame.table("spm_unit")
+    share = unit[SNAP_MONTH_SHARE].to_numpy(dtype=np.float64)
+    return unit["spm_unit_id"].to_numpy(), (share if benefit_month_share else share > 0)
+
+
 def stand_in_ssi_person_uncapped_amount(
     view, *, maximum_microsim_batch_size, refuse_population_aggregates=None
 ) -> np.ndarray:
@@ -168,6 +201,7 @@ def install_take_up_stand_in(release_tool, patch=None) -> None:
     patch.setattr(
         release_tool, "_medicaid_eligibility_batch", stand_in_medicaid_eligibility
     )
+    patch.setattr(release_tool, "_snap_eligibility_batch", stand_in_snap_eligibility)
 
 
 def engine_log(directory: Path) -> dict[int, list[dict]]:

@@ -48,6 +48,12 @@ def test_e5_identity_receipt_is_stable_under_row_permutation() -> None:
                 "region": ["LONDON", "SCOTLAND"],
                 "tenure_type": ["OWNED_OUTRIGHT", "OWNED_WITH_MORTGAGE"],
                 "constituency_code": pd.array(["E14000001", "S14000001"]),
+                # No toy cell holds the London owner's MSOA, so it reads its
+                # constituency (microcosm#1521).
+                "msoa_code": pd.array(["E02000001", "S02000001"]),
+                "council_tax_band": ["D", "D"],
+                "council_tax_band_observed": [True, True],
+                "imd_decile": [3, 0],
                 "source_household_id": [1, 2],
                 "main_residence_value": [100.0, 200.0],
                 "main_residence_value_rank_basis": [90.0, 200.0],

@@ -247,7 +247,12 @@ UK_ROWWISE_NATIONAL_POSTURE = UKRowwisePosture(
     learning_rate=UK_NATIONAL_SOLVE_DOCTRINE.learning_rate,
     seed=UK_NATIONAL_SOLVE_DOCTRINE.seed,
     target_weight_rule=UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule,
-    allowed_target_weight_rules=("loss_family_equal", "family_equal", "uniform"),
+    allowed_target_weight_rules=(
+        "loss_family_sized",
+        "loss_family_equal",
+        "family_equal",
+        "uniform",
+    ),
     gate_scope=tuple(UK_CALIBRATION_GATE_SCOPE),
     gate_posture="calibration_seam",
     gate_policy_suffix="calibration_seam_scope",

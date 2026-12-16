@@ -47,9 +47,13 @@ DISTRICT_SOI = "historic_table_2_state_vs_district_file"
 COUNTY_SOI = "state_soi_vs_county_file"
 COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
 #: The population tier (decision 4 of microcosm#1760): the Census state total
-#: over the PUMA ladder's district and county shares.
-DISTRICT_POPULATION = "pep_state_total_vs_ladder_districts"
+#: over its districts' ACS age band totals (the ruling of 15 December 2026 on
+#: microcosm#2036) and over the PUMA ladder's county shares.
+DISTRICT_POPULATION = "pep_state_total_vs_acs_districts"
 COUNTY_POPULATION = "pep_state_total_vs_ladder_counties"
+#: The district age tier of the ACS local-area release (microcosm#1731): each
+#: state's Census Vintage 2025 age groups over its districts' ACS age bands.
+DISTRICT_AGE = "pep_state_age_groups_vs_acs_district_age_bands"
 #: The pass of the compile, which every build runs: the state rows of a
 #: quantity under the newer national control (microcosm#1243).
 NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
@@ -490,6 +494,12 @@ def us_derived_closure_rtol(pass_id: str) -> float:
     raise ValueError(f"Unknown US cross-grain derived control {pass_id!r}.")
 
 
+def us_bridge_closure_rtol(bridge_id: str) -> float:
+    """How far the lower rows of a bridge selector's block may add up from it."""
+
+    return float(_selector_entry(bridge_id)["closure_rtol"])
+
+
 def us_derivation(pass_id: str) -> str:
     """The declared derivation of the control of a derived-control pass."""
 
@@ -594,46 +604,48 @@ class PopulationNesting:
     """The declared choices of the population tier (decision 4 of microcosm#1760).
 
     ``higher_period`` is the period of the Census state rows, which hold the
-    level, and ``lower_period`` the year of the ladder, whose district and
-    county populations give only shares (``year_relation`` of the two
-    selectors, which must agree). ``closure_rtol`` is how far a block's sum may
-    sit from its state row at the end of the compile, relative to the row.
+    level. The district rows are the sums of the districts' ACS age bands, of
+    the state rows' year (the ruling of 15 December 2026 on microcosm#2036),
+    so their selector declares no year relation. ``ladder_period`` is the year
+    of the PUMA ladder, whose county populations give only shares
+    (``year_relation`` of the county selector). ``closure_rtol`` is how far a
+    block's sum may sit from its state row at the end of the compile, relative
+    to the row: the two selectors declare one, as they divide one state row.
     """
 
     higher_period: str
-    lower_period: str
+    ladder_period: str
     closure_rtol: float
 
 
 @functools.lru_cache(maxsize=1)
 def us_population_nesting() -> PopulationNesting:
-    entries = [
-        _selector_entry(DISTRICT_POPULATION),
-        _selector_entry(COUNTY_POPULATION),
-    ]
-    relations = {
-        (
-            str(entry["year_relation"]["higher_period"]),
-            str(entry["year_relation"]["lower_period"]),
+    district = _selector_entry(DISTRICT_POPULATION)
+    county = _selector_entry(COUNTY_POPULATION)
+    if "year_relation" in district:
+        raise ValueError(
+            f"The population selector {DISTRICT_POPULATION!r} declares a "
+            "year_relation: its district rows are the sums of the ACS age bands, "
+            "of the state rows' year, so they are levels and not shares of "
+            "another year (microcosm#2036)."
         )
-        for entry in entries
-        if "year_relation" in entry
-    }
-    tolerances = {float(entry["closure_rtol"]) for entry in entries}
-    if (
-        len(relations) != 1
-        or len(tolerances) != 1
-        or any("year_relation" not in entry for entry in entries)
-    ):
+    if "year_relation" not in county:
+        raise ValueError(
+            f"The population selector {COUNTY_POPULATION!r} must declare a "
+            "year_relation: the ladder's county populations are of another year "
+            "than the state rows, and give only shares."
+        )
+    tolerances = {float(entry["closure_rtol"]) for entry in (district, county)}
+    if len(tolerances) != 1:
         raise ValueError(
             f"The population selectors {DISTRICT_POPULATION!r} and "
-            f"{COUNTY_POPULATION!r} must each declare a year_relation, and the "
-            "two must agree on it and on closure_rtol: they divide one state row."
+            f"{COUNTY_POPULATION!r} must agree on closure_rtol: they divide one "
+            "state row."
         )
-    ((higher_period, lower_period),) = relations
+    relation = county["year_relation"]
     return PopulationNesting(
-        higher_period=higher_period,
-        lower_period=lower_period,
+        higher_period=str(relation["higher_period"]),
+        ladder_period=str(relation["lower_period"]),
         closure_rtol=next(iter(tolerances)),
     )
 
