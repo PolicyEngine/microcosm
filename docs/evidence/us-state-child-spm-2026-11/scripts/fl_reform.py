@@ -137,7 +137,15 @@ for st in rc.state:
     )
     g["share_child_weight"] = 100 * g.W / T
     top = g.reindex(g.d_eff.abs().sort_values(ascending=False).index).head(6)
-    print(top.round(2).to_string())
+    # Totals only: rows keyed by source household are record-level and stay off this public folder.
+    totals = ", ".join(
+        f"{c} {round(top[c].sum(), 2)}"
+        for c in ("d_ref", "d_base", "d_eff", "share_child_weight")
+    )
+    print(
+        f"  top {len(top)} source households by size of effect change; "
+        f"their totals: {totals} (rows by source household removed)"
+    )
     c = g.d_eff.abs().sort_values(ascending=False)
     print(
         "  top 1, 5, 10, 25 clusters of gross change",

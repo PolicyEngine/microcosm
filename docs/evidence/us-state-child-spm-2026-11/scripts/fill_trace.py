@@ -74,11 +74,9 @@ by_src = mv.groupby("src").agg(
     share_pct=("share_pct", "sum"),
     **{c: (c, "max") for c in status},
 )
-print(by_src.sort_values("share_pct", ascending=False).round(4).to_string())
-if os.environ.get("UNIT_DETAIL") == "1":
-    mv["net_move"] = mv.net_m1 - mv.net_0
-    print(
-        mv[["src", "kids_0"] + status + ["share_pct", "net_0", "net_move", "thr_0"]]
-        .round(4)
-        .to_string(index=False)
-    )
+# Totals only: rows keyed by source household are record-level and stay off this public folder.
+print(
+    f"{len(by_src)} source household(s) with moved units; their totals: "
+    f"units {int(by_src.units.sum())}, share_pct {round(by_src.share_pct.sum(), 4)} "
+    "(rows by source household removed)"
+)
