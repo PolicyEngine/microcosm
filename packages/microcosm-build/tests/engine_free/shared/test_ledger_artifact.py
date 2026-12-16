@@ -21,6 +21,8 @@ from jsonschema import Draft202012Validator
 from microcosm.build.chronicle_epoch import (
     CHRONICLE_EPOCH,
     consumer_fact_schema_epoch,
+    feed_fact_key_epochs,
+    feed_undeclared_fact_key_domains,
     is_accepted_consumer_fact_schema_version,
 )
 from microcosm.build.ledger_artifact import (
@@ -30,6 +32,7 @@ from microcosm.build.ledger_artifact import (
     LexicalFloat,
     add_ledger_artifact_args,
     chronicle_feed_identity,
+    consumer_fact_schema_versions_of,
     load_ledger_consumer_artifact,
     resolve_ledger_artifact,
     validate_chronicle_feed_pin,
@@ -834,8 +837,11 @@ def test_feed_pin_checks_manifest_declarations_against_observed_rows(
 def test_feed_pin_checks_observed_rows_when_manifest_matches_pin(tmp_path):
     artifact_dir, pin = write_pinned_artifact(tmp_path / "artifact", [_fact_row()])
     artifact = load_ledger_consumer_artifact(artifact_dir)
-    changed_row = {**artifact.facts[0], "schema_version": "chronicle.consumer_fact.v5"}
-    changed_artifact = replace(artifact, facts=(changed_row,))
+    # The row contracts the whole file carries are stored when it is read, so
+    # the stored field, not the kept rows, is what the pin check compares.
+    changed_artifact = replace(
+        artifact, fact_schema_versions=("chronicle.consumer_fact.v5",)
+    )
 
     with pytest.raises(ChronicleFeedPinMismatchError) as exc:
         validate_chronicle_feed_pin(changed_artifact, pin)
@@ -1025,3 +1031,225 @@ def test_real_nz_lexical_opt_in_preserves_canonical_bytes():
     assert all(type(value) is LexicalFloat for value in lexical_values)
     assert [float(value.lexical_token) for value in lexical_values] == plain_values
     assert canonical_json(plain.facts) == canonical_json(lexical.facts)
+
+
+# ``keep_fact``: a reader keeps only the rows it can use (3.2 · 3). The file is
+# still read once, in order, and every row is checked and described.
+
+_LEDGER_AGGREGATE_KEY = "ledger.aggregate_fact.v2:abc123"
+
+
+def _described_rows():
+    """Rows whose keys, row contracts and sources differ, in file order."""
+
+    return [
+        _fact_row(
+            aggregate_fact_key=_LEDGER_AGGREGATE_KEY,
+            schema_version="chronicle.consumer_fact.v4",
+        ),
+        _fact_row(
+            aggregate_fact_key="chronicle.aggregate_fact.v3:def456",
+            semantic_fact_key="chronicle.semantic_fact.v9:undeclared",
+            source={"source_name": "ons"},
+            schema_version="chronicle.consumer_fact.v5",
+        ),
+        _fact_row(
+            aggregate_fact_key="populace_us_trade.a.v1:minted",
+            source={"source_name": "hmrc"},
+        ),
+        _fact_row(
+            aggregate_fact_key="chronicle.aggregate_fact.v3:ghi789",
+            source={"source_name": "ons"},
+            assertion="source_projection",
+        ),
+    ]
+
+
+def _whole_file_description(artifact):
+    return (
+        artifact.fact_row_count,
+        artifact.fact_schema_versions,
+        artifact.fact_key_epochs,
+        artifact.undeclared_fact_key_domains,
+        artifact.provenance(),
+    )
+
+
+def test_keep_fact_keeps_only_the_rows_it_accepts_in_file_order(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    _write_facts(facts_path, _described_rows())
+
+    artifact = load_ledger_consumer_artifact(
+        facts_path, keep_fact=lambda fact: fact["source"]["source_name"] == "ons"
+    )
+
+    assert [fact["aggregate_fact_key"] for fact in artifact.facts] == [
+        "chronicle.aggregate_fact.v3:def456",
+        "chronicle.aggregate_fact.v3:ghi789",
+    ]
+
+
+def test_keep_fact_unset_keeps_every_row(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    _write_facts(facts_path, _described_rows())
+
+    assert load_ledger_consumer_artifact(facts_path).facts == tuple(
+        json.loads(line) for line in facts_path.read_text().splitlines()
+    )
+
+
+@pytest.mark.parametrize(
+    "keep_fact",
+    [
+        lambda fact: fact["source"]["source_name"] == "ons",
+        lambda fact: fact["source"]["source_name"] == "irs_soi",
+        lambda fact: False,
+    ],
+    ids=["two_rows", "one_row", "no_row"],
+)
+def test_keep_fact_describes_the_whole_file_not_the_kept_rows(tmp_path, keep_fact):
+    artifact_dir = _write_artifact_dir(tmp_path, _described_rows())
+
+    every_row = load_ledger_consumer_artifact(artifact_dir)
+    kept = load_ledger_consumer_artifact(artifact_dir, keep_fact=keep_fact)
+
+    assert len(kept.facts) < len(every_row.facts)
+    assert _whole_file_description(kept) == _whole_file_description(every_row)
+    assert kept.fact_row_count == 4
+    assert kept.fact_schema_versions == (
+        "chronicle.consumer_fact.v4",
+        "chronicle.consumer_fact.v5",
+    )
+    assert kept.undeclared_fact_key_domains == ("chronicle.semantic_fact.v9",)
+
+
+def test_keep_fact_that_drops_every_row_is_not_an_empty_file(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    _write_facts(facts_path, _described_rows())
+
+    artifact = load_ledger_consumer_artifact(facts_path, keep_fact=lambda fact: False)
+
+    assert artifact.facts == ()
+    assert artifact.fact_row_count == 4
+
+
+def test_keep_fact_still_refuses_a_file_without_rows(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    facts_path.write_text("\n")
+
+    with pytest.raises(ValueError, match="feed is empty"):
+        load_ledger_consumer_artifact(facts_path, keep_fact=lambda fact: True)
+
+
+@pytest.mark.parametrize(
+    ("bad_line", "message"),
+    [
+        (json.dumps(_fact_row(assertion="guess")), "unsupported assertion"),
+        ("[1, 2]", "expected object"),
+        ("{not json", "Invalid Ledger facts JSONL row 2"),
+    ],
+    ids=["assertion", "not_an_object", "not_json"],
+)
+def test_keep_fact_still_checks_the_rows_it_drops(tmp_path, bad_line, message):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    facts_path.write_text(json.dumps(_fact_row()) + "\n" + bad_line + "\n")
+
+    with pytest.raises(ValueError, match=message):
+        load_ledger_consumer_artifact(facts_path, keep_fact=lambda fact: False)
+
+
+def test_keep_fact_sees_every_row_once_in_file_order(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    rows = _described_rows()
+    _write_facts(facts_path, rows)
+    seen = []
+
+    load_ledger_consumer_artifact(
+        facts_path, keep_fact=lambda fact: seen.append(fact["aggregate_fact_key"])
+    )
+
+    assert seen == [row["aggregate_fact_key"] for row in rows]
+
+
+def test_keep_fact_is_not_called_before_the_hash_checks(tmp_path):
+    facts_path = tmp_path / "consumer_facts.jsonl"
+    _write_facts(facts_path, _described_rows())
+
+    def refuse(fact):
+        raise AssertionError("a row was read before the hash check")
+
+    with pytest.raises(ValueError, match="do not match the pinned hash"):
+        load_ledger_consumer_artifact(
+            facts_path, expected_facts_sha256="0" * 64, keep_fact=refuse
+        )
+
+
+def test_keep_fact_passes_a_full_pin_on_the_whole_file(tmp_path):
+    artifact_dir, pin = write_pinned_artifact(
+        tmp_path / "artifact", [_fact_row(), _fact_row(source={"source_name": "x"})]
+    )
+
+    artifact = load_ledger_consumer_artifact(
+        artifact_dir, feed_pin=pin, keep_fact=lambda fact: False
+    )
+
+    assert artifact.facts == ()
+    assert artifact.fact_row_count == pin["fact_row_count"] == 2
+
+
+def test_keep_fact_keeps_a_full_pin_refusal(tmp_path):
+    artifact_dir, pin = write_pinned_artifact(tmp_path / "artifact", [_fact_row()])
+    pin["fact_row_count"] = 2
+
+    with pytest.raises(ChronicleFeedPinMismatchError) as exc:
+        load_ledger_consumer_artifact(
+            artifact_dir, feed_pin=pin, keep_fact=lambda fact: False
+        )
+
+    _assert_pin_mismatch(exc.value, "fact_row_count", 2, 1)
+
+
+def test_an_artifact_built_without_the_loader_describes_its_rows():
+    rows = tuple(_described_rows())
+
+    artifact = LedgerConsumerArtifact(
+        path=Path("consumer_facts.jsonl"), facts=rows, facts_sha256="0" * 64
+    )
+
+    assert artifact.fact_row_count == 4
+    assert artifact.fact_schema_versions == consumer_fact_schema_versions_of(rows)
+    assert artifact.fact_key_epochs == feed_fact_key_epochs(rows)
+    assert artifact.undeclared_fact_key_domains == (
+        feed_undeclared_fact_key_domains(rows)
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [_fact_row()],
+        _described_rows(),
+        list(reversed(_described_rows())),
+        [_fact_row(aggregate_fact_key="populace_us_trade.a.v1:minted")],
+    ],
+    ids=["none", "ledger", "mixed", "mixed_reversed", "minted"],
+)
+def test_key_domains_of_rows_equal_the_whole_file_calls(rows):
+    from microcosm.build import ledger_artifact
+
+    assert ledger_artifact._key_domains_of_rows(iter(rows)) == (
+        feed_fact_key_epochs(rows),
+        feed_undeclared_fact_key_domains(rows),
+    )
+
+
+def test_key_domains_of_rows_on_the_published_fixture_rows():
+    from microcosm.build import ledger_artifact
+
+    rows = [*chronicle_v4_fact_rows(), *chronicle_v5_fact_rows()]
+
+    assert ledger_artifact._key_domains_of_rows(iter(rows)) == (
+        feed_fact_key_epochs(rows),
+        feed_undeclared_fact_key_domains(rows),
+    )

@@ -41,6 +41,7 @@ def prepared(monkeypatch):
     calls = []
     artifact = SimpleNamespace(
         facts=({"test": True},),
+        fact_row_count=1,
         facts_sha256="a" * 64,
         manifest_sha256="b" * 64,
         fact_schema_versions=("chronicle.consumer_fact.v4",),
@@ -206,9 +207,20 @@ def test_omitted_explicit_pins_still_bind_both_reviewed_source_hashes(
         "load_ledger_consumer_artifact",
         lambda path, **kwargs: calls.append(kwargs) or prepared[3],
     )
+    monkeypatch.setattr(
+        runtime,
+        "uk_fact_filter",
+        lambda *, national, local: ("keep", national, local),
+    )
     _load()
+    # The full build compiles national and local-area registries, so it keeps
+    # the facts either list selects.
     assert calls == [
-        {"expected_facts_sha256": "a" * 64, "expected_manifest_sha256": "b" * 64}
+        {
+            "expected_facts_sha256": "a" * 64,
+            "expected_manifest_sha256": "b" * 64,
+            "keep_fact": ("keep", True, True),
+        }
     ]
 
 
@@ -229,7 +241,8 @@ def test_local_review_is_required_before_read_or_compilation(prepared, monkeypat
 
 
 def test_wrong_fact_count_refuses_before_either_compiler(prepared):
-    prepared[3].facts = ()
+    # The count is the whole file's, not the kept rows' (3.2 · 3).
+    prepared[3].fact_row_count = 0
     with pytest.raises(ValueError, match="fact row count"):
         _load()
     assert prepared[4] == []
@@ -632,3 +645,48 @@ def test_the_full_line_binds_the_region_rows(prepared, monkeypatch):
     line = result["register_completeness"]["calibration_line"]
     assert line["line"] == "local"
     assert line["dropped_reference_count"] == 0
+
+
+def test_the_kept_rows_are_not_the_row_count_the_pins_hold(prepared):
+    """The loader keeps only the selected rows; the pins count the file's."""
+
+    prepared[3].facts = ()
+
+    result = _load()
+
+    assert result["local_source_pin"]["fact_row_count"] == 1
+    assert prepared[4]
+
+
+def test_the_national_role_keeps_the_national_lists_facts(monkeypatch):
+    calls = []
+
+    def load(path, **kwargs):
+        calls.append(kwargs)
+        raise _StopAfterTheLoadError
+
+    monkeypatch.setattr(runtime, "load_ledger_consumer_artifact", load)
+    monkeypatch.setattr(
+        runtime,
+        "uk_fact_filter",
+        lambda *, national, local: ("keep", national, local),
+    )
+
+    with pytest.raises(_StopAfterTheLoadError):
+        runtime.load_uk_national_target_inputs(
+            "facts.jsonl",
+            calibration_year=2025,
+            exclusions_evaluated_on=date(2026, 10, 16),
+        )
+
+    assert calls == [
+        {
+            "expected_facts_sha256": None,
+            "expected_manifest_sha256": None,
+            "keep_fact": ("keep", True, False),
+        }
+    ]
+
+
+class _StopAfterTheLoadError(Exception):
+    """Raised by a stand-in loader once it has recorded its arguments."""

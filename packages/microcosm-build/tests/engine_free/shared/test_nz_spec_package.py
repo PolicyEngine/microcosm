@@ -415,7 +415,7 @@ def unreviewed_mentions(mentions: set[str], reviewed: set[str]) -> set[str]:
 #: Selector fields that name one Ledger fact. The compiler resolves a
 #: reference's ledger_fact_key and ledger_source_record_id through one index
 #: over a fact's aggregate, semantic, plain and legacy fact keys and its source
-#: record id (ledger_targets._ledger_fact_index), so identifiers are compared
+#: record id (ledger_targets.LedgerFactIndex.build), so identifiers are compared
 #: across fields.
 _IDENTIFIER_SELECTOR_FIELDS = (
     "aggregate_fact_key",
