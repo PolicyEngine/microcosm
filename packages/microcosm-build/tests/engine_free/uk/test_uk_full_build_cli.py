@@ -265,7 +265,7 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert args.sample_seed == 578
     # Staging run files are committed at the run's start, result files and
     # end, so there is no upload interval.
@@ -4477,7 +4477,7 @@ def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
-        "nation_grain_family_equal_sqrt_count"
+        "nation_nested_loss_family_sized_sqrt_count"
     )
     assert doctrine.UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
 

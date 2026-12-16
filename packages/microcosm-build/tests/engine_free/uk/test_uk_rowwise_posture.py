@@ -54,7 +54,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
     assert posture.epochs == UK_LOCAL_SOLVE_EPOCHS == 2000
     assert posture.learning_rate == 0.15
     assert posture.seed == 42
-    assert posture.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert posture.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert posture.allowed_target_weight_rules == (
         "grain_equal",
         "uniform",
@@ -91,7 +91,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "target_loss_cap": UK_LOCAL_TARGET_LOSS_CAP,
         "max_weight_ratio": UK_LOCAL_MAX_WEIGHT_RATIO,
         "scale_rule": "default_target_loss_scales_with_family_floors",
-        "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+        "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
         "solve_epochs": 2000,
         "clone_count": 5,
         "frs_vintages": ["2022_23", "2023_24", "2024_25"],

@@ -343,7 +343,7 @@ def test_release_candidate_refuses_non_doctrine_solve_settings(tmp_path) -> None
     assert args.n_clones is None
     assert builder.UK_ROWWISE_DENSE_POSTURE.clone_count == 5
     assert args.epochs == builder.UK_ROWWISE_DENSE_POSTURE.epochs == 2000
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
 
     with pytest.raises(ValueError, match=r"--epochs != doctrine 2000"):
         builder._validate_cli_args(builder._parse_args([*base, "--epochs", "512"]))
@@ -782,7 +782,7 @@ def test_release_role_supplies_the_solve_defaults(tmp_path) -> None:
     )
     # The dense line's clone count is its spine's (microcosm#931).
     assert dense.n_clones is None
-    assert dense.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert dense.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert not hasattr(dense, "staging_upload_interval_seconds")
     assert dense._explicit_arguments == frozenset()
     builder._validate_cli_args(dense)

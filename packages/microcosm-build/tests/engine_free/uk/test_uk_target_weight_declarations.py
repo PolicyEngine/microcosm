@@ -145,13 +145,13 @@ def test_every_uk_rule_has_one_declaration() -> None:
 
 def test_the_doctrine_rules_are_shared_rules() -> None:
     assert UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
-        "nation_grain_family_equal_sqrt_count"
+        "nation_nested_loss_family_sized_sqrt_count"
     )
     assert UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS[
         UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule
     ].to_json() == {
         "rule": "level_family_equal",
-        "parameters": {"count_power": 0.5},
+        "parameters": {"count_power": 0.5, "size_power": 0.25},
     }
     assert UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS[
         UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule
