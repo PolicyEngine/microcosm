@@ -34,6 +34,26 @@ can differ from the year's net collectable debit in either direction.
 In all three nations published totals can include charges and premiums on
 second and empty homes that have no resident household in the model (D8).
 
+**Second homes and empty homes.** Given each nation's dwelling counts
+(`load_council_tax_dwelling_counts`), every authority row carries, beside its
+ratio, its chargeable dwellings, its second homes and empty homes, and
+`second_or_empty_share`, the share of its chargeable dwellings that are
+either. The counts are the ones councils set the year's tax on, counted in
+the autumn before the year opens.
+
+| Nation | Chargeable dwellings | Second homes | Empty homes | Count read for bills of year Y |
+|---|---|---|---|---|
+| England | MHCLG Council Taxbase, line 4 (`mhclg.council_taxbase.chargeable_dwellings`) | line 11 (`mhclg.council_taxbase.second_homes`) | line 15, dwellings classed as empty (`mhclg.council_taxbase.empty_dwellings`) | October of Y-1 |
+| Wales | Welsh Government CT1, line A1 (`welshgov.council_tax_dwellings.all_chargeable_dwellings`) | line H8 (`welshgov.council_tax_dwellings.total_chargeable_second_homes`) | line H7 (`welshgov.council_tax_dwellings.total_chargeable_empty_properties`) | the return for Y |
+| Scotland | CTAXBASE chargeable dwellings (`scotgov.chargeable_dwellings_total`) | Second homes and empty properties (`scotgov.council_tax.second_homes`) | the same table: empty for more than six months and liable (`scotgov.council_tax.empty_properties`) | September of Y-1 |
+
+The nations define empty homes differently, so compare shares within a
+nation. The nation rows and the summary carry each nation's share, worked
+from its published counts alone. Following the review's D8 option (b), no
+threshold reads the share yet: the first reading decides whether one is
+needed. Scotland's second homes table starts in September 2024, so bills for
+2024-25 have no Scottish share.
+
 ## How it reports
 
 For each compared nation and basis the check lists every authority that has
@@ -69,10 +89,18 @@ Table 9a uses the codes ONS assigned in 2025 (E08000038 and E08000039).
 names the codes it merges and sums their values. The check rejects a table
 that prints both codes of one change for the same measure and year.
 
-**Years.** Pass `years` as an integer fiscal opening year or a mapping from
-nation to opening year. A measure covering several years requires an explicit
-choice. The summary records each comparison's year. England and Wales have
-2024-25 and 2025-26. Scotland has only 2024-25 in these record sets.
+**Years.** Pass the bills' fiscal year as `fiscal_year`, by its opening year.
+Each measure is compared on its rows for that year. A measure published for
+other years only is not compared: `not_compared` lists it with the years it
+is published for, and the gate fails unless `allow_uncompared_measures`.
+To compare it anyway, pass a `YearCarry` in `carries`: the measure, the
+published year it reads, a factor and the reason. The factor is one number
+for the nation, or one per authority under the codes the check compares
+(after `code_changes`). The authority rows print the published year, the
+factor and the total before the carry. The nation rows and the summary print
+the published year and the reason. England and Wales have 2024-25 and
+2025-26. Scotland has only 2024-25 in these record sets, so bills for a later
+year need a carry, such as each council's Band D change, from the caller.
 
 **Disclosure.** Keep `.authorities` and `.nations` in the run directory.
 With `household_id` and `source_household_id`, the check counts each distinct
@@ -84,9 +112,14 @@ It withholds the matched ratio when the matched group falls below
 nation or the unmatched remainder falls below the floor, so subtracting the
 matched total cannot reveal a small remainder.
 
-If the count did not run, `disclosure_checked` is false. Keep the summary
-and gate result in the run directory too. The gate then omits authority codes
-and withholds the ratio. Check all outputs together before publication.
+The summary and the gate result stay in the run directory too, whether or
+not the count ran (`summary_scope`). They name authorities by status beside
+nation totals read from survey households. Only workstream 10's disclosure
+pass, through `policyengine.disclosure`, checks all the tables a run
+publishes together for differencing (`summary_release_check`). If the count
+did not run, `disclosure_checked` is false, and the gate also omits authority
+codes and withholds the ratio. The dwelling counts and shares are published
+figures.
 
 ## The published totals
 
@@ -103,31 +136,43 @@ and withholds the ratio. Check all outputs together before publication.
 Both Chronicle formats select local-authority fiscal-year sums of the
 registered concepts. The feed already applies the publisher's scale.
 
+`load_council_tax_dwelling_counts(path)` reads the dwelling counts in the
+same three forms. It keeps each authority's count of all its dwellings (not
+a band's) of the registered concepts, as a count summed over dwellings. A
+`.csv` supplies `authority_code`, `measure`, `value`, `source` and `period`.
+
 The pinned UK feed (`uk/chronicle_feed.json`) is built from Chronicle
 `e4d46c93`, which descends from PolicyEngine/chronicle#415's merge and whose
-UK bundle lists all four packages. The record sets are not yet vendored into
-the country package.
+UK bundle lists all four packages. It also holds the nine dwelling counts for
+every authority: England's for October 2023 to 2025, Wales's returns for
+2023-24 to 2026-27, Scotland's chargeable dwellings for September 2023 to 2025
+and its second and empty homes for September 2024 and 2025. None of these
+record sets is vendored into the country package yet.
 
 ## Wiring it into the dense build's reports
 
 The following steps remain for build integration.
 
-1. **Vendor the totals.** Add a resource to
+1. **Vendor the totals and the dwelling counts.** Add a resource to
    `uk/ledger_fact_vendor_selections.json` with one selection per concept in
-   the table above. Select `period_type: fiscal_year` and
-   `geography_level: local_authority` for the years listed above. Check the
-   expected row counts against the source record sets and regenerate with
-   `tools/vendor_uk_ledger_facts.py` against the pinned artifact.
+   the two tables above, at `geography_level: local_authority`. Select
+   `period_type: fiscal_year` for the totals and the Welsh counts and
+   `month` for the English and Scottish counts, for the years listed above.
+   Check the expected row counts against the source record sets and
+   regenerate with `tools/vendor_uk_ledger_facts.py` against the pinned
+   artifact.
 2. **Keep it out of the solve.** Name the resource in
    `solve_scope.UK_POST_SOLVE_RESOURCES`, so a change to the totals does not
    re-key the solve. Run `test_uk_solve_scope.py` to verify this.
 3. **Compute the evidence once, on the calibrated pool.** In
    `graph_terminal.py`, beside the high-value home evidence, use
    `published_totals_from_rows(vendored_rows(resource_name))` so the packaged
-   reader checks the feed pin. Run `with_council_tax_after_reduction`, then
-   `uk_council_tax_collection_check` with the bills' fiscal year and
-   `count_source_households=True`. Put only the checked summary in
-   `supporting["uk_council_tax_collection_evidence"]`.
+   reader checks the feed pin, and `dwelling_counts_from_rows` the same way.
+   Run `with_council_tax_after_reduction`, then
+   `uk_council_tax_collection_check` with the bills' fiscal year, any carries,
+   the dwelling counts and `count_source_households=True`. Put only the
+   checked summary in `supporting["uk_council_tax_collection_evidence"]`; it
+   stays in the run directory until workstream 10's pass.
 4. **Register the gate.** Bind `council_tax_collection_gate` in
    `battery_bindings.UK_GATE_REGISTRY` (artifact
    `uk_council_tax_collection_evidence`, no frame). Add a `gates.json` row at
@@ -139,10 +184,13 @@ The following steps remain for build integration.
 5. **Fix the thresholds before the run.** Set the review and flag gaps and the
    flagged share, and pass `provisional=False`, before the first run whose
    reading counts.
-6. **Read it after #931's move.** Until the move lands, today's dense line
-   redraws owners' bands and does not rescale the bill to the assigned
-   authority, so a reading there is provisional. The national line carries no
-   area yet, and the check refuses rows without an authority code.
+6. **Read it on a line with #931's move.** The move is on main (#1538,
+   merged 30 November 2026). The dense line's localise stage applies each
+   household's own band and its assigned authority's Band D, and the national
+   H5 now carries each household's authority as `la_code_oa`. What stays
+   provisional: the thresholds (step 5), Scotland's year and its carry, the
+   timing of Scotland's income measure, and what the dwelling shares mean for
+   D8.
 
 CT-C (`tools/compare_uk_council_tax_liability.py`) separately measures what
 the engine's council tax formula leaves out.
@@ -153,5 +201,10 @@ the engine's council tax formula leaves out.
 totals and illustrative codes such as E06900001. It uses real codes to check
 the default changes and rejection of aggregate geographies. Hypothesis checks
 ratio invariance under common scaling, missing authorities, monotone flags,
-nation sums and disclosure across groups of authorities. Unit tests cover
-the measures, year selection, code changes, the gate and all three file types.
+nation sums and disclosure across groups of authorities. It also checks the
+year rule, that a carry scales each total by its factor, that the dwelling
+shares move no status or gate decision, and that the summary always stays in
+the run directory. Fixed examples cover the review's Scotland case (2024-25
+totals, 2026-27 bills) and a second homes authority. Unit tests cover the
+measures, the dwelling counts, code changes, the gate and all three file
+types for both loaders.

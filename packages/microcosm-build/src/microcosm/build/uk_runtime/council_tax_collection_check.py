@@ -31,7 +31,21 @@ Scotland's Table 2.8 records income received during the year. It can include
 earlier bills and omit current bills still unpaid, so collection timing can
 shift the comparison in either direction. In all three nations, published
 totals can include charges and premiums on second and empty homes with no
-resident household to carry them in the model (D8).
+resident household to carry them in the model (D8). So, given each nation's
+own dwelling counts (:data:`UK_COUNCIL_TAX_DWELLING_MEASURES`), every
+authority row carries beside its ratio the share of its chargeable dwellings
+that are second homes or empty homes: England's Council Taxbase, the Welsh
+council tax dwellings returns (CT1), and Scotland's chargeable dwellings and
+second homes and empty properties tables. Each nation counts empty homes its
+own way, so the shares compare within a nation.
+
+**Years.** The check takes the bills' fiscal year and compares each measure
+on its published rows for that year. A measure published only for other
+years is not compared (:data:`PUBLISHED_YEAR_DIFFERS`) unless the caller
+passes a :class:`YearCarry`, a factor for the whole nation or for each
+authority, with its reason. The published year and the carry then go
+beside that measure's rows. The dwelling counts are the ones each nation's
+councils set that year's tax on (:data:`UK_COUNCIL_TAX_DWELLING_PERIODS`).
 
 **Per authority.** For each compared nation and basis the check reports every
 authority that has household rows or a published total: the modelled total
@@ -62,14 +76,17 @@ only when no row is lost on the way. Northern Ireland levies domestic rates,
 not council tax: its rows are left out and the report says so.
 
 **Disclosure.** The authority and nation tables stay in the run directory.
-With ``household_id`` and ``source_household_id``, the check counts distinct
-sources with positive weight using
+So does the summary (:data:`SUMMARY_SCOPE`), until workstream 10's
+disclosure pass (:data:`SUMMARY_RELEASE_CHECK`) has checked every table the
+run publishes together. With ``household_id`` and ``source_household_id``, the
+check counts distinct sources with positive weight using
 :func:`~microcosm.build.uk_runtime.receipt_counts.distinct_carriers`.
 The summary lists authorities supported by one or two sources only under
 ``below_floor``. Their statuses contribute to neither counts nor gate decisions.
 The summary withholds a nation's modelled total if the nation or its unmatched
 remainder falls below the floor, and the matched ratio if the matched group
-does. Without a source count the summary and gate also stay in the run directory.
+does. Without a source count the gate omits authority codes and withholds the
+matched ratio.
 
 :func:`load_published_council_tax_totals` reads the published totals from a
 local file: a vendored Chronicle facts resource (checked against the
@@ -77,8 +94,10 @@ committed feed pin), a consumer-facts JSON-lines file, or a CSV of the table
 this check reads. It fetches nothing, and refuses a file that holds no row of
 a registered measure. :func:`published_totals_from_rows` turns the rows
 :func:`~microcosm.build.uk_runtime.ledger_fact_vendoring.vendored_rows`
-returns into the same table. :func:`council_tax_collection_gate` reads the
-summary as a report-only gate, and fails when nothing was compared.
+returns into the same table. :func:`load_council_tax_dwelling_counts` and
+:func:`dwelling_counts_from_rows` read the dwelling counts the same ways.
+:func:`council_tax_collection_gate` reads the summary as a report-only gate,
+and fails when nothing was compared.
 """
 
 from __future__ import annotations
@@ -115,7 +134,10 @@ from microcosm.build.uk_runtime.receipt_counts import (
 __all__ = [
     "AFTER_REDUCTION",
     "BEFORE_REDUCTION",
+    "CHARGEABLE",
     "COUNCIL_TAX_AFTER_REDUCTION_COLUMN",
+    "DWELLING_COUNTS_COLUMNS",
+    "EMPTY_HOMES",
     "ENGLAND",
     "FLAGGED",
     "MODELLED_ONLY",
@@ -127,26 +149,39 @@ __all__ = [
     "PROVISIONAL_REVIEW_GAP",
     "PUBLISHED_ONLY",
     "PUBLISHED_TOTALS_COLUMNS",
+    "PUBLISHED_YEAR_DIFFERS",
     "PUBLISHED_ZERO",
     "REDUCTION",
     "REVIEW",
     "SCOTLAND",
+    "SECOND_HOMES",
+    "SUMMARY_RELEASE_CHECK",
+    "SUMMARY_SCOPE",
     "UK_BILLING_AUTHORITY_PREFIXES",
     "UK_COUNCIL_TAX_BASES",
     "UK_COUNCIL_TAX_CODE_CHANGES",
     "UK_COUNCIL_TAX_COLLECTION_CHECK",
     "UK_COUNCIL_TAX_COLLECTION_METHOD",
     "UK_COUNCIL_TAX_COLLECTION_STATUSES",
+    "UK_COUNCIL_TAX_DWELLING_MEASURES",
+    "UK_COUNCIL_TAX_DWELLING_PERIODS",
+    "UK_COUNCIL_TAX_DWELLING_ROLES",
     "UK_COUNCIL_TAX_NATIONS",
     "UK_COUNCIL_TAX_PUBLISHED_MEASURES",
     "WALES",
     "WITHIN",
     "CollectionCheckThresholds",
     "CouncilTaxCollectionCheck",
+    "DwellingCountMeasure",
+    "DwellingCountPeriod",
     "PublishedCouncilTaxMeasure",
+    "YearCarry",
     "collection_status",
     "council_tax_collection_gate",
+    "dwelling_counts_from_rows",
+    "dwelling_counts_table",
     "fold_gap",
+    "load_council_tax_dwelling_counts",
     "load_published_council_tax_totals",
     "published_totals_from_rows",
     "published_totals_table",
@@ -155,7 +190,7 @@ __all__ = [
 ]
 
 UK_COUNCIL_TAX_COLLECTION_CHECK = "uk_council_tax_collection"
-UK_COUNCIL_TAX_COLLECTION_METHOD = "uk-council-tax-collection-check-v1"
+UK_COUNCIL_TAX_COLLECTION_METHOD = "uk-council-tax-collection-check-v2"
 
 #: The three bases a published total and a modelled amount can share.
 BEFORE_REDUCTION = "before_reduction"
@@ -297,16 +332,31 @@ _MATCHED_STATUSES = (WITHIN, REVIEW, FLAGGED)
 _UNMATCHED_STATUSES = (PUBLISHED_ONLY, MODELLED_ONLY, PUBLISHED_ZERO)
 
 #: Why a nation and basis is not compared: no measure is registered for it,
-#: or its registered measure has no published rows for the year compared.
+#: its registered measure has no published rows, or its rows are for other
+#: years than the bills' and no :class:`YearCarry` carries them.
 NO_PUBLISHED_MEASURE = "no published measure"
 NO_PUBLISHED_ROWS_FOR_YEAR = "no published rows for the year compared"
+PUBLISHED_YEAR_DIFFERS = "published for other years than the bills', with no carry"
+
+#: Where the summary may go: the run directory, like the two tables, in every
+#: case. It names authorities by status beside nation totals read from
+#: survey households, so it leaves the run directory only after the check
+#: below has run on every table the run publishes.
+SUMMARY_SCOPE = "run directory only"
+#: The check a summary must pass before it leaves the run directory.
+SUMMARY_RELEASE_CHECK = (
+    "workstream 10 of microcosm#1521: the disclosure pass through "
+    "policyengine.disclosure, checked across all the tables a run publishes"
+)
 
 _STAGE = "The council tax collection check"
 _NATION_COLUMNS: tuple[str, ...] = (
     "nation",
     "basis",
     "measure",
-    "year",
+    "fiscal_year",
+    "published_year",
+    "carry_reason",
     "authorities",
     "authorities_matched",
     "modelled_total",
@@ -316,9 +366,198 @@ _NATION_COLUMNS: tuple[str, ...] = (
     "matched_ratio",
     *UK_COUNCIL_TAX_COLLECTION_STATUSES,
     "below_floor",
+    "dwelling_period",
+    "second_or_empty_share",
+)
+_AUTHORITY_COLUMNS: tuple[str, ...] = (
+    "authority_code",
+    "nation",
+    "basis",
+    "measure",
+    "fiscal_year",
+    "published_year",
+    "carry_factor",
+    "recoded_from",
+    "has_households",
+    "has_published",
+    "modelled_total",
+    "published_before_carry",
+    "published_total",
+    "ratio",
+    "fold_gap",
+    "status",
+    "dwelling_period",
+    "chargeable_dwellings",
+    "second_homes",
+    "empty_homes",
+    "second_or_empty_share",
+    "source_households",
+    "support_below_floor",
 )
 _LOCAL_AUTHORITY_LEVEL = "local_authority"
 _FISCAL_YEAR = "fiscal_year"
+_MONTH = "month"
+
+
+@dataclass(frozen=True)
+class YearCarry:
+    """A measure's published totals from another fiscal year, carried to the
+    bills' year.
+
+    ``measure`` is the registered concept it carries and ``published_year``
+    the opening year of the published rows it reads. ``factor`` multiplies
+    them: one positive number for every authority, or a mapping from each
+    authority's code, as compared (after code changes), to its own, such as
+    each Scottish council's Band D change. ``reason`` says where the factor
+    comes from. A carry for a measure published for the bills' year answers
+    no gap and is refused.
+    """
+
+    measure: str
+    published_year: int
+    factor: float | Mapping[str, float]
+    reason: str
+
+
+#: The roles of a nation's three dwelling counts: its chargeable dwellings,
+#: and the second homes and the empty homes among them.
+CHARGEABLE = "chargeable"
+SECOND_HOMES = "second_homes"
+EMPTY_HOMES = "empty_homes"
+UK_COUNCIL_TAX_DWELLING_ROLES: tuple[str, ...] = (CHARGEABLE, SECOND_HOMES, EMPTY_HOMES)
+
+
+@dataclass(frozen=True)
+class DwellingCountMeasure:
+    """One published per-authority count of chargeable dwellings.
+
+    ``concept`` is the Chronicle source concept the loader selects and the
+    dwelling-counts table's ``measure``; ``role`` says which of a nation's
+    three counts it is; ``source`` names the publisher's table.
+    """
+
+    concept: str
+    nation: str
+    role: str
+    source: str
+
+
+@dataclass(frozen=True)
+class DwellingCountPeriod:
+    """Which count a nation's councils set a fiscal year's tax on.
+
+    Each nation counts in the autumn before the year opens. Chronicle stamps
+    a count by its month (``period_type`` ``"month"``, ``month`` of the year
+    before) or by the fiscal year the return serves (``"fiscal_year"``).
+    """
+
+    period_type: str
+    month: int | None = None
+
+    def label(self, fiscal_year: int) -> str:
+        """The count's period, as the dwelling-counts table writes it, for
+        bills of ``fiscal_year``."""
+
+        if self.period_type == _FISCAL_YEAR:
+            return str(int(fiscal_year))
+        if self.period_type != _MONTH or self.month is None:
+            raise ValueError(f"No count period from {self!r}.")
+        return f"{int(fiscal_year) - 1}-{self.month:02d}"
+
+
+#: Each nation's count of chargeable dwellings and of the second homes and
+#: empty homes among them, by authority (PolicyEngine/chronicle#262 and #435).
+#: England and Wales count every chargeable empty home; Scotland counts those
+#: empty for more than six months.
+UK_COUNCIL_TAX_DWELLING_MEASURES: tuple[DwellingCountMeasure, ...] = (
+    DwellingCountMeasure(
+        concept="mhclg.council_taxbase.chargeable_dwellings",
+        nation=ENGLAND,
+        role=CHARGEABLE,
+        source="MHCLG, Council Taxbase, line 4: chargeable dwellings",
+    ),
+    DwellingCountMeasure(
+        concept="mhclg.council_taxbase.second_homes",
+        nation=ENGLAND,
+        role=SECOND_HOMES,
+        source="MHCLG, Council Taxbase, line 11: second homes",
+    ),
+    DwellingCountMeasure(
+        concept="mhclg.council_taxbase.empty_dwellings",
+        nation=ENGLAND,
+        role=EMPTY_HOMES,
+        source="MHCLG, Council Taxbase, line 15: dwellings classed as empty",
+    ),
+    DwellingCountMeasure(
+        concept="welshgov.council_tax_dwellings.all_chargeable_dwellings",
+        nation=WALES,
+        role=CHARGEABLE,
+        source=(
+            "Welsh Government, council tax dwellings (CT1), line A1: all "
+            "chargeable dwellings"
+        ),
+    ),
+    DwellingCountMeasure(
+        concept="welshgov.council_tax_dwellings.total_chargeable_second_homes",
+        nation=WALES,
+        role=SECOND_HOMES,
+        source=(
+            "Welsh Government, council tax dwellings (CT1), line H8: total "
+            "chargeable second homes"
+        ),
+    ),
+    DwellingCountMeasure(
+        concept="welshgov.council_tax_dwellings.total_chargeable_empty_properties",
+        nation=WALES,
+        role=EMPTY_HOMES,
+        source=(
+            "Welsh Government, council tax dwellings (CT1), line H7: total "
+            "chargeable empty properties"
+        ),
+    ),
+    DwellingCountMeasure(
+        concept="scotgov.chargeable_dwellings_total",
+        nation=SCOTLAND,
+        role=CHARGEABLE,
+        source="Scottish Government, CTAXBASE: number of chargeable dwellings",
+    ),
+    DwellingCountMeasure(
+        concept="scotgov.council_tax.second_homes",
+        nation=SCOTLAND,
+        role=SECOND_HOMES,
+        source="Scottish Government, Second homes and empty properties: second homes",
+    ),
+    DwellingCountMeasure(
+        concept="scotgov.council_tax.empty_properties",
+        nation=SCOTLAND,
+        role=EMPTY_HOMES,
+        source=(
+            "Scottish Government, Second homes and empty properties: empty "
+            "properties, empty for more than six months and liable for council tax"
+        ),
+    ),
+)
+
+#: The count each nation's councils set a fiscal year's tax on: MHCLG's
+#: Council Taxbase of the October before the year, the Welsh CT1 return for
+#: the year (counted at 31 October before it) and CTAXBASE's September
+#: count before the year.
+UK_COUNCIL_TAX_DWELLING_PERIODS: Mapping[str, DwellingCountPeriod] = MappingProxyType(
+    {
+        ENGLAND: DwellingCountPeriod(_MONTH, 10),
+        WALES: DwellingCountPeriod(_FISCAL_YEAR),
+        SCOTLAND: DwellingCountPeriod(_MONTH, 9),
+    }
+)
+
+#: The dwelling-counts table this check reads; a loader returns it.
+DWELLING_COUNTS_COLUMNS: tuple[str, ...] = (
+    "authority_code",
+    "measure",
+    "value",
+    "source",
+    "period",
+)
 
 
 @dataclass(frozen=True)
@@ -362,8 +601,9 @@ class CouncilTaxCollectionCheck:
 
     ``authorities`` (one row per compared nation, basis and authority) and
     ``nations`` (one row per compared nation and basis) carry every figure
-    and stay in the run directory; ``summary`` is what a report carries, with
-    the disclosure floor applied when the source-household count ran.
+    and stay in the run directory. ``summary`` applies the disclosure floor
+    when the source-household count ran, and stays in the run directory too
+    until :data:`SUMMARY_RELEASE_CHECK` has run (:data:`SUMMARY_SCOPE`).
     """
 
     authorities: pd.DataFrame
@@ -480,40 +720,75 @@ def published_totals_table(
     rows for one authority, measure and year.
     """
 
+    register = _measure_register(measures)
+    frame = _checked_rows(
+        table,
+        PUBLISHED_TOTALS_COLUMNS,
+        {concept: measure.nation for concept, measure in register.items()},
+        plural="Published totals",
+        singular="published total",
+        unregistered="with no registered basis",
+    )
+    # Chronicle may encode a year as digits. Check before casting so that
+    # neither a Boolean nor a fractional period becomes a different year.
+    if not all(
+        _is_integer_year(year) or (isinstance(year, str) and year.isdecimal())
+        for year in frame["year"]
+    ):
+        raise ValueError("Every published total needs an integer year.")
+    frame["year"] = frame["year"].astype("int64")
+    return _canonical(frame, PUBLISHED_TOTALS_COLUMNS, "year", "Published totals")
+
+
+def _checked_rows(
+    table: pd.DataFrame | Iterable[Mapping[str, Any]],
+    columns: Sequence[str],
+    nation_of: Mapping[str, str],
+    *,
+    plural: str,
+    singular: str,
+    unregistered: str,
+) -> pd.DataFrame:
+    """The checks a published-totals and a dwelling-counts table share.
+
+    Refused: a missing column, a blank code, measure or source, a code that is
+    not a Great Britain billing authority's GSS code (a country total such as
+    E92000001 would otherwise be read as one more authority and double its
+    nation's total), a measure outside ``nation_of``, a code in another nation
+    than its measure's, and a value that is not finite and nonnegative.
+    """
+
     frame = (
         table.copy() if isinstance(table, pd.DataFrame) else pd.DataFrame(list(table))
     )
-    missing = [column for column in PUBLISHED_TOTALS_COLUMNS if column not in frame]
+    missing = [column for column in columns if column not in frame]
     if missing:
-        raise ValueError(f"The published totals carry no {missing}.")
-    register = _measure_register(measures)
+        raise ValueError(f"The {plural.lower()} carry no {missing}.")
     for column in ("authority_code", "measure", "source"):
         values = frame[column].astype("string").str.strip()
         if values.isna().any() or values.eq("").any():
-            raise ValueError(f"Every published total needs a nonblank {column}.")
+            raise ValueError(f"Every {singular} needs a nonblank {column}.")
         frame[column] = values
     bad_codes = sorted(
         {code for code in frame["authority_code"] if not _is_billing_authority(code)}
     )
     if bad_codes:
         raise ValueError(
-            "Published totals name codes that are not Great Britain billing "
+            f"{plural} name codes that are not Great Britain billing "
             f"authorities' GSS codes ({', '.join(UK_BILLING_AUTHORITY_PREFIXES)}): "
             f"{bad_codes}."
         )
-    unknown = sorted(set(frame["measure"]) - set(register))
+    unknown = sorted(set(frame["measure"]) - set(nation_of))
     if unknown:
-        raise ValueError(
-            f"Published totals carry measures with no registered basis: {unknown}."
-        )
+        raise ValueError(f"{plural} carry measures {unregistered}: {unknown}.")
     misplaced = sorted(
         f"{code} ({measure})"
         for code, measure in zip(frame["authority_code"], frame["measure"], strict=True)
-        if _nation(code) != register[measure].nation
+        if _nation(code) != nation_of[measure]
     )
     if misplaced:
         raise ValueError(
-            f"Published totals place authorities in another nation than their "
+            f"{plural} place authorities in another nation than their "
             f"measure's: {misplaced}."
         )
     values = pd.to_numeric(frame["value"], errors="coerce").astype(float)
@@ -527,34 +802,102 @@ def published_totals_table(
                 strict=True,
             )
         )
-        raise ValueError(
-            f"Published totals that are not finite and nonnegative: {named}."
-        )
+        raise ValueError(f"{plural} that are not finite and nonnegative: {named}.")
     frame["value"] = values
-    # Chronicle may encode a year as digits. Check before casting so that
-    # neither a Boolean nor a fractional period becomes a different year.
-    if not all(
-        _is_integer_year(year) or (isinstance(year, str) and year.isdecimal())
-        for year in frame["year"]
-    ):
-        raise ValueError("Every published total needs an integer year.")
-    frame["year"] = frame["year"].astype("int64")
-    keys = ["authority_code", "measure", "year"]
+    return frame
+
+
+def _canonical(
+    frame: pd.DataFrame, columns: Sequence[str], period: str, plural: str
+) -> pd.DataFrame:
+    """Refuse two rows for one authority, measure and period; sort the rest."""
+
+    keys = ["authority_code", "measure", period]
     repeated = frame.loc[frame.duplicated(keys, keep=False), keys]
     if len(repeated):
         named = sorted(
             {
-                f"{row.authority_code} ({row.measure}, {row.year})"
+                f"{row.authority_code} ({row.measure}, {getattr(row, period)})"
                 for row in repeated.itertuples()
             }
         )
         raise ValueError(
-            f"Published totals repeat an authority, measure and year: {named}."
+            f"{plural} repeat an authority, measure and {period}: {named}."
         )
-    ordered = [*PUBLISHED_TOTALS_COLUMNS] + [
-        column for column in frame.columns if column not in PUBLISHED_TOTALS_COLUMNS
-    ]
+    ordered = [*columns] + [column for column in frame.columns if column not in columns]
     return frame.loc[:, ordered].sort_values(keys, kind="stable").reset_index(drop=True)
+
+
+def _dwelling_register(
+    measures: Sequence[DwellingCountMeasure],
+) -> dict[str, DwellingCountMeasure]:
+    """The dwelling measures by concept; each nation needs all three roles."""
+
+    by_concept: dict[str, DwellingCountMeasure] = {}
+    roles: dict[str, set[str]] = {}
+    for measure in measures:
+        if measure.nation not in UK_COUNCIL_TAX_NATIONS:
+            raise ValueError(
+                f"Dwelling measure {measure.concept!r}: nation {measure.nation!r} "
+                "levies no council tax."
+            )
+        if measure.role not in UK_COUNCIL_TAX_DWELLING_ROLES:
+            raise ValueError(
+                f"Dwelling measure {measure.concept!r}: role {measure.role!r} is not "
+                f"one of {UK_COUNCIL_TAX_DWELLING_ROLES}."
+            )
+        if measure.concept in by_concept:
+            raise ValueError(
+                f"Dwelling measure {measure.concept!r} is registered twice."
+            )
+        if measure.role in roles.setdefault(measure.nation, set()):
+            raise ValueError(
+                f"{measure.nation} has two dwelling counts in the {measure.role} role."
+            )
+        by_concept[measure.concept] = measure
+        roles[measure.nation].add(measure.role)
+    short = sorted(
+        nation
+        for nation, held in roles.items()
+        if held != set(UK_COUNCIL_TAX_DWELLING_ROLES)
+    )
+    if short:
+        raise ValueError(
+            f"{short} lack one of the dwelling counts {UK_COUNCIL_TAX_DWELLING_ROLES}; "
+            "a share needs all three."
+        )
+    return by_concept
+
+
+def dwelling_counts_table(
+    table: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    measures: Sequence[DwellingCountMeasure] = UK_COUNCIL_TAX_DWELLING_MEASURES,
+) -> pd.DataFrame:
+    """Validate a dwelling-counts table and return it in canonical form.
+
+    Columns ``authority_code``, ``measure`` (a registered concept),
+    ``value`` (a count of dwellings), ``source`` and ``period``, the count's
+    period as :meth:`DwellingCountPeriod.label` writes it; others are kept.
+    Refused, beyond the published totals' code, measure, nation and value
+    checks: a blank period, and two rows for one authority, measure and
+    period.
+    """
+
+    register = _dwelling_register(measures)
+    frame = _checked_rows(
+        table,
+        DWELLING_COUNTS_COLUMNS,
+        {concept: measure.nation for concept, measure in register.items()},
+        plural="Dwelling counts",
+        singular="dwelling count",
+        unregistered="with no registered role",
+    )
+    periods = frame["period"].astype("string").str.strip()
+    if periods.isna().any() or periods.eq("").any():
+        raise ValueError("Every dwelling count needs a nonblank period.")
+    frame["period"] = periods.astype(str)
+    return _canonical(frame, DWELLING_COUNTS_COLUMNS, "period", "Dwelling counts")
 
 
 def _published_row(
@@ -652,14 +995,8 @@ def load_published_council_tax_totals(
     """
 
     path = Path(path)
-    if expected_sha256 is not None:
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != expected_sha256:
-            raise ValueError(f"{path.name}: sha256 {digest} is not {expected_sha256}.")
-    concepts = frozenset(_measure_register(measures))
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
+    _check_digest(path, expected_sha256)
+    if path.suffix.lower() == ".csv":
         table = pd.read_csv(
             path, dtype={"authority_code": str, "measure": str, "source": str}
         )
@@ -667,7 +1004,128 @@ def load_published_council_tax_totals(
         if table.empty:
             raise ValueError(f"{path.name} holds no published total.")
         return table
-    facts: Iterable[Mapping[str, Any]]
+    facts = _chronicle_facts(path, frozenset(_measure_register(measures)), pin=pin)
+    try:
+        return published_totals_from_rows(facts, measures=measures)
+    except ValueError as error:
+        raise ValueError(f"{path.name}: {error}") from error
+
+
+def _dwelling_row(
+    row: Mapping[str, Any], register: Mapping[str, DwellingCountMeasure]
+) -> dict[str, Any] | None:
+    """A vendored-shape Chronicle fact as a dwelling-counts row, or None.
+
+    Only an authority's all-dwellings total is kept: a row split by band or
+    any other dimension is one part of it.
+    """
+
+    concept = str(row.get("concept") or "")
+    geography = row.get("geography") or {}
+    if (
+        concept not in register
+        or geography.get("level") != _LOCAL_AUTHORITY_LEVEL
+        or row.get("dimensions")
+    ):
+        return None
+    period = row.get("period") or {}
+    layout = row.get("layout") or {}
+    where = f"{concept} for {geography.get('id')!r}"
+    if row.get("unit") != "count" or row.get("aggregation") != "sum":
+        raise ValueError(f"{where} is not a count of dwellings.")
+    stamp = UK_COUNCIL_TAX_DWELLING_PERIODS[register[concept].nation].period_type
+    if period.get("type") != stamp:
+        raise ValueError(
+            f"{where} is stamped by {period.get('type')!r}, not by {stamp!r}."
+        )
+    value = row.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where} has a non-numeric value.")
+    return {
+        "authority_code": geography.get("id"),
+        "measure": concept,
+        "value": float(value),
+        "source": layout.get("record_set_id"),
+        "period": str(period.get("value")),
+        "geography_vintage": geography.get("vintage"),
+    }
+
+
+def dwelling_counts_from_rows(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    measures: Sequence[DwellingCountMeasure] = UK_COUNCIL_TAX_DWELLING_MEASURES,
+) -> pd.DataFrame:
+    """The dwelling-counts table from vendored-shape Chronicle rows.
+
+    As :func:`published_totals_from_rows`: the local-authority totals of the
+    registered concepts are kept, and must be counts summed over dwellings,
+    stamped as their nation's counts are
+    (:data:`UK_COUNCIL_TAX_DWELLING_PERIODS`). Rows holding none are refused.
+    """
+
+    register = _dwelling_register(measures)
+    kept = [
+        row
+        for row in (_dwelling_row(fact, register) for fact in rows)
+        if row is not None
+    ]
+    if not kept:
+        raise ValueError(
+            "The rows hold no local-authority count of a registered dwelling "
+            f"measure ({sorted(register)})."
+        )
+    return dwelling_counts_table(pd.DataFrame(kept), measures=measures)
+
+
+def load_council_tax_dwelling_counts(
+    path: str | Path,
+    *,
+    measures: Sequence[DwellingCountMeasure] = UK_COUNCIL_TAX_DWELLING_MEASURES,
+    expected_sha256: str | None = None,
+    pin: UKChronicleFeed | None = None,
+) -> pd.DataFrame:
+    """Read the per-authority dwelling counts from a local file.
+
+    The three forms :func:`load_published_council_tax_totals` reads: a
+    vendored Chronicle facts resource checked against ``pin``, Chronicle
+    consumer facts (the pinned feed's artifact holds every registered
+    count), or a CSV of the dwelling-counts table itself.
+    """
+
+    path = Path(path)
+    _check_digest(path, expected_sha256)
+    if path.suffix.lower() == ".csv":
+        table = pd.read_csv(
+            path,
+            dtype={"authority_code": str, "measure": str, "source": str, "period": str},
+        )
+        table = dwelling_counts_table(table, measures=measures)
+        if table.empty:
+            raise ValueError(f"{path.name} holds no dwelling count.")
+        return table
+    facts = _chronicle_facts(path, frozenset(_dwelling_register(measures)), pin=pin)
+    try:
+        return dwelling_counts_from_rows(facts, measures=measures)
+    except ValueError as error:
+        raise ValueError(f"{path.name}: {error}") from error
+
+
+def _check_digest(path: Path, expected_sha256: str | None) -> None:
+    if expected_sha256 is None:
+        return
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != expected_sha256:
+        raise ValueError(f"{path.name}: sha256 {digest} is not {expected_sha256}.")
+
+
+def _chronicle_facts(
+    path: Path, concepts: frozenset[str], *, pin: UKChronicleFeed | None
+) -> Iterable[Mapping[str, Any]]:
+    """The facts of a vendored resource (``.json``) or consumer facts (``.jsonl``)."""
+
+    suffix = path.suffix.lower()
     if suffix == ".json":
         payload = json.loads(path.read_text(encoding="utf-8"))
         if payload.get("kind") != VENDORED_RESOURCE_KIND:
@@ -675,15 +1133,10 @@ def load_published_council_tax_totals(
         if payload.get("row_count") != len(payload.get("rows", ())):
             raise ValueError(f"{path.name}: row_count disagrees with the rows carried.")
         verify_vendored_resource_feed_identity(payload, pin=pin)
-        facts = payload["rows"]
-    elif suffix == ".jsonl":
-        facts = _consumer_facts(path, concepts)
-    else:
-        raise ValueError(f"{path.name}: read a .json, .jsonl or .csv file.")
-    try:
-        return published_totals_from_rows(facts, measures=measures)
-    except ValueError as error:
-        raise ValueError(f"{path.name}: {error}") from error
+        return payload["rows"]
+    if suffix == ".jsonl":
+        return _consumer_facts(path, concepts)
+    raise ValueError(f"{path.name}: read a .json, .jsonl or .csv file.")
 
 
 def _consumer_facts(
@@ -738,44 +1191,255 @@ def _amounts(frame: pd.DataFrame, column: str) -> np.ndarray:
     return values
 
 
-def _year_selection(
+def _positive_factor(value: object, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float, np.integer, np.floating))
+        or not math.isfinite(float(value))
+        or float(value) <= 0
+    ):
+        raise ValueError(f"{where} must be a finite positive number, not {value!r}.")
+    return float(value)
+
+
+def _carry_register(
+    carries: Sequence[YearCarry],
+    register: Mapping[str, PublishedCouncilTaxMeasure],
+) -> dict[str, YearCarry]:
+    """The carries by measure, each checked on its own terms.
+
+    Refused: a carry for an unregistered measure, two for one measure, a
+    published year that is not an integer, a blank reason, and a factor (or
+    one authority's factor) that is not finite and positive. Whether the
+    carry is needed and names a published year is checked against the rows.
+    """
+
+    by_measure: dict[str, YearCarry] = {}
+    for carry in carries:
+        if not isinstance(carry, YearCarry):
+            raise TypeError(f"A carry is a YearCarry, not {type(carry).__name__}.")
+        if carry.measure not in register:
+            raise ValueError(
+                f"A carry names {carry.measure!r}, which is not a registered measure."
+            )
+        if carry.measure in by_measure:
+            raise ValueError(f"{carry.measure} has two carries.")
+        if not _is_integer_year(carry.published_year):
+            raise ValueError(
+                f"The carry for {carry.measure} must name the published fiscal year "
+                f"by its opening year as an integer, not {carry.published_year!r}."
+            )
+        if not isinstance(carry.reason, str) or not carry.reason.strip():
+            raise ValueError(f"The carry for {carry.measure} needs a reason.")
+        if isinstance(carry.factor, Mapping):
+            if not carry.factor:
+                raise ValueError(
+                    f"The carry for {carry.measure} gives no authority a factor."
+                )
+            for code, factor in carry.factor.items():
+                _positive_factor(factor, f"The carry for {carry.measure} at {code!r}")
+        else:
+            _positive_factor(carry.factor, f"The carry for {carry.measure}")
+        by_measure[carry.measure] = carry
+    return by_measure
+
+
+def _fiscal_year_rows(
     published: pd.DataFrame,
     register: Mapping[str, PublishedCouncilTaxMeasure],
-    years: int | Mapping[str, int] | None,
-) -> pd.DataFrame:
-    """Each measure's rows at one year, or refuse an ambiguous choice."""
+    fiscal_year: int,
+    carries: Mapping[str, YearCarry],
+) -> tuple[pd.DataFrame, dict[str, int], list[dict[str, Any]]]:
+    """Each measure's rows for the bills' year, or for the year its carry reads.
 
-    if isinstance(years, Mapping):
-        unknown = sorted(set(years) - set(UK_COUNCIL_TAX_NATIONS))
-        if unknown:
-            raise ValueError(
-                f"years names nations that levy no council tax: {unknown}."
-            )
-        chosen = list(years.values())
-    else:
-        chosen = [] if years is None else [years]
-    for year in chosen:
-        if not _is_integer_year(year):
-            raise ValueError(
-                f"years must name each fiscal year by its opening year as an "
-                f"integer, not {year!r}."
-            )
-    kept = []
-    for concept, rows in published.groupby("measure", sort=True):
-        nation = register[str(concept)].nation
-        year = years.get(nation) if isinstance(years, Mapping) else years
-        if year is not None:
-            rows = rows.loc[rows["year"] == int(year)]
-        present = sorted(set(rows["year"].tolist()))
-        if len(present) > 1:
-            raise ValueError(
-                f"{concept} is published for several years {present}; choose one "
-                f"for {nation} with years."
-            )
-        kept.append(rows)
-    if not kept:
-        return published.iloc[0:0]
-    return pd.concat(kept, ignore_index=True)
+    Returns the rows kept, the year each kept measure is read at, and a
+    not-compared entry for each measure published for other years only with
+    no carry. A carry for a measure published for ``fiscal_year`` answers no
+    gap, and a carry naming a year with no published rows reads nothing: both
+    are refused.
+    """
+
+    present: dict[str, list[int]] = {
+        str(concept): sorted({int(year) for year in rows["year"]})
+        for concept, rows in published.groupby("measure", sort=True)
+    }
+    kept: list[pd.DataFrame] = []
+    read_at: dict[str, int] = {}
+    differs: list[dict[str, Any]] = []
+    for concept in sorted(register):
+        years = present.get(concept, [])
+        carry = carries.get(concept)
+        if fiscal_year in years:
+            if carry is not None:
+                raise ValueError(
+                    f"{concept} is published for {fiscal_year}, the bills' year, so "
+                    "its carry answers no gap; drop the carry."
+                )
+            year = fiscal_year
+        elif carry is not None:
+            if int(carry.published_year) not in years:
+                raise ValueError(
+                    f"The carry for {concept} reads {carry.published_year}, which has "
+                    f"no published rows; it is published for {years}."
+                )
+            year = int(carry.published_year)
+        else:
+            if years:
+                measure = register[concept]
+                differs.append(
+                    {
+                        "nation": measure.nation,
+                        "basis": measure.basis,
+                        "measure": concept,
+                        "fiscal_year": fiscal_year,
+                        "published_years": years,
+                        "reason": PUBLISHED_YEAR_DIFFERS,
+                    }
+                )
+            continue
+        kept.append(
+            published.loc[
+                (published["measure"] == concept) & (published["year"] == year)
+            ]
+        )
+        read_at[concept] = year
+    rows = pd.concat(kept, ignore_index=True) if kept else published.iloc[0:0]
+    return rows, read_at, differs
+
+
+def _carry_factors(
+    published: pd.DataFrame, carries: Mapping[str, YearCarry]
+) -> np.ndarray:
+    """Each published row's carry factor, by its code after code changes.
+
+    A per-authority carry must name exactly the codes its measure is compared
+    on: a code it misses would be compared at the published year's level,
+    and one it adds is a code with no published row.
+    """
+
+    factors = np.ones(len(published), dtype=float)
+    for concept, carry in carries.items():
+        mask = (published["measure"] == concept).to_numpy()
+        if isinstance(carry.factor, Mapping):
+            codes = set(published.loc[mask, "authority_code"])
+            named = set(carry.factor)
+            if named != codes:
+                raise ValueError(
+                    f"The carry for {concept} must give each authority it is "
+                    "compared on (after code changes) a factor: missing "
+                    f"{sorted(codes - named)}, not published {sorted(named - codes)}."
+                )
+            factors[mask] = [
+                float(carry.factor[code])
+                for code in published.loc[mask, "authority_code"]
+            ]
+        else:
+            factors[mask] = float(carry.factor)
+    return factors
+
+
+def _carry_record(carry: YearCarry | None) -> dict[str, Any] | None:
+    """A carry as the summary prints it: the factor, or ``per authority``."""
+
+    if carry is None:
+        return None
+    return {
+        "published_year": int(carry.published_year),
+        "factor": (
+            "per authority (see the authority table)"
+            if isinstance(carry.factor, Mapping)
+            else float(carry.factor)
+        ),
+        "reason": carry.reason.strip(),
+    }
+
+
+def _dwelling_shares(
+    dwellings: pd.DataFrame | None,
+    *,
+    measures: Sequence[DwellingCountMeasure],
+    periods: Mapping[str, DwellingCountPeriod],
+    fiscal_year: int,
+    changes: Mapping[str, str],
+    applied: list[dict[str, str]],
+) -> tuple[dict[str, dict[str, float]], dict[str, str], dict[str, list[str]]]:
+    """Each authority's dwelling counts for the bills' year, after code changes.
+
+    Returns, by authority, its counts by role; by nation, the count period
+    read; and by nation, the record sets read. The counts are the ones each
+    nation's councils set the year's tax on (``periods``). Two old codes
+    merging into one are summed, a code printed beside the code it changes
+    to is refused, and so are second and empty homes exceeding an
+    authority's chargeable dwellings.
+    """
+
+    if dwellings is None:
+        return {}, {}, {}
+    register = _dwelling_register(measures)
+    table = dwelling_counts_table(dwellings, measures=measures)
+    missing = sorted(set(UK_COUNCIL_TAX_NATIONS) - set(periods))
+    if missing:
+        raise ValueError(f"No dwelling count period for {missing}.")
+    period_of = {nation: periods[nation].label(fiscal_year) for nation in periods}
+    nation_of = table["measure"].map(lambda concept: register[concept].nation)
+    table = table.loc[table["period"].to_numpy() == nation_of.map(period_of).to_numpy()]
+    _refuse_clashes(table, changes, "period", "Dwelling counts")
+    table = table.assign(
+        authority_code=_recode(table["authority_code"], changes, "dwellings", applied)
+    )
+    counts: dict[str, dict[str, float]] = {}
+    for (code, concept), rows in table.groupby(
+        ["authority_code", "measure"], sort=True
+    ):
+        counts.setdefault(str(code), {})[register[str(concept)].role] = math.fsum(
+            rows["value"]
+        )
+    over = sorted(
+        code
+        for code, held in counts.items()
+        if CHARGEABLE in held
+        and held.get(SECOND_HOMES, 0.0) + held.get(EMPTY_HOMES, 0.0) > held[CHARGEABLE]
+    )
+    if over:
+        raise ValueError(
+            "Second homes and empty homes exceed the chargeable dwellings of "
+            f"{over}: the counts are not of one stock."
+        )
+    sources: dict[str, list[str]] = {}
+    for concept, rows in table.groupby("measure", sort=True):
+        sources.setdefault(register[str(concept)].nation, []).extend(rows["source"])
+    return (
+        counts,
+        {nation: period_of[nation] for nation in UK_COUNCIL_TAX_NATIONS},
+        {nation: sorted(set(names)) for nation, names in sources.items()},
+    )
+
+
+def _share(held: Mapping[str, float] | None) -> float:
+    """Second and empty homes over chargeable dwellings; NaN without all three."""
+
+    if not held or any(role not in held for role in UK_COUNCIL_TAX_DWELLING_ROLES):
+        return math.nan
+    if held[CHARGEABLE] <= 0:
+        return math.nan
+    return (held[SECOND_HOMES] + held[EMPTY_HOMES]) / held[CHARGEABLE]
+
+
+def _nation_share(counts: Mapping[str, Mapping[str, float]], nation: str) -> float:
+    """A nation's share over its authorities that carry all three counts."""
+
+    held = [
+        roles
+        for code, roles in counts.items()
+        if _nation(code) == nation and math.isfinite(_share(roles))
+    ]
+    chargeable = math.fsum(roles[CHARGEABLE] for roles in held)
+    if chargeable <= 0:
+        return math.nan
+    return (
+        math.fsum(roles[SECOND_HOMES] + roles[EMPTY_HOMES] for roles in held)
+        / chargeable
+    )
 
 
 def _recode(
@@ -788,27 +1452,25 @@ def _recode(
     return codes.replace({old: changes[old] for old in present})
 
 
-def _refuse_published_clashes(
-    published: pd.DataFrame, changes: Mapping[str, str]
+def _refuse_clashes(
+    table: pd.DataFrame, changes: Mapping[str, str], period: str, plural: str
 ) -> None:
-    """Refuse a code change onto a code the same measure and year already has.
+    """Refuse a code change onto a code the same measure and period already has.
 
     Two old codes merging into a new one are summed; an old code mapped onto a
     code printed beside it would count one authority twice.
     """
 
     clashes = []
-    for (concept, year), rows in published.groupby(["measure", "year"], sort=True):
+    for (concept, when), rows in table.groupby(["measure", period], sort=True):
         present = set(rows["authority_code"])
         clashes.extend(
-            f"{old} -> {changes[old]} ({concept}, {year})"
+            f"{old} -> {changes[old]} ({concept}, {when})"
             for old in sorted(present & set(changes))
             if changes[old] in present
         )
     if clashes:
-        raise ValueError(
-            f"Published totals print both codes of a code change: {clashes}."
-        )
+        raise ValueError(f"{plural} print both codes of a code change: {clashes}.")
 
 
 def _merged_codes(applied: Sequence[Mapping[str, str]]) -> dict[str, str]:
@@ -829,23 +1491,31 @@ def _authority_row(
     nation: str,
     basis: str,
     measure: PublishedCouncilTaxMeasure,
-    year: int,
+    fiscal_year: int,
+    published_year: int,
     modelled_total: float | None,
-    published_total: float | None,
+    published: tuple[float, float, float] | None,
+    dwellings: Mapping[str, float] | None,
+    dwelling_period: str | None,
     sources_count: int | None,
     recoded_from: str,
     thresholds: CollectionCheckThresholds,
 ) -> dict[str, Any]:
-    """One authority's totals, ratio, fold gap and status.
+    """One authority's totals, ratio, fold gap, status and dwelling share.
 
     ``modelled_total`` is None when no household row carries the authority,
-    ``published_total`` when no published row does; each is then listed, as
-    NaN, not read as zero. ``sources_count`` is None when no count ran; an
-    authority is below the floor when one or two source households carry it,
-    the receipts' rule for a withheld figure.
+    ``published`` (the total before its carry, the carry's factor and the
+    total compared) when no published row does; each is then listed, as NaN,
+    not read as zero. ``dwellings``
+    holds its counts by role, None without them. ``sources_count`` is None
+    when no count ran; an authority is below the floor when one or two source
+    households carry it, the receipts' rule for a withheld figure.
     """
 
     ratio = gap = math.nan
+    before, factor, published_total = (
+        (math.nan, math.nan, None) if published is None else published
+    )
     if modelled_total is None:
         status = PUBLISHED_ONLY
     elif published_total is None:
@@ -856,24 +1526,33 @@ def _authority_row(
         ratio = modelled_total / published_total
         gap = fold_gap(modelled_total, published_total)
         status = collection_status(gap, thresholds)
+    held = dwellings or {}
     return {
         "authority_code": code,
         "nation": nation,
         "basis": basis,
         "measure": measure.concept,
-        "year": year,
+        "fiscal_year": fiscal_year,
+        "published_year": published_year,
+        "carry_factor": float(factor),
         "recoded_from": recoded_from,
         "has_households": modelled_total is not None,
         "has_published": published_total is not None,
         "modelled_total": (
             math.nan if modelled_total is None else float(modelled_total)
         ),
+        "published_before_carry": float(before),
         "published_total": (
             math.nan if published_total is None else float(published_total)
         ),
         "ratio": ratio,
         "fold_gap": gap,
         "status": status,
+        "dwelling_period": dwelling_period,
+        "chargeable_dwellings": held.get(CHARGEABLE, math.nan),
+        "second_homes": held.get(SECOND_HOMES, math.nan),
+        "empty_homes": held.get(EMPTY_HOMES, math.nan),
+        "second_or_empty_share": _share(dwellings),
         "source_households": sources_count,
         "support_below_floor": _thin(sources_count),
     }
@@ -916,7 +1595,15 @@ def uk_council_tax_collection_check(
     thresholds: CollectionCheckThresholds | None = None,
     measures: Sequence[PublishedCouncilTaxMeasure] = UK_COUNCIL_TAX_PUBLISHED_MEASURES,
     code_changes: Mapping[str, str] = UK_COUNCIL_TAX_CODE_CHANGES,
-    years: int | Mapping[str, int] | None = None,
+    fiscal_year: int,
+    carries: Sequence[YearCarry] = (),
+    dwellings: pd.DataFrame | None = None,
+    dwelling_measures: Sequence[
+        DwellingCountMeasure
+    ] = UK_COUNCIL_TAX_DWELLING_MEASURES,
+    dwelling_periods: Mapping[
+        str, DwellingCountPeriod
+    ] = UK_COUNCIL_TAX_DWELLING_PERIODS,
     authority_column: str = _AUTHORITY_COLUMN,
     before_column: str = _BILL_COLUMN,
     after_column: str = COUNCIL_TAX_AFTER_REDUCTION_COLUMN,
@@ -933,43 +1620,77 @@ def uk_council_tax_collection_check(
     be checked by authority, and a missing code is refused, never dropped.
 
     ``published`` is the published-totals table
-    (:func:`load_published_council_tax_totals`). ``years`` picks the year
-    compared: one for every measure, one per nation, or ``None`` to require
-    that each measure is published for one year only.
+    (:func:`load_published_council_tax_totals`). ``fiscal_year`` is the
+    bills' fiscal year, by its opening year: each measure is compared on its
+    rows for that year. A measure published for other years only is not
+    compared (:data:`PUBLISHED_YEAR_DIFFERS`, with the years it is published
+    for) unless ``carries`` holds a :class:`YearCarry` for it; it is then
+    compared on the carried year's rows times the carry's factor.
+
+    ``dwellings`` is the dwelling-counts table
+    (:func:`load_council_tax_dwelling_counts`). With it, each authority row
+    carries the counts its councils set the year's tax on
+    (``dwelling_periods``) and the share of its chargeable dwellings that
+    are second homes or empty homes; nothing is judged on that share.
 
     ``count_source_households`` counts each authority's distinct source
     households; by default it does so when the table carries
-    ``household_id`` and ``source_household_id``. The count is the summary's
-    disclosure check: without it the summary records that none ran and that
-    it stays in the run directory.
+    ``household_id`` and ``source_household_id``. The count withholds what
+    rests on one or two source households; the summary stays in the run
+    directory either way (:data:`SUMMARY_SCOPE`).
 
     ``authorities`` and ``nations`` carry every figure and stay in the run
     directory; ``summary`` applies the floor (see the module docstring).
     """
 
     thresholds = thresholds or CollectionCheckThresholds()
+    if not _is_integer_year(fiscal_year):
+        raise ValueError(
+            "fiscal_year must name the bills' fiscal year by its opening year as "
+            f"an integer, not {fiscal_year!r}."
+        )
+    fiscal_year = int(fiscal_year)
     register = _measure_register(measures)
     changes = _code_changes(code_changes)
+    carry_of = _carry_register(carries, register)
     published = published_totals_table(published, measures=measures)
-    published = _year_selection(published, register, years)
+    published, read_at, differs = _fiscal_year_rows(
+        published, register, fiscal_year, carry_of
+    )
     applied: list[dict[str, str]] = []
 
-    # Published side: recode, then sum any authorities a change merges.
-    _refuse_published_clashes(published, changes)
+    # Published side: recode, sum any authorities a change merges, then carry.
+    _refuse_clashes(published, changes, "year", "Published totals")
     published = published.assign(
         authority_code=_recode(
             published["authority_code"], changes, "published", applied
         )
     )
-    published_values: dict[tuple[str, str], float] = {}
+    factors = _carry_factors(published, carry_of)
+    published = published.assign(
+        carry_factor=factors, carried=published["value"].to_numpy() * factors
+    )
+    published_values: dict[tuple[str, str], tuple[float, float, float]] = {}
     published_sources: dict[str, list[str]] = {}
-    published_year: dict[str, int] = {}
     for (code, concept), rows in published.groupby(
         ["authority_code", "measure"], sort=True
     ):
-        published_values[(str(code), str(concept))] = math.fsum(rows["value"])
+        # One factor per code: a per-authority carry names codes after the
+        # code changes, so the rows a change merges share it.
+        published_values[(str(code), str(concept))] = (
+            math.fsum(rows["value"]),
+            float(rows["carry_factor"].iloc[0]),
+            math.fsum(rows["carried"]),
+        )
         published_sources.setdefault(str(concept), []).extend(rows["source"])
-        published_year[str(concept)] = int(rows["year"].iloc[0])
+    dwelling_counts, dwelling_period, dwelling_sources = _dwelling_shares(
+        dwellings,
+        measures=dwelling_measures,
+        periods=dwelling_periods,
+        fiscal_year=fiscal_year,
+        changes=changes,
+        applied=applied,
+    )
 
     # Household side.
     if authority_column not in household:
@@ -1079,6 +1800,7 @@ def uk_council_tax_collection_check(
         return distinct_count(source_ids, mask, weights) < UK_DISCLOSURE_FLOOR
 
     merged = _merged_codes(applied)
+    differs_by_measure = {item["measure"]: item for item in differs}
     authority_rows: list[dict[str, Any]] = []
     nation_rows: list[dict[str, Any]] = []
     compared: list[dict[str, Any]] = []
@@ -1091,6 +1813,10 @@ def uk_council_tax_collection_check(
             if code_nation == index
         }
         nation_below_floor = group_below_floor(modelled_codes)
+        period = dwelling_period.get(nation)
+        # The nation's share from its published counts alone, so it says
+        # nothing about which authorities carry survey households.
+        nation_share = _nation_share(dwelling_counts, nation)
         for basis in UK_COUNCIL_TAX_BASES:
             measure = next(
                 (
@@ -1105,6 +1831,9 @@ def uk_council_tax_collection_check(
                     {"nation": nation, "basis": basis, "reason": NO_PUBLISHED_MEASURE}
                 )
                 continue
+            if measure.concept in differs_by_measure:
+                not_compared.append(dict(differs_by_measure[measure.concept]))
+                continue
             published_codes = {
                 code for code, concept in published_values if concept == measure.concept
             }
@@ -1114,11 +1843,13 @@ def uk_council_tax_collection_check(
                         "nation": nation,
                         "basis": basis,
                         "measure": measure.concept,
+                        "fiscal_year": fiscal_year,
                         "reason": NO_PUBLISHED_ROWS_FOR_YEAR,
                     }
                 )
                 continue
-            year = published_year[measure.concept]
+            published_year = read_at[measure.concept]
+            carry = carry_of.get(measure.concept)
             sources = sorted(set(published_sources[measure.concept]))
             rows_here = [
                 _authority_row(
@@ -1126,9 +1857,12 @@ def uk_council_tax_collection_check(
                     nation=nation,
                     basis=basis,
                     measure=measure,
-                    year=year,
+                    fiscal_year=fiscal_year,
+                    published_year=published_year,
                     modelled_total=authority_totals[basis].get(code),
-                    published_total=published_values.get((code, measure.concept)),
+                    published=published_values.get((code, measure.concept)),
+                    dwellings=dwelling_counts.get(code),
+                    dwelling_period=period,
                     sources_count=support.get(code, 0) if count else None,
                     recoded_from=merged.get(code, ""),
                     thresholds=thresholds,
@@ -1146,7 +1880,7 @@ def uk_council_tax_collection_check(
                 np.dot(weights[nation_mask], amounts[basis][nation_mask])
             )
             published_nation = math.fsum(
-                published.loc[published["measure"] == measure.concept, "value"]
+                published.loc[published["measure"] == measure.concept, "carried"]
             )
             all_counts = {
                 status: sum(row["status"] == status for row in rows_here)
@@ -1162,7 +1896,9 @@ def uk_council_tax_collection_check(
                     "nation": nation,
                     "basis": basis,
                     "measure": measure.concept,
-                    "year": year,
+                    "fiscal_year": fiscal_year,
+                    "published_year": published_year,
+                    "carry_reason": "" if carry is None else carry.reason.strip(),
                     "authorities": len(rows_here),
                     "authorities_matched": len(matched),
                     "modelled_total": modelled_nation,
@@ -1172,6 +1908,8 @@ def uk_council_tax_collection_check(
                     "matched_ratio": matched_ratio,
                     **all_counts,
                     "below_floor": len(below_floor) if count else None,
+                    "dwelling_period": period,
+                    "second_or_empty_share": nation_share,
                 }
             )
 
@@ -1202,7 +1940,9 @@ def uk_council_tax_collection_check(
                     "basis": basis,
                     "measure": measure.concept,
                     "measure_source": measure.source,
-                    "year": year,
+                    "fiscal_year": fiscal_year,
+                    "published_year": published_year,
+                    "carry": _carry_record(carry),
                     "sources": sources,
                     "authorities": len(rows_here),
                     "authorities_matched": sum(
@@ -1221,46 +1961,49 @@ def uk_council_tax_collection_check(
                         if status != WITHIN
                     },
                     "below_floor": below_floor if count else None,
+                    # Published dwelling counts only: the nation's share and
+                    # the reportable authorities the counts leave out.
+                    "dwelling_period": period,
+                    "dwelling_sources": dwelling_sources.get(nation, [])
+                    if dwellings is not None
+                    else None,
+                    "second_or_empty_share": _json_float(nation_share),
+                    "without_dwelling_counts": [
+                        row["authority_code"]
+                        for row in reportable
+                        if not math.isfinite(row["second_or_empty_share"])
+                    ]
+                    if dwellings is not None
+                    else None,
                 }
             )
 
-    authorities = pd.DataFrame(
-        authority_rows,
-        columns=[
-            "authority_code",
-            "nation",
-            "basis",
-            "measure",
-            "year",
-            "recoded_from",
-            "has_households",
-            "has_published",
-            "modelled_total",
-            "published_total",
-            "ratio",
-            "fold_gap",
-            "status",
-            "source_households",
-            "support_below_floor",
-        ],
-    )
+    authorities = pd.DataFrame(authority_rows, columns=list(_AUTHORITY_COLUMNS))
     # Typed even when empty, so an empty table reads like a full one.
     authorities = authorities.astype(
         {
-            "year": "int64",
+            "fiscal_year": "int64",
+            "published_year": "int64",
+            "carry_factor": float,
             "has_households": bool,
             "has_published": bool,
             "modelled_total": float,
+            "published_before_carry": float,
             "published_total": float,
             "ratio": float,
             "fold_gap": float,
+            "chargeable_dwellings": float,
+            "second_homes": float,
+            "empty_homes": float,
+            "second_or_empty_share": float,
             "source_households": "Int64",
             "support_below_floor": "boolean",
         }
     )
     nations = pd.DataFrame(nation_rows, columns=list(_NATION_COLUMNS)).astype(
         {
-            "year": "int64",
+            "fiscal_year": "int64",
+            "published_year": "int64",
             "authorities": "int64",
             "authorities_matched": "int64",
             "modelled_total": float,
@@ -1270,20 +2013,29 @@ def uk_council_tax_collection_check(
             "matched_ratio": float,
             **{status: "int64" for status in UK_COUNCIL_TAX_COLLECTION_STATUSES},
             "below_floor": "Int64",
+            "second_or_empty_share": float,
         }
     )
     summary = {
         "check": UK_COUNCIL_TAX_COLLECTION_CHECK,
         "method": UK_COUNCIL_TAX_COLLECTION_METHOD,
+        "fiscal_year": fiscal_year,
         "thresholds": thresholds.as_dict(),
         "disclosure_checked": bool(count),
         "disclosure_floor_source_households": UK_DISCLOSURE_FLOOR if count else None,
         "withheld": UK_WITHHELD if count else None,
-        # Without the source-household count nothing here has been checked
-        # against the floor, so the summary stays local like the tables.
-        "summary_scope": "report" if count else "run directory only",
+        # The summary names authorities by status beside nation totals read
+        # from survey households. The floor is one part of its check; the
+        # joint check of every table the run publishes is the other.
+        "summary_scope": SUMMARY_SCOPE,
+        "summary_release_check": SUMMARY_RELEASE_CHECK,
         "per_authority_table": "run directory only",
         "nation_table": "run directory only",
+        "dwelling_counts": dwellings is not None,
+        "carries": [
+            {"measure": concept, **(_carry_record(carry_of[concept]) or {})}
+            for concept in sorted(carry_of)
+        ],
         "compared": compared,
         "not_compared": not_compared,
         "recodes": sorted(
@@ -1309,17 +2061,19 @@ def council_tax_collection_gate(
     """Report-only: something was compared, the flag falls on few authorities.
 
     Fails when nothing was compared; unless ``allow_uncompared_measures``,
-    when a registered measure has no published rows for the year compared
-    (a wrong file, year or vendoring selection would otherwise pass with no
-    evidence); and for a compared nation and basis, when the share of its
-    matched authorities that are flagged exceeds ``maximum_flagged_share``,
-    when no authority is matched, or, unless ``allow_unmatched``, when any
-    authority is published only, modelled only or published at zero.
+    when a registered measure has no published rows, or is published for
+    other years than the bills' with no carry (a wrong file, year or
+    vendoring selection would otherwise pass with no evidence); and for a
+    compared nation and basis, when the share of its matched authorities
+    that are flagged exceeds ``maximum_flagged_share``, when no authority is
+    matched, or, unless ``allow_unmatched``, when any authority is published
+    only, modelled only or published at zero. Nothing is judged on the
+    dwelling shares.
 
     The gate reads the summary's counts and lists, which leave out a
     below-floor authority, so a status the summary withholds never moves the
-    gate. Without a disclosure check the gate stays in the run directory.
-    It omits codes and withholds the matched ratio.
+    gate. Its details stay in the run directory like the summary; without a
+    disclosure check they also omit codes and withhold the matched ratio.
     """
 
     if (
@@ -1335,12 +2089,15 @@ def council_tax_collection_gate(
     if not entries:
         failures.append(
             "Nothing was compared: no registered measure has published rows for "
-            "the year compared."
+            "the bills' year or a carry to it."
         )
     for entry in entries:
-        label = (
-            f"{entry['nation']} {entry['basis']} ({entry['measure']}, {entry['year']})"
+        read = (
+            f"{entry['fiscal_year']}"
+            if entry.get("carry") is None
+            else f"{entry['fiscal_year']}, carried from {entry['published_year']}"
         )
+        label = f"{entry['nation']} {entry['basis']} ({entry['measure']}, {read})"
         matched = int(entry["authorities_matched"])
         flagged = list(entry.get(FLAGGED, ()))
         share = len(flagged) / matched if matched else None
@@ -1370,7 +2127,9 @@ def council_tax_collection_gate(
                 "nation": entry["nation"],
                 "basis": entry["basis"],
                 "measure": entry["measure"],
-                "year": entry["year"],
+                "fiscal_year": entry["fiscal_year"],
+                "published_year": entry["published_year"],
+                "carry": entry.get("carry"),
                 "counts": dict(entry["counts"]),
                 "below_floor": None if below_floor is None else len(below_floor),
                 "flagged_share": share,
@@ -1378,15 +2137,14 @@ def council_tax_collection_gate(
             }
         )
     not_compared = [dict(item) for item in summary.get("not_compared", ())]
-    missing = sorted(
-        f"{item['nation']} {item['basis']} ({item.get('measure')})"
-        for item in not_compared
-        if item.get("reason") == NO_PUBLISHED_ROWS_FOR_YEAR
-    )
-    if missing and not allow_uncompared_measures:
-        failures.append(
-            f"Registered measures with {NO_PUBLISHED_ROWS_FOR_YEAR}: {missing}."
+    for reason in (NO_PUBLISHED_ROWS_FOR_YEAR, PUBLISHED_YEAR_DIFFERS):
+        missing = sorted(
+            f"{item['nation']} {item['basis']} ({item.get('measure')})"
+            for item in not_compared
+            if item.get("reason") == reason
         )
+        if missing and not allow_uncompared_measures:
+            failures.append(f"Registered measures with {reason}: {missing}.")
     return GateResult(
         name=UK_COUNCIL_TAX_COLLECTION_CHECK,
         passed=not failures,
@@ -1396,8 +2154,12 @@ def council_tax_collection_gate(
             "maximum_flagged_share": float(maximum_flagged_share),
             "allow_unmatched": bool(allow_unmatched),
             "allow_uncompared_measures": bool(allow_uncompared_measures),
+            "fiscal_year": summary.get("fiscal_year"),
             "disclosure_checked": named,
-            "summary_scope": summary.get("summary_scope", "run directory only"),
+            "summary_scope": summary.get("summary_scope", SUMMARY_SCOPE),
+            "summary_release_check": summary.get(
+                "summary_release_check", SUMMARY_RELEASE_CHECK
+            ),
             "comparisons": comparisons,
             "not_compared": not_compared,
             "recodes": [dict(item) for item in summary.get("recodes", ())]
