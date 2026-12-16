@@ -230,8 +230,9 @@ def test_a_household_recipe_is_two_whole_numbers_of_one_or_more(
 
 
 def test_a_plan_built_in_a_new_process_loads_no_us_runtime_module() -> None:
-    """Tracker task 3.2 · 1: the UK builds plan their runs too, so building a
-    plan loads nothing from ``microcosm.build.us_runtime``, whose package
+    """Tracker task 3.2 · 1: so that the UK builds can record a plan too
+    (tracker task 3.2 · 2), building a plan loads nothing from
+    ``microcosm.build.us_runtime``, whose package
     loads the US worker identity and every module it names. The QRF's
     thread counts come from :mod:`microcosm.build.qrf_thread_controls`, as
     the worker binding's do."""

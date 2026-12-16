@@ -10,9 +10,9 @@ its three newest runs), prints every figure that moved, and rewrites the
 model file in place for a person to review and commit. The packaged model
 (``stage_cost_model.json`` in ``microcosm.build``) is the default.
 
-The collector lists one country's runs at a time, so the tool lists the US
-runs (``US``) and the UK runs (``GB``) apart, each from the newest run of
-that country the model has read: a reading in an entry with survey years is
+The tool lists the US runs (``US``) and the UK runs (``GB``) apart, with the
+collector's ``country`` filter, each from the newest run of that country the
+model has read: a reading in an entry with survey years is
 a UK build's (the UK records its household recipe; the US records none).
 It then reads the runs of both countries in order of their start, newest
 first.

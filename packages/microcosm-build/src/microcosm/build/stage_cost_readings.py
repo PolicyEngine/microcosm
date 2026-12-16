@@ -75,21 +75,24 @@ is still not a full build. So is a smoke run whose plan records a
 A run whose figures are not a whole build's is skipped too, with the reason
 (tracker task 3.2 · 1):
 
-- a run of kind ``smoke`` (:data:`SMOKE_RUN_KIND`), which builds a small part
-  of its households;
 - a UK run (``country_code`` ``GB``) that sent no resource plan, or whose
   plan records no ``household_recipe``: its survey years and household
-  copies are not known, and a build of other ones costs differently;
+  copies are not known, and a build of other ones costs differently. Each
+  such run is skipped for that reason, whatever else would skip it;
+- a run of kind ``smoke`` (:data:`SMOKE_RUN_KIND`), which stops before the
+  end of its build;
 - a run any of whose events reports ``nodes_reused`` (:data:`NODES_REUSED`)
   above 0: a step that loads its stored result does not compute it;
-- a UK run none of whose events reports ``nodes_reused``: nothing says it
-  computed every step;
+- a UK run none of whose events reports ``nodes_reused`` as a whole number:
+  nothing says it computed every step;
 - a run whose ``household_recipe`` is not two whole numbers of 1 or more, and
   a run from another country whose plan records one: the per-stage cost
   model takes an entry with survey years to hold UK runs.
 
 A UK run's readings go into the entries of its recipe's survey years and
-household copies; a US run records no recipe, and its entries have neither.
+household copies, and of the sample fraction its plan's ``sample`` records
+(1.0 when it records none, since a UK run's ID names no sample); a US run
+records no recipe, and its entries have neither.
 The end of a step with no start, such as the one that reports
 ``nodes_reused``, gives no reading.
 """
@@ -165,8 +168,9 @@ INPUT_RUN_DETAIL: Final = "input_run_workers"
 #: (``_AFTER_CALIBRATION`` in the release tool).
 AFTER_CALIBRATION_SUFFIX: Final = "_after_calibration"
 
-#: The run kind of a run that builds a small part of its households (the UK
-#: household build's ``--smoke``).
+#: The run kind of a run that stops before the end of its build (the UK
+#: household build's ``--smoke``, which stops after the household file and
+#: its checks).
 SMOKE_RUN_KIND: Final = "smoke"
 #: The detail in which a run reports how many of its graph's steps loaded a
 #: stored result instead of computing it.
@@ -342,17 +346,12 @@ def _partial_build_reason(
     plan: Mapping[str, Any] | None,
     events: Sequence[object],
 ) -> str | None:
-    """Why the run's figures are not a whole build's, or ``None``: a smoke
-    run; a UK run whose plan (``None`` when it sent none) records no
-    household recipe; a run that loaded a step's stored result instead of
-    computing it; or a UK run none of whose events reports how many steps it
+    """Why the run's figures are not a whole build's, or ``None``: a UK run
+    whose plan (``None`` when it sent none) records no household recipe; a
+    smoke run; a run that loaded a step's stored result instead of computing
+    it; or a UK run none of whose events reports how many steps it
     reused."""
     uk = run.get("country_code") == UK_COUNTRY_CODE
-    if run.get("run_kind") == SMOKE_RUN_KIND:
-        return (
-            f"it is a {SMOKE_RUN_KIND} run, which builds a small part of its "
-            "households: its figures are not a full build's"
-        )
     if uk and plan is None:
         return (
             f"it is a UK run ({UK_COUNTRY_CODE}) that sent no resource plan, so "
@@ -364,6 +363,11 @@ def _partial_build_reason(
             f"it is a UK run ({UK_COUNTRY_CODE}) whose resource plan records no "
             "household_recipe: its survey years and household copies are not "
             "known"
+        )
+    if run.get("run_kind") == SMOKE_RUN_KIND:
+        return (
+            f"it is a {SMOKE_RUN_KIND} run, which stops before the end of its "
+            "build: its figures are not a full build's"
         )
     counts = [
         _whole(_mapping(event.get("details")).get(NODES_REUSED))
@@ -380,7 +384,8 @@ def _partial_build_reason(
     if uk and not reported:
         return (
             f"it is a UK run ({UK_COUNTRY_CODE}) none of whose events reports "
-            f"{NODES_REUSED}, so nothing says it computed every step"
+            f"{NODES_REUSED} as a whole number, so nothing says it computed "
+            "every step"
         )
     return None
 

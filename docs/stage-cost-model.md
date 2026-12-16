@@ -27,7 +27,8 @@ planner plans (below), keyed by:
   file with `--input-h5` or runs the household build's steps in its own
   graph with `--spine-request`);
 - the run kind: the US builds' `release`, `dry_run`, `certification` and
-  `build`, and the UK builds' `spine` and `calibration` (and `dry_run`);
+  `build`, and the UK builds' `spine` and `calibration` (a UK `dry_run` runs
+  no graph and reports no `nodes_reused`, so it is skipped);
 - the stage ID: the telemetry stage's, or the pool's planner stage name
   (`post_export_scoring`, `pooled_target_compilation`, or an input run's
   name);
@@ -237,7 +238,7 @@ Tracker task 3.2 · 1. A run whose figures are not a whole build's is skipped,
 with the reason:
 
 - a run of kind `smoke`, such as the UK household build's `--smoke`, which
-  builds a small part of its households;
+  stops after the household file and its checks;
 - a run any of whose events reports `nodes_reused` above 0: a step that loads
   its stored result does not compute it, so its figures are not the step's
   cost.
@@ -246,16 +247,21 @@ A UK run (its `country_code` is `GB`) is read only when its resource plan
 records its `household_recipe` and one of its events reports `nodes_reused`
 (0, since a larger count skips it), so that nothing is filed under the wrong
 survey years or copies and every step was computed. So these UK runs are
-skipped too, a run without its recipe for that reason even when it also
-reused steps:
+skipped too, a run without its recipe for that reason even when it is also
+a smoke run or reused steps:
 
 - a run that sent no resource plan, as every UK build did before tracker
   task 3.2 · 2;
 - a run whose plan records no `household_recipe`. A calibration that reads a
   finished household file (`--input-h5`) has its figures read only if its
   plan records the recipe of the households in that file;
-- a run none of whose events reports `nodes_reused`;
+- a run none of whose events reports `nodes_reused` as a whole number;
 - a run whose recipe does not hold two whole numbers of 1 or more.
+
+A UK run's readings go into the entries of its sample fraction as well as its
+recipe. A UK run's ID names no sample, so a UK build on a sample of its
+households (the household build's `--sample-fraction`) is filed apart from
+full-size builds only when its plan records its `sample` too.
 
 A run from another country whose plan records a `household_recipe` is
 skipped as well, since the refresh tool takes an entry with survey years to
@@ -325,8 +331,9 @@ uv run python tools/refresh_stage_cost_model.py --dry-run   # what would change
 uv run python tools/refresh_stage_cost_model.py             # rewrite the model
 ```
 
-The collector lists one country's runs at a time, so the tool lists the US
-runs (`US`) and the UK runs (`GB`) apart. By default it lists, for each
+The tool lists the US runs and the UK runs apart, with the collector's
+`country` filter (`US`, `GB`), since nothing in the repository shows what the
+collector lists without one. By default it lists, for each
 country, every run that started at or after the newest run of that country
 the model has a reading of; a reading in an entry with survey years is a UK
 run's. It reads the runs of both countries in order of their start, newest
