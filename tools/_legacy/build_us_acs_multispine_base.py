@@ -17,6 +17,14 @@ failure, and the rule, seed and both ladders' sha256 are recorded in the
 summary (``household_location``, ``orchestration``, ``geography_ladder``) and
 the staging H5's root attributes. The legacy default is unchanged.
 
+The ESI employer premium (microcosm#454) is qualified on the donor before the
+ACS fetch, transferred onto the ACS spine and anchored by
+:mod:`microcosm.build.us_runtime.acs_local_esi_premiums`, and graded by both
+ESI gates on the final frame before export; a red gate stops the build before
+the staging H5 is written. ``--allow-esi-premium-gaps`` (diagnostic builds
+only) records a refused donor and red gates in the summary
+(``local_esi_premiums``) instead.
+
 ``--allow-default-donor-column COLUMN=REASON`` (repeatable; default none) lets
 the dense-donor coverage gate accept a transfer-consumed donor column although
 every donor value equals the engine default. It skips that one failure only:
@@ -29,6 +37,16 @@ without it the gate, the outputs and the summary are unchanged. Temporary for
 the County Files proof of concept (microcosm#1647); removal tracked in
 microcosm#1661. Do not use for the final County Files build: its donor is a
 new national build that carries these columns.
+
+Export: the staging H5 is written a row range at a time from the pooled frame
+(tracker task 2.5 · 3). ``_write_dataset`` hands each table's number and
+Boolean arrays to ``write_streamed_nullable_us_h5`` 128 MiB at a time and each
+string column and object array whole, stored as ``put_frame_table`` stores
+them, then checks every stored value against the frame before it keeps the
+file. ``_preflight_staging_export`` estimates that write's peak (the frame, two
+row ranges, four copies of the largest column written whole and 512 MiB),
+records it as ``staging_export_peak_estimate_bytes`` and refuses a write above
+``POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`` (30 GB by default).
 
 Telemetry: after parsing its arguments the builder starts the emitter
 (``microcosm.build.program_telemetry``, pipeline ``us_acs_multispine_staging``),
@@ -50,9 +68,16 @@ if __name__ == "__main__":
     # import. The helper is in tools/, which a direct run does not have on its
     # path. E402 is ignored for this file in pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
     set_build_thread_environment()
 
 import argparse
@@ -71,12 +96,33 @@ from microcosm.build import (
     FitWeightRecord,
     GateResult,
     default_valued_columns_gate,
+    host_resources,
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import (
+    BatchSize,
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
+from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
+from microcosm.build.us_runtime.acs_local_auto_loans import (
+    load_acs_local_auto_loans_donor,
+)
+from microcosm.build.us_runtime.acs_local_cps_predictors import (
+    ACS_LOCAL_OBBBA_INPUTS_ISSUE,
+    AcsLocalDonor,
+)
+from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    acs_local_esi_premium_gate_payload,
+    acs_local_esi_premium_gates,
+    acs_local_esi_premium_transfer_target_families,
+    prepare_acs_local_esi_premium_donor,
+)
 from microcosm.build.us_runtime.acs_local_hours import (
     ACS_UNDER15_ZERO_POLICY,
     acs_local_hours_signal_gate,
@@ -94,9 +140,16 @@ from microcosm.build.us_runtime.acs_local_income import (
     acs_local_income_transfer_signal_gate,
     require_acs_local_income_donor,
 )
+from microcosm.build.us_runtime.acs_local_overtime import (
+    load_acs_local_overtime_donor,
+)
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
     acs_local_receipt_anchor_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    acs_local_spm_unit_signal_gate,
 )
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_ISSUE,
@@ -104,6 +157,23 @@ from microcosm.build.us_runtime.acs_local_ssi_disability import (
     load_acs_local_ssi_disability_donor,
     require_acs_local_ssi_disability_donor,
     with_acs_local_ssi_disability_criteria,
+)
+from microcosm.build.us_runtime.acs_local_start_receipts import (
+    ACS_LOCAL_START_RECEIPTS_ISSUE,
+    ACS_LOCAL_START_RECEIPTS_KEY,
+    acs_local_start_receipts,
+)
+from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE,
+    ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
+    acs_local_tax_scale_predictor_signal_gate,
+    acs_local_tax_scale_transfer_calls,
+)
+from microcosm.build.us_runtime.acs_local_tips import load_acs_local_tips_donor
+from microcosm.build.us_runtime.acs_local_voluntary_filing import (
+    ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
+    load_acs_local_voluntary_filing_donor,
+    with_acs_local_voluntary_filing,
 )
 from microcosm.build.us_runtime.acs_local_work_disability import (
     ACS_DISABILITY_ITEMS,
@@ -153,9 +223,11 @@ from microcosm.build.us_runtime.block_location import (
     us_block_location_gate,
 )
 from microcosm.build.us_runtime.h5_io import (
+    StreamedEntityTable,
     assert_h5_unchanged,
     refuse_denied_frame,
     refuse_denied_pool_h5,
+    write_streamed_nullable_us_h5,
 )
 from microcosm.build.us_runtime.org_wages import (
     require_us_occupation_and_work_experience_inputs,
@@ -179,9 +251,9 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
-    put_frame_table,
     read_frame_table,
 )
+from microcosm.frame.materialize import nullable_boolean_values_and_mask
 from microcosm.frame.units import US_SCHEMA
 
 PERIOD = 2024
@@ -194,6 +266,18 @@ DEFAULT_STAGING_EXPORT_PEAK_LIMIT_BYTES = int(
     os.environ.get("POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES", 30_000_000_000)
 )
 _STAGING_EXPORT_FIXED_OVERHEAD_BYTES = 512 * 1024**2
+#: Bytes of one row range of one number or Boolean array that the staging
+#: write holds at a time (tracker task 2.5 · 3); the calibrated write in
+#: tools/build_us_acs_local_release.py uses the same size.
+_STAGING_EXPORT_RANGE_BYTES = 128 * 1024 * 1024
+#: How many copies of the largest column written whole (one string column, or
+#: a table's object columns, which pandas pickles as one array) the estimate
+#: counts the staging write as holding at once. Writing holds two (the stored
+#: form and its pickled bytes). Checking the file holds at most three: the
+#: column read back (strings in pandas' Arrow form), its conversion to the
+#: canonical string dtype and the frame's column converted the same way; each
+#: column's copies are released before the next is read. Four leaves room.
+_STAGING_EXPORT_WHOLE_COLUMN_COPIES = 4
 _PACKAGED_MANIFEST_REFERENCE = (
     "package:microcosm.build.us_runtime/acs_2024_1yr_sources.json"
 )
@@ -345,6 +429,60 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--sipp-tip-donor",
+        type=Path,
+        help=(
+            "Local copy of the donor release's sha-pinned SIPP 2023 tip "
+            "extract for the ACS rows' tip income "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, downloading the pinned file on first use."
+        ),
+    )
+    parser.add_argument(
+        "--org-wages-donor",
+        type=Path,
+        help=(
+            "Local copy of the donor release's content-pinned 2024 CPS ORG "
+            "wage donor (census_cps_org_2024_wages.csv.gz) for the ACS rows' "
+            f"FLSA overtime premium ({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults "
+            "to the canonical cache, building it from the twelve 2024 Census "
+            "basic-month files on first use."
+        ),
+    )
+    parser.add_argument(
+        "--scf-summary-extract",
+        type=Path,
+        help=(
+            "Local copy of a pinned SCF 2022 summary-extract member "
+            "(rscfp2022.dta) for the ACS households' car-loan interest "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, fetching the current reissue on first use."
+        ),
+    )
+    parser.add_argument(
+        "--scf-full-extract",
+        type=Path,
+        help=(
+            "Local copy of the pinned SCF 2022 full-extract member "
+            "(p22i6.dta) for the ACS households' car-loan interest "
+            f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}). Defaults to the canonical "
+            "cache, fetching it on first use."
+        ),
+    )
+    parser.add_argument(
+        "--allow-esi-premium-gaps",
+        action="store_true",
+        help=(
+            "Diagnostic escape hatch (microcosm#454): build from a donor "
+            "release that predates the meps_esi_premiums stage. No row then "
+            "carries employer_sponsored_insurance_premiums and both ESI gates "
+            "are red; what was red is written to the staging summary. A donor "
+            "that carries the column but fails qualification leaves it null "
+            "on the ACS spine, which the release tool refuses. Release builds "
+            "must leave this unset."
+        ),
+    )
+    parser.add_argument(
         "--donor-release-manifest",
         type=Path,
         help=(
@@ -370,6 +508,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "microcosm#1661. Do not use for the final County Files build."
         ),
     )
+    host_resources.add_resource_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -494,6 +633,9 @@ def _donor_release_identity(
 
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_acs_multispine_staging"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the stages it finished.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
 def _validate_location_arguments(args: argparse.Namespace) -> None:
@@ -555,10 +697,54 @@ def _attribute_text(value: object) -> str:
     return str(value)
 
 
+def _engine_versions() -> dict[str, str | None]:
+    """The engine this staging runs, for R2 to match before it loads the file.
+
+    Staging audits the nulls of every input the installed policyengine-us
+    defines (``reviewed_engine_input_nulls``), so its summary only holds for
+    that engine. A package that is not installed is recorded as ``None``.
+    """
+
+    from importlib.metadata import PackageNotFoundError, version
+
+    versions: dict[str, str | None] = {}
+    for package in ("policyengine-us", "policyengine-core"):
+        try:
+            versions[package.replace("-", "_")] = version(package)
+        except PackageNotFoundError:
+            versions[package.replace("-", "_")] = None
+    return versions
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
-        return _build(args, telemetry)
+    # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
+    # first event carries it, and a file beside the summary keeps it once the
+    # run has finished. A smoke run's --max-households cap goes in it, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--chunksize", args.chunksize),
+        household_limit=(
+            None
+            if args.max_households is None
+            else HouseholdLimit("--max-households", args.max_households)
+        ),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
+        invocation = InvocationPlans(
+            Path(summary_path).parent / RESOURCE_PLAN_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+        )
+        result = _build(args, telemetry)
+        if result == 0:
+            invocation.add(["all"])
+        return result
 
 
 def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
@@ -604,20 +790,34 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     allowance_options: dict[str, object] = {}
     if default_donor_allowances:
         allowance_options["allowed_default_columns"] = default_donor_allowances
-    allowed_default_columns = (
-        _require_dense_donor_coverage(
-            base,
-            donor_channel=args.donor_channel,
-            target_families=transfer_plan,
-            **allowance_options,
-        )
-        or {}
+    # microcosm#2022: the shared plan's tax families fit on every donor row,
+    # the rest on --donor-channel; each call is graded on the rows it fits.
+    allowed_default_columns = _require_dense_donor_coverage_by_call(
+        base,
+        donor_channel=args.donor_channel,
+        target_families=transfer_plan,
+        **allowance_options,
     )
+    # microcosm#454: qualify the ESI employer premium's donor before the SIPP
+    # donor load and the ACS fetch, so a donor that cannot carry the premium
+    # onto the ACS spine fails in minutes, not after the transfer.
+    esi_premium_waiver = _qualify_esi_premium_donor(
+        base, allow_gaps=args.allow_esi_premium_gaps
+    )
+    transfer_esi_premiums = esi_premium_waiver is None
     # microcosm#1022: resolve and verify the pinned SIPP donor before the ACS
     # fetch and transfer, so an unavailable donor fails in minutes, not hours.
     ssi_disability_donor, ssi_disability_identity = _load_ssi_disability_donor(
         args.sipp_donor, period=args.period
     )
+    # microcosm#1720: the voluntary-filing model reads the same verified SIPP
+    # file, so nothing is downloaded twice.
+    voluntary_filing_donor, voluntary_filing_identity = _load_voluntary_filing_donor(
+        ssi_disability_identity
+    )
+    # microcosm#1720: the tip, overtime and car-loan donors, verified before
+    # the ACS fetch for the same reason.
+    obbba_input_donors = _load_obbba_input_donors(args)
     base_rows = _row_counts(base)
     base_mass = float(base.weights_for("household").total)
     puma_ladder_sha256 = _sha256(args.puma_ladder)
@@ -659,11 +859,36 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
             donor, seed=args.seed, period=args.period
         ),
         hours_under15_policy=args.hours_under15_policy,
+        esi_premium_donor_factory=(
+            prepare_acs_local_esi_premium_donor if transfer_esi_premiums else None
+        ),
         work_disability_inputs=True,
+        # microcosm#1720: ACS MAR, MIL and OCCP under the donor's rules.
+        status_inputs=True,
         income_transfer=True,
+        # microcosm#1023: adult roommates and other nonrelatives get SPM
+        # units of their own on the loader frame.
+        split_adult_nonrelative_spm_units=True,
+        # microcosm#1720: the donor's self-employed premium attribution, and
+        # weeks unemployed and three deferrals from the ASEC observations.
+        se_health_premiums=True,
+        weeks_deferrals=True,
+        # microcosm#975: no housing take-up in group quarters.
+        group_quarters_housing=True,
+        # microcosm#1720: has_esi and the direct-purchase flags from HINS1/2.
+        coverage_anchors=True,
         native_receipt_anchors=True,
+        # microcosm#1154: the ACS rows' WIC decisions, drawn before pooling.
+        wic_take_up=True,
         # microcosm#1387: ACS SEMP already includes own-partnership income.
         semp_covers_partnership_income=True,
+        # microcosm#2022 (tax-only): the shared plan's tax families fit on
+        # every donor row and read RETP and INTP on that donor's scale; every
+        # other family fits as before, on --donor-channel.
+        tax_scale_predictors=True,
+        # microcosm#1720: the donor's tip, overtime and car-loan models on
+        # the ACS rows, after every other ACS-only step and before pooling.
+        **obbba_input_donors,
         donor_channel=args.donor_channel,
         seed=args.seed,
         n_estimators=args.n_estimators,
@@ -673,6 +898,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         drop_group_quarters_children=drop_group_quarters_children,
         **location_options,
     )
+    del obbba_input_donors
     _require_puma_ladder_assignment(result)
     location_gate = None
     if block_location:
@@ -684,10 +910,13 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     receipt_anchors = _require_local_receipt_anchors(result)
     self_employment_gate = _require_acs_self_employment_identity(result.frame)
     _require_pooled_spm_independence_role(result)
+    # microcosm#1023: the ACS rows' adult roommates and other nonrelatives got
+    # SPM units of their own on the loader frame; gate the pooled partition.
+    spm_units = _require_local_spm_units(result)
     transfer_coverage = _require_default_transfer_coverage(
         result,
         base,
-        target_families=acs_local_transfer_target_families(),
+        target_families=_local_coverage_plan(esi_premiums=transfer_esi_premiums),
     )
     weights_audit = _audit_fits(result)
 
@@ -712,6 +941,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#1022: the ACS rows' SNAP-relevant income leaves came from the
     # separate ASEC-channel pass; gate them before the input-null audit.
     income = _require_local_income_transfer(result)
+    # microcosm#2022: the shared transfer's aligned predictors kept every
+    # reporter and sign and left no temporary column on the frame.
+    tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -725,6 +957,16 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     )
     del ssi_disability_donor
     gc.collect()
+    # microcosm#1720: the donor's SIPP voluntary-filing model on the ACS tax
+    # units, before the input-null audit; recorded, never graded.
+    result, voluntary_filing = _with_local_voluntary_filing(
+        result,
+        sipp_donor=voluntary_filing_donor,
+        donor_identity=voluntary_filing_identity,
+        seed=args.seed,
+    )
+    del voluntary_filing_donor
+    gc.collect()
     telemetry.transition_stage("audit_inputs")
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
@@ -735,6 +977,14 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         raise SystemExit(
             "Local staging hours gate failed: " + "; ".join(hours_gate.failures)
         )
+    # microcosm#454: grade the employer premium on the frame the staging H5
+    # is written from, after the last stage that replaces the frame.
+    local_esi_premiums = _local_esi_premium_evidence(
+        result,
+        period=args.period,
+        waiver=esi_premium_waiver,
+        allow_gaps=args.allow_esi_premium_gaps,
+    )
 
     telemetry.transition_stage("export")
     args.out_h5.parent.mkdir(parents=True, exist_ok=True)
@@ -757,6 +1007,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         )
     else:
         _write_dataset(result.frame, args.out_h5, period=args.period)
+    # microcosm#2022: the start receipts by spine and state, on the frame the
+    # staging H5 was written from. Recorded, never graded; an error is
+    # recorded in their place and the build goes on.
+    start_receipts = _local_start_receipts(result.frame)
+    gc.collect()
 
     summary = _build_summary(
         args=args,
@@ -767,6 +1022,14 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         base_mass=base_mass,
         base_sha256=base_sha256,
         donor_release=donor_release,
+        # The legacy rule keeps a donor's assigned tract, district and county,
+        # a block_v1 base's among them, so the summary records which rule
+        # located the donors under either rule.
+        base_location=(
+            base_location
+            if base_location is not None
+            else _base_location_rule(args.base_h5)
+        ),
         manifest_sha256=manifest_sha256,
         result=result,
         weights_audit=weights_audit,
@@ -809,15 +1072,115 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         "details": dict(hours_gate.details),
     }
     summary.update(receipt_anchors)
+    # microcosm#1720: the ACS rows' marital, military and occupation status,
+    # mapped before the transfer, their self-employed premium inputs,
+    # attributed after it, and their weeks unemployed and deferrals, drawn
+    # after it; recorded, never graded.
+    summary["acs_local_status_inputs"] = result.provenance.get(
+        "acs_local_status_inputs"
+    )
+    summary["acs_local_se_health_premiums"] = result.provenance.get(
+        "acs_local_se_health_premiums"
+    )
+    summary["acs_local_weeks_deferrals"] = result.provenance.get(
+        "acs_local_weeks_deferrals"
+    )
+    summary["acs_local_group_quarters_housing"] = result.provenance.get(
+        "acs_local_group_quarters_housing"
+    )
+    summary["acs_local_coverage_anchors"] = result.provenance.get(
+        "acs_local_coverage_anchors"
+    )
+    # microcosm#1720: the ACS rows' tip income, FLSA overtime premium and
+    # car-loan interest from the donor's own models; recorded, never graded.
+    for key in _OBBBA_INPUT_RECEIPTS:
+        summary[key] = result.provenance.get(key)
+    summary.update(spm_units)
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
+    summary.update(tax_scale)
     summary.update(ssi_disability)
+    summary.update(voluntary_filing)
+    summary["local_esi_premiums"] = local_esi_premiums
+    summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
     print(rendered, end="")
     return 0
+
+
+def _qualify_esi_premium_donor(base: Frame, *, allow_gaps: bool) -> str | None:
+    """Qualify the donor of the employer premium before ACS acquisition.
+
+    Returns ``None`` for a qualified donor, or the refusal a diagnostic build
+    waived (``--allow-esi-premium-gaps``). The transfer qualifies the donor
+    again when it selects its rows, so no selection is held through the ACS
+    load.
+    """
+
+    try:
+        prepare_acs_local_esi_premium_donor(base)
+    except ValueError as exc:
+        if not allow_gaps:
+            raise SystemExit(
+                "Dense ASEC-by-PUF donor failed the ESI employer premium "
+                f"qualification: {exc} Pass --allow-esi-premium-gaps only for "
+                "a diagnostic build."
+            ) from exc
+        return str(exc)
+    return None
+
+
+def _local_coverage_plan(*, esi_premiums: bool) -> TargetFamilies:
+    """Every input the lane's transfers owe the ACS spine."""
+
+    plan = {
+        entity: dict(families)
+        for entity, families in acs_local_transfer_target_families().items()
+    }
+    if esi_premiums:
+        local = acs_local_esi_premium_transfer_target_families()
+        for entity, families in local.items():
+            plan.setdefault(entity, {}).update(families)
+    return plan
+
+
+def _local_esi_premium_evidence(
+    result: AcsMultispineResult,
+    *,
+    period: int,
+    waiver: str | None,
+    allow_gaps: bool,
+) -> dict[str, object]:
+    """Grade the employer premium on the pooled staging frame (microcosm#454).
+
+    Both gates run on the frame the staging H5 is written from: the donor
+    rows get the MEPS-IC recomputation and the ACS rows are compared with
+    them. A red gate fails the build unless a diagnostic build waived it; the
+    verdicts are recorded either way.
+    """
+
+    signal, anchor = acs_local_esi_premium_gates(result.frame, time_period=period)
+    evidence: dict[str, object] = {
+        "enforced": not allow_gaps,
+        "transferred": waiver is None,
+        "donor_qualification_waived": waiver,
+        "provenance": result.provenance.get("local_esi_premiums"),
+        "signal_gate": acs_local_esi_premium_gate_payload(signal),
+        "anchor_gate": acs_local_esi_premium_gate_payload(anchor),
+    }
+    failures = [
+        f"{gate.name}: {failure}"
+        for gate in (signal, anchor)
+        for failure in gate.failures
+    ]
+    if failures and not allow_gaps:
+        raise SystemExit(
+            "Local staging ESI employer premium gates failed: " + "; ".join(failures)
+        )
+    return evidence
 
 
 def _audit_fits(result: AcsMultispineResult) -> dict[str, object]:
@@ -978,6 +1341,39 @@ def _require_local_receipt_anchors(result: AcsMultispineResult) -> dict[str, obj
     }
 
 
+def _require_local_spm_units(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS adult-nonrelative SPM units; return the summary entries.
+
+    ``build_optional_acs_multispine(split_adult_nonrelative_spm_units=True)``
+    splits the loader frame's household SPM units and records the receipt in
+    its provenance. The gate must pass before the staging H5 is written, and
+    the release tool refuses a staging summary without both entries
+    (``acs_local_spm_units`` and ``acs_local_spm_units_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_spm_units")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no SPM-unit receipt "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}); the ACS rows' adult roommates and "
+            "other nonrelatives would share the reference person's SPM unit."
+        )
+    gate = acs_local_spm_unit_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SPM-unit gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_spm_units": receipt,
+        "acs_local_spm_units_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
 def _require_income_donor(base: Frame) -> None:
     """Refuse, before any fetch or fit, a donor the income pass can't use."""
 
@@ -988,6 +1384,31 @@ def _require_income_donor(base: Frame) -> None:
             "Dense ASEC-by-PUF donor cannot seed the ACS local income transfer "
             f"({ACS_LOCAL_INCOME_TRANSFER_ISSUE}): {exc}"
         ) from exc
+
+
+def _local_start_receipts(frame: Frame) -> dict[str, Any]:
+    """The start receipts by spine and state (microcosm#2022).
+
+    Recorded, never graded, and never required by the release. A receipt
+    must not cost a staging build: an error is recorded in the block's
+    place and the build goes on.
+    """
+
+    try:
+        return acs_local_start_receipts(
+            person=frame.table("person"),
+            tax_unit=frame.table("tax_unit"),
+            household=frame.table("household"),
+            household_weights=frame.weights_for("household").values,
+        )
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        return {
+            "issue": ACS_LOCAL_START_RECEIPTS_ISSUE,
+            "status": "error",
+            "graded": False,
+            "required_by_release": False,
+            "error": f"{type(error).__name__}: {error}",
+        }
 
 
 def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, object]:
@@ -1016,6 +1437,44 @@ def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_income_transfer": receipt,
         "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_tax_scale_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the shared transfer's tax-scale predictors; return the summary entries.
+
+    ``build_optional_acs_multispine(tax_scale_predictors=True)`` records the
+    alignment's receipt in its provenance. The gate refuses a structural
+    break (a reporter lost, a sign changed, a blank filled, a value not from
+    the donor, a temporary column left on the frame) and other extension
+    definitions than the reviewed ones; shares and distances are recorded,
+    never graded. R2 requires neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no tax-scale predictor receipt "
+            f"({ACS_LOCAL_TAX_SCALE_PREDICTORS_ISSUE}); the shared transfer read "
+            "the ACS answers on the survey's scale."
+        )
+    gate = acs_local_tax_scale_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging tax-scale predictor gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -1102,6 +1561,103 @@ def _with_local_ssi_disability(
             "details": dict(gate.details),
         },
     }
+
+
+def _load_voluntary_filing_donor(
+    ssi_identity: Mapping[str, object],
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """The SIPP filing donor, from the file the SSI loader resolved.
+
+    The SSI disability loader has resolved (and, on first use, downloaded)
+    the pinned full SIPP 2023 file; this reads the same path, checking its
+    length and sha-256 again (microcosm#1720).
+    """
+
+    try:
+        return load_acs_local_voluntary_filing_donor(Path(str(ssi_identity["path"])))
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "The pinned full SIPP 2023 donor for the ACS local voluntary-filing "
+            f"model ({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}) is unavailable: {exc}"
+        ) from exc
+
+
+#: The staging summary entries of the three OBBBA input stages
+#: (microcosm#1720), copied from the multispine provenance.
+_OBBBA_INPUT_RECEIPTS: tuple[str, ...] = (
+    "acs_local_tips",
+    "acs_local_overtime",
+    "acs_local_auto_loans",
+)
+
+
+def _load_obbba_input_donors(args: argparse.Namespace) -> dict[str, AcsLocalDonor]:
+    """The tip, overtime and car-loan donors, as multispine keyword arguments.
+
+    Each is the donor release's own file read through its own loader and
+    checked against its pins (microcosm#1720): the SIPP 2023 tip extract, the
+    2024 CPS ORG wage donor and the SCF 2022 summary and full extracts. A path
+    given on the command line is read as given; otherwise the canonical cache
+    is read, fetching the file there on first use.
+    """
+
+    loaders = (
+        (
+            "tips_donor",
+            "SIPP 2023 tip extract (--sipp-tip-donor)",
+            lambda: load_acs_local_tips_donor(args.sipp_tip_donor),
+        ),
+        (
+            "overtime_donor",
+            "2024 CPS ORG wage donor (--org-wages-donor)",
+            lambda: load_acs_local_overtime_donor(args.org_wages_donor),
+        ),
+        (
+            "auto_loans_donor",
+            "SCF 2022 extracts (--scf-summary-extract, --scf-full-extract)",
+            lambda: load_acs_local_auto_loans_donor(
+                args.scf_summary_extract, args.scf_full_extract
+            ),
+        ),
+    )
+    donors: dict[str, AcsLocalDonor] = {}
+    for keyword, label, load in loaders:
+        try:
+            donors[keyword] = load()
+        except (OSError, ValueError) as exc:
+            raise SystemExit(
+                f"The pinned {label} for the ACS local OBBBA inputs "
+                f"({ACS_LOCAL_OBBBA_INPUTS_ISSUE}) is unavailable: {exc}"
+            ) from exc
+    return donors
+
+
+def _with_local_voluntary_filing(
+    result: AcsMultispineResult,
+    *,
+    sipp_donor: pd.DataFrame,
+    donor_identity: dict[str, object],
+    seed: int,
+) -> tuple[AcsMultispineResult, dict[str, object]]:
+    """Run the ACS local voluntary-filing stage; return the summary entry.
+
+    It fills only missing ACS-unit ``would_file_taxes_voluntarily`` and
+    records a receipt (``acs_local_voluntary_filing``); nothing is graded.
+    """
+
+    try:
+        frame, receipt = with_acs_local_voluntary_filing(
+            result.frame,
+            sipp_donor=sipp_donor,
+            donor_identity=donor_identity,
+            seed=seed,
+        )
+    except ValueError as exc:
+        raise SystemExit(
+            "ACS local voluntary-filing stage failed "
+            f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}): {exc}"
+        ) from exc
+    return replace(result, frame=frame), {"acs_local_voluntary_filing": receipt}
 
 
 def _require_donor_spm_independence_role(base: Frame) -> None:
@@ -1332,6 +1888,95 @@ def _require_dense_donor_coverage(
         raise SystemExit(
             "Dense ASEC-by-PUF donor failed the hard ACS transfer-consumption "
             f"gate; selected channel={resolved_channel!r}:\n  " + "\n  ".join(failures)
+        )
+    return allowed
+
+
+def _require_dense_donor_coverage_by_call(
+    base: Frame,
+    engine: Any | None = None,
+    *,
+    donor_channel: str | None,
+    target_families: TargetFamilies,
+    allowed_default_columns: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    """:func:`_require_dense_donor_coverage` on each call of the shared plan.
+
+    Under the tax-scale predictors (microcosm#2022) the shared plan's tax
+    families fit on every donor row and the rest on ``donor_channel``
+    (:func:`acs_local_tax_scale_transfer_calls`), so each call's consumed
+    columns are graded on the rows that call fits. A plan with one call is
+    graded once, on that call's rows; an empty plan once, as before. With two
+    calls, an allowance goes to each call whose plan consumes the column, and
+    one that neither consumes goes to the last call, which refuses it. A
+    column that one call allows and whose donor rows for the other call carry
+    signal is refused there as stale: an allowance is reviewed for the
+    donor, not for one call. Returns the applied allowances of every call.
+    """
+
+    calls = (
+        acs_local_tax_scale_transfer_calls(target_families, donor_channel=donor_channel)
+        if target_families
+        else ()
+    )
+    allowances = dict(allowed_default_columns or {})
+    if len(calls) < 2:
+        channel = calls[0].donor_channel if calls else donor_channel
+        options: dict[str, Any] = {} if engine is None else {"engine": engine}
+        if allowances:
+            options["allowed_default_columns"] = allowances
+        return (
+            _require_dense_donor_coverage(
+                base,
+                donor_channel=channel,
+                target_families=target_families,
+                **options,
+            )
+            or {}
+        )
+    if engine is None:
+        from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+        engine = PolicyEngineUSEngine()
+    shares: list[dict[str, str]] = [{} for _ in calls]
+    if allowances:
+        claimed: set[str] = set()
+        for call, share in zip(calls, shares, strict=True):
+            selected, _ = _coverage_donor_channel(base, call.donor_channel)
+            try:
+                requirements = acs_transfer_donor_requirements(
+                    selected, call.target_families
+                )
+            except ValueError:
+                # The gate below refuses this call with its own message.
+                requirements = {}
+            del selected
+            consumed = {
+                column for columns in requirements.values() for column in columns
+            }
+            share.update(
+                (column, reason)
+                for column, reason in allowances.items()
+                if column in consumed
+            )
+            claimed.update(share)
+        shares[-1].update(
+            (column, reason)
+            for column, reason in allowances.items()
+            if column not in claimed
+        )
+    allowed: dict[str, dict[str, object]] = {}
+    for call, share in zip(calls, shares, strict=True):
+        allowance_options = {"allowed_default_columns": share} if share else {}
+        allowed.update(
+            _require_dense_donor_coverage(
+                base,
+                engine=engine,
+                donor_channel=call.donor_channel,
+                target_families=call.target_families,
+                **allowance_options,
+            )
+            or {}
         )
     return allowed
 
@@ -1989,7 +2634,44 @@ def _reviewed_limitations(
     dropped = result.provenance.get("acs_group_quarters_children")
     if isinstance(dropped, dict):
         limitations.append(_group_quarters_children_limitation(dropped))
+    withheld = result.provenance.get("withheld_native_inputs")
+    if isinstance(withheld, dict) and withheld:
+        limitation = _withheld_native_inputs_limitation(withheld)
+        if limitation is not None:
+            limitations.append(limitation)
     return limitations
+
+
+def _withheld_native_inputs_limitation(
+    withheld: Mapping[str, object],
+) -> dict[str, object] | None:
+    """Disclose withheld native inputs when the donor base lacks them."""
+
+    if "is_unmarried_partner_of_household_head" not in withheld:
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", ACS_2024_1YR_SPINE],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The donor base carries no is_unmarried_partner_of_household_head "
+            "column (built before microcosm#38), so ACS staging withholds its "
+            "native RELSHIPP 22/24 unmarried-partner flag and leaves the "
+            "column off both spines. Consumer simulations therefore take the "
+            "engine default False across both spines, affecting "
+            "spm_unit_head_spouse_earned_cap and unmarried-partner head/spouse "
+            "checks."
+        ),
+        "treatment": (
+            "Recorded in orchestration.provenance.withheld_native_inputs and "
+            "withheld_native_inputs when present. Re-staging against a "
+            "post-#38 donor base restores Census PERRP / ACS RELSHIPP."
+        ),
+        "calibration_blocker": False,
+    }
 
 
 def _group_quarters_children_limitation(
@@ -2014,8 +2696,9 @@ def _group_quarters_children_limitation(
         "treatment": (
             "Remove these records from the staged population before the "
             "transfer. They leave every fiscal total as well as SPM "
-            "measurement; calibration to the PUMA-ladder population marginals "
-            "re-spreads their weight. Every other group-quarters record stays."
+            "measurement; calibration to the state and district population "
+            "marginals re-spreads their weight. Every other group-quarters "
+            "record stays."
         ),
         "flip_condition": receipt.get("flip_condition"),
         "counts": {
@@ -2031,46 +2714,84 @@ def _group_quarters_children_limitation(
     }
 
 
-def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
-    """Document the ACS arm of the SPM independence role and what it cannot see."""
+_SPM_ROLE_GROUP_QUARTERS_CHILDREN = (
+    "Group-quarters persons under 15 have no classified adult under any role; "
+    "the source places group quarters outside the ACS SPM universe. When the "
+    "staging drops them, the acs_group_quarters_children_outside_spm_universe "
+    "limitation records it."
+)
 
-    return {
-        "id": "acs_spm_independence_role_household_partition",
+
+def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
+    """Document the ACS arm of the SPM independence role and what it cannot see.
+
+    A receipt that counts split-off SPM units was derived on the local lane's
+    split partition (microcosm#1023); any other, on the household partition.
+    """
+
+    counts = [
+        "persons",
+        "role_true_persons",
+        "independent_minor_persons",
+        "housing_units_classified_only_by_role",
+        "group_quarters_units_without_classified_adult",
+    ]
+    split = "split_off_spm_units" in receipt
+    if split:
+        counts += ["split_off_spm_units", "split_off_persons_aged_15_to_17"]
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID. The staging "
+            "splits each ACS household's SPM unit: adult roommates and other "
+            "nonrelatives (RELSHIPP 34 or 36, aged 15 or over) head one-person "
+            f"units of their own ({ACS_LOCAL_SPM_UNIT_ISSUE}), and everyone else "
+            "stays in the reference person's unit. There the ASEC rule's unit "
+            "head is the reference person and its family branch is the "
+            "reference person's spouse; a split-off unit's head is its only "
+            "person, as is a group-quarters record's."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP and the split; never default it. A "
+            "split-off person holds the role as their unit's head, so a "
+            "split-off 15-to-17-year-old is an independent minor. The ASEC "
+            "rule's unrelated-subfamily branch has no ACS counterpart. "
+            + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    else:
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
+            "household is one SPM unit. On that partition the ASEC rule's unit "
+            "head is the reference person (or a group-quarters record's sole "
+            "person) and its family branch is the reference person's spouse."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP on the household partition; never "
+            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
+            "counterpart, and a household unit cannot see a teen who would head "
+            "a separate Census SPM unit. " + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    limitation: dict[str, object] = {
+        "id": (
+            "acs_spm_independence_role_split_partition"
+            if split
+            else "acs_spm_independence_role_household_partition"
+        ),
         "status": "reviewed_source_derivation",
         "affected_spine": ACS_2024_1YR_SPINE,
         "affected_columns": {"person": [NATIVE_SPM_ROLE]},
         "rule": receipt.get("rule"),
         "partition": receipt.get("partition"),
         "asec_rule": receipt.get("asec_rule"),
-        "reason": (
-            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
-            "household is one SPM unit. On that partition the ASEC rule's unit "
-            "head is the reference person (or a group-quarters record's sole "
-            "person) and its family branch is the reference person's spouse."
-        ),
-        "treatment": (
-            "Derive the role from RELSHIPP on the household partition; never "
-            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
-            "counterpart, and a household unit cannot see a teen who would head "
-            "a separate Census SPM unit. Group-quarters persons under 15 have "
-            "no classified adult under any role; the source places group "
-            "quarters outside the ACS SPM universe. When the staging drops "
-            "them, the acs_group_quarters_children_outside_spm_universe "
-            "limitation records it."
-        ),
-        "counts": {
-            key: receipt.get(key)
-            for key in (
-                "persons",
-                "role_true_persons",
-                "independent_minor_persons",
-                "housing_units_classified_only_by_role",
-                "group_quarters_units_without_classified_adult",
-            )
-        },
+        "reason": reason,
+        "treatment": treatment,
+        "counts": {key: receipt.get(key) for key in counts},
         "validation": "experiments/acs-spm-role-asec-validation.md",
         "calibration_blocker": False,
     }
+    if split:
+        limitation["split_validation"] = (
+            "experiments/acs-spm-role-split-heads-receipt.json"
+        )
+    return limitation
 
 
 def _block_v1_sub_puma_limitation(geography: dict[str, object]) -> dict[str, object]:
@@ -2173,6 +2894,7 @@ def _build_summary(
     base_mass: float,
     base_sha256: str,
     donor_release: dict[str, object] | None,
+    base_location: dict[str, object],
     manifest_sha256: str,
     result: AcsMultispineResult,
     weights_audit: dict[str, object],
@@ -2202,6 +2924,7 @@ def _build_summary(
         "n_estimators": args.n_estimators,
         "max_targets_per_fit": args.max_targets_per_fit,
         "donor_channel": args.donor_channel,
+        "allow_esi_premium_gaps": bool(args.allow_esi_premium_gaps),
         "provenance": result.provenance,
     }
     if block_location:
@@ -2247,7 +2970,9 @@ def _build_summary(
             "rows": base_rows,
             "household_weight_total": base_mass,
             "donor_release": donor_release,
+            "location": base_location,
         },
+        "engine_versions": _engine_versions(),
         "acs_sources": _source_provenance(
             manifest,
             source,
@@ -2387,12 +3112,11 @@ def _load_base_frame(path: Path) -> Frame:
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {
@@ -2414,86 +3138,215 @@ def _write_dataset(
     artifact_kind: str = "nullable_precalibration_staging_h5",
     root_attributes: dict[str, str] | None = None,
 ) -> None:
-    """Write a microcosm US H5 with one-table-at-a-time verification.
+    """Write the staging H5 a row range at a time, then check every stored value.
 
-    ``root_attributes`` (text values) are set on the HDF5 root node and read
-    back; the default writes none, so a legacy file is unchanged.
+    Each entity table is stored as ``put_frame_table`` stores it: pandas'
+    fixed format, a nullable Boolean column as NumPy Booleans, or as an object
+    column with ``pd.NA`` named in the codec attribute when values are missing.
+    The household table gains ``household_weight`` as its last column.
+    ``write_streamed_nullable_us_h5`` writes each number and Boolean array
+    ``_STAGING_EXPORT_RANGE_BYTES`` at a time and each string column and the
+    object array whole, without copying a table, then reopens the file and
+    compares every stored value with the frame before it replaces ``path``
+    (tracker task 2.5 · 3). The decoded tables, ``_time_period``, the metadata
+    row and the root attributes are the ones the whole-table write stored;
+    only the numbering of a table's arrays inside the file can differ.
+
+    ``root_attributes`` (text values) are set on the HDF5 root node and
+    checked; the default writes none. Any earlier file at ``path`` is removed
+    first, and a failed write leaves no file there.
     """
 
     frame.check_shared_columns()
     output = Path(path)
     output.unlink(missing_ok=True)
-    try:
-        with pd.HDFStore(output, mode="w") as store:
-            for entity in frame.entities:
-                table = frame.table(entity)
-                if entity == "household":
-                    table = table.copy()
-                    table["household_weight"] = frame.weights_for("household").values
-                if len(table):
-                    put_frame_table(
-                        store,
-                        entity,
-                        table,
-                        preferred_format="fixed",
-                    )
-            store.put(
-                "_time_period",
-                pd.Series([int(period)]),
-                format="table",
-            )
-            store.put(
-                "_populace_staging_metadata",
-                pd.Series(
-                    [
-                        json.dumps(
-                            {
-                                "artifact_kind": artifact_kind,
-                                "entity_hdf_format": "fixed_nullable",
-                                "household_weight_kind": frame.weights_for(
-                                    "household"
-                                ).kind.value,
-                            },
-                            sort_keys=True,
-                        )
-                    ]
-                ),
-                format="table",
-            )
-            if root_attributes:
-                node_attributes = store.get_node("/")._v_attrs
-                for key, value in root_attributes.items():
-                    node_attributes[key] = str(value)
+    tables = _staging_export_tables(frame)
+    write_streamed_nullable_us_h5(
+        tables,
+        output,
+        period=int(period),
+        artifact_kind=artifact_kind,
+        household_weight_kind=frame.weights_for("household").kind.value,
+        chunk_rows=_staging_export_chunk_rows(tables),
+        root_attributes=(
+            {key: str(value) for key, value in root_attributes.items()}
+            if root_attributes
+            else None
+        ),
+    )
 
-        with pd.HDFStore(output, mode="r") as store:
-            if root_attributes:
-                stored_attributes = store.get_node("/")._v_attrs
-                for key, value in root_attributes.items():
-                    if _attribute_text(stored_attributes[key]) != str(value):
-                        raise RuntimeError(
-                            f"Staging H5 root attribute {key!r} did not round-trip."
-                        )
-            for entity in frame.entities:
-                expected = frame.table(entity)
-                if not len(expected):
-                    continue
-                stored = read_frame_table(store, entity)
-                expected_columns = list(expected.columns)
-                if entity == "household":
-                    expected_columns.append("household_weight")
-                if (
-                    len(stored) != len(expected)
-                    or list(stored.columns) != expected_columns
-                ):
-                    raise RuntimeError(
-                        f"Staging H5 round trip changed {entity!r}: expected "
-                        f"{len(expected)} rows/{expected_columns}, got "
-                        f"{len(stored)} rows/{list(stored.columns)}."
-                    )
-                del stored
-    except BaseException:
-        output.unlink(missing_ok=True)
-        raise
+
+def _staging_export_tables(frame: Frame) -> dict[str, StreamedEntityTable]:
+    """Every nonempty entity table, as ``_write_dataset`` writes it."""
+
+    return {
+        entity: _staging_export_table(frame, entity)
+        for entity in frame.entities
+        if len(frame.table(entity))
+    }
+
+
+def _staging_export_sources(
+    frame: Frame, entity: str
+) -> dict[str, pd.Series | np.ndarray]:
+    """One entity table's stored columns in order, each the frame's own values.
+
+    The household table's ``household_weight`` comes last, from the frame's
+    household weights. Nothing is copied.
+    """
+
+    table = frame.table(entity)
+    if not table.columns.is_unique:
+        raise ValueError(
+            f"Staging table {entity!r} repeats a column name; pandas' fixed "
+            "format stores each column once."
+        )
+    sources: dict[str, pd.Series | np.ndarray] = {
+        column: table[column] for column in table.columns
+    }
+    if entity == "household":
+        if "household_weight" in sources:
+            raise RuntimeError(
+                "The staging frame's household table already carries "
+                "'household_weight'; the staging H5 stores the frame's "
+                "household weights under that name."
+            )
+        sources["household_weight"] = np.asarray(frame.weights_for("household").values)
+    return sources
+
+
+def _staging_stored_dtype(
+    entity: str, column: str, values: pd.Series | np.ndarray
+) -> object:
+    """The dtype ``put_frame_table`` stores one staging column as.
+
+    Raises ``TypeError`` for a column the row-range write does not store:
+    dates and times (which the staging readers refuse as well), complex
+    numbers (which no staging column holds), a string column whose missing
+    values are ``pd.NA``, and other extension dtypes. pandas refuses masked
+    integers, floats and categoricals itself.
+    """
+
+    dtype = values.dtype
+    if isinstance(dtype, pd.BooleanDtype):
+        # materialize_nullable_booleans_for_pytables: NumPy Booleans when no
+        # value is missing, otherwise Python Booleans and pd.NA in an object
+        # column.
+        return np.dtype(object) if bool(values.isna().any()) else np.dtype(np.bool_)
+    if isinstance(dtype, pd.StringDtype) and dtype.na_value is not pd.NA:
+        # pandas stores any such column as the same pickled array with the
+        # value type "str", which the canonical dtype reproduces.
+        return CANONICAL_STRING_DTYPE
+    if isinstance(dtype, np.dtype) and (
+        dtype.kind in "biuf" or dtype == np.dtype(object)
+    ):
+        return dtype
+    raise TypeError(
+        f"Staging column {entity}.{column} has dtype {dtype}, which the "
+        "row-range staging write does not store: it stores NumPy integer, "
+        "float, Boolean and object columns, nullable Booleans and strings with "
+        "NaN for missing values."
+    )
+
+
+def _staging_export_table(frame: Frame, entity: str) -> StreamedEntityTable:
+    """One entity table for ``write_streamed_nullable_us_h5``.
+
+    Number and Boolean columns are handed over a row range at a time as views
+    of the frame's arrays (a complete nullable Boolean column as a converted
+    range); string columns and object columns are handed over whole.
+    """
+
+    sources = _staging_export_sources(frame, entity)
+    columns = tuple(
+        (column, _staging_stored_dtype(entity, column, values))
+        for column, values in sources.items()
+    )
+    nullable_boolean_columns = tuple(
+        column
+        for column, stored in columns
+        if isinstance(sources[column].dtype, pd.BooleanDtype)
+        and stored == np.dtype(object)
+    )
+
+    def row_values(names, start: int, stop: int) -> dict[str, np.ndarray]:
+        return {name: _staging_row_range(sources[name], start, stop) for name in names}
+
+    def whole_columns(names) -> dict[str, object]:
+        return {name: _staging_whole_column(sources[name]) for name in names}
+
+    table = frame.table(entity)
+    return StreamedEntityTable(
+        columns=columns,
+        index=table.index,
+        row_values=row_values,
+        whole_columns=whole_columns,
+        nullable_boolean_columns=nullable_boolean_columns,
+        columns_name=table.columns.name,
+    )
+
+
+def _staging_row_range(
+    values: pd.Series | np.ndarray, start: int, stop: int
+) -> np.ndarray:
+    if isinstance(values, np.ndarray):
+        return values[start:stop]
+    if isinstance(values.dtype, pd.BooleanDtype):
+        return values.array[start:stop].to_numpy(dtype=np.bool_)
+    return values.to_numpy()[start:stop]
+
+
+def _staging_whole_column(values: pd.Series) -> object:
+    if isinstance(values.dtype, pd.BooleanDtype):
+        # As materialize_nullable_booleans_for_pytables stores a column with
+        # missing values.
+        bits, missing = nullable_boolean_values_and_mask(values)
+        stored = bits.astype(object)
+        stored[missing] = pd.NA
+        return stored
+    if isinstance(values.dtype, pd.StringDtype):
+        return values.astype(CANONICAL_STRING_DTYPE)
+    return values
+
+
+def _staging_export_row_bytes(columns) -> int:
+    """Bytes per row of the widest number or Boolean array pandas makes from
+    ``columns`` (one array per NumPy dtype)."""
+
+    by_dtype: dict[str, int] = {}
+    for _, stored in columns:
+        if isinstance(stored, np.dtype) and stored.kind in "biuf":
+            by_dtype[stored.name] = by_dtype.get(stored.name, 0) + stored.itemsize
+    return max(by_dtype.values(), default=0)
+
+
+def _staging_export_chunk_rows(tables: Mapping[str, StreamedEntityTable]) -> int:
+    """Rows per range, so that a range of the widest array holds at most
+    ``_STAGING_EXPORT_RANGE_BYTES`` (one row when a row is wider)."""
+
+    widest = max(
+        (_staging_export_row_bytes(table.columns) for table in tables.values()),
+        default=0,
+    )
+    return max(1, _STAGING_EXPORT_RANGE_BYTES // max(1, widest))
+
+
+def _staging_whole_column_bytes(values: pd.Series, stored: object) -> int:
+    """Bytes of one column written whole, as Python objects.
+
+    A string column is held as Python strings while it is written and
+    checked, whatever its storage in the frame.
+    """
+
+    if isinstance(values.dtype, pd.BooleanDtype):
+        return 8 * len(values)
+    resident = int(values.memory_usage(index=False, deep=True))
+    if not isinstance(stored, pd.StringDtype):
+        return resident
+    present = values.notna()
+    characters = int(values[present].str.len().sum())
+    as_python = 8 * len(values) + sys.getsizeof("") * int(present.sum()) + characters
+    return max(resident, as_python)
 
 
 def _engine_input_null_audit(
@@ -2560,23 +3413,54 @@ def _preflight_staging_export(
     *,
     max_peak_bytes: int = DEFAULT_STAGING_EXPORT_PEAK_LIMIT_BYTES,
 ) -> int:
+    """Estimate the staging write's peak memory; refuse it above ``max_peak_bytes``.
+
+    The estimate is the frame's resident bytes plus what ``_write_dataset``
+    holds on top of it (tracker task 2.5 · 3): two row ranges of the widest
+    number or Boolean array (writing holds one; checking the file holds a
+    stored range and the frame's range it is compared with),
+    ``_STAGING_EXPORT_WHOLE_COLUMN_COPIES`` copies of the largest column
+    written whole (one string column, or a table's object columns together),
+    and a fixed allowance, which also covers a third range that a table whose
+    widest array is one column holds briefly. A column type the write does
+    not store is refused here, before the write starts.
+    """
+
     if type(max_peak_bytes) is not int or max_peak_bytes <= 0:
         raise ValueError("max_peak_bytes must be a positive integer.")
-    table_bytes = {
-        entity: int(frame.table(entity).memory_usage(index=True, deep=True).sum())
+    resident = sum(
+        int(frame.table(entity).memory_usage(index=True, deep=True).sum())
         for entity in frame.entities
-    }
-    resident = sum(table_bytes.values())
+    )
     resident += sum(
         frame.weights_for(entity).values.nbytes for entity in frame.weighted_entities
     )
     resident += int(frame.strata.memory_usage(index=True, deep=True))
-    largest_table = max(table_bytes.values(), default=0)
-    household_copy = table_bytes.get("household", 0) + 8 * frame.n("household")
+    tables = _staging_export_tables(frame)
+    chunk_rows = _staging_export_chunk_rows(tables)
+    range_bytes = 0
+    whole_column_bytes = 0
+    for entity, table in tables.items():
+        range_bytes = max(
+            range_bytes,
+            min(chunk_rows, len(table.index))
+            * _staging_export_row_bytes(table.columns),
+        )
+        sources = _staging_export_sources(frame, entity)
+        object_bytes = 0
+        for column, stored in table.columns:
+            if isinstance(stored, pd.StringDtype):
+                whole_column_bytes = max(
+                    whole_column_bytes,
+                    _staging_whole_column_bytes(sources[column], stored),
+                )
+            elif stored == np.dtype(object):
+                object_bytes += _staging_whole_column_bytes(sources[column], stored)
+        whole_column_bytes = max(whole_column_bytes, object_bytes)
     estimate = int(
         resident
-        + 2 * largest_table
-        + household_copy
+        + 2 * range_bytes
+        + _STAGING_EXPORT_WHOLE_COLUMN_COPIES * whole_column_bytes
         + _STAGING_EXPORT_FIXED_OVERHEAD_BYTES
     )
     if estimate > max_peak_bytes:

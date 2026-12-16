@@ -32,6 +32,7 @@ from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.trace import canonical_json_bytes
 from microcosm.build.uk_runtime import terminal_gates, weighted_integrity
 from microcosm.data.contract import publishes_to_build_folder, required_release_files
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.microcosm_data.build_folders import BE_RELEASE_IDS
 from test_support.paths import paths_for
 
@@ -39,7 +40,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 COUNTRY_PACKAGE_ROOT = _TEST_PATHS.package / "src/microcosm/build"
 GOLDEN_ROOT = _TEST_PATHS.tests / "golden"
-GOLDEN_COUNTRIES = ("am", "be", "nz")
+GOLDEN_COUNTRIES = ("am", "be", "ca", "nz")
 FORBIDDEN_TARGET_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 
 
@@ -56,7 +57,10 @@ def _loaded_spec_summary(country: str) -> dict[str, object]:
             reference.name for reference in spec.target_references
         ],
         "gate_ids": [gate.id for gate in spec.gates.gates],
-        "release": {
+        # Canada's TRANSPORT package (d3930) declares no release contract.
+        "release": None
+        if spec.release_contract is None
+        else {
             "builder": spec.release_contract.builder,
             "artifact_repo": spec.release_contract.artifact_repo,
             "staging_repo": spec.release_contract.staging_repo,
@@ -509,6 +513,24 @@ class TestArmenianPackage:
         assert load_country_spec("am").fingerprint == spec.fingerprint
 
 
+@pytest.mark.parametrize("country", ["am", "nz"])
+def test_an_unpublished_country_contract_names_build_folders_and_releases_json(
+    country: str,
+) -> None:
+    """Armenia and New Zealand have no release repository yet. Their builds
+    will publish into ``releases/<release>/<build>/`` folders that
+    ``releases.json`` lists, as BE's do, so their contracts name no pointer
+    file and no Hugging Face revision as a build's identity."""
+    contract = load_country_spec(country).release_contract
+    assert "latest.json" not in contract.public_artifacts
+    assert "releases.json" in contract.public_artifacts
+    assert "releases/<release>/<build>/" in contract.policy
+    assert "releases.json" in contract.policy
+    assert "Hugging Face revision" not in contract.policy
+    assert "latest.json" not in contract.notes
+    assert "no pointer file names a build" in contract.notes
+
+
 class TestBelgianPackage:
     @pytest.fixture(scope="class")
     def spec(self):
@@ -533,6 +555,7 @@ class TestBelgianPackage:
             "holdout_references.json",
             "money_normalization.json",
             "quantile_surfaces.json",
+            "receipt_contract.json",
             "reference_aging.json",
             "reference_intervals.json",
             "reference_inventory.json",
@@ -544,6 +567,13 @@ class TestBelgianPackage:
             "transport_inputs.json",
             "geography_assignment.json",
             "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -578,7 +608,7 @@ class TestBelgianPackage:
                 "public_aggregate_reference",
                 "destination_chronicle_consumer_artifact",
             ),
-            ("public_parameter_reference", "rulespec_be_tree_unpinned"),
+            ("public_parameter_reference", "rulespec_be_tree_pinned"),
         ]
         assert {"donor_country_code", "support_stratum"} <= set(stage.outputs)
         assert {"household_weight", "age"} <= set(stage.nonnegative_outputs)
@@ -804,7 +834,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"proposed_pending_d1902"}
+        } == {"adopted_d3517", "proposed_pending_d1902"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -815,8 +845,8 @@ class TestBelgianPackage:
         )["description"]
         assert "Selectors only" in description
         assert "proposed pending d1902" in description
-        assert "Belgium stays inactive" in description
-        assert "Declaration-only intended Belgian gate posture" in spec.gates.policy
+        assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
+        assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
 
     def test_parked_references_refuse_direct_compilation(self, spec) -> None:
@@ -1100,6 +1130,10 @@ class TestUKCountryPackage:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1137,8 +1171,6 @@ class TestUKCountryPackage:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1150,6 +1182,9 @@ class TestUKCountryPackage:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1183,7 +1218,6 @@ class TestUKCountryPackage:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",
@@ -1233,6 +1267,7 @@ class TestUKCountryPackage:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
         )
 
     def test_uk_source_manifest_contains_only_canonical_spine_stages(self) -> None:
@@ -1271,8 +1306,10 @@ class TestUKCountryPackage:
         # council_tax_localise after private_rent, just before was_wealth;
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
-        # after uc_limited_capability.
-        assert len(spec.sources.stages) == 65
+        # after uc_limited_capability; microcosm#1765 frs_year_aging after
+        # frs_annual_income_spells, and scottish_council_tax_level after it;
+        # microcosm#2040 tv_licence_holding after pension_credit_take_up.
+        assert len(spec.sources.stages) == 68
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
@@ -1302,6 +1339,9 @@ class TestExistingPackagesGeneralize:
             "spec/geography.yaml",
             "spec/sources.yaml",
             "spec/spine.yaml",
+            # microcosm#1759: the UK level rule, the full build's selection
+            # by level and the calibration lines, as a typed resource.
+            "spec/target_sets.yaml",
             "spec/vintages.yaml",
             "degenerate_reviewed_exclusions.json",
             "target_fit_reviewed_exclusions.json",
@@ -1309,6 +1349,10 @@ class TestExistingPackagesGeneralize:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1346,8 +1390,6 @@ class TestExistingPackagesGeneralize:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1359,6 +1401,9 @@ class TestExistingPackagesGeneralize:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1392,7 +1437,6 @@ class TestExistingPackagesGeneralize:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",
@@ -1442,6 +1486,7 @@ class TestExistingPackagesGeneralize:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
         )
 
     def test_uk_target_references_accept_regenerated_contract_fields(self) -> None:
@@ -1776,6 +1821,7 @@ class TestUKGatesManifest:
             "uk_calibration_reference_coverage",
             "uk_target_surface",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_local_geography_ladder_post_calibration",
@@ -1979,8 +2025,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 
@@ -2797,7 +2843,7 @@ def test_catalog_carries_a_country_currency_into_the_compiled_inventory(
             for row in compile_spec(spec).to_wire()["typed_inventory"]["columns"]
         }
 
-    shipped = units(load_bundle(country))
+    shipped = units(packaged_bundle(country))
     changed = units(load_bundle(_package_with_catalog_unit(tmp_path, country, unit)))
     # The helper edits the first authored count column; bind the compiled
     # change to that source key, so a wrong-row edit cannot pass.

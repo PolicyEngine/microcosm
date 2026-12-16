@@ -34,7 +34,8 @@ into memory the checked frame still holds (see
 
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,7 +56,13 @@ from microcosm.frame.weights import (
     assert_kind_transition,
 )
 
-__all__ = ["Frame", "DEFAULT_STRATUM"]
+__all__ = [
+    "Frame",
+    "DEFAULT_STRATUM",
+    "copy_for_pandas_writes",
+    "fragmentation_warnings_silenced",
+    "validate_entity_column_names",
+]
 
 #: Stratum label assigned when a frame is constructed without explicit strata.
 DEFAULT_STRATUM = "default"
@@ -440,21 +447,10 @@ class Frame:
                     )
 
     def _validate_global_columns(self) -> None:
-        owners: dict[str, list[str]] = {}
-        for entity in self._schema.entities:
-            for column in self._tables[entity].columns:
-                owners.setdefault(column, []).append(entity)
-        duplicated = {
-            column: entities for column, entities in owners.items() if len(entities) > 1
-        }
-        if duplicated:
-            described = ", ".join(
-                f"{column!r} on {entities}" for column, entities in duplicated.items()
-            )
-            raise ValueError(
-                "Column names must be globally unique across entity tables "
-                f"(the flattening rule); duplicated: {described}."
-            )
+        _validate_globally_unique_columns(
+            self._schema,
+            {entity: self._tables[entity].columns for entity in self._schema.entities},
+        )
 
     def _validate_weights(self) -> None:
         if not self._weights:
@@ -497,20 +493,11 @@ class Frame:
         from the typed weights (see the adapter's ``_engine_tables``), so it
         is permitted for round-trip convenience.
         """
-        for entity in self._schema.entities:
-            reserved = f"{entity}_weight"
-            for table_entity in self._schema.entities:
-                if reserved not in self._tables[table_entity].columns:
-                    continue
-                if table_entity == entity and entity in self._weights:
-                    continue
-                raise ValueError(
-                    f"Column {reserved!r} on the {table_entity!r} table is a "
-                    "reserved weight-column name the kernel owns (it is "
-                    f"materialized from {entity!r}'s typed weights at export). "
-                    "Store weights as a typed Weights vector, not a table "
-                    "column; drop this column before constructing the frame."
-                )
+        _validate_reserved_weight_column_names(
+            self._schema,
+            {entity: self._tables[entity].columns for entity in self._schema.entities},
+            self._weights,
+        )
 
     def _validated_strata(
         self, strata: pd.Series | None, *, deep: bool = True
@@ -1007,7 +994,13 @@ class Frame:
             reason=change.reason,
         )
 
-    def replace_tables(self, /, **changed_tables: pd.DataFrame) -> "Frame":
+    def replace_tables(
+        self,
+        /,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        **changed_tables: pd.DataFrame,
+    ) -> "Frame":
         """Return a new frame with some entity or link tables replaced or added.
 
         The new frame holds a shallow copy of each replacement and of every
@@ -1020,13 +1013,18 @@ class Frame:
         for :meth:`check_shared_columns` only once a later operation shares
         them. Each recorded column of a replaced table that the replacement
         drops or replaces is compared first, because the new frame no longer
-        holds it for a later check to see. Weights, strata, the mass log and
-        metadata are carried unchanged. When copy-on-write is off, every
-        table is deep-copied instead.
+        holds it for a later check to see. Weights, strata and the mass log
+        are carried unchanged, and so is the metadata unless ``metadata`` is
+        given. When copy-on-write is off, every table is deep-copied instead.
 
         Args:
+            metadata: The new frame's metadata, in place of this frame's; it
+                is validated and frozen as the constructor does. ``None``
+                carries this frame's metadata. Because this name is taken,
+                no entity or link named ``metadata`` can be replaced here.
             **changed_tables: Replacement tables, or declared link tables to
-                add, keyed by entity or link name.
+                add, keyed by entity or link name. None is needed when only
+                ``metadata`` changes.
 
         Returns:
             A new validated frame.
@@ -1053,10 +1051,17 @@ class Frame:
             self._weights,
             self._strata,
             mass_log=self._mass_log,
-            metadata=self._metadata,
+            metadata=self._metadata if metadata is None else metadata,
         )
 
-    def with_columns(self, entity: str, /, **columns: Any) -> "Frame":
+    def with_columns(
+        self,
+        entity: str,
+        /,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        **columns: Any,
+    ) -> "Frame":
         """Return a new frame with columns set on one entity's table.
 
         Each value is assigned with ``table[name] = values``, so a new name
@@ -1066,10 +1071,15 @@ class Frame:
         copies a NumPy array on assignment, so the frame does not alias the
         caller's array. The table's other columns and every other table are
         shared with this frame as in :meth:`replace_tables`, with the same
-        limits, and a recorded column it replaces is compared first.
+        limits, and a recorded column it replaces is compared first. pandas'
+        "highly fragmented" ``PerformanceWarning`` is silenced while the
+        columns are assigned (see :func:`fragmentation_warnings_silenced`).
 
         Args:
             entity: An entity declared by the schema (not a link).
+            metadata: The new frame's metadata, as in :meth:`replace_tables`;
+                ``None`` carries this frame's. Because this name is taken, no
+                column named ``metadata`` can be set here.
             **columns: Column values keyed by column name.
 
         Returns:
@@ -1089,9 +1099,10 @@ class Frame:
         """
 
         table = self.table(entity).copy(deep=False)
-        for column_name, values in columns.items():
-            table[column_name] = values
-        return self.replace_tables(**{entity: table})
+        with fragmentation_warnings_silenced():
+            for column_name, values in columns.items():
+                table[column_name] = values
+        return self.replace_tables(metadata=metadata, **{entity: table})
 
     def broadcast(self, column: str, to: str = "person") -> pd.Series:
         """Map a group-table column onto persons via membership.
@@ -1656,6 +1667,71 @@ class Frame:
         return f"Frame({sizes}; weights[{weighted}]; strata={n_strata}{links})"
 
 
+def validate_entity_column_names(
+    schema: EntitySchema,
+    columns_by_entity: Mapping[str, Iterable[str]],
+    weighted_entities: Iterable[str],
+) -> None:
+    """Apply the frame's column-name rules to column names alone.
+
+    The same two checks :class:`Frame` applies to its tables: a column name
+    belongs to one entity table only, and a ``{entity}_weight`` name appears
+    only on the entity's own table and only when that entity carries typed
+    weights. For a caller that builds a frame from some of a table's columns
+    and still has to hold the whole table to the rules.
+
+    Raises:
+        ValueError: As :class:`Frame` raises for the same tables.
+    """
+
+    columns = {entity: list(columns_by_entity[entity]) for entity in schema.entities}
+    _validate_globally_unique_columns(schema, columns)
+    _validate_reserved_weight_column_names(
+        schema, columns, {entity: None for entity in weighted_entities}
+    )
+
+
+def _validate_globally_unique_columns(
+    schema: EntitySchema, columns_by_entity: Mapping[str, Iterable[str]]
+) -> None:
+    owners: dict[str, list[str]] = {}
+    for entity in schema.entities:
+        for column in columns_by_entity[entity]:
+            owners.setdefault(column, []).append(entity)
+    duplicated = {
+        column: entities for column, entities in owners.items() if len(entities) > 1
+    }
+    if duplicated:
+        described = ", ".join(
+            f"{column!r} on {entities}" for column, entities in duplicated.items()
+        )
+        raise ValueError(
+            "Column names must be globally unique across entity tables "
+            f"(the flattening rule); duplicated: {described}."
+        )
+
+
+def _validate_reserved_weight_column_names(
+    schema: EntitySchema,
+    columns_by_entity: Mapping[str, Iterable[str]],
+    weights: Mapping[str, Any],
+) -> None:
+    for entity in schema.entities:
+        reserved = f"{entity}_weight"
+        for table_entity in schema.entities:
+            if reserved not in columns_by_entity[table_entity]:
+                continue
+            if table_entity == entity and entity in weights:
+                continue
+            raise ValueError(
+                f"Column {reserved!r} on the {table_entity!r} table is a "
+                "reserved weight-column name the kernel owns (it is "
+                f"materialized from {entity!r}'s typed weights at export). "
+                "Store weights as a typed Weights vector, not a table "
+                "column; drop this column before constructing the frame."
+            )
+
+
 def _require_dataframes(tables: Mapping[str, Any]) -> None:
     for name, table in tables.items():
         if not isinstance(table, pd.DataFrame):
@@ -1671,6 +1747,53 @@ def _record_columns_being_shared(
     """Record columns a new frame will share; nothing is shared without copy-on-write."""
     if _pandas_copy_on_write():
         record_shared_columns(tables, strata=strata)
+
+
+def copy_for_pandas_writes(table: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of ``table`` that pandas writes to it leave ``table`` unchanged.
+
+    When pandas copy-on-write is on, the copy is shallow: a new DataFrame
+    object over the same data, which costs no memory until a write made
+    through pandas (column assignment, ``.loc``, ``fillna`` and the like)
+    copies the data it changes. When copy-on-write is off (a pandas 2.x
+    default), a shallow copy would share those writes, so the copy is deep.
+    Raw writes into the arrays a column returns (for example
+    ``table[name].to_numpy()[0] = value`` on a writable array, or
+    ``np.copyto``) are not protected under copy-on-write; code that makes
+    them needs ``table.copy(deep=True)``.
+
+    Args:
+        table: The table to copy.
+
+    Returns:
+        A new DataFrame with ``table``'s columns, index and ``attrs``.
+    """
+
+    return table.copy(deep=not _pandas_copy_on_write())
+
+
+@contextmanager
+def fragmentation_warnings_silenced() -> Iterator[None]:
+    """Silence pandas' "highly fragmented" ``PerformanceWarning`` in the block.
+
+    pandas warns when a column is inserted into a table that holds more than
+    100 internal blocks. A table loaded from a checkpoint holds one block per
+    column, and a shallow copy of it keeps those blocks, so adding a column
+    to such a copy warns. Merging the blocks would copy the whole table; the
+    inserted values and dtypes are the same either way. Other
+    ``PerformanceWarning`` messages still reach the caller. The previous
+    warning filters are restored when the block ends. It also decorates a
+    function: ``@fragmentation_warnings_silenced()`` silences the warning for
+    the whole call.
+    """
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="DataFrame is highly fragmented",
+            category=pd.errors.PerformanceWarning,
+        )
+        yield
 
 
 def _pandas_copy_on_write() -> bool:

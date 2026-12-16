@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,11 +18,11 @@ from microcosm.build.us_runtime.spine_agreement import (
     DEFAULT_INCIDENCE_RATIO_BOUNDS,
     DEFAULT_QUANTILE_ENVELOPE_TOLERANCE,
     DEFAULT_SPINE_AGREEMENT_QUANTILES,
-    US_SPINE_AGREEMENT_REGISTRY,
     SpineAgreementSpec,
     default_spine_agreement_registry,
     normalize_transfer_family_name,
     spine_agreement_gate,
+    us_spine_agreement_registry,
     validate_spine_agreement_registry,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -56,10 +58,31 @@ class _Frame:
         return _Weights(np.asarray(self._weights[entity], dtype=np.float64))
 
 
+def test_importing_the_us_runtime_does_not_build_the_registry() -> None:
+    """A spawned worker imports the US runtime; it should not pay for the
+    take-up contract the registry is built from unless it checks agreement."""
+
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import microcosm.build.us_runtime\n"
+            "from microcosm.build.us_runtime import spine_agreement, take_up_contract\n"
+            "print(take_up_contract.load_take_up_contract.cache_info().currsize,"
+            " spine_agreement.us_spine_agreement_registry.cache_info().currsize)",
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert loaded.stdout.split() == ["0", "0"]
+
+
 def test_default_registry_exactly_covers_chartered_agreement_surface() -> None:
     families = declared_acs_transfer_target_families()
     registry = default_spine_agreement_registry()
-    assert registry == US_SPINE_AGREEMENT_REGISTRY
+    assert registry == us_spine_agreement_registry()
     actual = {(spec.entity, spec.family): set(spec.columns) for spec in registry}
     expected: dict[tuple[str, str], set[str]] = {}
     for entity, entity_families in families.items():
@@ -74,7 +97,19 @@ def test_default_registry_exactly_covers_chartered_agreement_surface() -> None:
         for (entity, _family), columns in expected.items()
         for column in columns
     }
-    for program in load_take_up_contract().programs:
+    # The engine computes model-simulated take-up flags (policyengine-us 2.180.7
+    # delegates two of them to effective_takes_up_aca), so Microcosm never seeds
+    # them and the registry leaves them out (microcosm#1985).
+    seeded_programs = tuple(
+        program
+        for program in load_take_up_contract().programs
+        if "model_simulated" not in (program.engine_class, program.populace_treatment)
+    )
+    model_simulated = {
+        (program.entity, program.variable)
+        for program in load_take_up_contract().programs
+    } - {(program.entity, program.variable) for program in seeded_programs}
+    for program in seeded_programs:
         key = (program.entity, program.variable)
         if key not in registered_columns:
             expected.setdefault((program.entity, "take_up"), set()).add(
@@ -87,9 +122,10 @@ def test_default_registry_exactly_covers_chartered_agreement_surface() -> None:
     assert actual == expected
     registered = {(spec.entity, column) for spec in registry for column in spec.columns}
     assert {
-        (program.entity, program.variable)
-        for program in load_take_up_contract().programs
+        (program.entity, program.variable) for program in seeded_programs
     } <= registered
+    assert model_simulated
+    assert not model_simulated & registered
     assert ("person", "takes_up_ssi_if_eligible") in registered
     assert ("person", "ssi") in registered
     assert DEFAULT_INCIDENCE_RATIO_BOUNDS == (0.8, 1.25)
@@ -284,10 +320,10 @@ def test_default_registry_rejects_403_shaped_ssi_spine_disagreement() -> None:
 
     tables: dict[str, pd.DataFrame] = {}
     weights: dict[str, list[float]] = {}
-    for entity in sorted({spec.entity for spec in US_SPINE_AGREEMENT_REGISTRY}):
+    for entity in sorted({spec.entity for spec in us_spine_agreement_registry()}):
         columns = {
             column
-            for spec in US_SPINE_AGREEMENT_REGISTRY
+            for spec in us_spine_agreement_registry()
             if spec.entity == entity
             for column in spec.columns
         }

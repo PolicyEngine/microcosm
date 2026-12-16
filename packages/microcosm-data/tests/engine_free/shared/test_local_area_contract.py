@@ -1257,3 +1257,22 @@ def test_property_extra_green_gates_do_not_change_the_verdict(
         assert set(_failures(extended)) == set(_failures(plain))
 
     check()
+
+
+def test_upload_leaves_the_local_area_check_results_to_the_build(
+    tmp_path: Path,
+) -> None:
+    """Whether every check a local-area build recorded passed, and the US
+    local-area stored-input and SPM measurement checks, are the build's
+    checks; upload checks the files and the manifests (``data_checks=False``)."""
+    failed_check = _write_local_bundle(tmp_path / "failed", gate_passed=False)
+    unlisted_gate = _write_local_bundle(
+        tmp_path / "unlisted",
+        release_id=US_LOCAL_RELEASE_ID,
+        stored_inputs_gate=None,
+        build_manifest_stored_inputs_gate=None,
+    )
+
+    for release_dir in (failed_check, unlisted_gate):
+        assert _failures(release_dir)
+        assert validate_release_dir(release_dir, data_checks=False) == []

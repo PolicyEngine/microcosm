@@ -1,0 +1,63 @@
+{
+  "country": "ca",
+  "reference_set": "mass",
+  "description": "CREATE scales design weights to the July 1 2022 population of the 10 provinces (17-10-0005-01, all ages, total gender, summed over the provinces). This unfiltered person count supplies mass, not a calibration row. Row CA-MC12 adopts it; its gap to the calibration cell sum sizes the mass-change limit.",
+  "target_references": [
+    {
+      "name": "ca22_statcan_17100005_population_10_provinces_july_1",
+      "ledger_selector": {
+        "source_name": "statcan_wds",
+        "source_measure_id": "17100005",
+        "source_concept": "statcan.population_estimates_july_1",
+        "entity_name": "person",
+        "record_set_id": "statcan.17-10-0005-01.ref2022.all_ages.total_gender",
+        "period_type": "calendar_year",
+        "period_value": 2022,
+        "geography_level": "province",
+        "geography_vintage": "sgc_2021",
+        "dimensions": []
+      },
+      "entity": "person",
+      "measure": "people",
+      "period": 2022,
+      "family": "demography",
+      "assertion_policy": "observed_only",
+      "period_match_policy": "exact",
+      "metadata": {
+        "contract_target_id": "CA22-M01",
+        "activation_status": "requires_harvested_fact_reference",
+        "criticality": "release_blocking",
+        "measure_kind": "prepared_column",
+        "publisher": "Statistics Canada",
+        "target_role": "pre_calibration",
+        "reference_set": "mass",
+        "method_card_row": "CA-MC12",
+        "fact_aggregation": "sum of the 10 province cells; the Canada row includes the territories and is unused",
+        "ageing": "none",
+        "table_id": "17-10-0005-01",
+        "product_id": "17100005",
+        "reference_year": "2022",
+        "reference_period": "2022-07-01",
+        "release_vintage": "2026-09-23T08:30",
+        "p3_status": "clear",
+        "metadata_url": "https://www150.statcan.gc.ca/t1/wds/rest/getCubeMetadata",
+        "metadata_request": "POST productId 17100005",
+        "licence_name": "Statistics Canada Open Licence",
+        "licence_url": "https://www.statcan.gc.ca/en/terms-conditions/open-licence"
+      },
+      "hierarchy": {
+        "provider": {
+          "id": "statcan",
+          "label": "Statistics Canada"
+        },
+        "category": {
+          "id": "demography",
+          "label": "Demography",
+          "provider_id": "statcan"
+        },
+        "target_label": "Population of the 10 provinces, July 1 2022 (StatCan)"
+      },
+      "notes": "Value-free in PR 1. Parked until a Chronicle CA feed is pinned (PR 2). The row carries an explicit requires_ status because the target compiler refuses only a nonempty status other than active and would compile a row with none. No level is carried here."
+    }
+  ]
+}

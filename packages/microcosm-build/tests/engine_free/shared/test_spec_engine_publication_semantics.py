@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from microcosm.build.spec_engine import ResourceKind, load_bundle
+from microcosm.build.spec_engine import ResourceKind
 from microcosm.build.spec_engine.errors import SpecValidationError
 from microcosm.build.spec_engine.publication_semantics import (
     project_publication_legacy_release,
@@ -16,6 +16,7 @@ from microcosm.build.spec_engine.publication_semantics import (
     publication_rung_rows,
     publication_rung_token,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from tools.build_us_multispine_pool import (
     _STACKED_RELEASE_ID_PATTERN,
     _STACKED_SAMPLE_RUNG_TOKENS,
@@ -26,14 +27,14 @@ from tools.us_bundle_generation.core import build_publication, build_spine
 
 @pytest.fixture(scope="module")
 def publication() -> dict[str, object]:
-    value = load_bundle("us").domain(ResourceKind.PUBLICATION).to_wire()
+    value = packaged_bundle("us").domain(ResourceKind.PUBLICATION).to_wire()
     assert isinstance(value, dict)
     return value
 
 
 @pytest.fixture(scope="module")
 def spine() -> dict[str, object]:
-    value = load_bundle("us").domain(ResourceKind.SPINE).to_wire()
+    value = packaged_bundle("us").domain(ResourceKind.SPINE).to_wire()
     assert isinstance(value, dict)
     return value
 

@@ -21,9 +21,16 @@ if __name__ == "__main__":
     # ``python -m`` or ``python -P``. E402 is ignored for this file in
     # pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
     set_build_thread_environment()
 
 import importlib.util

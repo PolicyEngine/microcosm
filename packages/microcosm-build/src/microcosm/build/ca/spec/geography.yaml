@@ -1,0 +1,31 @@
+phase: legacy
+status: >-
+  Contract-only expression of the Canadian province layer for the TRANSPORT
+  test (ruling d3930). Each support household draws one of the 10 provinces
+  nationally, weighted by the 1 July 2022 province populations. The province
+  facts remain Chronicle inputs, and these kernel ids are contract
+  vocabulary, never executable producers. Province is target-assigned on US
+  donor records, never source-observed.
+assignment:
+  anchor: province
+  order: before_gap_fill
+  kernels:
+    assign: kernel:assign_ca_provinces
+    validate: kernel:ca_province_geography_gate
+  draw:
+    province:
+      universe: province_nationally
+      weight: statcan_population_july_1
+  derive:
+  - province_code
+  assertions:
+  - assigned_province_complete
+  - geography_vintage_exact
+  ladder_source: source:ca_province_assignment_contract
+  seed: stream:geography_legacy
+  default_seed: 0
+  layer_vintages:
+    province: vintage:ca_province_sgc_2021
+  validation:
+  - province_assignment_support
+  - vintage_refusal

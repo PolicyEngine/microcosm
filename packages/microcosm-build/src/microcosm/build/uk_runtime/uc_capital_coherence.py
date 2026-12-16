@@ -23,10 +23,10 @@ import pandas as pd
 
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
 from microcosm.build.uk_runtime.frs_spine import UC_CAPITAL_UNAVAILABLE
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_FOLD_EVIDENCE,
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.national_frame import (
@@ -77,10 +77,11 @@ UC_CAPITAL_INCOME_BAND_EDGES = (0.0, 240.0, 640.0, 2_000.0, 8_000.0)
 UC_CAPITAL_IMPLIED_YIELD = 0.04
 #: The donors a cell needs before it stops widening, counted in survey
 #: records (María's ruling of 2026-11-10, microcosm#931): a benefit unit's
-#: geographic clones count once, whether they fold into one row or differ and
-#: donate apart, and every other copy, a high-value support copy say, counts
-#: as a record of its own. A frame without geographic clones holds one
-#: record per row, so there the count is the cell's donor rows, as before.
+#: geographic clones count once, and every other copy, a high-value support
+#: copy say, counts as a record of its own. Geographic clone 0's units
+#: donate alone (microcosm#1815), so the count is clone 0's donor rows of
+#: the cell: on a frame without geographic clones, the cell's donor rows, as
+#: before.
 #: It is a donor threshold, not a disclosure floor.
 UC_CAPITAL_MINIMUM_CELL_DONORS = 20
 #: The declared order in which a cell short of donors widens; reporter status
@@ -682,15 +683,16 @@ def _redraw_spi_capital(
     dependent-children band. A cell with fewer than ``minimum_cell_donors``
     donors widens in the declared ``UC_CAPITAL_COARSENING`` order; reporter
     status is never coarsened, and an empty reporter-status pool refuses.
-    Each survey benefit unit donates once: its geographic clones that agree
-    on its cell and capital fold into its lowest-id clone with their weight,
-    and clones that differ donate apart, each variant on its lowest-id clone
-    with its clones' weight (``household_lineage.fold_geographic_clones``,
-    microcosm#931). A cell's donors are counted in survey records, the
-    distinct replica keys among its rows, so neither identical nor differing
-    clones grow the count, while every other copy counts as a record of its
-    own. Returns the number of redrawn units drawn at each level, and the
-    fold's receipt on a frame of more than one geographic clone
+    Each survey benefit unit donates once: geographic clone 0's units
+    donate alone, each at the clone count times its weight, which are the
+    donors and weights of a one-clone spine, so the draw is that spine's
+    whatever the other clones hold
+    (``clone_strata.clone_zero_training_fold``, microcosm#1815). A cell's
+    donors are counted in survey records, the distinct replica keys among
+    its rows, while every other copy counts as a record of its own. Returns
+    the number of redrawn units drawn at each level, and on a frame of more
+    than one geographic clone the receipt of how many units' clones differ
+    on the cell and capital, which the donors leave out
     (``household_lineage.geographic_fold_receipt``; None on one clone).
     """
 
@@ -700,11 +702,11 @@ def _redraw_spi_capital(
     couple = frs_uc_couple_mask(person, benunit)
     income_band = _investment_income_band(investment)
     last_band = len(UC_CAPITAL_INCOME_BAND_EDGES)
-    # Domain-validated upstream: every non-sentinel value is >= 0. A donor's
-    # clones fold onto its lowest-id clone where they agree on its cell and
-    # the capital it donates; clones that differ donate apart, each variant
-    # with its clones' weight. Every clone of a donor shares its key group.
-    fold = fold_geographic_clones(
+    # Domain-validated upstream: every non-sentinel value is >= 0. Geographic
+    # clone 0's units donate alone, each at the clone count times its weight,
+    # as a one-clone spine's donors do (microcosm#1815). Every clone of a
+    # donor shares its key group.
+    fold = clone_zero_training_fold(
         {"person": person, "benunit": benunit, "household": household},
         "benunit",
         base & (capital >= 0.0) & (weights > 0.0),
@@ -808,9 +810,9 @@ def _redraw_spi_capital(
 def _survey_records(key_group: np.ndarray, pool: np.ndarray) -> int:
     """The survey records among a donor pool's rows: its distinct key groups.
 
-    ``key_group`` is the geographic fold's code of each row's replica key, so
-    a record's clones count once whether they fold into one row or donate
-    apart; a frame without geographic clones holds one record per row.
+    ``key_group`` is the code of each row's replica key, which a record's
+    geographic clones share, so a record counts once; a frame without
+    geographic clones holds one record per row.
     """
 
     return int(np.unique(key_group[pool]).size)

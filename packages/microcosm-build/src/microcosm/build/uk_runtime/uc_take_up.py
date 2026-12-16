@@ -1593,13 +1593,13 @@ def assign_award_band_take_up(
             # Support is counted on the units the count reads: with a scope,
             # only its geography's (Vahid's final review of
             # PolicyEngine/microcosm#1663).
-            counted = (
+            young_lcwra_counted = (
                 young_lcwra_unit
                 if young_lcwra_scope is None
                 else young_lcwra_unit & young_lcwra_scope
             )
-            carried = sources(entitled_gb & counted)
-            drawn_young_lcwra = sources(drawable & gb & counted)
+            carried = sources(entitled_gb & young_lcwra_counted)
+            drawn_young_lcwra = sources(drawable & gb & young_lcwra_counted)
             before = float((young_lcwra_weight * expected_before)[entitled_gb].sum())
             receipt["young_lcwra_fit"] = {
                 "rule": UC_TAKE_UP_YOUNG_LCWRA_FIT,

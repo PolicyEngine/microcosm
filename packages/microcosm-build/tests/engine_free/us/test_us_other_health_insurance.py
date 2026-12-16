@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_us_other_health_insurance.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.household_batches import run_input_batches_here
 from test_support.microcosm_build.us_other_health_insurance import *
 
 
@@ -299,6 +300,158 @@ def test_stage_passes_the_refusal_switch_to_its_premium_batches(
             run_stage()
     else:
         run_stage()
+
+
+class _TaxUnitIdPremiumEngine(_StandInPremiumEngine):
+    """Premiums that depend only on each tax unit's ID, so a batch placed at
+    the wrong tax units changes the result."""
+
+    def premiums(self, batch: Frame) -> dict[str, np.ndarray]:
+        factor = batch.table("tax_unit")["tax_unit_id"].to_numpy() - 200.0
+        return {
+            "chip_premium": factor.astype(np.float64),
+            "marketplace_net_premium": factor * 2.0,
+            "medicaid_premium": factor * 3.0,
+        }
+
+
+def _tax_unit_id_frame() -> Frame:
+    frame = _frame()
+    frame.table("person")["person_tax_unit_id"] = np.asarray(
+        [210, 201, 209, 202, 208, 203, 207, 204, 206, 205], dtype=np.int64
+    )
+    return frame
+
+
+def test_the_premium_batch_returns_its_tax_units_and_their_premiums() -> None:
+    """The per-batch function the pool workers run returns the batch's tax-unit
+    IDs and each premium for them, in the batch's tax-unit order (tracker
+    task 2.3 · 2)."""
+
+    frame = _tax_unit_id_frame()
+    engine = _TaxUnitIdPremiumEngine()
+    tax_unit_ids, premiums = module.modeled_premium_batch(
+        frame,
+        period=2024,
+        engine=engine,
+        batch=1,
+        batches=1,
+        refuse_population_aggregates=False,
+    )
+    expected_ids = frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    np.testing.assert_array_equal(tax_unit_ids, expected_ids)
+    assert set(premiums) == set(
+        module.US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES
+    )
+    np.testing.assert_allclose(premiums["chip_premium"], expected_ids - 200.0)
+    np.testing.assert_allclose(
+        premiums["medicaid_premium"], (expected_ids - 200.0) * 3.0
+    )
+    # The batch engine was released.
+    (simulation,) = engine.simulations
+    assert simulation.populations == {}
+
+
+def test_a_batch_runner_gets_the_premium_batch_its_period_and_one_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stage hands the runner it is given the household batch plan, the
+    per-batch function, a placement callback and the batch arguments: the
+    period and one fresh adapter, which each pool worker copies. A runner
+    that runs the batches here gives the same premiums as the default."""
+
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", _TaxUnitIdPremiumEngine)
+    runner_calls: list[dict[str, object]] = []
+
+    def recording_runner(frame, plan, batch_function, place, **arguments):
+        runner_calls.append(
+            {
+                "frame": frame,
+                "batches": len(plan.batches),
+                "refusal": plan.refuse_population_aggregates,
+                "batch_function": batch_function,
+                "arguments": arguments,
+            }
+        )
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+
+    frame = _tax_unit_id_frame()
+    expected = module._materialize_modeled_premiums(
+        frame, time_period=2024, maximum_microsim_batch_size=3
+    )
+    result = module._materialize_modeled_premiums(
+        frame,
+        time_period=2024,
+        maximum_microsim_batch_size=3,
+        run_batches=recording_runner,
+    )
+
+    (call,) = runner_calls
+    assert call["frame"] is frame
+    assert call["batches"] == 4
+    assert call["refusal"] is True
+    assert call["batch_function"] is module.modeled_premium_batch
+    assert set(call["arguments"]) == {"period", "engine"}
+    assert call["arguments"]["period"] == 2024
+    assert isinstance(call["arguments"]["engine"], _TaxUnitIdPremiumEngine)
+    assert call["arguments"]["engine"].simulations != []
+    for variable, values in expected.items():
+        np.testing.assert_array_equal(result[variable], values)
+
+
+def test_the_stage_passes_its_batch_runner_to_the_premiums(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", _ZeroPremiumEngine)
+    runs: list[object] = []
+
+    def recording_runner(frame, plan, batch_function, place, **arguments):
+        runs.append(batch_function)
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+
+    with_us_other_health_insurance_inputs(
+        _frame(), seed=0, time_period=2024, run_batches=recording_runner
+    )
+    assert runs == [module.modeled_premium_batch]
+
+
+@pytest.mark.parametrize(
+    ("returned_batches", "message"),
+    [
+        ([[999]], "outside the full frame"),
+        ([[201, 202], [202]], "overlap tax units"),
+    ],
+)
+def test_placement_refuses_unknown_or_repeated_tax_units(
+    monkeypatch: pytest.MonkeyPatch, returned_batches, message
+) -> None:
+    """A batch result is placed by its tax-unit IDs: an ID the frame does not
+    hold, or a tax unit an earlier batch placed, is refused."""
+
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", _ZeroPremiumEngine)
+
+    def runner_returning_bad_ids(frame, plan, batch_function, place, **arguments):
+        for returned_ids in returned_batches:
+            ids = np.asarray(returned_ids, dtype=np.int64)
+            place(
+                (
+                    ids,
+                    {
+                        variable: np.zeros(len(ids))
+                        for variable in (
+                            module.US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES
+                        )
+                    },
+                )
+            )
+
+    with pytest.raises(ValueError, match=message):
+        module._materialize_modeled_premiums(
+            _tax_unit_id_frame(),
+            time_period=2024,
+            maximum_microsim_batch_size=3,
+            run_batches=runner_returning_bad_ids,
+        )
 
 
 def test_joint_qrf_replaces_only_puf_and_does_not_invent_clipping(

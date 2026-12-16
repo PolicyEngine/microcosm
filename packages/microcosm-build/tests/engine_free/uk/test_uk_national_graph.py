@@ -62,7 +62,6 @@ from microcosm.graph import ContentStore, KernelRegistry, compile_graph, run_gra
 from test_support.microcosm_build import uk_calibration_run as seam
 from test_support.microcosm_build.uk_calibration_run import (  # noqa: F401
     _cgt_projection,
-    _signing_key,
 )
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_full_build_cli import (
@@ -185,10 +184,10 @@ def _registry_for_run():
 REVIEW_DATE = committed_registers_review_date()
 
 
-def _run(tmp_path, monkeypatch, config=None, *, endpoint=None):
+def _run(tmp_path, monkeypatch, config=None, *, endpoint=None, registry=None):
     pytest.importorskip("tables")
     frame = seam._frame()
-    registry = seam._registry()
+    registry = seam._registry() if registry is None else registry
     _patch_target_inputs(monkeypatch, registry)
     sources = _bound_inputs(tmp_path, frame)
     national = uk_national_graph(
@@ -322,7 +321,7 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
     targets = json.loads(_payload(manifest, store, NATIONAL_TARGETS_NODE, "registry"))
     assert targets["kind"] == "uk_national_target_registry"
     assert targets["calibration_year"] == 2025
-    assert targets["register_completeness"]["approved_reference_count"] == 1
+    assert targets["register_completeness"]["approved_reference_count"] == 2
     assert targets["chronicle_feed_pin"] == {
         "facts_sha256": "1" * 64,
         "manifest_sha256": "2" * 64,
@@ -331,8 +330,9 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
         _payload(manifest, store, NATIONAL_PROBLEM_NODE, "problem")
     )
     assert problem.entity_ids == tuple(frame.table("household")["household_id"])
-    row_name = registry.specs[0].to_target().row_name
-    assert problem.problem.names == (row_name,)
+    assert problem.problem.names == tuple(
+        spec.to_target().row_name for spec in registry.specs
+    )
     bindings = problem.bindings
     families = [spec.family for spec in registry.specs]
     assert bindings["release_role"] == "national"
@@ -358,16 +358,20 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
     )
 
     refuse_unhonoured_solve_doctrine(bindings)
-    assert bindings["bound_families"] == ["national/dwp_universal_credit"]
+    assert bindings["bound_families"] == [
+        "national/dwp_universal_credit",
+        "national/obr",
+    ]
     assert bindings["register_sha256"] == registry.version
     assert bindings["measure_resolution"]["mode"] == "frame_only"
     assert bindings["measure_resolution"]["target_materialization"] == {
-        "prepared_count": 1,
+        "prepared_count": 2,
         "skipped_count": 0,
         "skipped": [],
     }
-    assert problem.target_metadata[0]["materialization"] == "uk_national_measure"
-    assert problem.target_metadata[0]["geography_level"] == "country"
+    for metadata in problem.target_metadata:
+        assert metadata["materialization"] == "uk_national_measure"
+        assert metadata["geography_level"] == "country"
     # The matrix is the seam's: the register materialised on the adapter and
     # compiled row for row.
     adapter = CalibrationFrameAdapter(frame)
@@ -487,9 +491,9 @@ def test_national_gates_evaluate_the_seam_scope_and_record_the_evidence(
         _payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
     )
     calibration = evidence["calibration"]
-    assert calibration["activated_reference_count"] == 1
-    assert calibration["resolved_reference_count"] == 1
-    assert calibration["matrix_target_count"] == 1
+    assert calibration["activated_reference_count"] == 2
+    assert calibration["resolved_reference_count"] == 2
+    assert calibration["matrix_target_count"] == 2
     assert calibration["max_weight_ratio_bound"] == 10.0
     assert calibration["weights"]["household_weight_kind"] == "calibrated"
     assert calibration["weights"]["household_weight_kind_chain"] == [
@@ -499,40 +503,41 @@ def test_national_gates_evaluate_the_seam_scope_and_record_the_evidence(
     assert calibration["weights"]["mass_log_records_before_calibration"] == 0
     assert calibration["weights"]["mass_log_records"] == 1
     assert calibration["weights"]["calibration_mass_change"]["entity"] == "household"
-    assert calibration["solve"]["n_targets"] == 1
+    assert calibration["solve"]["n_targets"] == 2
     assert calibration["solve"]["n_households"] == 4
     assert (
         calibration["parameters"]["doctrine"]["target_weight_rule"]
         == "loss_family_equal"
     )
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
-    assert calibration["target_materialization"]["prepared_count"] == 1
+    assert calibration["target_materialization"]["prepared_count"] == 2
     assert "measure_resolution" not in calibration
-    row_name = registry.specs[0].to_target().row_name
-    assert evidence["diagnostics"][0]["name"] == row_name
-    assert evidence["target_geography_levels"] == {row_name: "country"}
+    row_names = {spec.to_target().row_name for spec in registry.specs}
+    assert {row["name"] for row in evidence["diagnostics"]} == row_names
+    assert evidence["target_geography_levels"] == dict.fromkeys(row_names, "country")
     assert evidence["register"] == {
         "country": "uk",
         "version": registry.version,
-        "compiled_count": 1,
+        "compiled_count": 2,
         "excluded_count": 0,
-        "calibrated_count": 1,
+        "calibrated_count": 2,
     }
 
 
 def test_national_gates_judge_a_thin_row_with_its_figures(tmp_path, monkeypatch):
-    """María's ruling of 2026-10-26 on the seam: the fixture's one row rests
-    on two source households, and it keeps its figures and is judged; the
-    manifest's losses are the solve's own."""
+    """María's ruling of 2026-10-26 on the seam: each of the fixture's rows
+    rests on two source households, and each keeps its figures and is judged;
+    the manifest's losses are the solve's own."""
 
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
-    row_name = registry.specs[0].to_target().row_name
+    row_names = {spec.to_target().row_name for spec in registry.specs}
     evidence = json.loads(
         _payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
     )
-    (row,) = evidence["diagnostics"]
-    assert row["name"] == row_name and "model_figures_withheld" not in row
-    assert np.isfinite(row["estimate"]) and np.isfinite(row["relative_error"])
+    assert {row["name"] for row in evidence["diagnostics"]} == row_names
+    for row in evidence["diagnostics"]:
+        assert "model_figures_withheld" not in row
+        assert np.isfinite(row["estimate"]) and np.isfinite(row["relative_error"])
     calibration = evidence["calibration"]
     assert "totals_basis" not in calibration
     assert "model_figures_withheld" not in calibration
@@ -540,8 +545,53 @@ def test_national_gates_judge_a_thin_row_with_its_figures(tmp_path, monkeypatch)
     outcomes = {outcome["id"]: outcome for outcome in report["report"]["outcomes"]}
     fit = outcomes["uk_target_fit"]
     assert fit["status"] == "passed"
-    assert fit["details"]["targets_checked"] == 1
+    assert fit["details"]["targets_checked"] == 2
     assert "withheld_targets" not in fit["details"]
+
+
+def test_national_gates_hold_universal_credit_to_the_calibrated_figures(
+    tmp_path, monkeypatch
+):
+    """The calibration step's checks include Universal Credit coverage, which
+    reads both Universal Credit rows from the calibration's own relative
+    errors."""
+
+    assert "uk_universal_credit_coverage" in UK_CALIBRATION_GATE_SCOPE
+    national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
+    report = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
+    outcomes = {outcome["id"]: outcome for outcome in report["report"]["outcomes"]}
+    coverage = outcomes["uk_universal_credit_coverage"]
+    assert coverage["status"] == "passed", coverage["failures"]
+    evidence = json.loads(
+        _payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
+    )
+    assert coverage["details"]["relative_errors"] == {
+        row["name"]: row["relative_error"] for row in evidence["diagnostics"]
+    }
+
+
+def test_national_gates_block_a_build_without_the_universal_credit_spend_row(
+    tmp_path, monkeypatch
+):
+    """A register without the OBR's Universal Credit spend leaves the build
+    nothing to show it meets that figure: the coverage check fails and blocks
+    the calibrated build, though every row it does calibrate fits."""
+
+    national, manifest, store, frame, registry = _run(
+        tmp_path,
+        monkeypatch,
+        endpoint=NATIONAL_GATES_NODE,
+        registry=seam._registry([seam._uc_households_spec()]),
+    )
+    report = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
+    outcomes = {outcome["id"]: outcome for outcome in report["report"]["outcomes"]}
+    assert outcomes["uk_target_fit"]["status"] == "passed"
+    assert report["blocking"] == ["uk_universal_credit_coverage"]
+    assert report["artifact_permitted"] is False
+    assert outcomes["uk_universal_credit_coverage"]["details"]["missing_targets"] == [
+        "obr.universal_credit"
+    ]
+    assert manifest.nodes[NATIONAL_GATES_NODE].receipt["outcome"] == "fail"
 
 
 def test_national_problem_refuses_an_empty_register(tmp_path, monkeypatch):
@@ -625,7 +675,7 @@ def test_national_gate_node_reads_its_scope_from_the_posture():
     assert json.loads(node.params["gate_scope"]) == list(
         UK_ROWWISE_NATIONAL_POSTURE.gate_scope
     )
-    assert len(json.loads(node.params["gate_scope"])) == 7
+    assert len(json.loads(node.params["gate_scope"])) == 8
 
 
 def test_national_run_config_refuses_an_empty_register():

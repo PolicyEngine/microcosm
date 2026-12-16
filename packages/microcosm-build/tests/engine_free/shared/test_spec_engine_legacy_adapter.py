@@ -8,7 +8,7 @@ from dataclasses import fields, is_dataclass
 
 import pytest
 
-from microcosm.build.spec_engine import ResolvedSpec, load_bundle
+from microcosm.build.spec_engine import ResolvedSpec
 from microcosm.build.spec_engine.battery_semantics import (
     project_battery_legacy_contract,
 )
@@ -19,6 +19,7 @@ from microcosm.build.spec_engine.legacy_adapter import (
     compile_to_legacy_payload,
     diff_legacy_payloads,
 )
+from microcosm.build.us_runtime.acs_bedrooms import acs_bedroom_contract_identity
 from microcosm.build.us_runtime.multispine_pool import POOL_HOUSEHOLD_MASS_SHARES
 from microcosm.build.us_runtime.stacked_battery_contract import (
     build_live_stacked_battery_contract,
@@ -38,6 +39,7 @@ from microcosm.build.us_runtime.us_late_overlap_ownership import (
 from microcosm.build.us_runtime.us_late_producer_registry import (
     us_late_producer_schedule_receipt,
 )
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -63,7 +65,7 @@ def _json_ready(value: object) -> object:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +139,16 @@ def test_compiler_adapter_covers_all_named_legacy_surfaces(
     }
 
 
+def test_compiler_adapter_binds_pool_bedroom_semantics(
+    legacy_payload: dict[str, object],
+) -> None:
+    identity = legacy_payload["stacked_checkpoint_static_components"]
+    assert identity["materializer_version"] == 14
+    assert_legacy_payload_equal(
+        acs_bedroom_contract_identity(), identity["pool_code"]["acs_bedroom_contract"]
+    )
+
+
 def test_compiled_gate_is_byte_identical_to_constants_era_payloads(
     legacy_payload: dict[str, object],
 ) -> None:
@@ -198,14 +210,14 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        "bf681aedc859fd6398ef72da68f584069b7d25b3085c549bf99f82e8324c4eef"
+        "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        "f1fb754e6ade602be394837bc0d7d091f2fba4b4b83fb00f59a0258fe56eb5da"
+        "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
     )
     assert imputation["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "9522ce40f7dea569312dd7a7beb474e5a5afadd2f1e10cb5876534c3ef623d35"
+        "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
     )

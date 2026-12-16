@@ -33,7 +33,6 @@ lives in ``engine_free/uk/test_transport_gate_bindings.py``.
 from __future__ import annotations
 
 import ast
-import base64
 import hashlib
 import inspect
 import json
@@ -59,7 +58,6 @@ from microcosm.build.gate_battery import (
     GateStatus,
     evaluate_phase,
     gate_phase_report_payload,
-    gate_signing_key_env,
     validate_gate_parameters,
 )
 from microcosm.build.gates import GateResult
@@ -729,11 +727,8 @@ class TestNewZealandManifest:
 
     @pytest.mark.parametrize("supplied", (False, True))
     def test_pending_gates_block_candidates_with_every_other_gate_passing(
-        self, gates, supplied, tmp_path, monkeypatch
+        self, gates, supplied, tmp_path
     ) -> None:
-        monkeypatch.setenv(
-            gate_signing_key_env("nz"), base64.b64encode(b"t" * 32).decode()
-        )
         artifacts = {
             name: {"passed": True}
             for names in (*PENDING_ARTIFACTS.values(), *EVIDENCE_ARTIFACTS.values())

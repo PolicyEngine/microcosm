@@ -28,6 +28,7 @@ from microcosm.build.source_lineage import (
     replica_keys,
 )
 from microcosm.build.uk_runtime.geographic_clones import (
+    GEOGRAPHIC_COPY_ID_FIELD,
     geographic_clone_count,
     ladder_clone_index_column,
 )
@@ -67,7 +68,7 @@ UK_HOUSEHOLD_LINEAGE_COLUMNS: tuple[str, ...] = (
     "cgt_residential_clone_index",
     ladder_clone_index_column("household"),
 )
-GEOGRAPHIC_SUPPORT_BRANCH = "geographic_support"
+GEOGRAPHIC_SUPPORT_BRANCH = GEOGRAPHIC_COPY_ID_FIELD
 #: The evidence key under which a stage whose fit folds geographic clones
 #: records the fold (:func:`geographic_fold_receipt`), on a frame of more
 #: than one clone only.
@@ -237,19 +238,21 @@ def geographic_fold_receipt(
     *,
     stage: str,
 ) -> dict[str, object] | None:
-    """How a fit's geographic fold met its survey records, or None at one clone.
+    """How a fit's training rows met its survey records, or None at one clone.
 
-    ``fold`` is :func:`fold_geographic_clones`' fold of ``entity``'s rows
-    over ``tables``. On a frame of more than one geographic clone
+    ``fold`` is the fit's training rows over ``tables``: geographic clone 0's
+    (``clone_strata.clone_zero_training_fold``, microcosm#1815), or
+    :func:`fold_geographic_clones`' own fold. On a frame of more than one
+    geographic clone
     (:func:`~microcosm.build.uk_runtime.geographic_clones.geographic_clone_count`)
     the receipt holds:
 
     - ``clone_count``: the frame's clone count ``K``;
     - ``records``: the true source households of the records the fit
-      selected;
+      trains on;
     - ``varied_records``: the source households of the selected records
-      whose clones did not all fold into one row, since they differ on what
-      the fit reads;
+      whose clones differ on what the fit reads. A fit that trains on clone
+      0 reads clone 0's value of each, so this counts what it leaves out;
     - ``varied_share``: the share of the selected source households that
       vary, floored to the hundredth, where both the households that vary
       and those that do not read as rounded numbers rather than bands;
@@ -261,7 +264,7 @@ def geographic_fold_receipt(
     rounded as every receipt count is (``receipt_counts.rounded_count``), so
     a household's clones and copies count once. A frame of one clone returns
     None and its evidence is left as it was. Variety is recorded, never
-    refused: clones that differ stay rows of their own in the fit.
+    refused.
     """
 
     clone_count = geographic_clone_count(tables["household"], stage=stage)

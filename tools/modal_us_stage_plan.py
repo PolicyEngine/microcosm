@@ -312,10 +312,11 @@ TELEMETRY_RUN_ID_ENV = "MICROCOSM_TELEMETRY_RUN_ID"
 TELEMETRY_PARENT_PID_ENV = "MICROCOSM_TELEMETRY_PARENT_PID"
 _TELEMETRY_RUN_ENV_NAMES = frozenset({TELEMETRY_RUN_ID_ENV, TELEMETRY_PARENT_PID_ENV})
 #: The resource class the stage's container requested, as JSON (``class``,
-#: ``cpu``, ``cpu_limit`` and ``memory_mib``), which the build reports in its
-#: runtime identity (``microcosm.build.telemetry_identity``, whose name this
-#: must stay). Only the runner sets it, from the plan's tool; a plan may not,
-#: and the runner removes it from whatever else the container holds.
+#: ``cpu``, ``cpu_limit`` and ``memory_mib``), which the build reads as its
+#: memory and cores and reports in its runtime identity
+#: (``microcosm.build.host_resources``, whose name this must stay). Only the
+#: runner sets it, from the plan's tool; a plan may not, and the runner removes
+#: it from whatever else the container holds.
 MODAL_RESOURCES_ENV = "MICROCOSM_MODAL_RESOURCES"
 #: Where the build's interface finds the emitter command, and where the
 #: launch looks first for the operator's emitter on the operator's machine
@@ -797,6 +798,9 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "batch": OptionFlag("--batch", int),
         "hh_chunk": OptionFlag("--hh-chunk", int),
         "allow_partial_geography": OptionFlag("--allow-partial-geography", bool),
+        # Diagnostic only (microcosm#454): finalize and package record a red
+        # ESI premium verdict instead of failing on it.
+        "allow_esi_premium_gaps": OptionFlag("--allow-esi-premium-gaps", bool),
     },
     owned_flags=frozenset(
         {
@@ -889,8 +893,10 @@ RUNNER_SMOKE = ToolSpec(
 #                      tail manifest; the release reads this directory
 #
 # After a stop or a failure the checkpoints are mirrored, deliberately.
-# `--stage all` runs each outer stage in a fresh interpreter and resumes
-# from the completed prefix (_run_staged_all), with its whole run config
+# `--stage all` runs its outer stages in fresh interpreters (one each,
+# except that the 16 from capital_gains_tail_transfer to
+# education_inputs_post_clone share one) and resumes from the completed
+# prefix (_run_staged_all), with its whole run config
 # (input paths and digests, settings, code identity, thread variables)
 # locked in stage_run_context.json; a resume whose config differs is
 # refused. At 4b57d15a2 that covers every thread variable; code containing
@@ -1309,6 +1315,13 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # option can point it at a path the container lacks. Staging the
             # file as a pinned volume input (a HomeSeed) is a follow-up.
             "--sipp-donor",
+            # microcosm#1720 OBBBA inputs: the same for the donor release's
+            # pinned SIPP tip extract, CPS ORG wage donor and SCF 2022
+            # extracts, each read from its canonical cache.
+            "--sipp-tip-donor",
+            "--org-wages-donor",
+            "--scf-summary-extract",
+            "--scf-full-extract",
             # The household-location flags (#696). The runner never passes
             # them, so a staging plan keeps the default `legacy` rule and no
             # option can switch it to block_v1, reseed its draw or clone it.
@@ -1316,6 +1329,11 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             "--location-seed",
             "--location-clones",
             "--block-ladder",
+            # The ESI premium waiver (microcosm#454) is for a diagnostic
+            # build on a donor that predates the meps_esi_premiums stage. The
+            # runner never passes it, so a Modal staging run always
+            # qualifies the donor and enforces both ESI gates.
+            "--allow-esi-premium-gaps",
             # The dense-donor coverage allowance (microcosm#922). The runner
             # never passes it, so a Modal staging plan keeps the whole gate:
             # an allowance is a reviewed local decision for one patched donor.

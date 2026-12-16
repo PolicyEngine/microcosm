@@ -27,10 +27,14 @@ what those passes share:
   collection after it, and one full collection when the pass ends.
   :func:`one_pass_garbage_collection` runs several calls of a pass function
   as one pass, with one full collection at the end.
+* :func:`run_input_batches_here` runs an input-stage pass's per-batch
+  function on each batch in this process, with that pattern, and hands each
+  result to the pass to place. The US release build can instead run them in
+  the shared worker pool (:mod:`microcosm.build.us_runtime.input_run_pool`).
 
 A population-aggregate variable is a policyengine-us formula that sums or ranks
 over every person or household in its engine
-(:data:`microcosm.data.compatibility_recertification.POPULATION_AGGREGATE_VARIABLES`).
+(:data:`microcosm.data.us_engine_variables.POPULATION_AGGREGATE_VARIABLES`).
 A batch engine holds one batch, so it would compute that batch's value instead
 of the whole population's. The refusal is on by default when a pass has more
 than one batch. A caller that hands a pass only part of the population switches
@@ -40,7 +44,7 @@ it on whatever the batch count (``refuse_population_aggregates=True``).
 from __future__ import annotations
 
 import gc
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MethodType
@@ -50,7 +54,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
-from microcosm.data.compatibility_recertification import (
+from microcosm.data.us_engine_variables import (
     POPULATION_AGGREGATE_VARIABLES,
     engine_known_periods,
 )
@@ -71,6 +75,7 @@ __all__ = [
     "one_pass_garbage_collection",
     "record_engine_branches",
     "refuse_batch_population_aggregates",
+    "run_input_batches_here",
     "select_households_by_position",
 ]
 
@@ -240,21 +245,33 @@ def household_batch_plan(
 def record_engine_branches(simulation: Any) -> Iterator[None]:
     """Retain branches created through get_branch until the batch is checked.
 
-    Core's clone copies instance attributes, including a wrapped get_branch.
-    Rebind that method to each child before it can create its own branches.
-    Retained branches are released even if a formula detached them.
+    Core's clone copies instance attributes, including a wrapped get_branch:
+    policyengine-core 3.32 copies the parent's bound wrapper as is, and 3.36
+    rebinds it to the copy. Either way, rebind the parent's original method
+    to each child before it can create its own branches. Retained branches
+    are released even if a formula detached them.
     """
 
     retained: list[object] = []
     originals: dict[int, tuple[object, object, bool]] = {}
     seen: set[int] = set()
 
+    def recorded(current):
+        entry = originals.get(id(current))
+        if entry is None:
+            raise RuntimeError(
+                "A simulation carries the target-materialization get_branch "
+                "wrapper but was not recorded, so its branches cannot be "
+                "retained: it was copied outside get_branch."
+            )
+        return entry
+
     def get_branch(current, *args, **kwargs):
-        branch = originals[id(current)][1](*args, **kwargs)
-        retain(branch)
+        branch = recorded(current)[1](*args, **kwargs)
+        retain(branch, parent=current)
         return branch
 
-    def retain(current):
+    def retain(current, parent=None):
         if current is None or id(current) in seen:
             return
         seen.add(id(current))
@@ -263,19 +280,20 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
         if callable(original):
             had_instance_method = "get_branch" in vars(current)
             if getattr(original, "__func__", None) is get_branch:
-                # clone copied the parent's bound wrapper; recover the
+                # clone carried the wrapper over, bound to the parent (core
+                # 3.32) or to this child (core 3.36); recover the parent's
                 # underlying method and bind it to the child.
-                _, parent_original, had_instance_method = originals[
-                    id(original.__self__)
-                ]
+                owner = original.__self__
+                source = owner if id(owner) in originals else parent
+                _, parent_original, had_instance_method = recorded(source)
                 original = MethodType(parent_original.__func__, current)
             originals[id(current)] = (current, original, had_instance_method)
             current.get_branch = MethodType(get_branch, current)
         branches = getattr(current, "branches", None)
         if isinstance(branches, dict):
             for branch in tuple(branches.values()):
-                retain(branch)
-        retain(getattr(current, "baseline", None))
+                retain(branch, parent=current)
+        retain(getattr(current, "baseline", None), parent=current)
 
     retain(simulation)
     # engine_known_periods walks this attribute.
@@ -426,3 +444,44 @@ def automatic_gc_suspended() -> Iterator[None]:
     finally:
         if was_enabled:
             gc.enable()
+
+
+def run_input_batches_here(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    batch_function: Callable[..., Any],
+    place: Callable[[Any], None],
+    **arguments: Any,
+) -> None:
+    """Run ``batch_function`` on each household batch of ``plan`` in this
+    process, one after another, and hand each result to ``place``.
+
+    For each batch, in order, ``batch_function(batch_frame, batch=...,
+    batches=..., refuse_population_aggregates=..., **arguments)`` runs on the
+    batch's households (the frame itself for one batch of every household),
+    with automatic garbage collection suspended until ``place`` has taken the
+    result. After each batch only the young generations are collected, and
+    after the last one the whole heap
+    (:mod:`microcosm.build.us_runtime.household_batches`).
+    """
+    n_households = frame.n("household")
+    batches = len(plan.batches)
+    for batch, household_positions in enumerate(plan.batches, start=1):
+        with automatic_gc_suspended():
+            batch_frame = (
+                frame
+                if len(household_positions) == n_households
+                else select_households_by_position(frame, household_positions)
+            )
+            result = batch_function(
+                batch_frame,
+                batch=batch,
+                batches=batches,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                **arguments,
+            )
+            del batch_frame
+            place(result)
+            del result
+        collect_batch_garbage()
+    collect_pass_garbage()

@@ -62,6 +62,7 @@ from microcosm.build.uk_runtime.atomic_area_conditioning import (
     uk_conditioned_supports,
 )
 from microcosm.build.uk_runtime.cgt_structure import _assert_closed_world_operations
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
 from microcosm.build.uk_runtime.council_tax_band_d import (
     UKCouncilTaxBandD,
     check_scotland_band_d_declaration,
@@ -74,7 +75,6 @@ from microcosm.build.uk_runtime.council_tax_constants import (
 )
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_FOLD_EVIDENCE,
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.qrf_gates import (
@@ -747,13 +747,16 @@ def impute_spi_housing_shell(
     )
     predictors = household_housing_predictors(person, household)
     targets = household_housing_targets(person, household)
-    # The model trains on each survey household once: its geographic clones
-    # that agree on the predictors and targets fold into its lowest-id clone
-    # with their weight, clones that differ stay rows of their own, and every
-    # other copy stays its own row; a frame without geographic clones keeps
-    # every row and weight (household_lineage.fold_geographic_clones,
-    # microcosm#931). On more than one clone the receipt records the fold.
-    fold = fold_geographic_clones(
+    # The model trains on each survey household once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the receipt records how many households' clones differ on the
+    # predictors and targets, which the fit leaves out.
+    fold = clone_zero_training_fold(
         {"household": household},
         "household",
         (channel == FRS_CHANNEL) & (weights.to_numpy() > 0.0),

@@ -374,7 +374,8 @@ def test_the_declaration_is_the_copy_id_tables_field_through_named_functions() -
     assert GEOGRAPHIC_CLONE_LIMIT == copy_id_table.ordinal_bound(
         GEOGRAPHIC_COPY_ID_FIELD
     )
-    assert GEOGRAPHIC_COPY_ID_FIELD == GEOGRAPHIC_SUPPORT_BRANCH
+    # One definition: the lineage's branch takes the leaf's field name.
+    assert GEOGRAPHIC_SUPPORT_BRANCH is GEOGRAPHIC_COPY_ID_FIELD
     assert dict(UK_GEOGRAPHIC_CLONES.clone_index_columns) == {
         entity: ladder_clone_index_column(entity)
         for entity in UK_NATIONAL_SCHEMA.entities
@@ -621,12 +622,13 @@ def test_the_node_lists_each_table_s_new_cells_in_the_order_g1_writes_them(
 
 
 def test_the_source_columns_are_named_once_in_the_geographic_clones_leaf() -> None:
-    """G1's source columns are named in the geographic_clones leaf, which
-    imports nothing first-party, so the leaf spells the source id itself: it
-    is the Frame's source column, which the shared core writes. G1, the SPI
-    support channel and the dense line's crosswalk read the leaf's own tuple
-    (microcosm#931)."""
+    """G1's source columns are named in the geographic_clones leaf, whose
+    source id is the Frame's source column, which the shared core writes: the
+    leaf reads the frame's name for it, where it spelled it before
+    (microcosm#1815). G1, the SPI support channel and the dense line's
+    crosswalk read the leaf's own tuple (microcosm#931)."""
 
+    assert geographic_clones.SOURCE_HOUSEHOLD_ID_COLUMN is SOURCE_HOUSEHOLD_ID_COLUMN
     assert geographic_clones.UK_GEOGRAPHIC_SOURCE_COLUMNS == (
         SOURCE_HOUSEHOLD_ID_COLUMN,
         SOURCE_YEAR_COLUMN,
@@ -934,3 +936,71 @@ def test_a_stage_declaring_an_artifact_is_refused() -> None:
         ValueError, match="reads no artifact; the stage must declare none, got 1"
     ):
         UKGeographicExpandStageTransform(_stage(artifacts=(artifact,)), clones=2)
+
+
+def _year_frame(time_period: str = "2024"):
+    """One FRS year's four stand-in households, in Wales."""
+    from microcosm.build.uk_runtime.national_frame import uk_national_frame
+    from test_support.microcosm_build.uk_clone_first_frames import base_id_tables
+
+    tables = base_id_tables(4)
+    household = tables.household[["household_id"]].copy()
+    household["region"] = "WALES"
+    return uk_national_frame(
+        person=tables.person,
+        benunit=tables.benunit,
+        household=household,
+        household_weights=np.full(4, 100.0),
+        time_period=time_period,
+    )
+
+
+def _pooled_frame(time_period: str = "2024"):
+    """2022-23 and 2024-25 pooled, each year's ids minted at its ordinal."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        concat_frs_years,
+        mint_frs_frame_ids,
+        uk_frs_pool,
+    )
+
+    pool = uk_frs_pool(("2022_23", "2024_25"))
+    return concat_frs_years(
+        {
+            vintage: mint_frs_frame_ids(
+                _year_frame(time_period), pool=pool, vintage=vintage
+            )
+            for vintage in pool.vintages
+        },
+        pool,
+    )
+
+
+def test_each_pooled_household_carries_its_own_survey_year() -> None:
+    """A pooled older year's households read their survey year off their
+    ids' vintage digits; the anchor's read the time period, as a one-year
+    frame's do (microcosm#1765)."""
+
+    household = expand_uk_geographic_clones(_pooled_frame(), clones=2).frame.table(
+        "household"
+    )
+
+    years = household["source_year"].to_numpy()
+    assert sorted(set(years.tolist())) == [2022, 2024]
+    assert household["source_year"].dtype == np.dtype("int64")
+    for key, year in zip(household["source_household_key"], years, strict=True):
+        assert key.startswith(f"{year}:")
+    assert household["source_household_key"].nunique() == len(household) // 2
+
+
+def test_a_pooled_frame_off_the_anchor_years_period_is_refused() -> None:
+    """An older household's survey year is the time period less its vintage
+    ordinal, which holds only at the anchor's survey year, so a pooled frame
+    at another period is refused; a one-year frame takes its period, as
+    before (microcosm#1765)."""
+
+    with pytest.raises(
+        ValueError, match="anchor FRS year's survey year, 2024, not 2025"
+    ):
+        expand_uk_geographic_clones(_pooled_frame("2025"), clones=2)
+    single = expand_uk_geographic_clones(_year_frame("2025"), clones=2)
+    assert set(single.frame.table("household")["source_year"]) == {2025}

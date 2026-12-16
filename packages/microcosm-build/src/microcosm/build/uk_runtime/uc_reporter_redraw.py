@@ -21,9 +21,9 @@ from microcosm.build.stochastic_assignment import (
     integer_record_keys,
     stable_identity_uniforms,
 )
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_FOLD_EVIDENCE,
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.national_frame import (
@@ -328,16 +328,18 @@ def redraw_spi_reported_uc(
         raise ValueError(
             "UC reporter redraw has no screened canonical FRS training rows."
         )
-    # The forest trains on each screened benefit unit once: its geographic
-    # clones that agree on the predictors and the reported amount fold into
-    # its lowest-id clone with their weight, clones that differ (a member's
-    # property income drawn on its own id, say) stay rows of their own, and
-    # every other copy stays its own row; a frame without geographic clones
-    # keeps every row and weight (household_lineage.fold_geographic_clones,
-    # microcosm#931). The screen is each row's own engine output, so the fold
-    # follows it. On more than one clone the evidence records the fold.
+    # The forest trains on each screened benefit unit once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). The screen is each row's own
+    # engine output, so clone 0's rows are screened as a one-clone spine's. On
+    # more than one clone the evidence records how many units' clones differ on
+    # the predictors and the reported amount, which the fit leaves out.
     lineage_tables = {"person": person, "benunit": benunit, "household": household}
-    fold = fold_geographic_clones(
+    fold = clone_zero_training_fold(
         lineage_tables,
         "benunit",
         training,

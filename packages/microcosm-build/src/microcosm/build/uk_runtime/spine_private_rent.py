@@ -89,6 +89,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     distinct_carriers,
     rounded_count,
     source_household_ids,
@@ -517,7 +518,7 @@ class UKPrivateRentResult:
         return {
             "stage": PRIVATE_RENT_STAGE_NAME,
             "clone_count": int(self.clone_count),
-            "counted_among": "clone_0",
+            "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
             "source_households_redrawn": rounded_count(self.source_households_redrawn),
             "cells_ranked_against_their_region": int(
                 self.cells_ranked_against_their_region

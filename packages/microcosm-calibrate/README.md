@@ -21,6 +21,25 @@ reproduces them.
    **same** weight vector — the charter's "one weight per trajectory".
    Uncompilable targets (missing columns or invalid lengths) are **skipped and
    reported**, never dropped silently.
+   A build that has computed its measure columns already can store them as
+   `StoredTargetRows` (a float64 `scipy.sparse.csr_array` with one row per column, each
+   row's column name, and the record id of each matrix column) and pass them
+   as `target_rows` to `calibrate`, `calibrate_l0_refit`,
+   `refit_l0_selection` and `score_targets`. `build_constraint_matrix_from_rows` then compiles the
+   problem the column compile gives, its values, column indices, offsets and
+   skipped targets alike (its index arrays keep the stored index width): a target whose measure names a stored row reads it, for the
+   records the frame holds, found by id, so the rows also serve the subsets an
+   L0 or exact-k refit calibrates on, and the frame's copy of that column is
+   not read. Any other target is compiled from the frame as usual.
+   `name in rows` says whether a row holds the column `name`, and
+   `rows.row(name)` returns that row's record positions and values.
+   `microcosm.calibrate.target_rows` builds household rows while a build
+   computes the columns, one household batch at a time
+   (`TargetRowAssembler`), or from household columns that already exist
+   (`target_rows_from_household_columns`), with int32 column indices and row
+   offsets. `constraint_matrix_for_targets` returns the rows of a list of
+   targets in that list's order, and `household_values` lays one row out over
+   every household. The package `__init__` does not import that module.
 3. **Solve for calibrated weights.** `calibrate(frame, targets, ...)` minimizes
    **capped weighted MAPE**:
    `weighted_mean(min(abs((A @ w - b) / scale), cap))`. By default

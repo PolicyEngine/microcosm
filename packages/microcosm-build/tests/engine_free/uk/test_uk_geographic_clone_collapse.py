@@ -1,4 +1,5 @@
-"""The FRS-trained fits fold geographic clones, and only them (microcosm#931)."""
+"""The FRS-trained fits train on geographic clone 0, and only they read the
+clones' fold (microcosm#931, microcosm#1815)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from microcosm.build.uk_runtime import clone_strata as clone_strata_module
 from microcosm.build.uk_runtime import graph_kernels
+from microcosm.build.uk_runtime.clone_strata import (
+    clone_strata,
+    clone_zero_training_fold,
+)
 from microcosm.build.uk_runtime.graph import _STAGE_CONSUMES, uk_spine_graph
 from microcosm.build.uk_runtime.household_lineage import (
     UK_COPY_LINEAGE,
@@ -131,6 +137,97 @@ def test_clones_that_differ_on_what_the_fit_reads_stay_rows_of_their_own() -> No
     assert sorted(summed[kept].tolist()) == [0.5, 0.5, 1.0, 1.0, 1.0]
     assert summed[differs] == 0.5
     assert np.isclose(summed[kept].sum(), 4.0)
+
+
+def test_a_fit_trains_on_clone_zero_at_the_clone_count_times_its_weight() -> None:
+    """On more than one clone a fit trains on geographic clone 0's selected
+    rows alone, each at the clone count times its weight: the rows and
+    weights a one-clone spine trains on, whatever the other clones hold
+    (microcosm#1815). A clone that differs on what the fit reads is counted
+    as varied and is no training row."""
+
+    alone = _copies_frame()
+    for clones in (2, 4):
+        pool = with_geographic_clones(alone, n_clones=clones)
+        n = len(pool.table("household"))
+        clone = pool.table("household")[ladder_clone_index_column("household")]
+        weights = np.asarray(pool.weights_for("household").values, dtype=float)
+        values = np.zeros(n)
+        differs = int(np.flatnonzero(clone.to_numpy() == 1)[0])
+        values[differs] = 1.0
+        fold = clone_zero_training_fold(
+            _tables(pool),
+            "household",
+            np.ones(n, dtype=bool),
+            weights,
+            inputs=pd.DataFrame({"value": values}),
+        )
+        zero = clone.to_numpy() == 0
+        assert fold.kept.tolist() == zero.tolist()
+        assert not fold.kept[differs]
+        # A power-of-two clone count scales the split exactly: clone 0's
+        # training weights are the one-clone frame's, bit for bit.
+        assert (
+            fold.weights[zero].tobytes()
+            == np.asarray(alone.weights_for("household").values, dtype=float).tobytes()
+        )
+        assert fold.weights[~zero].tolist() == weights[~zero].tolist()
+        # Every row trains under clone 0's row of its own survey record.
+        kept_rows = np.flatnonzero(fold.kept)
+        assert fold.representative[kept_rows].tolist() == kept_rows.tolist()
+        assert set(fold.representative.tolist()) == set(kept_rows.tolist())
+        assert fold.varied[differs]
+        strata = clone_strata(_tables(pool), "household")
+        assert [stratum.weight_factor for stratum in strata] == [float(clones)] * clones
+        assert strata[0].rows.tolist() == np.flatnonzero(zero).tolist()
+
+
+def test_a_record_selected_only_in_a_later_clone_is_no_training_row() -> None:
+    """A one-clone spine holds clone 0 alone, so a record whose clone 0 the
+    fit does not select trains nowhere, and its later clones name no row
+    (microcosm#1815)."""
+
+    pool = with_geographic_clones(_copies_frame())
+    clone = pool.table("household")[ladder_clone_index_column("household")].to_numpy()
+    rows = np.ones(8, dtype=bool)
+    dropped = int(np.flatnonzero(clone == 0)[0])
+    rows[dropped] = False
+    fold = clone_zero_training_fold(
+        _tables(pool),
+        "household",
+        rows,
+        np.full(8, 0.5),
+        inputs=_agreeing(8),
+    )
+    assert int(fold.kept.sum()) == 3
+    assert not fold.kept[dropped]
+    assert fold.representative[dropped] == -1
+    later = np.flatnonzero((clone == 1) & (fold.representative == -1))
+    assert later.size == 1
+    assert fold.weights[fold.kept].tolist() == [1.0, 1.0, 1.0]
+
+
+def test_at_one_clone_the_training_rows_are_the_fold_s_own() -> None:
+    """A frame of one clone, with or without the clone index, keeps every
+    row and weight value for value: the fit is the fit before the rule."""
+
+    frame = _copies_frame()
+    rows = np.asarray([True, True, False, True])
+    weights = np.asarray([2.0, 4.0, 6.0, 8.0])
+    for tables in (_tables(frame), _tables(with_geographic_clones(frame, n_clones=1))):
+        ours = clone_zero_training_fold(
+            tables, "household", rows, weights, inputs=_agreeing(4)
+        )
+        theirs = fold_geographic_clones(
+            tables, "household", rows, weights, inputs=_agreeing(4)
+        )
+        for name in ("kept", "weights", "representative", "varied", "key_group"):
+            assert getattr(ours, name).tobytes() == getattr(theirs, name).tobytes()
+        assert ours.kept.tolist() == rows.tolist()
+        assert ours.weights.tolist() == weights.tolist()
+        (stratum,) = clone_strata(tables, "household")
+        assert stratum.weight_factor == 1.0
+        assert stratum.rows.tolist() == [0, 1, 2, 3]
 
 
 def _reversed_tables(frame) -> dict[str, pd.DataFrame]:
@@ -373,7 +470,13 @@ _COLLAPSING_STAGES = {
     "spi_employment_shell": "spi_employment_shell",
 }
 #: The UK entries a fit folds its clones through.
-_FOLD_ENTRIES = frozenset({"collapse_geographic_clones", "fold_geographic_clones"})
+_FOLD_ENTRIES = frozenset(
+    {
+        "clone_zero_training_fold",
+        "collapse_geographic_clones",
+        "fold_geographic_clones",
+    }
+)
 
 
 def _calls_fold(path: Path) -> bool:
@@ -411,12 +514,16 @@ def test_every_collapsing_stage_sees_the_lineage_live_at_it() -> None:
     includes the geographic clone index (microcosm#931)."""
 
     runtime = Path(inspect.getfile(graph_kernels)).parent
-    # The module that defines the two entries calls one from the other.
-    entries = Path(inspect.getfile(fold_geographic_clones)).resolve()
+    # The modules that define the entries call one from the other: the fold
+    # itself, and the clone-0 training rows the fits take from it.
+    entries = {
+        Path(inspect.getfile(fold_geographic_clones)).resolve(),
+        Path(inspect.getfile(clone_strata_module)).resolve(),
+    }
     callers = {
         path.stem
         for path in runtime.glob("*.py")
-        if path.resolve() != entries and _calls_fold(path)
+        if path.resolve() not in entries and _calls_fold(path)
     }
     assert callers == set(_COLLAPSING_STAGES.values())
     for stage, module in _COLLAPSING_STAGES.items():
@@ -447,3 +554,46 @@ def test_every_collapsing_stage_sees_the_lineage_live_at_it() -> None:
         "spi_housing_shell",
         "uc_capital_coherence",
     ]
+
+
+#: The readers of a row's geographic clone a stage takes its strata from.
+_CLONE_READERS = frozenset(
+    {
+        "clone_strata",
+        "clone_zero_training_fold",
+        "geographic_clone_indices",
+        "record_clone_indices",
+    }
+)
+
+
+def test_a_stage_that_counts_within_each_clone_sees_the_clone_index() -> None:
+    """A finite surface prunes what it does not declare. A stage that takes a
+    statistic within each geographic clone reads each row's clone off the
+    household table, and on a frame without the index every row reads as one
+    clone: the stage would count over every clone and say nothing. So every
+    stage whose module calls a clone reader, and whose surface is finite,
+    declares the clone index live (microcosm#1815): spi_benefit_coherence's
+    anchored residual counted over every clone until its surface carried it.
+    """
+
+    runtime = Path(inspect.getfile(graph_kernels)).parent
+    index = ("household", ladder_clone_index_column("household"))
+    readers = {}
+    for stage, module in graph_kernels._STAGE_MODULES.items():
+        tree = ast.parse((runtime / f"{module}.py").read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in _CLONE_READERS
+            for node in ast.walk(tree)
+        ):
+            readers[stage] = _STAGE_CONSUMES.get(stage)
+    assert "spi_benefit_coherence" in readers
+    assert "frs_take_up" in readers
+    missing = sorted(
+        stage
+        for stage, consumes in readers.items()
+        if consumes is not None and index not in consumes
+    )
+    assert not missing, missing

@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import operator
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 
@@ -442,6 +442,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_clone_index"),
+            # The receipts walk reads each person's clone through the shared
+            # clone readers, which count by this column (microcosm#1815).
+            ("household", "source_household_id"),
         }
     ),
     # Engine-free: each kind's stock, the region that marks where SDLT
@@ -453,6 +456,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "source_household_id"),
+            # Each geographic clone's purchases are fitted on their own
+            # (microcosm#1815).
+            ("household", "household_clone_index"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross
@@ -474,6 +480,14 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             "age",
             "gender",
         )
+    ),
+    # The FRS year ager reads every column the FRS stages write, so that it
+    # can refuse one its declaration neither ages nor exempts (microcosm#1765).
+    "frs_year_aging": None,
+    # Scotland's bills are levelled to the Scottish liability once, after the
+    # years are aged, at the spine design weights (microcosm#1765).
+    "scottish_council_tax_level": frozenset(
+        {("household", "council_tax"), ("household", "region")}
     ),
     # The geographic clones copy whole households, so their surface is open
     # (microcosm#931).
@@ -646,6 +660,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # One temporary engine materialization of Pension Credit entitlement over
     # the whole frame: an open surface, like the UC award screen.
     "pension_credit_take_up": None,
+    # One temporary engine materialization of the free TV licence share and the
+    # HBAI income over the whole frame, which also hands the stage the source
+    # lineage its receipt counts by: an open surface (microcosm#2040).
+    "tv_licence_holding": None,
     # One temporary engine materialization of Child Benefit eligibility and
     # adjusted net income over the whole frame: an open surface.
     "child_benefit_take_up": None,
@@ -702,6 +720,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ),
             # The receipt counts support by source household.
             ("household", "source_household_id"),
+            # The UC draw's residual counts within each geographic clone, as
+            # frs_take_up's does; without the index on the stage's surface
+            # the draw would count over every clone (microcosm#1815).
+            ("household", "household_clone_index"),
             ("benunit", "benunit_support_channel"),
             ("benunit", "would_claim_uc"),
         }
@@ -775,7 +797,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # wealth (microcosm#1014) and keys its placement receipts on the support
     # split's family count (microcosm#1045); all are context carriers,
     # declared here so the ownership record names them. Its rank-key receipt
-    # counts a band's persons in true source households (microcosm#931).
+    # counts a band's persons in true source households (microcosm#931). The
+    # income proxy takes the losses brought forward off the trading profit
+    # when the frame carries them (microcosm#1095), so loss relief is read
+    # with the proxy's components.
     "hmrc_cgt_gains_spine": _GEOGRAPHIC_CLONE_LINEAGE
     | frozenset(
         {
@@ -794,6 +819,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "property_income",
                     "state_pension_reported",
                     "individual_savings_account_interest_income",
+                    "loss_relief",
                     "age",
                 )
             ),
@@ -838,7 +864,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     ),
     # The incidence anchor reads the redrawn gains, the carrier income proxy
     # and the clone/donor flags; it writes no cell and only moves household
-    # weight between paired rows (microcosm#970).
+    # weight between paired rows (microcosm#970). The proxy takes the losses
+    # brought forward off the trading profit (microcosm#1095), so loss relief
+    # is read with its components (microcosm#1879).
     "cgt_incidence_anchor": frozenset(
         {
             *(
@@ -854,6 +882,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "individual_savings_account_interest_income",
                     "dividend_income",
                     "miscellaneous_income",
+                    "loss_relief",
                 )
             ),
             ("household", "household_is_capital_gains_clone"),
@@ -1206,15 +1235,18 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "tax_free_childcare_spend_routed_share", "float64"),
         _Cell("person", "is_apprentice", "bool"),
     ),
-    "frs_household_draws": _cells(
-        "household",
-        (
-            "household_owns_tv",
-            "would_evade_tv_licence_fee",
-            "main_residential_property_purchased_is_first_home",
-            "property_purchased",
+    "frs_household_draws": (
+        *_cells(
+            "household",
+            (
+                "main_residential_property_purchased_is_first_home",
+                "property_purchased",
+            ),
+            "bool",
         ),
-        "bool",
+        # The Warm Home Discount receipt draw the engine reads as a stored
+        # input (microcosm#1815).
+        _Cell("household", "warm_home_discount_random_draw", "float64"),
     ),
     # The BRMA keeps frs_brma's cell, an object column read as a legacy
     # string (microcosm#931).
@@ -1234,6 +1266,10 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 # values keep and the regional uprating divides by
                 # (microcosm#931).
                 "main_residence_value_rank_basis",
+                # The point each owner read its knots at, which a moved
+                # high-value support copy reads its home at again
+                # (microcosm#1815).
+                "main_residence_value_slice_point",
                 "other_residential_property_value",
                 "non_residential_property_value",
                 "savings",
@@ -1322,6 +1358,9 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ),
         _Cell("household", "has_fuel_consumption", "bool"),
         _Cell("household", "uses_energy_prepayment_meter", "bool"),
+        # The licence gate's probability, the carrier tv_licence_holding draws
+        # the TV licence inputs from (microcosm#2040).
+        _Cell("household", "tv_licence_holding_probability", "float64"),
         # The annual kWh the stored spend is priced from, for the energy
         # dashboards; no policyengine-uk input reads them.
         *_cells("household", ("electricity_kwh", "gas_kwh")),
@@ -1564,6 +1603,13 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("benunit", "would_claim_pc", "bool"),
         _Cell("benunit", "has_mixed_age_couple_pension_credit_saving", "bool"),
     ),
+    # The TV licence inputs, drawn from the LCFS gate after Pension Credit
+    # take-up and levelled to the BBC (microcosm#2040).
+    "tv_licence_holding": _cells(
+        "household",
+        ("household_owns_tv", "would_evade_tv_licence_fee"),
+        "bool",
+    ),
     "child_benefit_take_up": (
         _Cell("benunit", "would_claim_child_benefit", "bool"),
         _Cell("benunit", "child_benefit_opts_out", "bool"),
@@ -1579,9 +1625,11 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("benunit", "uc_deduction_combination", "string"),
     ),
     # The support split writes its lineage cells, then rewrites its copies'
-    # keys and areas, the cells the identity and area stages own, and their
-    # council tax, the cells G6 owns; every other column of a copy is its
-    # source household's (microcosm#1045, microcosm#931).
+    # keys and areas, the cells the identity and area stages own, their
+    # council tax, the cells G6 owns, and the home and property total of a
+    # copy whose constituency changed, cells the WAS stage owns
+    # (microcosm#1815); every other column of a copy is its source
+    # household's (microcosm#1045, microcosm#931).
     "high_value_home_support": (
         _Cell("household", "household_is_high_value_support_copy", "bool"),
         _Cell("household", "high_value_support_copies", "int64"),
@@ -1593,6 +1641,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("household", "in_rural_fuel_duty_relief_area", "bool"),
         *_cells("household", ("council_tax", "council_tax_rebate")),
         _Cell("person", "council_tax_benefit_reported", "float64"),
+        *_cells("household", ("main_residence_value", "property_wealth")),
     ),
     "cgt_support_split": (
         _Cell("household", "household_is_cgt_support_copy", "bool"),
@@ -1802,8 +1851,26 @@ _HMRC_SPI_HIDDEN_BOOL = (
     # The rows stage 1 drew, read by property_components (microcosm#840).
     "person_is_spi_income_recipient",
 )
+
+
+def _frs_year_aging_cells() -> tuple[_Cell, ...]:
+    """The money cells the FRS year ager rewrites in place (microcosm#1765):
+    each table's aged columns, as ``uk/frs_record_aging.json`` declares them,
+    every one a float64 cell where its stage writes it."""
+
+    from .frs_aging import UK_FRS_AGING_ENTITIES, uk_frs_aging_columns
+
+    return tuple(
+        _Cell(entity, column, "float64")
+        for entity in UK_FRS_AGING_ENTITIES
+        for column in uk_frs_aging_columns(entity)[0]
+    )
+
+
 _STAGE_CELLS = {
     **_STAGE_CELLS,
+    "frs_year_aging": _frs_year_aging_cells(),
+    "scottish_council_tax_level": (_Cell("household", "council_tax", "float64"),),
     "hmrc_spi_income_spine": (
         *_cells("person", _HMRC_SPI_FLOAT_COLUMNS),
         *_cells("person", _HMRC_SPI_HIDDEN_STRING, "string"),
@@ -1930,13 +1997,50 @@ def _stage_contract_sha256(stage: object, spec: CountrySpec) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _source_names(stage_name: str, source_mode: str) -> tuple[str, ...]:
+#: The stages that read raw FRS tabs, each once per pooled FRS year
+#: (microcosm#1765), and the three that read each row's year off its ids.
+UK_FRS_RAW_TAB_STAGES = frozenset(
+    stage for stage, sources in _SPLIT_STAGE_SOURCES.items() if "frs" in sources
+)
+UK_FRS_YEAR_STAGES = UK_FRS_RAW_TAB_STAGES | {
+    "frs_year_aging",
+    "geographic_expand",
+    "geographic_identity",
+}
+
+
+def uk_frs_year_source(vintage: str, *, anchor: str) -> str:
+    """The graph source of one pooled FRS vintage's raw tab directory: the
+    anchor's is ``frs``, as before pooling; another's is ``frs_<vintage>``."""
+
+    return "frs" if vintage == anchor else f"frs_{vintage}"
+
+
+def _older_frs_sources(frs_years: Sequence[str], anchor: str) -> tuple[str, ...]:
+    return tuple(
+        uk_frs_year_source(vintage, anchor=anchor)
+        for vintage in frs_years
+        if vintage != anchor
+    )
+
+
+def _source_names(
+    stage_name: str,
+    source_mode: str,
+    *,
+    older_frs: tuple[str, ...] = (),
+) -> tuple[str, ...]:
     if source_mode == "bundle":
         return ("frs",)
-    return _SPLIT_STAGE_SOURCES.get(stage_name, ())
+    names = _SPLIT_STAGE_SOURCES.get(stage_name, ())
+    if stage_name in UK_FRS_RAW_TAB_STAGES:
+        names = (*names, *older_frs)
+    return names
 
 
-def _source_refs(source_mode: str) -> tuple[SourceRef, ...]:
+def _source_refs(
+    source_mode: str, *, older_frs: tuple[str, ...] = ()
+) -> tuple[SourceRef, ...]:
     if source_mode == "bundle":
         return (
             SourceRef(
@@ -1947,13 +2051,23 @@ def _source_refs(source_mode: str) -> tuple[SourceRef, ...]:
         )
     # The conditioned supports are one file each, read as raw bytes
     # (microcosm#931); every other split source is a table directory or file.
-    return tuple(
-        SourceRef(
-            name,
-            "raw-bytes-v1" if name in _RAW_BYTE_SOURCES else "csv-tables",
-            description,
-        )
-        for name, description in _SPLIT_SOURCE_DESCRIPTIONS.items()
+    # A pooled build adds one table directory per older FRS year
+    # (microcosm#1765).
+    return (
+        *(
+            SourceRef(
+                name,
+                "raw-bytes-v1" if name in _RAW_BYTE_SOURCES else "csv-tables",
+                description,
+            )
+            for name, description in _SPLIT_SOURCE_DESCRIPTIONS.items()
+        ),
+        *(
+            SourceRef(
+                name, "csv-tables", "Pinned local FRS table directory of a pooled year."
+            )
+            for name in older_frs
+        ),
     )
 
 
@@ -1993,6 +2107,7 @@ def uk_spine_graph(
     sample_fraction: float = 1.0,
     sample_seed: int = UK_SAMPLE_SEED_DEFAULT,
     geographic_clones: int = 1,
+    frs_years: Sequence[str] | None = None,
 ) -> Graph:
     """Return the source-bound graph for the packaged UK FRS spine.
 
@@ -2000,8 +2115,15 @@ def uk_spine_graph(
     ``geographic_support`` copy-id field's bound. The geographic_expand node
     carries it as a parameter, so it enters that node's key, and through the
     chain every later node's, but never a stage contract (microcosm#931).
+
+    ``frs_years`` are the pooled FRS vintages (microcosm#1765), the anchor
+    alone by default. The root, every stage that reads raw FRS tabs and the
+    two that read each household's year off its ids carry them as a
+    parameter, as the expansion carries K; in split mode each older year is a
+    source of its own (:func:`uk_frs_year_source`).
     """
 
+    from .frs_pool import uk_frs_pool
     from .frs_spine import UKFRSSpineStageTransform
     from .geographic_expand import (
         GEOGRAPHIC_CLONE_LIMIT,
@@ -2028,6 +2150,9 @@ def uk_spine_graph(
             f"{GEOGRAPHIC_CLONE_LIMIT}, the geographic_support copy-id field's "
             "bound."
         )
+    pool = uk_frs_pool(frs_years)
+    years = tuple(pool.vintages)
+    older_frs = _older_frs_sources(pool.vintages, pool.anchor)
     resolved = load_country_spec("uk") if spec is None else spec
     stages = _manifest_stages(resolved)
     if clones != 1 and not any(
@@ -2052,9 +2177,10 @@ def uk_spine_graph(
             outputs=tuple(cell.owned() for cell in root_cells),
             structural=StructuralDelta.CREATE,
             artifact_outputs=(ArtifactOutput("stage_evidence", STAGE_EVIDENCE_TYPE),),
-            sources=_source_names("frs_spine", source_mode),
+            sources=_source_names("frs_spine", source_mode, older_frs=older_frs),
             params={
                 "time_period": "2024",
+                "frs_years": years,
                 "stage_contract_sha256": _stage_contract_sha256(stages[0], resolved),
                 "sample_fraction": float(sample_fraction),
                 "sample_seed": int(sample_seed),
@@ -2127,13 +2253,19 @@ def uk_spine_graph(
                             if stage_name == GEOGRAPHIC_EXPAND_STAGE_NAME
                             else {}
                         ),
+                        # So are the pooled FRS years (microcosm#1765).
+                        **(
+                            {"frs_years": years}
+                            if stage_name in UK_FRS_YEAR_STAGES
+                            else {}
+                        ),
                     },
                     structural=StructuralDelta.EXPAND,
                     artifact_outputs=(
                         ArtifactOutput("stage_evidence", STAGE_EVIDENCE_TYPE),
                     ),
                     base=current_population,
-                    sources=_source_names(stage_name, source_mode),
+                    sources=_source_names(stage_name, source_mode, older_frs=older_frs),
                     mass=_STRUCTURAL_MASS[stage_name],
                     description=f"Run structural UK stage {stage_name}.",
                 )
@@ -2215,8 +2347,13 @@ def uk_spine_graph(
                         "stage_contract_sha256": _stage_contract_sha256(
                             manifest_stage, resolved
                         ),
+                        **(
+                            {"frs_years": years}
+                            if stage_name in UK_FRS_YEAR_STAGES
+                            else {}
+                        ),
                     },
-                    sources=_source_names(stage_name, source_mode),
+                    sources=_source_names(stage_name, source_mode, older_frs=older_frs),
                     description=f"Run UK spine stage {stage_name}.",
                 )
             )
@@ -2244,7 +2381,7 @@ def uk_spine_graph(
 
     return Graph(
         country="uk",
-        sources=_source_refs(source_mode),
+        sources=_source_refs(source_mode, older_frs=older_frs),
         nodes=tuple(nodes),
     )
 

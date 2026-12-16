@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 72,
+            "target_count": 71,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -376,7 +376,49 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Importing torch inside the solve functions that use it, and the
             # QRF chain passing its workers a lock-file check record, move it
             # again.
-            "spec_sha256": "1936ead9ae2ff19ed12d1e7ee8b6ba180d841817e5aa260cc84de280482555c0",
+            # #931's additions to stochastic_assignment move it again through
+            # the seed protocol.
+            # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+            # microcosm#1728's three declared US resources (target sets, local
+            # target construction and compile registers) move it again.
+            # microcosm#1720's staged inputs move it again through the seed
+            # protocol (weeks_unemployed and retirement_contributions).
+            # microcosm#1883's two exact-k target-set inputs move it again.
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
+            # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
+            # the same way, and through microcosm.fit.qrf's attested bytes.
+            # microcosm#1760 moves it again: the US cross-grain declarations,
+            # the feed re-pin to Chronicle 13294b93 with its registers, the
+            # district record set and seat 98 in congressional_district_geography
+            # (through the seed protocol), and the set order of exclude and
+            # left_out_levels in the target sets. The national_state exclusion
+            # that loses its known-gap hold-out moves it again (microcosm#1760).
+            # The local modes' two district rules leave the target sets when
+            # the compile nests every district row in one call (microcosm#1760).
+            # The move of the SOI rows to tax year 2023 moves it again: the feed
+            # and county pins with their scopes, the registers, the
+            # declarations, and the district record set and source plan
+            # (microcosm#1760). The county rows' move into the compile moves it
+            # again: in the target sets, two compiled clauses of the county mode
+            # replace its two built county entries (microcosm#1760). The
+            # population rows' move into the compile moves it again: three
+            # compiled clauses of each local mode replace its built population
+            # entry, and the ladder population's source text changes
+            # (microcosm#1760, decision 4).
+            # Counting own children within person_household_id in scf_wealth
+            # and scf_auto_loans moves it again through the seed protocol.
+            # The US runtime stage functions building their results without
+            # copying every table move it again through the seed protocol.
+            # microcosm#1973's local ssa clause moves it again.
+            # microcosm#2040's positive_probability in microcosm.fit.qrf moves
+            # it again through the module's attested bytes; no draw changes.
+            "spec_sha256": 'cbc171fa8d598e1b2f2bb70c95ed4b7fb2ae61bfbab26e02f8f5a1891a8181af',
         },
     }
 
@@ -801,7 +843,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()
@@ -883,7 +925,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
         assert changed_store.load_deepest() is None
 
 
-def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
+def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -916,7 +958,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
 
     current = identity()
     pool_code = current["pool_code"]
-    assert current["materializer_version"] == 13
+    assert current["materializer_version"] == 14
     assert current["stacked_authority"]["version"] == 12
     assert current["geography_assignment"] == (
         pool_tool._stacked_geography_assignment_contract()
@@ -1144,7 +1186,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
         )
     )
 
-    assert current["materializer_version"] == stale_qrf["materializer_version"] == 13
+    assert current["materializer_version"] == stale_qrf["materializer_version"] == 14
     assert stale_qrf["pool_code"]["primary_qrf_checkpoint_schema_version"] == 5
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
@@ -1192,7 +1234,7 @@ def test_stacked_checkpoint_identity_binds_v13_semantic_contracts(
     assert "checkpoint base identity is stale" in capsys.readouterr().out
 
 
-def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
+def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1246,7 +1288,7 @@ def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 7
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,
@@ -1257,7 +1299,7 @@ def test_pool_envelope_v7_preserves_stacked_bank_identity_but_rejects_v6(
     assert "unsupported binding" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
 def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1311,7 +1353,7 @@ def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
             )
         )
 
-    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 13
+    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 14
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
             checkpoint_root,

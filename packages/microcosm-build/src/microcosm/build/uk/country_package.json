@@ -28,6 +28,11 @@
       "schema_id": "spine.schema.json"
     },
     {
+      "path": "spec/target_sets.yaml",
+      "kind": "target_sets",
+      "schema_id": "target_sets.schema.json"
+    },
+    {
       "path": "spec/vintages.yaml",
       "kind": "vintages",
       "schema_id": "vintages.schema.json"
@@ -59,6 +64,16 @@
     },
     {
       "path": "frs_release.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "frs_record_aging.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "frs_record_aging_engine_pins.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -208,16 +223,6 @@
       "schema_id": "legacy_json"
     },
     {
-      "path": "hmrc_income_release_gate_report.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "hmrc_income_replay_report.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
       "path": "ofgem_region_crosswalk.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -264,6 +269,11 @@
     },
     {
       "path": "hmrc_child_benefit_statistics.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "hmrc_ready_reckoner_reforms.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -419,11 +429,6 @@
     },
     {
       "path": "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-      "kind": "legacy_json",
-      "schema_id": "legacy_json"
-    },
-    {
-      "path": "national_staging_build_record.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -669,6 +674,11 @@
     },
     {
       "path": "hmrc_spi_table_3_11_uk_rows.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "hmrc_spi_table_3_11_regional_top_range_rows.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     }

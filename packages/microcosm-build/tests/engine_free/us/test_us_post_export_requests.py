@@ -124,6 +124,7 @@ def test_the_dry_run_returns_every_request_as_a_descriptor(builder, no_engine) -
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ]
 
     smoke = [
@@ -200,6 +201,7 @@ def test_the_dry_run_returns_every_request_as_a_descriptor(builder, no_engine) -
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
+        "snap_caseload_composition_holdout",
     ):
         assert all(request.reform is None for request in recorded[name]), name
 
@@ -678,16 +680,28 @@ def test_the_reform_alias_names_the_three_descriptions() -> None:
 #: them too. Re-pin only when such an input or the fixture changed on purpose,
 #: in the same pull request, by copying the digests this test's failure
 #: prints. The manifests' ``post_export_scoring`` block, which holds the
-#: method label and the batching, is not pinned here.
+#: method label and the batching, is not pinned here. The policyengine-us
+#: 2.145.3 refresh (#1676) re-derives two shipped probes and the estate-tax
+#: row's description, which moved the plan, the smoke and the validation
+#: digests; with origin/main's two files they read origin/main's. The plan's
+#: record holds the method label too: tracker task 1.4 · 7 raised it to
+#: ``household_batched_written_h5_v2`` (decision 1.1 · 1), and with the
+#: earlier label it still hashes to origin/main's pin
+#: (``_PLAN_SHA256_WITH_THE_FIRST_LABEL``). The held-out SNAP caseload
+#: composition report (microcosm#647) adds a consumer, which moved the plan
+#: and both plan digests, and adds its own output.
 _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
-        "7ed2a0dd088cf2d5a65e27e00368819cdf357160a5bdc2e42f079233d1f2f7b1"
+        "f37c462586869cf8e58a117bc9788d108dbcfbeed0ec9eafdb9ac242f3f19c94"
     ),
     "reform_coverage_smoke": (
-        "c2e6cbf63b02fc5dbbc1ddd5507edd5e9cfb21a41143469cc737c69279da9842"
+        "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
     ),
+    # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
+    # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
+    # before), and the stand-in reform's effect is a function of its id.
     "reform_validation": (
-        "e84481d7051f60570f7ba7bfafd0c631c4de5f19fb27ec2d50e8d7802689910e"
+        "c725f52630ec1815cbc8d33a1957819b736412bfb96d3288e50cfacbf023ed4d"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
@@ -697,6 +711,9 @@ _RECORDED_OUTPUT_SHA256 = {
     ),
     "medicare_irmaa_holdout": (
         "1962831f0fb368fdadd222e42310ca45a70effe214fe520c11a7f1f60d75337f"
+    ),
+    "snap_caseload_composition_holdout": (
+        "264425771bf4ac1efc93143aa38f04cc5d2249b26f830de759688c700ba236e0"
     ),
 }
 
@@ -712,6 +729,7 @@ _PLANNED_REFORM_PASSES = {
     "demographics": 0,
     "ssi_social_security_holdout": 0,
     "medicare_irmaa_holdout": 0,
+    "snap_caseload_composition_holdout": 0,
 }
 
 
@@ -725,6 +743,15 @@ def _json_ready(value):
     if isinstance(value, np.generic):
         return value.item()
     return value
+
+
+#: The plan record's digest with the first method label,
+#: ``household_batched_written_h5``: origin/main 0ba5e85ee's (after the
+#: policyengine-us 2.145.3 refresh, #1676) plus the held-out SNAP caseload
+#: composition report's consumer (microcosm#647).
+_PLAN_SHA256_WITH_THE_FIRST_LABEL = (
+    "ff5dca8021f6ab1ff1a55ad9266b40e2aa3a1dac272d136c300c5c6f0a0870fd"
+)
 
 
 def _sha256_of(value) -> str:
@@ -786,3 +813,8 @@ def test_the_release_s_recorded_post_export_outputs_are_unchanged(
     assert {
         name: _sha256_of(output) for name, output in outputs.items()
     } == _RECORDED_OUTPUT_SHA256
+    # The raised method label is the plan record's only change.
+    plan = dict(outputs["calibration_diagnostics.build.post_export_scoring"])
+    assert plan["method"] == "household_batched_written_h5_v2"
+    plan["method"] = "household_batched_written_h5"
+    assert _sha256_of(plan) == _PLAN_SHA256_WITH_THE_FIRST_LABEL

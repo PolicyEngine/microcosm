@@ -2,10 +2,10 @@
 
 Two postures, both fail-closed and both printing every failure by name:
 
-``--env``  before the run: the signing key is present and well-formed, the
-           four pins are present and the pinned files exist with matching
-           digests, and the doctrine constants are the ruled ones.
-``--candidate-dir``  after the run: the manifest and the signed gate report
+``--env``  before the run: the four pins are present and the pinned files
+           exist with matching digests, and the doctrine constants are the
+           ruled ones.
+``--candidate-dir``  after the run: the manifest and the gate report
            say what a publishable release candidate must say — release
            posture attested, shippable, every release-blocking gate passed,
            an exact engine population (one block, or one block per clone
@@ -14,8 +14,9 @@ Two postures, both fail-closed and both printing every failure by name:
            the doctrine's draw, floor and refit penalty, selected by a size
            search in the doctrine's L0 bracket), the spine's geography
            binding a release's (the atomic law on the conditioned supports
-           ``sources.yaml`` registers, at the doctrine's 15 clones, the
-           run's ``n_clones``; microcosm#931), the A15 census household
+           ``sources.yaml`` registers, at the doctrine's 5 clones, the
+           run's ``n_clones``; microcosm#931), the doctrine's three pooled
+           FRS years (microcosm#1765), the A15 census household
            uprating and A17 tenure application and the
            measure exclusions receipted, the rotated holdout either not
            requested (an opt-in diagnostic, microcosm#1301) or measured
@@ -23,26 +24,19 @@ Two postures, both fail-closed and both printing every failure by name:
            matching.
 
 Exit 0 only when nothing failed. This is the check that stops a 3-hour run
-from ending in a manifest that cannot be released for a missing key or flag.
+from ending in a manifest that cannot be released for a missing pin or flag.
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import glob
 import hashlib
 import json
 import math
-import os
 import sys
 from datetime import date
 from pathlib import Path
-
-from microcosm.data.gate_signing_keys import (
-    UK_GATE_SIGNING_KEY_ENV,
-    unregistered_gate_signing_key_problem,
-)
 
 PIN_NAMES = ("spine", "ladder", "facts", "manifest")
 RELEASE_BLOCKING = "release_blocking"
@@ -62,32 +56,9 @@ def check_env(
     spine_h5: Path,
     ladder_npz: Path,
     ledger_dir: Path,
-    environ: dict[str, str] | None = None,
     verify_digests: bool = True,
 ) -> list[str]:
-    env = os.environ if environ is None else environ
     failures: list[str] = []
-    key = env.get(UK_GATE_SIGNING_KEY_ENV, "")
-    if not key.strip():
-        failures.append(
-            f"{UK_GATE_SIGNING_KEY_ENV} is not set: the gate report cannot be signed."
-        )
-    else:
-        try:
-            raw = base64.b64decode(key.strip(), validate=True)
-            if len(raw) != 32:
-                failures.append(
-                    f"{UK_GATE_SIGNING_KEY_ENV} decodes to {len(raw)} bytes; the gate "
-                    "battery signs only with exactly 32."
-                )
-            else:
-                problem = unregistered_gate_signing_key_problem(
-                    "uk", raw, purpose="sign"
-                )
-                if problem is not None:
-                    failures.append(f"{UK_GATE_SIGNING_KEY_ENV}: {problem}")
-        except Exception:
-            failures.append(f"{UK_GATE_SIGNING_KEY_ENV} is not valid base64.")
     if not pins_path.exists():
         failures.append(f"pins file missing: {pins_path}")
         return failures
@@ -114,6 +85,7 @@ def check_env(
         from microcosm.build.uk_runtime.local_doctrine import (
             UK_LOCAL_CLONE_COUNT,
             UK_LOCAL_DATASET_HOUSEHOLDS,
+            UK_LOCAL_FRS_YEARS,
             UK_LOCAL_L0_SEARCH_FLOOR,
             UK_LOCAL_MAX_WEIGHT_RATIO,
             UK_LOCAL_SOLVE_DOCTRINE,
@@ -123,10 +95,11 @@ def check_env(
         ruled = (
             10.0,
             "nation_grain_family_equal_sqrt_count",
-            15,
+            5,
             2000,
             SIZE_DOCTRINE["dataset_households"],
             SIZE_SEARCH_BRACKET["lower"],
+            ("2022_23", "2023_24", "2024_25"),
         )
         found = (
             float(UK_LOCAL_MAX_WEIGHT_RATIO),
@@ -135,6 +108,7 @@ def check_env(
             int(UK_LOCAL_SOLVE_EPOCHS),
             int(UK_LOCAL_DATASET_HOUSEHOLDS),
             float(UK_LOCAL_L0_SEARCH_FLOOR),
+            tuple(UK_LOCAL_FRS_YEARS),
         )
         if found != ruled:
             failures.append(f"doctrine constants {found} are not the ruled {ruled}.")
@@ -276,16 +250,17 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
         "max_weight_ratio": 10.0,
         "target_weight_rule": "nation_grain_family_equal_sqrt_count",
         "solve_epochs": 2000,
-        "clone_count": 15,
+        "clone_count": 5,
+        "frs_vintages": ["2022_23", "2023_24", "2024_25"],
     }
     for key, value in expected.items():
         if doctrine.get(key) != value:
             failures.append(
                 f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
             )
-    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 15:
+    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 5:
         failures.append(
-            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 15."
+            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 5."
         )
     if parameters.get("selection_l2") is not None:
         failures.append("a selection L2 penalty was applied (candidate-only).")
@@ -302,7 +277,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     # decides exact once its blocks ran, and nothing else stands in for it.
     # The run's n_clones is its spine's K, which the build takes from the
     # spine it binds and holds its engine blocks to (one or K), so one block
-    # per clone is 15 blocks here (microcosm#931).
+    # per clone is 4 blocks here (microcosm#931, microcosm#1765).
     # The check does not require exact_basis, so a receipt from before the
     # correction, when exact meant identical copies, passes too; whether it
     # should is open for Max's review.
@@ -421,12 +396,6 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
             failures.append(
                 f"gate report blocked at phase {report.get('blocked_at_phase')!r}."
             )
-        attestation = report.get("attestation") or {}
-        if not any(
-            key in report or key in attestation
-            for key in ("signature", "hmac", "signed_by", "signature_sha256")
-        ):
-            failures.append("gate report carries no signature field.")
         for gate_id, entry in (report.get("gates") or {}).items():
             if (
                 entry.get("criticality") == RELEASE_BLOCKING
@@ -435,8 +404,8 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
                 failures.append(
                     f"release-blocking gate {gate_id} status {entry.get('status')!r}."
                 )
-        # Authenticate the report exactly as the release contract will, so a
-        # signing defect surfaces right after the run rather than at assembly.
+        # Check the report exactly as the release contract will, so a defect
+        # surfaces right after the run rather than at assembly.
         try:
             from microcosm.data.contract import _check_uk_dense_gate_report
 
@@ -455,7 +424,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "--env", action="store_true", help="check the launch environment"
+        "--env", action="store_true", help="check the pinned launch inputs"
     )
     parser.add_argument("--pins", type=Path)
     parser.add_argument("--spine-h5", type=Path)

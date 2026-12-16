@@ -42,6 +42,7 @@ from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_STAGES,
     SIDECAR_GEOGRAPHY_KEYS,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_NATIONAL_FRS_YEARS
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE,
     load_uk_reviewed_exclusion_register,
@@ -192,9 +193,12 @@ def require_national_spine(sidecar: object) -> None:
     national line builds on a geography-first spine of one geographic clone:
     the sidecar's ``geographic_clone_count`` must be the int one (a sidecar
     that records none describes a spine of one clone, as the checkpoint
-    authentication reads it), and its ``stages``, ``operations`` and
-    ``geography`` block must pass :func:`roster_failures`. The refusal is one
-    sentence that names K and what the roster lacks, and nothing else.
+    authentication reads it), its FRS years the national recipe's
+    (``local_doctrine.UK_NATIONAL_FRS_YEARS``; a sidecar that records none
+    read the anchor alone, microcosm#1765), and its ``stages``, ``operations``
+    and ``geography`` block must pass :func:`roster_failures`. The refusal is
+    one sentence that names K, the years and what the roster lacks, and
+    nothing else.
     """
 
     if not isinstance(sidecar, Mapping):
@@ -206,6 +210,12 @@ def require_national_spine(sidecar: object) -> None:
     clones = sidecar.get("geographic_clone_count", NATIONAL_CLONE_COUNT)
     if type(clones) is not int or clones != NATIONAL_CLONE_COUNT:
         problems.append(f"the bound spine's geographic clone count is K = {clones!r}")
+    years = sidecar.get("frs_vintages")
+    if years is not None and years != list(UK_NATIONAL_FRS_YEARS):
+        problems.append(
+            f"the bound spine pooled the FRS years {years!r}, not the national "
+            f"recipe's {list(UK_NATIONAL_FRS_YEARS)}"
+        )
     failures = roster_failures(
         sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
     )

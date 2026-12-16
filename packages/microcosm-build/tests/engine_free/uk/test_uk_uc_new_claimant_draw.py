@@ -372,3 +372,25 @@ def test_at_two_clones_the_pool_and_each_clone_draw_near_uniform() -> None:
     assert not np.array_equal(
         draws[:count][population[:count]], once[population[:count]]
     )
+
+
+@pytest.mark.parametrize("clones", (2, 15))
+def test_the_receipt_s_counts_of_units_do_not_grow_with_the_clone_count(
+    clones: int,
+) -> None:
+    """Every count of benefit units is of distinct source households among
+    geographic clone 0's units (microcosm#1815)."""
+
+    once = assign_uc_new_claimant_draw(_frame(), engine_answers=_answers()).receipt
+    many = assign_uc_new_claimant_draw(
+        _frame(clones=clones), engine_answers=_answers(list(_UNITS) * clones)
+    ).receipt
+    assert once["counted_among"] == "clone_0"
+    assert once["population"]["benefit_units"] != 0
+    assert many["population"]["benefit_units"] == once["population"]["benefit_units"]
+    assert (
+        many["imputed_without_linked_claims"] == once["imputed_without_linked_claims"]
+    )
+    assert [pool["imputed_benefit_units"] for pool in many["pools"]] == [
+        pool["imputed_benefit_units"] for pool in once["pools"]
+    ]

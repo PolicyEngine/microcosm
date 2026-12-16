@@ -33,7 +33,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -167,7 +171,7 @@ def derive_us_medicare_take_up_from_manifest(
             "US Medicare take-up derivation drifted from the archived method: "
             f"expected {_EXPECTED_PARAMETERS}, got {parameters}."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = _source_codes(result, _SOURCE) == _ENROLLED_CODE
     return result
 
@@ -186,6 +190,7 @@ def _surface_matches_source(frame: Frame) -> bool:
     return bool(np.array_equal(observed, expected))
 
 
+@fragmentation_warnings_silenced()
 def with_us_medicare_take_up_input(
     frame: Frame,
     *,
@@ -200,7 +205,7 @@ def with_us_medicare_take_up_input(
         return frame
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_medicare_take_up_stage_spec(),
@@ -216,15 +221,8 @@ def with_us_medicare_take_up_input(
             "US Medicare take-up stage output does not cover every person."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][_OUTPUT] = aligned[_OUTPUT].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person", **{_OUTPUT: aligned[_OUTPUT].to_numpy(dtype=bool)}
     )
 
 

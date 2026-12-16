@@ -58,6 +58,7 @@ import microcosm.calibrate.hierarchy as hierarchy_module
 import microcosm.calibrate.initialization as initialization_module
 import microcosm.calibrate.kernels as adam_kernels_module
 import microcosm.calibrate.monetary_binding as monetary_binding_module
+import microcosm.calibrate.stored_rows as stored_rows_module
 from microcosm.calibrate import calibrate
 from microcosm.calibrate.artifacts import (
     PROBLEM_TYPE,
@@ -176,14 +177,16 @@ class CalibrateOrderedAdamKernel(KernelBase):
                         # What the solve computes through beyond adam@1's
                         # modules: the exact-k feasibility check, the L0
                         # gates and their initialization record, the
-                        # targets' hierarchy and the matrix's monetary binding
-                        # check; the codec packs the artifacts as canonical
-                        # JSON (microcosm#931).
+                        # targets' hierarchy, the matrix's monetary binding
+                        # check and the compiler calibrate calls for target
+                        # rows stored before calibration; the codec packs the
+                        # artifacts as canonical JSON (microcosm#931).
                         exact_k_module,
                         l0_gates_module,
                         initialization_module,
                         hierarchy_module,
                         monetary_binding_module,
+                        stored_rows_module,
                         canonical_json,
                         dependencies=self.capabilities.dependencies,
                     ),

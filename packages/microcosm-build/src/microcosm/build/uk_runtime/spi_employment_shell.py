@@ -38,9 +38,9 @@ from microcosm.build.stochastic_assignment import (
     integer_record_keys,
     stable_identity_uniforms,
 )
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_FOLD_EVIDENCE,
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.occupation_constants import (
@@ -561,15 +561,17 @@ def impute_spi_employment_shell(
         )
     if not training.any():
         raise ValueError(f"{stage} needs FRS adults with an occupation to train on.")
-    # The fit and the donors see each survey record once: its geographic
-    # clones that agree on the predictors, the occupation and the industry it
-    # donates fold into its lowest-id clone with their weight, clones that
-    # differ stay rows of their own, and every other copy stays its own row;
-    # a frame without geographic clones keeps every row and weight
-    # (household_lineage.fold_geographic_clones, microcosm#931). On more than
-    # one clone the receipt records the fold.
+    # The fit and the donors see each survey record once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the receipt records how many records' clones differ on the
+    # predictors, the occupation and the industry, which the fit leaves out.
     lineage_tables = {"person": person, "household": household}
-    fold = fold_geographic_clones(
+    fold = clone_zero_training_fold(
         lineage_tables,
         "person",
         training,

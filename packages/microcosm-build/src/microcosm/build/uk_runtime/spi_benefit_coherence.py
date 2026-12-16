@@ -53,7 +53,9 @@ qualifying-young-person status and the taxable benefits:
 - it redraws ``would_claim_uc`` for SPI benefit units as ``frs_take_up`` drew
   it for the FRS units: a unit with a Universal Credit reporter claims, and the
   other units in the Universal Credit age population claim as the residual of
-  the take-up contract's rate, on draws keyed on the SPI unit's own identity.
+  the take-up contract's rate, on draws keyed on the SPI unit's own identity,
+  counted within each geographic clone, as ``frs_take_up`` counts, so clone
+  0's flags are a one-clone spine's (microcosm#1815).
   That draw stands for a unit with no award: ``uc_take_up`` redraws every
   entitled unit of both channels by award band and family type once
   ``uc_capital_coherence`` has set the capital the engine assesses
@@ -132,6 +134,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
     distinct_count,
+    record_clone_indices,
     record_source_households,
     support_band,
 )
@@ -824,11 +827,18 @@ def _redraw_spi_uc_take_up(
         seed=SPI_UC_TAKE_UP_SEED,
         salt=UK_UC_TAKE_UP_OUTPUT,
     )
+    # The residual's count is taken within each geographic clone, as
+    # frs_take_up takes it, so each clone's SPI units fill their own target
+    # and clone 0's flags do not move with the other clones' (microcosm#1815).
+    clones = record_clone_indices(
+        {"person": person, "benunit": benunit, "household": household}, "benunit"
+    )
     redrawn = assign_binary_with_anchored_residual(
         draws,
         rate,
         anchor=reporter[spi_units],
         population=population[spi_units],
+        strata=None if clones is None else clones[spi_units],
     )
     previous = benunit[UK_UC_TAKE_UP_OUTPUT].fillna(False).astype(bool).to_numpy()
     weights = _household_to_benunit_weights(

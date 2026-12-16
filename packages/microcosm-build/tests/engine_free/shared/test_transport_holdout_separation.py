@@ -12,10 +12,12 @@ Invariants:
 - Examples: a calibration row on the holdout's column, the same measure on
   another entity, a pre-calibration row, a mass row and a pre-calibration
   stage output on another entity each refuse with both rows named.
-- No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
-  reference document. NZ passes activation and the other packaged specs
-  refuse activation for reasons independent of the guard. A separate test
-  runs the stage guard on each country's real pre-calibration stages.
+- No packaged spec (AM, BE, CA, NZ, UK, US) trips the guard, over every packaged
+  reference document. The guard leaves each packaged activation outcome
+  unchanged. Belgium and NZ pass activation. The others refuse, and each
+  refusal names the missing ``axiom_rules_bindings.json``. Canada's also names
+  its parked calibration rows. A separate test runs the stage guard on each
+  country's real pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
   counts a parked holdout as a holdout, and reads profile-selected views.
 - A non-text ``measure`` on a non-holdout row raises no ``TypeError``;
@@ -63,12 +65,13 @@ from test_support.microcosm_build.transport_composed import (
 from test_support.microcosm_build.transport_graph import reference_row
 from test_support.paths import paths_for
 
-PACKAGED_COUNTRIES = ("am", "be", "nz", "uk", "us")
+PACKAGED_COUNTRIES = ("am", "be", "ca", "nz", "uk", "us")
 SEPARATION = "holdout separation"
-#: Belgium's three reference sets and the documents that hold them.
+#: Belgium's reference sets and the documents that hold them.
 BE_SETS = {
     "calibration": "target_references",
     "precal": "precal_references",
+    "mass": "mass_references",
     "holdout": "holdout_references",
 }
 _BE_TEST = (
@@ -252,18 +255,19 @@ def test_packaged_reference_documents_pass_the_guard(country):
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
 def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
-    """The guard preserves each packaged spec's expected activation outcome."""
+    """The guard preserves each packaged spec's expected activation outcome.
+
+    ``validate_transport_activation`` includes any guard gaps in its refusal.
+    Each country succeeds or gives the same refusal with the guard patched out.
+    """
 
     spec, _ = _packaged_reference_documents(country)
     guarded = _activation_error(spec)
-    if country == "nz":
+    if country in {"be", "nz"}:
         assert guarded is None
     else:
         assert guarded is not None
-        missing = (
-            "transport_graph.json" if country == "be" else "axiom_rules_bindings.json"
-        )
-        assert missing in guarded
+        assert "axiom_rules_bindings.json" in guarded
     monkeypatch.setattr(
         compose_module, "_holdout_separation_gaps", lambda documents: iter(())
     )
@@ -271,12 +275,42 @@ def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
     assert _separation_gaps(guarded) == []
 
 
+def test_canada_activation_refuses_on_its_parked_calibration_rows():
+    """Canada's package loads, and the TRANSPORT preflight refuses it.
+
+    ``load_transport_spec("ca")`` succeeds. ``validate_transport_activation``
+    refuses, naming each parked calibration row, with no holdout-separation
+    gap.
+    """
+
+    spec = load_transport_spec("ca")
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^Transport spec is not activated: .*"
+            r"placeholder reference target_references\.ca22_"
+        ),
+    ) as refused:
+        validate_transport_activation(spec)
+    message = str(refused.value)
+    gaps = (
+        message.removeprefix("Transport spec is not activated: ")
+        .removesuffix(".")
+        .split("; ")
+    )
+    assert [gap for gap in gaps if gap.startswith("placeholder reference ")] == [
+        f"placeholder reference target_references.{row['name']}"
+        for row in _rows(spec, "target_references")
+    ]
+    assert _separation_gaps(message) == []
+
+
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
 def test_packaged_precalibration_stages_pass_the_stage_guard(country):
     """Each country's real stages pass the measure-keyed stage guard.
 
-    Call the guard directly so it runs regardless of activation. NZ is the
-    one packaged spec with both stages and holdouts.
+    Call ``_precalibration_stages`` directly to exercise the stage guard for
+    every country. NZ is the one packaged spec with both stages and holdouts.
     """
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))

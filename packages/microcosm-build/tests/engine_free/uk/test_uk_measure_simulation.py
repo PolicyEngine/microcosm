@@ -840,7 +840,7 @@ def test_packaged_exclusions_load():
     assert "bottled gas" in gas["reason"] and "liquid_fuel_consumption" in gas["reason"]
     rehold = [entry for entry in exclusions if "_1_000_000_to_inf" in entry["name"]]
     assert {(e["approved_on"], e["expires_on"], e["tracking"]) for e in rehold} == {
-        ("2026-10-23", "2027-01-23", "microcosm#1095")
+        ("2026-10-23", "2027-02-15", "microcosm#1095")
     }
     for entry in rehold:
         assert entry["reason"].startswith("Measured distortion"), entry["name"]
@@ -892,7 +892,7 @@ def test_packaged_exclusions_load():
     for entry in tranche:
         assert (entry["approved_on"], entry["expires_on"]) == (
             "2026-10-23",
-            "2027-01-23",
+            "2027-02-15",
         ), entry["name"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
     assert not [n for n in names if n.startswith("ons.household_composition.")]
@@ -940,7 +940,7 @@ def test_packaged_exclusions_load():
     # (microcosm#1736).
     (rail,) = [e for e in exclusions if e["name"] == "orr.rail_government_support"]
     assert rail["approved_by"] == "juaristi22"
-    assert (rail["approved_on"], rail["expires_on"]) == ("2026-11-27", "2027-01-27")
+    assert (rail["approved_on"], rail["expires_on"]) == ("2026-11-27", "2027-02-15")
     assert rail["tracking"] == "microcosm#1095"
     assert "7270" in rail["reason"] and "7271" in rail["reason"]
     assert "microcosm#890 G" in rail["reason"]
@@ -975,7 +975,7 @@ def test_packaged_exclusions_load():
     # again on its own entry for bottled gas (María's ruling of 2026-10-29).
     assert sorted(e["name"] for e in consumption_taxes) == ["obr.fuel_duties_cars"]
     for entry in consumption_taxes:
-        assert entry["expires_on"] == "2027-01-08", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "tools/diagnose_uk_consumption_taxes.py" in entry["reason"], entry[
             "name"
         ]
@@ -986,7 +986,7 @@ def test_packaged_exclusions_load():
     trackings = {e["name"]: e["tracking"] for e in consumption_taxes}
     assert trackings == {"obr.fuel_duties_cars": "microcosm#1095"}
     (vat,) = [e for e in exclusions if e["name"] == "obr.vat"]
-    assert (vat["approved_on"], vat["expires_on"]) == ("2026-10-24", "2027-01-24")
+    assert (vat["approved_on"], vat["expires_on"]) == ("2026-10-24", "2027-02-15")
     assert vat["tracking"] == "microcosm#1095"
     assert "circularity" in vat["reason"]
     assert "policyengine-uk#2319" in vat["reason"]
@@ -1012,7 +1012,7 @@ def test_packaged_exclusions_load():
     }
     for entry in renewed:
         assert entry["approved_by"] == "juaristi22", entry["name"]
-        assert entry["expires_on"] == "2027-01-23", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
         assert entry["tracking"] == a16_issues[entry["name"]], entry["name"]
         assert "A16" in entry["adjudication"], entry["name"]
@@ -1031,7 +1031,7 @@ def test_packaged_exclusions_load():
     for name in _A16_READJUDICATED_ROWS:
         entry = next(e for e in exclusions if e["name"] == name)
         assert entry["approved_on"] == "2026-10-24", name
-        assert entry["expires_on"] == "2027-01-24", name
+        assert entry["expires_on"] == "2027-02-15", name
         assert entry["tracking"] == a16_issues[name], name
         assert "Renewed on 2026-10-24 to 2027-01-24" in entry["adjudication"], name
         assert "arm 2" in entry["reason"], name
@@ -1039,7 +1039,7 @@ def test_packaged_exclusions_load():
         entry = next(e for e in exclusions if e["name"] == name)
         # Ruling R3 of 2026-09-22, renewed on 2026-10-16 to 2027-01-08.
         assert entry["approved_on"] == "2026-10-16", name
-        assert entry["expires_on"] == "2027-01-08", name
+        assert entry["expires_on"] == "2027-02-15", name
         assert entry["tracking"] == a16_issues[name], name
         assert "microcosm#1006" in entry["adjudication"], name
         assert "renewed on 2026-10-16" in entry["adjudication"], name
@@ -1065,7 +1065,7 @@ def test_packaged_exclusions_load():
     ]
     assert len(repairs) == 3
     for entry in repairs:
-        assert entry["expires_on"] == "2027-01-24", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         # Every entry of the tranche points at the ruling that exists (the
         # 2026-09-16 status comment) and explains the shared expiry.
         assert "issuecomment-5694598278" in entry["adjudication"], entry["name"]
@@ -1096,7 +1096,7 @@ def test_packaged_exclusions_load():
     ]
     assert sorted(e["name"] for e in elements) == sorted(_UC_ELEMENT_REGISTER_ROWS)
     for entry in elements:
-        assert entry["expires_on"] == "2027-01-23", entry["name"]
+        assert entry["expires_on"] == "2027-02-15", entry["name"]
         assert "renewed one month on 2026-10-14" in entry["adjudication"]
         assert "renewed on 2026-10-23 to 2027-01-23" in entry["adjudication"]
         assert entry["tracking"] == "microcosm#882", entry["name"]
@@ -1162,12 +1162,13 @@ def test_employer_nics_are_a_measured_diagnostic():
     assert entry["tracking"] == "policyengine-uk#2459"
     assert entry["approved_by"] == "juaristi22"
     assert entry["approved_on"] == "2026-10-16"
-    # Three months, the window the 2026-10-08 engine-factor diagnostic had.
-    assert entry["expires_on"] == "2027-01-16"
-    assert (
-        date.fromisoformat(entry["expires_on"])
-        - date.fromisoformat(entry["approved_on"])
-    ).days == (date(2027, 1, 8) - date(2026, 10, 8)).days
+    # Signed for three months, the window the 2026-10-08 engine-factor
+    # diagnostic had; on 2026-12-01 María moved every register expiry before
+    # 2027-02-15 to that date for a January review.
+    assert entry["expires_on"] == "2027-02-15"
+    assert date.fromisoformat(entry["expires_on"]) > date.fromisoformat(
+        entry["approved_on"]
+    )
     for phrase in (
         "Employment Allowance",
         "calendar-2025 window",
@@ -1211,10 +1212,11 @@ def test_the_corporate_and_total_land_rows_are_measured_diagnostics():
     for entry in (corporate, total):
         assert entry["tracking"] == "microcosm#1521", entry["name"]
         assert entry["approved_by"] == "juaristi22", entry["name"]
-        # Three months, as the OBR council tax nation rows' window.
+        # Signed for three months, as the OBR council tax nation rows' window;
+        # moved to 2027-02-15 with every earlier register expiry (2026-12-01).
         assert (entry["approved_on"], entry["expires_on"]) == (
             "2026-11-06",
-            "2027-02-06",
+            "2027-02-15",
         ), entry["name"]
         assert entry["reason"].startswith("Diagnostic by design"), entry["name"]
         assert "Measured on every evaluation" in entry["reason"], entry["name"]

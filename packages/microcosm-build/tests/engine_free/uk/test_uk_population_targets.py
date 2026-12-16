@@ -292,8 +292,10 @@ def test_uk_population_targets_shape_order_and_registry_accounting() -> None:
     # (María's go of 2026-11-18), and DWP's young people with the UC health
     # element in England and Wales, bound (part 3 of #1663). microcosm#1399
     # adds CenTax's five parent cells on the national line (its non-employee
-    # cell is a diagnostic, María's ruling of 2026-11-24).
-    assert len(resource["targets"]) == 662
+    # cell is a diagnostic, María's ruling of 2026-11-24). microcosm#1868 binds
+    # Scottish taxpayers' property income, count and amount, two rows of their
+    # own family from the Scottish Government's published 2023-24 shares.
+    assert len(resource["targets"]) == 664
 
     providers = resource["hierarchy"]["providers"]
     categories = resource["hierarchy"]["categories"]
@@ -307,7 +309,7 @@ def test_uk_population_targets_shape_order_and_registry_accounting() -> None:
     target_ids = [target["target_id"] for target in resource["targets"]]
     registry_scope = resource["registry_parity"]["scope_target_ids"]
     profile_scope = resource["profile_parity"]["scope_target_ids"]
-    assert len(registry_scope) == 600
+    assert len(registry_scope) == 602
     assert len(profile_scope) == 62
     assert target_ids[: len(registry_scope)] == registry_scope
     assert target_ids[len(registry_scope) :] == profile_scope
@@ -350,9 +352,9 @@ def test_uk_population_targets_shape_order_and_registry_accounting() -> None:
     # 18-19 rows (microcosm#1095). PolicyEngine/microcosm#1663's RTI pay row and
     # two England PIP award-by-age rows have no uk-data metric either, nor its
     # young UC health element row, nor microcosm#1399's five CenTax parent
-    # cells.
+    # cells, nor microcosm#1868's two Scottish property income rows.
     assert len(mapped_target_ids) == 183
-    assert len(unmapped_declarations) == 417
+    assert len(unmapped_declarations) == 419
     suppressed_ancestors = parity["suppressed_ancestors"]
     assert len(suppressed_ancestors) == 5
     assert set(suppressed_ancestors).isdisjoint(parity["mapped"])
@@ -877,7 +879,7 @@ def test_uk_population_targets_have_unique_target_ids() -> None:
     resource = _load()
 
     target_ids = [target["target_id"] for target in resource["targets"]]
-    assert len(target_ids) == 662
+    assert len(target_ids) == 664
     assert len(target_ids) == len(set(target_ids))
 
 
@@ -1387,7 +1389,7 @@ def test_uc_payment_bands_share_administrative_family_but_keep_source_window() -
 
 def test_paid_joint_diagnostics_do_not_add_active_targets() -> None:
     targets = _load()["targets"]
-    assert len(targets) == 662
+    assert len(targets) == 664
     assert not any(
         f.get("variable") == "uc_calibration_child_entitlement"
         for target in targets

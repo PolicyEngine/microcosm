@@ -43,7 +43,27 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "calibration_bindings.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "calibration_settings.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "chronicle_feed.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "concept_mapping.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "donor_profile.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -88,6 +108,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "receipt_contract.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "reference_aging.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
@@ -108,7 +133,17 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "reference_selection.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "release_contract.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "scenarios.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },
@@ -124,6 +159,11 @@
     },
     {
       "path": "transport_atomic_geography_support.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
+      "path": "transport_graph.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

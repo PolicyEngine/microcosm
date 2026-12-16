@@ -6,9 +6,9 @@ the wrong instrument for a change that leaves a kernel's outputs alone but moves
 its implementation hash, for two reasons:
 
 1. ``generate()`` rewrites ``pins["platforms"]`` as the local platform alone, so
-   running it here would silently drop the two pinned ``x86_64/linux`` entries
-   and leave charter H1 asserting no bytes on those platforms — its off-platform
-   branch asserts only identity partitioning.
+   running it here would silently drop every other pinned platform and leave
+   charter H1 asserting no bytes on those platforms — its off-platform branch
+   asserts only identity partitioning.
 2. ``ParityCsvSource`` and ``ParityRulesEngine`` are *defined in* that module, so
    its bytes are inside ``ParityCsvSource.implementation_hash()`` and
    ``SimulateRulesKernel.implementation_hash()``. Editing it to add a re-pin

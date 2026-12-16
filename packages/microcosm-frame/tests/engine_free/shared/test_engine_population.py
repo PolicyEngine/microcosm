@@ -52,6 +52,7 @@ from microcosm.frame.adapters.engine_population import (
     inject_pool_shares,
     judge,
     materialize_in_batches,
+    materialize_sub_pool,
     pool_share_atol,
     pool_share_rtol,
     pool_shares,
@@ -2184,3 +2185,115 @@ def test_restated_parameters_are_compared_value_by_value_under_a_node():
                 simulation, lambda period, tree=moved: tree, declaration, P
             )
         assert numbers_are_years([str(raised.value)])
+
+
+# --- a declared sub-pool read (microcosm#1815) -----------------------------------------
+
+
+def _sub_pool(frame, marked, names, *, period=D, build=None, policy=SPINE_BATCHED_PASS):
+    return materialize_sub_pool(
+        frame,
+        marked,
+        names,
+        period,
+        declaration=_declaration(),
+        policy=policy,
+        dataset_year=D,
+        build=_engine_of if build is None else build,
+        entity_of=lambda name: "household",
+    )
+
+
+def test_a_sub_pool_call_gives_one_engines_values_for_its_households(fake_engine):
+    """Every sub-pool of the fakes' six households, cut across the clones any
+    way: one engine over the marked households alone returns, for them, the
+    pool engine's corrected share (to float32 rounding) and its
+    household-local value (bitwise), where the same engine uncorrected
+    returns the sub-pool's own share."""
+
+    import itertools
+
+    frame = _batched_frame()
+    pool = _engine_of(frame)
+    ids = frame.table("household")["household_id"].to_numpy()
+    own_differs = 0
+    built = []
+
+    def build(sub_frame):
+        built.append(sub_frame)
+        return _engine_of(sub_frame)
+
+    for bits in itertools.product([False, True], repeat=N):
+        marked = np.array(bits, dtype=bool)
+        if not marked.any() or marked.all():
+            continue
+        built.clear()
+        sub_frame, values = _sub_pool(frame, marked, ["share", "local"], build=build)
+        assert len(built) == 1 and built[0] is sub_frame
+        held = sub_frame.table("household")["household_id"].to_numpy()
+        assert held.tolist() == ids[marked].tolist()
+        np.testing.assert_allclose(
+            values["share"], pool.calculate("share", D)[marked], rtol=1e-6
+        )
+        np.testing.assert_array_equal(
+            values["local"], pool.calculate("local", D)[marked]
+        )
+        own = _engine_of(sub_frame).calculate("share", D)
+        own_differs += not np.allclose(
+            own, pool.calculate("share", D)[marked], rtol=1e-3
+        )
+    # Uncorrected, a sub-pool's own shares are not the pool's.
+    assert own_differs > 50
+
+
+def test_a_sub_pool_call_is_judged_as_a_batch_is(fake_engine):
+    frame = _batched_frame()
+    marked = np.array([True, False, True, False, False, False])
+
+    def reads_the_pool(sub_frame):
+        return _engine_of(sub_frame, system=_fake_system(budget=5.0))
+
+    # What only the pool defines raises, as in a batch.
+    with pytest.raises(PopulationGuardError) as raised:
+        _sub_pool(frame, marked, ["budget_change"], build=reads_the_pool)
+    kinds = {(v.kind, v.name) for v in raised.value.verdict.violations}
+    assert kinds == {("zero_at_policy", "budget_change")}
+
+    # A stored formula the frame does not supply is refused before any engine
+    # is built.
+    built = []
+
+    def build(sub_frame):
+        built.append(sub_frame)
+        return _engine_of(sub_frame)
+
+    with pytest.raises(PopulationGuardError):
+        _sub_pool(_batched_frame(store=("attendance",)), marked, ["local"], build=build)
+    assert built == []
+
+    # The engine is held to the frame's own totals for the sub-pool.
+    def another_total(sub_frame):
+        return _engine_of(sub_frame, key_scale=1.1)
+
+    with pytest.raises(PoolShareError, match="not the block's frame total"):
+        _sub_pool(frame, marked, ["share"], build=another_total)
+
+
+def test_a_sub_pool_call_refuses_what_it_cannot_hold(fake_engine):
+    frame = _batched_frame()
+    marked = np.array([True, False, True, False, False, False])
+    with pytest.raises(ValueError, match="a pass that raises"):
+        _sub_pool(frame, marked, ["local"], policy=MEASURE_PASS)
+    # No engine runs over the rest, so nothing holds the two parts to one
+    # growth factor at a later year.
+    with pytest.raises(ValueError, match="computes at its dataset's year"):
+        _sub_pool(frame, marked, ["local"], period=P)
+    for mask in (
+        np.zeros(N, dtype=bool),
+        np.ones(N, dtype=bool),
+    ):
+        with pytest.raises(ValueError, match="not none and not all"):
+            _sub_pool(frame, mask, ["local"])
+    for mask in (marked[:-1], marked.astype(int), marked.tolist() + [True]):
+        with pytest.raises(ValueError, match="one boolean per household row"):
+            _sub_pool(frame, mask, ["local"])

@@ -57,7 +57,9 @@ def test_starts_one_emitter_with_telemetry_and_hugging_face_modules_only(
 ):
     client = FakeEmitterClient()
     starts = _record_starts(monkeypatch, client)
-    monkeypatch.setattr(adapter, "runtime_identity", lambda: {"commit": "synthetic"})
+    monkeypatch.setattr(
+        adapter, "runtime_identity", lambda **options: {"commit": "synthetic"}
+    )
     path = tmp_path / "jobs.sqlite3"
     emitter = START(
         adapter.LocalTelemetryEmitter,
@@ -104,7 +106,9 @@ def test_starts_one_emitter_with_telemetry_and_hugging_face_modules_only(
 def test_a_development_collector_receives_every_modules_requests(monkeypatch, tmp_path):
     """A loopback collector given for telemetry takes the submissions too."""
     starts = _record_starts(monkeypatch)
-    monkeypatch.setattr(adapter, "runtime_identity", lambda: {"commit": "synthetic"})
+    monkeypatch.setattr(
+        adapter, "runtime_identity", lambda **options: {"commit": "synthetic"}
+    )
     collector = "http://127.0.0.1:9"
 
     START(
@@ -251,7 +255,9 @@ def test_a_missing_emitter_command_leaves_the_build_running(
     monkeypatch.setenv(
         "MICROCOSM_EMITTER_COMMAND", str(tmp_path / "missing" / "microcosm-emitter")
     )
-    monkeypatch.setattr(adapter, "runtime_identity", lambda: {"commit": "synthetic"})
+    monkeypatch.setattr(
+        adapter, "runtime_identity", lambda **options: {"commit": "synthetic"}
+    )
     emitter = START(
         adapter.LocalTelemetryEmitter,
         run_id="run-one",
@@ -303,7 +309,9 @@ def _install_emitter_command(monkeypatch, directory, version_answer):
 
 
 def _start_build_emitter(monkeypatch, tmp_path):
-    monkeypatch.setattr(adapter, "runtime_identity", lambda: {"commit": "synthetic"})
+    monkeypatch.setattr(
+        adapter, "runtime_identity", lambda **options: {"commit": "synthetic"}
+    )
     return START(
         adapter.LocalTelemetryEmitter,
         run_id="run-one",
@@ -435,7 +443,7 @@ def test_an_emitter_from_the_minimum_on_starts(
 def test_metadata_or_cache_failure_never_starts_an_emitter(
     monkeypatch, capsys, failure
 ):
-    def fail():
+    def fail(*arguments, **options):
         raise OSError("private setup detail")
 
     starts = _record_starts(monkeypatch)
@@ -728,7 +736,9 @@ def _arrange_unusable_emitter(monkeypatch, tmp_path, kind):
 
 
 def _start_with_a_short_limit(monkeypatch, tmp_path):
-    monkeypatch.setattr(adapter, "runtime_identity", lambda: {"commit": "synthetic"})
+    monkeypatch.setattr(
+        adapter, "runtime_identity", lambda **options: {"commit": "synthetic"}
+    )
     return START(
         adapter.LocalTelemetryEmitter,
         run_id="run-one",
@@ -1116,7 +1126,7 @@ def test_a_required_build_refuses_a_version_answer_without_protocol_versions(
 def test_a_build_that_must_send_telemetry_stops_when_its_emitter_cannot_be_prepared(
     monkeypatch, capsys, failure
 ):
-    def fail():
+    def fail(*arguments, **options):
         raise OSError("private setup detail")
 
     starts = _record_starts(monkeypatch)

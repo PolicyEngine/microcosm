@@ -29,10 +29,11 @@ def test_the_register_spells_the_us_entities_in_schema_order():
 def test_every_register_entry_is_a_named_producer_column():
     """The register is exactly the four support provenance columns and the
     base-spine tag of every US entity, the pooled-source provenance columns,
-    microunit's two tax-unit construction columns, the PUF capital-gains tail
+    microunit's filing-status construction column, the PUF capital-gains tail
     provenance columns, the ACS-native acs_ amounts and acs_pums's puma_geoid
-    alias, plus the two pending engine-input families: the parent ids and the
-    federal student loan inputs."""
+    alias, and the auxiliary attainment class. policyengine-us 2.145.3 defines
+    the tax-unit role, the parent ids and the federal student loan inputs as
+    engine inputs, so they left it."""
 
     support = {
         column(entity)
@@ -53,7 +54,7 @@ def test_every_register_entry_is_a_named_producer_column():
         puf_tail.PUF_CAPITAL_GAINS_TAIL_DONOR_AGI_BAND_COLUMN,
         puf_tail.PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN,
     }
-    construction = {_TAX_UNIT_ROLE_COLUMN, TAX_UNIT_FILING_STATUS_COLUMN}
+    construction = {TAX_UNIT_FILING_STATUS_COLUMN}
 
     assert set(US_STORED_NON_VARIABLE_COLUMNS) == (
         support
@@ -63,11 +64,18 @@ def test_every_register_entry_is_a_named_producer_column():
         | _ACS_NATIVE_AMOUNTS
         | {"puma_geoid"}
         | {COUNTY_FIPS_2023_COLUMN}
-        | set(US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS)
-        | set(US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS)
+        | {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}
     )
+    assert not set(US_STORED_NON_VARIABLE_COLUMNS) & {
+        _TAX_UNIT_ROLE_COLUMN,
+        *US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
+        *US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS,
+    }
     assert len(_ACS_NATIVE_AMOUNTS) == 6
-    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 30 + 6 + 6 + 6 + 1 + 2 + 1 + 4
+    # 56 entries before policyengine-us 2.145.3 defined seven of them
+    # (the role, the two parent ids, the four student loan inputs), plus
+    # the auxiliary attainment class.
+    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 1
 
 
 def test_every_register_reason_names_where_its_column_comes_from():
@@ -93,18 +101,12 @@ def test_every_register_reason_names_where_its_column_comes_from():
         **{column: "_ACS_NATIVE_INPUT_CONTRACTS" for column in _ACS_NATIVE_AMOUNTS},
         "puma_geoid": "microcosm.build.us_runtime.acs_pums",
         COUNTY_FIPS_2023_COLUMN: "microcosm.build.us_runtime.county_vintage",
-        _TAX_UNIT_ROLE_COLUMN: "microcosm.frame.units._TAX_UNIT_ROLE_COLUMN",
         TAX_UNIT_FILING_STATUS_COLUMN: (
             "microcosm.frame.units.TAX_UNIT_FILING_STATUS_COLUMN"
         ),
-        **{
-            column: "US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS"
-            for column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
-        },
-        **{
-            column: "US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS"
-            for column in US_SCF_EDUCATION_DEBT_OUTPUT_COLUMNS
-        },
+        US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: (
+            "microcosm.build.us_runtime.educational_attainment"
+        ),
     }
     for column, owner in expected_owner.items():
         assert owner in US_STORED_NON_VARIABLE_COLUMNS[column], column
@@ -763,4 +765,22 @@ def test_an_ungraded_gate_names_its_reason_even_without_a_message(
             payload, engine_label="policyengine-us 2.2.1", evidence_tier=True
         )
         == []
+    )
+
+
+def test_the_auxiliary_columns_are_flagged_and_registered():
+    """microcosm#297: an auxiliary column is a register entry whose reason says
+    so, and the attainment class is the only one."""
+
+    assert set(US_AUXILIARY_STORED_COLUMNS) == {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}
+    for column, reason in US_AUXILIARY_STORED_COLUMNS.items():
+        assert US_STORED_NON_VARIABLE_COLUMNS[column] == reason
+        assert reason.startswith("Auxiliary: ")
+        assert "no rule reads it" in reason
+    non_auxiliary = set(US_STORED_NON_VARIABLE_COLUMNS) - set(
+        US_AUXILIARY_STORED_COLUMNS
+    )
+    assert not any(
+        US_STORED_NON_VARIABLE_COLUMNS[column].startswith("Auxiliary")
+        for column in non_auxiliary
     )
