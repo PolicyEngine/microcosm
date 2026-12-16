@@ -10128,6 +10128,7 @@
           "cells": "stock_cells_value.json",
           "cells_level": "msoa_council_tax_band",
           "constituency_column": "constituency_code",
+          "decile_column": "imd_decile",
           "factor": "avg_house_price / unweighted_mean(drawn main_residence_value | region, geographic clone 0's FRS-base owners, >0), the regional property uprating's factor on the draw",
           "fallback": "use the housing shell's drawn band on SPI rows and the observed band on FRS rows. An owner without such a band, whose (msoa_code, council_tax_band) cell the value block lacks, or whose cell holds no owner-occupied home (private_count times owner_share_of_private is zero) reads its assigned constituency's knots, as method uk-spine-area-home-values-v2 read every owner; the evidence counts the sources by what they read",
           "kept": "Scotland, Northern Ireland, renters and owners without a positive draw keep the draw",
@@ -10136,7 +10137,7 @@
           "knots_level": "constituency",
           "method": "uk-spine-area-home-values-v3",
           "msoa_column": "msoa_code",
-          "rank": "a point inside the row's weighted slice of the drawn main_residence_value among the owner households of its key and geographic clone with a positive draw, both support channels, at the stage's household weights, ordered by the draw, ties broken by a draw keyed on the household id, each row's slice as wide as its weight and its point drawn keyed on the household id; the key is the row's (msoa_code, council_tax_band) cell where it reads one, ranked among the owners that read that cell, and otherwise its assigned constituency, ranked among every England and Wales owner there",
+          "rank": "a point inside the row's weighted slice of the drawn main_residence_value among the owner households of its key and geographic clone with a positive draw, both support channels, at the stage's household weights, ordered by the draw, ties broken by a draw keyed on the household id, each row's slice as wide as its weight and its point drawn keyed on the household id; the key is the row's (msoa_code, council_tax_band) cell where it reads one, ranked among the owners that read a cell in its region, imd_decile and council_tax_band, the cell the area draw draws its area in, the decile missing on SPI rows and where the survey observes none, as the draw has it; and otherwise its assigned constituency, ranked among every England and Wales owner there",
           "rank_basis_column": "main_residence_value_rank_basis",
           "region_map": {
             "EAST_MIDLANDS": "E12000004",
