@@ -65,6 +65,7 @@ from microcosm_emitter_interface.bundles import (
     unavailable_bundle_receipt,
 )
 from microcosm_emitter_interface.identifiers import (
+    bare_file_name,
     repository_identifier,
     role_identifier,
 )
@@ -229,6 +230,8 @@ _BUILD_FOLDER_SUMMARY_KEYS = (
 )
 #: A build folder's build manifest, handed over as the bundle's manifest.
 _BUILD_FOLDER_MANIFEST_NAME: Final = "build_manifest.json"
+#: The folder whose every subfolder is read as a build folder of a release.
+_RELEASES_FOLDER: Final = "releases"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SUMS_LINE = re.compile(r"^(?P<sha>[0-9a-f]{64})  (?P<name>[^/\\\s][^/\\]*)$")
@@ -524,9 +527,13 @@ class StagedDatasetBundle:
         ``sha256sums.txt``: the bundle's ``sha256sums.txt``, written in
         ``sidecar_dir`` with ``staged_manifest.json``, lists the same files
         and digests. ``sidecar_dir`` may not be the build folder, a folder
-        inside it or ``artifact_root``, so nothing is written into the build
-        folder. No release contract or check runs: a build folder is staged
-        whatever its checks found.
+        inside it, ``artifact_root``, another build folder or a new folder
+        under ``releases/``, so nothing is written into a build folder. No
+        release contract or check runs: a build folder is staged whatever its
+        checks found, so the release manifest's ``artifacts`` are checked
+        here for what the listing and the emitter need (an object per
+        artifact, a bare file name, a role and a SHA-256), before anything
+        is written.
         """
 
         from microcosm.data.contract import (
@@ -553,7 +560,16 @@ class StagedDatasetBundle:
             raise StagedDatasetError(
                 f"the sidecar folder {sidecars} is the artifact root."
             )
+        if sidecars.parent.name == _RELEASES_FOLDER or any(
+            (sidecars / name).exists()
+            for name in ("release_manifest.json", _BUILD_FOLDER_MANIFEST_NAME)
+        ):
+            raise StagedDatasetError(
+                f"the sidecar folder {sidecars} is a build folder, or would be "
+                f"read as one under {_RELEASES_FOLDER}/."
+            )
         _repository, release, build = build_folder_identity(directory)
+        _check_declared_artifacts(directory)
         listed = build_folder_files(directory, artifact_root=root)
         handed_over_separately = {
             (_BUILD_FOLDER_MANIFEST_NAME, BUILD_MANIFEST_FILE_ROLE),
@@ -1102,6 +1118,35 @@ def recorded_handover(
     ):
         return None
     return dict(record)
+
+
+def _check_declared_artifacts(build_folder: Path) -> None:
+    """Refuse release-manifest ``artifacts`` that staging cannot hand over.
+
+    Publication runs the release contract first; staging runs none, so it
+    checks here what ``build_folder_files`` reads and the emitter accepts:
+    an object per artifact, with a bare file name as ``path``, a ``role``
+    and a ``sha256``.
+    """
+
+    manifest_path = build_folder / "release_manifest.json"
+    artifacts = json.loads(manifest_path.read_text(encoding="utf-8")).get("artifacts")
+    if not isinstance(artifacts, Mapping):
+        raise StagedDatasetError(f"{manifest_path} has no artifacts object.")
+    for key, entry in artifacts.items():
+        if not isinstance(entry, Mapping):
+            raise StagedDatasetError(
+                f"{manifest_path} artifact {key!r} is not an object."
+            )
+        try:
+            bare_file_name(entry.get("path"), label=f"artifact {key!r} path")
+        except ValueError as error:
+            raise StagedDatasetError(f"{manifest_path}: {error}") from error
+        for field_name in ("role", "sha256"):
+            if not isinstance(entry.get(field_name), str) or not entry[field_name]:
+                raise StagedDatasetError(
+                    f"{manifest_path} artifact {key!r} has no {field_name}."
+                )
 
 
 def _sidecar_paths(bundle: StagedDatasetBundle) -> tuple[Path, Path]:
