@@ -94,7 +94,10 @@ _FACTS = (
         "assertion": "source_projection",
     },
     _fact("ons", "ons.a", filters={"sex": "female"}),
-    _fact("ons", "ons.a", source={"source_name": "ons", "source_table": "table-1"}),
+    {
+        **_fact("ons", "ons.a"),
+        "source": {"source_name": "ons", "source_table": "table-1"},
+    },
 )
 
 
@@ -254,6 +257,19 @@ def test_build_keeps_the_lookups_by_identifier_and_aggregate_key():
 
 
 def test_the_compiler_uses_an_index_built_beforehand_as_it_is():
+    facts = tuple(
+        {
+            **_fact("hmrc", "hmrc.a", geography=geography, level=level),
+            "aggregate_fact_key": f"ledger.aggregate_fact.v2:{geography}",
+            "aggregation": {"method": "sum"},
+            "entity": {"name": "household"},
+            "value": value,
+        }
+        for geography, level, value in (
+            ("K02000001", "country", 10.0),
+            ("E12000007", "region", 4.0),
+        )
+    )
     reference = LedgerTargetReference(
         name="t",
         ledger_selector={"source_name": "hmrc", "geography_id": "K02000001"},
@@ -261,10 +277,12 @@ def test_the_compiler_uses_an_index_built_beforehand_as_it_is():
         measure="m",
         period=2025,
     )
-    index = ledger_targets.LedgerFactIndex.build(_FACTS)
+    index = ledger_targets.LedgerFactIndex.build(facts)
 
     from_index = compile_ledger_target_references(index, [reference], country="uk")
-    from_rows = compile_ledger_target_references(_FACTS, [reference], country="uk")
+    from_rows = compile_ledger_target_references(facts, [reference], country="uk")
+
+    assert [spec.value for spec in from_index.specs] == [10.0]
 
     assert from_index.specs == from_rows.specs
     assert from_index.version == from_rows.version

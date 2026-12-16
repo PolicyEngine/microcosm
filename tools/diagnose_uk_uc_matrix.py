@@ -28,8 +28,10 @@ from scipy import sparse
 
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.ledger_targets import (
+    LedgerFactIndex,
     LedgerTargetReference,
     compile_ledger_target_references,
+    reference_fact_selectors,
     restamp_reference_period,
 )
 from microcosm.build.target_materialization import (
@@ -38,7 +40,7 @@ from microcosm.build.target_materialization import (
 )
 from microcosm.build.uk_runtime.derived_facts import uk_derived_fact_rows
 from microcosm.build.uk_runtime.ledger_targets import (
-    _candidate_facts_for_reference,
+    _compile_input,
     _uk_baseline_flag_crosstab,
     _uk_input_substitution,
     _uk_parameter_gated_threshold,
@@ -384,13 +386,13 @@ def validate_comparison_controls(
 def compile_explicit_references(facts, path, year):
     """Use the production reference compiler/coverage checks on a frozen roster."""
     payload = json.loads(path.read_text())
-    fact_rows = tuple(facts)
+    fact_index = LedgerFactIndex.build(facts)
     specs = []
     for row in payload["target_references"]:
         reference = restamp_reference_period(LedgerTargetReference(**row), year)
-        candidates = _candidate_facts_for_reference(fact_rows, reference)
+        candidates = fact_index.matching_any(reference_fact_selectors(reference))
         registry = compile_ledger_target_references(
-            candidates, [reference], country="uk"
+            _compile_input(fact_index, reference, candidates), [reference], country="uk"
         )
         registry = validate_uc_source_month_coverage(reference, registry, candidates)
         specs.extend(registry.specs)
