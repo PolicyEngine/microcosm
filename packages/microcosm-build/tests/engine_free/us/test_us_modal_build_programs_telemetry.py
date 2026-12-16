@@ -972,6 +972,8 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
     # Each reads one input and returns the record the summary keeps.
     for recording_step in (
         "_require_local_receipt_anchors",
+        # microcosm#1023: the pooled frame's adult-nonrelative SPM units.
+        "_require_local_spm_units",
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_engine_input_null_audit",
