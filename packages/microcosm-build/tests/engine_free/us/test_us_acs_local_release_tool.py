@@ -6241,13 +6241,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     state rows (7 December 2026) and, since the SOI rows moved to tax year
     2023, 102 state rows of the split top band of taxable interest (4,737
     specs), less the 102 state premium tax credit rows that the CMS 2024 rows
-    supersede since microcosm#1720 (4,635 specs), built only from the
-    Historic Table 2 state tables at state geography; no mode keeps a state
-    SOI premium tax credit row; ``full`` contains ``state``, and every SOI
-    spec it keeps has the role ``soi_fiscal_distribution``. With the ``aca``
-    family (microcosm#1994) every mode also keeps the 51 state CMS 2024 APTC
-    recipient rows, and the ``snap`` family keeps the 51 state rows of the
-    FNS average monthly SNAP persons since microcosm#1850 (4,737 specs in
+    supersede since microcosm#1720 (4,635 specs), and the 51 state rows of
+    the returns with itemized deductions (microcosm#1731; 4,686 specs), built
+    only from the Historic Table 2 state tables at state geography; no mode
+    keeps a state SOI premium tax credit row; ``full`` contains ``state``, and
+    every SOI spec it keeps has the role ``soi_fiscal_distribution``. With the
+    ``aca`` family (microcosm#1994) every mode also keeps the 51 state CMS 2024
+    APTC recipient rows, and the ``snap`` family keeps the 51 state rows of the
+    FNS average monthly SNAP persons since microcosm#1850 (4,788 specs in
     ``state``).
 
     The pinned consumer-facts feed is a 164 MB public aggregate export that
@@ -6282,14 +6283,15 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # amounts), as in the national build (d3800); the aca family keeps the 51
     # state CMS 2024 APTC recipient rows (microcosm#1994). Since
     # microcosm#1850 the snap family also keeps the 51 state rows of the FNS
-    # average monthly SNAP persons: 153 SNAP rows.
+    # average monthly SNAP persons: 153 SNAP rows. The returns with itemized
+    # deductions add their 51 state rows (microcosm#1731).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
     assert families_count == {
         "usda_snap": 153,
         "cms_medicaid": 51,
-        "irs_soi": 4482,
+        "irs_soi": 4533,
         "cms_aca": 51,
     }
     for registry in (state_registry, full_registry):
@@ -6310,13 +6312,13 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2550,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2601,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1422,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
-    # The compiler defers the district file's SALT and premium-tax-credit
+    # The compiler deferred the district file's SALT and premium-tax-credit
     # measures (they read the right IRS column since the re-pin, and would be
     # new district targets), and since microcosm#1720 the CMS 2024 rows
     # supersede the 51 states' Historic Table 2 premium-tax-credit rows,
@@ -6324,9 +6326,14 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # soi_fiscal_distribution, and its other specs are the SNAP, Medicaid and
     # CMS 2024 APTC recipient rows (microcosm#1994). `full` nests its district
     # rows in the Historic Table 2 state row, as `state_cd` does: 25,469 SOI
-    # specs.
+    # specs before ten district measures, SALT's among them, left the deferred
+    # register (microcosm#1731), 29,759 after, 32,333 since the district
+    # file's AGI classes from $100,000 up nest in the state bands (2,574
+    # district rows, microcosm#1731), and 32,813 since the returns with
+    # itemized deductions bind (51 state rows and 429 district rows,
+    # microcosm#1731).
     full_soi = [spec for spec in full_registry.specs if spec.family == "irs_soi"]
-    assert len(full_soi) == 25_469
+    assert len(full_soi) == 32_813
     assert {spec.metadata.get("target_role") for spec in full_soi} == {
         "soi_fiscal_distribution"
     }
@@ -10081,6 +10088,77 @@ def test_calibrate_records_the_code_it_read_when_it_started(
 
     assert json.loads(export_path.read_text())["code"] == resumed
     assert events == ["git", "prepare", "git", "write"]
+
+
+def _calibrate_records_families(module, tmp_path: Path, monkeypatch, receipt):
+    """Run ``do_calibrate`` with the default ``--families`` on a checkpoint
+    whose ``materialize_rss.json`` lists ``receipt`` (no file for ``None``);
+    return the families its two records name."""
+
+    import microcosm.calibrate as calibrate_package
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    args, _ = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE, _STARTED_CODE]
+    )
+    assert args.families == module.DEFAULT_FAMILIES
+    if receipt is not None:
+        (args.checkpoint_dir / "materialize_rss.json").write_text(
+            json.dumps({"soi_mode": "state", "families": receipt})
+        )
+    builds = []
+
+    def record_diagnostics(*a, **k):
+        builds.append(k["build"])
+        return SimpleNamespace(status="available", schema_version=8, sha256="d")
+
+    monkeypatch.setattr(
+        calibrate_package, "write_calibration_diagnostics", record_diagnostics
+    )
+
+    module.do_calibrate(args)
+
+    summary = json.loads((args.checkpoint_dir / "calibration_summary.json").read_text())
+    (build,) = builds
+    return summary["families"], build["families"]
+
+
+def test_calibrate_records_the_families_the_checkpoint_was_materialized_with(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A checkpoint materialized with ``snap,medicaid,soi`` and calibrated
+    with the default ``--families`` records ``snap,medicaid,soi`` in the
+    summary and the diagnostics, and the stage says that its flag differs
+    (microcosm#2055)."""
+
+    module = _load_tool_module()
+
+    recorded = _calibrate_records_families(
+        module, tmp_path, monkeypatch, ["snap", "medicaid", "soi"]
+    )
+
+    assert recorded == ("snap,medicaid,soi", "snap,medicaid,soi")
+    out = capsys.readouterr().out
+    assert "materialized with --families snap,medicaid,soi;" in out
+    assert f"not this run's --families {module.DEFAULT_FAMILIES}" in out
+
+
+def test_calibrate_records_its_own_families_without_a_receipt_that_names_them(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A receipt that lists the flag's families gives the same bytes and no
+    message; a checkpoint with no receipt records this run's flag."""
+
+    module = _load_tool_module()
+    default = module.DEFAULT_FAMILIES
+
+    same = _calibrate_records_families(
+        module, tmp_path / "same", monkeypatch, default.split(",")
+    )
+    absent = _calibrate_records_families(module, tmp_path / "absent", monkeypatch, None)
+
+    assert same == absent == (default, default)
+    assert "materialized with --families" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("now", ["regraded", "refused"])

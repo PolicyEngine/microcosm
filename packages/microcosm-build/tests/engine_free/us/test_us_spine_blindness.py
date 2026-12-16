@@ -397,6 +397,7 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # subject to the all-runtime source-identity scan.
         "asec_census_person_columns.py",
         "asec_checkpoint.py",  # Bounded checkpoint I/O; no population treatment.
+        "asec_household_type.py",  # Native Census code constants; no treatment.
         "asec_pool.py",
         # Pinned ASEC source coordinates and verified fetch; no population
         # treatment. Remains subject to the all-runtime source-identity scan.
@@ -606,6 +607,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "snap_fill_asset_propensity.py",
         "snap_state_take_up.py",
         "snap_take_up.py",
+        # Read-only donor check for the microcosm#1178 Social Security erasure;
+        # resolves operator roles through support_role_series and treats no one.
+        "social_security_erasure_check.py",
         "source_coverage.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
