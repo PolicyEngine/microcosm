@@ -13,10 +13,16 @@ from microcosm.build.us_runtime.population_structure_holdout import (
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
+    SNAP_FILL_INCOME_BAND_EDGES,
     SNAP_FILL_INCOME_COLUMNS,
     measure_snap_fill_asset_propensity,
     snap_bbce_measurement_state_fips,
     us_snap_unit_fill_propensity,
+    us_snap_unit_income_ratio,
+)
+from microcosm.build.us_runtime.support_provenance import (
+    BASE_ASEC_SUPPORT_CHANNEL,
+    PERSON_SUPPORT_CHANNEL_COLUMN,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
@@ -25,6 +31,10 @@ from test_support.microcosm_build.us_batched_target_materialization import (
 )
 
 _CALIFORNIA, _IDAHO, _MICHIGAN = 6, 16, 26
+_REPORTED_INCOME = (
+    *SNAP_FILL_INCOME_COLUMNS,
+    *(f"{name}_reported" for name in SOCIAL_SECURITY_COMPONENTS),
+)
 
 
 def test_engine_asset_limits_give_the_reference_year_states() -> None:
@@ -46,24 +56,45 @@ def test_engine_asset_limits_give_the_reference_year_states() -> None:
     )
 
 
-def _singles() -> Frame:
+def _households() -> Frame:
     # Low-asset controls plus singles who lose BBCE on the resource test.
-    wages = np.r_[0, 5000, 9000, np.arange(10_000, 25_001, 500)]
-    ids = np.arange(1, len(wages) + 1)
-    entities = ("tax_unit", "family", "marital_unit", "spm_unit", "household")
+    units = [
+        *(([42], wage, 0) for wage in (0, 5_000, 9_000)),
+        *(([42], wage, 8_000) for wage in range(10_000, 25_001, 500)),
+        ([70, 68], 20_000, 0),  # Above poverty only with the older head.
+        ([35, 8], 21_300, 0),  # Below poverty with one child.
+        ([40, 9, 7], 52_000, 8_000),  # Above 200% with two children.
+    ]
+    ids = np.arange(1, len(units) + 1)
+    entities = ("tax_unit", "family", "spm_unit", "household")
     tables = {name: pd.DataFrame({f"{name}_id": ids}) for name in entities}
     tables["household"]["state_fips"] = _CALIFORNIA
     tables["spm_unit"]["takes_up_snap_if_eligible"] = True
-    tables["person"] = pd.DataFrame(
-        {
-            "person_id": ids,
-            **{f"person_{name}_id": ids for name in entities},
-            "age": 42,
-            "employment_income_before_lsr": wages,
-            "bank_account_assets": np.where(ids <= 3, 0, 8_000),
-            "stock_assets": 0,
-            "bond_assets": 0,
-        }
+    people = []
+    for unit_id, (ages, wages, bank) in enumerate(units, start=1):
+        head_id = len(people) + 1
+        for age in ages:
+            person_id = len(people) + 1
+            head = person_id == head_id
+            people.append(
+                {
+                    "person_id": person_id,
+                    **{f"person_{name}_id": unit_id for name in entities},
+                    "person_marital_unit_id": head_id if age >= 18 else person_id,
+                    "age": age,
+                    "is_household_head": head,
+                    "is_household_spouse": not head and age >= 18,
+                    PERSON_SUPPORT_CHANNEL_COLUMN: BASE_ASEC_SUPPORT_CHANNEL,
+                    **dict.fromkeys(_REPORTED_INCOME, 0.0),
+                    "employment_income_before_lsr": wages if head else 0,
+                    "bank_account_assets": bank if head else 0,
+                    "stock_assets": 0,
+                    "bond_assets": 0,
+                }
+            )
+    tables["person"] = pd.DataFrame(people)
+    tables["marital_unit"] = pd.DataFrame(
+        {"marital_unit_id": tables["person"]["person_marital_unit_id"].unique()}
     )
     return Frame(
         tables, US_SCHEMA, {"household": Weights(np.ones(len(ids)), WeightKind.DESIGN)}
@@ -103,7 +134,11 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
 
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "PERIOD", 2026)
-    frame = _singles()
+    frame = _households()
+    counts, _ = np.histogram(
+        us_snap_unit_income_ratio(frame), SNAP_FILL_INCOME_BAND_EDGES
+    )
+    assert (counts > 0).all()
     propensity = _joint_table()
     targets = (
         _variable(
@@ -139,8 +174,7 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
             dataset=builder._dataset_from_frame(frame, period_only=True),
             reform=policy,
         )
-        reported = tuple(f"{name}_reported" for name in SOCIAL_SECURITY_COMPONENTS)
-        for column in (*SNAP_FILL_INCOME_COLUMNS, *reported):
+        for column in _REPORTED_INCOME:
             assert sim.tax_benefit_system.variables[column].is_input_variable(), column
         assert (
             sim.tax_benefit_system.parameters(
@@ -156,7 +190,7 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
         # Supply the real computed column as a decoy after constructing the
         # simulation. Neither side may use this income to order recipients.
         inputs = frame.with_columns("spm_unit", spm_unit_net_income=net).with_columns(
-            "person", SPM_SNAPSUB=np.zeros(len(net))
+            "person", SPM_SNAPSUB=0.0
         )
         builder._with_snap_state_take_up_outputs(
             inputs,
@@ -181,9 +215,14 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
         )
         assert stage.us_snap_state_take_up_gate(diagnostics).passed
         flags.append(result.table("spm_unit")["takes_up_snap_if_eligible"].to_numpy())
-        # Negative control on singles. Substituting engine net income for the
-        # only reported input must change a band and therefore a real draw.
-        wrong = inputs.with_columns("person", employment_income_before_lsr=net)
+        # Negative control: replace reported wages with engine net income
+        # exactly once per unit. A change of band must change a real draw.
+        wrong = inputs.with_columns(
+            "person",
+            employment_income_before_lsr=inputs.broadcast("spm_unit_net_income").where(
+                inputs.person["is_household_head"], 0.0
+            ),
+        )
         negative_controls.append(
             source_table(
                 wrong,
