@@ -507,10 +507,10 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     } == {"source_joint_count_calibration"}
     # The US runtime stage functions building their results without copying
     # every table move this digest: the attested us_runtime modules' bytes
-    # change.
+    # change. The PUF donor aging (microcosm#1248) moves it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "efab1c2075936b8d86be4069768d5bde2b7d7fd0c753f404f4a171bd3f48d735"
+        == "3e5ec2c1180907f322745e4658df72ad152f44c4dab7a55a57b8bf0d266ff092"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

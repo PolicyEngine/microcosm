@@ -55,7 +55,8 @@ def load_puf_tax_unit_donor(
             ``donor_aging``.
         facts: The consumer feed's facts, which give the donor's anchors and
             the targets' factors. With ``build_year``, the donor ages to that
-            year (:mod:`~microcosm.build.us_runtime.puf_donor_aging`).
+            year (:mod:`~microcosm.build.us_runtime.puf_donor_aging`). Both
+            are required: the loader never returns an unaged donor.
         build_year: The year the donor ages to.
 
     Returns:
@@ -63,14 +64,16 @@ def load_puf_tax_unit_donor(
 
     Raises:
         ValueError: If the source-year path is absent or its records do not
-            align exactly to the processed PUF IDs and weights, only one of
-            ``facts`` and ``build_year`` is given, or the donor does not carry
-            the levels that its aging declares.
+            align exactly to the processed PUF IDs and weights, ``facts`` or
+            ``build_year`` is missing, or the donor does not carry the levels
+            that its aging declares.
     """
 
-    if (facts is None) != (build_year is None):
+    if facts is None or build_year is None:
         raise ValueError(
-            "The PUF donor's aging needs both the feed facts and the build year."
+            "The PUF donor loader needs both the feed facts and the build year: "
+            "it ages the donor to that year by us/puf_donor_aging.json "
+            "(microcosm#1248)."
         )
     arrays = _read_processed_puf_arrays(Path(processed_puf_h5))
     if source_year_puf_csv is None:
@@ -93,15 +96,11 @@ def load_puf_tax_unit_donor(
         ),
         receipt=schedule_e_receipt,
     )
-    donor_aging = (
-        None
-        if facts is None or build_year is None
-        else prepare_us_puf_donor_aging(
-            facts=facts,
-            build_year=build_year,
-            arrays=arrays,
-            source_year_puf_csv=Path(source_year_puf_csv),
-        )
+    donor_aging = prepare_us_puf_donor_aging(
+        facts=facts,
+        build_year=build_year,
+        arrays=arrays,
+        source_year_puf_csv=Path(source_year_puf_csv),
     )
     donor = puf_tax_unit_donor_from_arrays(
         arrays,

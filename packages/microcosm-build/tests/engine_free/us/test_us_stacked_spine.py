@@ -4127,7 +4127,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 6
+    assert execution["schema_version"] == 7
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4145,6 +4145,11 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
+    # microcosm#1248: schema 7 binds the donor-level pin.
+    assert execution["qrf"]["donor_level_pin"] == (
+        stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
+    )
+    assert execution["qrf"]["donor_level_pin"]["rule"] == "donor_level_per_carrier"
     # microcosm#1258: the S-corp universe-zero doctrine is retired.
     assert execution["doctrines"] == {
         "require_complete_recipient_predictors": True,
@@ -9279,5 +9284,22 @@ def test_primary_execution_binding_carries_the_recipient_share_bound() -> None:
 
     missing = deepcopy(binding)
     missing["qrf"].pop("recipient_share_bound")
+    with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
+        _validate_primary_execution_binding(missing)
+
+
+def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
+    # microcosm#1248: a pool finalized without the pin, or with another pin,
+    # does not pass the late-resource check.
+    binding = _primary_execution_binding()
+    _validate_primary_execution_binding(binding)
+
+    changed = deepcopy(binding)
+    changed["qrf"]["donor_level_pin"]["level"] = "weighted_amount_per_weight"
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(changed)
+
+    missing = deepcopy(binding)
+    missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)
