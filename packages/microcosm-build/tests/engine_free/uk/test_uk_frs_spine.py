@@ -5491,6 +5491,7 @@ def test_e8_manifest_seeds_all_reach_the_build_sidecar_harvester() -> None:
     assert declared["property_components"] == {"allocate_property_rental_income:tie": 0}
     assert declared["spi_income_band_donors"] == {"spi_income_band_donor_draw": 3}
     assert declared["hmrc_spi_income_spine"]["spi_income_band_donor_leaf_draw"] == 44
+    assert declared["state_pension_split"] == {"state_pension_flat_share": 0}
     assert declared["hmrc_cgt_gains_spine"] == {"within_band_draws": 552}
     # The residential flag is carried as weight by cgt_residential_split
     # (microcosm#1063), which seeds nothing; only the BADR draw remains.

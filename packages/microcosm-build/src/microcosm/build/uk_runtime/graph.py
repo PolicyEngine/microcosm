@@ -39,6 +39,7 @@ from .atomic_area_conditioning import SUPPORT_CHANNEL_BRANCH, UK_SPINE_AREA_COLU
 from .atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
 from .household_lineage import UK_COPY_LINEAGE
 from .national_sampling import UK_SAMPLE_SEED_DEFAULT
+from .state_pension_split import STATE_PENSION_SPLIT_TYPE
 
 __all__ = [
     "UK_SPINE_ASSEMBLED_FINAL_STAGE",
@@ -180,8 +181,9 @@ _READER_ISOLATION_BOUNDARIES = frozenset(
         "frs_education_grant_split",
         # The company cars carve their benefits out of the tape rows' pay, and
         # take their UC gainful self-employment again on it, right after the
-        # open-surface SPI income stage, which would otherwise bind the cells
-        # they rewrite (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
+        # open-surface SPI income and State Pension split stages. Those stages
+        # would otherwise bind the cells company cars rewrites
+        # (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
         "company_cars",
         # The SPI income stage rewrites the root income and report cells right
         # after the open-surface SPI copies' area stage, which would otherwise
@@ -892,6 +894,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # One engine materialization of private-school attendance over the whole
     # frame at its weights: an open surface (microcosm#1095).
     "private_school_attendance": None,
+    # The State Pension reader materialises its inputs on the whole frame.
+    "state_pension_split": None,
     # Two engine materializations of the company car and car fuel benefits
     # over the whole frame: one the stage carves out of the tape rows' pay, and
     # one on its output to check the carve-out. An open surface
@@ -1706,6 +1710,11 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
     ),
     "uc_new_claimant_draw": (
         _Cell("benunit", "uc_new_claimant_health_element_draw", "float64"),
+    ),
+    "state_pension_split": (
+        _Cell("person", "state_pension_flat_share", "float64"),
+        _Cell("person", "state_pension_addon_weekly_base", "float64"),
+        _Cell("person", STATE_PENSION_SPLIT_TYPE, "string"),
     ),
     "company_cars": (
         _Cell("person", "company_car_list_price", "float64"),

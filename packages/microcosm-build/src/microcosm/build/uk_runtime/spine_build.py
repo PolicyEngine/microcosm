@@ -240,6 +240,9 @@ from microcosm.build.uk_runtime.rowwise_staging import (
     close_run_blocked,
     confirm_final_commit,
 )
+from microcosm.build.uk_runtime.rules_engine_provenance import (
+    rules_engine_provenance as _rules_engine_provenance,
+)
 from microcosm.build.uk_runtime.salary_sacrifice import UKSalarySacrificeStageTransform
 from microcosm.build.uk_runtime.spi_band_donors import (
     UKSPIIncomeBandDonorStageTransform,
@@ -284,6 +287,9 @@ from microcosm.build.uk_runtime.spine_memory_floor import (
 from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
 from microcosm.build.uk_runtime.spine_private_rent import UKPrivateRentStageTransform
 from microcosm.build.uk_runtime.staging import UK_STAGING_REPOSITORY
+from microcosm.build.uk_runtime.state_pension_split_stage import (
+    UKStatePensionSplitStageTransform,
+)
 from microcosm.build.uk_runtime.student_loans import UKStudentLoansStageTransform
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
@@ -1491,70 +1497,6 @@ def _rules_engine_record(engine: object, frame) -> dict[str, object]:
     return record
 
 
-def _rules_engine_provenance() -> dict[str, object]:
-    try:
-        version = metadata.version("policyengine-uk")
-    except metadata.PackageNotFoundError:
-        return {"package": "policyengine-uk", "version": "unavailable"}
-    provenance: dict[str, object] = {"package": "policyengine-uk", "version": version}
-    direct_install = _direct_install("policyengine-uk")
-    if direct_install is not None:
-        # A release installed from an index writes no direct_url.json
-        # (PEP 610), so its provenance, and the engine identity hashed from
-        # it, stay as they were.
-        provenance["direct_install"] = direct_install
-    return provenance
-
-
-def _direct_install(package: str) -> dict[str, object] | None:
-    """What PEP 610's ``direct_url.json`` records of a URL install, or None.
-
-    A git install of an engine pull request carries a release's version
-    string, so only this tells the two apart: it names the commit. An archive
-    is named by every hash its record holds, whatever the algorithm, and one
-    that records no hash is refused, since nothing would tell it from another
-    archive. URLs are left out, so no local path reaches a build or release
-    record.
-    """
-    try:
-        text = metadata.distribution(package).read_text("direct_url.json")
-    except metadata.PackageNotFoundError:
-        return None
-    if not text:
-        return None
-    record = json.loads(text)
-    vcs = record.get("vcs_info")
-    if isinstance(vcs, Mapping):
-        return {
-            "kind": "vcs",
-            "vcs": str(vcs.get("vcs", "")),
-            "commit_id": str(vcs.get("commit_id", "")),
-        }
-    archive = record.get("archive_info")
-    if isinstance(archive, Mapping):
-        listed = archive.get("hashes")
-        hashes = (
-            {str(name): str(value) for name, value in listed.items()}
-            if isinstance(listed, Mapping)
-            else {}
-        )
-        legacy = archive.get("hash")
-        if isinstance(legacy, str) and "=" in legacy:
-            name, value = legacy.split("=", 1)
-            hashes.setdefault(name, value)
-        if not hashes:
-            raise ValueError(
-                f"{package} was installed from an archive whose direct_url.json "
-                "records no hash, so no engine identity can tell it from another "
-                "archive: install a release, or an archive with a recorded hash."
-            )
-        return {"kind": "archive", "hashes": dict(sorted(hashes.items()))}
-    directory = record.get("dir_info")
-    if isinstance(directory, Mapping):
-        return {"kind": "dir", "editable": bool(directory.get("editable", False))}
-    return {"kind": "unrecognised"}
-
-
 def _declared_seeds(stages) -> dict[str, dict[str, int]]:
     declared: dict[str, dict[str, int]] = {}
     for stage in stages:
@@ -1615,6 +1557,7 @@ def _declared_seeds(stages) -> dict[str, dict[str, int]]:
                 elif operation.kind == "draw_capital_gains_prior_from_banded_quantiles":
                     stage_seeds[str(operation.parameters["salt"])] = seed
                 elif operation.kind in (
+                    "split_reported_state_pension",
                     "stack_income_band_donor_households",
                     "resample_band_donor_leaves",
                     "level_tv_licence_holding",
@@ -2814,6 +2757,10 @@ def prepare_uk_spine_execution(
                 was_tab_path=sources["was"],
                 was_person_tab_path=sources["was_person"],
             )
+        )
+    if "state_pension_split" in stage_names:
+        implementations["state_pension_split"] = UKStatePensionSplitStageTransform(
+            stage=stages_by_name["state_pension_split"], engine=engine
         )
     if "company_cars" in stage_names:
         implementations["company_cars"] = _GraphSourceTransform(

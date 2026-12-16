@@ -114,6 +114,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
     uk_named_target_fit_gate,
+    uk_state_pension_copy_lineage_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -362,6 +363,12 @@ def _stage_health_evidence(
     if not isinstance(evidence_by_stage, Mapping):
         raise TypeError("stage_evidence must map stage names to receipt payloads.")
     return {stage: evidence_by_stage.get(stage)}
+
+
+def _evaluate_state_pension_copy_lineage(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return uk_state_pension_copy_lineage_gate(context.frame.table("person"))
 
 
 def _evaluate_nonnegative_columns(
@@ -2393,6 +2400,10 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         frame_predicate=_stage_health_requires_frame,
         evidence=_stage_health_evidence,
     ),
+    "state_pension_copy_lineage": UKGateBinding(
+        name="state_pension_copy_lineage",
+        evaluator=_evaluate_state_pension_copy_lineage,
+    ),
     "nonnegative_columns": UKGateBinding(
         name="nonnegative_columns",
         evaluator=_evaluate_nonnegative_columns,
@@ -2652,6 +2663,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.spine_council_tax",
     "microcosm.build.uk_runtime.spine_geography",
     "microcosm.build.uk_runtime.stage_health",
+    "microcosm.build.uk_runtime.state_pension_split",
     "microcosm.build.uk_runtime.support_channel_names",
     "microcosm.build.uk_runtime.take_up_contract",
     "microcosm.build.uk_runtime.tenure_constants",

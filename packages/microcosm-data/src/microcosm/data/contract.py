@@ -723,13 +723,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "03f7d6f6cf95566c3e30c6874d567927acb3f5bf24398861c6f639931ba870a3"
+    "2fd9e32f335f9e51439b5cf99a6759f50a2034528d799ec4fb5ae2d8dd6e8e11"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "068f428159600b423fb53e6568005cbb6fbb3185b29cea1278fc0a32c787653a"
+    "7870d0c339084337ee793949d8fb5e1fbe65bfdb1bed37871936d458b853a9ee"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "96a8f4392140ee2524d74e1c614b55f69980d95a6e4651a35b978c6ba65adba6"
+    "1158a3c064e6211dd630547bd726423774f1c3ff6858c3bbb943728e4606906f"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -863,6 +863,7 @@ _UK_GATE_BATTERY_ENTRY_GATES = {
     "uk_weight_ess": ("weight_ess", "terminal"),
     "uk_weight_ratio": ("weight_ratio", "terminal"),
     "uk_weights_audit": ("weights_audit", "terminal"),
+    "uk_state_pension_copy_lineage": ("state_pension_copy_lineage", "terminal"),
     "uk_nonnegative_columns": ("nonnegative_columns", "terminal"),
     "uk_uc_capital_coherence": ("column_implication", "terminal"),
     "uk_support": ("support", "terminal"),
@@ -1348,6 +1349,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
             "uk_ledger_compile_parity_incumbent_2025",
             "uk_ledger_compile_parity_local_incumbent_2025",
             "uk_target_surface_local_default_2025",
+            "uk_state_pension_copy_lineage",
             "uk_nonnegative_columns",
             "uk_uc_capital_coherence",
             "uk_uc_deduction_combination_enum_domain",
@@ -1384,10 +1386,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "0b3f74c90ce3fd9468eaad397bb71260050e63576c0dc517e69ad260027ff91d"
+            "d93491773a72b7bce6a476f3d13b03433601289bca377b1b9051e02ab4e2727f"
         ),
         "policy_sha256": (
-            "f6f0c45cafe802882b176ee3f93c609beeeef76c8b6ea0d1ab3f24ceb356a64f"
+            "40ef60553023c8451170bf513328ed50e47ef4c28738907ebe58e816570f6213"
         ),
     },
 }

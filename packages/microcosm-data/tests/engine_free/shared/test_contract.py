@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "03f7d6f6cf95566c3e30c6874d567927acb3f5bf24398861c6f639931ba870a3"
+    "2fd9e32f335f9e51439b5cf99a6759f50a2034528d799ec4fb5ae2d8dd6e8e11"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "068f428159600b423fb53e6568005cbb6fbb3185b29cea1278fc0a32c787653a"
+    "7870d0c339084337ee793949d8fb5e1fbe65bfdb1bed37871936d458b853a9ee"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "96a8f4392140ee2524d74e1c614b55f69980d95a6e4651a35b978c6ba65adba6"
+    "1158a3c064e6211dd630547bd726423774f1c3ff6858c3bbb943728e4606906f"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -405,6 +405,11 @@ UK_GATE_BATTERY_ENTRIES = {
         "nonnegative_columns",
         "terminal",
         "nonnegative_columns",
+    ),
+    "uk_state_pension_copy_lineage": (
+        "state_pension_copy_lineage",
+        "terminal",
+        "state_pension_copy_lineage",
     ),
     "uk_uc_capital_coherence": (
         "column_implication",
@@ -1034,6 +1039,25 @@ def _terminal_weight_summary() -> dict:
 
 
 def _terminal_gate_details(name: str) -> dict:
+    if name == "state_pension_copy_lineage":
+        from microcosm.build.uk_runtime.state_pension_split import (
+            STATE_PENSION_SPLIT_COLUMNS,
+        )
+
+        return {
+            "person_rows": UK_RECORD_COUNT,
+            "lineage_keys": UK_RECORD_COUNT,
+            "changed_lineage_keys_by_column": dict.fromkeys(
+                (
+                    *STATE_PENSION_SPLIT_COLUMNS,
+                    "state_pension_reported",
+                    "age",
+                    "gender",
+                    "months_since_last_birthday",
+                ),
+                0,
+            ),
+        }
     if name == "uk_release_input_coverage":
         return {
             "required_columns": 1,

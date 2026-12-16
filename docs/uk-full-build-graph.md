@@ -94,13 +94,30 @@ The national line builds only on a geography-first spine of one geographic clone
 
 ## Graph owners and shared contracts
 
-The spine graph is the 68-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
+The spine graph is the 69-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
 
 The roster is clone-first (microcosm#931). The stages up to `frs_annual_income_spells` run on the survey households. `frs_year_aging` then moves a pooled frame's older FRS years to the anchor year's money, a one-year frame passing through unchanged, and `scottish_council_tax_level` levels Scotland's council tax bills once to the Scottish liability (microcosm#1765). `geographic_expand` then gives every household K geographic clones, each with an equal share of its design weight, and `geographic_identity` keys each clone. Every later stage runs on the clones; [Geography assignment](geography-assignment.md#the-uk-spine) gives the area stages in order. K is a parameter of `geographic_expand`'s graph node: it enters that node's key and every later one, never a stage contract.
 
+After SPI income and before company cars, `state_pension_split` stores
+three person inputs for the survey year. The engine supplies the share of
+the full weekly rate (`state_pension_flat_share`), the weekly CPI-linked
+amount in pounds (`state_pension_addon_weekly_base`) and the type used
+to fit them (`state_pension_split_type`, one of `NONE`, `BASIC` or `NEW`).
+At s = 1 the stage preserves the engine's default cap split. Projected
+amounts can differ by float32 rounding. The terminal gate checks that
+copies within a lineage agree on all three inputs, the report, age,
+gender and months since last birthday.
+
+Undated reforms can change the data-year rules. To keep the fitted split
+for 2024 data, start the reform after the data year with an explicit range
+such as `2026-01-01.2100-12-31`. If a later policyengine-uk changes its
+type rules, people whose type changes get the default split, with a warning.
+People whose type and report still match keep the supplied split.
+A stored or reformed component overrides the split for that year.
+
 | Operation | Graph owner |
 | --- | --- |
-| Raw FRS and donor preparation, enrichment, support channels | The 65 UK spine stage nodes and their declared composite operations |
+| Raw FRS and donor preparation, enrichment, support channels | The 69 UK spine stage nodes and their declared composite operations |
 | Geographic clones and their keys | spine stages `geographic_expand`, `geographic_identity` |
 | Each clone's atomic area, engine local authority, fuel-relief flag and BRMA, and each SPI copy's own area | spine stages `atomic_area_assign`, `local_authority`, `rfdr`, `area_brma`, `spi_copy_areas` |
 | Private rents off the BRMA's list, council tax at the drawn local authority, and England and Wales home values off the constituency's knots | spine stages `private_rent`, `council_tax_localise`, and `was_wealth`'s `localise_main_residence_value` |

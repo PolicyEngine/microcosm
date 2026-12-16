@@ -12,6 +12,7 @@ from microcosm.build.uk_runtime.graph_terminal import (
     register_uk_terminal_kernels,
     validate_uk_export,
 )
+from microcosm.build.uk_runtime.state_pension_split import STATE_PENSION_SPLIT_TYPE
 from microcosm.build.uk_runtime.weight_year import (
     UK_WEIGHT_YEAR_MASS_REASON,
     uk_weight_projection_factor,
@@ -20,6 +21,10 @@ from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_graph_terminal import _frame
 from test_support.microcosm_build.uk_hierarchy_fixtures import (
     uk_fixture_hierarchy,
+)
+from test_support.microcosm_build.uk_state_pension_split import (
+    split_spine_provenance,
+    without_state_pension,
 )
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
@@ -229,7 +234,10 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
 ):
     import json
 
+    from microcosm.build.uk_runtime.graph_build import SPINE_PROVENANCE_TYPE
     from microcosm.graph import (
+        ArtifactInput,
+        ArtifactOutput,
         Capabilities,
         ContentStore,
         Determinism,
@@ -254,9 +262,12 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
         )
 
         def run(self, context):
-            return KernelResult(frame=_frame())
+            return KernelResult(
+                frame=frame,
+                artifacts={"spine_provenance": split_spine_provenance(frame)},
+            )
 
-    frame = _frame()
+    frame = without_state_pension(_frame())
     identifiers = {
         "person_id",
         "benunit_id",
@@ -275,6 +286,9 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
                 kernel=Create.ref,
                 structural=StructuralDelta.CREATE,
                 sources=("fixture",),
+                artifact_outputs=(
+                    ArtifactOutput("spine_provenance", SPINE_PROVENANCE_TYPE),
+                ),
                 outputs=tuple(
                     Owned(entity, column, str(table[column].dtype))
                     for entity in frame.entities
@@ -288,6 +302,11 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
     graph = add_uk_export_preparation(
         graph,
         population="root",
+        artifact_inputs=(
+            ArtifactInput(
+                "spine_provenance", "root", "spine_provenance", SPINE_PROVENANCE_TYPE
+            ),
+        ),
         bindings={"pool_replicates": 1, "dataset_households": 2, "target_scope": "all"},
         solve_year=2025,
     )
@@ -975,6 +994,18 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
 
     original = _frame()
     tables = {entity: original.table(entity).copy() for entity in original.entities}
+    tables["person"] = tables["person"].assign(
+        person_source_id=[1, 2],
+        person_support_channel="frs",
+        person_support_clone_index=0,
+        state_pension_reported=0.0,
+        state_pension_flat_share=0.0,
+        state_pension_addon_weekly_base=0.0,
+        **{STATE_PENSION_SPLIT_TYPE: "NONE"},
+        age=66,
+        gender="MALE",
+        months_since_last_birthday=3.0,
+    )
     tables["household"]["source_household_id"] = [1, 2]
     tables["household"]["household_is_spi_synthetic"] = False
     tables["household"]["household_is_capital_gains_clone"] = False
@@ -1241,6 +1272,13 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     stored = _run_final_gate_kernel(monkeypatch)
     phase, _ = decode_full_gate_report(stored.artifacts["gate_report"])
     assert phase.phase == "terminal"
+    gate = next(
+        outcome
+        for outcome in phase.outcomes
+        if outcome.entry.id == "uk_state_pension_copy_lineage"
+    )
+    assert gate.status.value == "passed"
+    assert gate.result.details["lineage_keys"] == 2
     document = json.loads(stored.artifacts["calibration_diagnostics"])
     assert document["uk_diagnostics"]["rotated_holdout"]["method"] == "rotated_folds"
     assert document["uk_diagnostics"]["rotated_holdout"]["worst_holdout_loss"] == 0.15

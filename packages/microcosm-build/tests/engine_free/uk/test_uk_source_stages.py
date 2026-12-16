@@ -91,8 +91,9 @@ E7_STAGE_NAMES = [
     "spi_support_channel",
     "spi_income_band_donors",
     "hmrc_spi_income_spine",
-    # The company cars carve their benefits out of SPI-channel pay right after
-    # the income stage writes it, so every later stage reads pay without them
+    "state_pension_split",
+    # The company cars carve their benefits out of SPI-channel pay after
+    # the pension split, so every later stage reads pay without them
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316).
     "company_cars",
     # The employment shell redraws the drawn rows' occupation from that carved
@@ -532,6 +533,7 @@ class TestUKSourceStagesManifest:
                     "pip_points": _identity,
                     "trading_allowance_receipts": _identity,
                     "uc_new_claimant_draw": _identity,
+                    "state_pension_split": _identity,
                     "company_cars": _identity,
                     "spi_employment_shell": _identity,
                     "aps_occupation": _identity,

@@ -148,6 +148,7 @@ from . import (
     release_input_coverage,
     rfdr_area_layer,
     rowwise_geography,
+    rules_engine_provenance,
     spi_band_donors,
     spi_housing_council_tax,
     spi_income,
@@ -156,6 +157,7 @@ from . import (
     spine_council_tax,
     spine_geography,
     stage_health,
+    state_pension_split,
     support_channel_names,
     support_clip,
     take_up_contract,
@@ -262,6 +264,7 @@ _STAGE_MODULES = {
     "pip_points": "pip_points",
     "trading_allowance_receipts": "trading_allowance_receipts",
     "uc_new_claimant_draw": "uc_new_claimant_draw",
+    "state_pension_split": "state_pension_split_stage",
     "company_cars": "company_cars",
     "childcare_copy_take_up": "childcare_copy_take_up",
     "age_tail": "age_tail",
@@ -1204,6 +1207,16 @@ _STAGE_HELPER_MODULES = {
         receipt_counts,
         stochastic_assignment,
     ),
+    "state_pension_split": (
+        *_ENGINE_STAGE_MODULES,
+        frs_release,
+        weekly_annualisation,
+        stochastic_assignment,
+        state_pension_split,
+        rules_engine_provenance,
+        spi_support,
+        terminal_gates,
+    ),
     # The company cars read their carriers' names and codes from frs_spine,
     # HMRC's company car tables through their typed loader, the engine's CPI
     # index and contribution cap, the SPI channel's EPB and tape-row flag, and
@@ -1357,6 +1370,7 @@ _COUNTING_STAGES = frozenset(
         "spi_employment_shell",
         "aps_occupation",
         "uc_limited_capability",
+        "state_pension_split",
         "uc_housing_costs_claim",
         "pip_points",
         # The CGT stages bind cgt_imputation, whose gains spine gives a band's
@@ -1758,6 +1772,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
         UKSPICopyAreasStageTransform,
     )
     from .spine_private_rent import UKPrivateRentStageTransform
+    from .state_pension_split_stage import UKStatePensionSplitStageTransform
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
@@ -2114,6 +2129,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "uc_new_claimant_draw": UKUCNewClaimantDrawStageTransform(
                 stage=stages["uc_new_claimant_draw"], engine=engine
+            ),
+            "state_pension_split": UKStatePensionSplitStageTransform(
+                stage=stages["state_pension_split"], engine=engine
             ),
             "company_cars": UKCompanyCarsStageTransform(
                 stage=stages["company_cars"],

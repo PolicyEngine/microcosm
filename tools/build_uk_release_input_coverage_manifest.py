@@ -1054,6 +1054,10 @@ def build_manifest(
                 stage_name="uc_limited_capability",
                 candidate_source=candidate_source,
             ),
+            "state_pension_split": _source_stage_family_coverage_contract(
+                stage_name="state_pension_split",
+                candidate_source=candidate_source,
+            ),
             # B1 of microcosm#1710: the housing costs element claim flag, from
             # DWP's award statement on linked claims.
             "uc_housing_costs_claim": _source_stage_family_coverage_contract(

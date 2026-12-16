@@ -50,7 +50,7 @@ from microcosm.graph.canonical import canonical_json
 from microcosm.graph.codecs import SOURCE_CODECS
 
 from ..artifact_files import file_artifact
-from . import geography_ladder, national_frame, weight_year
+from . import geography_ladder, national_frame, state_pension_split, weight_year
 from .atomic_area_support import uk_area_code_frames, without_uk_native_alias_columns
 from .dataset_size import UK_SIZE_L2_PARAM_KEYS
 from .geographic_clones import ARTIFACT_CLONE_INDEX_COLUMN, ladder_clone_index_column
@@ -358,7 +358,7 @@ class UKExportPrepareKernel(KernelBase):
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gates
+        from .. import gates, stage_evidence
         from . import (
             atomic_area_support,
             geographic_clones,
@@ -385,6 +385,8 @@ class UKExportPrepareKernel(KernelBase):
             national_frame,
             geography_ladder,
             weight_year,
+            state_pension_split,
+            stage_evidence,
             gates,
             atomic_area_support,
             graph_population,
@@ -410,8 +412,23 @@ class UKExportPrepareKernel(KernelBase):
         bindings["artifacts"] = {
             name: value.key for name, value in context.artifacts.items()
         }
+        frame = context_frame(context)
+        receipt = None
+        if "state_pension_split" in context.artifacts:
+            from .. import stage_evidence
+
+            receipt = stage_evidence.decode_stage_evidence(
+                context.artifacts["state_pension_split"].payload,
+                stage="state_pension_split",
+            )["evidence"]
+        elif "spine_provenance" in context.artifacts:
+            provenance = json.loads(context.artifacts["spine_provenance"].payload)
+            receipt = provenance.get("stage_evidence", {}).get("state_pension_split")
+        state_pension_split.check_state_pension_export(
+            frame.table("person"), receipt, uk_time_period(frame)
+        )
         descriptor = describe_uk_export(
-            context_frame(context),
+            frame,
             bindings=bindings,
             solve_year=int(context.params["solve_year"]),
         )
@@ -537,6 +554,17 @@ def add_uk_export_preparation(
     solve_year: int,
     artifact_inputs: tuple[ArtifactInput, ...] = (),
 ) -> Graph:
+    from ..stage_evidence import STAGE_EVIDENCE_TYPE
+
+    if any(node.id == "state_pension_split" for node in graph.nodes):
+        artifact_inputs += (
+            ArtifactInput(
+                "state_pension_split",
+                "state_pension_split",
+                "stage_evidence",
+                STAGE_EVIDENCE_TYPE,
+            ),
+        )
     node = Node(
         id="uk.full.export.prepare",
         kernel=UKExportPrepareKernel.ref,

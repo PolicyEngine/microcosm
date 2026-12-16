@@ -215,6 +215,9 @@ from microcosm.build.uk_runtime.spine_geography import (
     UKSPICopyAreasStageTransform,
 )
 from microcosm.build.uk_runtime.spine_private_rent import UKPrivateRentStageTransform
+from microcosm.build.uk_runtime.state_pension_split_stage import (
+    UKStatePensionSplitStageTransform,
+)
 from microcosm.build.uk_runtime.student_loans import UKStudentLoansStageTransform
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
@@ -276,7 +279,8 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: ages a pooled frame's older FRS years before the clones, makes it 66, and
 #: scottish_council_tax_level, which levels Scotland's bills once after it,
 #: 67 (microcosm#1765).
-UK_FIXTURE_STAGE_COUNT = 68
+#: tv_licence_holding and state_pension_split bring it to 69.
+UK_FIXTURE_STAGE_COUNT = 69
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
@@ -2570,6 +2574,9 @@ def _build_implementations(
         "trading_allowance_receipts": UKTradingAllowanceReceiptsStageTransform(
             stage=stages["trading_allowance_receipts"]
         ),
+        "state_pension_split": UKStatePensionSplitStageTransform(
+            stage=stages["state_pension_split"], engine=engine
+        ),
         "company_cars": UKCompanyCarsStageTransform(
             stage=stages["company_cars"],
             engine=engine,
@@ -2822,6 +2829,11 @@ def legacy_oracle_identity(fixture: Path) -> str:
     return uk_frame_content_identity(legacy_oracle_frame(fixture))
 
 
+def _write_graph(output: Path) -> None:
+    graph = uk_spine_graph(geographic_clones=_GEOGRAPHIC_CLONES)
+    (output / "uk_spine.json").write_text(graph_to_json(graph) + "\n", encoding="utf-8")
+
+
 def generate(output: Path) -> None:
     """Write all deterministic H2 artifacts beneath ``output``."""
 
@@ -2998,8 +3010,7 @@ def generate(output: Path) -> None:
     }
     _write_json(sources / "fixture.json", descriptor)
 
-    graph = uk_spine_graph(geographic_clones=_GEOGRAPHIC_CLONES)
-    (output / "uk_spine.json").write_text(graph_to_json(graph) + "\n", encoding="utf-8")
+    _write_graph(output)
     # Reported, never pinned: the identity is machine-specific (see
     # ``legacy_oracle_identity``), so the acceptance test computes it live.
     print(

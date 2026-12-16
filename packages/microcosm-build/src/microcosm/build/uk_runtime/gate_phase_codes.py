@@ -216,13 +216,13 @@ def uk_terminal_only_code_hash() -> str:
     ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
     line, whose problem kernel hashes it. ``calibration_run`` and
     ``release_certification`` re-solve only on a bound spine, whose kernel
-    hashes both, and nine that upstream of the solve only the spine's stage
+    hashes both, and ten that upstream of the solve only the spine's stage
     and gate nodes hash re-solve only in the in-graph build
     (``donor_uprating``, ``etb_services``, ``etb_vat``, ``frs_take_up``,
     ``hmrc_capital_gains``, ``household_lineage``, ``source_lineage``,
-    ``take_up_contract``, ``uc_capital_coherence``). That is the terminal
-    branch of the full gate kernel's run, and what the terminal gates compute
-    through beyond the preflight's:
+    ``state_pension_split``, ``take_up_contract``, ``uc_capital_coherence``).
+    That is the terminal branch of the full gate kernel's run, and what
+    the terminal gates compute through beyond the preflight's:
 
     - the high-value homes evidence, on the calibrated pool alone
       (``high_value_home_gates``, with the tenure categories behind its
@@ -263,6 +263,7 @@ def uk_terminal_only_code_hash() -> str:
       chronicle feed and its schema epochs), the take-up signal
       (``frs_take_up``, ``take_up_contract``, ``dfe_spring_term``), the
       column implication's property shares (``uc_capital_coherence``), the
+      State Pension copy columns (``state_pension_split``), the
       nonnegative columns (``source_runtime``) and the geography ladder
       (``rowwise_geography``).
 
@@ -305,6 +306,7 @@ def uk_terminal_only_code_hash() -> str:
         release_certification,
         rowwise_geography,
         source_runtime,
+        state_pension_split,
         support_floor,
         take_up_contract,
         tenure_constants,
@@ -351,6 +353,7 @@ def uk_terminal_only_code_hash() -> str:
         uc_capital_coherence,
         tenure_constants,
         source_runtime,
+        state_pension_split,
         local_authority_input,
         ledger_fact_vendoring,
         chronicle_feed,

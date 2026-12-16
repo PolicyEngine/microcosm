@@ -145,6 +145,7 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
         "measurement_prefit",
         "named_target_fit",
         "nonconstant_columns",
+        "state_pension_copy_lineage",
         "nonnegative_columns",
         "parity",
         "per_family_fit",

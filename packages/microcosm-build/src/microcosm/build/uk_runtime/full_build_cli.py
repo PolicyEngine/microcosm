@@ -1692,6 +1692,7 @@ def prepare_full_build(
                 "gate_report",
                 FULL_GATE_REPORT_TYPE,
             ),
+            *((provenance,) if provenance is not None else ()),
         ),
     )
     if getattr(args, "inspection_export", False):
@@ -3335,6 +3336,23 @@ def execute_national_build(
     return status
 
 
+def _write_national_candidate(frame, provenance, solve_year, path):
+    from .national_frame import uk_time_period
+    from .state_pension_split import check_state_pension_export
+
+    check_state_pension_export(
+        frame.table("person"),
+        provenance.get("stage_evidence", {}).get("state_pension_split"),
+        uk_time_period(frame),
+    )
+    write_uk_national_frame(
+        uk_dataset_year_frame(
+            uk_release_export_frame(frame, line="national"), solve_year=solve_year
+        ),
+        path,
+    )
+
+
 def _execute_national_build(
     prepared: PreparedUKNationalBuild,
     args: argparse.Namespace,
@@ -3651,12 +3669,7 @@ def _execute_national_build(
     # projection returns the solved weights at the solve year (microcosm#796
     # A19); the solve, its gates and its evidence keep the solved weights.
     solve_year = int(registry_document["calibration_year"])
-    write_uk_national_frame(
-        uk_dataset_year_frame(
-            uk_release_export_frame(frame, line="national"), solve_year=solve_year
-        ),
-        paths["dataset"],
-    )
+    _write_national_candidate(frame, spine_provenance, solve_year, paths["dataset"])
     if state is not None:
         append_phase(state, "staging_h5_written")
     stage(

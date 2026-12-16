@@ -80,7 +80,8 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # regional_home_values, microcosm#1319 carers_allowance_take_up, the
     # copies' childcare re-draw childcare_copy_take_up, and microcosm#1334
     # uc_take_up and frs_annual_income_spells; microcosm#1428 the last stage,
-    # trading_allowance_receipts; and company_cars after hmrc_spi_income_spine
+    # trading_allowance_receipts, and state_pension_split after
+    # hmrc_spi_income_spine, then company_cars
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316); and microcosm#1490
     # spi_employment_shell after company_cars, then aps_occupation; and
     # microcosm#1095 (P1) pip_points just before trading_allowance_receipts,
@@ -100,7 +101,7 @@ def test_uk_spine_graph_contains_every_manifest_stage() -> None:
     # frs_year_aging after frs_annual_income_spells, and
     # scottish_council_tax_level after it; and microcosm#2040
     # tv_licence_holding just after pension_credit_take_up.
-    assert len(expected) == 68
+    assert len(expected) == 69
     assert "frs_brma" not in expected
     assert "regional_home_values" not in expected
     assert {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.isdisjoint(expected)
@@ -153,6 +154,15 @@ def test_uk_spine_compile_order_is_derived_from_declared_inputs() -> None:
     assert "high_value_home_support" in compiled.predecessors["property_components"]
     assert "property_components" in compiled.predecessors["lcfs_consumption"]
     assert "spi_support_channel" in compiled.predecessors["spi_income_band_donors"]
+    slot = expected.index("state_pension_split")
+    assert expected[slot - 1 : slot + 2] == (
+        "hmrc_spi_income_spine",
+        "state_pension_split",
+        "company_cars",
+    )
+    assert "hmrc_spi_income_spine" in compiled.predecessors["state_pension_split"]
+    assert "state_pension_split" in compiled.predecessors["company_cars.boundary"]
+    assert "company_cars.boundary" in compiled.predecessors["company_cars"]
     # The SPI income stage opens its own version after the band donors; the
     # SPI copies' areas follow the housing shell, whose drawn band they are
     # drawn by, and the private rents open their own version after them
@@ -496,6 +506,7 @@ _SPI_COPY_ID_STAGES = frozenset({"spi_support_channel", "spi_income_band_donors"
 _COPY_ID_TABLE_NAME_ONLY_STAGES = frozenset(
     {
         "company_cars",
+        "state_pension_split",
         "etb_services",
         "etb_vat",
         "isa_subscriptions",
@@ -1037,6 +1048,7 @@ def test_every_stage_that_calls_the_engine_binds_the_engine_modules() -> None:
         "uc_take_up",
         "private_school_attendance",
         "company_cars",
+        "state_pension_split",
     } <= calling
     # The exception is still one: it takes the engine and never calls it.
     assert _ENGINE_TAKEN_FOR_ITS_COUNTRY_ONLY <= taking - calling

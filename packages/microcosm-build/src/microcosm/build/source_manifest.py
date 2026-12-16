@@ -67,6 +67,8 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "assign_trading_allowance_receipts",
         # B1 of microcosm#1710: DWP's admin-linked UC housing element status.
         "assign_uc_housing_claim_from_admin_status",
+        # The survey-year State Pension split and the type it was fitted to.
+        "split_reported_state_pension",
         # microcosm#1095 (Y1): DWP's admin-linked UC limited capability status.
         "assign_uc_limited_capability_from_admin_status",
         # microcosm#1095: UC's new-claimant health element draw, by claim recency.

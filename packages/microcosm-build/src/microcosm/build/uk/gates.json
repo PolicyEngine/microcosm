@@ -1416,6 +1416,14 @@
       "notes": "Every UK source-stage column declared in source_stages.json nonnegative_outputs must be finite and non-negative on the terminal frame; this makes the shared nonnegative column gate live for UK."
     },
     {
+      "id": "uk_state_pension_copy_lineage",
+      "gate": "state_pension_copy_lineage",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "The State Pension share, weekly add-on, fitted type, report, age, gender and months since last birthday must agree within each SPI lineage key. Geographic and SPI copies already have their own keys when the split is fitted."
+    },
+    {
       "id": "uk_uc_capital_coherence",
       "gate": "column_implication",
       "phase": "terminal",
@@ -1546,6 +1554,9 @@
           "person.cares_for_severely_disabled_person",
           "benunit.uc_new_claimant_health_element_draw",
           "benunit.would_claim_uc_housing_costs_element",
+          "person.state_pension_flat_share",
+          "person.state_pension_addon_weekly_base",
+          "person.state_pension_split_type",
           "household.warm_home_discount_random_draw",
           "household.uk_total_corporate_wealth",
           "household.uk_total_private_pension_wealth",
