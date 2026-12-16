@@ -590,6 +590,22 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
         expected.table("spm_unit")[SNAP].to_numpy(),
     )
 
+    # The head flag picks the reference person: a null one is read as False
+    # and needs the register's False default behind it too.
+    headless = person.copy()
+    headless["is_household_head"] = headless["is_household_head"].astype(object)
+    headless.loc[acs_person[acs_person].index[0], "is_household_head"] = None
+    with pytest.raises(ValueError, match=r"zero: \{'is_household_head': 1"):
+        with_acs_local_snap_take_up(
+            _with_tables(frame, person=headless),
+            seed=5,
+            state_targets=targets,
+            benefit_month_share=_stub(),
+            fill_propensity=joint,
+            fill_propensity_source=SOURCE,
+            reviewed_income_nulls=reviewed,
+        )
+
     # An asset-only donor reads no income, so it records nothing and refuses
     # nothing.
     _result, asset_only = _assign(with_nulls)

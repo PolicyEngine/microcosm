@@ -385,7 +385,9 @@ def _acs_income_nulls(
     missing = person.loc[acs_persons, columns].isna().sum()
     nulls = {str(column): int(count) for column, count in missing.items() if count}
     allowed = set(reviewed)
-    unreviewed = {column: n for column, n in nulls.items() if column not in allowed}
+    unreviewed = {
+        column: n for column, n in sorted(nulls.items()) if column not in allowed
+    }
     if unreviewed:
         raise ValueError(
             "ACS persons carry nulls in SNAP fill income inputs that the "

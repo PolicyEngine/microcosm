@@ -4553,7 +4553,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
         )
 
 
-def test_a_joint_donor_passes_the_registers_zero_filled_income_nulls(
+def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch,
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
@@ -4593,7 +4593,7 @@ def test_a_joint_donor_passes_the_registers_zero_filled_income_nulls(
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
 
 
-def test_the_register_lists_person_columns_it_fills_as_the_fill_reads(
+def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
     tmp_path,
 ) -> None:
     """A registered person column whose engine default is zero, or False for
