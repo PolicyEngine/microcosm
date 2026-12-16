@@ -1,4 +1,4 @@
-"""The SPI Public Use Tape marker (SN 9422's Special Conditions; microcosm#1095)."""
+"""The SPI Public Use Tape marker (the tape's Special Conditions; microcosm#1095)."""
 
 from __future__ import annotations
 
@@ -32,25 +32,25 @@ def _stage(name: str, *studies: object) -> SimpleNamespace:
 
 def test_study_numbers_read_in_either_spelling() -> None:
     assert uk_ukds_study_number(9563) == "SN 9563"
-    assert uk_ukds_study_number("SN 9422") == "SN 9422"
-    assert uk_ukds_study_number(" 9422 ") == "SN 9422"
+    assert uk_ukds_study_number("SN 9638") == "SN 9638"
+    assert uk_ukds_study_number(" 9638 ") == "SN 9638"
     with pytest.raises(ValueError, match="study number"):
         uk_ukds_study_number("SN")
 
 
 def test_the_marker_names_the_stages_that_read_the_tape() -> None:
     marker = uk_spi_public_use_tape_marker(
-        [_stage("frs_spine", 9563), _stage("spi_b", "SN 9422"), _stage("spi_a", 9422)]
+        [_stage("frs_spine", 9563), _stage("spi_b", "SN 9638"), _stage("spi_a", 9638)]
     )
     assert marker == {
-        "study": "SN 9422",
+        "study": "SN 9638",
         "dependent": True,
         "stages": ["spi_a", "spi_b"],
         "conditions": list(UK_SPI_PUBLIC_USE_TAPE_CONDITIONS),
     }
     # A run that selects no SPI stage rests on no tape, so no condition applies.
     assert uk_spi_public_use_tape_marker([_stage("frs_spine", 9563)]) == {
-        "study": "SN 9422",
+        "study": "SN 9638",
         "dependent": False,
         "stages": [],
         "conditions": [],
@@ -73,7 +73,7 @@ def test_the_packaged_roster_reads_the_tape_in_three_stages() -> None:
 
 
 def test_a_recorded_marker_must_agree_with_its_stages() -> None:
-    derived = uk_spi_public_use_tape_marker([_stage("spi_a", "SN 9422")])
+    derived = uk_spi_public_use_tape_marker([_stage("spi_a", "SN 9638")])
     uk_check_spi_public_use_tape_marker(None, derived)
     uk_check_spi_public_use_tape_marker({}, derived)
     uk_check_spi_public_use_tape_marker(dict(derived), derived)
@@ -82,7 +82,7 @@ def test_a_recorded_marker_must_agree_with_its_stages() -> None:
 
 
 def test_the_spine_provenance_carries_the_marker(tmp_path: Path) -> None:
-    marker = uk_spi_public_use_tape_marker([_stage("spi_a", "SN 9422")])
+    marker = uk_spi_public_use_tape_marker([_stage("spi_a", "SN 9638")])
     path = tmp_path / "spine.build.json"
     sidecar = {
         "schema_version": 2,

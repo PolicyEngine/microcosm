@@ -62,6 +62,7 @@ STAGE_ENTRIES = {
         "us_local_receipt_anchors",
         "us_local_esi_premiums_signal",
         "us_local_esi_premiums_anchor",
+        "us_local_spm_units",
         "us_local_reviewed_fill_consumers_finalize",
         "us_local_district_ess_collapse",
     ),

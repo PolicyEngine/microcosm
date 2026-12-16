@@ -135,6 +135,9 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # never graded, never a population treatment; the exact boundary
         # functions are pinned below.
         "acs_local_start_receipts.py",
+        # Legacy local-lane per-origin ACS SPM-unit partition gate (#1023);
+        # the exact boundary function is pinned below.
+        "acs_local_spm_units.py",
         # Owner-approved release boundary: exact raw ACS join and receipt.
         "acs_release_predictors.py",
         "base_pool.py",  # Legacy late-spine assembly.
@@ -366,6 +369,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
         "acs_local_reviewed_fill_consumers.py",
+        # Legacy local-lane adult-nonrelative SPM-unit split and release gate
+        # (#1023); outside the registry.
+        "acs_local_spm_units.py",
         "acs_multispine.py",
         "acs_pums.py",
         "acs_release_predictors.py",  # Pinned release join; provenance owner.
@@ -455,6 +461,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
+        # The gate battery deciding a US tool's gates (#1585 item 11): holds
+        # one scope's battery run, stops the build where its rule blocks and
+        # carries outcomes between stage processes; no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "gate_enforcement.py",
         # The four tool scopes of us/gates.json (#1585 item 11): manifests and
         # their pinned digests only; no population treatment.
         "gate_scopes.py",
@@ -4075,6 +4086,38 @@ def test_acs_local_start_receipts_provenance_is_limited_to_reviewed_boundaries()
             == boundaries
         )
     assert not _function_callers(source, "spine_source_id_column")
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_local_spm_units_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the per-origin ACS SPM-unit partition gate (#1023).
+
+    The split runs on the ACS-only loader frame before pooling, so it reads
+    no origin tag; only the release gate does.
+    """
+
+    source = (_US_RUNTIME / "acs_local_spm_units.py").read_text()
+    boundaries = ("acs_local_spm_unit_signal_gate",)
+    assert (
+        tuple(
+            sorted(
+                caller for caller, _line in _function_callers(source, "spine_column")
+            )
+        )
+        == boundaries
+    )
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[

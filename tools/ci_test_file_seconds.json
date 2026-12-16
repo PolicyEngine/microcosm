@@ -612,7 +612,6 @@
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_social_security.py": 9.7,
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_support.py": 9.7,
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_block_location.py": 2.3,
-  "packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_gate_shadow.py": 0.1,
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_one_process_steps.py": 78.8,
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_parent_digests.py": 4.4,
   "packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_step_profile_telemetry.py": 0.4,

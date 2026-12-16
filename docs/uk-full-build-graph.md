@@ -59,7 +59,7 @@ To include raw spine construction in the same execution, pass `--spine-request /
   "--frs-years", "2022_23", "2023_24", "2024_25",
   "--frs-raw-dir", "2022_23=/data/frs/2022-23",
   "--frs-raw-dir", "2023_24=/data/frs/2023-24",
-  "--spi-tab", "/data/spi/put2223uk.tab",
+  "--spi-tab", "/data/spi/put2324uk.tab",
   "--hmrc-ods", "/data/hmrc/collated.ods",
   "--was-tab", "/data/was/household.tab",
   "--was-person-tab", "/data/was/person.tab",
@@ -94,7 +94,7 @@ The national line builds only on a geography-first spine of one geographic clone
 
 ## Graph owners and shared contracts
 
-The spine graph is the 67-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
+The spine graph is the 68-stage source roster declared by the UK spec, built by `uk_runtime.spine_build` (the spine tool moved into the package; `tools/build_uk_frs_spine.py` is a six-line shim over it). The superseded `frs_hmrc_retained_leaves` and `hmrc_spi_income` stages and the `UK_SPINE_EXCLUSIONS` list that hid them are removed; the active HMRC path is `frs_hmrc_spine_leaves`, `spi_support_channel`, `spi_income_band_donors` and `hmrc_spi_income_spine`, and the FRS HMRC leaf columns come from `uk_runtime.frs_hmrc_source`. The spine's assembled and transferred gate batteries are graph nodes (`uk_runtime.graph_evidence`); stage evidence and fit-weight records are read back from the content store through the shared `stage_evidence` artifact rather than from in-memory collectors; the HMRC replay sidecar is rebuilt from the SPI stage's checkpoint metadata; the spine sidecar records the operation inventory and the graph manifest, and the graph manifest is saved as `spine.graph.json` under the checkpoint root.
 
 The roster is clone-first (microcosm#931). The stages up to `frs_annual_income_spells` run on the survey households. `frs_year_aging` then moves a pooled frame's older FRS years to the anchor year's money, a one-year frame passing through unchanged, and `scottish_council_tax_level` levels Scotland's council tax bills once to the Scottish liability (microcosm#1765). `geographic_expand` then gives every household K geographic clones, each with an equal share of its design weight, and `geographic_identity` keys each clone. Every later stage runs on the clones; [Geography assignment](geography-assignment.md#the-uk-spine) gives the area stages in order. K is a parameter of `geographic_expand`'s graph node: it enters that node's key and every later one, never a stage contract.
 

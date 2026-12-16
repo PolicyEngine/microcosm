@@ -38,8 +38,6 @@ class _Contract:
             "marriage_allowance": 0.5,
             "scp_under_6": 0.5,
             "scp_6_plus": 0.5,
-            "tv_ownership_rate": 0.5,
-            "tv_licence_evasion_rate": 0.5,
             "first_time_buyer_rate": 0.5,
             "property_purchase_rate": 0.5,
         }

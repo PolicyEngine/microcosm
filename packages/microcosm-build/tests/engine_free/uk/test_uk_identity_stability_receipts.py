@@ -3885,8 +3885,6 @@ class _E4Contract:
         "marriage_allowance": 0.5,
         "scp_under_6": 0.97,
         "scp_6_plus": 0.85,
-        "tv_ownership_rate": 0.5,
-        "tv_licence_evasion_rate": 0.5,
         "first_time_buyer_rate": 0.5,
         "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
@@ -4049,9 +4047,7 @@ def _e4_propensity() -> pd.DataFrame:
                 "gender": gender,
                 "age_band": lower,
                 "band": band,
-                "band_weight": 1.0,
-                "cell_weight": 10.0,
-                "propensity": 0.1,
+                "target_share": 0.1,
             }
             for region in _E4_REGIONS
             for gender in ("MALE", "FEMALE")

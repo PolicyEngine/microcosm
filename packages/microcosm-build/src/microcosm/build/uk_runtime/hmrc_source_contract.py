@@ -49,6 +49,7 @@ from microcosm.build.uk_runtime.spi_income import (
     SPI_QRF_SOURCE_COLUMNS,
     SPI_SOURCE_COMPOSITE_INDICATOR,
     SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP,
+    SPI_SOURCE_LEAF_RECONCILIATION_RATIONALE,
     SPI_SOURCE_TEI_FORMULA,
     SPI_SOURCE_TI_FORMULA,
     SPI_SOURCE_TII_FORMULA,
@@ -558,6 +559,14 @@ def assert_uk_hmrc_income_source_contract_current(
         "stage1.source_leaf_reconciliation.maximum_absolute_difference_gbp",
         dict(reconciliation.get("maximum_absolute_difference_gbp", {})),
         SPI_SOURCE_LEAF_RECONCILIATION_ABS_TOLERANCE_GBP,
+    )
+    # The rationale declares the composite records' clipped-term slack, which
+    # the envelope's numbers do not carry (microcosm#1879).
+    _expect(
+        failures,
+        "stage1.source_leaf_reconciliation.rationale",
+        reconciliation.get("rationale"),
+        SPI_SOURCE_LEAF_RECONCILIATION_RATIONALE,
     )
     _expect(
         failures,

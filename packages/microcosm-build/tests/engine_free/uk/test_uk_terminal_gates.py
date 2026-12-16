@@ -504,10 +504,10 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
     # draw of the main residence (microcosm#1112, microcosm#931), the household
     # ISA totals policyengine-uk sums from the person balances
     # (microcosm#1415), the root's IMD decile carrier (microcosm#931; its band
-    # flag stays since microcosm#1521) and the council-tax localisation's two
-    # carriers, each bill's provenance
-    # and the paid bill kept from before the localisation (microcosm#931), and
-    # nothing else.
+    # flag stays since microcosm#1521), the council-tax localisation's two
+    # carriers, each bill's provenance and the paid bill kept from before the
+    # localisation (microcosm#931), the LCFS licence gate's probability
+    # tv_licence_holding draws from (microcosm#2040), and nothing else.
     from microcosm.build.uk_runtime.frs_council_tax import (
         FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
     )
@@ -526,6 +526,9 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         FRS_UC_CLAIM_MONTHS_COLUMN,
         FRS_UC_HOUSING_ELEMENT_COLUMN,
         FRS_UC_LCW_STATUS_COLUMN,
+    )
+    from microcosm.build.uk_runtime.lcfs_consumption import (
+        UK_TV_LICENCE_HOLDING_PROBABILITY,
     )
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
@@ -568,6 +571,7 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
             f"household.{FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN}",
             f"household.{COUNCIL_TAX_FRS_BILL_COLUMN}",
         }
+        | {f"household.{UK_TV_LICENCE_HOLDING_PROBABILITY}"}
     )
     # A frame without the column passes through untouched.
     assert uk_release_export_frame(exported) is exported
