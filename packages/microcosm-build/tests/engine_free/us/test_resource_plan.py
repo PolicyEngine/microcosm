@@ -21,19 +21,12 @@ from microcosm.build import (
 )
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime import worker_identity
-
-GIB = 2**30
-THREAD_NAMES = (
-    "MICROCOSM_THREADS",
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLIS_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "LOKY_MAX_CPU_COUNT",
-    "NUMEXPR_MAX_THREADS",
+from test_support.microcosm_build.resource_plans import (
+    GIB,
+    THREAD_NAMES,
+    fixture_budget,
 )
+
 QRF_VARIABLES = ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 
 
@@ -41,12 +34,6 @@ QRF_VARIABLES = ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 def _no_qrf_settings(monkeypatch) -> None:
     for name in QRF_VARIABLES:
         monkeypatch.delenv(name, raising=False)
-
-
-def _budget() -> host_resources.ResourceBudget:
-    return host_resources.resource_budget(
-        {}, total_memory_bytes=32 * GIB, usable_cores=6
-    )
 
 
 def test_the_qrf_block_records_the_workers_the_qrf_would_start_with(
@@ -66,7 +53,7 @@ def test_the_qrf_block_records_the_workers_the_qrf_would_start_with(
         },
     }
     assert block == worker_identity.audit_thread_controls()
-    plan = resource_plan.resource_plan(_budget(), environment={}, qrf=block)
+    plan = resource_plan.resource_plan(fixture_budget(), environment={}, qrf=block)
     assert plan["qrf"] == block
 
 
@@ -89,7 +76,7 @@ def test_the_qrf_block_records_an_override_and_a_setting_the_qrf_refuses(
         worker_identity.audit_thread_controls()
     refused = worker_identity.qrf_worker_plan()
     assert refused == {"error": str(refusal.value)}
-    plan = resource_plan.resource_plan(_budget(), environment={}, qrf=refused)
+    plan = resource_plan.resource_plan(fixture_budget(), environment={}, qrf=refused)
     assert plan["qrf"] == refused
 
 

@@ -1,7 +1,7 @@
 """The resource plan a build command runs under (tracker task 1.8 · 4).
 
 The QRF block the US build commands record is passed in by them, and is
-tested with them (``engine_free/us/test_us_resource_plan.py``).
+tested with them (the US file of the same name).
 """
 
 from __future__ import annotations
@@ -13,28 +13,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from microcosm.build import host_resources, resource_plan
+from microcosm.build import resource_plan
+from test_support.microcosm_build.resource_plans import (
+    GIB,
+    THREAD_NAMES,
+    fixture_budget,
+)
 from test_support.paths import paths_for
 
-GIB = 2**30
 TOOLS = paths_for("microcosm-build").repository / "tools"
-THREAD_NAMES = (
-    "MICROCOSM_THREADS",
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLIS_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "LOKY_MAX_CPU_COUNT",
-    "NUMEXPR_MAX_THREADS",
-)
-
-
-def _budget(environment: dict[str, str]) -> host_resources.ResourceBudget:
-    return host_resources.resource_budget(
-        environment, total_memory_bytes=32 * GIB, usable_cores=6
-    )
 
 
 def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from() -> (
@@ -52,7 +39,7 @@ def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
     # variable; MICROCOSM_MAX_CORES came from the environment alone.
     options = SimpleNamespace(memory_budget="24GiB", max_cores=None)
     plan = resource_plan.resource_plan(
-        _budget(environment),
+        fixture_budget(environment),
         options=options,
         environment=environment,
         batch_size=resource_plan.BatchSize("--hh-chunk", 40_000),
@@ -79,7 +66,7 @@ def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
 
 
 def test_a_plan_without_settings_records_the_defaults() -> None:
-    plan = resource_plan.resource_plan(_budget({}), options=None, environment={})
+    plan = resource_plan.resource_plan(fixture_budget({}), options=None, environment={})
     assert plan.get("memory_budget") == {
         "setting": "0.75",
         "bytes": 24 * GIB,
@@ -96,10 +83,10 @@ def test_a_plan_records_a_qrf_block_only_when_its_caller_passes_one() -> None:
     to record (``qrf_worker_plan``): the plan records what its caller
     passes, in the place the US build commands' plans have always had it,
     and no block for a caller that passes none."""
-    assert "qrf" not in resource_plan.resource_plan(_budget({}), environment={})
+    assert "qrf" not in resource_plan.resource_plan(fixture_budget({}), environment={})
     block = {"error": "POPULACE_FIT_N_JOBS must be a positive integer."}
     plan = resource_plan.resource_plan(
-        _budget({}),
+        fixture_budget({}),
         environment={},
         qrf=block,
         batch_size=resource_plan.BatchSize("--hh-chunk", 40_000),
@@ -120,7 +107,7 @@ def test_a_plan_records_a_qrf_block_only_when_its_caller_passes_one() -> None:
 def test_a_plan_carries_the_post_export_workers_it_is_given() -> None:
     workers = {"mode": "serial", "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=serial"}
     plan = resource_plan.resource_plan(
-        _budget({}), environment={}, post_export_workers=workers
+        fixture_budget({}), environment={}, post_export_workers=workers
     )
     assert plan.get("post_export_workers") == workers
 
@@ -129,17 +116,21 @@ def test_a_sample_runs_plan_records_its_sample_fraction_and_households() -> None
     """Tracker task 2.6 · 1: the per-stage cost model keeps a run on a
     sample apart from full-size runs, so the run says that it is one."""
     plan = resource_plan.resource_plan(
-        _budget({}),
+        fixture_budget({}),
         environment={},
         sample=resource_plan.SampleSize(fraction=0.05, households=17_646),
     )
     assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
     reduced = resource_plan.resource_plan(
-        _budget({}), environment={}, sample=resource_plan.SampleSize(fraction=0.04)
+        fixture_budget({}),
+        environment={},
+        sample=resource_plan.SampleSize(fraction=0.04),
     )
     assert reduced.get("sample") == {"fraction": 0.04, "households": None}
     # A full-size run records no sample, as every run before it did.
-    assert "sample" not in resource_plan.resource_plan(_budget({}), environment={})
+    assert "sample" not in resource_plan.resource_plan(
+        fixture_budget({}), environment={}
+    )
 
 
 @pytest.mark.parametrize(
@@ -158,7 +149,7 @@ def test_a_smoke_runs_plan_records_its_household_limit() -> None:
     full build, so the per-stage cost model leaves it out; the run says that
     it is one, with the option that capped it."""
     plan = resource_plan.resource_plan(
-        _budget({}),
+        fixture_budget({}),
         environment={},
         household_limit=resource_plan.HouseholdLimit("--asec-max-households", 1_000),
     )
@@ -167,7 +158,7 @@ def test_a_smoke_runs_plan_records_its_household_limit() -> None:
         "households": 1_000,
     }
     assert "household_limit" not in resource_plan.resource_plan(
-        _budget({}), environment={}
+        fixture_budget({}), environment={}
     )
 
 
