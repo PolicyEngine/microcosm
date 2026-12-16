@@ -29,6 +29,7 @@ from microcosm.build.us_runtime.puf_support import (
 )
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import frame_contents_sha256
 
 BASE_HOUSEHOLD_MASS = 400.0
 ACS_RAW_HOUSEHOLD_MASS = 50.0
@@ -36,7 +37,9 @@ DEFAULT_ACS_SHARE = 0.5
 QUARTER_ACS_SHARE = 0.25
 MEMORY_BENCHMARK_ROWS = 25_000
 MEMORY_BENCHMARK_COLUMNS_PER_SPINE = 48
-MEMORY_AMPLIFICATION_LIMIT = 6
+#: The join may add at most this multiple of the pooled tables' bytes, plus
+#: the fixed allowance (3.1 · 3: it held 2.7 to 2.8 times before).
+MEMORY_POOLED_TABLE_MULTIPLE = 1.25
 MEMORY_FIXED_ALLOWANCE_BYTES = 32 * 1024 * 1024
 
 
@@ -271,7 +274,7 @@ def test__given_mixed_spines__then_ladder_keeps_acs_puma_and_assigns_asec() -> N
     )
     second = with_optional_acs_spine(
         base,
-        acs,
+        _acs_frame(),
         puma_ladder=ladder,
         geography_seed=17,
         expected_congressional_district_vintage="119th_congress",
@@ -566,19 +569,25 @@ def test__given_donor_tract_absent_from_ladder__then_pool_fails() -> None:
         )
 
 
-def test__given_acs__then_source_frames_remain_byte_identical() -> None:
+def test__given_acs__then_the_base_is_unchanged_and_the_acs_tables_are_emptied() -> (
+    None
+):
+    """The join takes the ACS frame over: it empties each ACS table once its
+    pooled table is built, so the input is not held beside the output."""
+
     # Given
     base = _base_frame()
     acs = _acs_frame()
     base_digest = _frame_digest(base)
-    acs_digest = _frame_digest(acs)
 
     # When
     with_optional_acs_spine(base, acs)
 
     # Then
     assert _frame_digest(base) == base_digest
-    assert _frame_digest(acs) == acs_digest
+    assert {entity: list(acs.table(entity).columns) for entity in acs.entities} == {
+        entity: [] for entity in acs.entities
+    }
 
 
 def test__given_calibrated_base_and_design_acs__then_pool_is_importance_weighted() -> (
@@ -813,6 +822,11 @@ def test__given_rounding_boundary_weights__then_pool_assembly_succeeds() -> None
 
 
 def test__given_representative_wide_frames__then_peak_memory_is_bounded() -> None:
+    """The join adds at most 1.25 times the pooled tables' bytes to the
+    process's peak resident memory (``ru_maxrss``), on Linux and macOS: it
+    builds each pooled column once and empties each ACS table once its pooled
+    table is built."""
+
     # Given
     test_file = str(Path(__file__).resolve())
     benchmark = f"""
@@ -854,8 +868,13 @@ before = peak_bytes()
 estimated_peak_bytes = estimate(base, acs)
 result = combine(base, acs)
 after = peak_bytes()
+pooled_bytes = sum(
+    int(result.table(entity).memory_usage(index=True, deep=True).sum())
+    for entity in result.entities
+)
 print(json.dumps({{
     "input_bytes": input_bytes,
+    "pooled_bytes": pooled_bytes,
     "estimated_peak_bytes": estimated_peak_bytes,
     "peak_growth_bytes": max(0, after - before),
     "n_person": result.n("person"),
@@ -874,9 +893,9 @@ print(json.dumps({{
     # Then
     assert measurement["n_person"] == 2 * MEMORY_BENCHMARK_ROWS
     assert measurement["peak_growth_bytes"] <= (
-        MEMORY_AMPLIFICATION_LIMIT * measurement["input_bytes"]
+        MEMORY_POOLED_TABLE_MULTIPLE * measurement["pooled_bytes"]
         + MEMORY_FIXED_ALLOWANCE_BYTES
-    )
+    ), measurement
     assert measurement["peak_growth_bytes"] <= measurement["estimated_peak_bytes"]
     assert measurement["estimated_peak_bytes"] <= DEFAULT_ACS_POOL_PEAK_LIMIT_BYTES
 
@@ -903,6 +922,7 @@ def test__given_dropped_base_person_columns__then_the_pool_leaves_them_out() -> 
     # Given
     base = _base_frame()
     acs = _acs_frame()
+    acs_people = acs.n("person")
     base_digest = _frame_digest(base)
 
     # When
@@ -914,23 +934,18 @@ def test__given_dropped_base_person_columns__then_the_pool_leaves_them_out() -> 
     person = result.table("person")
     assert "base_only_income" not in person
     assert person["acs_only_income"].isna().sum() == base.n("person")
-    assert len(person) == base.n("person") + acs.n("person")
+    assert len(person) == base.n("person") + acs_people
     assert result.weights_for("household").total == pytest.approx(BASE_HOUSEHOLD_MASS)
     assert _frame_digest(base) == base_digest
     assert "base_only_income" in base.table("person")
 
 
-def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_output(
-    monkeypatch,
-) -> None:
+def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_output() -> (
+    None
+):
     """The estimate counts the inputs as received and an output without the
-    dropped column, and the preflight inside the pool uses that estimate.
-    Copy-on-write is held on, so the drop copy, which the next test covers,
-    doesn't enter the difference in either pandas mode."""
+    dropped column, and the preflight inside the pool uses that estimate."""
 
-    from microcosm.build.us_runtime import base_pool
-
-    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
     # Given
     base = _base_frame()
     acs = _acs_frame()
@@ -942,9 +957,9 @@ def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_outp
         base, acs, dropped_base_person_columns=dropped
     )
 
-    # Then: two aligned output copies of a float column over every pooled row.
+    # Then: one output copy of a float column over every pooled row.
     rows = base.n("person") + acs.n("person")
-    assert kept - projected == 2 * 8 * rows
+    assert kept - projected == 8 * rows
     with pytest.raises(MemoryError, match="estimated to require"):
         with_optional_acs_spine(
             base,
@@ -957,61 +972,30 @@ def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_outp
     )
 
 
-def test__given_no_copy_on_write__then_the_preflight_budgets_the_drop_copy(
-    monkeypatch,
-) -> None:
-    """Without copy-on-write (pandas 2 with the option off) the base person
-    view's drop copies every kept column, so the estimate adds that copy;
-    with it, nothing is added."""
-
-    from microcosm.build.us_runtime import base_pool
+def test__given_assigned_geography__then_the_preflight_budgets_a_household_copy() -> (
+    None
+):
+    """Assigning geography replaces the pooled household table, so a join
+    that assigns it needs one household table more than the estimate, which
+    counts a join without geography."""
 
     # Given
-    base = _base_frame()
-    acs = _acs_frame()
-    dropped = ["base_only_income"]
-    kept_columns = (
-        base.table("person")
-        .drop(columns=dropped)
-        .memory_usage(index=True, deep=True)
-        .sum()
+    options = {
+        "puma_ladder": _test_puma_ladder(),
+        "geography_seed": 17,
+        "expected_congressional_district_vintage": "119th_congress",
+    }
+    without_geography = estimate_optional_acs_pool_peak_bytes(
+        _base_frame(), _acs_frame()
     )
 
-    # When
-    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
-    shared = estimate_optional_acs_pool_peak_bytes(
-        base, acs, dropped_base_person_columns=dropped
-    )
-    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: False)
-    # Sizing the copy must not make it: no drop of the dropped column runs
-    # before the preflight's limit check (review of #1356).
-    real_drop = pd.DataFrame.drop
-
-    def drop(frame, *args, **kwargs):
-        if set(dropped) & set(kwargs.get("columns") or ()):
-            raise AssertionError("the estimate copied the base person table")
-        return real_drop(frame, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(pd.DataFrame, "drop", drop)
-        copied = estimate_optional_acs_pool_peak_bytes(
-            base, acs, dropped_base_person_columns=dropped
+    # When / Then
+    with pytest.raises(MemoryError, match="estimated to require"):
+        with_optional_acs_spine(
+            _base_frame(), _acs_frame(), max_peak_bytes=without_geography, **options
         )
-    undropped = estimate_optional_acs_pool_peak_bytes(base, acs)
-
-    # Then
-    assert copied - shared == kept_columns
-    # Nothing is dropped, so nothing is copied, whatever the mode.
-    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
-    assert estimate_optional_acs_pool_peak_bytes(base, acs) == undropped
-
-
-def test__given_pandas_3__then_copy_on_write_is_active() -> None:
-    from microcosm.build.us_runtime import base_pool
-
-    assert base_pool._copy_on_write_active() is (
-        int(pd.__version__.split(".", 1)[0]) >= 3
-        or pd.get_option("mode.copy_on_write") is True
+    with_optional_acs_spine(
+        _base_frame(), _acs_frame(), max_peak_bytes=2 * without_geography, **options
     )
 
 
@@ -1053,6 +1037,99 @@ def test__given_a_dropped_column_the_acs_carries__then_the_pool_refuses() -> Non
         with_optional_acs_spine(
             base, shared, dropped_base_person_columns=["base_only_income"]
         )
+
+
+def _mixed_type_frames() -> tuple[Frame, Frame]:
+    """A base and an ACS frame with columns of each type the pool meets.
+
+    Some columns are on both sides and some on one side only, one base person
+    column is left out of the pool, the base carries support metadata the ACS
+    frame lacks, and the ACS IDs lie below the base's, so the pool reorders
+    its group tables.
+    """
+
+    base = _base_frame()
+    base_tables = {entity: base.table(entity).copy() for entity in base.entities}
+    base_tables["person"] = base_tables["person"].assign(
+        age=np.asarray([30, 40, 50], dtype=np.int64),
+        hours=np.asarray([40.0, 0.0, 20.5], dtype=np.float32),
+        is_female=[True, False, True],
+        label=pd.Series(["head", "spouse", "head"], dtype=object),
+        relation=pd.Series(["a", "b", "c"], dtype="str"),
+        tenure=pd.Categorical(["own", "rent", "own"], categories=["own", "rent"]),
+        count=pd.array([1, None, 3], dtype="Int64"),
+        base_flag=[True, False, False],
+        base_count=np.asarray([7, 8, 9], dtype=np.int64),
+        base_text=pd.Series(["x", "y", "z"], dtype="str"),
+        base_maybe=pd.array([True, None, False], dtype="boolean"),
+        dropped_income=[1.0, 2.0, 3.0],
+    )
+    base_tables["household"]["base_household_flag"] = [True, False]
+    base = Frame(
+        base_tables,
+        US_SCHEMA,
+        {"household": base.weights_for("household")},
+        base.strata,
+    )
+    acs = _shift_frame_ids(_acs_frame(), -100_000)
+    acs_tables = {entity: acs.table(entity).copy() for entity in acs.entities}
+    acs_tables["person"] = acs_tables["person"].assign(
+        age=np.asarray([61, 9], dtype=np.int64),
+        hours=np.asarray([12.0, 0.0], dtype=np.float32),
+        is_female=[False, True],
+        label=pd.Series(["head", "child"], dtype=object),
+        relation=pd.Series(["d", "e"], dtype="str"),
+        tenure=pd.Categorical(["rent", "rent"], categories=["own", "rent"]),
+        count=pd.array([None, 2], dtype="Int64"),
+        acs_flag=[False, True],
+        acs_count=np.asarray([4, 5], dtype=np.int32),
+        acs_text=pd.Series(["p", "q"], dtype="str"),
+        acs_tenure=pd.Categorical(["b", "a"]),
+    )
+    acs = Frame(
+        acs_tables,
+        US_SCHEMA,
+        {"household": acs.weights_for("household")},
+    )
+    return base, acs
+
+
+#: ``frame_contents_sha256`` of the mixed-type pool, without and with the
+#: PUMA-ladder geography, measured before the pool built its tables one
+#: column at a time (3.1 · 3).
+_MIXED_TYPE_POOL_SHA256 = {
+    "without_geography": (
+        "4834074394d1059ef03e0b243d8a48b010b6d22ef1afb6d7b042e080bb69d033"
+    ),
+    "with_geography": (
+        "3dd25a03634066f47fc08aad55389a98eb80bc9b718aea82d3b0e24f6fa610e0"
+    ),
+}
+
+
+def test__given_mixed_column_types__then_the_pool_is_unchanged() -> None:
+    # Given
+    options = {
+        "acs_share": QUARTER_ACS_SHARE,
+        "dropped_base_person_columns": ["dropped_income"],
+    }
+    geography = {
+        "puma_ladder": _test_puma_ladder(),
+        "geography_seed": 17,
+        "expected_congressional_district_vintage": "119th_congress",
+    }
+
+    # When
+    without_geography = with_optional_acs_spine(*_mixed_type_frames(), **options)
+    with_geography = with_optional_acs_spine(
+        *_mixed_type_frames(), **options, **geography
+    )
+
+    # Then
+    assert {
+        "without_geography": frame_contents_sha256(without_geography),
+        "with_geography": frame_contents_sha256(with_geography),
+    } == _MIXED_TYPE_POOL_SHA256
 
 
 @pytest.mark.parametrize("invalid_limit", [0, -1, 1.5, True, "30GB"])

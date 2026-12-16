@@ -15,7 +15,6 @@ import enum
 import importlib.util
 import json
 import pickle
-import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +31,7 @@ from test_support.microcosm_build.frame_contents import (
     with_platform_independent_floats,
     with_receipts,
 )
+from test_support.microcosm_build.traced_memory import traced_peak_bytes
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -688,19 +688,19 @@ def _traced_peaks(module, monkeypatch, tmp_path: Path, *, extra_float_columns: i
     module._write_calibrated_artifact(
         args, weights, _run_identity(module, args), {}, code=code
     )
-    tracemalloc.start()
-    try:
-        module._write_calibrated_artifact(
+    streamed_peak, _ = traced_peak_bytes(
+        lambda: module._write_calibrated_artifact(
             args, weights, _run_identity(module, args), {}, code=code
         )
-        _, streamed_peak = tracemalloc.get_traced_memory()
-        tracemalloc.reset_peak()
-        _whole_frame_reference(
-            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
-        )
-        _, whole_frame_peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    )
+    whole_frame_peak, _ = traced_peak_bytes(
+        _whole_frame_reference,
+        module,
+        args,
+        weights,
+        tmp_path / "reference.h5",
+        tmp_path / "fills.json",
+    )
     return streamed_peak, whole_frame_peak, person_bytes
 
 
