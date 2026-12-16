@@ -439,7 +439,8 @@ def test_generate_uk_local_target_references_cli_refuses_incomplete_contract(
 def test_uk_reference_generators_refuse_rows_on_an_undeclared_row_contract(
     tmp_path: Path, tool: str
 ) -> None:
-    """The generators read a subset of the pinned feed and check its rows.
+    """The generators read every row of the feed, keep the rows their
+    selectors match, and check the row contract of every row read.
 
     Every row's ``schema_version`` must be a row contract that
     ``microcosm.build.chronicle_epoch`` declares and the committed UK pin
@@ -1505,14 +1506,56 @@ def _national_target(target_id: str, ledger_selector: dict, **declared) -> dict:
 _UK = {"geography_level": "country", "geography_id": "K02000001"}
 
 
+def _ratio_operands(record_set_spec_id: str) -> list[dict]:
+    """Operands scaling a target by a ratio of two of another source's UK
+    facts, which no selector of the target itself matches."""
+
+    return [
+        {"role": "base"},
+        *(
+            {
+                "role": role,
+                "source_name": "dwp",
+                "source_measure_id": measure_id,
+                "record_set_spec_id": record_set_spec_id,
+                "entity_name": "person",
+                **_UK,
+            }
+            for role, measure_id in (
+                ("numerator", "population_individuals"),
+                ("denominator", "population_total"),
+            )
+        ),
+    ]
+
+
+def _ratio_facts(record_set_spec_id: str, numerator: float, denominator: float):
+    return [
+        _spec_fact(
+            record_set_spec_id,
+            "country",
+            "K02000001",
+            value,
+            f"{record_set_spec_id}-{measure_id}",
+            source_name="dwp",
+            measure_id=measure_id,
+        )
+        for measure_id, value in (
+            ("population_individuals", numerator),
+            ("population_total", denominator),
+        )
+    ]
+
+
 def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[dict]]:
     """A national contract whose targets read facts each way the authoring
     does, its configuration, and the facts they read.
 
     One source; a list of sources; no source; a reviewed exclusion; a fan-out
     by a dimension's values with one row excluded; a geography roster scaled
-    by a ratio of another source's national facts; and a roster cell composed
-    from authorities, one of them under an alias code.
+    by a ratio of another source's national facts; the same ratio scaling on
+    a pinned target and on a fan-out by a dimension's values; and a roster
+    cell composed from authorities, one of them under an alias code.
     """
 
     population = {"source_name": "ons", "source_measure_id": "population"}
@@ -1565,6 +1608,22 @@ def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[d
             ],
         ),
         _national_target(
+            "scaled",
+            {**population, "record_set_spec_id": "scaled"},
+            value_operation="scaled_by_ratio",
+            value_operands=_ratio_operands("scaled_ratio"),
+        ),
+        _national_target(
+            "banded_scaled",
+            {
+                **population,
+                "record_set_spec_id": "banded_scaled",
+                "groupby_dimension": "synthetic_band",
+            },
+            value_operation="scaled_by_ratio",
+            value_operands=_ratio_operands("banded_ratio"),
+        ),
+        _national_target(
             "composed",
             {**population, "record_set_spec_id": "composed"},
             geography_levels=["country", "region"],
@@ -1580,6 +1639,8 @@ def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[d
                 "no_source",
                 "excluded",
                 "banded",
+                "scaled",
+                "banded_scaled",
             )
         },
         geography_fanout_by_target_id={
@@ -1593,6 +1654,8 @@ def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[d
         geography_composition_aliases={"local_authority": {"L2": ("L2X",)}},
         value_operation_by_target_id={
             "by_region": "scaled_by_ratio",
+            "scaled": "scaled_by_ratio",
+            "banded_scaled": "scaled_by_ratio",
             "composed": "sum",
         },
         signed_exclusions_by_target_id={"excluded": "reviewed"},
@@ -1637,6 +1700,11 @@ def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[d
             source_name="dwp",
             measure_id="population_total",
         ),
+        _spec_fact("scaled", "country", "K02000001", 40.0, "scaled"),
+        *_ratio_facts("scaled_ratio", 1.0, 4.0),
+        _spec_fact("banded_scaled", "country", "K02000001", 60.0, "band_a"),
+        _spec_fact("banded_scaled", "country", "K02000001", 90.0, "band_b"),
+        *_ratio_facts("banded_ratio", 2.0, 3.0),
         _spec_fact("composed", "local_authority", "L1", 4.0, "l1"),
         stale_member,
         _spec_fact("composed", "local_authority", "L2X", 7.0, "l2x"),
@@ -1678,6 +1746,8 @@ def test_the_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> Non
         "excluded": "signed_excluded",
         "banded": "active",
         "by_region": "active",
+        "scaled": "active",
+        "banded_scaled": "active",
         "composed": "active",
     }
     assert [
@@ -1685,6 +1755,15 @@ def test_the_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> Non
         for entry in report["targets"]["by_region"]["candidates"]
     ] == [5.0, 10.0, 15.0]
     assert report["targets"]["composed"]["candidates"][0]["resolved_value"] == 11.0
+    # The operands of a target pinned to one area, and of each row of a
+    # fan-out by a dimension's values, are read from the other source's rows.
+    assert [
+        entry["resolved_value"] for entry in report["targets"]["scaled"]["candidates"]
+    ] == [10.0]
+    assert [
+        entry["resolved_value"]
+        for entry in report["targets"]["banded_scaled"]["candidates"]
+    ] == [40.0, 60.0]
     assert (
         report["targets"]["excluded"]["candidates"][0]["matched_fact_count_overall"]
         == 2

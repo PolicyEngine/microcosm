@@ -352,9 +352,10 @@ def test_committed_surfaces_regenerate_from_pinned_feed(
     ]
     if surface == "local":
         arguments.extend(["--crosswalk", str(package / "local_area_crosswalk.json")])
-    run = subprocess.run(
-        arguments, cwd=root, check=True, capture_output=True, text=True
-    )
+    run = subprocess.run(arguments, cwd=root, capture_output=True, text=True)
+    # The pre-build check reports only failing test names: carry the
+    # generator's own error into the failure.
+    assert run.returncode == 0, run.stderr
     for name in (references_name, membership_name):
         assert _sha256(generated / name) == _sha256(package / name), name
     # The generator read every row of the pinned file and kept only the rows

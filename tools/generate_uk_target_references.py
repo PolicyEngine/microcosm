@@ -190,8 +190,9 @@ def main() -> None:
             skipped_fanout[str(target["family"])] += 1
         return name
 
-    # The selectors above never name a fan-out row, so the naming is set only
-    # now, beside the facts it names rows from.
+    # The fan-out naming reads the contract's registry parity
+    # (`_registry_inverse`), so it is set after the feed's row contracts are
+    # checked; the selectors above do not use it.
     config = replace(config, fanout_name=fanout_name)
     authored = author_target_references(contract, facts, config)
     _add_uk_membership_accounting(
