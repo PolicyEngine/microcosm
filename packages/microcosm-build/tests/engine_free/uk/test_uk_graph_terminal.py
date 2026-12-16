@@ -473,8 +473,8 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
     result = UKFullPreflightGateKernel(
         coverage_engine=object(), engine_identity="fixture"
     ).run(context)
-    report, enforcement = decode_full_gate_report(result.artifacts["gate_report"])
-    assert report.phase == "preflight"
+    (report,), enforcement = decode_full_gate_report(result.artifacts["gate_report"])
+    assert report.phase == "national.preflight"
     assert len(report.outcomes) == 5
     assert enforcement["artifact_permitted"] is False
     assert "uk_release_family_build_stages" in enforcement["structural_failures"]
@@ -1227,7 +1227,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
         frame_mass_log=frame.mass_log,
         frame_column_order={},
         params={
-            "phase": "terminal",
+            "phase": "end",
             "engine_identity": "fixture",
             "review_date": "2026-09-10",
             "sample_fraction": 1.0,
@@ -1236,7 +1236,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
             "gate_manifest": canonical_json(
                 _gates_binding_payload(full_gates.uk_full_gate_manifest())
             ).decode(),
-            "terminal_code": uk_terminal_only_code_hash(),
+            "end_code": uk_terminal_only_code_hash(),
         },
         artifacts=artifacts,
         sources={"uk_ladder": "fixture"},
@@ -1254,8 +1254,8 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     from microcosm.build.uk_runtime.graph_terminal import decode_full_gate_report
 
     stored = _run_final_gate_kernel(monkeypatch)
-    phase, _ = decode_full_gate_report(stored.artifacts["gate_report"])
-    assert phase.phase == "terminal"
+    reports, _ = decode_full_gate_report(stored.artifacts["gate_report"])
+    assert [report.phase for report in reports] == list(_END_STAGES)
     document = json.loads(stored.artifacts["calibration_diagnostics"])
     assert document["uk_diagnostics"]["rotated_holdout"]["method"] == "rotated_folds"
     assert document["uk_diagnostics"]["rotated_holdout"]["worst_holdout_loss"] == 0.15
@@ -1266,6 +1266,40 @@ def test_final_gate_kernel_owns_complete_diagnostics_and_reuses_decoded_result(
     assert len(support_csv) == 4
     # Consumers read which areas sit below the floor (microcosm#1278).
     assert support_csv["support_below_floor"].dtype == bool
+
+
+_END_STAGES = ("calibration.end", "national.end", "local.end", "local_diagnostic.end")
+
+
+def test_the_final_gate_kernel_writes_one_report_per_end_stage(monkeypatch):
+    """The full check node evaluates every declared stage of its step, in
+    declared order, and its document holds one report per stage (1.1 · 4)."""
+    import json
+
+    from microcosm.build.uk_runtime.graph_terminal import (
+        FULL_GATE_REPORT_TYPE,
+        decode_full_gate_report,
+    )
+
+    assert FULL_GATE_REPORT_TYPE.schema_version == 2
+    stored = _run_final_gate_kernel(monkeypatch)
+    document = json.loads(stored.artifacts["gate_report"])
+    assert document["schema_version"] == 2
+    assert "report" not in document
+    assert [report["phase"] for report in document["stage_reports"]] == list(
+        _END_STAGES
+    )
+    ids = [
+        row["id"] for report in document["stage_reports"] for row in report["outcomes"]
+    ]
+    assert len(ids) == len(set(ids)) == 32
+    assert {"uk_aggregate_admin", "uk_calibration_aggregate_admin"} <= set(ids)
+    reports, enforcement = decode_full_gate_report(document)
+    assert [report.phase for report in reports] == list(_END_STAGES)
+    assert enforcement == document["enforcement"]
+    document["stage_reports"][2]["gates_manifest_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="manifest"):
+        decode_full_gate_report(document)
 
 
 @pytest.mark.parametrize(
@@ -1297,7 +1331,11 @@ def test_the_gate_kernel_judges_a_thin_brma_row_and_ships_its_figures(monkeypatc
     stored = _run_final_gate_kernel(monkeypatch, brma_row=True, solved=solved)
     key = "private_rent/S33999999/rent/private_rent_brma"
     document = json.loads(stored.artifacts["gate_report"])
-    outcomes = {row["id"]: row for row in document["report"]["outcomes"]}
+    outcomes = {
+        row["id"]: row
+        for report in document["stage_reports"]
+        for row in report["outcomes"]
+    }
     fit = outcomes["uk_local_target_fit"]
     assert "withheld_targets" not in fit["details"]
     assert key in fit["details"]["failing_targets"]

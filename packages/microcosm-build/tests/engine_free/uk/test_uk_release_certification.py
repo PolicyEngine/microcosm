@@ -67,6 +67,64 @@ def test_scope_exclusions_cover_every_non_national_gate():
     assert all(exclusions.values())
 
 
+def _union_parts(**extra_ids):
+    """Three certification parts over the parts' stages, as reports hold them."""
+
+    def part(ids, stages):
+        return ({"gates": dict.fromkeys(ids, {}), "phases": list(stages)}, b"")
+
+    ids = {
+        "spine": ["uk_stage_uc_take_up"],
+        "calibration_seam": ["uk_calibration_aggregate_admin"],
+        "release_cut": ["uk_aggregate_admin"],
+    }
+    for name, more in extra_ids.items():
+        ids[name] = [*ids[name], *more]
+    return {
+        "spine": part(ids["spine"], ("spine.assembled", "spine.transferred")),
+        "calibration_seam": part(ids["calibration_seam"], ("calibration.end",)),
+        "release_cut": part(ids["release_cut"], ("national.preflight", "national.end")),
+    }
+
+
+_UNION_STAGES = (
+    "spine.assembled",
+    "spine.transferred",
+    "calibration.end",
+    "national.preflight",
+    "national.end",
+)
+
+
+def test_the_certification_union_allows_no_entry_in_two_parts():
+    """Every entry has one stage, so no id may be certified by two parts, the
+    aggregate-admin entry included (1.1 · 4)."""
+
+    declared = {
+        "uk_stage_uc_take_up",
+        "uk_calibration_aggregate_admin",
+        "uk_aggregate_admin",
+    }
+    release_certification._verify_union(
+        _union_parts(), declared_ids=declared, declared_phases=_UNION_STAGES
+    )
+    with pytest.raises(
+        UKReleaseCertificationError,
+        match=r"more than one part: \['uk_aggregate_admin'\]",
+    ):
+        release_certification._verify_union(
+            _union_parts(calibration_seam=["uk_aggregate_admin"]),
+            declared_ids=declared,
+            declared_phases=_UNION_STAGES,
+        )
+    with pytest.raises(UKReleaseCertificationError, match="stage coverage"):
+        release_certification._verify_union(
+            _union_parts(),
+            declared_ids=declared,
+            declared_phases=(*_UNION_STAGES, "local.end"),
+        )
+
+
 def test_rehydrate_fit_weight_records():
     assert rehydrate_uk_fit_weight_records({}) is None
     records = rehydrate_uk_fit_weight_records(

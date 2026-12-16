@@ -1850,3 +1850,86 @@ class TestSharedScopesAndBindings:
                 EvidenceContext(),
                 registry={"support": binding},
             )
+
+
+class TestPartManifest:
+    """One part of a check file: its stages and its entries (1.1 · 4).
+
+    A run over one part evaluates the stages the file declares for it, in
+    declared order, and the entries naming them, in file order; no code
+    holds a table of entry ids.
+    """
+
+    @staticmethod
+    def _parted() -> GatesManifest:
+        def entry(entry_id: str, stage: str) -> dict:
+            return {
+                "id": entry_id,
+                "check": "exported_nonzero",
+                "stage": stage,
+                "criticality": "release_blocking",
+            }
+
+        return GatesManifest.from_mapping(
+            {
+                "version": 1,
+                "country": "xx",
+                "policy": "test battery",
+                "stages": [
+                    {"name": "base.assembled"},
+                    {"name": "base.end"},
+                    {"name": "release.preflight"},
+                    {"name": "release.end"},
+                ],
+                "checks": [
+                    entry("release_late", "release.end"),
+                    entry("base_late", "base.end"),
+                    entry("release_early", "release.preflight"),
+                    entry("base_early", "base.assembled"),
+                    entry("base_late_two", "base.end"),
+                ],
+            }
+        )
+
+    def test_a_part_keeps_its_stages_order_and_entries_file_order(self, tmp_path):
+        from microcosm.build.gate_battery import part_manifest
+
+        manifest = self._parted()
+        base = part_manifest(manifest, "base")
+        assert base.phases == ("base.assembled", "base.end")
+        assert [entry.id for entry in base.gates] == [
+            "base_late",
+            "base_early",
+            "base_late_two",
+        ]
+        assert base.policy == "test battery; part base"
+        assert (base.country, base.version) == (manifest.country, manifest.version)
+        release = part_manifest(manifest, "release")
+        assert release.phases == ("release.preflight", "release.end")
+        assert [entry.id for entry in release.gates] == [
+            "release_late",
+            "release_early",
+        ]
+        runs = [
+            GateBatteryRun(
+                gates,
+                release_id="xx-test-build",
+                report_path=tmp_path / f"{index}.json",
+                release_candidate=False,
+                registry={},
+            )
+            for index, gates in enumerate((manifest, base, release))
+        ]
+        for digest in ("gates_manifest_sha256", "policy_sha256", "spec_fingerprint"):
+            assert len({getattr(run, digest) for run in runs}) == 3, digest
+
+    def test_an_undeclared_part_is_refused(self):
+        from microcosm.build.gate_battery import part_manifest
+
+        with pytest.raises(ValueError, match=r"no part 'pool'.*\['base', 'release'\]"):
+            part_manifest(self._parted(), "pool")
+
+    def test_the_runner_reports_schema_5(self):
+        from microcosm.build.gate_battery import GATE_BATTERY_SCHEMA_VERSION
+
+        assert GATE_BATTERY_SCHEMA_VERSION == 5
