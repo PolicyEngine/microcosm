@@ -109,15 +109,32 @@ _SPI_BY_SOURCE: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 
-#: Scotland's property-income taxpayers and amount (microcosm#1868) measure
-#: the SPI's property source in one nation. As a family of their own, the two
-#: rows took a whole family's share, each about a hundred times an SPI row's
-#: weight. They join the property-income loss family.
+#: Scotland's property-income taxpayers and amount (microcosm#1868), and the
+#: 16 rows that split them by total income band (microcosm#1999), measure the
+#: SPI's property source in one nation. They join the property-income loss
+#: family. As a family of their own, the two totals alone took a whole
+#: family's share, each about a hundred times an SPI row's weight.
 _SCOTLAND_PROPERTY: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "hmrc_spi_property_income": (
             "hmrc.spi_scotland_property.taxpayers",
             "hmrc.spi_scotland_property.amount",
+            "hmrc.spi_scotland_property.taxpayers_under_20000",
+            "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+            "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+            "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+            "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+            "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+            "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+            "hmrc.spi_scotland_property.taxpayers_150000_and_over",
+            "hmrc.spi_scotland_property.amount_under_20000",
+            "hmrc.spi_scotland_property.amount_20000_to_30000",
+            "hmrc.spi_scotland_property.amount_30000_to_40000",
+            "hmrc.spi_scotland_property.amount_40000_to_50000",
+            "hmrc.spi_scotland_property.amount_50000_to_70000",
+            "hmrc.spi_scotland_property.amount_70000_to_100000",
+            "hmrc.spi_scotland_property.amount_100000_to_150000",
+            "hmrc.spi_scotland_property.amount_150000_and_over",
         ),
     }
 )

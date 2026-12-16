@@ -46,6 +46,7 @@ class UKInspectionExportPrepareKernel(graph_terminal.UKExportPrepareKernel):
         from .. import gates
         from . import (
             atomic_area_support,
+            frs_area_draw_columns,
             geographic_clones,
             geography_ladder,
             graph_population,
@@ -54,13 +55,15 @@ class UKInspectionExportPrepareKernel(graph_terminal.UKExportPrepareKernel):
             national_frame,
             rowwise_dataset,
             rowwise_geography,
+            spi_support,
             weight_year,
         )
 
         # The description computes through what the export kernel's does
         # (microcosm#931): the ladder gate's results and region codes, the
         # area code frames, the engine tables and the clone index columns
-        # geographic_clones names, the dataset year's weights and the
+        # geographic_clones names, the band flag and SPI channel names,
+        # the dataset year's weights and the
         # engine's projection factor, the frame it rebuilds with the UK
         # totals, the ISA income contract and the savings income projection
         # the engine adapter defines, and the descriptor's canonical encoding.
@@ -69,6 +72,7 @@ class UKInspectionExportPrepareKernel(graph_terminal.UKExportPrepareKernel):
             graph_terminal,
             gates,
             atomic_area_support,
+            frs_area_draw_columns,
             geographic_clones,
             geography_ladder,
             graph_population,
@@ -78,6 +82,7 @@ class UKInspectionExportPrepareKernel(graph_terminal.UKExportPrepareKernel):
             national_frame,
             rowwise_dataset,
             rowwise_geography,
+            spi_support,
             weight_year,
             frame_materialize,
             uk_engine_adapter,

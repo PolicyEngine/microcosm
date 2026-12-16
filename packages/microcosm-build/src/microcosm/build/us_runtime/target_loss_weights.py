@@ -358,11 +358,18 @@ ACS_LOCAL_POPULATION_PREFIXES: Mapping[str, tuple[str, int]] = {
 #:   which the shared cross-grain operator's pass stamps when it divides the
 #:   state row among the districts. The pass's block-level stamps (parent,
 #:   control, factor) are equal across a block and may stay.
+#: - ``diagnostic_target_label``: the fact's own label, which the ledger
+#:   compiler stamps only on a row whose fact period is the build period
+#:   (``_diagnostic_target_label_metadata`` in ``ledger_targets.py``). The
+#:   IRS SOI district rows are of tax year 2023 and carry none; the ACS 2024
+#:   district age and households rows carry one that names the district
+#:   (microcosm#1731).
 #:
 #: :func:`validate_acs_local_concept_groups` refuses a surface where any other
 #: per-district key splits a reconciliation block.
 ACS_LOCAL_PER_DISTRICT_METADATA = frozenset(
     {
+        "diagnostic_target_label",
         "ledger_fact_label",
         "ledger_layout_groupby_value_label",
         VALUE_BEFORE_KEY,

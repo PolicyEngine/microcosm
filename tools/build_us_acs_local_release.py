@@ -38,10 +38,13 @@ package; each is separately resumable):
                 applies the recorded assignment), run the
                 household-chunked
                 engine pass under the nullable-artifact contract (input-schema
-                projection + reviewed-null fill), add PUMA-ladder population
-                marginals (state + congressional district; with ``age``, the
-                states at the Vintage 2025 totals and each state's districts
-                scaled to match), assign the CD
+                projection + reviewed-null fill), add the population
+                marginals (state and congressional district, and county when
+                ``--geographies`` names it: each state at the sum of its
+                Census Vintage 2025 age groups, with or without ``age``, each
+                district at the sum of its ACS age bands nested in them
+                (microcosm#2036), and each county at the PUMA ladder's share
+                of its state; decision 4 of microcosm#1760), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -254,6 +257,12 @@ from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
 from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
     ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
+)
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_GATE_NAME,
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    ACS_LOCAL_SPM_UNIT_METHOD,
+    acs_local_spm_unit_signal_gate,
 )
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
@@ -494,9 +503,12 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: The ``--families`` member that binds the Census Vintage 2025 state age
 #: groups (microcosm#1528): single years 0 to 5, then 6 to 11, 12 to 17, 18 to
 #: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
-#: at July 1, 2024. With it, each state's population target becomes the same
-#: estimates' state total and the state's district targets scale with it, so
-#: a state's age groups, its total and its districts all agree.
+#: at July 1, 2024; in ``full`` and ``state_cd`` it also turns on the ACS
+#: district age bands (``FAMILY_OF_CLAUSE``, microcosm#1731). Each state's
+#: population target is the same estimates' state total, and each of its
+#: districts' is the sum of the district's ACS age bands nested in those groups,
+#: with or without the family (decision 4 of microcosm#1760, microcosm#2036),
+#: so a state's age groups, its total and its districts agree.
 AGE_FAMILY = "age"
 #: The ``--families`` member that binds the CMS 2024 Marketplace open
 #: enrollment APTC recipients of each state and DC (microcosm#1994): the
@@ -518,6 +530,10 @@ STATE_AGE_GROUPS_PER_STATE = 15
 #: The ``source`` of the population targets of a run before the compile made
 #: them (microcosm#1528 receipts): the PUMA ladder's 2020 counts.
 LADDER_POPULATION_SOURCE = "US Census Bureau 2020 PUMA population ladder"
+#: What the ``district_source`` of a run between decision 4 of microcosm#1760
+#: and microcosm#2036 says: its district rows were the PUMA ladder's shares of
+#: the state's Census estimate.
+LADDER_DISTRICT_SHARE_SOURCE = "PUMA ladder district share"
 
 #: The kernel's ``l2_basis`` and ``mass_parametrization`` values
 #: (``microcosm.calibrate.L2_BASES`` / ``MASS_PARAMETRIZATIONS``), spelled here
@@ -913,7 +929,10 @@ def _compiled_fiscal_registry(
     Vintage 2025 state age groups (``state_age_band_targets``, microcosm#1528),
     whether or not the mode selects them: they are each state's newest
     estimate, and the population rows' state total is their sum
-    (microcosm#1760). ``facts`` are the feed's facts, which
+    (microcosm#1760). It also holds the ACS district age bands as shares of
+    them (``district_age_band_targets``, microcosm#1731), which the modes
+    ``full`` and ``state_cd`` select with the age clause. ``facts`` are the
+    feed's facts, which
     :func:`state_admin_surface` has already loaded; by default this function
     loads them from ``feed``.
     """
@@ -948,6 +967,7 @@ def _compiled_fiscal_registry(
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
         state_age_band_targets=True,
+        district_age_band_targets=True,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -1019,6 +1039,10 @@ class AdminSurface:
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
 FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
+#: The compiled clauses that ``--families`` turns on with another clause's
+#: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
+#: (microcosm#1731).
+FAMILY_OF_CLAUSE = {"age_cd": AGE_FAMILY}
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1070,8 +1094,9 @@ def state_admin_surface(
 
     ``population_ladder`` is the ladder's populations
     (:func:`population_ladder_input`), with which the compile makes each
-    state's Census total and the ladder's district and county rows as its
-    shares (decision 4 of microcosm#1760). The mode then selects the
+    state's Census total, its districts' rows as the sums of their nested ACS
+    age bands (microcosm#2036), and the ladder's county rows as its shares
+    (decision 4 of microcosm#1760). The mode then selects the
     population clauses of ``geographies`` (:data:`POPULATION_CLAUSES`), and
     the surface keeps those rows apart (``population_specs``).
     """
@@ -1119,7 +1144,10 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (
+            FAMILY_OF_CLAUSE.get(clause_id, clause_id) in families
+            or FAMILY_OF_CLAUSE.get(clause_id, clause_id) not in FAMILY_CLAUSES
+        )
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses
@@ -1384,10 +1412,12 @@ def state_population_receipt(surface: AdminSurface) -> dict:
     """Where a run's state, district and county population levels come from.
 
     The compile's population rows name it (decision 4 of microcosm#1760): each
-    state's total is the newest Census estimate that the feed gives, and its
-    districts and counties are the 2020 PUMA ladder's shares of it. The
-    receipt adds the age surface's receipt (microcosm#1528). A run without
-    the ladder has no population rows, and its receipt names no source.
+    state's total is the newest Census estimate that the feed gives, each of
+    its districts' is the sum of the district's ACS age bands nested in the
+    estimate's age groups (microcosm#2036), and its counties are the 2020
+    PUMA ladder's shares of it. The receipt adds the age surface's receipt
+    (microcosm#1528). A run without the ladder has no population rows, and
+    its receipt names no source.
     """
 
     compiled = (
@@ -1794,8 +1824,10 @@ class DeclaredSourceInputNullError(UnregisteredNullError):
 _DECLARED_SOURCE_INPUT_REMEDY = (
     "Rebuild the ACS multispine staging (tools/build_us_acs_multispine_base.py): "
     "it derives is_spm_independent_minor_role for ACS persons from RELSHIPP on "
-    "the household SPM partition "
-    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role) "
+    "the staged SPM partition, the household partition with each split-off "
+    "adult roommate or other nonrelative heading a unit of their own "
+    f"({ACS_LOCAL_SPM_UNIT_ISSUE}) "
+    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role), "
     "and refuses to register it as a reviewed null. Staging built before that "
     "carries the role only on donor rows."
 )
@@ -3243,9 +3275,11 @@ def population_ladder_input(
 ):
     """The compile's ladder input: the district populations, and the county ones.
 
-    The compile divides each state's Census total by them (decision 4 of
-    microcosm#1760). A run with ``county`` in ``geographies`` passes its
-    county populations on ``county_column``.
+    The compile holds the ladder's districts to the current plan, and divides
+    each state's Census total among its counties by their ladder populations
+    (decision 4 of microcosm#1760); its district rows are the sums of the
+    districts' ACS age bands (microcosm#2036). A run with ``county`` in
+    ``geographies`` passes its county populations on ``county_column``.
     """
 
     from microcosm.build.us_runtime.target_nesting import LadderPopulations
@@ -5158,8 +5192,9 @@ def _attach_pro_rata_populations(targets: list[dict], cd_populations: dict) -> N
     """Give each district SOI target its district and state populations.
 
     The pro-rata baseline allocates the state parent by these; both come
-    from the PUMA ladder's 119th-plan district overlap populations, so a
-    state's district shares sum to one. The shared
+    from the compiled district population rows, each district's ACS age bands
+    nested in its state's Census age groups (microcosm#2036), so a state's
+    district shares sum to one. The shared
     :func:`microcosm.build.target_holdouts.attach_population_shares` reads the
     district hold-out's declared fields (microcosm#1728).
     """
@@ -5190,7 +5225,7 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
     if unpopulated:
         raise SystemExit(
             f"{len(unpopulated)} district SOI target(s) have no positive "
-            "ladder district or state population for the pro-rata "
+            "compiled district or state population for the pro-rata "
             f"baseline (e.g. {unpopulated[:3]}); refusing before the solve."
         )
 
@@ -5250,7 +5285,8 @@ def do_materialize(args) -> None:
         else None
     )
     # microcosm#1760, decision 4: the compile makes the population rows, each
-    # state's Census total with the ladder's district and county shares.
+    # state's Census total with its districts' ACS age band totals
+    # (microcosm#2036) and the ladder's county shares.
     population_ladder = population_ladder_input(
         args.ladder,
         geographies,
@@ -5287,14 +5323,15 @@ def do_materialize(args) -> None:
             "reviewed_engine_input_nulls register."
         )
     staging_summary = _load_json(summary_path)
-    # microcosm#1020/#1021/#1022: refuse a pre-change staging run
-    # (including one without the native SNAP receipt anchor) before hashing
-    # or loading.
+    # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
+    # (including one without the native SNAP receipt anchor or the ACS
+    # SPM-unit split) before hashing or loading.
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -5430,9 +5467,12 @@ def do_materialize(args) -> None:
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
     county_surface.attach_county_populations(admin_roles, populations, args)
 
+    scored_only = None
     if args.soi_mode == SOI_MODE_STATE_CD:
         _attach_pro_rata_populations(admin_roles, populations["cd"])
         _require_pro_rata_populations(admin_roles)
+        # microcosm#1731: before the draw, which then never sees these rows.
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     pop_roles, pop_matrix, pop_dropped = population_targets(
         frame,
         populations,
@@ -5462,6 +5502,11 @@ def do_materialize(args) -> None:
         f"CD holdout: {holdout['held_units']}/{holdout['eligible_units']} units, "
         f"{holdout['held_targets']} district targets held out of calibration"
     )
+    if scored_only is not None:
+        log(
+            f"CD scored-only: {scored_only['scored_only_targets']} district "
+            f"targets in {scored_only['scored_only_units']} units never train"
+        )
     matrix = sparse.vstack([admin_matrix, pop_matrix], format="csr")
     del admin_matrix, pop_matrix
     struct = extract_struct_tables(
@@ -5514,6 +5559,7 @@ def do_materialize(args) -> None:
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
                 "cd_holdout": holdout_identity,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "acs_local_take_up": take_up,
@@ -5540,6 +5586,7 @@ def do_materialize(args) -> None:
                 "target_levels_left_out": surface.levels_left_out,
                 "state_population": state_population,
                 "cd_holdout": holdout,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "materialize_peak_rss_gb": round(rss(), 3),
@@ -5566,6 +5613,18 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    # microcosm#1731: older code gave no scored-only roles, so its district
+    # rows of those measures would train.
+    if (
+        identity.get("soi_mode") == SOI_MODE_STATE_CD
+        and "cd_scored_only" not in identity
+    ):
+        raise SystemExit(
+            "The run identity is a state_cd materialization without "
+            "cd_scored_only: it was materialized before the scored-only "
+            "district measures (microcosm#1731), so its district rows of those "
+            "measures would train. Re-run --stage materialize."
+        )
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -6267,15 +6326,16 @@ def calibration_evidence(
 ) -> dict:
     """The sparse-surface evidence the calibration summary adds.
 
-    The CD holdout scored against the pro-rata baseline; ESS over rows and
-    distinct households with household-weight share by spine, and what the
-    weights do to each district (``weight_origin``); and the fit of every
-    target row by family, level and role (``fit_by_family_level_role``), at
-    the design and the calibrated weights. All of it is report-only. With the
-    checkpoint directory and run identity, a county run also scores its
-    held-out ACS validation families (microcosm#922), which never reach the
-    loss. ``county_target_loss_cap`` is the cap the county evidence is scored
-    at when the county rows have a cap of their own; ``None`` scores it at
+    The CD holdout and the scored-only district targets (microcosm#1731),
+    each scored against the pro-rata baseline; ESS over rows and distinct
+    households with household-weight share by spine, and what the weights do
+    to each district (``weight_origin``); and the fit of every target row by
+    family, level and role (``fit_by_family_level_role``), at the design and
+    the calibrated weights. All of it is report-only. With the checkpoint
+    directory and run identity, a county run also scores its held-out ACS
+    validation families (microcosm#922), which never reach the loss.
+    ``county_target_loss_cap`` is the cap the county evidence is scored at
+    when the county rows have a cap of their own; ``None`` scores it at
     ``target_loss_cap``.
     """
 
@@ -6284,6 +6344,7 @@ def calibration_evidence(
     return {
         "n_targets_on_surface": len(roles),
         "n_holdout_targets": len(cd_surface.holdout_rows(roles)),
+        "n_scored_only_targets": len(cd_surface.scored_only_rows(roles)),
         "checkpoint_matrix": {
             "format": "csr_float32",
             "shape": [int(x) for x in matrix.shape],
@@ -6309,6 +6370,14 @@ def calibration_evidence(
             final_weights=weights,
             cap=target_loss_cap,
         ),
+        "cd_scored_only": cd_surface.score_cd_scored_only(
+            roles,
+            matrix,
+            design_weights=design_weights,
+            final_weights=weights,
+            cap=target_loss_cap,
+            receipt=(identity or {}).get("cd_scored_only"),
+        ),
         **county_surface.calibration_evidence(
             frame,
             roles,
@@ -6324,6 +6393,35 @@ def calibration_evidence(
     }
 
 
+def checkpoint_families(args) -> str:
+    """The ``--families`` the checkpoint was materialized with, for calibrate's records.
+
+    ``materialize_rss.json`` lists them, and package's refresh recipe reads
+    the same list. The records keep the comma-joined string ``--families``
+    takes, so a run that passes one flag at every stage records the bytes it
+    did before (microcosm#2055). A receipt that names no families gives this
+    run's ``--families``: the receipt has named them since microcosm#528 and
+    calibrate refuses a checkpoint from before microcosm#1720, so only a
+    checkpoint without its receipt takes the flag. A run whose ``--families``
+    differs is told so, not refused: an omitted flag and a typed default
+    look alike.
+    """
+
+    recorded = _load_json(Path(args.checkpoint_dir) / "materialize_rss.json").get(
+        "families"
+    )
+    if recorded is None:
+        return args.families
+    families = recorded if isinstance(recorded, str) else ",".join(recorded)
+    if families != args.families:
+        log(
+            f"calibrate: the checkpoint was materialized with --families "
+            f"{families}; the records name those, not this run's --families "
+            f"{args.families} (microcosm#2055)."
+        )
+    return families
+
+
 def do_calibrate(args) -> None:
     # The checkout's code identity as this stage starts, before it loads or
     # solves anything. The write reads it again and refuses if the commit or
@@ -6332,6 +6430,9 @@ def do_calibrate(args) -> None:
     from microcosm.calibrate import write_calibration_diagnostics
 
     identity = _verify_run_identity(args)
+    # microcosm#2055: the records name the checkpoint's families, read before
+    # anything is solved.
+    families = checkpoint_families(args)
     # Refuse a pre-#1019 checkpoint before hours of solving, not at export.
     _recorded_take_up(identity)
     # Likewise a checkpoint materialized from a pre-#1020, pre-#1021 or
@@ -6343,6 +6444,7 @@ def do_calibrate(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -6375,7 +6477,8 @@ def do_calibrate(args) -> None:
     )
     log(
         f"calibrate: households={n_households}, targets={len(target_set)} "
-        f"trained + {len(roles) - len(target_set)} held out, "
+        f"trained + {len(cd_surface.holdout_rows(roles))} held out + "
+        f"{len(cd_surface.scored_only_rows(roles))} scored only, "
         f"nnz={matrix.nnz:,}, design_total={design_weights.sum():,.0f}"
     )
     log(
@@ -6540,7 +6643,7 @@ def do_calibrate(args) -> None:
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -6606,13 +6709,14 @@ def do_calibrate(args) -> None:
     )
 
     holdout = summary["cd_holdout"]
+    scored_only = summary.get("cd_scored_only") or {}
     outcome = write_calibration_diagnostics(
         result,
         args.checkpoint_dir / "calibration_diagnostics.json",
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -6663,6 +6767,14 @@ def do_calibrate(args) -> None:
             f"{holdout['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
             "abs rel error"
             if holdout.get("n_targets")
+            else ""
+        )
+        + (
+            f"; CD scored-only {scored_only['n_targets']} targets: calibrated "
+            f"{scored_only['calibrated']['mean_abs_rel_error']:.2%} vs pro-rata "
+            f"{scored_only['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
+            "abs rel error"
+            if scored_only.get("n_targets")
             else ""
         )
     )
@@ -7477,6 +7589,7 @@ def _write_calibrated_artifact(
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -8327,13 +8440,20 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. Add a donor's build ID only after checking its
-#: PUF-support CPS reporters keep their reported benefit; until then the
-#: release discloses the inherited erasure. The national built at 12693b9db
-#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
-#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
-#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
-#: modelled on the erasing default.
+#: donor carries. Add a donor's build ID by hand, and only after
+#: ``tools/check_us_donor_social_security.py`` passes on its published H5.
+#: A pass shows that no CPS reporter is erased in any role. Once the factors
+#: inferred from native reporters are divided out, each primary PUF copy's
+#: components cover its reported amount within tolerance. A pass does not
+#: show that #1186 ran, that tail copies keep their amounts, or that the
+#: components match the CPS split. Until the donor is registered the release
+#: discloses the inherited erasure. The tool needs an H5 that marks its
+#: PUF-support rows. Other donors need other evidence. The national build at
+#: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
+#: build-wide since its H5 marks no PUF-support rows. Of its weighted people
+#: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
+#: and 55.9% modelled among the erasing default's PUF-support records only.
+#: The build-wide and PUF-support shares cover different records.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
     {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
 )
@@ -8544,13 +8664,32 @@ def _cd_population_marginal_levels(materialize_rss: dict | None) -> tuple[str, s
 
     Returns the opening and the closing sentence of the
     ``cd_population_marginal_vintage_2020`` limitation. The materialize
-    receipt names the source of the state populations: the compile's Census
-    estimate (decision 4 of microcosm#1760), or, in a receipt from before the
-    compile made the population rows, the PUMA ladder.
+    receipt names the sources of the population rows. Since microcosm#2036 a
+    district's row is the sum of its ACS age bands nested in its state's
+    Census age groups (``district_source``). A receipt from before it names
+    the PUMA ladder's district shares of the compile's Census estimate
+    (decision 4 of microcosm#1760), and one from before the compile made the
+    population rows names the PUMA ladder as the state source.
     """
 
     state_population = (materialize_rss or {}).get("state_population") or {}
     source = state_population.get("source")
+    district_source = state_population.get("district_source")
+    if (
+        source is not None
+        and source != LADDER_POPULATION_SOURCE
+        and district_source is not None
+        and LADDER_DISTRICT_SHARE_SOURCE not in district_source
+    ):
+        return (
+            "Congressional-district population marginals are each "
+            "119th-boundary district's ACS age bands, nested in its state's "
+            f"Census age groups and summed ({district_source}; microcosm#2036), "
+            "so a state's districts sum to its Census estimate. They carry the "
+            "ACS sampling error, and a household's district within its PUMA "
+            "still comes from 2020 Census geography.",
+            "Boundaries are 2020-census-drawn.",
+        )
     if source is not None and source != LADDER_POPULATION_SOURCE:
         return (
             "Congressional-district population marginals keep each "
@@ -9051,6 +9190,84 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_spm_unit_adult_nonrelatives",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "reason": (
+                "The ACS has no SPM unit id, so the loader makes each ACS "
+                "housing unit one SPM unit. Staging "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}) gives every roommate or "
+                "housemate (RELSHIPP 34) aged 15 or over an SPM unit of their "
+                "own, per the Census SPM unit definition (related people, "
+                "co-resident unrelated children cared for by the family, and "
+                "cohabiting partners and their children). An other "
+                "nonrelative (36) aged 15 or over gets their own unit unless "
+                "the household has an unmarried partner (22 or 24) whose age "
+                "differs from theirs by at least 15 years (the closest-aged "
+                "partner, if several): the ACS records relationship to the "
+                "householder only, so a partner's child or parent is coded "
+                "36, and a generation's age gap makes a 36 plausibly one "
+                "(microcosm#1061 review, C2). This generational rule is a "
+                "documented proxy, not an exact SPM partition: the ACS codes "
+                "relationship to Person 1 only, so code 36 cannot separate a "
+                "partner's kin from an unrelated adult, and no fixed age "
+                "threshold can. Known misclassifications: a 31-year-old "
+                "partner's 17-year-old child coded 36 (a gap under 15) is "
+                "wrongly split from the couple, and a 50-year-old unrelated "
+                "lodger coded 36 living with a 25-year-old partner (a gap of "
+                "15 or more) is wrongly kept with them; a partner's sibling "
+                "or cousin near the partner's age is also split. The staging "
+                "receipt counts the 36s on each side, and benefit "
+                "sensitivity is measured in the first real build "
+                "(microcosm#1093). A build with the split also changes the "
+                "transfer's SPM-unit draws in households the split does not "
+                "touch, because the QRF draws by row; there, SNAP after the "
+                "receipt anchor is set from FS and does not change. RELSHIPP "
+                "relates each person to the reference person only, so a "
+                "couple or a parent and child among the nonrelatives is not "
+                "identifiable: each mover is a one-person unit, and a 36 "
+                "moved from a household that also holds a roommate, who may "
+                "be the roommate's child, is counted in the staging receipt, "
+                "with the unit-size sensitivity under the 34-only, "
+                "34-and-every-36 and 34-and-36-with-partner-kin rules. A "
+                "mover aged 15 to 17 heads their own unit and holds the SPM "
+                "independence role, as an independent minor "
+                "(docs/us-acs-spm-role.md). Census keeps a teen whose parent "
+                "also lives in the household as a nonrelative in that "
+                "parent's unit, as a child; RELSHIPP cannot link the two, so "
+                "the staging receipt counts the movers aged 15 to 17 and, as "
+                "an upper bound on such teens, those sharing a household with "
+                "a 34 or 36 at least 15 years older. Nonrelatives under 15 "
+                "stay in the reference person's unit, whose tax unit claims "
+                "them. Unmarried partners (22, 24), foster children (35) and "
+                "every relative stay with the reference person. Foster "
+                "children stay at every age, although the Census SPM unit "
+                "includes foster children only under 22 (SPM technical "
+                "documentation, footnote 12), so a foster child aged 22 or "
+                "over is kept in a unit Census would not count them in. New "
+                "units take the "
+                "household's tenure through SPM membership; the household's "
+                "measured housing amounts stay on the reference person, and "
+                "the transferred pre_subsidy_rent is a person-level fit. "
+                "ACS families remain whole households. Related adults who "
+                "buy and prepare food apart are not split: SNAP-unit "
+                "construction is option 2 of the same issue."
+            ),
+            "treatment": (
+                "Gated by acs_local_spm_unit_signal at staging and finalize: "
+                "no ACS SPM unit holds a mover together with the reference "
+                "person (a roommate aged 15 or over, or an other nonrelative "
+                "aged 15 or over in a household with no unmarried partner or "
+                "within 15 years of the closest partner's age), no other "
+                "nonrelative aged 15 or over at least 15 years from the "
+                "closest partner's age is outside the reference person's "
+                "unit, the ACS partition is exactly the rule, ACS tax units "
+                "nest in SPM units, and the staging receipt moved and kept as "
+                "many people as the packaged ACS rows hold."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_local_aca_take_up",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -9172,30 +9389,26 @@ def finalize_reviewed_limitations(
                 "is a constraint that at least one SPM unit of the housing "
                 "unit received SNAP (microcosm#1062 review): the only SPM "
                 "unit of a single-unit housing unit is True. The ACS loader "
-                "makes each ACS housing unit one SPM unit, so in this build "
-                "FS decides that unit directly. Known limitation: that unit "
-                "also holds any unrelated adult roommate (RELSHIPP 34/36) who "
-                "buys and prepares food apart, a SNAP household of their own "
-                "(7 U.S.C. 2012(m)(1)) and a separate Census SPM unit, so when "
-                "FS == 1 the combined unit is anchored as receiving SNAP and "
-                "takes it up, and the roommate's income and size enter the "
-                "recipient's SNAP test, which can change its eligibility and "
-                "benefit. This is the loader's household fallback "
-                "(microcosm#1023). The held adult-nonrelative split (microcosm#1061) "
-                "would give every roommate or housemate (RELSHIPP 34) aged 15+ a unit "
-                "of their own, and an other nonrelative (36) one too unless an "
-                "unmarried partner is present and the two are at least 15 years apart. "
-                "microcosm#1353 would replace that age-gap rule for code-36 adults in "
-                "partner households with an ASEC-estimated probability once a split is "
-                "restored. The size of this one-unit roommate error is unmeasured; "
-                "microcosm#1093 lists it. If a reconstructed SPM "
-                "partition puts several SPM units in a housing unit (a "
-                "roommate's own unit, say), each unit keeps its transferred "
-                "QRF value, which is conditioned on the unit's own size, "
-                "ages, income and tenure, and the reference person's unit is "
-                "set True when the QRF names none, so a roommate who buys and "
-                "prepares food apart is not forced to report the family's "
-                "receipt. Census "
+                "makes each ACS housing unit one SPM unit, and staging then "
+                "gives every roommate or housemate (RELSHIPP 34) aged 15+ a "
+                "unit of their own, and an other nonrelative (36) one too "
+                "unless an unmarried partner is present and the two are at "
+                "least 15 years apart (microcosm#1023, microcosm#1061). Where "
+                "that puts several SPM units in a housing unit, each unit "
+                "keeps its transferred QRF value, which is conditioned on the "
+                "unit's own size, ages, income and tenure, and the reference "
+                "person's unit is set True when the QRF names none, so a "
+                "roommate who buys and prepares food apart, a SNAP household "
+                "of their own (7 U.S.C. 2012(m)(1)), is not forced to report "
+                "the family's receipt. Known limitation: a 36 the split keeps "
+                "with an unmarried partner still shares the reference "
+                "person's unit, which is right for a partner's child or "
+                "parent and wrong for an unrelated lodger, whose income and "
+                "size then enter the recipient's SNAP test when FS == 1. "
+                "microcosm#1353 would replace that age-gap rule for code-36 "
+                "adults in partner households with an ASEC-estimated "
+                "probability. The size of the remaining error is unmeasured; "
+                "microcosm#1093 lists it. Census "
                 "prorates a household SNAP amount to every SPM unit (the "
                 "donor's SPM_SNAPSUB > 0) to measure poverty resources, which "
                 "does not establish that every unit enrolled. FS == 2 marks "
@@ -9521,6 +9734,7 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
         surface, where="materialize_rss.json (soi_surface)"
     )
     holdout = materialize_rss.get("cd_holdout") or {}
+    scored_only = materialize_rss.get("cd_scored_only")
     excluded = surface.get("excluded_cd_states") or {}
     exclusion = (
         " District rows of state(s) "
@@ -9570,11 +9784,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures whose district rows would be new "
-                "targets, or that bind no variable under their id, compile to "
-                "no target: new in the district file at Chronicle 13294b93, "
-                "read from the right IRS column since then (microcosm#1038), "
-                "or renamed there. Each entry gives its reason."
+                "District-file measures whose district rows have no state "
+                "parent on the local surface, or that bind no variable under "
+                "their id, compile to no target. Each entry gives its reason "
+                "and where it is decided (microcosm#1731)."
             ),
             "measures": dict(
                 sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
@@ -9594,6 +9807,31 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             ),
             "calibration_blocker": False,
         },
+        *(
+            [
+                {
+                    "id": "cd_soi_scored_only_measures",
+                    "status": "reviewed_construction",
+                    "reason": (
+                        f"{scored_only.get('scored_only_targets')} district SOI "
+                        "targets of the measures in the "
+                        "scored_only_district_measures register never reach the "
+                        "calibrator, whatever the draw: an open issue or pull "
+                        "request says that the district row and the household "
+                        "measure count different things (microcosm#1731). Their "
+                        "state rows train. They are scored against the pro-rata "
+                        "baseline, apart from the random holdout, in "
+                        "calibration_summary.json (cd_scored_only) and "
+                        "gate_summary.json (gates.cd_scored_only). Each entry "
+                        "gives its reason and references."
+                    ),
+                    "measures": scored_only.get("measures"),
+                    "calibration_blocker": False,
+                }
+            ]
+            if scored_only
+            else []
+        ),
         {
             "id": "cd_soi_sigma_absent",
             "status": "reviewed_data_gap",
@@ -10357,6 +10595,44 @@ def _require_local_receipt_anchors(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_local_spm_units(staging_summary: dict) -> dict:
+    """The staging ACS SPM-unit receipt (microcosm#1023), or refuse it.
+
+    Staging gives every ACS roommate (``RELSHIPP`` 34) aged 15 or over, and
+    every other nonrelative (36) aged 15 or over unless an unmarried partner
+    (22/24) in the household is a generation (15+ years) from their age, an
+    SPM unit of their own, per the Census SPM unit definition, and gates the
+    partition before writing the H5. A summary without a passing receipt and
+    gate, or with an earlier method, is a pre-change staging run:
+    whole-household ACS SPM units, a partner's child split from the partner,
+    or an independent adult merged into a partner's household.
+    """
+
+    receipt = staging_summary.get("acs_local_spm_units")
+    gate = staging_summary.get("acs_local_spm_units_gate")
+    counted = (
+        isinstance(receipt, dict)
+        and type(receipt.get("persons_moved")) is int
+        and type(receipt.get("units_created")) is int
+        and receipt["persons_moved"] == receipt["units_created"]
+    )
+    if (
+        not counted
+        or receipt.get("issue") != ACS_LOCAL_SPM_UNIT_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SPM_UNIT_METHOD
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+    ):
+        raise SystemExit(
+            "The staging summary records no passing ACS SPM-unit split "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}): every ACS household would be one "
+            "SPM unit, with adult roommates and other nonrelatives in the "
+            "reference person's unit. Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return receipt
+
+
 #: The fill manifests of the two engine passes: materialize's (the calibrated
 #: surface) and the consumer export's (the published H5).
 REVIEWED_FILL_MANIFESTS = (
@@ -10866,6 +11142,19 @@ def do_finalize(args) -> None:
             frame=frame, artifacts={"time_period": PERIOD}
         ),
     )
+    # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
+    # other nonrelative with the reference person on the packaged bytes, or a
+    # staging receipt that did not split them.
+    spm_unit_gate = shadow_gate(
+        "us_local_spm_units",
+        lambda frame=frame: acs_local_spm_unit_signal_gate(
+            frame, receipt=staging_summary.get("acs_local_spm_units")
+        ),
+        lambda frame=frame: EvidenceContext(
+            frame=frame,
+            artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
+        ),
+    )
     del frame
     gc.collect()
     if _sha256(args.out_h5) != hours_artifact_sha:
@@ -10891,6 +11180,8 @@ def do_finalize(args) -> None:
         name = target["name"]
         if target.get("role") == cd_surface.ROLE_HOLDOUT:
             key = "cd_holdout"
+        elif target.get("role") == cd_surface.ROLE_SCORED_ONLY:
+            key = "cd_scored_only"
         elif name.startswith("irs_soi") and (
             target.get("geography_level") == cd_surface.GEOGRAPHY_CD
         ):
@@ -10983,6 +11274,12 @@ def do_finalize(args) -> None:
             "detail": dict(reviewed_fill_gate.details),
             "artifact_sha256": hours_artifact_sha,
         },
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: {
+            "passed": bool(spm_unit_gate.passed),
+            "failures": list(spm_unit_gate.failures),
+            "detail": dict(spm_unit_gate.details),
+            "artifact_sha256": hours_artifact_sha,
+        },
         "calibration": {
             # The cap criterion alone is near-tautological (the solver clips
             # per-row losses at the same cap); the solve must also have
@@ -11012,6 +11309,7 @@ def do_finalize(args) -> None:
                 "n_population": materialize_rss.get("n_population"),
                 "n_trained": diagnostics.get("n_targets"),
                 "n_holdout": diagnostics.get("n_holdout_targets"),
+                "n_scored_only": diagnostics.get("n_scored_only_targets"),
                 "breakdown": breakdown,
                 "target_matrix": materialize_rss.get("target_matrix"),
                 "rung": (identity.get("sampling") or {}).get("rung"),
@@ -11026,6 +11324,18 @@ def do_finalize(args) -> None:
             "detail": {
                 key: value
                 for key, value in (diagnostics.get("cd_holdout") or {}).items()
+                if key != "targets"
+            },
+        },
+        "cd_scored_only": {
+            # Report-only: the district rows of the scored-only measures never
+            # reach the solve, whatever the draw (microcosm#1731); like the
+            # holdout's, their comparison with pro-rata is evidence, not a bound.
+            "passed": True,
+            "report_only": True,
+            "detail": {
+                key: value
+                for key, value in (diagnostics.get("cd_scored_only") or {}).items()
                 if key != "targets"
             },
         },
@@ -11130,7 +11440,14 @@ def do_finalize(args) -> None:
                 "acs_local_reviewed_fill_consumers.yaml, gated by "
                 "acs_local_reviewed_fill_consumers "
                 f"({ACS_LOCAL_REVIEWED_FILL_CONSUMERS_ISSUE}; reviewed limitation "
-                "acs_reviewed_default_fill_consumers)."
+                "acs_reviewed_default_fill_consumers). ACS SPM units are not the "
+                "loader's whole households: staging gives each ACS roommate "
+                "and other nonrelative aged 15 or over (except a 36 a "
+                "generation from an unmarried partner's age) an SPM unit of "
+                "their own before the transfer, gated by "
+                "acs_local_spm_unit_signal "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}; reviewed limitation "
+                "acs_spm_unit_adult_nonrelatives)."
             ),
         },
         "spine_composition": {
@@ -11219,6 +11536,7 @@ def do_finalize(args) -> None:
             ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
             ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME,
+            ACS_LOCAL_SPM_UNIT_GATE_NAME,
             "calibration",
             "consumer_ready",
         )
@@ -11664,6 +11982,9 @@ def do_package(
     _require_bound_finalize_gate(
         gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha
     )
+    # microcosm#1023: nor, before the SPM-unit gate existed, for the packaged
+    # ACS SPM units.
+    _require_bound_finalize_gate(gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha)
     # Old summaries can say simulation_ready despite #765. Recheck the
     # actual artifact and the source-null evidence before packaging it, and
     # bind that result to the bytes being packaged: the finalize-time report
@@ -11966,6 +12287,7 @@ def do_package(
             ),
             "target_matrix": identity.get("target_matrix"),
             "cd_holdout": identity.get("cd_holdout"),
+            "cd_scored_only": identity.get("cd_scored_only"),
             "sampling": identity.get("sampling"),
             "peak_rss_gb": materialize_rss.get("materialize_peak_rss_gb"),
             "hh_chunk": materialize_rss.get("hh_chunk"),
@@ -12228,12 +12550,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_FAMILIES,
         help=(
             "Comma-separated admin target families: snap, medicaid, soi, "
-            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528) "
+            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, and in full "
+            "and state_cd the ACS district age bands; microcosm#1528, "
+            "microcosm#1731) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
-            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            "The state population targets are the Vintage 2025 age groups' "
+            "totals whatever the families (microcosm#1760)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")

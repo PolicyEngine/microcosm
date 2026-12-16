@@ -88,9 +88,10 @@ row's loss family is its register family, unless the UK declaration
 (`UK_LOSS_FAMILIES` in `uk_runtime/loss_families.py`) lists its contract
 target under a loss family. DWP's Universal Credit family splits into award
 bands, composition, and housing with the single-row tables; HMRC's SPI family
-splits into its eight income sources, and Scotland's two property rows join
-the property source. `loss_family_sized` sizes each loss family's share by
-its row count to the power `UK_LOSS_FAMILY_SIZE_POWER` (0.25) instead of
+splits into its eight income sources, and Scotland's property rows (two
+totals and their 16 income bands) join the property source.
+`loss_family_sized` sizes each loss family's share by its row count to the
+power `UK_LOSS_FAMILY_SIZE_POWER` (0.25) instead of
 giving each the same share; it is the doctrine. `--target-weight-rule
 loss_family_equal`, `family_equal` or `uniform`, another `--epochs`, `--learning-rate` or `--target-loss-cap` is validated
 through the doctrine dataclass and echoed as an explicit deviation in the
