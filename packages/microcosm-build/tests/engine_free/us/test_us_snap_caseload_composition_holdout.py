@@ -803,6 +803,7 @@ def test_pinned_chronicle_feed_carries_no_caseload_composition_rows():
 
 
 _HOLDOUT_MODULE = "microcosm.build.us_runtime.snap_caseload_composition_holdout"
+_HOLDOUT_PACKAGE, _, _HOLDOUT_NAME = _HOLDOUT_MODULE.rpartition(".")
 
 
 def _is_qa_definition(name: str) -> bool:
@@ -811,49 +812,111 @@ def _is_qa_definition(name: str) -> bool:
     return name == "do_qa" or name.startswith(("_qa_", "_QA_", "QA_"))
 
 
+def _defined_names(node: ast.stmt) -> list[str]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.Assign):
+        return [target.id for target in node.targets if isinstance(target, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target.id]
+    return []
+
+
+def _dotted(node: ast.AST) -> str | None:
+    """``a.b.c`` for an attribute chain on a name, else ``None``."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else None
+
+
+def _names_the_holdout(text: str) -> bool:
+    return text in (_HOLDOUT_MODULE, _HOLDOUT_NAME) or text.startswith(
+        f"{_HOLDOUT_MODULE}."
+    )
+
+
 def _holdout_reads_outside_qa(source: str) -> list[str]:
     """Each top-level statement of ``source``, other than its import of the
-    holdout, that imports the holdout or uses a name imported from it and
-    does not define a QA name (:func:`_is_qa_definition`)."""
+    holdout, that reaches the holdout and does not define a QA name
+    (:func:`_is_qa_definition`).
+
+    A statement reaches it by importing it in any form (from the module, from
+    its package, a dotted import), naming the module in a string (as
+    ``importlib.import_module`` takes it), using a name imported from it or
+    an attribute chain through it, or using a QA helper whose own definition
+    reaches it. ``do_qa``, the stage the command line runs, is no helper.
+    """
     tree = ast.parse(source)
 
     def imports_holdout(node: ast.AST) -> bool:
         if isinstance(node, ast.ImportFrom):
-            return node.module == _HOLDOUT_MODULE
+            return node.module == _HOLDOUT_MODULE or (
+                node.module == _HOLDOUT_PACKAGE
+                and any(alias.name == _HOLDOUT_NAME for alias in node.names)
+            )
         if isinstance(node, ast.Import):
-            return any(alias.name == _HOLDOUT_MODULE for alias in node.names)
+            return any(_names_the_holdout(alias.name) for alias in node.names)
         return False
 
-    imported = {
-        alias.asname or alias.name
+    imported: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == _HOLDOUT_MODULE:
+            imported |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module == _HOLDOUT_PACKAGE:
+            imported |= {
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == _HOLDOUT_NAME
+            }
+        elif isinstance(node, ast.Import):
+            imported |= {
+                alias.asname
+                for alias in node.names
+                if alias.asname and _names_the_holdout(alias.name)
+            }
+
+    def reads(node: ast.AST, helpers: set[str]) -> set[str]:
+        found: set[str] = set()
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and child.id in imported | helpers:
+                found.add(child.id)
+            elif isinstance(child, ast.Attribute):
+                dotted = _dotted(child)
+                if dotted is not None and _names_the_holdout(dotted):
+                    found.add(_HOLDOUT_MODULE)
+            elif isinstance(child, ast.Constant) and isinstance(child.value, str):
+                if _names_the_holdout(child.value):
+                    found.add(_HOLDOUT_MODULE)
+            elif imports_holdout(child):
+                found.add(_HOLDOUT_MODULE)
+        return found
+
+    definitions = {
+        name: node
         for node in tree.body
-        if imports_holdout(node)
-        for alias in node.names
+        for name in _defined_names(node)
+        if name != "do_qa" and _is_qa_definition(name)
     }
+    helpers: set[str] = set()
+    while True:
+        more = {
+            name
+            for name, node in definitions.items()
+            if name not in helpers and reads(node, helpers)
+        }
+        if not more:
+            break
+        helpers |= more
     outside = []
     for node in tree.body:
         if imports_holdout(node):
             continue
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names = [node.name]
-        elif isinstance(node, ast.Assign):
-            names = [
-                target.id for target in node.targets if isinstance(target, ast.Name)
-            ]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            names = [node.target.id]
-        else:
-            names = []
-        reads = sorted(
-            {
-                child.id
-                for child in ast.walk(node)
-                if isinstance(child, ast.Name) and child.id in imported
-            }
-            | {_HOLDOUT_MODULE for child in ast.walk(node) if imports_holdout(child)}
-        )
-        if reads and not (names and all(map(_is_qa_definition, names))):
-            outside.append(f"{names or type(node).__name__}: {reads}")
+        names = _defined_names(node)
+        found = sorted(reads(node, helpers))
+        if found and not (names and all(map(_is_qa_definition, names))):
+            outside.append(f"{names or type(node).__name__}: {found}")
     return outside
 
 
@@ -902,4 +965,36 @@ def do_finalize():
     assert _holdout_reads_outside_qa(source) == [
         "['do_calibrate']: ['THRESHOLD']",
         f"['do_finalize']: ['{_HOLDOUT_MODULE}']",
+    ]
+
+
+def test_the_qa_guard_names_reads_through_other_forms():
+    """An import through the package, a dotted import, the module named in a
+    string and a QA helper used outside QA all reach the holdout; the command
+    line's call of ``do_qa`` does not."""
+    source = f"""
+import importlib
+import {_HOLDOUT_MODULE}
+from {_HOLDOUT_PACKAGE} import {_HOLDOUT_NAME} as holdout
+def _qa_shares():
+    return holdout.SNAP_SATURATION_THRESHOLD
+_QA_SHARES = _qa_shares
+def do_qa():
+    return _QA_SHARES()
+def main():
+    return do_qa()
+def do_calibrate():
+    return holdout.SNAP_SATURATION_THRESHOLD
+def do_materialize():
+    return {_HOLDOUT_MODULE}.SNAP_SATURATION_THRESHOLD
+def do_export():
+    return importlib.import_module("{_HOLDOUT_MODULE}")
+def do_finalize():
+    return _QA_SHARES()
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "['do_calibrate']: ['holdout']",
+        f"['do_materialize']: ['{_HOLDOUT_MODULE}']",
+        f"['do_export']: ['{_HOLDOUT_MODULE}']",
+        "['do_finalize']: ['_QA_SHARES']",
     ]

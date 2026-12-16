@@ -204,7 +204,7 @@ def snap_fill_asset_propensity_from_record(
 
     Raises:
         ValueError: If the record is not a mapping, a field is missing or of
-            the wrong type, or the bands do not run from 0 without a gap to
+            the wrong type, or the bands do not rise from 0 without a gap to
             one open top band.
     """
     if not isinstance(record, Mapping):
@@ -248,14 +248,27 @@ def snap_fill_asset_propensity_from_record(
         raise ValueError(
             "SNAP fill propensity bands need one open top band, and only one."
         )
+    try:
+        closed_uppers = [float(upper) for upper in uppers[:-1]]
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"A SNAP fill propensity band's upper edge is malformed: {error!r}."
+        ) from error
     edges = (*lowers, math.inf)
-    if lowers[0] != 0.0 or any(
-        float(upper) != lower
-        for upper, lower in zip(uppers[:-1], lowers[1:], strict=True)
+    if (
+        lowers[0] != 0.0
+        or not all(math.isfinite(lower) for lower in lowers)
+        or any(
+            above <= below for below, above in zip(lowers[:-1], lowers[1:], strict=True)
+        )
+        or any(
+            upper != lower
+            for upper, lower in zip(closed_uppers, lowers[1:], strict=True)
+        )
     ):
         raise ValueError(
-            "SNAP fill propensity bands must run from 0 with each band starting "
-            "where the one below ends."
+            "SNAP fill propensity bands must run from 0, rising, with each band "
+            "starting where the one below ends."
         )
     return SnapFillAssetPropensity(
         factors=factors,

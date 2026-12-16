@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_DRAW_KEY,
     ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
@@ -26,9 +27,6 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_ASSET_BAND_LABELS,
     SnapFillAssetPropensity,
     us_snap_unit_fill_propensity,
-)
-from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as ENGINE_FREE_SHARE_BAND,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -163,7 +161,8 @@ def _unit_frame(frame: Frame) -> pd.DataFrame:
 
 
 def _parts(frame: Frame) -> pd.DataFrame:
-    """By state: the donor rows' take-up, the ACS domain and its anchors."""
+    """By state: the donor rows' take-up and domain, the ACS domain and its
+    anchors."""
 
     units = _unit_frame(frame)
     domain = units["acs"] & (units["share"] > 0)
@@ -174,6 +173,7 @@ def _parts(frame: Frame) -> pd.DataFrame:
                 "donor": units["month_weight"].where(
                     ~units["acs"] & units["flag"], 0.0
                 ),
+                "donor_domain": units["month_weight"].where(~units["acs"], 0.0),
                 "domain": units["month_weight"].where(domain, 0.0),
                 "anchored": units["month_weight"].where(
                     domain & units["reported"], 0.0
@@ -228,6 +228,47 @@ def _assign(frame: Frame, *, seed: int = 5, targets=None, calls=None, share=None
         benefit_month_share=_stub(calls) if share is None else share,
         fill_propensity=_propensity(),
         fill_propensity_source=SOURCE,
+    )
+
+
+def _fill_draws(frame: Frame, *, seed: int = 5) -> np.ndarray:
+    """Each ACS unit's fill draw as the stage holds it against a rate: the
+    stable draw on its key over its liquid-asset propensity, clipped to
+    [0, 1]."""
+
+    acs = frame.table("spm_unit")[UNIT_TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
+    draws = stable_identity_uniforms(
+        pd.Series(_acs_draw_keys(frame, acs)).astype(str), seed=seed, salt=SNAP
+    )
+    propensity = us_snap_unit_fill_propensity(frame, _propensity())[acs]
+    return np.clip(draws / propensity, 0.0, 1.0)
+
+
+def _full_rates(frame: Frame, targets: pd.DataFrame) -> pd.Series:
+    """By state: the FNS count over the donor and ACS domain households,
+    capped at 1."""
+
+    parts = _parts(frame)
+    counts = targets.set_index("state_fips")["target"]
+    return (counts / (parts["donor_domain"] + parts["domain"])).clip(upper=1.0)
+
+
+def _off_domain(frame: Frame, result: Frame, receipt: dict, *, seed: int = 5):
+    """The ACS non-reporters outside the domain: their flags, the flags their
+    draws give at their state's full rate in the receipt, and their
+    states."""
+
+    after = _unit_frame(result)
+    acs_units = after[after["acs"]].reset_index(drop=True)
+    off = ((acs_units["share"] == 0) & ~acs_units["reported"]).to_numpy()
+    rates = acs_units["state"].map(
+        {row["state_fips"]: row["full_state_rate"] for row in receipt["states"]}
+    )
+    drawn = _fill_draws(frame, seed=seed) < rates.to_numpy(dtype=float)
+    return (
+        acs_units["flag"].to_numpy()[off],
+        drawn[off],
+        acs_units["state"].to_numpy()[off],
     )
 
 
@@ -313,7 +354,41 @@ def test_the_receipt_records_the_move_from_the_engine_free_draw(assigned) -> Non
     assert moved["weighted_take_up_share_after"] == pytest.approx(
         weights[after["flag"][acs].to_numpy()].sum() / weights.sum()
     )
-    assert moved["engine_free_gate_share_band"] == list(ENGINE_FREE_SHARE_BAND)
+    # Finalize reports the share without a band (microcosm#1712 review).
+    assert set(moved) == {
+        "acs_units_changed",
+        "weighted_take_up_share_before",
+        "weighted_take_up_share_after",
+    }
+
+
+def test_units_outside_the_domain_draw_at_their_state_full_rate(assigned) -> None:
+    """A unit outside the domain draws at its state's FNS count over the donor
+    and ACS rows' domain households, as the national stage's off-domain units
+    draw at their state's count over its eligibles; the residual sets the
+    count among the units in the domain."""
+
+    frame, targets, result, receipt = assigned
+    parts = _parts(frame)
+    expected = _full_rates(frame, targets)
+    after = _unit_frame(result)
+    for code in expected.index:
+        row = _state(receipt, code)
+        assert row["full_state_rate"] == pytest.approx(expected[code])
+        assert 0 < row["full_state_rate"] < 1
+        assert row["donor_domain_households"] == pytest.approx(
+            parts.loc[code, "donor_domain"]
+        )
+        assert row["off_domain_units"] == int(
+            (after["state"].eq(code) & after["acs"] & (after["share"] == 0)).sum()
+        )
+    assert receipt["national"]["donor_domain_households"] == pytest.approx(
+        parts["donor_domain"].sum()
+    )
+    assert "full rate" in receipt["off_domain_rate_basis"]
+    flags, drawn, _states = _off_domain(frame, result, receipt)
+    assert 0 < flags.sum() < len(flags)
+    assert np.array_equal(flags, drawn)
 
 
 def test_anchors_above_the_residual_still_take_up_and_nothing_else_does() -> None:
@@ -345,6 +420,13 @@ def test_a_state_the_donor_rows_already_meet_gets_a_residual_of_zero() -> None:
     after = _unit_frame(result)
     here = after["state"].eq("36") & after["acs"] & (after["share"] > 0)
     assert not after["flag"][here & ~after["reported"]].any()
+    # Outside the domain the units draw at the state's full rate, not at the
+    # residual's 0, so a reform that widens eligibility finds takers here.
+    assert row["full_state_rate"] > 0
+    flags, drawn, states = _off_domain(frame, result, receipt)
+    in_36 = states == "36"
+    assert flags[in_36].any()
+    assert np.array_equal(flags[in_36], drawn[in_36])
     assert acs_local_snap_take_up_signal_gate(result, receipt=receipt).passed
 
 
@@ -358,6 +440,28 @@ def test_a_count_above_the_acs_domain_saturates_the_state() -> None:
     assert after["flag"][here].all()
     assert _state(receipt, "48")["saturated"] is True
     assert "48" in receipt["saturated_states"]
+    assert acs_local_snap_take_up_signal_gate(result, receipt=receipt).passed
+
+
+def test_a_saturated_state_draws_off_domain_units_at_its_full_rate() -> None:
+    """The residual exceeds the ACS domain, so every unit in it takes up;
+    the count is below the donor and ACS domains together, so the units
+    outside the domain draw at that full rate, not at the residual's 1."""
+
+    frame = _frame(n_donor=3000, n_acs_households=600)
+    parts = _parts(frame)
+    count = parts.loc["48", "donor"] + 1.5 * parts.loc["48", "domain"]
+    result, receipt = _assign(frame, targets=_targets(frame, s48=count))
+    row = _state(receipt, "48")
+    assert row["saturated"] is True
+    assert 0 < row["full_state_rate"] < 1
+    after = _unit_frame(result)
+    here = after["state"].eq("48") & after["acs"] & (after["share"] > 0)
+    assert after["flag"][here].all()
+    flags, drawn, states = _off_domain(frame, result, receipt)
+    in_48 = states == "48"
+    assert flags[in_48].any() and not flags[in_48].all()
+    assert np.array_equal(flags[in_48], drawn[in_48])
     assert acs_local_snap_take_up_signal_gate(result, receipt=receipt).passed
 
 
@@ -569,7 +673,9 @@ def test_gate_fails_on_the_engine_free_draw_or_a_dropped_reporter(assigned) -> N
     assert any("report SNAP receipt" in line for line in gate.failures)
 
 
-@pytest.mark.parametrize("edit", ["absent", "method", "residual", "floored", "count"])
+@pytest.mark.parametrize(
+    "edit", ["absent", "method", "residual", "floored", "full_rate", "count"]
+)
 def test_gate_fails_without_a_current_receipt(assigned, edit) -> None:
     _frame_, _targets_, result, receipt = assigned
     changed = copy.deepcopy(receipt)
@@ -581,6 +687,8 @@ def test_gate_fails_without_a_current_receipt(assigned, edit) -> None:
         changed["states"][0]["residual_target"] += 10.0
     elif edit == "floored":
         changed["states"][0]["residual_floored"] = True
+    elif edit == "full_rate":
+        changed["states"][0]["full_state_rate"] *= 0.5
     else:
         changed["diagnostics"]["states"][0]["caseload_weight"] += 1e6
     assert not acs_local_snap_take_up_signal_gate(result, receipt=changed).passed

@@ -5471,18 +5471,10 @@ def _with_local_snap_take_up(
         f"{national['assigned_households']:,.0f} average-month households for "
         f"a residual of {national['residual_target']:,.0f}; "
         f"{moved['acs_units_changed']:,} ACS SPM unit(s) moved from the "
-        "engine-free draw"
+        "engine-free draw, and the weighted share of ACS SPM units taking up "
+        f"went from {moved['weighted_take_up_share_before']:.3f} to "
+        f"{moved['weighted_take_up_share_after']:.3f}"
     )
-    low, high = moved["engine_free_gate_share_band"]
-    share = moved["weighted_take_up_share_after"]
-    if not low <= share <= high:
-        # Finalize's us_local_take_up gate grades this share against a band
-        # set for the engine-free stage's national-rate draw.
-        log(
-            "WARNING ACS SNAP take-up: the weighted share of ACS SPM units "
-            f"taking up is {share:.3f}, outside [{low}, {high}], the band "
-            "finalize's us_local_take_up gate grades."
-        )
     return frame, receipt
 
 
@@ -8540,8 +8532,9 @@ def _qa_snap_state_fit(diagnostics: object, composition: dict) -> dict[str, obje
     """The calibration's state SNAP rows, target against fitted (microcosm#1712).
 
     Reads the ``usda_snap`` rows of ``calibration_diagnostics.json``: FNS
-    average monthly households and benefits for fiscal year 2024 (and
-    persons, should the registry hold them; the local registry holds none),
+    fiscal year 2024 average monthly households and annual benefit totals
+    (and average monthly persons, should the registry hold them; the local
+    registry holds none),
     each with its target, the estimate before the solve and after it, and
     the relative error. The totals sum the states whose target and fitted
     value are both finite. Beside each state are the composition report's
@@ -11865,8 +11858,10 @@ def do_finalize(args) -> None:
         ),
     )
     # microcosm#1019: likewise refuse SNAP/TANF take-up that is missing or
-    # constant (the engine-default universal take-up) on either spine, or
-    # unanchored or out of band on the ACS spine this tool seeds.
+    # constant (the engine-default universal take-up) on either spine, or on
+    # the ACS spine this tool seeds unanchored SNAP or a TANF share out of
+    # band. It reports the ACS SNAP share: materialize's SNAP stage gate
+    # grades the counts (microcosm#1712).
     take_up_gate = _shadow_local_frame_gate(
         "us_local_take_up",
         lambda frame=frame: acs_local_take_up_signal_gate(frame),

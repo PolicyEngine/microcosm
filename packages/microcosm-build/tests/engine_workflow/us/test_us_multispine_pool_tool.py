@@ -419,8 +419,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2040's positive_probability in microcosm.fit.qrf moves
             # it again through the module's attested bytes; no draw changes.
             # microcosm#1712 part B's SNAP state stage moves it again through
-            # the seed protocol; without its two new arguments no draw changes.
-            "spec_sha256": 'f84b83cc0212e6ad3732350de714d112c85b02f48c3d6cb65147ccebb69f249e',
+            # the seed protocol; without its three new arguments no draw
+            # changes.
+            "spec_sha256": '9ca3c7ae39722c33cef7dc0c01a503218d2accab436105e21cf60c664e036d87',
         },
     }
 

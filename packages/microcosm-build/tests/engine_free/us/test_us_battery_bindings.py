@@ -121,16 +121,17 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
         # take-up stage's diagnostic entry (microcosm#1720).
         # Moved by the policy text's rewrite (review of #2023), by the ACS
-        # SPM-unit entry (microcosm#1023), and by the SNAP take-up stage's
-        # entry (microcosm#1712 part B).
+        # SPM-unit entry (microcosm#1023), by the SNAP take-up stage's
+        # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
+        # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "6d15e00fa38bfb236d44244f3c016a0cd8bcb1599a11ca458a26a29103e113f8"
+            "82b80fddd2eaca3030d060c899f1c9ddf15e05c59cf474d91fa56075c5bcd521"
         ),
         "policy_sha256": (
-            "4c5947cf53b58684ab93f280b0ffabe23e51eb1cb0d37e5f2d453824d90c840a"
+            "e3786f36944a87ca2275c7efb01457f5e6310001a9df3d14dc190da8d70976ea"
         ),
         "spec_fingerprint": (
-            "dd78c40a5561fc49daa2d6711dd480544a49aedfe5d08b8387d9f102fb540c8e"
+            "a51dbf90992c63db660671735575f6dc5e0148f298e93078a090a7b022849fd6"
         ),
     },
 }

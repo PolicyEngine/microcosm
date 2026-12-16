@@ -477,6 +477,65 @@ class TestAssignment:
         assert diagnostics["states"][0]["anchored_not_taking_up_count"] == 0
         assert us_snap_state_take_up_gate(diagnostics).passed
 
+    def test_off_domain_units_draw_at_the_supplied_state_rate(self) -> None:
+        # microcosm#1712 part B: a residual count of 0 makes the in-build
+        # rate 0, so without supplied rates no unit outside the domain takes
+        # up. With them each draws at its state's rate; the units in the
+        # domain and the diagnostics do not move.
+        n = 40
+        eligible = np.arange(n) < 10
+        keys = np.asarray([f"k{i}" for i in range(n)], dtype=object)
+        arguments = {
+            "is_snap_eligible": eligible,
+            "state_fips": np.asarray(["06"] * 20 + ["36"] * 20),
+            "state_targets": _state_targets([("06", 0.0), ("36", 0.0)]),
+            "seed": 0,
+            "reported_receipt": np.zeros(n, dtype=bool),
+            "draw_keys": keys,
+        }
+        frame = _without_snapsub(_us_frame([{}] * n))
+        residual, residual_diagnostics = with_us_snap_state_take_up(frame, **arguments)
+        assert not residual.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN].any()
+
+        rates = pd.DataFrame({"state_fips": [6, "36"], "rate": [0.5, 1.0]})
+        result, diagnostics = with_us_snap_state_take_up(
+            frame, **arguments, off_domain_state_rates=rates
+        )
+        takes_up = result.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
+        takes_up = takes_up.to_numpy(dtype=bool)
+        draws = stable_identity_uniforms(
+            pd.Series(keys).astype(str), seed=0, salt=US_SNAP_TAKE_UP_OUTPUT_COLUMN
+        )
+        expected = np.where(np.arange(n) < 20, draws < 0.5, True)
+        assert np.array_equal(takes_up[~eligible], expected[~eligible])
+        assert 0 < takes_up[10:20].sum() < 10
+        assert not takes_up[eligible].any()
+        assert diagnostics == residual_diagnostics
+
+    @pytest.mark.parametrize(
+        ("rates", "message"),
+        [
+            (pd.DataFrame({"state_fips": ["06"]}), "require columns"),
+            (
+                pd.DataFrame({"state_fips": ["06", "6"], "rate": [0.5, 0.5]}),
+                "repeat state",
+            ),
+            (pd.DataFrame({"state_fips": ["06"], "rate": [1.5]}), r"\[0, 1\]"),
+            (pd.DataFrame({"state_fips": ["06"], "rate": [np.nan]}), r"\[0, 1\]"),
+            (pd.DataFrame({"state_fips": ["36"], "rate": [0.5]}), "no rate"),
+        ],
+    )
+    def test_bad_off_domain_rates_are_refused(self, rates, message) -> None:
+        with pytest.raises(ValueError, match=message):
+            with_us_snap_state_take_up(
+                _us_frame([{}] * 2),
+                is_snap_eligible=np.asarray([True, False]),
+                state_fips=np.asarray(["06", "06"]),
+                state_targets=_state_targets([("06", 1.0)]),
+                seed=0,
+                off_domain_state_rates=rates,
+            )
+
     def test_diagnostics_record_no_propensity_by_default(self) -> None:
         frame = _us_frame([{}, {}])
         _, diagnostics = with_us_snap_state_take_up(

@@ -290,11 +290,17 @@ clean && r2 --stage package --out "$RUN/release"
   a time on Colorado's rows and carried to the full file, in batches of
   20,000 households, they take between about 16 minutes and about 4.5 hours,
   depending on the engine's pace on the machine; the worker pool runs batches
-  side by side where memory allows. No full run has timed them yet. Units
-  that report receipt (`FS`) take up; the others are drawn to each state's
-  FNS households less the donor rows' part, ordered by the donor's
-  liquid-asset factors. Its gate stops the run on a failure, before the
-  engine pass.
+  side by side where memory allows. No full run has timed them yet. A unit
+  with `receives_snap` takes up. Staging sets it from the household's `FS`
+  answer, which says only that someone in the housing unit received SNAP,
+  so `FS` constrains which of the household's SPM units carry it. Of the
+  units with a SNAP month in 2024, the others are drawn to each state's FNS
+  households less the donor rows' part, ordered by the donor's
+  liquid-asset factors. A unit with no SNAP month draws at the state's full
+  rate: its FNS households over the donor and ACS units with a SNAP
+  benefit, counted by month. Its gate stops the run on a failure, before
+  the engine pass. Finalize's take-up gate reports the share of all ACS SPM
+  units taking SNAP up without grading it.
 - `age` in `--families` adds the Census Vintage 2025 state age groups, fifteen
   in each state and DC, and moves each state's population total to the same
   estimates; each district total is the sum of its ACS age bands nested in

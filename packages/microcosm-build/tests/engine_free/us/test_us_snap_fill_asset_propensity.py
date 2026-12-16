@@ -219,6 +219,15 @@ def _edited(edit) -> dict:
         (lambda r: r["bands"][2].update(donor_households=50.5), "integers"),
         (lambda r: r["bands"][2].update(lower=1_500.0), "starting where"),
         (lambda r: r["bands"][0].update(lower=-1.0), "run from 0"),
+        # Edges that touch but go down would misband every value above them.
+        (
+            lambda r: (
+                r["bands"][1].update(upper=100.0),
+                r["bands"][2].update(lower=100.0),
+            ),
+            "rising",
+        ),
+        (lambda r: r["bands"][1].update(upper=[1_000.0]), "upper edge"),
         (lambda r: r["bands"][-1].update(upper=1e9), "one open top band"),
         (lambda r: r["bands"][1].update(upper=None), "one open top band"),
         (lambda r: r.update(min_households="30"), "wrong type"),

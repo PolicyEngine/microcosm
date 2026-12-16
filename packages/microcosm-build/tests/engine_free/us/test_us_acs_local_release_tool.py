@@ -4462,8 +4462,8 @@ def _snap_stage_receipt(share: float = 0.8) -> dict:
         "national": {"assigned_households": 410.0, "residual_target": 400.0},
         "engine_free_draw": {
             "acs_units_changed": 12,
+            "weighted_take_up_share_before": 0.8,
             "weighted_take_up_share_after": share,
-            "engine_free_gate_share_band": [0.7, 0.95],
         },
     }
 
@@ -4472,8 +4472,8 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     monkeypatch, capsys
 ) -> None:
     """The gate is release-blocking: a failure stops materialize before the
-    engine pass. A share of ACS units taking up outside the band finalize's
-    take-up gate grades is logged, not refused."""
+    engine pass. The share of ACS units taking up is logged; finalize
+    reports it without a band."""
 
     module = _load_tool_module()
     targets = {
@@ -4514,7 +4514,8 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     assert "engine_runs" not in recorded["engine_prepass"]
     out = capsys.readouterr().out
     assert "410 average-month households for a residual of 400" in out
-    assert "WARNING ACS SNAP take-up" in out and "0.600" in out
+    assert "went from 0.800 to 0.600" in out
+    assert "WARNING" not in out
 
     monkeypatch.setattr(
         module,

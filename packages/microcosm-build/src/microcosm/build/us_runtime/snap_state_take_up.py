@@ -58,6 +58,15 @@ each SPM unit's reported-receipt anchor (``reported_receipt``) and the keys of
 its stable draws (``draw_keys``). Without them the stage reads the anchor
 from ``SPM_SNAPSUB`` and keys each draw as before.
 
+**Off-domain rates for residual targets** (microcosm#1712 part B). That
+lane fills only part of each state's count, so its ``state_targets`` are
+residuals and the in-build rate is the residual over its rows'
+eligibles: 0 where other rows already deliver the count, 1 where the
+residual exceeds its eligibles. It also passes each state's full rate
+(``off_domain_state_rates``), at which its units outside the domain draw
+instead, as the first carry-over below intends. The count calibration
+reads only units in the domain, so no count changes.
+
 Two deliberate carry-overs from the Medicaid stage:
 
 - **Off-domain units keep their draw-based propensity** rather than being
@@ -391,6 +400,55 @@ def _require_target_columns(state_targets: pd.DataFrame) -> None:
         )
 
 
+def _with_off_domain_rates(
+    table: pd.DataFrame, off_domain_state_rates: pd.DataFrame
+) -> pd.DataFrame:
+    """Draw every unit outside the domain at its state's supplied rate.
+
+    ``off_domain_state_rates`` holds one rate in [0, 1] per state
+    (``state_fips``, ``rate``). A unit with ``is_snap_eligible`` false
+    takes its state's rate in place of the in-build one; a unit whose
+    state has no rate is refused, so none keeps the in-build rate unseen.
+    """
+    missing = [
+        column
+        for column in ("state_fips", "rate")
+        if column not in off_domain_state_rates
+    ]
+    if missing:
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates require columns "
+            f"['state_fips', 'rate']; missing {missing}."
+        )
+    states = pd.Series(
+        _normalize_state_fips(off_domain_state_rates["state_fips"].to_numpy())
+    )
+    if states.duplicated().any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates repeat state(s) "
+            f"{sorted(states[states.duplicated()].unique())}."
+        )
+    rates = pd.to_numeric(off_domain_state_rates["rate"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if not np.isfinite(rates).all() or (rates < 0).any() or (rates > 1).any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates must lie in [0, 1]."
+        )
+    result = copy_for_pandas_writes(table)
+    outside = ~result[US_SNAP_ELIGIBILITY_COLUMN].fillna(False).astype(bool)
+    codes = result.loc[outside, "state_fips"]
+    mapped = codes.map(pd.Series(rates, index=states.to_numpy()))
+    if mapped.isna().any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates hold no rate for "
+            f"state(s) {sorted(codes[mapped.isna()].unique())}, where units "
+            "outside the domain draw."
+        )
+    result.loc[outside, _RATE_COLUMN] = mapped.to_numpy(dtype=np.float64)
+    return result
+
+
 def with_us_snap_state_take_up(
     frame: Frame,
     *,
@@ -403,6 +461,7 @@ def with_us_snap_state_take_up(
     benefit_month_share: np.ndarray | None = None,
     reported_receipt: np.ndarray | None = None,
     draw_keys: np.ndarray | None = None,
+    off_domain_state_rates: pd.DataFrame | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign ``takes_up_snap_if_eligible`` onto the frame's spm_unit table.
 
@@ -417,6 +476,15 @@ def with_us_snap_state_take_up(
     ``fill_propensity_record`` (how it was measured) rides the diagnostics.
     The national tool passes neither ``reported_receipt`` nor ``draw_keys``.
 
+    ``off_domain_state_rates`` (``state_fips``, ``rate``) sets the draw rate
+    of every unit outside the domain (``is_snap_eligible`` false) to its
+    state's, for a caller whose ``state_targets`` are residuals
+    (microcosm#1712 part B): their in-build rate is the residual over the
+    caller's eligibles, 0 where other rows already deliver the count. The
+    count calibration reads only units in the domain, so the counts do not
+    move. ``None`` keeps every unit at the in-build rate; the national tool
+    passes none.
+
     Returns:
         The new frame and the release diagnostics payload
         (:func:`us_snap_state_take_up_diagnostics` of the assigned table).
@@ -424,7 +492,9 @@ def with_us_snap_state_take_up(
     Raises:
         ValueError: If ``state_targets`` is empty or malformed — an empty
             feed would silently revert every state to the national fill, so
-            it refuses to run rather than degrade.
+            it refuses to run rather than degrade. Also if
+            ``off_domain_state_rates`` is malformed or holds no rate for a
+            state with a unit outside the domain.
     """
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
         US_SOURCE_MANIFEST,
@@ -448,6 +518,8 @@ def with_us_snap_state_take_up(
         draw_keys=draw_keys,
     )
     table = with_us_snap_state_take_up_rate(table, state_targets)
+    if off_domain_state_rates is not None:
+        table = _with_off_domain_rates(table, off_domain_state_rates)
 
     stage = US_SOURCE_MANIFEST.stage_map()[US_SNAP_STATE_TAKE_UP_STAGE]
     output = run_source_stage(

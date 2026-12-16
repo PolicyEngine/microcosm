@@ -142,9 +142,6 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     us_snap_discretionary_exemption_stage_spec,
 )
 from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as _SNAP_TAKE_UP_SHARE_BAND,
-)
-from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
     _take_up_rate,
     us_snap_take_up_stage_spec,
@@ -220,8 +217,15 @@ _REPORTED_SNAP_COLUMN = "receives_snap"
 #: for the TANF draw; the receipt only cross-tabs it against that draw.
 _REPORTED_TANF_COLUMN = "receives_tanf"
 _SNAP_OPERATION = "derive_snap_take_up"
+#: The SPM-unit take-up flags the gate checks on both spines.
+_SHARE_COLUMNS = (US_SNAP_TAKE_UP_OUTPUT_COLUMN, US_TANF_TAKE_UP_OUTPUT_COLUMN)
+#: The share bands it grades on the ACS spine. SNAP has none: the ACS SNAP
+#: take-up stage (microcosm#1712 part B) assigns the ACS rows' SNAP take-up
+#: to each state's FNS count and its gate grades those counts at
+#: materialize, so the share of all ACS units taking up follows the states'
+#: rates, not the national-rate draw ``snap_take_up``'s band was set for.
+#: The gate still reports the share.
 _SHARE_BANDS: dict[str, tuple[float, float]] = {
-    US_SNAP_TAKE_UP_OUTPUT_COLUMN: _SNAP_TAKE_UP_SHARE_BAND,
     US_TANF_TAKE_UP_OUTPUT_COLUMN: US_TAKE_UP_SHARE_BAND[US_TANF_TAKE_UP_OUTPUT_COLUMN],
 }
 #: The weighted ACS share band of the EITC take-up flag the gate grades beside
@@ -1304,9 +1308,13 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
 
     For each spine, fails when a flag is missing, has missing cells, or is
     constant (the engine-default universal take-up this lane shipped). On the
-    ACS spine, whose cells this stage assigns, it also fails when a share
-    leaves its plausibility band or (SNAP) a ``receives_snap`` reporter does
-    not take up. The #1022 fills are held to the same completeness and
+    ACS spine, whose cells this stage assigns, it also fails when the TANF
+    share leaves its plausibility band or a ``receives_snap`` reporter does
+    not take SNAP up. The ACS SNAP share is reported, not graded: the ACS
+    SNAP take-up stage (microcosm#1712 part B) assigns those cells to each
+    state's FNS count, and its gate grades the counts at materialize; the
+    band ``snap_take_up`` holds it to was set for the national-rate draw
+    that stage replaces. The #1022 fills are held to the same completeness and
     variation on both spines and, on the ACS spine, to their fills: an
     exempt share of ages 18-64 around the manifest rate and no one exempt
     outside them, a housing receipt equal to the transferred take-up flag
@@ -1376,10 +1384,11 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
             if not selected.any():
                 failures.append(f"{spine}: no spm_unit rows.")
                 continue
-            for column, (low, high) in _SHARE_BANDS.items():
+            for column in _SHARE_COLUMNS:
                 if column not in spm_unit:
                     failures.append(f"{spine}: missing {column}.")
                     continue
+                band = _SHARE_BANDS.get(column)
                 flags, present = _flags(spm_unit.loc[selected, column])
                 share = _share(weights[selected], flags)
                 unique = len(np.unique(flags[present]))
@@ -1387,7 +1396,7 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
                     "missing_rows": int((~present).sum()),
                     "unique_values": unique,
                     "take_up_share": share,
-                    "share_band": [low, high],
+                    "share_band": None if band is None else list(band),
                 }
                 columns[column] = entry
                 if not present.all():
@@ -1400,10 +1409,10 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
                         f"{spine}: {column} is constant; universal take-up is the "
                         "engine-default landmine."
                     )
-                if graded and not (low <= share <= high):
+                if graded and band is not None and not band[0] <= share <= band[1]:
                     failures.append(
                         f"{spine}: {column} take-up share {share:.3f} outside "
-                        f"plausibility band [{low}, {high}]."
+                        f"plausibility band [{band[0]}, {band[1]}]."
                     )
                 if column != US_SNAP_TAKE_UP_OUTPUT_COLUMN:
                     continue

@@ -35,9 +35,17 @@ ACS SPM unit. Donor rows keep the take-up the national gave them.
   anchor on native household ``FS``
   (:mod:`~microcosm.build.us_runtime.acs_local_receipt_anchors`). A missing
   cell reads as no report, as in the engine-free stage.
-- **Fill.** The national stage's manifest operations: every other unit draws
-  at the in-build state rate, then the assignment is calibrated to the
-  state's residual among the non-anchored units in the domain. Each unit's
+- **Fill.** The national stage's manifest operations: every other unit in
+  the domain draws at the in-build state rate, the residual over the ACS
+  rows' domain households, then the assignment is calibrated to the
+  state's residual among the non-anchored units in the domain. A unit
+  outside the domain draws at the state's full rate instead, FNS's count
+  over the donor and ACS rows' domain households together, capped at 1,
+  as the national stage's off-domain units draw at their state's count
+  over its eligibles. The residual rate is 0 where the donor rows already
+  deliver the count and 1 where the residual exceeds the ACS domain, so a
+  reform that widens eligibility would enroll the newly eligible units of
+  those states at 0 or 1. Each unit's
   draw is divided by its liquid-asset propensity, the donor release's
   measured factors (its ``us_snap_state_take_up.json``) for the liquid assets
   of the unit's household (``bank_account_assets + stock_assets +
@@ -53,13 +61,14 @@ Every step is by SPM unit, and a housing unit may hold several SPM units
 takes its household's liquid-asset band, as SPM units of one household do on
 the donor.
 
-The receipt records, by state, the FNS count, the donor rows' part, the
-residual, the ACS rows' domain and anchored households, the households the
-stage assigns, saturation, the anchored and filled units and the take-up
-share among units in the domain. It also records the share of all ACS units
-that take up, which the engine-free stage's gate grades at finalize against a
-band set for its national-rate draw, and how many ACS units the stage moved
-from that draw.
+The receipt records, by state, the FNS count, the donor rows' part and
+their domain households, the residual, the full rate, the ACS rows' domain
+and anchored households, the households the stage assigns, saturation, the
+anchored and filled units and the take-up share among units in the domain.
+It also records the share of all ACS units that take up, which finalize's
+take-up gate reports without grading (the band it held that share to was
+set for the engine-free stage's national-rate draw; this stage's gate
+grades the counts), and how many ACS units the stage moved from that draw.
 """
 
 from __future__ import annotations
@@ -84,9 +93,6 @@ from microcosm.build.us_runtime.snap_state_take_up import (
     _normalize_state_fips,
     us_snap_state_take_up_gate,
     with_us_snap_state_take_up,
-)
-from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as _ENGINE_FREE_SHARE_BAND,
 )
 from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
 from microcosm.frame import Frame, copy_for_pandas_writes
@@ -135,6 +141,13 @@ _ANCHOR_DEFINITION = (
     "receives_snap (staging's anchor on native household FS); a missing cell "
     "reads as no report"
 )
+_OFF_DOMAIN_RATE_BASIS = (
+    "units outside the domain draw at each state's full rate: FNS FY2024 "
+    "average-monthly households over the donor and ACS rows' domain "
+    "households (pre-calibration SPM-unit weight x month share), capped at 1 "
+    "and 0 with no domain households, as the national stage's off-domain "
+    "units draw at their state's count over its eligibles"
+)
 #: A receipt's residual must be its count minus the donor part; the two are
 #: written from the same floats, so only a changed formula differs.
 _RESIDUAL_RELATIVE_TOLERANCE = 1e-9
@@ -155,6 +168,12 @@ def _flags(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
 def _share(weights: np.ndarray, flags: np.ndarray) -> float:
     total = float(weights.sum())
     return float(weights[flags].sum()) / total if total > 0 else 0.0
+
+
+def _full_rate(count: float, domain_households: float) -> float:
+    """A state's count over its domain households, capped at 1; 0 without."""
+
+    return min(1.0, count / domain_households) if domain_households > 0 else 0.0
 
 
 def _json_ready(value: Any) -> Any:
@@ -451,9 +470,31 @@ def with_acs_local_snap_take_up(
 
     view = frame.select(acs_persons)
     acs_share = _month_share(benefit_month_share, view, units=acs_ids, label="ACS")
+    domain = acs_share > 0
+    month_weight = acs_weights * acs_share
+    # Each state's full rate, for its ACS units outside the domain: its count
+    # over the donor and ACS rows' domain households together. The residual
+    # rate is 0 where the donor rows already meet the count and 1 where the
+    # residual exceeds the ACS domain.
+    donor_domain = _state_sums(state[donor], weights[donor] * donor_share)
+    acs_domain = {
+        code: float(month_weight[(acs_state == code) & domain].sum())
+        for code in targets["state_fips"]
+    }
+    full_rates = {
+        row.state_fips: _full_rate(
+            float(row.target),
+            donor_domain.get(row.state_fips, 0.0) + acs_domain[row.state_fips],
+        )
+        for row in targets.itertuples(index=False)
+    }
+    # A state without an FNS count has none to draw to; the state stage's
+    # gate then fails the run on it.
+    for code in pd.unique(acs_state):
+        full_rates.setdefault(str(code), 0.0)
     assigned_view, diagnostics = with_us_snap_state_take_up(
         view,
-        is_snap_eligible=acs_share > 0,
+        is_snap_eligible=domain,
         state_fips=acs_state,
         state_targets=residuals,
         seed=int(seed),
@@ -462,6 +503,9 @@ def with_acs_local_snap_take_up(
         benefit_month_share=acs_share,
         reported_receipt=reported,
         draw_keys=keys,
+        off_domain_state_rates=pd.DataFrame(
+            {"state_fips": list(full_rates), "rate": list(full_rates.values())}
+        ),
     )
     assigned_table = assigned_view.table("spm_unit")
     if not np.array_equal(assigned_table["spm_unit_id"].to_numpy(), acs_ids):
@@ -475,8 +519,6 @@ def with_acs_local_snap_take_up(
     updated[_COLUMN] = final
     result = frame.replace_tables(spm_unit=updated)
 
-    domain = acs_share > 0
-    month_weight = acs_weights * acs_share
     states = []
     by_state = {
         row["state_fips"]: row for row in diagnostics.get("states", ())
@@ -492,11 +534,14 @@ def with_acs_local_snap_take_up(
                 "state_fips": code,
                 "fns_households": float(row.target),
                 "donor_take_up_households": donor_households,
+                "donor_domain_households": donor_domain.get(code, 0.0),
                 "residual_target": max(0.0, float(row.target) - donor_households),
                 "residual_floored": bool(float(row.target) <= donor_households),
+                "full_state_rate": full_rates[code],
                 "acs_spm_units": int(here.sum()),
                 "domain_units": int(domain_here.sum()),
-                "domain_households": float(month_weight[domain_here].sum()),
+                "domain_households": acs_domain[code],
+                "off_domain_units": int((here & ~domain).sum()),
                 "anchored_units": int((here & reported).sum()),
                 "anchored_domain_households": float(
                     month_weight[domain_here & reported].sum()
@@ -525,6 +570,7 @@ def with_acs_local_snap_take_up(
         "weights_basis": _WEIGHTS_BASIS,
         "target_basis": _TARGET_BASIS,
         "domain_definition": ACS_LOCAL_SNAP_DOMAIN_DEFINITION,
+        "off_domain_rate_basis": _OFF_DOMAIN_RATE_BASIS,
         "engine_prepass": {
             "rows": "donor_households_then_acs_households",
             "variable": ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE,
@@ -552,18 +598,18 @@ def with_acs_local_snap_take_up(
         "national": {
             "fns_households": float(targets["target"].sum()),
             "donor_take_up_households": float(sum(donor_part.values())),
+            "donor_domain_households": float(sum(donor_domain.values())),
             "residual_target": float(sum(row["residual_target"] for row in states)),
             "domain_households": float(month_weight[domain].sum()),
             "assigned_households": float(month_weight[domain & assigned].sum()),
             "take_up_share_in_domain": _share(month_weight[domain], assigned[domain]),
         },
-        # The engine-free stage's gate grades the share of all ACS units that
-        # take up at finalize, against a band set for its national-rate draw.
+        # Finalize's take-up gate reports the share of all ACS units that take
+        # up, without the band set for the engine-free national-rate draw.
         "engine_free_draw": {
             "acs_units_changed": int((assigned != engine_free).sum()),
             "weighted_take_up_share_before": _share(acs_weights, engine_free),
             "weighted_take_up_share_after": _share(acs_weights, assigned),
-            "engine_free_gate_share_band": list(_ENGINE_FREE_SHARE_BAND),
         },
         "diagnostics": _json_ready(diagnostics),
         "assigned_sha256": _assignment_sha256(acs_ids, assigned),
@@ -655,6 +701,19 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
                 f"state {row.get('state_fips')}: residual_floored disagrees with "
                 "its count and donor part."
             )
+        domain = float(row.get("donor_domain_households", np.nan)) + float(
+            row.get("domain_households", np.nan)
+        )
+        rate = float(row.get("full_state_rate", np.nan))
+        if (
+            not np.isfinite([count, domain, rate]).all()
+            or abs(rate - _full_rate(count, domain)) > _RESIDUAL_RELATIVE_TOLERANCE
+        ):
+            failures.append(
+                f"state {row.get('state_fips')}: full_state_rate {rate} is not "
+                f"the FNS count {count} over the donor and ACS domain "
+                f"households {domain}, capped at 1."
+            )
     return failures
 
 
@@ -666,11 +725,11 @@ def acs_local_snap_take_up_signal_gate(
     Fails when the receipt is missing or of another method, the ACS flags are
     incomplete or are not the receipt's assignment, an ACS ``receives_snap``
     reporter does not take up, a state's residual is not its FNS count minus
-    the donor part (floored at 0), or the national stage's gate
-    (``us_snap_state_take_up_gate`` at ``US_SNAP_CASELOAD_TOLERANCE``) fails
-    on the stage's diagnostics at the residuals. The share of all ACS units
-    that take up is reported against the engine-free gate's band, not graded
-    here.
+    the donor part (floored at 0) or its full rate is not its count over the
+    donor and ACS domain households (capped at 1), or the national stage's
+    gate (``us_snap_state_take_up_gate`` at ``US_SNAP_CASELOAD_TOLERANCE``)
+    fails on the stage's diagnostics at the residuals. The share of all ACS
+    units that take up is reported, not graded.
     """
 
     failures: list[str] = []
@@ -731,9 +790,6 @@ def acs_local_snap_take_up_signal_gate(
     engine_free = receipt.get("engine_free_draw") or {}
     details["acs_weighted_take_up_share"] = engine_free.get(
         "weighted_take_up_share_after"
-    )
-    details["engine_free_gate_share_band"] = engine_free.get(
-        "engine_free_gate_share_band"
     )
     return GateResult(
         name=ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
