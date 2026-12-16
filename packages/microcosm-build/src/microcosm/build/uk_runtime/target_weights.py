@@ -192,11 +192,16 @@ UK_LOCAL_LOSS_FAMILY_RULES = frozenset(
 #: The register families of
 #: :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILIES` whose
 #: loss families the local loss-family rules read: the SPI's income sources
-#: and Scotland's property rows. Universal Credit's three loss families stay
-#: national. Read in the local solve as well, on the stored problem of the
-#: K=5 pooled dense build (December 2026), they moved the rows past 25% by
-#: no more than the spread between draws and lowered the size selection's
-#: lone-person share by 0.1 pp, in each of three paired chains.
+#: and Scotland's property rows. Universal Credit's national rows stay one
+#: family in the local solve (María's ruling of 2026-12-16); the national
+#: solve weighs its three loss families. Read in the local solve as well, on
+#: the stored problem of the K=5 pooled dense build (December 2026), the
+#: three families brought all 110 UK-wide Universal Credit rows within 10%
+#: (106 to 109 without them). But in each of three paired chains they moved
+#: two ONS household composition rows further from their targets, lone
+#: parents with dependent children by 1.0 to 2.3 pp and couples with three
+#: or more children by 0.9 to 2.2 pp, and lowered the size selection's
+#: lone-person share by 0.1 pp.
 UK_LOCAL_LOSS_FAMILY_SOURCES: tuple[str, ...] = (
     "hmrc_spi",
     "hmrc_spi_scotland_property",

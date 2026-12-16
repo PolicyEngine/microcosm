@@ -122,16 +122,23 @@ _SCOTLAND_PROPERTY: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 
-#: The reviewed UK declaration: for each register family it splits or
-#: gathers, each loss family with the contract targets listed under it.
 #: The power of its row count that sizes a family's share under the UK's
 #: ``*_sized`` rules (``size_power`` of the shared rules): a family of 200 rows
 #: takes about 3.8 times the share of a one-row family, where an equal share
-#: gives it the same and a uniform weighting 200 times. Measured on the
-#: national problem of December 2026, it helped the fit of every family size
-#: at each epoch count tried.
+#: gives it the same and a uniform weighting 200 times. On the national
+#: problem of December 2026, with the SPI split, it lowered the earlier rule's
+#: objective at 1,500, 6,000 and 20,000 epochs; at 1,500, 12 loss families
+#: fitted better than under the earlier equal shares and 2 a little worse. A
+#: power of 0.5 lowered the mean error further but fitted 6 families worse,
+#: the household composition rows most.
 UK_LOSS_FAMILY_SIZE_POWER = 0.25
 
+#: The reviewed UK declaration: for each register family it splits or
+#: gathers, each loss family with the contract targets listed under it. The
+#: national doctrine's rules read it whole; the local loss-family rules read
+#: the part that
+#: :data:`~microcosm.build.uk_runtime.target_weights.UK_LOCAL_LOSS_FAMILY_SOURCES`
+#: names.
 UK_LOSS_FAMILIES: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
         "dwp_universal_credit": _UNIVERSAL_CREDIT,
