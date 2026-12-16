@@ -90,6 +90,7 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SnapFillAssetOnlyPropensity,
     SnapFillAssetPropensity,
     us_snap_unit_fill_propensity,
 )
@@ -368,7 +369,7 @@ def with_acs_local_snap_take_up(
     seed: int,
     state_targets: pd.DataFrame,
     benefit_month_share: SnapMonthShare,
-    fill_propensity: SnapFillAssetPropensity,
+    fill_propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
     fill_propensity_source: Mapping[str, object] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Assign the ACS SPM units' SNAP take-up with the national state stage.

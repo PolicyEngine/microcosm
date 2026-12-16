@@ -4315,12 +4315,15 @@ def test_donor_snap_take_up_is_an_optional_flag_that_materialize_requires(
         )
 
 
+@pytest.mark.parametrize("donor", ["asset_only", "joint"])
 def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, donor
 ) -> None:
     """The state FNS households come from the registry materialize already
     compiled, read as the fiscal lane's SNAP stage reads them; the factors
-    come from the donor release's record, with its file's digest."""
+    come from the donor release's record, with its file's digest. A donor
+    built before the joint income-by-asset table stored asset-only factors,
+    and those read back as they were written."""
 
     module = _load_tool_module()
     monkeypatch.setattr(
@@ -4343,21 +4346,28 @@ def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
         _snap_spec("usda_snap.persons.ca", "6", 5.0e6, role="snap_persons"),
     ]
     compiled = (SimpleNamespace(specs=specs), [])
-    record = _snap_fixtures()._propensity().record()
-    donor = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
+    fixtures = _snap_fixtures()
+    written = (
+        fixtures._propensity()
+        if donor == "asset_only"
+        else fixtures._joint_propensity()
+    )
+    record = json.loads(json.dumps(written.record(), allow_nan=False))
+    path = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
 
     targets = module.acs_local_snap_take_up_targets(
-        "facts.jsonl", compiled=compiled, donor_snap_take_up=donor
+        "facts.jsonl", compiled=compiled, donor_snap_take_up=path
     )
 
     table = targets["state_targets"]
     assert table["state_fips"].tolist() == ["06", "36"]
     assert table["target"].tolist() == [1_900_000.0, 1_600_000.0]
     assert table["source_record_id"].tolist() == ["usda_snap.ca", "usda_snap.ny"]
+    assert targets["fill_propensity"] == written
     assert targets["fill_propensity"].record() == record
     assert targets["fill_propensity_source"] == {
         "name": "us_snap_state_take_up.json",
-        "sha256": module._sha256(donor),
+        "sha256": module._sha256(path),
         "entry": "fill_propensity",
     }
 
