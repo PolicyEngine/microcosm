@@ -74,13 +74,12 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
 
 
 @pytest.mark.parametrize("role", ["dense", "national"])
-def test_a_build_stages_its_bundle_where_its_release_names(tmp_path, monkeypatch, role):
+def test_a_build_stages_its_bundle_where_its_release_names(tmp_path, role):
     """A remote build stages its bundle in the ``staged_bundle_repo`` the
     dataset registry names for its release; ``--staged-dataset-repo-id``
-    names another, and the retired environment variable names nothing."""
+    names another."""
     from microcosm.data.registry import spec_for_release
 
-    monkeypatch.setenv("POPULACE_UK_STAGED_DATASET_REPO_ID", "example/ignored")
     release = cli.uk_rowwise_posture(role).release_id
     named = spec_for_release(release).staged_bundle_repo
 

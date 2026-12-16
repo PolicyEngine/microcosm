@@ -1089,15 +1089,14 @@ def test_typed_artifacts_reject_one_scalar_individual_record(tmp_path):
         )
 
 
-def test_staged_dataset_cli_follows_the_staging_mode_switch(monkeypatch):
-    """The staged-dataset repository has no default of its own and reads no
-    environment variable: the caller fills an unset value from the release's
-    registry entry. Remote staging refuses an unset or empty value."""
+def test_staged_dataset_cli_follows_the_staging_mode_switch():
+    """The staged-dataset repository has no default of its own: the caller
+    fills an unset value from the release's registry entry. Remote staging
+    refuses an unset or empty value."""
     telemetry_repository = StagingRepositoryConfig(
         default_repo_id="example/default-staging",
         repo_id_environment_variable="EXAMPLE_STAGING_REPO_ID",
     )
-    monkeypatch.setenv("POPULACE_UK_STAGED_DATASET_REPO_ID", "example/ignored")
 
     def parser_and_args(argv):
         parser = argparse.ArgumentParser()
