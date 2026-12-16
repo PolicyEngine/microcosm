@@ -161,6 +161,52 @@ def test_a_run_s_pool_hands_on_the_lock_check_and_a_worker_s_planned_peak(
     assert module._local_pool_settings(plan, units=2).workers == min(2, plan.workers)
 
 
+class _ViewWithNoHouseholds:
+    """A prepared view with no households, as far as a take-up engine run
+    reads it."""
+
+    entities = ()
+
+    def n(self, entity: str) -> int:
+        return 0
+
+
+def test_a_view_with_no_households_plans_no_pool(monkeypatch, tmp_path) -> None:
+    """A view with no households has no batch to plan (review round 1 of
+    tracker task 3.1 · 2): the run computes it in this process, sends no
+    plan to ``report_pool`` and records none, rather than a plan of one
+    batch that never existed."""
+    module = load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    monkeypatch.setattr(
+        module, "_prepass_view_contract", lambda view, *, summary_path: None
+    )
+    loop_calls: list[int] = []
+
+    def empty_loop(view, **options):
+        loop_calls.append(view.n("household"))
+        return np.zeros(0, dtype=np.float64)
+
+    monkeypatch.setattr(release, "_ssi_person_uncapped_amount", empty_loop)
+    reports: list[str] = []
+    with module._TakeUpEngineRuns(
+        summary_path=tmp_path / "staging.summary.json",
+        hh_chunk=_HH_CHUNK,
+        workers=_planning(module, "2"),
+        batch_directory=tmp_path / "batches",
+        report_pool=lambda stage_name, record: reports.append(stage_name),
+    ) as engine:
+        values = engine.values(_ViewWithNoHouseholds(), variable="uncapped_ssi")
+    assert len(values) == 0
+    assert loop_calls == [0]
+    assert reports == []
+    [record] = engine.records
+    assert record["plan"] is None
+    assert (record["households"], record["persons"]) == (0, 0)
+    assert "batches" not in record
+
+
 # ---------------------------------------------------------------------------
 # A pooled step against a serial step
 # ---------------------------------------------------------------------------

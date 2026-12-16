@@ -572,6 +572,60 @@ def test_chunks_with_no_room_for_one_worker_run_in_this_process(
     )
 
 
+def test_the_chunks_plan_one_unit_per_chunk_and_their_largest_engine_batch() -> None:
+    """The chunks' pool has one unit per chunk of ``--hh-chunk`` households,
+    and its largest engine batch is ``--batch`` households, or the largest
+    chunk when that is smaller or ``--batch`` is 0 (each chunk in one
+    simulation)."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    planning = _planning(module, "3")
+
+    def chunk_plan(households: int, batch: int):
+        return module._plan_materialize_chunks(
+            planning, households=households, hh_chunk=4, batch=batch
+        )
+
+    assert (chunk_plan(15, 3).units, chunk_plan(15, 3).maximum_batch_size) == (4, 3)
+    assert chunk_plan(15, 0).maximum_batch_size == 4
+    assert chunk_plan(15, 10).maximum_batch_size == 4
+    assert (chunk_plan(3, 10).units, chunk_plan(3, 10).maximum_batch_size) == (1, 3)
+
+
+def test_a_frame_with_no_households_plans_no_chunk_pool() -> None:
+    """No households make no chunk, so there is no pool to plan (review
+    round 1 of tracker task 3.1 · 2), rather than a plan of one chunk that
+    never existed."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    no_plan = module._plan_materialize_chunks(
+        _planning(module, "3"), households=0, hh_chunk=4, batch=3
+    )
+    assert no_plan is None
+
+
+def test_the_request_reads_the_cost_model_once_for_every_pool(monkeypatch) -> None:
+    """The materialize stage's request reads the stage cost model when the
+    stage starts, and each pool it plans afterwards uses that reading."""
+    module = _load_sparse_cd_tests()._load_tool_module()
+    reads: list[str] = []
+
+    def load_model():
+        reads.append("read")
+        return EMPTY_MODEL
+
+    monkeypatch.setattr(module, "load_stage_cost_model", load_model)
+    planning = module._LocalPoolPlanning(
+        {SETTING: "2"}, total_memory_bytes=64 * _GIB, usable_cores=8
+    )
+    assert reads == ["read"]
+    for stage_name in (
+        "materialize_chunks",
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+    ):
+        planning.plan(stage_name, units=3, maximum_batch_size=100)
+    assert reads == ["read"]
+
+
 def test_one_chunk_runs_in_this_process(monkeypatch, tmp_path) -> None:
     runs = _PooledRuns(monkeypatch, tmp_path)
     one = runs.module.materialize_chunked(
