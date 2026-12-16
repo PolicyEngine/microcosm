@@ -61,7 +61,6 @@ __all__ = [
     "USCheckBinding",
     "USGateSpec",
     "RETURNS",
-    "us_flag_manifest",
     "us_flag_overrides",
     "declared_value",
     "resolve_reference",
@@ -553,37 +552,6 @@ def us_flag_overrides(
                     "runtime": declared_value(runtime),
                 }
     return overrides
-
-
-def us_flag_manifest(gates: Any, specs: Sequence[USGateSpec], args: Any) -> Any:
-    """``gates`` with each threshold this build's flags set, as the run measures.
-
-    Each override :func:`us_flag_overrides` names becomes its entry's declared
-    parameter, so the battery measures with the threshold the build was given
-    and its report states that threshold. With no override, ``gates`` itself.
-    """
-
-    overrides = us_flag_overrides(gates, specs, args)
-    if not overrides:
-        return gates
-    return replace(
-        gates,
-        gates=tuple(
-            replace(
-                entry,
-                parameters={
-                    **entry.parameters,
-                    **{
-                        key: change["runtime"]
-                        for key, change in overrides[entry.id].items()
-                    },
-                },
-            )
-            if entry.id in overrides
-            else entry
-            for entry in gates.gates
-        ),
-    )
 
 
 def us_check_binding(
@@ -1370,10 +1338,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "reviewed_exclusions": "export_input_mass_reviewed_exclusions",
             },
             parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
-            },
         ),
         USGateSpec(
             check="qrf_tail_concentration",

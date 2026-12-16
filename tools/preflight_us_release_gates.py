@@ -408,8 +408,9 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         type=float,
         default=0.5,
         help=(
-            "Export-mass parity band half-width (matches the release tool's "
-            "--input-mass-relative-tolerance; default 0.5)."
+            "Export-mass parity band half-width (matches the relative_tolerance "
+            "us/gates.json declares for the release's export input-mass check; "
+            "default 0.5)."
         ),
     )
     parser.add_argument(
@@ -418,8 +419,8 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         default=1e9,
         help=(
             "Reference-mass floor below which parity is not checked (matches "
-            "the release tool's --input-mass-minimum-reference-total; default "
-            "1e9)."
+            "the minimum_reference_total us/gates.json declares for the "
+            "release's export input-mass check; default 1e9)."
         ),
     )
     parser.add_argument(

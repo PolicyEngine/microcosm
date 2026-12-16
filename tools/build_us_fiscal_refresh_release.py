@@ -329,7 +329,7 @@ from microcosm.build.us_runtime.acs_release_predictors import (
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
     GateReturnValue,
-    us_flag_manifest,
+    us_declared_thresholds,
     us_gate_registry,
     us_gate_specs,
 )
@@ -1536,24 +1536,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "the export to the raw base flags those correct gains; a certified "
             "reference puts them in-band while a genuine #278 zeroing still "
             "fails."
-        ),
-    )
-    parser.add_argument(
-        "--input-mass-relative-tolerance",
-        type=float,
-        default=0.5,
-        help=(
-            "Maximum allowed relative drift of a persisted input column's "
-            "weighted total in the export input-mass parity gate."
-        ),
-    )
-    parser.add_argument(
-        "--input-mass-minimum-reference-total",
-        type=float,
-        default=1e9,
-        help=(
-            "Reference-mass floor below which input-mass parity is not "
-            "checked; relative drift on near-zero totals is meaningless."
         ),
     )
     parser.add_argument(
@@ -13509,7 +13491,7 @@ def _record_export_input_mass_gate(
     the check returns or raises; a ``del`` in the caller after the check
     would be skipped when the load or the check raised. Without a reference
     H5 the check compares the export against ``base_frame``. The battery
-    measures with the thresholds the run's flags set (:func:`us_flag_manifest`).
+    measures with the thresholds ``us/gates.json`` declares.
 
     The reference's sha256 goes into ``reference_record`` before the load.
     Only an evaluation crash escapes: it propagates on an otherwise-clean run,
@@ -18935,7 +18917,6 @@ def _release_dry_run_checks(
             EvidenceContext(
                 frame=base_frame, artifacts={"qrf_tail_reviewed_exclusions": register}
             ),
-            args=args,
         )
         mismatch = _qrf_tail_register_mismatch(register, gate)
         gate_lines, register_lines = _qrf_tail_gate_lines(
@@ -18988,7 +18969,6 @@ def _release_dry_run_checks(
                     ),
                 },
             ),
-            args=args,
         )
         input_variables = _engine_input_variables()
         candidate_totals = us_input_mass_totals(base_frame, columns=input_variables)
@@ -19013,8 +18993,7 @@ def _release_dry_run_checks(
                 base_frame, columns=input_variables
             ),
             reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-            relative_tolerance=args.input_mass_relative_tolerance,
-            minimum_reference_total=args.input_mass_minimum_reference_total,
+            **us_declared_thresholds("us_national_export_input_mass"),
             margin=margins.mass_drift,
             allow_drift=args.allow_input_mass_drift,
             reference_is_candidate=reference_frame is None,
@@ -19053,7 +19032,6 @@ def _release_dry_run_checks(
         gate = _national_gate_verdict(
             "us_national_release_input_coverage",
             EvidenceContext(frame=base_frame, artifacts={"release_engine": engine}),
-            args=args,
         )
         check = input_coverage_register_check(
             gate_passed=gate.passed,
@@ -19079,7 +19057,6 @@ def _release_dry_run_checks(
             reported = _national_gate_verdict(
                 "us_national_reported_coverage_vintage_export",
                 EvidenceContext(frame=base_frame),
-                args=args,
             )
         return reported.details
 
@@ -19120,7 +19097,6 @@ def _release_dry_run_checks(
                 frame=base_frame,
                 artifacts={"stored_inputs_stage": US_FISCAL_STORED_INPUTS_STAGE},
             ),
-            args=args,
         )
         release_lines["stored_inputs"] = list(lines)
         return certain_lines_check(
@@ -19140,7 +19116,6 @@ def _release_dry_run_checks(
             EvidenceContext(
                 frame=base_frame, artifacts={"spm_composition_stage": "export frame"}
             ),
-            args=args,
         )
         release_lines["spm_composition"] = list(lines)
         return certain_lines_check(
@@ -21191,18 +21166,12 @@ def _national_gate_battery(
     A full build is a release candidate, and a sample build
     (``--sample-receipt``) is not, so evidence a sample build lacks does not
     stop it. A dry run (``--dry-run-gates-report``) records every phase
-    without blocking. A threshold flag set apart from its declared value
-    enters the run's manifest (:func:`us_flag_manifest`), so the battery
-    measures with the threshold the build was given, as the gate did before
-    the battery decided, and its report states it.
+    without blocking. The battery measures with the thresholds
+    ``us/gates.json`` declares.
     """
 
     return USGateEnforcement(
-        us_flag_manifest(
-            us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE),
-            us_gate_specs(US_NATIONAL_GATE_SCOPE),
-            args,
-        ),
+        us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE),
         scope=US_NATIONAL_GATE_SCOPE,
         release_id=release_id,
         report_path=_national_gate_battery_report_path(args),
@@ -21320,24 +21289,19 @@ def _site_verdict(outcome: GateOutcome) -> GateResult:
 def _national_gate_verdict(
     entry_id: str,
     context: EvidenceContext,
-    *,
-    args: argparse.Namespace | None = None,
 ) -> GateResult:
     """``entry_id``'s gate, evaluated through its gate battery binding outside
     any build's battery: what a scorer, a probe or a dry run reports beside a
     build's own verdict.
 
     The binding calls the gate this tool's namespace holds, with the
-    thresholds ``us/gates.json`` declares or, given a run's ``args``, the
-    ones its flags set (:func:`us_flag_manifest`), as the build's battery
-    would. The verdict carries the name the build's records give it. Nothing
+    thresholds ``us/gates.json`` declares, as the build's battery would.
+    The verdict carries the name the build's records give it. Nothing
     is recorded and nothing blocks; a gate that raises raises here, and
     evidence the context lacks raises ``KeyError``.
     """
 
     gates = us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE)
-    if args is not None:
-        gates = us_flag_manifest(gates, us_gate_specs(US_NATIONAL_GATE_SCOPE), args)
     declared = {entry.id: entry for entry in gates.gates}
     if entry_id not in declared:
         raise KeyError(f"{entry_id!r} is not a {US_NATIONAL_GATE_SCOPE!r} entry.")
@@ -21352,8 +21316,6 @@ def _national_gate_verdict(
 def _national_gate_value(
     entry_id: str,
     context: EvidenceContext,
-    *,
-    args: argparse.Namespace | None = None,
 ) -> object:
     """What ``entry_id``'s gate returned when :func:`_national_gate_verdict`
     evaluated it: its receipt, surface or details with its verdict."""
@@ -21364,7 +21326,6 @@ def _national_gate_value(
         dataclasses.replace(
             context, artifacts={**context.artifacts, GATE_RETURN_VALUE: kept}
         ),
-        args=args,
     )
     return kept.value
 
@@ -25173,8 +25134,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     }
     # The check loads the reference frame itself, so the frame is freed when
     # the check returns or raises.
-    # The battery measures with the run's --input-mass-relative-tolerance and
-    # --input-mass-minimum-reference-total (us_flag_manifest).
+    # The battery measures with the thresholds us/gates.json declares.
     export_input_mass = _record_export_input_mass_gate(
         export_frame,
         base_frame,

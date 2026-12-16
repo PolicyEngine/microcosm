@@ -173,8 +173,9 @@ _MIN_SELECTED_RECORDS = 5
 #: one-signed deduction leaf (e.g. a refund amount) is never a false positive.
 _CANCELLATION_LEG_RATIO = 0.15
 
-#: The export-mass parity gate defaults, matching the release tool CLI
-#: (``--input-mass-relative-tolerance`` / ``--input-mass-minimum-reference-total``).
+#: The export-mass parity gate defaults, matching the thresholds
+#: ``us/gates.json`` declares for the release's export input-mass check
+#: (``us_national_export_input_mass``).
 _DEFAULT_RELATIVE_TOLERANCE = 0.5
 _DEFAULT_MINIMUM_REFERENCE_TOTAL = 1e9
 
