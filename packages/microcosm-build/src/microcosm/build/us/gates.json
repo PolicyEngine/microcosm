@@ -2553,6 +2553,18 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure unless --allow-esi-premium-gaps waives it."
     },
     {
+      "id": "us_local_spm_units",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "spm_unit_signal",
+        "acs_adult_nonrelative_min_age": 15,
+        "generation_gap_years": 15
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ACS SPM units are the adult-nonrelative split, with its staging receipt (microcosm#1023): each roommate and other nonrelative aged 15 or over has a unit of their own, except an other nonrelative a generation from an unmarried partner's age. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+    },
+    {
       "id": "us_local_reviewed_fill_consumers_finalize",
       "gate": "stage_health",
       "phase": "terminal",
