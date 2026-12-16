@@ -8139,7 +8139,8 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
 #: build-wide since its H5 marks no PUF-support rows. Of its weighted people
 #: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
-#: and 55.9% modelled on the erasing default.
+#: and 55.9% modelled among the erasing default's PUF-support records only.
+#: The build-wide and PUF-support shares cover different records.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
     {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
 )

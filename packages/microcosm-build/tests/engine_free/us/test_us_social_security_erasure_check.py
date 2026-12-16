@@ -41,6 +41,7 @@ import os
 import signal
 import stat
 import statistics
+import sys
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -390,6 +391,21 @@ def test_factor_requires_agreement_and_uses_the_lower_median(
     assert payload["status"] == ("inconclusive" if expected is None else "pass")
 
 
+def test_lower_median_detects_a_short_primary_with_three_native_reporters() -> None:
+    rows = [
+        (0, 0, 10_000.0, (amount, 0.0, 0.0, 0.0), 70.0)
+        for amount in (10_000.0, 10_000.005, 10_000.0075)
+    ]
+    # Dividing by the median gives about 9,999.9875, below the 9,999.99
+    # cutoff. The minimum factor of one would leave the primary above it.
+    rows.append((1, 1, 10_000.0, (9_999.9925, 0.0, 0.0, 0.0), 70.0))
+    payload = us_social_security_erasure_check(_person(rows), _weights([1.0, 1.0]))
+
+    retirement = payload["component_factors"]["social_security_retirement"]
+    assert retirement["factor"] == 10_000.005 / 10_000.0
+    assert payload["status"] == "fail"
+
+
 @pytest.mark.parametrize(
     ("report", "native", "primary", "factor"),
     [
@@ -428,6 +444,7 @@ def test_finite_unscaled_components_can_overflow_only_when_summed() -> None:
     assert payload["primary_puf_copies"]["undetermined_reporters"]["records"] == 1
     assert payload["primary_puf_copies"]["short_reporters"] == _NONE
     assert payload["status"] == "inconclusive"
+    assert _primary_outcome(rows[-1], _factors(rows)) == "undetermined"
 
 
 @pytest.mark.parametrize("scale", [1, 2])
@@ -556,6 +573,23 @@ def test_missing_values_follow_the_1186_reporter_rule() -> None:
     assert payload["aged_65_plus"]["puf_tax_detail"]["weighted_people"] == 3.0
 
 
+def test_aged_receipt_shares_weight_people_from_age_65() -> None:
+    person = _person(
+        [
+            (0, 0, 900.0, (900.0, 0.0, 0.0, 0.0), 65.0),
+            (1, 0, 0.0, (0.0, 0.0, 0.0, 0.0), 70.0),
+            (2, 0, 900.0, (900.0, 0.0, 0.0, 0.0), 64.0),
+        ]
+    )
+    payload = us_social_security_erasure_check(person, _weights([1.0, 3.0, 2.0]))
+
+    assert payload["aged_65_plus"]["asec"] == {
+        "weighted_people": 4.0,
+        "cps_reported_receipt_share": 0.25,
+        "modeled_receipt_share": 0.25,
+    }
+
+
 def test_age_is_optional_and_an_empty_band_has_no_share() -> None:
     person = _person(_EXAMPLE).drop(columns="age")
     assert (
@@ -641,6 +675,50 @@ def test_malformed_inputs_fail_closed(mutate, message: str) -> None:
 
     with pytest.raises(ErasureCheckError, match=message):
         us_social_security_erasure_check(person, weights)
+
+
+def _unlinked_primary() -> tuple[pd.DataFrame, pd.DataFrame]:
+    person = _person(
+        [
+            (0, 0, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0),
+            (1, 1, 900.0, (900.0, 0.0, 0.0, 0.0), 70.0),
+        ]
+    )
+    person["person_household_id"] = [100.0, np.nan]
+    household = _household([1.0, 20.0]).assign(household_id=[100.0, np.nan])
+    return person, household
+
+
+@pytest.mark.parametrize("missing", ["both", "household", "person"])
+def test_refuses_missing_household_ids(missing: str) -> None:
+    person, household = _unlinked_primary()
+    if missing == "household":
+        person["person_household_id"] = 100.0
+    elif missing == "person":
+        household["household_id"] = [100.0, 101.0]
+
+    weights = household.set_index("household_id")["household_weight"]
+    with pytest.raises(ErasureCheckError) as caught:
+        us_social_security_erasure_check(person, weights)
+    side = "person" if missing == "person" else "household"
+    assert str(caught.value) == f"Missing household id on 1 {side} row(s)."
+
+
+@pytest.mark.parametrize("side", ["household", "person"])
+def test_counts_masked_and_unmasked_missing_household_ids(side: str) -> None:
+    ids = pd.arrays.FloatingArray(
+        np.array([100.0, np.nan, 102.0]), np.array([False, False, True])
+    )
+    person = _person(_EXAMPLE[:3])
+    weights = _weights([1.0, 2.0, 3.0])
+    if side == "household":
+        weights.index = pd.Index(ids)
+    else:
+        person["person_household_id"] = ids
+
+    with pytest.raises(ErasureCheckError) as caught:
+        us_social_security_erasure_check(person, weights)
+    assert str(caught.value) == f"Missing household id on 2 {side} row(s)."
 
 
 @pytest.mark.parametrize("column", ["SS_VAL", *_COMPONENTS, "household_weight", "age"])
@@ -871,7 +949,10 @@ def _primary_outcome(row: tuple, factors: list[float | None]) -> str | None:
         return "short"
     held = [index for index, value in enumerate(components) if value > 0.0]
     known = [index for index in held if factors[index] is not None]
-    total = sum(components[index] / factors[index] for index in known)
+    with np.errstate(over="ignore"):
+        total = sum(components[index] / factors[index] for index in known)
+    if not np.isfinite(total):
+        return "undetermined"
     if total >= reported * (1.0 - 1e-6):
         return "kept"
     return "short" if known == held else "undetermined"
@@ -1359,11 +1440,19 @@ def test_cli_refuses_a_donor_replaced_during_the_read(
     out = tmp_path / "check.json"
     name = "assert_h5_unchanged" if when == "after read" else "refuse_denied_pool_h5"
     step = getattr(cli, name)
+    step_returned = False
+
+    def forbidden_open(*args, **kwargs):
+        raise AssertionError("opened a replaced donor for column selection")
 
     def replace_around_step(*args, **kwargs):
+        nonlocal step_returned
         if when != "after digest":
             replacement.replace(path)
         result = step(*args, **kwargs)
+        step_returned = True
+        if when != "after read":
+            monkeypatch.setattr(pd, "HDFStore", forbidden_open)
         if when == "after digest":
             replacement.replace(path)
         return result
@@ -1374,8 +1463,11 @@ def test_cli_refuses_a_donor_replaced_during_the_read(
     assert not replacement.exists()
     assert not printed.out
     assert not out.exists()
-    # Before the digest, Linux can refuse while it opens the replaced file.
-    if when != "before digest":
+    # Before the digest, Linux can refuse as the central check opens the
+    # replaced file. Once it returns, replacement must stop the projected read.
+    if when == "before digest" and sys.platform == "linux" and not step_returned:
+        assert printed.err.startswith("NOT CHECKED: ")
+    else:
         assert printed.err == f"NOT CHECKED: {path} was replaced during the read.\n"
 
 
@@ -1413,6 +1505,29 @@ def test_cli_refuses_unavailable_dev_fd(tmp_path: Path, monkeypatch, capsys) -> 
     assert _load_cli().main([str(path), "--out", str(out)]) == 2
     printed = capsys.readouterr()
     assert printed.err == "NOT CHECKED: FileNotFoundError while reading the H5\n"
+    assert not printed.out
+    assert not out.exists()
+
+
+@requires_pytables
+def test_cli_refuses_dev_fd_that_pytables_cannot_open(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT))
+    out = tmp_path / "check.json"
+    attempts = []
+
+    def unavailable(source, *args, **kwargs):
+        attempts.append(Path(source))
+        raise OSError(_SENTINEL)
+
+    # Leave the byte digest intact. The central check tolerates an unreadable
+    # household table, but the CLI must refuse without retrying by name.
+    monkeypatch.setattr(pd, "HDFStore", unavailable)
+    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+    printed = capsys.readouterr()
+    assert attempts and all(source.parent == Path("/dev/fd") for source in attempts)
+    assert printed.err == "NOT CHECKED: OSError while reading the H5\n"
     assert not printed.out
     assert not out.exists()
 
@@ -1557,6 +1672,19 @@ def test_cli_refuses_a_directory_as_output(tmp_path: Path, capsys, monkeypatch) 
 
 
 @requires_pytables
+def test_cli_refuses_missing_household_ids(tmp_path: Path, capsys) -> None:
+    person, household = _unlinked_primary()
+    path = _write_h5(tmp_path / "donor.h5", person, household=household)
+    out = tmp_path / "check.json"
+
+    assert _load_cli().main([str(path), "--out", str(out)]) == 2
+    printed = capsys.readouterr()
+    assert printed.err == "NOT CHECKED: Missing household id on 1 household row(s).\n"
+    assert not printed.out
+    assert not out.exists()
+
+
+@requires_pytables
 def test_cli_refuses_fixed_household_table(tmp_path: Path, capsys) -> None:
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT), household_format="fixed")
     assert _load_cli().main([str(path)]) == 2
@@ -1583,20 +1711,18 @@ def test_cli_refuses_malformed_numbers_without_quoting_them(
 
 
 @requires_pytables
-def test_cli_passes_raw_weights_to_the_check(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    cli = _load_cli()
-    household = _household([1.0]).assign(household_weight=_SENTINEL)
+def test_cli_passes_raw_weights_to_the_check(tmp_path: Path, capsys) -> None:
+    # Both identity checks can convert this text to a number. The erasure
+    # check must still see the original storage.
+    household = _household([1.0]).assign(household_weight="1.0")
     path = _write_h5(tmp_path / "donor.h5", _person(_INTACT[:1]), household=household)
-    # The shared deny-list check also converts weights. Exercise the loader
-    # separately so that an earlier conversion failure cannot mask a leak.
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    monkeypatch.setattr(cli, "refuse_denied_pool_h5", lambda path, consumer: digest)
-    assert cli.main([str(path)]) == 2
+    assert _load_cli().main([str(path)]) == 2
     printed = capsys.readouterr()
-    assert "household_weight" in printed.err
-    assert _SENTINEL not in printed.err + printed.out
+    assert printed.err in (
+        "NOT CHECKED: household_weight has unsupported dtype str.\n",
+        "NOT CHECKED: household_weight holds an unsupported str value.\n",
+    )
+    assert not printed.out
 
 
 @requires_pytables

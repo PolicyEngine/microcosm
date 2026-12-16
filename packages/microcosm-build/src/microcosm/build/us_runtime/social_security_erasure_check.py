@@ -138,10 +138,10 @@ def us_social_security_erasure_check(
 
     Each person takes their household's weight from ``household_weights``,
     indexed by household ID. Raises ``ErasureCheckError`` for missing columns,
-    invalid support-role metadata, duplicate household IDs, missing or invalid
-    weights, or non-finite weighted products or totals. Amounts, weights and
-    ages must use integer or floating-point storage, or object columns of
-    real numbers. Non-missing values must be finite.
+    invalid support-role metadata, missing or duplicate household IDs, missing
+    or invalid weights, or non-finite weighted products or totals. Amounts,
+    weights and ages must use integer or floating-point storage, or object
+    columns of real numbers. Non-missing values must be finite.
     """
 
     missing = [
@@ -155,8 +155,8 @@ def us_social_security_erasure_check(
             f"{list(US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS)}; missing {missing}."
         )
     roles, primary = _support_roles(person)
+    weights = _person_weights(person[_PERSON_HOUSEHOLD], household_weights)
     household_ids = person[_PERSON_HOUSEHOLD].to_numpy()
-    weights = _person_weights(household_ids, household_weights)
 
     reported = _finite_or_missing(person[_REPORTED], _REPORTED)
     reporters = np.nan_to_num(reported, nan=0.0) > 0.0
@@ -348,8 +348,17 @@ def _numeric_values(values: pd.Series, column: str) -> np.ndarray:
 
 
 def _person_weights(
-    household_ids: np.ndarray, household_weights: pd.Series
+    household_ids: pd.Series, household_weights: pd.Series
 ) -> np.ndarray:
+    # Pandas can match two missing keys. Check the original mask as well as
+    # the values because a nullable float array can hold an unmasked NaN.
+    for side, ids in (
+        ("household", household_weights.index),
+        ("person", household_ids),
+    ):
+        missing = np.asarray(pd.isna(ids)) | pd.isna(np.asarray(ids))
+        if count := np.count_nonzero(missing):
+            raise ErasureCheckError(f"Missing household id on {count} {side} row(s).")
     if household_weights.index.has_duplicates:
         raise ErasureCheckError("Household weights repeat a household id.")
     values = _numeric_values(household_weights, "household_weight")
