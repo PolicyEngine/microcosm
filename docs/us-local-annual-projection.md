@@ -116,8 +116,8 @@ Static aging changes two things, as on the national line
 It imposes no state or county target. State and county totals and shares
 therefore move only through each household's age-sex composition. A county
 with more people in fast-growing cells gains share. By default the builder
-caps each weight at 5 times its 2024 weight (`--max-weight-ratio`). The projection
-does not re-target state or county totals, and it adds no county-level
+caps each weight at 5 times its 2024 weight (`--max-weight-ratio`). The
+projection does not re-target state or county totals, and it adds no county-level
 re-targeting. County rows still sum to their state by construction, because
 each household keeps its one county and state. The 2024 county calibration's
 fit to public county targets is not re-imposed in later years.
@@ -181,10 +181,12 @@ step.
      --base-year 2024 --end-year 2027 --years 2026 2027
    ```
 
-3. **Compute each year's household measures** on
-   `$CANDIDATE/microcosm_us_2026_acs_local.h5` and
-   `$CANDIDATE/microcosm_us_2027_acs_local.h5`. This projection builder does
-   not compute or attach those measures.
+3. **Compute each year's household measures.** Use
+   [the household measures tool](us-county-files-schema.md) on the 2024
+   base and both projected H5s. Keep the CSVs and receipts together in a
+   separate directory (`$MEASURES`). Reuse the base pair if it already
+   exists for that exact H5. The projection builder and assembler leave
+   these files separate.
 4. **Measure and review acceptance.** A person sets all four tolerances.
    There are no defaults. Give each as a finite, nonnegative fraction. The
    first two bound absolute changes in weighted household shares. The third
@@ -198,6 +200,15 @@ step.
      --base-build-dir "$PKG/releases/microcosm-us-2024-local" \
      --base-artifact-root "$PKG" --candidate-dir "$CANDIDATE" \
      --chronicle-root "$CHRONICLE" \
+     --household-measures 2024 \
+       "$MEASURES/microcosm_us_2024_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2024_acs_local.household_measures.json" \
+     --household-measures 2026 \
+       "$MEASURES/microcosm_us_2026_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2026_acs_local.household_measures.json" \
+     --household-measures 2027 \
+       "$MEASURES/microcosm_us_2027_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2027_acs_local.household_measures.json" \
      --max-state-share-change "$MAX_STATE_SHARE_CHANGE" \
      --max-county-share-change "$MAX_COUNTY_SHARE_CHANGE" \
      --max-demographic-relative-error "$MAX_DEMOGRAPHIC_RELATIVE_ERROR" \
@@ -211,9 +222,12 @@ step.
    checkout. Otherwise the runner uses the recorded paths. Any explicit
    population CSVs must still be available at their recorded paths.
 
-   The runner checks every declared year, including 2024. It checks the
-   H5 and receipt digests, the stored and native-loader years, all six
-   fixed tables, column order, dtypes, row counts, metadata and root
+   The runner checks every declared year, including 2024. It reuses the
+   builder's helpers for frame anchoring, scaling and geography shares.
+   A pass confirms that the files follow the builder's method and match
+   its receipts. It cannot establish whether the target method is right.
+   The runner checks the H5 and receipt digests, stored and native-loader
+   years, all six fixed tables, column order, dtypes, row counts, metadata and root
    attributes. It requires **identical dtypes** even when the builder
    promotes a factored integer to float64. It counts people at their
    household weights, derives targets from the pinned population series
@@ -236,12 +250,35 @@ step.
    year's receipt instead, taking `bounds.upper` for a bounded solve or the
    upper end of `bounds.box` for a retained unbounded solve.
 
-   Each simulation uses whole-household batches, the declared earlier
-   files and the current file. In the 2024, 2026, 2027 family only 2025
-   comes from an engine extension of 2024. The evidence distinguishes
-   those inputs from the declared files. A 2025 projection file is used
-   instead when 2025 is declared. No inputs are extended beyond the
-   calculation year.
+   The runtime check constructs policyengine-us's `Microsimulation`
+   directly in whole-household batches and checks the installed country
+   and Core versions. It records policyengine.py's version under
+   `installed_versions.policyengine` when installed (`null` otherwise).
+   It does not run or certify that wrapper.
+
+   **Loader assumption.** Acceptance supplies the current file and all
+   earlier declared files. For the 2024, 2026, 2027 family the engine
+   extends 2024 only through 2025. A County Files loader must reproduce
+   that layout to match the accepted policy lookbacks. A declared 2025
+   file supplies its own inputs. The evidence lists declared and extended
+   years separately. No inputs extend beyond the calculation year.
+
+   `--household-measures YEAR CSV_GZ RECEIPT` is optional. Supply one pair
+   for every declared year, including 2024, or omit all pairs. The runner
+   checks the receipt's year, filenames and SHA-256 digests of the H5 and
+   CSV, then checks the sidecar's schema, identities and exact household
+   coverage. It joins by `household_id` and compares earnings, gross income,
+   net income and all five components with the multi-year calculation.
+   The shipped measures use only the year's own file, so policy lookbacks
+   can give different results.
+
+   Each year's `runtime.household_measures` evidence records the largest
+   absolute and relative differences and the household ID for each maximum.
+   Relative differences divide by the absolute multi-year value. Matching
+   zeros give zero. A nonzero difference against zero gives an unbounded
+   relative difference, written as `null`. **Differences have no pass/fail
+   limit.** Without sidecars the full simulation still runs and the comparison
+   status is `not_run`.
 
    Review `$ACCEPTANCE_EVIDENCE` for the measurements and any failures.
    A failure exits nonzero and leaves no passing report. A rerun at the

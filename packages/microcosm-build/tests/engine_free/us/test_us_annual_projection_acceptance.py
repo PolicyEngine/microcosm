@@ -2,10 +2,12 @@
 
 import math
 import shutil
+from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from microcosm.data.annual_projections import validate_annual_projection_extension
@@ -23,6 +25,7 @@ from tools import assemble_us_annual_release_dir as assembler
 from tools import us_annual_projection_acceptance as runner
 from tools import us_annual_projection_aggregates as aggregates
 from tools import us_annual_projection_runtime as runtime_impl
+from tools import us_household_measures as measures
 
 
 @pytest.fixture(scope="module")
@@ -44,9 +47,15 @@ def inputs(tmp_path, monkeypatch, sample):
     files["argv"] = [arg.replace(str(home), str(tmp_path)) for arg in sample["argv"]]
     calls = []
 
-    def runtime(paths, year, versions, evidence):
+    def runtime(paths, year, versions, evidence, *, sidecar_path):
         calls.append(year)
         evidence["versions"] = versions
+        if sidecar_path:
+            tables, stored = measures.read_h5_tables(paths[year])
+            assert stored == year
+            runtime_impl._score_batches(
+                tables, year, _calculate, 2, sidecar_path, evidence
+            )
 
     monkeypatch.setattr(runner, "check_runtime", runtime)
     monkeypatch.setattr(
@@ -57,7 +66,55 @@ def inputs(tmp_path, monkeypatch, sample):
     return {**files, "runtime_years": calls}
 
 
-def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path):
+def _calculate(batch, year):
+    ids = batch["household"]["household_id"].to_numpy()
+    values = {
+        name: np.zeros(len(ids))
+        for name in (*measures.EARNINGS_VARIABLES, *measures.COMPONENT_VARIABLES)
+    }
+    values["employment_income"] = ids * 100.0
+    values["household_market_income"] = values["household_net_income"] = ids * -10.0
+    return values
+
+
+@pytest.fixture
+def sidecars(inputs, tmp_path):
+    paths = {}
+    manifest = read_json(inputs["candidate"] / "annual_manifest.json")
+    for artifact in manifest["artifacts"].values():
+        year = artifact["year"]
+        directory = inputs["root"] if year == 2024 else inputs["candidate"]
+        h5 = directory / artifact["path"]
+        tables, _ = measures.read_h5_tables(h5)
+        table, info = measures.compute_household_measures(
+            tables, year, calculate=_calculate, batch_households=2
+        )
+        # Put the maxima in different batches and reverse the shipped order.
+        table.loc[0, "earnings"] += 200
+        table.loc[4, "earnings"] += 400
+        table.loc[2, ["gross_income", "net_income", "household_benefits"]] += 10
+        sidecar, receipt = paths[year] = measures.sidecar_paths(h5, tmp_path)
+        measures.write_sidecar(table.iloc[::-1], sidecar)
+        write_json(
+            receipt,
+            measures.build_receipt(
+                h5_path=h5,
+                h5_sha256=sha256(h5),
+                year=year,
+                sidecar_path=sidecar,
+                table=table,
+                run_info=info,
+                engine={},
+                timing={},
+            ),
+        )
+        inputs["argv"].extend(
+            ["--household-measures", str(year), str(sidecar), str(receipt)]
+        )
+    return paths
+
+
+def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, sidecars):
     assert runner.main(inputs["argv"]) == 0
     manifest_path = inputs["candidate"] / "annual_manifest.json"
     manifest = read_json(manifest_path)
@@ -90,6 +147,31 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path):
         assert record["checks"] == dict.fromkeys(ACCEPTANCE_CHECKS, "passed")
         assert record["dataset"] == key
         assert record["sha256"] == manifest["artifacts"][key]["sha256"]
+        checks = evidence["years"][year]["checks"]
+        binding = checks["source_identity"]["household_measures"]
+        sidecar, receipt = sidecars[int(year)]
+        assert binding["sha256"] == sha256(sidecar)
+        assert binding["receipt"]["sha256"] == sha256(receipt)
+        comparison = checks["runtime"]["household_measures"]
+        assert comparison["status"] == "recorded"
+        assert comparison["differences_gated"] is False
+        maxima = comparison["measures"]
+        assert set(maxima) == {*measures.MEASURES, *measures.COMPONENT_VARIABLES}
+        assert maxima["earnings"] == {
+            "max_absolute_difference": {"value": 400, "household_id": 5},
+            "max_relative_difference": {"value": 2, "household_id": 1},
+        }
+        for name in ("gross_income", "net_income", "household_benefits"):
+            assert maxima[name]["max_absolute_difference"] == {
+                "value": 10,
+                "household_id": 3,
+            }
+        assert maxima["gross_income"]["max_relative_difference"]["value"] == 1 / 3
+        assert maxima["household_benefits"]["max_relative_difference"] == {
+            "value": None,
+            "household_id": 3,
+        }
+        assert maxima["household_health_costs"]["max_relative_difference"]["value"] == 0
 
     out = tmp_path / "assembled"
     assert (
@@ -139,6 +221,86 @@ def _repin(inputs, *, receipt=False):
         record = record["projection_receipt"]
     record["sha256"] = sha256(path.parent / record["path"])
     write_json(path, manifest)
+
+
+@given(st.binary(min_size=32, max_size=32), st.binary(min_size=32, max_size=32))
+def test_sidecar_bound_to_another_h5_is_always_refused(bound, other):
+    assume(bound != other)
+    h5 = Path("base.h5")
+    sidecar, _ = measures.sidecar_paths(h5)
+    receipt = {
+        "kind": measures.SIDECAR_KIND,
+        "schema_version": measures.SIDECAR_SCHEMA_VERSION,
+        "source_h5": {"name": h5.name, "sha256": bound.hex(), "time_period": 2024},
+        "year": 2024,
+        "sidecar": {"name": sidecar.name, "sha256": "c" * 64},
+    }
+    runner._check_measures_receipt(receipt, 2024, h5, bound.hex(), sidecar)
+    with pytest.raises(ValueError, match="H5 SHA-256 mismatch"):
+        runner._check_measures_receipt(receipt, 2024, h5, other.hex(), sidecar)
+
+
+@pytest.mark.parametrize("damage", ["sidecar", "source", "year", "coverage"])
+def test_invalid_measures_refuse_the_year(inputs, sidecars, capsys, damage):
+    sidecar, path = sidecars[2026]
+    receipt = read_json(path)
+    check = "source_identity"
+    if damage == "sidecar":
+        with sidecar.open("ab") as stream:
+            stream.write(b"x")
+        reason = "sidecar SHA-256"
+    elif damage == "source":
+        receipt["source_h5"]["sha256"] = read_json(sidecars[2024][1])["source_h5"][
+            "sha256"
+        ]
+        reason = "H5 SHA-256"
+    elif damage == "year":
+        receipt["year"] = 2024
+        reason = "Invalid household measures receipt"
+    else:
+        table = measures.read_sidecar(sidecar)
+        table.loc[0, "household_id"] = table.loc[1, "household_id"]
+        sidecar.unlink()
+        measures.write_sidecar(table, sidecar)
+        receipt["sidecar"]["sha256"] = sha256(sidecar)
+        check, reason = "runtime", "appear more than once"
+    write_json(path, receipt)
+    _refused(inputs, capsys, check, reason)
+    if check == "source_identity":
+        assert inputs["runtime_years"] == [2024]
+
+
+@pytest.mark.parametrize("damage", ["missing", "duplicate", "extra"])
+def test_measures_require_one_pair_per_declared_year(inputs, sidecars, damage):
+    argv = inputs["argv"]
+    if damage == "missing":
+        index = argv.index("--household-measures")
+        del argv[index : index + 4]
+    else:
+        argv.extend(
+            [
+                "--household-measures",
+                "2024" if damage == "duplicate" else "2025",
+                *map(str, sidecars[2024]),
+            ]
+        )
+    assert runner.main(argv) == 1
+    assert not inputs["report"].exists()
+    assert "household measures" in read_json(inputs["evidence"])["error"]
+    assert not inputs["runtime_years"]
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_recheck_both_measures_files_after_simulation(
+    inputs, sidecars, monkeypatch, capsys, index
+):
+    def replace_contents(paths, year, versions, evidence, *, sidecar_path):
+        if year == 2027:
+            with sidecars[2026][index].open("ab") as stream:
+                stream.write(b" ")
+
+    monkeypatch.setattr(runner, "check_runtime", replace_contents)
+    _refused(inputs, capsys, "source_identity", "changed during acceptance")
 
 
 @pytest.mark.parametrize(
@@ -333,14 +495,22 @@ def test_installed_runtime_version_must_match_even_on_the_base(
         "versions"
     ]
     monkeypatch.setattr(runner, "check_runtime", runtime_impl.check_runtime)
-    monkeypatch.setattr(
-        runtime_impl.metadata,
-        "version",
-        lambda name: "0.0" if name == package else versions[name],
-    )
+
+    def version(name):
+        if name == "policyengine":
+            if package == "policyengine-core":
+                raise runtime_impl.metadata.PackageNotFoundError(name)
+            return "1.2.3"
+        return "0.0" if name == package else versions[name]
+
+    monkeypatch.setattr(runtime_impl.metadata, "version", version)
     evidence = _refused(inputs, capsys, "runtime", "installed versions", "2024")
     for row in evidence["years"].values():
-        assert row["checks"]["runtime"]["installed_versions"][package] == "0.0"
+        installed = row["checks"]["runtime"]["installed_versions"]
+        assert installed[package] == "0.0"
+        assert installed["policyengine"] == (
+            "1.2.3" if package == "policyengine-us" else None
+        )
 
 
 def test_base_compared_with_its_build_schema(inputs, capsys):
@@ -487,7 +657,7 @@ def test_native_loader_wrong_year_fails_even_when_stored_year_is_right(
 
 
 def test_failure_inside_one_batch_cannot_pass(inputs, capsys, monkeypatch):
-    def simulate(paths, year, versions, evidence):
+    def simulate(paths, year, versions, evidence, *, sidecar_path):
         if year == 2027:
             raise RuntimeError("household_net_income could not be calculated")
 
@@ -496,7 +666,7 @@ def test_failure_inside_one_batch_cannot_pass(inputs, capsys, monkeypatch):
 
 
 def test_check_again_after_runtime(inputs, capsys, monkeypatch):
-    def replace_contents(paths, year, versions, evidence):
+    def replace_contents(paths, year, versions, evidence, *, sidecar_path):
         if year == 2027:
             with paths[2026].open("ab") as stream:
                 stream.write(b"x")

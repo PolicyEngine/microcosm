@@ -6,6 +6,7 @@ from dataclasses import replace
 from importlib import metadata
 
 import numpy as np
+import pytest
 
 from test_support.microcosm_build.us_annual_local import (
     default_households,
@@ -13,7 +14,15 @@ from test_support.microcosm_build.us_annual_local import (
     write_local_base,
 )
 from tools import us_annual_projection_runtime as runtime
+from tools import us_household_measures as measures
 from tools.us_annual_projection_acceptance import native_year
+
+
+def _installed_versions():
+    return {
+        name: metadata.version(name)
+        for name in ("policyengine-us", "policyengine-core")
+    }
 
 
 def test_annual_inputs_reach_every_household_batch(tmp_path, monkeypatch):
@@ -54,24 +63,34 @@ def test_annual_inputs_reach_every_household_batch(tmp_path, monkeypatch):
         return simulation
 
     monkeypatch.setattr(policyengine_us, "Microsimulation", check_inputs)
-    versions = {
-        name: metadata.version(name)
-        for name in ("policyengine-us", "policyengine-core")
-    }
     evidence = {}
-    runtime.check_runtime(paths, 2027, versions, evidence, batch_households=2)
+    runtime.check_runtime(
+        paths, 2027, _installed_versions(), evidence, batch_households=2
+    )
     assert observed == [1, 2, 3]
     assert evidence["input_years"] == [2024, 2026, 2027]
     assert evidence["engine_extended_years"] == [2025]
+    assert evidence["household_measures"]["status"] == "not_run"
     assert len(evidence["batch_seconds"]) == evidence["batches"] == 2
     assert evidence["finite_households"] == {
         name: 3
         for name in (
-            *runtime.measures.EARNINGS_VARIABLES,
-            *runtime.measures.COMPONENT_VARIABLES,
+            *measures.EARNINGS_VARIABLES,
+            *measures.COMPONENT_VARIABLES,
             "household_net_income",
         )
     }
+
+
+def test_misaligned_base_cannot_supply_the_2025_extension(tmp_path):
+    paths = {
+        year: write_local_base(
+            tmp_path / f"{year}.h5", local_frame(default_households()[:n]), period=year
+        )
+        for year, n in [(2024, 2), (2026, 3)]
+    }
+    with pytest.raises(ValueError, match="2024 person inputs are not aligned"):
+        runtime.check_runtime(paths, 2026, _installed_versions(), {})
 
 
 def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkeypatch):
@@ -95,6 +114,17 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
     write_json(release_path, release)
     write_json(manifest_path, manifest)
 
+    output = tmp_path / "measures"
+    for artifact in manifest["artifacts"].values():
+        year = artifact["year"]
+        directory = files["root"] if year == 2024 else files["candidate"]
+        h5 = directory / artifact["path"]
+        measures.run_compute(h5, output_dir=output, expect_year=year)
+        sidecar, receipt = measures.sidecar_paths(h5, output)
+        files["argv"].extend(
+            ["--household-measures", str(year), str(sidecar), str(receipt)]
+        )
+
     assert runner.main(files["argv"]) == 0
     evidence = read_json(files["evidence"])
     assert read_json(files["report"])["status"] == "passed"
@@ -102,3 +132,16 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
         result = evidence["years"][str(year)]["checks"]["runtime"]
         assert result["input_years"] == [*earlier, year]
         assert result["finite_households"]["household_net_income"] == 5
+        comparison = result["household_measures"]
+        assert comparison["status"] == "recorded"
+        assert comparison["differences_gated"] is False
+        assert set(comparison["measures"]) == {
+            *measures.MEASURES,
+            *measures.COMPONENT_VARIABLES,
+        }
+        for record in comparison["measures"].values():
+            for field in ("max_absolute_difference", "max_relative_difference"):
+                assert record[field]["household_id"] in range(1, 6)
+                # Only the base has the same input history in both runs.
+                if year == 2024:
+                    assert record[field]["value"] == 0

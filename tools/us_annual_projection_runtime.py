@@ -77,19 +77,61 @@ def _annual_batch(
     return combined
 
 
+def _compare_measures(
+    sidecar: pd.DataFrame, calculated: pd.DataFrame, maxima: dict
+) -> None:
+    """Update the two independent maxima per measure, retaining the first tie."""
+    ids = calculated[measures.HOUSEHOLD_ID]
+    shipped = sidecar.loc[ids]
+    for name in (*measures.MEASURES, *measures.COMPONENT_VARIABLES):
+        reference = calculated[name].to_numpy()
+        with np.errstate(divide="ignore", over="ignore"):
+            absolute = np.abs(shipped[name].to_numpy() - reference)
+            # Matching zeros differ by zero. A miss against zero is unbounded.
+            relative = np.divide(
+                absolute,
+                np.abs(reference),
+                out=np.zeros_like(absolute),
+                where=absolute != 0,
+            )
+        record = maxima.setdefault(name, {})
+        for field, errors in (
+            ("max_absolute_difference", absolute),
+            ("max_relative_difference", relative),
+        ):
+            pos = int(errors.argmax())
+            value = float(errors[pos])
+            previous = record.get(field)
+            if previous is not None and (
+                previous["value"] is None or value <= previous["value"]
+            ):
+                continue
+            record[field] = {
+                "value": value if np.isfinite(value) else None,
+                "household_id": int(ids.iloc[pos]),
+            }
+
+
 def check_runtime(
     paths: dict[int, Path],
     year: int,
     versions: dict,
     evidence: dict,
     *,
+    sidecar_path: Path | None = None,
     batch_households: int = measures.DEFAULT_BATCH_HOUSEHOLDS,
 ) -> None:
     """Run a fresh Microsimulation for each whole-household batch."""
     packages = ("policyengine-us", "policyengine-core")
     expected = {name: versions.get(name) for name in packages}
     actual = {name: metadata.version(name) for name in packages}
-    evidence.update(expected_versions=expected, installed_versions=actual)
+    evidence.update(
+        expected_versions=expected,
+        installed_versions={
+            **actual,
+            "policyengine": measures._package_version("policyengine"),
+        },
+    )
     if actual != expected:
         raise ValueError(f"installed versions {actual} differ from {expected}")
 
@@ -120,14 +162,37 @@ def check_runtime(
         dataset_cls=dataset,
         multi_batch=n > batch_households,
     )
+    evidence.update(
+        input_years=[*history, year],
+        engine_extended_years=sorted(set(range(min(paths), year)) - set(paths)),
+    )
+    _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence)
+
+
+def _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence):
+    """Validate coverage once, then compare each batch without retaining scores."""
+    comparison = evidence["household_measures"] = {
+        "status": "not_run",
+        "differences_gated": False,
+    }
+    sidecar = None
+    if sidecar_path is not None:
+        sidecar = measures.read_sidecar(sidecar_path)
+        ids = tables["household"][measures.HOUSEHOLD_ID].to_numpy()
+        comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
+        sidecar = sidecar.set_index(measures.HOUSEHOLD_ID)
+        comparison.update(
+            status="incomplete",
+            relative_to="absolute multi-year engine value",
+            measures={},
+        )
+    n = len(tables["household"])
     variables = (
         *measures.EARNINGS_VARIABLES,
         *measures.COMPONENT_VARIABLES,
         measures.NET_INCOME_VARIABLE,
     )
     evidence.update(
-        input_years=[*history, year],
-        engine_extended_years=sorted(set(range(min(paths), year)) - set(paths)),
         batch_households=batch_households,
         households=n,
         batches=0,
@@ -150,6 +215,11 @@ def check_runtime(
             evidence["finite_households"][name] += count
             if count != len(amounts):
                 raise ValueError(f"{name} has nonfinite values")
+        if sidecar is not None:
+            calculated = measures.assemble_household_measures(
+                batch["household"][measures.HOUSEHOLD_ID].to_numpy(), year, values
+            )
+            _compare_measures(sidecar, calculated, comparison["measures"])
         evidence["batches"] += 1
         print(
             f"{year} batch {evidence['batches']}/{total} in {elapsed:.1f} s",
@@ -158,3 +228,5 @@ def check_runtime(
         )
     if any(count != n for count in evidence["finite_households"].values()):
         raise ValueError("The engine did not score every household")
+    if sidecar is not None:
+        comparison["status"] = "recorded"

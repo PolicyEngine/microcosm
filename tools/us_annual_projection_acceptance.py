@@ -29,6 +29,7 @@ from microcosm.frame import US_SCHEMA
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import us_household_measures as measures
 from tools.us_annual_projection_aggregates import check_aggregates
 from tools.us_annual_projection_demographics import check_demographics
 from tools.us_annual_projection_runtime import check_runtime
@@ -56,6 +57,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-build-dir", required=True, type=Path)
     parser.add_argument("--base-artifact-root", type=Path)
     parser.add_argument("--candidate-dir", required=True, type=Path)
+    parser.add_argument(
+        "--household-measures",
+        action="append",
+        nargs=3,
+        metavar=("YEAR", "CSV_GZ", "RECEIPT"),
+        help="compare shipped household measures with the runtime, once per declared year including 2024",
+    )
     parser.add_argument(
         "--chronicle-root", type=Path, help="relocated Chronicle checkout"
     )
@@ -175,6 +183,46 @@ def _base_build(args, reference, entry, evidence):
     return base
 
 
+def _check_measures_receipt(
+    receipt: dict, year: int, h5: Path, h5_sha256: str, sidecar: Path
+) -> None:
+    """Require the measures tool's receipt for the authenticated annual H5."""
+    source = receipt["source_h5"]
+    if source["sha256"] != h5_sha256:
+        raise ValueError("Household measures receipt H5 SHA-256 mismatch")
+    if (
+        receipt["kind"] != measures.SIDECAR_KIND
+        or receipt["schema_version"] != measures.SIDECAR_SCHEMA_VERSION
+        or receipt["year"] != year
+        or source["time_period"] != year
+        or source["name"] != h5.name
+        or receipt["sidecar"]["name"] != sidecar.name
+    ):
+        raise ValueError(f"Invalid household measures receipt for {year}")
+
+
+def _measures_source(
+    year: int,
+    h5: Path,
+    h5_sha256: str,
+    sidecar: Path,
+    receipt_path: Path,
+    evidence: dict,
+) -> None:
+    for path in (sidecar, receipt_path):
+        candidate._local_file(path)
+    contents = receipt_path.read_bytes()
+    evidence["receipt"] = {
+        "path": str(receipt_path),
+        "sha256": hashlib.sha256(contents).hexdigest(),
+    }
+    receipt = json.loads(contents, object_pairs_hook=candidate._unique_object)
+    _check_measures_receipt(receipt, year, h5, h5_sha256, sidecar)
+    evidence.update(path=str(sidecar), sha256=sha256_of_file(sidecar))
+    if evidence["sha256"] != receipt["sidecar"]["sha256"]:
+        raise ValueError("Household measures sidecar SHA-256 mismatch")
+
+
 def _sources(args, manifest, evidence):
     """Authenticate the external base and each candidate before reading H5s."""
     reference = manifest["base"]
@@ -184,6 +232,16 @@ def _sources(args, manifest, evidence):
     entries = candidate._year_artifacts(manifest, reference, reference["dataset"])
     if any(not 1000 <= year <= 9999 for year in entries):
         raise ValueError("Expected four-digit annual years")
+    sidecars = {}
+    for key, sidecar, receipt in args.household_measures or []:
+        year = candidate._year_key(key)
+        if year in sidecars or year not in entries:
+            raise ValueError(f"Duplicate or undeclared household measures year {year}")
+        sidecars[year] = (Path(sidecar), Path(receipt))
+    if sidecars and sidecars.keys() != entries.keys():
+        raise ValueError(
+            f"Missing household measures for {sorted(entries.keys() - sidecars.keys())}"
+        )
     status = _object(args.candidate_dir / "build_status.json")
     projected = sorted(entries)[1:]
     if status.get("status") != "complete" or status.get("completed_years") != projected:
@@ -214,8 +272,17 @@ def _sources(args, manifest, evidence):
                 receipts[year] = _receipt(
                     args.candidate_dir, year, base_year, entry, measurement
                 )
+            if year in sidecars:
+                measurement["household_measures"] = {}
+                _measures_source(
+                    year,
+                    path,
+                    actual,
+                    *sidecars[year],
+                    measurement["household_measures"],
+                )
             paths[year] = path
-    return paths, receipts
+    return paths, receipts, sidecars
 
 
 def _base_schema(args, base, schema):
@@ -367,7 +434,7 @@ def _measure_files(args, manifest, paths, receipts, evidence):
         del tables
 
 
-def _simulate(args, paths, evidence):
+def _simulate(args, paths, sidecars, evidence):
     release = _object(args.base_build_dir / "release_manifest.json")
     versions = evidence["runtime"]
     for year in paths:
@@ -389,7 +456,13 @@ def _simulate(args, paths, evidence):
                 built = release[field]
                 if built["name"] != name or built["version"] != versions[name]:
                     raise ValueError(f"{name} differs from the local base build")
-            check_runtime(paths, year, versions, result)
+            check_runtime(
+                paths,
+                year,
+                versions,
+                result,
+                sidecar_path=sidecars[year][0] if sidecars else None,
+            )
 
 
 def _run(args, evidence):
@@ -401,15 +474,16 @@ def _run(args, evidence):
         model=_model_identity(manifest["model"]),
         runtime=manifest["runtime"]["versions"],
     )
-    paths, receipts = _sources(args, manifest, evidence)
+    paths, receipts, sidecars = _sources(args, manifest, evidence)
     _measure_files(args, manifest, paths, receipts, evidence)
-    _simulate(args, paths, evidence)
+    _simulate(args, paths, sidecars, evidence)
     if sha256_of_file(path) != digest:
         raise ValueError("annual_manifest.json changed during acceptance")
     for year in paths:
         row = evidence["years"][str(year)]
         source = row["checks"]["source_identity"]
-        for pin in (source, source.get("receipt")):
+        sidecar = source.get("household_measures", {})
+        for pin in (source, source.get("receipt"), sidecar, sidecar.get("receipt")):
             if pin and sha256_of_file(pin["path"]) != pin["sha256"]:
                 source.update(
                     status="failed", error=f"{pin['path']} changed during acceptance"
