@@ -15,8 +15,8 @@ The national line does not compose it: its graph has no export-preparation
 node, and it exports from a frame.
 
 A population without the keyed point has no main-home land to look up. Its
-export would carry no land column and still pass every gate, because the
-column is an allowed extra one. So the dense line refuses such a population
+export would carry no land columns and still pass every gate, because the
+columns are allowed extra ones. So the dense line refuses such a population
 when the graph is composed, before any node runs (María's ruling of
 16 December 2026). Only a request with `--allow-no-household-land` builds it
 without the leaf, and the request's bindings then record
@@ -57,12 +57,17 @@ digests.
 
 ## What it writes
 
-- **The column.** The overlay's central value, as
-  `household.main_residence_land_value`. The release keeps it as an allowed
-  extra column (`terminal_gates.UK_ALLOWED_EXTRA_EXPORT_COLUMNS`) until
-  policyengine-uk reads it (policyengine-uk#3099). A household the overlay
-  does not cover (`outside_england_wales`) takes -1, apart from a covered
-  zero. The -1 is policyengine-uk#3099's proposal, not a decision.
+- **The columns.** The overlay's central value, as
+  `household.main_residence_land_value`, and a boolean,
+  `household.main_residence_land_value_supplied`. A household the overlay
+  does not cover (`outside_england_wales`) takes 0, and its flag is False.
+  Every covered household's flag is True, so a covered zero (a renter, or an
+  owner with no home value) stays apart from a household with no value
+  (María's ruling of 16 December 2026, on Vahid's review). A sum of the land
+  column is then the covered households' land, and an uprating keeps a zero
+  at zero. The release keeps both as allowed extra columns
+  (`terminal_gates.UK_ALLOWED_EXTRA_EXPORT_COLUMNS`) until policyengine-uk
+  reads them (policyengine-uk#3099).
 - **The sidecar.** Land at the share (the overlay's
   `main_residence_land_value_at_share`), land at the rank, land at κ = 1, the
   source, the share and the rank bin, keyed by household id, in

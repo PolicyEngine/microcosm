@@ -715,7 +715,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "the WAS stage writes) without the household land leaf "
             "(microcosm#1521). Without it the dense line refuses such a "
             "population before any node runs, so no dense build exports "
-            "without its land column unnoticed. A population with the point "
+            "without its land columns unnoticed. A population with the point "
             "composes the leaf either way. The request records the leave."
         ),
     )

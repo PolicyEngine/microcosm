@@ -3,15 +3,16 @@
 The properties: the leaf passes the overlay's values and summary through
 and adds no land rule of its own; land is zero for renters, never negative
 and never above the cap's share of the home's value; a household the overlay
-does not cover carries the stated sentinel, apart from a covered zero; every
+does not cover takes 0 with the release flag False, and every covered one
+the flag True, so a covered zero stays apart from no value; every
 count is of distinct source households among clone 0's rows, so copies and
 clones count once; the leaf needs every column the overlay needs and reads
 the clone index where the population carries it; the leaf changes no weight
 and no column already on the frame, and no node appended before it depends
 on it; what its inputs alone can refuse is refused when the graph is
 composed; and the build writes its sidecar and report beside its other
-evidence, while the release keeps only its column, as an allowed extra
-column.
+evidence, while the release keeps only its two columns, as allowed extra
+columns.
 
 Every MSOA, seat, value and count here is invented.
 """
@@ -270,10 +271,12 @@ def _overlay_on(households: pd.DataFrame, weights, blocks, *, kappa=None):
 def test_the_leaf_passes_the_overlays_values_through_and_marks_uncovered_rows(
     data,
 ) -> None:
-    """Land is the overlay's own on every covered row and the sentinel on
-    every other: zero for renters, never negative and never above the cap's
-    share of the home's value; the sidecar's variants are the overlay's too,
-    keyed by household."""
+    """Land is the overlay's own on every covered row and 0 on every other,
+    and the release flag is True on every covered row and False on every
+    other (María's ruling of 16 December 2026): zero for renters, never
+    negative and never above the cap's share of the home's value, so a sum of
+    the column is the covered households' land; the sidecar's variants are
+    the overlay's too, keyed by household, and 0 where the flag is False."""
 
     cells = data.draw(_synthetic_cells())
     blocks = _blocks(cells, kappa=data.draw(st.floats(0.4, 1.6)))
@@ -301,7 +304,12 @@ def test_the_leaf_passes_the_overlays_values_through_and_marks_uncovered_rows(
     assert np.all((land[covered] >= 0) & (land[covered] <= cap[covered]))
     assert np.all(land[covered] <= value[covered])
     assert np.all(land[covered & renter] == 0)
-    assert leaf.UNCOVERED_LAND_VALUE < 0
+    assert leaf.UNCOVERED_LAND_VALUE == 0
+    assert np.all(land >= 0)
+    supplied = result.supplied
+    assert supplied.dtype == bool
+    assert list(supplied.index) == list(households["household_id"])
+    assert np.array_equal(supplied.to_numpy(), covered)
 
     sidecar = result.sidecar
     assert sidecar["columns"] == ["household_id", *leaf.SIDECAR_COLUMNS]
@@ -344,6 +352,7 @@ _REPORT_KEYS = {
     "line",
     "variant_kappa",
     "uncovered_land_value",
+    "supplied_column",
     "counted_in",
     "counted_among",
     "disclosure_floor",
@@ -683,7 +692,8 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_evidence(
     assert node.structural is StructuralDelta.NONE
     assert node.weights is None
     assert [(o.entity, o.column, o.dtype) for o in node.outputs] == [
-        ("household", overlay.LAND_COLUMN, "float64")
+        ("household", overlay.LAND_COLUMN, "float64"),
+        ("household", leaf.SUPPLIED_COLUMN, "bool"),
     ]
     registry = KernelRegistry()
     registry.register(create)
@@ -699,7 +709,8 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_evidence(
     for entity in frame.entities:
         before_table, after_table = frame.table(entity), after.table(entity)
         added = set(after_table.columns) - set(before_table.columns)
-        assert added == ({overlay.LAND_COLUMN} if entity == "household" else set())
+        released = {overlay.LAND_COLUMN, leaf.SUPPLIED_COLUMN}
+        assert added == (released if entity == "household" else set())
         pd.testing.assert_frame_equal(
             after_table[list(before_table.columns)].reset_index(drop=True),
             before_table.reset_index(drop=True),
@@ -709,6 +720,9 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_evidence(
         after.table("household")[overlay.LAND_COLUMN].to_numpy(),
         expected.land.to_numpy(),
     )
+    flag = after.table("household")[leaf.SUPPLIED_COLUMN]
+    assert flag.dtype == bool
+    assert np.array_equal(flag.to_numpy(), expected.supplied.to_numpy())
 
     out = tmp_path / "out"
     full_build_cli._materialize_evidence(manifest, store, out)
@@ -869,10 +883,16 @@ def test_the_node_binds_the_blocks_and_the_kernel_refuses_others() -> None:
 # The release
 
 
-def test_the_release_accepts_the_land_column_only_as_an_allowed_extra() -> None:
+@pytest.mark.parametrize("column", [overlay.LAND_COLUMN, leaf.SUPPLIED_COLUMN])
+def test_the_release_accepts_each_leaf_column_only_as_an_allowed_extra(
+    column,
+) -> None:
+    """Each column the leaf owns reaches the release as an allowed extra
+    column, and the export surface gate refuses it without its entry."""
     reference = {"household.household_id", "household.main_residence_value"}
-    candidate = reference | {f"household.{overlay.LAND_COLUMN}"}
-    assert f"household.{overlay.LAND_COLUMN}" in UK_ALLOWED_EXTRA_EXPORT_COLUMNS
+    released = {f"household.{overlay.LAND_COLUMN}", f"household.{leaf.SUPPLIED_COLUMN}"}
+    candidate = reference | released
+    assert released <= set(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)
     assert uk_export_surface_gate(candidate, reference).passed
     assert not uk_export_surface_gate(
         candidate,
@@ -880,9 +900,17 @@ def test_the_release_accepts_the_land_column_only_as_an_allowed_extra() -> None:
         allowed_extra_columns=tuple(
             name
             for name in UK_ALLOWED_EXTRA_EXPORT_COLUMNS
-            if name != f"household.{overlay.LAND_COLUMN}"
+            if name != f"household.{column}"
         ),
     ).passed
-    # The sidecar's columns never reach the release: the leaf owns one column.
+
+
+def test_the_release_allows_no_sidecar_column() -> None:
+    """The release allows the leaf's two columns and none of the sidecar's,
+    so the variants stay in the run folder."""
+    owned = {
+        f"household.{name}" for name in (overlay.LAND_COLUMN, leaf.SUPPLIED_COLUMN)
+    }
+    assert owned <= set(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)
     for column in leaf.SIDECAR_COLUMNS:
         assert f"household.{column}" not in UK_ALLOWED_EXTRA_EXPORT_COLUMNS

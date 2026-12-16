@@ -1551,6 +1551,7 @@
           "household.warm_home_discount_random_draw",
           "household.council_tax_band_observed",
           "household.main_residence_land_value",
+          "household.main_residence_land_value_supplied",
           "household.uk_total_corporate_wealth",
           "household.uk_total_private_pension_wealth",
           "household.uk_total_food_and_non_alcoholic_beverages_consumption",

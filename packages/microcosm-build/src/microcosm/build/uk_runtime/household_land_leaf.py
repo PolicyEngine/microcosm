@@ -4,13 +4,14 @@ After the weight solve and before the release boundary, the leaf gives each
 household's main home a land value. It loads the stock cell table's value
 and structure blocks, calls the household land overlay
 (:mod:`~microcosm.build.uk_runtime.household_land_overlay`) on the household
-frame, and writes the overlay's central value as ``main_residence_land_value``.
+frame, and writes the overlay's central value as ``main_residence_land_value``,
+with ``main_residence_land_value_supplied`` beside it.
 The variants (land at the share, land at the rank, land at κ = 1, the source
 and the share) go to a sidecar keyed by household id. The leaf holds no land
 rule, cap or key rule of its own. Each is the overlay's, so a change to the overlay changes the
 leaf's output and nothing here.
 
-The leaf changes no weight. It owns one column, which no node before the
+The leaf changes no weight. It owns two columns, which no node before the
 export reads, and it is no ancestor of the calibrated gates. So a change to
 the land model reruns the leaf and the export and reuses the solve. Land is
 never a weight target: no ``ons_land`` row binds weights (María's ruling of
@@ -18,10 +19,13 @@ never a weight target: no ``ons_land`` row binds weights (María's ruling of
 
 A household the overlay does not cover (outside England and Wales; see
 :data:`~.household_land_overlay.COVERED_SOURCES`) takes
-:data:`UNCOVERED_LAND_VALUE`, in the column and in the sidecar's land
-variants, so it stays apart from a covered zero (a renter, or an owner with
-no home value). The engine keeps its own fallback there. -1 is the
-convention policyengine-uk#3099 proposes; it is not decided.
+:data:`UNCOVERED_LAND_VALUE`, 0, in the column and in the sidecar's land
+variants. The release's second column, :data:`SUPPLIED_COLUMN`, is False for
+it and True for every covered household, so a covered zero (a renter, or an
+owner with no home value) stays apart from a household with no value. A sum
+of the land column is then the covered households' land, and an uprating
+keeps a zero at zero (María's ruling of 16 December 2026, on Vahid's review).
+The engine keeps its own fallback where the flag is False.
 
 The seat comparison is a report, and it never blocks the build or its
 publication. It compares owners' main-home land by 2024 constituency with the
@@ -50,7 +54,7 @@ area home values' keyed point (``main_residence_value_slice_point``, which
 the WAS stage writes). A population without it is refused when the graph is
 composed, unless the request allows a build without the leaf
 (``--allow-no-household-land``, which the test stand-ins pass), so no dense
-build exports without its land column unnoticed. The national line does not
+build exports without its land columns unnoticed. The national line does not
 compose the leaf. Everything else the leaf can refuse from its inputs alone
 it refuses at the same point, before any node runs: a missing column (every
 column the overlay names but the clone index, which a one-clone spine
@@ -156,6 +160,7 @@ __all__ = [
     "SIDECAR_COLUMNS",
     "SIDECAR_TYPE",
     "UKHouseholdLandKernel",
+    "SUPPLIED_COLUMN",
     "UNCOVERED_LAND_VALUE",
     "VARIANT_KAPPA",
     "add_uk_household_land_leaf",
@@ -171,9 +176,14 @@ METHOD_VERSION = "uk-household-land-leaf-v1"
 NODE_ID = "uk.full.household_land"
 KERNEL_REF = "uk.full-household-land@1"
 
-#: The release value of a household the overlay does not cover, apart from
-#: a covered zero; policyengine-uk#3099's proposed convention, not decided.
-UNCOVERED_LAND_VALUE = -1.0
+#: The land value of a household the overlay does not cover, in the release
+#: column and the sidecar's variants: 0, so a sum of the column or an uprating
+#: of it stays the covered households' land (María's ruling of 16 December
+#: 2026). :data:`SUPPLIED_COLUMN` tells it from a covered zero.
+UNCOVERED_LAND_VALUE = 0.0
+#: The release's flag: True where the overlay gives the household a land
+#: value (a covered zero among them), False outside England and Wales.
+SUPPLIED_COLUMN = "main_residence_land_value_supplied"
 #: The sidecar's second cost level: TPA's own costs (κ = 1).
 VARIANT_KAPPA = 1.0
 LAND_AT_KAPPA_1_COLUMN = "main_residence_land_value_kappa_1"
@@ -309,8 +319,8 @@ def add_uk_household_land_leaf(
 
     A population without the area home values' keyed point is refused
     (microcosm#1521): it has no main-home land to look up, and without the
-    refusal its export would carry no land column and pass every gate,
-    since the column is an allowed extra one. Only ``required=False`` (the
+    refusal its export would carry no land columns and pass every gate,
+    since the columns are allowed extra ones. Only ``required=False`` (the
     dense line's ``--allow-no-household-land``) returns ``graph`` unchanged
     for it.
 
@@ -331,7 +341,8 @@ def add_uk_household_land_leaf(
             f"Population {population!r} has no "
             f"{_HOUSEHOLD}.{DEFAULT_COLUMNS.rank}, the area home values' keyed "
             "point, so the household land leaf cannot run and the export would "
-            f"carry no {_HOUSEHOLD}.{LAND_COLUMN} (microcosm#1521). The WAS "
+            f"carry neither {_HOUSEHOLD}.{LAND_COLUMN} nor "
+            f"{_HOUSEHOLD}.{SUPPLIED_COLUMN} (microcosm#1521). The WAS "
             "stage writes the point; a dense request whose spine has no WAS "
             "stage builds without the leaf only with --allow-no-household-land."
         )
@@ -353,7 +364,10 @@ def add_uk_household_land_leaf(
         kernel=KERNEL_REF,
         population=population,
         inputs=(Slice(_HOUSEHOLD, tuple(sorted(read))),),
-        outputs=(Owned(_HOUSEHOLD, LAND_COLUMN, "float64"),),
+        outputs=(
+            Owned(_HOUSEHOLD, LAND_COLUMN, "float64"),
+            Owned(_HOUSEHOLD, SUPPLIED_COLUMN, "bool"),
+        ),
         params={
             "value_block_sha256": blocks.value.digest,
             "structure_block_sha256": blocks.structure.digest,
@@ -378,9 +392,11 @@ def add_uk_household_land_leaf(
 
 @dataclass(frozen=True)
 class HouseholdLand:
-    """The leaf's column, aligned to the households' index, and its payloads."""
+    """The leaf's two columns, aligned to the households' index, and its
+    payloads."""
 
     land: pd.Series
+    supplied: pd.Series
     sidecar: dict[str, object]
     report: dict[str, object]
 
@@ -408,7 +424,7 @@ def household_land(
     thresholds: AreaComparisonThresholds = SEAT_COMPARISON_THRESHOLDS,
     floor: int = UK_DISCLOSURE_FLOOR,
 ) -> HouseholdLand:
-    """The leaf on one household table: its column, sidecar and report.
+    """The leaf on one household table: its two columns, sidecar and report.
 
     ``households`` holds the household id and the columns
     :func:`household_land_input_columns` names, one row per household, and
@@ -492,6 +508,7 @@ def household_land(
         "line": "dense",
         "variant_kappa": VARIANT_KAPPA,
         "uncovered_land_value": UNCOVERED_LAND_VALUE,
+        "supplied_column": SUPPLIED_COLUMN,
         "counted_in": "distinct_source_households",
         "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
         "disclosure_floor": int(floor),
@@ -526,6 +543,9 @@ def household_land(
     }
     return HouseholdLand(
         land=pd.Series(land, index=frame.index, name=LAND_COLUMN, dtype="float64"),
+        supplied=pd.Series(
+            covered, index=frame.index, name=SUPPLIED_COLUMN, dtype=bool
+        ),
         sidecar=sidecar,
         report=report,
     )
@@ -598,14 +618,23 @@ class UKHouseholdLandKernel(KernelBase):
             ),
             floor=int(params["disclosure_floor"]),
         )
-        column = pd.Series(
-            result.land.to_numpy(copy=True),
-            index=pd.Index(result.land.index.to_numpy(copy=True), name=_HOUSEHOLD_ID),
-            name=LAND_COLUMN,
-            dtype="float64",
-        )
+        index = pd.Index(result.land.index.to_numpy(copy=True), name=_HOUSEHOLD_ID)
+        columns = {
+            (_HOUSEHOLD, LAND_COLUMN): pd.Series(
+                result.land.to_numpy(copy=True),
+                index=index,
+                name=LAND_COLUMN,
+                dtype="float64",
+            ),
+            (_HOUSEHOLD, SUPPLIED_COLUMN): pd.Series(
+                result.supplied.to_numpy(copy=True),
+                index=index.copy(),
+                name=SUPPLIED_COLUMN,
+                dtype=bool,
+            ),
+        }
         return KernelResult(
-            columns={(_HOUSEHOLD, LAND_COLUMN): column},
+            columns=columns,
             artifacts={
                 "sidecar": canonical_json(result.sidecar),
                 "report": canonical_json(result.report),
