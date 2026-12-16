@@ -4816,9 +4816,10 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """Materialize's engine-pass contract on a pre-pass view, in place.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The view is the take-up callable's own copy of its
-    households (:func:`take_up_engine_view`), so both steps edit it in
-    place: a pre-pass never holds a second copy of the rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The caller hands a view that is its own copy of
+    its households (a take-up callable's :func:`take_up_engine_view`), so
+    both steps edit it in place: a pre-pass never holds a second copy of the
+    rows. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the

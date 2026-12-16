@@ -62,8 +62,10 @@ def take_up_engine_view(
         columns: The ``entity`` columns to set on the view, each indexed by
             ``{entity}_id`` and holding exactly the view's rows of that
             entity. A column is set as the NumPy array of its values
-            (``Series.to_numpy``): a NumPy dtype is kept, and a pandas
-            nullable dtype becomes the NumPy dtype pandas converts it to.
+            (``Series.to_numpy``), which pandas stores as it stores any
+            array: a numeric or ``bool`` dtype is kept, a pandas nullable
+            dtype becomes the NumPy dtype pandas converts it to, and strings
+            in an ``object`` array become pandas' string dtype.
         entity: The table ``columns`` belong to.
 
     Returns:
