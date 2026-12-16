@@ -247,9 +247,7 @@ COUNCIL_TAX = COUNCIL_TAX_LOCALISE_STAGE_NAME
 #: council tax level (scottish_council_tax_level) run before G1 at every
 #: year count (microcosm#1765), the TV licence draw (tv_licence_holding)
 #: right after pension_credit_take_up (microcosm#2040), and the State Pension
-#: split (state_pension_split) right after hmrc_spi_income_spine. The split
-#: stores the engine's own answer for each person, and its fits reach only its
-#: receipt, so it pools no clones.
+#: split (state_pension_split) right after hmrc_spi_income_spine.
 _STAGE_COUNT = 69
 #: The area stages before the draws, which key each row's area on its
 #: geography key, as G1b left it.
