@@ -58,11 +58,11 @@ from microcosm.build.source_manifest import (
     SupportSpineManifest,
 )
 from microcosm.build.trace import compute_composition_fingerprint, sha256_file
+from microcosm.diagnostics.check_constants import CHECK_CRITICALITY_SET
 from microcosm.frame import Frame
 
 __all__ = [
     "ALLOWED_GATE_FUNCTIONS",
-    "ALLOWED_GATE_CRITICALITIES",
     "ALLOWED_GATE_PHASES",
     "ALLOWED_GEOGRAPHY_SPINE_METHODS",
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
@@ -164,8 +164,6 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
         "zero_weight_strata",
     }
 )
-
-ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
 
 #: The complete key vocabulary of one ``gates.json`` gate entry. Entries are
 #: validated closed-world: an unknown key is refused rather than ignored,
@@ -640,10 +638,10 @@ class GateSelectionSpec:
             field_name="criticality",
             context=f"gate {gate_id!r}",
         )
-        if criticality not in ALLOWED_GATE_CRITICALITIES:
+        if criticality not in CHECK_CRITICALITY_SET:
             raise ValueError(
                 f"gate {gate_id!r}: criticality must be one of "
-                f"{sorted(ALLOWED_GATE_CRITICALITIES)}, got {criticality!r}."
+                f"{sorted(CHECK_CRITICALITY_SET)}, got {criticality!r}."
             )
         parameters = raw.get("parameters", {})
         if not isinstance(parameters, Mapping):
@@ -1275,7 +1273,7 @@ def _validate_target_profile(
             field_name="criticality",
             context=f"criticality tier {tier_id!r}",
         )
-        if criticality not in ALLOWED_GATE_CRITICALITIES:
+        if criticality not in CHECK_CRITICALITY_SET:
             raise ValueError(
                 f"target_references.json: criticality tier {tier_id!r} uses "
                 f"unknown criticality {criticality!r}."

@@ -116,3 +116,28 @@ initializer. It currently defines:
 
 Add another view of these codes there, derived from its canonical table,
 rather than in a consumer.
+
+## Check constants
+
+[`microcosm.diagnostics.check_constants`](../packages/microcosm-diagnostics/src/microcosm/diagnostics/check_constants.py)
+holds the values a check outcome and a check results file carry. Each is a
+`Literal` type, which the check results and verification report models use,
+with a tuple in order and a `frozenset` derived from it beside it:
+
+- the five outcome statuses (`CHECK_OUTCOME_STATUSES`), which are the values of
+  the runner's `GateStatus` in order, and which the release contract reads
+- the four stage statuses (`CHECK_STAGE_STATUSES`), the outcome statuses a
+  stage can reach plus `pending`
+- the two criticalities (`CHECK_CRITICALITIES`), which the check file parser
+  reads
+- the two size-dependence classes (`SIZE_DEPENDENCE_CLASSIFICATIONS`)
+- the four detail keys the runner writes only when a check could not measure
+  (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
+  read to tell a measured failure from one the runner failed closed
+
+`microcosm-diagnostics` is the lowest package the runner, the parser and the
+contract share, so the data package reads them without importing the build
+package. A graph kernel that hashes the runner, the parser or the contract also
+hashes this module. `test_check_constants_consistency.py` fails if `GateStatus`
+drifts from the outcome statuses, or if one of those modules keeps its own set
+of these values.

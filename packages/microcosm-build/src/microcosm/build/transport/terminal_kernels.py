@@ -580,6 +580,7 @@ class ExportPrepareKernel(KernelBase):
             # and the descriptor is digested as canonical JSON (microcosm#931).
             gate_kernels.country_spec_module,
             gate_kernels.gate_battery_module,
+            gate_kernels.check_constants_module,
             gate_kernels.gates_module,
             canonical_json,
             dependencies=self.capabilities.dependencies,
@@ -724,6 +725,7 @@ class TransportPackageKernel(KernelBase):
             # and the receipt is digested as canonical JSON (microcosm#931).
             gate_kernels.country_spec_module,
             gate_kernels.gate_battery_module,
+            gate_kernels.check_constants_module,
             gate_kernels.gates_module,
             canonical_json,
             dependencies=self.capabilities.dependencies,
