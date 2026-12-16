@@ -33,10 +33,6 @@ from microcosm.build.us_runtime.h5_io import (
     LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     write_nullable_us_h5,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    LocalMaterializeWorkerPlan,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
@@ -53,6 +49,9 @@ pytestmark = pytest.mark.skipif(
 
 #: The state of each district stratum; every source population has one
 #: stratum per district.
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 _DISTRICT_OF_STATE = {6: 601, 36: 3601}
 _FRACTIONS = (0.01, 0.04, 0.10, 0.25, 1.0)
 #: Households in each (source population, district) stratum of the small
@@ -508,7 +507,7 @@ def _run_materialize(
         materialize_stand_in(module, materialize_chunked, calls=materialize_calls),
     )
     if workers is not None:
-        monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
+        monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, workers)
     if stop_after_draw is not None:
         with pytest.raises(_StoppedAfterDrawError):
             module.do_materialize(args)
@@ -1049,13 +1048,14 @@ def _parse_args_without_rung_check(parse_args):
     return parse
 
 
-def test_materialize_plans_its_chunk_workers_and_records_the_plan(
+def test_materialize_plans_its_pools_when_they_start_and_records_the_plan(
     module, monkeypatch, tmp_path, small_staging
 ) -> None:
-    """``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` reaches the engine pass as a plan
-    of pool workers for engine batches of ``--batch`` households, with a chunk
-    folder in the checkpoint folder, and ``materialize_rss.json`` records the
-    plan."""
+    """Tracker task 3.1 · 2: the engine pass is handed the materialize
+    stage's request to plan each of its pools when it starts, with the
+    shared planner, ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the run's
+    sample fraction, and a chunk folder in the checkpoint folder;
+    ``materialize_rss.json`` records the chunks' plan."""
 
     calls: list = []
     checkpoint = tmp_path / "checkpoint"
@@ -1070,12 +1070,16 @@ def test_materialize_plans_its_chunk_workers_and_records_the_plan(
     )
 
     [options] = calls
-    plan = options["workers"]
-    assert isinstance(plan, LocalMaterializeWorkerPlan)
-    assert (plan.serial, plan.workers, plan.batch_size) == (False, 3, 5_000)
+    planning = options["workers"]
+    assert isinstance(planning, module._LocalPoolPlanning)
+    assert planning.sample_fraction == 0.10
+    assert planning.environment.get(LOCAL_MATERIALIZE_WORKERS) == "3"
     assert options["chunk_directory"] == checkpoint / "materialize_chunks"
     receipt = json.loads((checkpoint / "materialize_rss.json").read_text())
-    assert receipt.get("materialize_workers") == _json_ready(plan.record())
+    record = receipt.get("materialize_workers")
+    assert record["stage"] == "materialize_chunks"
+    assert record["chosen_by"] == f"{LOCAL_MATERIALIZE_WORKERS}=3"
+    assert record["figures"]["sample_fraction"] == 0.10
 
 
 def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_inputs(
@@ -1089,7 +1093,7 @@ def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_input
     with pytest.raises(
         SystemExit,
         match=(
-            f"{LOCAL_MATERIALIZE_WORKERS_VARIABLE} must be auto, serial or a "
+            f"{LOCAL_MATERIALIZE_WORKERS} must be auto, serial or a "
             "positive whole number of materialize workers, got 'two'"
         ),
     ):

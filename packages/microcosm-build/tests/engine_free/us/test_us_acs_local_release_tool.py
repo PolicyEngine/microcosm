@@ -10803,14 +10803,15 @@ def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
     tmp_path: Path, monkeypatch, fake_telemetry_emitters
 ) -> None:
     """Tracker task 3.1 · 2: ``main`` hands materialize a function that sends
-    a local pool's record as progress of the ``materialize`` stage, under the
-    detail the per-stage cost model's reader takes it from, while the stage
-    stays open and still ends once with its figures."""
-    from microcosm.build.stage_cost_readings import LOCAL_POOL_DETAIL, LOCAL_POOLS
+    a local-area pool's record as progress of the ``materialize`` stage,
+    under ``pool_records`` by the pool's stage name, as every US pool reports
+    and as the per-stage cost model's reader reads it, while the stage stays
+    open and still ends once with its figures."""
+    from microcosm.build.stage_cost_readings import POOL_RECORDS_DETAIL
 
     module = _load_tool_module()
     checkpoint = tmp_path / "ckpt"
-    plan = {"mode": "pooled", "workers": 3, "maximum_batch_size": 5_000}
+    plan = {"stage": "materialize_chunks", "mode": "pooled", "workers": 3}
     pool = {"units_completed": 4, "peak_worker_memory_bytes": 7 * 2**30}
 
     def materialize(stage_args, *, report_pool) -> None:
@@ -10828,17 +10829,20 @@ def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
     reports = [
         event
         for event in emitter.events
-        if event["event_type"] == "stage" and LOCAL_POOL_DETAIL in event["details"]
+        if event["event_type"] == "stage" and "pool_records" in event["details"]
     ]
+    assert POOL_RECORDS_DETAIL == "pool_records"
     assert [(event["stage_id"], event["status"]) for event in reports] == [
         ("materialize", "progress"),
         ("materialize", "progress"),
     ]
-    assert [event["details"][LOCAL_POOL_DETAIL] for event in reports] == [
+    assert [event["details"]["pool_records"] for event in reports] == [
         {"materialize_chunks": {"plan": plan}},
         {"materialize_chunks": {"plan": plan, "pool": pool}},
     ]
-    assert "materialize_chunks" in LOCAL_POOLS
+    assert not any(
+        "local_pool_workers" in event.get("details", {}) for event in emitter.events
+    )
     [ended] = [
         event
         for event in emitter.events
