@@ -692,16 +692,23 @@ class LedgerFactIndex:
     by_aggregate_fact_key: Mapping[str, tuple[object, ...]]
     #: Each fact's distinct values in one selector field, by field, built on
     #: first use. Equal tuples are one object.
-    _values_by_field: dict[str, list[tuple[str, ...]]] = field(
-        default_factory=dict, repr=False
-    )
+    _values_by_field: dict[str, list[tuple[str, ...]]] = field(init=False, repr=False)
     #: Positions of the facts by their values in a set of fields, by the
     #: sorted field names, built on first use. Each list is in file order.
     _positions_by_fields: dict[tuple[str, ...], dict[tuple[str, ...], list[int]]] = (
-        field(default_factory=dict, repr=False)
+        field(init=False, repr=False)
     )
     #: ``range(len(facts))`` as objects, so every group shares them.
-    _positions: tuple[int, ...] = field(default=(), repr=False)
+    _positions: tuple[int, ...] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # Filled here, not by the caller, so an index made with the
+        # constructor matches as one made by ``build`` does.
+        facts = tuple(self.facts)
+        object.__setattr__(self, "facts", facts)
+        object.__setattr__(self, "_values_by_field", {})
+        object.__setattr__(self, "_positions_by_fields", {})
+        object.__setattr__(self, "_positions", tuple(range(len(facts))))
 
     @classmethod
     def build(cls, facts: Iterable[object]) -> LedgerFactIndex:
@@ -732,7 +739,6 @@ class LedgerFactIndex:
             by_aggregate_fact_key={
                 key: tuple(value) for key, value in aggregate_buckets.items()
             },
-            _positions=tuple(range(len(materialized_facts))),
         )
 
     def lookup(self, identifier: str) -> tuple[object, ...]:
@@ -774,7 +780,9 @@ class LedgerFactIndex:
 
         ``field_name`` is a selector field that holds single values (not
         ``dimensions``, ``dimension_values`` or a map by opening year), and
-        ``value`` one value, compared as text, as a selector compares it.
+        ``value`` one value, compared as text with every value a selector
+        reads for that field. Unlike a selector, where ``""`` sets no
+        condition, ``""`` here gives the facts whose field is empty or absent.
         """
 
         if field_name in _UNGROUPED_SELECTOR_FIELDS or not selector_field_is_supported(
@@ -950,7 +958,7 @@ def select_ledger_targets_from_jsonl(
 
 
 def compile_ledger_target_references(
-    facts: Iterable[object],
+    facts: Iterable[object] | LedgerFactIndex,
     references: Iterable[LedgerTargetReference],
     *,
     country: str,
@@ -960,6 +968,10 @@ def compile_ledger_target_references(
     This is the structured-registry path: each reference names the Ledger fact
     row it consumes, then overlays the model-facing calibration attributes that
     cannot live in the source database.
+
+    ``facts`` is the rows, or a :class:`LedgerFactIndex` built over them
+    beforehand, which is used as it is, so callers that compile several
+    reference lists over the same rows build its groups once.
     """
 
     fact_index = (
@@ -2431,10 +2443,7 @@ def _resolve_reference_fact(
             )
         if reference.value_operation == ALLOCATED_RESIDUAL_BY_RATIO:
             return _resolve_allocation_reference_facts(
-                reference,
-                fact_index,
-                fact_index=fact_index,
-                base_matches=matches,
+                reference, fact_index, base_matches=matches
             )
         if reference.value_operation == "linear_combination" and eligible_matches:
             return _resolve_linear_combination_reference_facts(
@@ -3298,7 +3307,6 @@ def _resolve_allocation_reference_facts(
     reference: LedgerTargetReference,
     facts: LedgerFactIndex | tuple[object, ...],
     *,
-    fact_index: LedgerFactIndex | None = None,
     base_matches: list[object] | None = None,
 ) -> tuple[object, ...]:
     prefix = (
@@ -3309,8 +3317,8 @@ def _resolve_allocation_reference_facts(
     for selector in _allocation_auxiliary_selectors(reference):
         aggregate_key = selector.get("aggregate_fact_key")
         candidates = (
-            fact_index.by_aggregate_fact_key.get(aggregate_key, ())
-            if fact_index is not None
+            facts.by_aggregate_fact_key.get(aggregate_key, ())
+            if isinstance(facts, LedgerFactIndex)
             and isinstance(aggregate_key, str)
             and aggregate_key
             else facts
