@@ -20,7 +20,7 @@
       "source_year_level": {
         "adjusted_gross_income": 10210310102000.0,
         "return_count": 150493263.0,
-        "source": "IRS SOI Table 1.1, tax year 2015, all returns: the archived soi.csv of policyengine-us-data 42ed5d45 (docs/evidence/us-puf-donor-uprating/archived/soi_targets_42ed5d45.csv.gz)."
+        "source": "IRS SOI Table 1.1, tax year 2015, all returns: the archived generator's soi.csv at commit 42ed5d45 (docs/evidence/us-puf-donor-uprating/archived/soi_targets_42ed5d45.csv.gz)."
       }
     }
   },

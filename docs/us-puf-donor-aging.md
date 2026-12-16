@@ -2,7 +2,7 @@
 
 The US build imputes tax detail from the processed IRS PUF donor,
 `puf_2024.h5`. Its records are from tax year (TY) 2015. The archived
-generator (policyengine-us-data `42ed5d45`) aged most of their dollar columns
+generator (commit `42ed5d45`) aged most of their dollar columns
 to TY2021 levels, some by a factor that is not the column's own, and some not
 at all. Its 2021-to-2024 step never ran (microcosm#1248). The audit is in
 [`docs/evidence/us-puf-donor-uprating/`](evidence/us-puf-donor-uprating/README.md).

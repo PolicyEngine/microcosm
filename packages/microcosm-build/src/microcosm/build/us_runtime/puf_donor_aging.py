@@ -128,7 +128,7 @@ _SELF_EMPLOYMENT_FLAGS = (
 )
 
 #: The rebuild of ruling R7 and the archived rule it repeats
-#: (policyengine-us-data 42ed5d45 ``preprocess_puf``).
+#: (the archived generator's ``preprocess_puf`` at commit 42ed5d45).
 _REBUILD_PARTNERSHIP_SE = "source_year_partnership_self_employment"
 _KNOWN_REBUILDS = (_REBUILD_PARTNERSHIP_SE,)
 _SE_DEDUCTION_FACTOR = 0.9235
