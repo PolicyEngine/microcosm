@@ -20,8 +20,11 @@ One entry per telemetry stage, and one per worker pool the pooled-stage
 planner plans (below), keyed by:
 
 - the pipeline: the US builds' `us_fiscal_refresh`, `us_puf_support_base`,
-  `us_acs_multispine_staging` and `us_acs_local_release`, and the UK builds'
-  `uk-frs-spine` (the household build) and `uk-frs-calibration`;
+  `us_acs_multispine_staging` and `us_acs_local_release`, and the UK builds',
+  such as `uk-frs-spine` (the household build), `uk-frs-calibration` (the
+  national calibration, which reads a finished household file) and
+  `uk-local-candidate` (the dense build, which runs the household build's
+  steps in its own graph);
 - the run kind: the US builds' `release`, `dry_run`, `certification` and
   `build`, and the UK builds' `spine` and `calibration` (and `dry_run`);
 - the stage ID: the telemetry stage's, or the pool's planner stage name
@@ -29,8 +32,8 @@ planner plans (below), keyed by:
   name);
 - the sample fraction the run built at (1.0 for a full-size run);
 - `survey_years` and `household_copies`: for a UK build, the number of survey
-  years it read and the number of copies it made of each household, from its
-  resource plan's `household_recipe`. A build of one year in one copy, of one
+  years and the number of copies of each household its households were made
+  from, from its resource plan's `household_recipe`. A build of one year in one copy, of one
   year in five copies, and of three years in five copies has an entry each,
   since steps before the copies are made cost by the survey years and later
   ones by years times copies. A US build records no recipe, and its entries
@@ -242,15 +245,20 @@ A UK run (its `country_code` is `GB`) is read only when its resource plan
 records its `household_recipe` and one of its events reports `nodes_reused`
 (0, since a larger count skips it), so that nothing is filed under the wrong
 survey years or copies and every step was computed. So these UK runs are
-skipped too:
+skipped too, a run without its recipe for that reason even when it also
+reused steps:
 
-- a run that sent no resource plan, which UK builds before tracker task
-  3.2 · 2 did not;
-- a run whose plan records no `household_recipe`, such as a calibration
-  started from a household build's request (`--spine-request`), which builds
-  no households itself;
+- a run that sent no resource plan, as every UK build did before tracker
+  task 3.2 · 2;
+- a run whose plan records no `household_recipe`. A calibration that reads a
+  finished household file (`--input-h5`) has its figures read only if its
+  plan records the recipe of the households in that file;
 - a run none of whose events reports `nodes_reused`;
 - a run whose recipe does not hold two whole numbers of 1 or more.
+
+A run from another country whose plan records a `household_recipe` is
+skipped as well, since the refresh tool takes an entry with survey years to
+hold UK runs.
 
 The calibration reports `nodes_reused` when its graph's steps end, in an event
 that ends a step it sent no start for. A step that ends without a start gives

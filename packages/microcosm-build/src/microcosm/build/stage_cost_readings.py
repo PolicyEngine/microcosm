@@ -77,15 +77,16 @@ A run whose figures are not a whole build's is skipped too, with the reason
 
 - a run of kind ``smoke`` (:data:`SMOKE_RUN_KIND`), which builds a small part
   of its households;
+- a UK run (``country_code`` ``GB``) that sent no resource plan, or whose
+  plan records no ``household_recipe``: its survey years and household
+  copies are not known, and a build of other ones costs differently;
 - a run any of whose events reports ``nodes_reused`` (:data:`NODES_REUSED`)
   above 0: a step that loads its stored result does not compute it;
-- a UK run (``country_code`` ``GB``) whose resource plan records no
-  ``household_recipe``, or that sent no plan: its survey years and household
-  copies are not known, and a build of other ones costs differently. A UK
-  calibration started from a spine request (``--spine-request``) builds no
-  households, so its plan records none;
 - a UK run none of whose events reports ``nodes_reused``: nothing says it
-  computed every step.
+  computed every step;
+- a run whose ``household_recipe`` is not two whole numbers of 1 or more, and
+  a run from another country whose plan records one: the per-stage cost
+  model takes an entry with survey years to hold UK runs.
 
 A UK run's readings go into the entries of its recipe's survey years and
 household copies; a US run records no recipe, and its entries have neither.
@@ -305,13 +306,21 @@ def _whole_number_of_one_or_more(value: object) -> bool:
 
 
 def _household_recipe(
-    plan: Mapping[str, Any],
+    run: Mapping[str, Any], plan: Mapping[str, Any]
 ) -> tuple[int | None, int | None, str | None]:
     """The survey years and household copies the run's plan records, both
     ``None`` when it records no recipe, or why the run is skipped."""
     recipe = plan.get("household_recipe")
     if recipe is None:
         return None, None, None
+    if run.get("country_code") != UK_COUNTRY_CODE:
+        return (
+            None,
+            None,
+            f"its resource plan records a household_recipe, which only a UK run "
+            f"({UK_COUNTRY_CODE}) records: the cost model takes an entry with "
+            "survey years to hold UK runs",
+        )
     fields = _mapping(recipe)
     survey_years = fields.get("survey_years")
     household_copies = fields.get("household_copies")
@@ -334,13 +343,27 @@ def _partial_build_reason(
     events: Sequence[object],
 ) -> str | None:
     """Why the run's figures are not a whole build's, or ``None``: a smoke
-    run; a run that loaded a step's stored result instead of computing it;
-    or a UK run whose plan (``None`` when it sent none) records no household
-    recipe, or none of whose events reports how many steps it reused."""
+    run; a UK run whose plan (``None`` when it sent none) records no
+    household recipe; a run that loaded a step's stored result instead of
+    computing it; or a UK run none of whose events reports how many steps it
+    reused."""
+    uk = run.get("country_code") == UK_COUNTRY_CODE
     if run.get("run_kind") == SMOKE_RUN_KIND:
         return (
             f"it is a {SMOKE_RUN_KIND} run, which builds a small part of its "
             "households: its figures are not a full build's"
+        )
+    if uk and plan is None:
+        return (
+            f"it is a UK run ({UK_COUNTRY_CODE}) that sent no resource plan, so "
+            "nothing records its household_recipe: its survey years and "
+            "household copies are not known"
+        )
+    if uk and plan is not None and plan.get("household_recipe") is None:
+        return (
+            f"it is a UK run ({UK_COUNTRY_CODE}) whose resource plan records no "
+            "household_recipe: its survey years and household copies are not "
+            "known"
         )
     counts = [
         _whole(_mapping(event.get("details")).get(NODES_REUSED))
@@ -354,21 +377,7 @@ def _partial_build_reason(
             "its stored result does not compute it, so the run's figures are not "
             "a whole build's"
         )
-    if run.get("country_code") != UK_COUNTRY_CODE:
-        return None
-    if plan is None:
-        return (
-            f"it is a UK run ({UK_COUNTRY_CODE}) that sent no resource plan, so "
-            "nothing records its household_recipe: its survey years and "
-            "household copies are not known"
-        )
-    if plan.get("household_recipe") is None:
-        return (
-            f"it is a UK run ({UK_COUNTRY_CODE}) whose resource plan records no "
-            "household_recipe: its survey years and household copies are not "
-            "known"
-        )
-    if not reported:
+    if uk and not reported:
         return (
             f"it is a UK run ({UK_COUNTRY_CODE}) none of whose events reports "
             f"{NODES_REUSED}, so nothing says it computed every step"
@@ -896,7 +905,7 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     )
     if reason is not None:
         return _skip(run, reason)
-    survey_years, household_copies, reason = _household_recipe(plan)
+    survey_years, household_copies, reason = _household_recipe(run, plan)
     if reason is not None:
         return _skip(run, reason)
     threads = _mapping(plan.get("threads")).get("MICROCOSM_THREADS")

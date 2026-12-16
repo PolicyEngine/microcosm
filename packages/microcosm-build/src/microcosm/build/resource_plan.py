@@ -31,10 +31,9 @@ to record one too, with their household recipe:
 - ``household_limit``: the cap a smoke run put on the households it read,
   with the option that set it (:class:`HouseholdLimit`); a run without one
   records none;
-- ``household_recipe``: for a UK build, the survey years it reads and the
-  copies it makes of each household (:class:`HouseholdRecipe`), which key its
-  figures in the cost model; a run that builds no households from the
-  surveys, and every US run, records none.
+- ``household_recipe``: for a UK build, the survey years and the copies of
+  each household its households were made from (:class:`HouseholdRecipe`),
+  which key its figures in the cost model; every US run records none.
 
 Building a plan loads no US or UK build module, so either country's builds
 can call it.
@@ -198,8 +197,8 @@ def _whole_number_of_one_or_more(value: object) -> bool:
 
 @dataclass(frozen=True)
 class HouseholdRecipe:
-    """What a UK build makes its households from: the survey years it reads
-    and the copies it makes of each household.
+    """What a UK build's households were made from: the survey years read
+    and the copies made of each household.
 
     The per-stage cost model (tracker task 3.2 · 1) keys a UK build's figures
     by both: steps before the copies are made cost by the survey years, and
@@ -207,8 +206,8 @@ class HouseholdRecipe:
     of three years are different builds.
 
     Attributes:
-        survey_years: How many survey years the build reads, 1 or more.
-        household_copies: How many copies it makes of each household, 1 or
+        survey_years: How many survey years were read, 1 or more.
+        household_copies: How many copies were made of each household, 1 or
             more.
     """
 
@@ -288,8 +287,8 @@ def resource_plan(
             full-size run records none.
         household_limit: The cap a smoke run put on the households it read;
             a run without one records none.
-        household_recipe: The survey years and household copies a UK build
-            makes its households from; a run that makes none records none.
+        household_recipe: The survey years and household copies a UK
+            build's households were made from; a US run records none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {

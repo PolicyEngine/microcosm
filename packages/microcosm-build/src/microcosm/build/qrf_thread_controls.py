@@ -5,7 +5,7 @@ and ``POPULACE_FIT_PREDICT_WORKERS`` (prediction workers). Every build that
 fits or predicts with the QRF, US or UK, reads them the same way, so two
 records hold them, both through this module (tracker task 3.2 · 1):
 
-- the resource plan of every build (:mod:`microcosm.build.resource_plan`,
+- the resource plan a build records (:mod:`microcosm.build.resource_plan`,
   its ``qrf`` block);
 - the US base build's primary-QRF worker binding
   (:mod:`microcosm.build.us_runtime.worker_identity`, its
