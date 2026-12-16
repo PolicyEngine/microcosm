@@ -443,6 +443,13 @@ def test_an_input_run_unit_carries_cells_to_set_on_its_batch() -> None:
     )
     assert unit.columns["person"]["takes_up_ssi_if_eligible"] is cells
     assert unit.describe() == "Medicaid eligibility household batch 2/2"
+    # The cells take no part in a unit's equality or hash: a unit carrying
+    # arrays is still a value, and the same batch of the same run.
+    same_batch = pool_module.InputRunUnit(
+        pool_module.MEDICAID_ELIGIBILITY_RUN, 1, 2, True
+    )
+    assert unit == same_batch
+    assert hash(unit) == hash(same_batch)
     for columns in (
         ["person"],
         {1: {"takes_up_ssi_if_eligible": cells}},

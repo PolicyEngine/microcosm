@@ -724,6 +724,52 @@ def test_the_chunk_files_are_written_in_a_directory_of_their_own_inside_the_cont
     assert sorted(batch_parent.iterdir()) == [kept]
 
 
+def test_a_chunk_write_that_fails_partway_removes_the_chunk_directory(
+    monkeypatch, tmp_path
+) -> None:
+    """A chunk file write that fails partway (a full disk, at the second
+    chunk) stops the run when it enters the prepared chunks, and leaves no
+    chunk directory, with the one file written before the failure; everything
+    else in the parent stays."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    kept = batch_parent / "kept.json"
+    kept.write_text("{}")
+    files_before_failure: list[list[str]] = []
+    own_files = runs.module.HouseholdBatchFiles
+
+    class _DiskFillsAtTheSecondChunk(own_files):
+        def __init__(self, directory, batches, **options) -> None:
+            def written_until_the_disk_fills():
+                for position, batch in enumerate(batches):
+                    if position == 1:
+                        files_before_failure.append(
+                            sorted(path.name for path in Path(directory).iterdir())
+                        )
+                        raise OSError(28, "No space left on device")
+                    yield batch
+
+            super().__init__(directory, written_until_the_disk_fills(), **options)
+
+    monkeypatch.setattr(runs.module, "HouseholdBatchFiles", _DiskFillsAtTheSecondChunk)
+    chunks = runs.module.prepare_materialize_chunks(
+        runs.sparse_tests._copied_frame(runs.fixtures),
+        runs.specs,
+        hh_chunk=_HH_CHUNK,
+        batch=_BATCH,
+        summary_path=tmp_path / "summary.json",
+        workers=_pooled_plan(2),
+        batch_parent=batch_parent,
+        worker_setup=install_fake_engine,
+    )
+    with pytest.raises(OSError, match="No space left on device"), chunks:
+        pass
+    assert files_before_failure == [["batch-00000.pickle"]]
+    assert sorted(batch_parent.iterdir()) == [kept]
+
+
 def test_a_serial_run_writes_no_chunk_file(monkeypatch, tmp_path) -> None:
     """A serial run keeps the prepared frame and makes no chunk directory.
     (Chunk directories a killed run left are removed by ``do_materialize``

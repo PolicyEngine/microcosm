@@ -964,6 +964,47 @@ def _batch_loop_frame() -> Frame:
     )
 
 
+def test_a_write_that_fails_partway_removes_the_step_s_batch_directories(
+    monkeypatch, tmp_path
+) -> None:
+    """A batch file write that fails partway (a full disk, at the ACS view's
+    second batch) stops the step with its error, and leaves no batch
+    directory: neither the failing view's, with the one file written before
+    the failure, nor the donor view's, written before it. Everything else in
+    the parent stays."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    kept = batch_parent / "kept.json"
+    kept.write_text("{}")
+    files_before_failure: list[list[str]] = []
+    own_files = runs.module.HouseholdBatchFiles
+
+    class _DiskFillsAtTheSecondBatch(own_files):
+        def __init__(self, directory, batches, **options) -> None:
+            def written_until_the_disk_fills():
+                for position, batch in enumerate(batches):
+                    if position == 1:
+                        files_before_failure.append(
+                            sorted(path.name for path in Path(directory).iterdir())
+                        )
+                        raise OSError(28, "No space left on device")
+                    yield batch
+
+            super().__init__(directory, written_until_the_disk_fills(), **options)
+
+    monkeypatch.setattr(runs.module, "HouseholdBatchFiles", _DiskFillsAtTheSecondBatch)
+    with pytest.raises(OSError, match="No space left on device"):
+        runs.run(
+            label="disk-fills",
+            workers=_pooled_plan("2"),
+            batch_parent=batch_parent,
+        )
+    assert files_before_failure == [["batch-00000.pickle"]]
+    assert sorted(batch_parent.iterdir()) == [kept]
+
+
 @pytest.mark.parametrize(
     ("loop_name", "batch_name", "dtype"),
     [
