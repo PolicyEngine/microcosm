@@ -1003,6 +1003,66 @@
       "part": "mhclg.council_tax_stock.by_area.single_adult_discount",
       "whole": "ons.households.english_regions",
       "reason": "Each English billing authority's households with the single adult council tax discount (MHCLG Council Taxbase line 8, all bands) are part of its region's households, which the nine English regions' rows cover; parts <= whole (microcosm#1095). The cells reconcile onto the national single adult row, whose measurement they share."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_20000_30000",
+        "hmrc.spi_scotland_property.taxpayers_20000_to_30000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_20000_30000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_30000_40000",
+        "hmrc.spi_scotland_property.taxpayers_30000_to_40000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_30000_40000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_40000_50000",
+        "hmrc.spi_scotland_property.taxpayers_40000_to_50000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_40000_50000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_50000_70000",
+        "hmrc.spi_scotland_property.taxpayers_50000_to_70000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_50000_70000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_70000_100000",
+        "hmrc.spi_scotland_property.taxpayers_70000_to_100000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_70000_100000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
+    },
+    {
+      "targets": [
+        "hmrc.spi_region.taxpayers_by_region_100000_150000",
+        "hmrc.spi_scotland_property.taxpayers_100000_to_150000"
+      ],
+      "relation": "subset",
+      "part": "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+      "whole": "hmrc.spi_region.taxpayers_by_region_100000_150000",
+      "reason": "The part applies every filter of the whole and adds uk.geography.country = SCOTLAND and uk.income.property.amount > 0, so it counts part of the whole's population; part <= whole (microcosm#1999: Scotland's property income split by total income)."
     }
   ],
   "signature_incomplete": [
