@@ -219,11 +219,14 @@ def _package_certification(
 
     A manifest without the ``field`` key at all, as every published US
     local-area build is (the local-area contract does not ask for the
-    lists), certifies exactly the version the build was built with,
-    ``==<built version>`` from ``built_field``: the rule policyengine.py
-    applies to such a manifest. A list that is present, whatever it holds,
-    must name the package with a valid specifier that includes the built
-    version.
+    lists), certifies the version the build was built with, as the PEP 440
+    specifier ``==<built version>`` from ``built_field``. policyengine.py
+    also reads an absent list as the built-with version alone, but compares
+    the version strings themselves, so it refuses ``1.764.6+local`` or
+    ``1.764.6.0`` for a build of ``1.764.6``; ``==`` admits them, as it does
+    for the ``==`` pins that national builds declare. A list that is present,
+    whatever it holds, must name the package with a valid specifier that
+    includes the built version.
     """
     specifiers: list[str] = []
     if field in manifest:

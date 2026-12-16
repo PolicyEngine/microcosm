@@ -175,10 +175,13 @@ def _uk_release_manifest(
 
 
 def _uk_local_spec() -> DatasetSpec:
+    """The entry a UK local-area release gets, keyed by its own variant as
+    ``uk_local_release_spec`` keys it; ``("us", 2024, "local")`` is the US
+    local-area release's key."""
     return DatasetSpec(
         country="uk",
         year=2025,
-        variant="local",
+        variant="local-k15",
         hf_repo=UK_REPO_ID,
         filename="microcosm_uk_2024_25_local_k15.h5",
         engine_module="policyengine_uk.data",
@@ -1114,31 +1117,43 @@ def test_an_absent_list_without_a_built_with_version_is_refused(
         loader.resolve_certified("us", 2024, variant="local", hub_download=hub)
 
 
+#: Each compatibility list's package, and the version every US fixture
+#: manifest says the build was built with.
+LIST_PACKAGES = {
+    "compatible_model_packages": ("policyengine-us", US_BUILT_MODEL_VERSION),
+    "compatible_core_packages": ("policyengine-core", US_BUILT_CORE_VERSION),
+}
+
+
+@pytest.mark.parametrize("field", COMPATIBILITY_LISTS)
 @pytest.mark.parametrize(
-    ("value", "message"),
-    [
-        (None, "has no 'compatible_model_packages' certification list"),
-        ({}, "has no 'compatible_model_packages' certification list"),
-        ([], "does not certify compatibility with policyengine-us"),
-        (
-            [{"name": "policyengine-core", "specifier": "==3.26.11"}],
-            "does not certify compatibility with policyengine-us",
-        ),
-        (
-            [{"name": "policyengine-us", "specifier": "==1.800.0"}],
-            "does not include its built version 1.764.6",
-        ),
-    ],
-    ids=["null", "object", "empty", "other-package", "excludes-built"],
+    "value_kind", ["null", "object", "empty", "other-package", "excludes-built"]
 )
 def test_a_list_that_is_present_keeps_todays_rules(
-    tmp_path: Path, value: object, message: str
+    tmp_path: Path, field: str, value_kind: str
 ) -> None:
     """Only a manifest without the key at all certifies the built-with
     version alone; a key that is present, whatever it holds, is read as
     before."""
+    package, built = LIST_PACKAGES[field]
+    other_package = next(
+        name for name, _version in LIST_PACKAGES.values() if name != package
+    )
+    value, message = {
+        "null": (None, f"has no {field!r} certification list"),
+        "object": ({}, f"has no {field!r} certification list"),
+        "empty": ([], f"does not certify compatibility with {package}"),
+        "other-package": (
+            [{"name": other_package, "specifier": "==1.0"}],
+            f"does not certify compatibility with {package}",
+        ),
+        "excludes-built": (
+            [{"name": package, "specifier": "==99.0.0"}],
+            f"does not include its built version {built}",
+        ),
+    }[value_kind]
     manifest = _us_build_folder_manifest()
-    manifest["compatible_model_packages"] = value
+    manifest[field] = value
     hub = _us_build_folder_hub(tmp_path, manifest)
 
     with pytest.raises(ValueError, match=re.escape(message)):

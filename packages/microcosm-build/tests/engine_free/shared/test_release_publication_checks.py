@@ -878,13 +878,14 @@ def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
     assert client.release_requests == []
 
 
+@pytest.mark.parametrize("release", [REGISTRY_RELEASE, US_LOCAL_RELEASE])
 def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release
 ) -> None:
     """The load check needs this checkout's project folders and uv; a
     promotion without them is refused before its simulation, which can take
     an hour."""
-    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    client, _ = _promotion(tmp_path, monkeypatch, release)
     environment = FakeEnvironment().install(monkeypatch, client)
 
     def no_projects():
@@ -893,9 +894,7 @@ def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
     monkeypatch.setattr(release_simulation, "microcosm_data_projects", no_projects)
 
     with pytest.raises(ValueError, match="project folder"):
-        release_publication.promote_build(
-            REPOSITORY, REGISTRY_RELEASE, BUILD, client=client
-        )
+        release_publication.promote_build(REPOSITORY, release, BUILD, client=client)
 
     assert environment.calls == []
     assert client.release_requests == []

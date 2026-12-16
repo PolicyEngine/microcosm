@@ -700,13 +700,16 @@ acting on them.
 manifest of a build in its folder, keeps each entry that names the package,
 refuses a specifier PEP 440 cannot parse, and refuses the release unless an
 entry remains and the built version satisfies one of them. A manifest
-without one of the two keys at all certifies that package for exactly the
-version the build was built with: the specifier is `==<version>`, read from
+without one of the two keys at all certifies that package for the version
+the build was built with: the specifier is `==<version>`, read from
 `built_with_model_package` or `built_with_core_package`, and a manifest
 without that field is refused. Every published US local-area build is such a
 manifest, since the local-area contract asks for neither list.
-policyengine.py's `_release_model_basis` reads an absent list the same way.
-A key that is present keeps the first rule, whatever it holds. At load,
+policyengine.py's `_release_model_basis` also reads an absent list as the
+built-with version alone, but compares the version strings themselves, so it
+refuses an installed `1.764.6+local` or `1.764.6.0` for a build of `1.764.6`,
+which `==` admits, as it does for the `==` pins national builds declare. A
+key that is present keeps the first rule, whatever it holds. At load,
 `_enforce_package_compatibility` refuses unless the installed model package
 and `policyengine-core` each satisfy one of their specifiers. Only `load`
 runs that check: `download`, `resolve_certified` and `download_certified`

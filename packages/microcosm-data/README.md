@@ -27,8 +27,9 @@ which build of each release is current. The loader reads that record, then
 the current build's `release_manifest.json`, then the dataset it names, all
 from the build's folder. It verifies the artifact SHA-256 and refuses model
 or Core versions outside the build's certified compatibility specifiers. A
-build whose release manifest has no compatibility list for a package loads
-only with the version of that package it was built with.
+build whose release manifest has no compatibility list for a package is
+certified for the version of that package it was built with, as the
+specifier `==<version>`.
 `load("us", build="<build>")` or `load("uk", build="<build>")` loads a listed
 build instead (a withdrawn one with a warning). A US national build's dataset
 is `microcosm_us_2024.h5`, or `populace_us_2024.h5` for the builds the US
@@ -39,8 +40,8 @@ switch moved into folders; the loader accepts either name for a listed build
 `microcosm-us-2024-local`, the US ACS local-area builds. Their dataset is
 `populace_us_2024_acs_local.h5`, or `microcosm_us_2024_acs_local.h5` for the
 builds published since December 2026, and their release manifests carry no
-compatibility lists, so each loads only with the policyengine-us and
-policyengine-core versions it was built with.
+compatibility lists, so each is certified for the policyengine-us and
+policyengine-core versions it was built with (`==<version>`).
 
 `load("uk")` (the 2025 national release) and the 2025 dense variant read the
 UK repository's record the same way. `load("uk", 2023)` reads release
