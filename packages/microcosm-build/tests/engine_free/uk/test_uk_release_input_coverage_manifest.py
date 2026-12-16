@@ -263,7 +263,7 @@ def test_hmrc_stage_is_required_while_the_208_fact_replay_remains_fenced() -> No
     assert len(family["source_manifest_sha256"]) == 64
     assert family["base_candidate_tier"] == "frs"
     assert family["source_vintages"] == {
-        "spi_donor": "2022-23",
+        "spi_donor": "2023-24",
         "hmrc_surface": "2023-24",
         "mapped_build_period": "2024",
         "period_mapping": "latest_published_tax_year",
@@ -280,7 +280,7 @@ def test_hmrc_stage_is_required_while_the_208_fact_replay_remains_fenced() -> No
     assert family["required_mass_change_reason"] == (
         "Allocate 0.5 of certified UK national household prior mass in "
         "households without, and 0.2 in households with, a member at or over "
-        "State Pension age to the rebuilt 2022-23 SPI support channel; total "
+        "State Pension age to the rebuilt 2023-24 SPI support channel; total "
         "national mass is conserved."
     )
     assert family["input_weight_kind"] == "importance"

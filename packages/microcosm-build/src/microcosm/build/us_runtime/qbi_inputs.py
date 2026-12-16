@@ -38,7 +38,7 @@ from microcosm.build.us_runtime.support_provenance import (
     support_role_series,
 )
 from microcosm.build.us_runtime.take_up_contract import load_take_up_contract
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import US_SCHEMA, Frame, copy_for_pandas_writes
 
 __all__ = [
     "QBI_ARCHIVED_ASSUMPTIONS_URL",
@@ -512,14 +512,7 @@ def bind_us_qbi_reconciliation_transition_authority(
             "the immutable generation anchor."
         )
     authority = _qbi_transition_authority_receipt(validated)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({link: frame.link(link).copy() for link in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    return frame.replace_tables(
         metadata={
             **frame.metadata,
             _QBI_TRANSITION_AUTHORITY_METADATA_KEY: authority,
@@ -1258,7 +1251,7 @@ def with_us_qbi_input_reconciliation(frame: Frame) -> Frame:
             f"{missing}."
         )
 
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     base_self_employment_scope, _universe_receipt = _qbi_reconciliation_scope(frame)
     reconciliation_scope = np.ones(len(result), dtype=bool)
     asec_mask = np.zeros(len(result), dtype=bool)
@@ -1383,16 +1376,7 @@ def with_us_qbi_input_reconciliation(frame: Frame) -> Frame:
         updated[reconciliation_scope] = values[reconciliation_scope]
         result[column] = updated
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"] = result
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(person=result)
 
 
 def us_qbi_inputs_summary(frame: Frame) -> dict[str, object]:

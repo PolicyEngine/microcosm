@@ -625,9 +625,14 @@ alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
 total, 65+ and under 65 (SSA Monthly Statistical Snapshot, December 2024,
 Table 1), beneficiaries per component against Table 2's benefit types, and the
-number of people carrying more than one positive component. The release
-calibrates to none of these, and when the step cannot make a measurement it
-records the report as unavailable instead of refusing the release.
+number of people carrying more than one positive component. It also reports
+the share of adults aged 18–59 who worked zero weeks last year in one-person
+and multi-person SPM units. The shares exclude adults with unknown work
+status and the report counts them separately.
+`tools/benchmark_us_zero_weeks.py --person <income-year> <person.csv>`
+tabulates the comparison from a complete local CPS ASEC person file.
+The release calibrates to none of these, and when the step cannot make a
+measurement it records the report as unavailable instead of refusing the release.
 `tools/report_us_population_structure.py <h5>` writes the same report for an
 already published release.
 Before a release rerun, run the small-H5 guard sweep described in
@@ -671,10 +676,9 @@ and records actual native-loader compatibility in a separate bundle.
 `microcosm-publish-release-build` requires `--parent-h5` and the four tested
 country/Core/wrapper/calculator wheels; `--preflight-only` runs the same
 contract and lists the files it would publish, with their roles and digests,
-without starting an emitter or publishing. Supplying `--parent-h5` for a build
-that is not a source enrichment, or `--compatibility-wheel` for one that is
-neither a source enrichment nor a recertification, is an error, preflight
-included. See
+without starting an emitter or publishing. Supplying `--parent-h5` or
+`--compatibility-wheel` for a build that is not a source enrichment is an
+error, preflight included. See
 [the source-enrichment runbook](us-native-spm-role-source-enrichment.md).
 Root's canonical-model acceptance and publication authorization remain separate
 from this producer-native-input receipt. The same release type has a second
@@ -690,20 +694,14 @@ with its H5 as `microcosm_us_2024_receipt_qualified.h5`; the contract refuses
 it as a build of the national release. See
 [the reported-receipt runbook](us-reported-receipt-source-enrichment.md).
 
-`compatibility_recertification` is a separate release type
-(`microcosm.data.compatibility_recertification`,
-`tools/build_us_compatibility_recertification.py`): a published US
-calibration build, republished byte for byte as a new build of
-`microcosm-us-2024-national` with a measured claim for a newer
-policyengine-us. Its parent identity is the parent's own published
-`release_manifest.json`, carried and hashed, never a code constant;
-`microcosm-publish-release-build` checks on the Hub that the parent's build
-folder, or its tag for a parent that keeps only its tag, serves that manifest
-before it hands the child to the emitter. A change in
-what the tested engine reads or ignores must have an entry in
-`RECERTIFICATION_COLUMN_CHANGES`. It takes `--compatibility-wheel` and no
-`--parent-h5`. National parents only for now. See
-[the recertification runbook](us-compatibility-recertification.md).
+Microcosm no longer makes or publishes US compatibility recertifications
+(release type `compatibility_recertification`: a published US calibration
+build republished byte for byte with a measured claim for a newer
+policyengine-us). policyengine.py's `scripts/bundle.py check-compatibility`
+replaces them. `microcosm-publish-release-build` and the release contract
+refuse one, and `microcosm.data.compatibility_recertification` keeps only
+what recognises one. The one published recertification still loads by name.
+See [the recertification page](us-compatibility-recertification.md).
 
 Three US release seams refuse a stored column that is lowercase snake_case,
 not a variable of the engine the release is certified against, and not in the

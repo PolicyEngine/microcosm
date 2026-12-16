@@ -19,32 +19,27 @@ The rule
 --------
 
 ``FS`` says only that *someone* in the housing unit received SNAP. The ACS
-loader makes each ACS housing unit one SPM unit, so in this build ``FS``
-decides that unit directly. The rule does not assume that partition: if a
-reconstructed SPM partition puts several SPM units in a housing unit (a
-roommate's own unit, say), a roommate who buys and prepares food apart is a
-SNAP household of their own (7 U.S.C. 2012(m)). So ``FS == 1`` is a
-constraint that at least one unit received SNAP, not a label for every unit
-(microcosm#1062 review). Census's proration of a household SNAP amount to
-every SPM unit (Supplemental Poverty Measure technical documentation,
-section 4.3.1) allocates resources for poverty measurement; it does not
-establish that every unit enrolled.
+loader makes each ACS housing unit one SPM unit, and the local lane's staging
+then gives every roommate or housemate (``RELSHIPP`` 34) aged 15+ a unit of
+their own, and an other nonrelative (36) one too unless an unmarried partner
+is present and the two are at least 15 years apart
+(:mod:`~microcosm.build.us_runtime.acs_local_spm_units`, microcosm#1023,
+microcosm#1061). So a housing unit can hold several SPM units, and a roommate
+who buys and prepares food apart is a SNAP household of their own
+(7 U.S.C. 2012(m)). ``FS == 1`` is therefore a constraint that at least one
+unit received SNAP, not a label for every unit (microcosm#1062 review).
+Census's proration of a household SNAP amount to every SPM unit
+(Supplemental Poverty Measure technical documentation, section 4.3.1)
+allocates resources for poverty measurement; it does not establish that
+every unit enrolled.
 
-**Known limitation of the one-unit partition.** Because each ACS housing
-unit is one SPM unit, an unrelated adult roommate (``RELSHIPP`` 34/36) who
-buys and prepares food apart, a SNAP household of their own
-(7 U.S.C. 2012(m)(1)) and a separate Census SPM unit, shares the
-recipient's unit. When ``FS == 1`` that combined unit is anchored as
-receiving SNAP and takes it up, so the roommate's income and size enter the
-recipient's SNAP test, which can change its eligibility and benefit. This is
-the loader's household fallback (microcosm#1023). The held adult-nonrelative
-split (microcosm#1061) would give every roommate or housemate (``RELSHIPP``
-34) aged 15+ a unit of their own, and an other nonrelative (36) one too
-unless an unmarried partner is present and the two are at least 15 years
-apart. microcosm#1353 would replace that age-gap rule for code-36 adults in
-partner households with an ASEC-estimated probability once a split is
-restored. The size of this one-unit roommate error is unmeasured;
-microcosm#1093 lists it.
+**Known limitation.** A 36 the split keeps with an unmarried partner still
+shares the reference person's unit, which is right for a partner's child or
+parent and wrong for an unrelated lodger. When ``FS == 1`` such a lodger's
+income and size enter the recipient's SNAP test, which can change its
+eligibility and benefit. microcosm#1353 would replace that age-gap rule for
+code-36 adults in partner households with an ASEC-estimated probability.
+The size of the remaining error is unmeasured; microcosm#1093 lists it.
 
 - ``FS == 2``: every SPM unit of the household is ``False`` (hard).
 - Group quarters (``TYPEHUGQ`` 2/3) are ``False``. FS is a housing-unit item,
@@ -94,7 +89,7 @@ import pandas as pd
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -590,18 +585,9 @@ def with_acs_local_snap_receipt_anchor(frame: Frame) -> tuple[Frame, dict[str, A
         frame.resolve_weights("person").values, dtype=np.float64
     )
 
-    updated = spm_unit.copy()
+    updated = copy_for_pandas_writes(spm_unit)
     updated[_SNAP] = values.copy()
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["spm_unit"] = updated
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(spm_unit=updated)
 
     to_true = values & ~transferred
     to_false = ~values & transferred

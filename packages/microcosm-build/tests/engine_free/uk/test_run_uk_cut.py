@@ -40,7 +40,7 @@ def test_every_declared_input_resolves_to_a_committed_pin():
         "frs_2022_23",
         "frs_2023_24",
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -92,7 +92,7 @@ def test_the_runner_pins_are_the_build_pins():
     stage_pins = cut.committed_source_pins()
     for key in (
         *frs_keys,
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -435,6 +435,29 @@ def test_the_printed_promotion_makes_the_published_build_current(tmp_path):
     assert args.release_dir == paths.release_dir
     assert args.repo_id == cut.PUBLISH_REPO
     assert args.promote
+
+
+def _promote_line(text: str) -> str:
+    """The one line of ``text`` that gives the promote command, stripped."""
+
+    (line,) = [line for line in text.splitlines() if "promote:" in line]
+    return line.strip()
+
+
+def test_next_steps_text_names_py_certify_build(tmp_path):
+    """After a build, the runner names policyengine.py's own certification
+    command, run from a policyengine.py checkout, and no Microcosm tool."""
+
+    paths = _paths(tmp_path)
+    text = cut.next_steps_text(paths, ASSEMBLED_BUILD)
+
+    assert (
+        "python scripts/bundle.py certify-build --country uk "
+        f"--national-build {ASSEMBLED_BUILD} --local-area-build <local-area build>"
+    ) in text
+    assert "from a policyengine.py checkout" in text
+    assert _promote_line(text) == f"promote: {cut.promote_command(paths)}"
+    assert "tools/certify_uk" not in text
 
 
 def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
@@ -2312,8 +2335,8 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     work = ["--label", "t", "--work-dir", str(tmp_path)]
     assert cut.main(["dense-spine", *work]) == 0
     assert seen["only"] == set(cut.SPINE_INPUT_KEYS)
-    assert cut.main(["dense-spine", *work, "--only", "spi_2022_23"]) == 0
-    assert seen["only"] == {"spi_2022_23"}
+    assert cut.main(["dense-spine", *work, "--only", "spi_2023_24"]) == 0
+    assert seen["only"] == {"spi_2023_24"}
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2
 
 

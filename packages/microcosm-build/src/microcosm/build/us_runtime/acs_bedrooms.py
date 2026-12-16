@@ -24,7 +24,7 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_VINTAGE
 from microcosm.build.us_runtime.housing_inputs import _HOUSEHOLD_TENURE_CODES
 from microcosm.build.us_runtime.support_provenance import support_source_id_column
 from microcosm.fit.categorical import BoostedClassifierSettings, CategoricalClassifier
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import US_SCHEMA, Frame, copy_for_pandas_writes
 
 __all__ = [
     "CPS_BEDROOM_DRAW_SALT",
@@ -425,7 +425,7 @@ def with_cps_bedrooms(
     if not training["tenure"].isin([0, 1, 2]).all():
         raise ValueError("Bedroom training requires coarse tenure codes 0, 1 or 2.")
     positions = np.flatnonzero(rows)
-    result = household.copy()
+    result = copy_for_pandas_writes(household)
     if "bedrooms" not in result:
         result["bedrooms"] = np.nan
     for renter in (False, True):
@@ -447,14 +447,4 @@ def with_cps_bedrooms(
         result.iloc[positions[recipients], result.columns.get_loc("bedrooms")] = (
             predicted
         )
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update({link: frame.link(link) for link in frame.links})
-    tables["household"] = result
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(household=result)

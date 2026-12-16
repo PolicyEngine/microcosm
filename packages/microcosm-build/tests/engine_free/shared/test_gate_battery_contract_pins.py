@@ -19,11 +19,13 @@ import pytest
 from microcosm.build import load_country_spec
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
+    _FAIL_CLOSED_DETAIL_KEYS,
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
     GATE_BATTERY_PRODUCER,
     GATE_BATTERY_SCHEMA_VERSION,
     BlockingMode,
     EvidenceContext,
+    FunctionBinding,
     GateBatteryRun,
     GateOutcome,
     GateStatus,
@@ -237,6 +239,14 @@ class TestMirrorConstants:
             == GATE_BATTERY_ATTESTATION_SCHEMA_VERSION
         )
         assert data_contract._UK_GATE_BATTERY_PRODUCER == GATE_BATTERY_PRODUCER
+
+    def test_fail_closed_detail_keys_mirror_the_producer(self) -> None:
+        # The verifier ships a waived failure only when its details carry none
+        # of these keys, as the executor's _measured_failure rules.
+        assert (
+            data_contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS
+            == _FAIL_CLOSED_DETAIL_KEYS
+        )
 
     def test_vintage_pins_mirror_the_committed_spec(self, tmp_path) -> None:
         run = _uk_run(tmp_path)
@@ -513,6 +523,85 @@ class TestProducerRoundTrip:
             failures=failures,
         )
         assert failures == []
+
+
+class TestRunPolicyRoundTrip:
+    """The verifier reads a run's conditions and waivers as the executor
+    writes them, and ships a waived failure exactly when the executor does."""
+
+    def _report(self, tmp_path, binding: FunctionBinding) -> dict:
+        gates = GatesManifest.from_mapping(
+            {
+                "version": 1,
+                "country": "xx",
+                "policy": "run policy round trip",
+                "phases": ["terminal"],
+                "gates": [
+                    {
+                        "id": "xx_waived",
+                        "gate": "exported_nonzero",
+                        "phase": "terminal",
+                        "criticality": "release_blocking",
+                        "waivable": True,
+                    },
+                    {
+                        "id": "xx_exact_k",
+                        "gate": "support",
+                        "phase": "terminal",
+                        "criticality": "release_blocking",
+                        "applies_when": {
+                            "condition": "exact_k",
+                            "otherwise": "the exact-k arm only",
+                        },
+                    },
+                ],
+            }
+        )
+        run = GateBatteryRun(
+            gates,
+            release_id="xx-run-policy",
+            report_path=tmp_path / "report.json",
+            release_candidate=True,
+            registry={"exported_nonzero": binding},
+            conditions={"exact_k": False},
+            waivers={"xx_waived": ["--allow-x"]},
+        )
+        run.run_phase("terminal", EvidenceContext())
+        return json.loads((tmp_path / "report.json").read_text())
+
+    @pytest.mark.parametrize("measured", [True, False])
+    def test_a_waived_failure_ships_on_both_sides_or_on_neither(
+        self, tmp_path, measured
+    ) -> None:
+        def unattestable(context, parameters) -> object:
+            raise RuntimeError("cannot attest")
+
+        report = self._report(
+            tmp_path,
+            FunctionBinding(
+                name="exported_nonzero",
+                gate=lambda: GateResult(
+                    name="exported_nonzero", passed=False, failures=("measured",)
+                ),
+                evidence=None if measured else unattestable,
+            ),
+        )
+        run_policy = data_contract._UK_GATE_BATTERY_RUN_POLICY_FIELDS
+        assert run_policy <= set(report)
+        assert run_policy <= set(report["attestation"])
+
+        failures: list[str] = []
+        waived = data_contract._check_uk_gate_battery_run_policy(
+            report, gates=report["gates"], file="report.json", failures=failures
+        )
+        assert failures == []
+        assert waived == {"xx_waived"}
+        outcome = report["gates"]["xx_waived"]
+        assert outcome["status"] == "failed"
+        assert report["shippable"] is measured
+        assert (
+            data_contract._uk_gate_battery_entry_ships(outcome, waived=True) is measured
+        )
 
 
 class TestCertificationMirrors:

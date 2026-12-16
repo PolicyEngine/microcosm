@@ -30,16 +30,14 @@ def test_production_operator_invocations_are_total_and_guarded(
             multispine_pool_module.prepare_multispine_source_inputs_for_clone,
             POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
             {
-                "Frame",
                 "PoolStageOutput",
                 "_pool_bedroom_diagnostics",
                 "_pool_bedroom_household_mask",
                 "_run_source_operator_chain",
-                "assign",
-                "link",
                 "table",
-                "update",
-                "weights_for",
+                # Adds an all-missing bedrooms column without copying the
+                # frame's tables, when no household is eligible for a draw.
+                "with_columns",
                 "with_cps_bedrooms",
                 "with_us_housing_inputs",
             },

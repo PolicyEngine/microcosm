@@ -186,9 +186,12 @@ COUNCIL_TAX_BAND_MAP = {
 #: nation, and whether its council_tax_band is a band the FRS gives it that
 #: its region uses. The root writes them typed (an int64 decile, 0 where none
 #: is observed, since the root refuses NaN; a bool flag); neither is an engine
-#: input, so they leave at the release boundary
-#: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``), and they stay out
-#: of every receipt and of the spine sidecar's nonzero shares. The area
+#: input. The decile leaves at the release boundary
+#: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``); the flag stays in
+#: the release, where the household land overlay reads it, and the area home
+#: values use it to distinguish observed FRS bands from placeholders. SPI
+#: rows use the housing shell's draw and export a false flag (microcosm#1521).
+#: Both stay out of every receipt and of the spine sidecar's nonzero shares. The area
 #: draw reads both here; the conditioned supports carry each area's decile in
 #: a code column of their own (``atomic_area_support.IMD_DECILE_COLUMN``).
 #: The two names live in ``frs_area_draw_columns``, which holds nothing else.

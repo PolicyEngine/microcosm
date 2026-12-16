@@ -132,6 +132,21 @@ are `--county-holdout-fraction 0.1` and
 design-weight estimates against held-out county targets, alongside the
 pro-rata baseline `state target * county population / state population`.
 
+A state keeps at most one held family: the county pass in
+`us/local_target_construction.json` declares `held_unit_cap` (one held unit
+for each `state_fips`). When more of a state's blocks draw below the fraction,
+the block with the lowest draw stays held and the others train. Each block
+draws from its own salted hash, so without the cap one state can lose every
+family: on 5 December 2026 the draw held all three of New York's families and
+two of Washington's, and New York's 62 counties trained on their population
+rows alone. With the cap the same draw holds 15 blocks and 889 rows instead
+of 18 blocks and 1,052 rows. Keeping the lowest draw keeps the holdout nested:
+a block held at one fraction stays held at any larger one. The cap counts only
+the blocks the pass draws, so county rows the pass skips never count. The run
+identity's `county_holdout` records the cap under `held_unit_cap`, with the
+blocks it returned to training and their rows. The district holdout has no
+cap.
+
 `county_support.json` names unsupported counties before materialization.
 `county_surface.json` records the SOI reconciliation or its refusal reason.
 A county with no household support is refused unless both
@@ -299,13 +314,15 @@ graded normally with status `minimum_support`.
 
 On a county SOI surface (`--soi-mode state_county` with county geography and
 `--county-min-support` above 0) the step also gives every county's SOI rows
-support (microcosm#1661). A county whose households all store an AGI of 0
-gets an empty county AGI row, which `attach_surface` refuses after the engine
-pass. So materialize first computes each household's AGI as the state SOI AGI
-row stores it, with the engine pass's own input projection and reviewed-null
-fill, one 100,000-household chunk at a time (in the build's year the AGI reads
-no county column, so the moves leave it unchanged). In the first pass, when
-none of a county's K picks has a positive AGI, the K-th gives way to the next
+support (microcosm#1661). Before the moves, materialize sums each
+household's AGI over filed returns, including units that file only for a
+positive ACA premium tax credit. It uses the engine pass's input projection
+and reviewed-null fill, running simulations of at most `--batch` households
+inside each `--hh-chunk` chunk. If a move leaves a county SOI row empty,
+`attach_surface` refuses it after the engine pass.
+
+In the first pass, when none of a county's K picks has a positive AGI,
+the K-th gives way to the next
 eligible household in rank order that has one (its move carries
 `"reason": "positive_agi"`), so the other picks keep their PUMA's AGI mix.
 `minimum_support.soi_support.first_pass` reports the first-pass movers' share
@@ -431,8 +448,7 @@ for `co-est2024-alldata.csv`.
 
 ## Checks between staging and R2 (microcosm#922)
 
-Two checks read the staging output in minutes and say whether R2 would refuse
-it hours later. Run both after the staging (R1) and before R2:
+Run both checks on the staging output after R1 and before R2:
 
 - `tools/check_us_acs_local_reviewed_fills.py --staging-summary <summary>
   --out <report>` reads the summary's `reviewed_engine_input_nulls` (names and
@@ -441,15 +457,17 @@ it hours later. Run both after the staging (R1) and before R2:
   fill rules pass. Exit 2: R2 would refuse; the report says why. A missing
   register entry is a reviewed ruling, committed before R2's calibrate stage.
 - `tools/check_us_acs_county_agi_support.py --h5 <staging> --county-column
-  county_fips_2023 --puma-ladder <ladder> --out <report>` computes each
-  household's AGI as R2 stores it, with R2's own load, fill and engine
-  functions, and applies R2's minimum-support moves, its SOI support moves
-  included. Exit 0: every county's SOI rows have support. Exit 2: a county
-  that still has households but none with a nonzero AGI, which R2 refuses.
+  county_fips_2023 --feed "$COUNTY_FEED" --seed 0 --puma-ladder <ladder>
+  --out <report>` replays R2's take-up passes, computes each household's
+  filer AGI and applies R2's minimum-support moves, including SOI support.
+  Use the same feed, seed, `--hh-chunk` and `--batch` as R2. Exit 0 means
+  every county's SOI rows have support. Exit 2 means a county still has
+  households but none with nonzero filer AGI, which R2 refuses.
   Exit 3 (precedence over 2): a county outside the ladder or without a
   household-universe record, which R2's `check_support` refuses before its
-  engine pass. It needs memory for the full staging frame (40.7 GiB on the
-  17 November proof-of-concept staging, in 3.6 minutes).
+  engine pass. The check needs memory for the full staging frame. The
+  17 November proof-of-concept run used 40.7 GiB in 3.6 minutes, before
+  the check included filing decisions and the take-up passes.
 
 ## Full-run requirements and command
 
@@ -555,7 +573,8 @@ It does not publish. The command deliberately omits the partial-geography
 escape hatch. Run setup first with `uv sync --all-packages --extra us` in the
 intended numerical environment. The recorded refresh recipe preserves the
 geographies, county column, holdout fraction and salt, and the minimum
-support count (0 for a run that recorded no support receipt).
+support count (0 for a run that recorded no support receipt). The holdout cap
+is declared, not a flag: a replay takes it from the code it runs.
 
 The driver fixes `PERIOD = 2024` and has no `--year` switch. The command builds
 a **2024 base candidate**, not the contracted 2026/2027 files. Those years need

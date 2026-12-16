@@ -1267,6 +1267,8 @@ class TestUKCountryPackage:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_source_manifest_contains_only_canonical_spine_stages(self) -> None:
@@ -1306,8 +1308,9 @@ class TestUKCountryPackage:
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
         # after uc_limited_capability; microcosm#1765 frs_year_aging after
-        # frs_annual_income_spells, and scottish_council_tax_level after it.
-        assert len(spec.sources.stages) == 67
+        # frs_annual_income_spells, and scottish_council_tax_level after it;
+        # microcosm#2040 tv_licence_holding after pension_credit_take_up.
+        assert len(spec.sources.stages) == 68
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
@@ -1484,6 +1487,8 @@ class TestExistingPackagesGeneralize:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_target_references_accept_regenerated_contract_fields(self) -> None:

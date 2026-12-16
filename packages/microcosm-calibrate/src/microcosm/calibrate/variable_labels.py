@@ -104,6 +104,7 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
         "irs_soi": {
             "adjusted_gross_income": "Adjusted gross income",
             "assigned_aca_ptc": "Assigned ACA PTC",
+            "business_net_income_less_loss": "Business net income (less loss)",
             "business_net_profits": "Business net profits",
             "capital_gains_gross": "Gross capital gains",
             "charitable_deduction": "Charitable deduction",
@@ -115,7 +116,9 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "estate_income": "Estate income",
             "estate_losses": "Estate losses",
             "income": "Income",
-            "income_tax": "Income tax",
+            "income_tax_after_nonrefundable_credits": (
+                "Income tax after nonrefundable credits"
+            ),
             "income_tax_before_credits": "Income tax before credits",
             "interest_deduction": "Interest deduction",
             "ira_distributions": "IRA distributions",
@@ -128,6 +131,9 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "non_sch_d_capital_gains": "Non-Schedule D capital gains",
             "ordinary_dividend_income": "Ordinary dividend income",
             "partnership_and_s_corp_income": "Partnership and S corporation income",
+            "partnership_and_s_corp_net_income_less_loss": (
+                "Partnership and S corporation net income (less loss)"
+            ),
             "partnership_income": "Partnership income",
             "partnership_losses": "Partnership losses",
             "qualified_dividends": "Qualified dividends",
@@ -137,6 +143,9 @@ US_CALIBRATION_VARIABLE_LABELS: Mapping[str, Mapping[str, str]] = _immutable_reg
             "real_estate_taxes": "Real estate taxes",
             "refundable_ctc": "Refundable CTC",
             "rent_and_royalty_net_income": "Rent and royalty net income",
+            "rent_and_royalty_net_income_less_loss": (
+                "Rent and royalty net income (less loss)"
+            ),
             "s_corp_income": "S corporation income",
             "s_corp_losses": "S corporation losses",
             "salt_deduction": "SALT deduction",

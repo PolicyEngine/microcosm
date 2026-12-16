@@ -3,8 +3,8 @@
  "country": "us",
  "source_repo": "PolicyEngine/chronicle",
  "source_commit": "00151520f356529d93725ccda1167d9fa2cb6454",
- "rule": "The (record_set_id, period) pairs of the pinned feed consumer_facts_buildn_v9_4.jsonl, plus the 51 TY2023 Historic Table 2 state AGI-band record sets (irs_soi.ty2023.historic_table_2.state_agi.<st>, microcosm#940), plus the three BEA NIPA Table 7.8 line 17 (B4923C) record sets (bea_nipa.cy<year>.private_group_health_insurance, 2023 to 2025, microcosm#454), plus the 66 Federal Student Aid loan portfolio record sets of the six packages/ed_fsa packages (ed_fsa.*, chronicle#347, microcosm#1357), each one quarter-end month from 2025-12 to 2026-06 and built at 2026, the only year their manifests carry a file for, plus the 51 Census PEP Vintage 2025 state age-group record sets (census_pep.v2025.cy2024.state_resident_population_age_bands.<ff>, chronicle#417, microcosm#1528), each the July 1, 2024 estimate and built at 2024; each built from the named package with `chronicle build-bundle --year <build_year> --source <package>`. Re-pinned to Chronicle 13294b93 (chronicle#451, microcosm#1760): nine record sets carry their true tax year there, so their pairs take it (the congressional-district file, the four state_2022 US rows and the two IRA tables to TY2022, the W-2 401(k) and designated Roth tables to TY2020); the TY2023 copy of the W-2 tips table goes, because its TY2020 pair is in the scope; and the JCT tax expenditures for 2024 are the fiscal-year record set jct.tax_expenditures.fy2024. The 51 Census PEP Vintage 2025 pairs joined the scope at the same commit (microcosm#1528). Re-pinned to Chronicle e24e290e (chronicle#461, microcosm#1760): the Historic Table 2 US rows read the charitable deduction, so its TY2022 US record set gains rows; the pairs are the same. Moved to tax year 2023 (microcosm#1760, 8 Dec 2026): the Historic Table 2 US, state broad and state EITC record sets, the four US rows of the state file and the congressional-district file (118th plan) take their TY2023 packages, so every SOI state, district and US Historic Table 2 row is of one tax year with the TY2023 national tables; the TY2022 state AGI-band record sets go, because their TY2023 twins carry the same measures. Re-pinned to Chronicle 00151520 (microcosm#1760, review of microcosm#2014): chronicle#463 adds the all-returns taxable interest, dividend and taxable income lines to the Table 1.4 record sets already in the scope; the 54 record sets of the 2024 period of the five packages of chronicle#472 and chronicle#473 join, fenced, with no target built from them (WIC and school food FY2024, built at 2025; SSA OASDI Table 5.J1 for 2024; the HUD Picture of Subsidized Households US and state record sets for December 2024).",
- "pair_count": 759,
+ "rule": "The (record_set_id, period) pairs of the pinned feed consumer_facts_buildn_v9_4.jsonl, plus the 51 TY2023 Historic Table 2 state AGI-band record sets (irs_soi.ty2023.historic_table_2.state_agi.<st>, microcosm#940), plus the three BEA NIPA Table 7.8 line 17 (B4923C) record sets (bea_nipa.cy<year>.private_group_health_insurance, 2023 to 2025, microcosm#454), plus the 66 Federal Student Aid loan portfolio record sets of the six packages/ed_fsa packages (ed_fsa.*, chronicle#347, microcosm#1357), each one quarter-end month from 2025-12 to 2026-06 and built at 2026, the only year their manifests carry a file for, plus the 51 Census PEP Vintage 2025 state age-group record sets (census_pep.v2025.cy2024.state_resident_population_age_bands.<ff>, chronicle#417, microcosm#1528), each the July 1, 2024 estimate and built at 2024; each built from the named package with `chronicle build-bundle --year <build_year> --source <package>`. Re-pinned to Chronicle 13294b93 (chronicle#451, microcosm#1760): nine record sets carry their true tax year there, so their pairs take it (the congressional-district file, the four state_2022 US rows and the two IRA tables to TY2022, the W-2 401(k) and designated Roth tables to TY2020); the TY2023 copy of the W-2 tips table goes, because its TY2020 pair is in the scope; and the JCT tax expenditures for 2024 are the fiscal-year record set jct.tax_expenditures.fy2024. The 51 Census PEP Vintage 2025 pairs joined the scope at the same commit (microcosm#1528). Re-pinned to Chronicle e24e290e (chronicle#461, microcosm#1760): the Historic Table 2 US rows read the charitable deduction, so its TY2022 US record set gains rows; the pairs are the same. Moved to tax year 2023 (microcosm#1760, 8 Dec 2026): the Historic Table 2 US, state broad and state EITC record sets, the four US rows of the state file and the congressional-district file (118th plan) take their TY2023 packages, so every SOI state, district and US Historic Table 2 row is of one tax year with the TY2023 national tables; the TY2022 state AGI-band record sets go, because their TY2023 twins carry the same measures. Re-pinned to Chronicle 00151520 (microcosm#1760, review of microcosm#2014): chronicle#463 adds the all-returns taxable interest, dividend and taxable income lines to the Table 1.4 record sets already in the scope; the 54 record sets of the 2024 period of the five packages of chronicle#472 and chronicle#473 join, fenced, with no target built from them (WIC and school food FY2024, built at 2025; SSA OASDI Table 5.J1 for 2024; the HUD Picture of Subsidized Households US and state record sets for December 2024). Widened for microcosm#1731 (the district targets that #2014 follows): the three congressional-district AGI-class record sets from $100,000 up (irs_soi.ty2023.congressional_district_2023.agi_100k_to_200k, agi_200k_to_500k and agi_500k_plus: returns and AGI of tax year 2023 on the 118th plan, built at 2023 with the all-returns record set), the 437 ACS 2024 1-year S0101 congressional-district age record sets (census_acs.acs1_2024.s0101.congressional_district_age.<ssdd>, 18 five-year bands on the 119th plan) and the ACS 2024 1-year B11001 congressional-district households record set (census_acs.acs1_2024.b11001.district), both built at 2024. Puerto Rico's district is in both ACS packages; the compile leaves it out.",
+ "pair_count": 1200,
  "runs": {
   "2020": [
    "packages/bea/nipa_total_wages_salaries",
@@ -57,6 +57,8 @@
    "packages/bea/nipa_private_group_health_insurance",
    "packages/bea/nipa_total_wages_salaries",
    "packages/cbo/revenue_projections_income_by_source_2026_02",
+   "packages/census/acs1_b11001_district_2024",
+   "packages/census/acs_s0101_district_2024",
    "packages/census/pep_2024_national_age_sex",
    "packages/census/pep_2024_state_age_sex",
    "packages/census/pep_2025_state_age_bands",
@@ -1728,6 +1730,3510 @@
    "package_id": "census-b01001-female-age-2023",
    "package": "packages/census/b01001_female_15_44_2023",
    "build_year": 2023
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.b11001.district",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs1-b11001-district-2024",
+   "package": "packages/census/acs1_b11001_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0101",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0102",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0103",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0104",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0105",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0106",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0107",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0200",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0401",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0402",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0403",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0404",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0405",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0406",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0407",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0408",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0409",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0503",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0504",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0601",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0602",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0603",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0604",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0605",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0606",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0607",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0608",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0609",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0610",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0611",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0612",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0613",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0614",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0615",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0616",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0617",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0618",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0619",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0620",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0621",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0622",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0623",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0624",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0625",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0626",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0627",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0628",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0629",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0630",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0631",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0632",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0633",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0634",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0635",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0636",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0637",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0638",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0639",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0640",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0641",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0642",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0643",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0644",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0645",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0646",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0647",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0648",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0649",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0650",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0651",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0652",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0801",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0802",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0803",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0804",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0805",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0806",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0807",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0808",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0901",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0902",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0903",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0904",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.0905",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1000",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1198",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1201",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1202",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1203",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1204",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1205",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1206",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1207",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1208",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1209",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1210",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1211",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1212",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1213",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1214",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1215",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1216",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1217",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1218",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1219",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1220",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1221",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1222",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1223",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1224",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1225",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1226",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1227",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1228",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1301",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1302",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1303",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1304",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1305",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1306",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1307",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1308",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1309",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1310",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1311",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1312",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1313",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1314",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1601",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1602",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1701",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1702",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1703",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1704",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1705",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1706",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1707",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1708",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1709",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1710",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1711",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1712",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1713",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1714",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1715",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1716",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1717",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1801",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1802",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1803",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1804",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1805",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1806",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1807",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1808",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1809",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1901",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1902",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1903",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.1904",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2001",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2002",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2003",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2004",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2101",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2102",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2103",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2104",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2105",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2106",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2201",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2202",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2203",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2204",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2205",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2206",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2301",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2302",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2401",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2402",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2403",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2404",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2405",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2406",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2407",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2408",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2503",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2504",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2505",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2506",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2507",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2508",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2509",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2601",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2602",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2603",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2604",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2605",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2606",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2607",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2608",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2609",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2610",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2611",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2612",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2613",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2701",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2702",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2703",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2704",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2705",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2706",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2707",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2708",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2801",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2802",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2803",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2804",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2901",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2902",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2903",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2904",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2905",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2906",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2907",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.2908",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3001",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3002",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3101",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3102",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3103",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3201",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3202",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3203",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3204",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3301",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3302",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3401",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3402",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3403",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3404",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3405",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3406",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3407",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3408",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3409",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3410",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3411",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3412",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3503",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3601",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3602",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3603",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3604",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3605",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3606",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3607",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3608",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3609",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3610",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3611",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3612",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3613",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3614",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3615",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3616",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3617",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3618",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3619",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3620",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3621",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3622",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3623",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3624",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3625",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3626",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3701",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3702",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3703",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3704",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3705",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3706",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3707",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3708",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3709",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3710",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3711",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3712",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3713",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3714",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3800",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3901",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3902",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3903",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3904",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3905",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3906",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3907",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3908",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3909",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3910",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3911",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3912",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3913",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3914",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.3915",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4001",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4002",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4003",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4004",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4005",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4101",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4102",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4103",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4104",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4105",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4106",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4201",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4202",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4203",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4204",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4205",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4206",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4207",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4208",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4209",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4210",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4211",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4212",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4213",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4214",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4215",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4216",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4217",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4401",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4402",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4503",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4504",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4505",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4506",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4507",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4600",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4701",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4702",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4703",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4704",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4705",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4706",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4707",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4708",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4709",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4801",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4802",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4803",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4804",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4805",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4806",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4807",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4808",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4809",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4810",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4811",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4812",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4813",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4814",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4815",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4816",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4817",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4818",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4819",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4820",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4821",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4822",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4823",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4824",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4825",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4826",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4827",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4828",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4829",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4830",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4831",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4832",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4833",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4834",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4835",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4836",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4837",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4838",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4901",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4902",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4903",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.4904",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5000",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5101",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5102",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5103",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5104",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5105",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5106",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5107",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5108",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5109",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5110",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5111",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5301",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5302",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5303",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5304",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5305",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5306",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5307",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5308",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5309",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5310",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5401",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5402",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5501",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5502",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5503",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5504",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5505",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5506",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5507",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5508",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.5600",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "census_acs.acs1_2024.s0101.congressional_district_age.7298",
+   "period_type": "calendar_year",
+   "period_value": "2024",
+   "package_id": "census-acs-s0101-congressional-district-age-2024",
+   "package": "packages/census/acs_s0101_district_2024",
+   "build_year": 2024
   },
   {
    "record_set_id": "census_pep.cy2024.national_resident_population_age",
@@ -4487,6 +7993,30 @@
    "period_value": "2022",
    "package_id": "soi-ira-traditional-contributions-2022",
    "package": "packages/irs_soi/ira_traditional_contributions_2022",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2023.congressional_district_2023.agi_100k_to_200k",
+   "period_type": "tax_year",
+   "period_value": "2023",
+   "package_id": "soi-congressional-district-2023",
+   "package": "packages/irs_soi/congressional_district_2023",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2023.congressional_district_2023.agi_200k_to_500k",
+   "period_type": "tax_year",
+   "period_value": "2023",
+   "package_id": "soi-congressional-district-2023",
+   "package": "packages/irs_soi/congressional_district_2023",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2023.congressional_district_2023.agi_500k_plus",
+   "period_type": "tax_year",
+   "period_value": "2023",
+   "package_id": "soi-congressional-district-2023",
+   "package": "packages/irs_soi/congressional_district_2023",
    "build_year": 2023
   },
   {

@@ -131,7 +131,7 @@ WEALTH_COLUMNS = (
     "property_wealth",
     "savings",
 )
-#: The SPI 2022-23 tape's AGERANGE lower bounds (stage-1 donor age bands).
+#: The SPI tape's AGERANGE lower bounds (stage-1 donor age bands).
 SPI_AGE_BAND_EDGES = (16, 25, 35, 45, 55, 65, 74, 200)
 
 

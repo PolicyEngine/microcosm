@@ -1,0 +1,1 @@
+IRS Statistics of Income targets count returns and sum amounts only for filing tax units, including those that file only to claim a positive ACA premium tax credit. County AGI support uses the same population. Recertification scores SOI drift on the parent build’s population.

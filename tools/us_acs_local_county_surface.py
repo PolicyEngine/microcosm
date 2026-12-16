@@ -1103,7 +1103,8 @@ def assign_target_roles(
     """Hold out whole state/concept-family blocks to prevent sibling leakage.
 
     The shared :func:`microcosm.build.target_holdouts.assign_holdout_roles`
-    runs the declared county pass over the county rows (microcosm#1728).
+    runs the declared county pass over the county rows (microcosm#1728). Its
+    cap holds at most one family of each state (microcosm#1982).
     """
 
     return target_holdouts.assign_holdout_roles(
@@ -1451,6 +1452,9 @@ def reliability_csv(report):
 # ---------------------------------------------------------------------------
 
 DEFAULT_COUNTY_MIN_SUPPORT = 3
+# R2 and the county support pre-check share the same simulation bounds.
+DEFAULT_MATERIALIZE_HH_CHUNK = 40_000
+DEFAULT_MATERIALIZE_BATCH = 5_000
 MAX_COUNTY_MIN_SUPPORT = 50
 COUNTY_MIN_SUPPORT_KEY = "acs-local-county-support-v1"
 #: The household county columns a move rewrites (each only if present, plus
@@ -1565,7 +1569,8 @@ def counties_without_agi(
 
     Such a county's AGI row is empty, and ``attach_surface`` refuses it after
     the engine pass (microcosm#1661). ``household_agi`` is in ``households``
-    order; R2 stores the household measures as float32.
+    order and sums AGI over filing tax units (microcosm#1644). R2 stores
+    the household measures as float32.
     """
     codes = county_codes(households, county_column=county_column)
     universe = support_universe(households)
@@ -1727,7 +1732,7 @@ def plan_minimum_support(
     counts = defaultdict(int)
     for code in codes[universe]:
         counts[int(code)] += 1
-    # The AGI floor counts every household, as the county's SOI row does.
+    # A nonzero sum of filers' AGI counts even outside the support universe.
     with_agi = defaultdict(int)
     if agi is not None:
         for code in codes[nonzero]:
@@ -2057,19 +2062,7 @@ def apply_support_moves(
 
 def with_household_table(frame, households):
     """The same frame with its household table replaced."""
-    from microcosm.frame import Frame
-
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = households
-    tables.update({name: frame.link(name) for name in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(household=households)
 
 
 def apply_recorded_support(frame, identity, checkpoint_dir):
