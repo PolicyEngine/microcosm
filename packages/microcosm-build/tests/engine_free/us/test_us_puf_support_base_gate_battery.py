@@ -370,7 +370,7 @@ def _sample_run(root, base) -> tuple[dict, str | None]:
             _pass_entries(base, args)
             base._finish_gate_battery()
         except SystemExit as stopped:
-            stop = str(stopped.value).replace(str(root), "<run>")
+            stop = str(stopped).replace(str(root), "<run>")
     return _report(base, args), stop
 
 
