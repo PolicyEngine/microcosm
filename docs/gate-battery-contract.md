@@ -224,7 +224,9 @@ Blocking is a two-axis decision at each phase boundary:
 - A reduced build holds fewer households than a full build: a sample
   fraction of them, a cap on them, or both
   (`GateBatteryRun(reduced_build=ReducedBuild(sample_fraction=0.05))`; the
-  fraction is above 0 and at most 1, the cap 1 or more). It can never be a
+  fraction is above 0 and at most 1, the cap 1 or more). The tool that
+  states the cap decides what it applies to: the US base's cap applies to
+  each raw ASEC source. It can never be a
   release candidate. On it, a failed entry declaring `size_dependent` does
   not block when its gate measured the failure, whatever its result's
   details say: every measured failure of the entry is let through. A

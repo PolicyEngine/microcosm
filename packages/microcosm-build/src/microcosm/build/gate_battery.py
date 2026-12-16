@@ -667,8 +667,11 @@ class ReducedBuild:
         sample_fraction: The share of households the run keeps, above 0 and
             at most 1 (a sample of every household is still a sample build),
             or ``None``.
-        household_cap: The most households the run reads, 1 or more, or
-            ``None``. At least one of the two is set.
+        household_cap: The household cap the run's tool applies, 1 or more,
+            or ``None``. The tool decides what it caps: the US base keeps at
+            most this many households from each raw ASEC source, so a base
+            pooled from several sources can hold more. At least one of the
+            two is set.
 
     Raises:
         TypeError: A fraction that is not a number, a cap that is not an
