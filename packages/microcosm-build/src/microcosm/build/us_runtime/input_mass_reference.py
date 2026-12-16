@@ -97,21 +97,41 @@ US_INPUT_MASS_RELEASE_LINE = "national"
 #: The reference kind ``us/gates.json`` names.
 US_INPUT_MASS_REFERENCE_NAME = "current_build"
 
-#: The symmetric band, the floor and the one-sided drop limit of the US export
-#: check, pinned from ``us/gates.json``. Until María rules on the values
-#: measured on the 27 November certified build against the current build,
-#: they are the values of microcosm#2088's band gate: a drop limit equal to
-#: the band fails no column the band passes.
-US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE = 0.5
+#: The symmetric tolerance, the floor and the one-sided drop limit of the US
+#: export check, pinned from ``us/gates.json`` (María's ruling of 16 December
+#: 2026, microcosm#2088), set by the UK method of microcosm#1095. The
+#: tolerance is the exact largest drift between the 27 November 2026 certified
+#: build (``populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z``) and the
+#: current build (``populace-us-2024-spm-20260915``) over the judged engine
+#: input columns, with no headroom: ``casualty_loss``, +5.0439. The drop limit
+#: is the same pair's largest drop with no sign change and no receipt
+#: (``long_term_capital_gains_on_collectibles``, 0.7445 of its reference
+#: total), rounded up to the next 0.1. The floor stays at $1B. The tolerance
+#: is symmetric, so above one it fails no drop short of zero, and the drop
+#: limit bounds the share of its reference total a column may lose.
+#: ``tools/measure_input_mass_drift.py`` proposes both values from a drift
+#: table.
+US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE = 5.043903789033258
 US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL = 1.0e9
-US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP = 0.5
+US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP = 0.8
 
-#: Engine input columns whose values are codes, not mass, skipped on both
-#: sides (the shared structural rule, microcosm#931). The lineage ids of the
-#: current build (``*_source_id``, ``source_row_id``, ``source_year``) are
+#: Engine input columns whose values are codes or years, not mass, skipped on
+#: both sides (the shared structural rule, microcosm#931; María's ruling of 16
+#: December 2026 for the six after the two geography codes). A sum of codes
+#: or years moves with the weights and measures nothing. The lineage ids of
+#: the current build (``*_source_id``, ``source_row_id``, ``source_year``) are
 #: not engine inputs, so the check never totals them.
 US_INPUT_MASS_STRUCTURAL_COLUMNS: frozenset[str] = frozenset(
-    {"congressional_district_geoid", "state_fips"}
+    {
+        "congressional_district_geoid",
+        "detailed_industry_recode",
+        "detailed_occupation_recode",
+        "first_home_mortgage_origination_year",
+        "major_industry_recode",
+        "second_home_mortgage_origination_year",
+        "state_fips",
+        "treasury_tipped_occupation_code",
+    }
 )
 
 #: The comparison terms as ``us/gates.json`` declares them.

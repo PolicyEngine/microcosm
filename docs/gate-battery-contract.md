@@ -531,7 +531,11 @@ the columns it skips as codes on both sides (`structural_columns`) and the
 terms on which it compares columns (`comparison_terms`: a column graded as a
 sum, and a column a reference built before a split counts as both). The
 binding pins each declared value to the constant the runtime reads, so a
-declaration that drifts from the code is refused when the battery arms.
+declaration that drifts from the code is refused when the battery arms. The
+values come from the UK method on the latest certified pair (María's ruling
+of 16 December 2026): `tools/measure_input_mass_drift.py` reads a gate's
+drift table and prints the values the method gives, with the receipts each
+pair needs. It checks nothing, and the values stay a ruling.
 
 ## The onboarding checklist: every input a country supplies
 

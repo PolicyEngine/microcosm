@@ -17556,8 +17556,8 @@ def test_the_export_input_mass_receipts_are_a_packaged_register() -> None:
     """The export check's receipts are the packaged US register, keyed to the
     current build the check compares with (microcosm#2088), not a dict in the
     tool. The gates file names it, the package declares it, and no receipt
-    excludes a summed column, which a target pins (the combined capital gains
-    surface)."""
+    names a column of a sum, which a target pins only as the sum (the combined
+    capital gains surface)."""
     from importlib.resources import files
 
     from microcosm.build.country_spec import load_country_spec
@@ -17583,7 +17583,11 @@ def test_the_export_input_mass_receipts_are_a_packaged_register() -> None:
         for resource in load_country_spec("us").resources
     )
     register = load_us_input_mass_exclusion_register()
-    summed = set(US_INPUT_MASS_TERMS_DECLARATION["summed"])
+    summed = {
+        column
+        for name, term in US_INPUT_MASS_TERMS_DECLARATION["summed"].items()
+        for column in (name, *(() if term["members_alone"] else term["columns"]))
+    }
     for reference, receipts in register.items():
         assert reference.startswith(f"{builder.US_NATIONAL_RELEASE_ID}@")
         assert not summed & set(receipts)
@@ -19114,18 +19118,24 @@ def test_export_input_mass_gate_still_fails_genuine_drift_vs_reference(
     """#327: the loss and zeroing arms stay strict against the current build.
 
     A genuine #278 zeroing (a sparse selection dropping an untargeted input
-    the reference carries) fails, and so does a column that drifts past the
-    band.
+    the reference carries) fails, and so does a column that loses more of its
+    reference than the declared drop limit allows.
     """
+    from microcosm.build.us_runtime.input_mass_reference import (
+        US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    )
+
     builder = _load_builder_module()
     record = _current_build_record(
         {"traditional_ira_contributions": 3.1e10, "health_savings_account_ald": 1.38e10}
     )
+    # Half of what the drop limit lets the column keep.
+    kept = 1.38e10 * (1.0 - US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP) / 2.0
 
     gate = _export_check(
         monkeypatch,
         builder,
-        {"traditional_ira_contributions": 0.0, "health_savings_account_ald": 5.0e9},
+        {"traditional_ira_contributions": 0.0, "health_savings_account_ald": kept},
         record,
     )
     assert not gate.passed

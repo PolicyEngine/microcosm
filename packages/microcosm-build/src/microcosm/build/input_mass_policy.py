@@ -62,6 +62,7 @@ __all__ = [
     "INPUT_MASS_FAILING_CLASSES",
     "INPUT_MASS_PARITY_GATE_NAME",
     "INPUT_MASS_REFERENCE_SCHEMA_VERSION",
+    "INPUT_MASS_VALUE_METHOD",
     "NO_COMPARISON_TERMS",
     "SINCE_BASELINE_LEFT_REASONS",
     "CarrierWithholding",
@@ -71,6 +72,7 @@ __all__ = [
     "InputMassParityPolicy",
     "InputMassReference",
     "InputMassReferenceDescriptor",
+    "InputMassValueProposal",
     "SplitTerm",
     "SummedTerm",
     "TermCarriers",
@@ -82,6 +84,7 @@ __all__ = [
     "input_mass_drift_table",
     "input_mass_reference_evidence_sha256",
     "load_input_mass_reference",
+    "propose_input_mass_values",
     "split_counts_both",
     "thin_columns",
     "thin_reference_columns",
@@ -1106,6 +1109,196 @@ def input_mass_drift_table(
     """
 
     return [classes[column].row() for column in sorted(classes)]
+
+
+#: The classes whose drift sets the values: the columns the gate judges with
+#: no receipt in force. ``absent`` and ``zero`` fail at any value, so they set
+#: nothing.
+_VALUE_SETTING_CLASSES = frozenset({"in_band", "out_of_band", "excess_drop"})
+
+#: The method :func:`propose_input_mass_values` applies, as its record names it.
+INPUT_MASS_VALUE_METHOD = (
+    "microcosm#1095 (María's rulings of 10 November 2026 for the UK and 16 "
+    "December 2026 for the US): the tolerance is the exact largest |drift| of "
+    "the judged columns, with no headroom; the drop limit is their largest "
+    "drop, rounded up to the next 0.1; a judged column below -1 needs a "
+    "receipt and sets neither value"
+)
+
+
+@dataclass(frozen=True)
+class InputMassValueProposal:
+    """The values the method of microcosm#1095 reads off one drift table.
+
+    ``relative_tolerance`` is the exact largest ``|drift|`` of the judged
+    columns, with no headroom. ``maximum_relative_drop`` is their largest
+    drop, rounded up to the next 0.1, and at least 0.1. A judged column whose
+    drift is below -1 (a sign change, or a negative total that more than
+    doubles) fails any drop limit at or below one: it sets neither value and
+    is listed in ``needs_receipt``. ``receipts`` gives each excluded column's
+    drift and whether it passes the proposed values without its receipt
+    (stale, which the gate fails). The table holds no totals, so staleness is
+    read from the drift alone; the gate decides it on the totals. A
+    ``fails_at_any_value`` column is absent or zero. The proposal holds
+    ratios only.
+    """
+
+    judged: int
+    relative_tolerance: float
+    tolerance_column: str | None
+    maximum_relative_drop: float
+    largest_drop: float
+    drop_column: str | None
+    spread: Mapping[str, float]
+    needs_receipt: Mapping[str, float]
+    receipts: Mapping[str, Mapping[str, object]]
+    fails_at_any_value: Mapping[str, str]
+
+    def record(self) -> dict[str, object]:
+        return {
+            "kind": "input_mass_value_proposal",
+            "method": INPUT_MASS_VALUE_METHOD,
+            "judged": self.judged,
+            "relative_tolerance": self.relative_tolerance,
+            "tolerance_column": self.tolerance_column,
+            "maximum_relative_drop": self.maximum_relative_drop,
+            "largest_drop": self.largest_drop,
+            "drop_column": self.drop_column,
+            "spread": dict(self.spread),
+            "needs_receipt": dict(self.needs_receipt),
+            "receipts": {column: dict(row) for column, row in self.receipts.items()},
+            "fails_at_any_value": dict(self.fails_at_any_value),
+        }
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    """Linear interpolation between the closest ranks, as numpy's default."""
+
+    position = (len(ordered) - 1) * q
+    low, high = math.floor(position), math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def _drift_rows(rows: Iterable[Mapping[str, object]]) -> list[ColumnComparison]:
+    comparisons: list[ColumnComparison] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping) or set(row) != {"column", "class", "drift"}:
+            raise ValueError(
+                f"a drift table row is {{'column', 'class', 'drift'}}; got {row!r}."
+            )
+        column, column_class, drift = row["column"], row["class"], row["drift"]
+        if not _is_column_name(column):
+            raise ValueError(f"drift table column must be a name; got {column!r}.")
+        if column in seen:
+            raise ValueError(f"drift table names {column!r} twice.")
+        seen.add(column)
+        if column_class not in INPUT_MASS_COLUMN_CLASSES:
+            raise ValueError(
+                f"drift table column {column!r} has class {column_class!r}; "
+                f"classes are {list(INPUT_MASS_COLUMN_CLASSES)}."
+            )
+        if drift is not None and (
+            isinstance(drift, bool)
+            or not isinstance(drift, int | float)
+            or not math.isfinite(drift)
+        ):
+            raise ValueError(
+                f"drift table column {column!r} drift must be a finite ratio "
+                f"or null; got {drift!r}."
+            )
+        comparisons.append(
+            ColumnComparison(
+                str(column), str(column_class), None if drift is None else float(drift)
+            )
+        )
+    return comparisons
+
+
+def propose_input_mass_values(
+    rows: Iterable[Mapping[str, object]],
+) -> InputMassValueProposal:
+    """Read the tolerance and the drop limit off a drift table (microcosm#1095).
+
+    ``rows`` is a gate's drift table (:func:`input_mass_drift_table`): one row
+    per compared column, with its ``column``, ``class`` and ``drift``. The
+    values are the ones the method gives for the pair of builds the table
+    compares (:data:`INPUT_MASS_VALUE_METHOD`); a country rules them. A row
+    with no drift (withheld, unjudged, below the floor, candidate-only) sets
+    nothing, so a country that withholds thin columns reads the same values
+    from its published table.
+    """
+
+    comparisons = _drift_rows(rows)
+    judged = {
+        row.column: row.drift
+        for row in comparisons
+        if row.column_class in _VALUE_SETTING_CLASSES and row.drift is not None
+    }
+    needs_receipt = {column: drift for column, drift in judged.items() if drift < -1.0}
+    setting = {column: drift for column, drift in judged.items() if drift >= -1.0}
+
+    tolerance, tolerance_column = 0.0, None
+    largest_drop, drop_column = 0.0, None
+    for column in sorted(setting):
+        drift = setting[column]
+        # The first column, by name, with the largest drift sets the
+        # tolerance, also when every drift is zero; a drop column is named
+        # only when a column drops.
+        if tolerance_column is None or abs(drift) > tolerance:
+            tolerance, tolerance_column = abs(drift), column
+        if -drift > largest_drop:
+            largest_drop, drop_column = -drift, column
+    # The least tenth at or above the largest drop, and at least 0.1. Float
+    # error can lift an exact tenth one step (0.3 * 10 is 3.0000000000000004),
+    # so step back while the tenth below still covers the drop.
+    tenths = math.ceil(largest_drop * 10.0)
+    if tenths > 1 and (tenths - 1) / 10.0 >= largest_drop:
+        tenths -= 1
+    drop_limit = max(1, tenths) / 10.0
+
+    sizes = sorted(abs(drift) for drift in setting.values())
+    spread = (
+        {
+            "columns": len(sizes),
+            "median": _quantile(sizes, 0.5),
+            "p90": _quantile(sizes, 0.9),
+            "p99": _quantile(sizes, 0.99),
+            "max": sizes[-1],
+        }
+        if sizes
+        else {"columns": 0}
+    )
+
+    def passes(drift: float) -> bool:
+        # An absent or zero column reads -1.0 on a positive reference and
+        # fails at any value.
+        return drift != -1.0 and abs(drift) <= tolerance and drift >= -drop_limit
+
+    receipts = {
+        row.column: {
+            "drift": row.drift,
+            "stale": None if row.drift is None else passes(row.drift),
+        }
+        for row in comparisons
+        if row.column_class == "excluded"
+    }
+    return InputMassValueProposal(
+        judged=len(judged),
+        relative_tolerance=tolerance,
+        tolerance_column=tolerance_column,
+        maximum_relative_drop=drop_limit,
+        largest_drop=largest_drop,
+        drop_column=drop_column,
+        spread=spread,
+        needs_receipt=dict(sorted(needs_receipt.items())),
+        receipts=dict(sorted(receipts.items())),
+        fails_at_any_value={
+            row.column: row.column_class
+            for row in comparisons
+            if row.column_class in {"absent", "zero"}
+        },
+    )
 
 
 def excess_drops(

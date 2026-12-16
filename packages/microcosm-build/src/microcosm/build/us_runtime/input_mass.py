@@ -61,12 +61,14 @@ us_input_mass_totals = input_mass_totals
 #: capital gain row and the Historic Table 2 state rows bind the taxable net
 #: gain (``capital_gains_gross``), CBO's projection binds ``capital_gains``
 #: (long-term plus short-term gains), and no compiled target binds the split.
-#: The ``short_term_capital_gains`` reviewed exclusion says the same of the
-#: short-term column, and a long-term column graded alone carries the mirror
-#: image of that split: on the 5% sample of the build at 74701b1a3 (15 December
-#: 2026), the long-term column alone drifts +51.1% at base weights against the
-#: 1 July 2026 reference and the sum +31.6%. Remove an entry when a target
-#: binds its split (for capital gains, SOI Table 1.4A's short-term legs).
+#: On the 5% sample of the build at 74701b1a3 (15 December 2026), the
+#: long-term column alone drifts +51.1% at base weights against the 1 July
+#: 2026 reference and the sum +31.6%. The short-term column alone carries the
+#: mirror image of that split: on the 27 November 2026 certified build against
+#: the current build it changes sign (-132%) while the sum moves -1.9%. So
+#: only the sum is graded, and the other columns of a sum leave both sides
+#: (María's ruling of 16 December 2026). Remove an entry when a target binds
+#: its split (for capital gains, SOI Table 1.4A's short-term legs).
 US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "long_term_capital_gains_before_response": (
@@ -84,9 +86,9 @@ def us_input_mass_on_summed_terms(totals: Mapping[str, float]) -> dict[str, floa
     the gate compares them (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A summed
     column absent from ``totals`` stays absent, and the other columns of its
     sum do not create it, so a candidate that loses the column is still
-    refused. Every other column, the other columns of a sum included, keeps its
-    own total. A non-finite total stays non-finite, so the gate's own refusal
-    reads it.
+    refused. The other columns of a sum leave ``totals``, so only the sum is
+    graded, and every other column keeps its own total. A non-finite total
+    stays non-finite, so the gate's own refusal reads it.
     """
     return US_INPUT_MASS_TERMS.summed_totals(totals)
 
@@ -144,11 +146,11 @@ US_PENSION_SPLIT_PAIRS: tuple[tuple[str, str], ...] = (
 
 #: The US comparison terms on the shared rule
 #: (:class:`microcosm.build.input_mass_policy.ComparisonTerms`): each summed
-#: column of :data:`US_INPUT_MASS_SUMMED_COLUMNS`, whose other columns keep
-#: their own totals too, then Schedule E line 32 and the two pension splits.
+#: column of :data:`US_INPUT_MASS_SUMMED_COLUMNS`, graded only as its sum,
+#: then Schedule E line 32 and the two pension splits.
 US_INPUT_MASS_TERMS = ComparisonTerms(
     summed=tuple(
-        SummedTerm(column=column, columns=columns, members_alone=True)
+        SummedTerm(column=column, columns=columns, members_alone=False)
         for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items()
     ),
     split=tuple(
@@ -378,8 +380,10 @@ def us_input_mass_parity_gate(
 ) -> GateResult:
     """Run the input-mass gate with pre-split columns on the reference's terms.
 
-    Both sides' summed columns first carry their sums
-    (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). When a rule counts more than one
+    Both sides' summed columns first carry their sums, and the other columns
+    of a sum leave both sides (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A
+    reviewed exclusion for such a column is then reported as unused. When a
+    rule counts more than one
     column (a sum, Schedule E line 32 or public/private pensions), the gate's
     details say so, because the mass and drift under that column then measure
     all of them.

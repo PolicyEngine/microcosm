@@ -3,18 +3,20 @@
 The calibration targets bind long-term and short-term capital gains only as
 their sum, so the gate compares ``long_term_capital_gains_before_response`` as
 long-term plus short-term gains on both sides
-(``US_INPUT_MASS_SUMMED_COLUMNS``, PolicyEngine/microcosm#2088). The rule is
-held as a property: grading a summed column is grading the hand-made sum, a
-candidate that loses the column is still refused, and the dry-run preview
-agrees with the gate. The fixed examples are the 5% sample of the build at
-74701b1a3, whose long-term column alone drifts +51.1% against the 1 July 2026
-reference at base weights.
+(``US_INPUT_MASS_SUMMED_COLUMNS``, PolicyEngine/microcosm#2088). Only the sum
+is graded: the short-term column leaves both sides (María's ruling of 16
+December 2026). The rule is held as a property: grading a summed column is
+grading the hand-made sum, a candidate that loses the column is still refused,
+and the dry-run preview agrees with the gate. The fixed examples are the 5%
+sample of the build at 74701b1a3, whose long-term column alone drifts +51.1%
+against the 1 July 2026 reference at base weights, and the 27 November 2026
+certified build against the current build, whose short-term column alone
+changes sign while the sum moves -1.9%.
 """
 
 from __future__ import annotations
 
 import importlib.util
-from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -33,7 +35,6 @@ from microcosm.build.us_runtime.input_mass import (
 )
 from microcosm.build.us_runtime.input_mass_reference import (
     USInputMassReference,
-    USReviewedExclusion,
     us_current_build_input_mass_parity_gate,
     us_export_input_mass_policy,
     us_totals_on_terms,
@@ -58,6 +59,12 @@ NO_SPLIT_CARRIERS = UsLine32Carriers(
 SAMPLE_BASE = {LONG: 1306.170741990e9, SHORT: -13.560406887e9}
 REFERENCE = {LONG: 864.397848733e9, SHORT: 118.072381357e9}
 
+# The 27 November 2026 certified build and the current build
+# (populace-us-2024-spm-20260915), each at its own weights: weighted national
+# totals from the step 0 measurement of 15 December 2026.
+NOVEMBER_27 = {LONG: 1259.312385177e9, SHORT: -47.296780067e9}
+CURRENT = {LONG: 1087.380894679e9, SHORT: 148.025495288e9}
+
 _total = st.floats(min_value=-2e12, max_value=2e12) | st.just(0.0)
 _share = st.sampled_from([0.0, 0.01, 0.05, 0.2])
 
@@ -68,7 +75,7 @@ def _totals(draw, columns=(LONG, SHORT, OTHER)):
     return {column: draw(_total) for column in columns if draw(st.booleans())}
 
 
-def _gate(candidate, reference, *, exclusions=EXCLUDE_SHORT, floor=FLOOR):
+def _gate(candidate, reference, *, exclusions=None, floor=FLOOR):
     return us_input_mass_parity_gate(
         candidate,
         reference,
@@ -92,18 +99,6 @@ def _record(reference):
     )
 
 
-def _short_term_receipt():
-    """A receipt in force today for the short-term column."""
-    today = date.today()
-    return USReviewedExclusion(
-        reason=EXCLUDE_SHORT[SHORT],
-        approved_by="juaristi22",
-        adjudication="microcosm#2088 fixed example",
-        approved_on=(today - timedelta(days=1)).isoformat(),
-        expires_on=(today + timedelta(days=365)).isoformat(),
-    )
-
-
 _NO_TERM_CARRIERS = TermCarriers(candidate={}, reference={})
 
 
@@ -118,14 +113,14 @@ def test_capital_gains_are_the_declared_sum() -> None:
 
 
 @given(totals=_totals())
-def test_a_summed_column_carries_its_sum_and_nothing_else_moves(totals) -> None:
+def test_a_summed_column_carries_its_sum_and_its_members_leave(totals) -> None:
     summed = us_input_mass_on_summed_terms(totals)
 
-    assert set(summed) == set(totals)
+    assert set(summed) == set(totals) - {SHORT}
     for column, total in totals.items():
         if column == LONG:
             assert summed[LONG] == total + totals.get(SHORT, 0.0)
-        else:
+        elif column != SHORT:
             assert summed[column] == total
 
 
@@ -165,6 +160,8 @@ def test_grading_a_summed_column_is_grading_the_hand_made_sum(
         minimum_reference_total=0.0,
     )
     assert _lines(gate, OTHER) == list(alone.failures)
+    # The short-term column is graded only inside the sum.
+    assert _lines(gate, SHORT) == []
     if LONG in reference:
         assert gate.details[f"{LONG}_counts"] == [LONG, SHORT]
     else:
@@ -205,12 +202,34 @@ def test_lost_long_term_gains_are_still_refused() -> None:
     assert "absent" in line
 
 
-def test_the_short_term_column_alone_is_graded_unless_excluded() -> None:
-    gate = _gate(SAMPLE_BASE, REFERENCE, exclusions={})
+def test_the_short_term_column_is_graded_only_inside_the_sum() -> None:
+    """Alone, the short-term column measures the reference's split, as the
+    long-term column does, so it needs no receipt and a receipt for it is
+    unused (María's ruling of 16 December 2026)."""
+    gate = _gate(SAMPLE_BASE, REFERENCE)
 
-    assert _lines(gate, LONG) == []
-    (line,) = _lines(gate, SHORT)
-    assert "-111.5%" in line
+    assert gate.passed, gate.failures
+    assert _lines(gate, SHORT) == []
+    excluded = _gate(SAMPLE_BASE, REFERENCE, exclusions=EXCLUDE_SHORT)
+    assert excluded.details["unused_reviewed_exclusions"] == [SHORT]
+
+
+def test_the_27_november_build_passes_as_a_sum_against_the_current_build() -> None:
+    # Alone, the short-term column changes sign: -132%.
+    assert (NOVEMBER_27[SHORT] - CURRENT[SHORT]) / CURRENT[SHORT] == pytest.approx(
+        -1.3195, abs=1e-4
+    )
+    gate = us_current_build_input_mass_parity_gate(
+        NOVEMBER_27,
+        _record(CURRENT),
+        term_carriers=_NO_TERM_CARRIERS,
+        policy=us_export_input_mass_policy({}),
+    )
+
+    assert gate.passed, gate.failures
+    rows = {row["column"]: row for row in gate.details["drift_table"]}
+    assert set(rows) == {LONG}
+    assert rows[LONG]["drift"] == pytest.approx(-0.0189, abs=1e-4)
 
 
 @given(
@@ -227,12 +246,12 @@ def test_the_dry_run_preview_agrees_with_the_gate(
         SHORT: short_share or (0.01 if candidate[SHORT] else 0.0),
     }
     record = _record(REFERENCE)
-    receipts = {SHORT: _short_term_receipt()}
+    policy = us_export_input_mass_policy({})
     gate = us_current_build_input_mass_parity_gate(
         candidate,
         record,
         term_carriers=_NO_TERM_CARRIERS,
-        policy=us_export_input_mass_policy(receipts),
+        policy=policy,
     )
     candidate_on_terms, reference_on_terms = us_totals_on_terms(
         candidate, record, term_carriers=_NO_TERM_CARRIERS
@@ -242,10 +261,10 @@ def test_the_dry_run_preview_agrees_with_the_gate(
         candidate_totals=candidate_on_terms,
         reference_totals=reference_on_terms,
         candidate_nonzero_shares=us_nonzero_shares_on_summed_terms(shares),
-        reviewed_exclusions=receipts,
-        relative_tolerance=TOLERANCE,
-        minimum_reference_total=FLOOR,
-        maximum_relative_drop=TOLERANCE,
+        reviewed_exclusions={},
+        relative_tolerance=policy.relative_tolerance,
+        minimum_reference_total=policy.minimum_reference_total,
+        maximum_relative_drop=policy.maximum_relative_drop,
         margin=0.1,
         allow_drift=False,
         reference_label=record.label,
@@ -280,8 +299,7 @@ def builder():
 
 def test_the_release_export_gate_grades_the_sum(builder, monkeypatch) -> None:
     """The release's export check compares the long-term column as the sum on
-    both sides, and a receipt for the short-term column, graded alone too,
-    excludes it."""
+    both sides, and the short-term column leaves both sides."""
     export = SimpleNamespace(label="export")
     record = _record(REFERENCE)
     monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
@@ -292,9 +310,8 @@ def test_the_release_export_gate_grades_the_sum(builder, monkeypatch) -> None:
         builder, "us_term_carriers", lambda candidate, reference: _NO_TERM_CARRIERS
     )
 
-    gate = builder._export_input_mass_gate(
-        export, record, reviewed_exclusions={SHORT: _short_term_receipt()}
-    )
+    gate = builder._export_input_mass_gate(export, record, reviewed_exclusions={})
 
     assert gate.passed, gate.failures
     assert gate.details[f"{LONG}_counts"] == [LONG, SHORT]
+    assert SHORT not in {row["column"] for row in gate.details["drift_table"]}

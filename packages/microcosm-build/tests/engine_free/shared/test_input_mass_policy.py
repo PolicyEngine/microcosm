@@ -1,12 +1,14 @@
 """The shared input-mass rule, for any country (microcosm#2088).
 
-Properties of :func:`current_build_input_mass_parity_gate` and its declared
-comparison terms, with past cases as fixed examples. No country's values:
-the gate takes every threshold, receipt and term from its caller.
+Properties of :func:`current_build_input_mass_parity_gate`, its declared
+comparison terms and the values :func:`propose_input_mass_values` reads off a
+drift table, with past cases as fixed examples. No country's values: the gate
+takes every threshold, receipt and term from its caller.
 """
 
 from __future__ import annotations
 
+import math
 from datetime import date
 
 import pytest
@@ -24,7 +26,10 @@ from microcosm.build.input_mass_policy import (
     SplitTerm,
     SummedTerm,
     TermCarriers,
+    classify_input_mass_columns,
     current_build_input_mass_parity_gate,
+    input_mass_drift_table,
+    propose_input_mass_values,
     split_counts_both,
 )
 
@@ -432,3 +437,241 @@ def test_a_withheld_column_is_in_the_drift_table_by_name_only() -> None:
 def test_the_drift_table_is_opt_in() -> None:
     gate = _gate({"a": 1.0}, {"a": 1.0}, tolerance=0.5, floor=0.0, drop=0.9)
     assert "drift_table" not in gate.details
+
+
+# The values the method of microcosm#1095 reads off a drift table.
+
+_VALUE_SETTING = frozenset({"in_band", "out_of_band", "excess_drop"})
+_NO_RATIO_CLASSES = frozenset(
+    {"below_reference_floor", "unjudged_thin_reference", "candidate_only"}
+)
+_RATIO = st.floats(min_value=-8.0, max_value=8.0, allow_nan=False)
+_TABLE_COLUMNS = tuple(f"c{index}" for index in range(10))
+_OTHER_COLUMNS = tuple(f"x{index}" for index in range(6))
+
+# The two rulings as fixed examples. The UK pair of 10 November 2026: largest
+# drift 5.998 and largest drop 0.8831, rounded up to 0.9; a thin column is in
+# the table by name only. The US pair of 16 December 2026: casualty loss
+# +5.0439 and collectibles -0.7445, rounded up to 0.8, with SEP distributions
+# and miscellaneous income on receipts.
+_UK_10_NOVEMBER = [
+    {"column": "widest", "class": "in_band", "drift": 5.9984285545209834},
+    {"column": "largest_drop", "class": "in_band", "drift": -0.8831},
+    {"column": "thin", "class": "out_of_band", "drift": None},
+]
+_US_16_DECEMBER = [
+    {"column": "casualty_loss", "class": "in_band", "drift": 5.043903789033258},
+    {
+        "column": "long_term_capital_gains_on_collectibles",
+        "class": "in_band",
+        "drift": -0.7444546049284213,
+    },
+    {
+        "column": "miscellaneous_income",
+        "class": "excluded",
+        "drift": -5.567897129935888,
+    },
+    {
+        "column": "taxable_sep_distributions",
+        "class": "excluded",
+        "drift": -0.992504961333872,
+    },
+]
+
+
+@st.composite
+def _drift_table(draw, names=_TABLE_COLUMNS):
+    """A drift table as a gate writes one: one row per compared column."""
+
+    rows = []
+    for name in draw(
+        st.lists(st.sampled_from(names), unique=True, max_size=len(names))
+    ):
+        column_class = draw(st.sampled_from(INPUT_MASS_COLUMN_CLASSES))
+        if column_class in _NO_RATIO_CLASSES:
+            drift = None
+        elif column_class == "absent":
+            drift = -1.0
+        else:
+            # None: a country withholds the figure.
+            drift = draw(st.none() | _RATIO)
+        rows.append({"column": name, "class": column_class, "drift": drift})
+    return rows
+
+
+def _setting(rows) -> dict[str, float]:
+    return {
+        row["column"]: row["drift"]
+        for row in rows
+        if row["class"] in _VALUE_SETTING
+        and row["drift"] is not None
+        and row["drift"] >= -1.0
+    }
+
+
+@settings(max_examples=300, deadline=None)
+@given(rows=_drift_table())
+@example(rows=_UK_10_NOVEMBER)
+@example(rows=_US_16_DECEMBER)
+def test_the_proposed_values_pass_every_judged_column_and_no_less_would(rows) -> None:
+    proposal = propose_input_mass_values(rows)
+    setting = _setting(rows)
+
+    for drift in setting.values():
+        assert abs(drift) <= proposal.relative_tolerance
+        assert drift >= -proposal.maximum_relative_drop
+    largest_drop = max((-drift for drift in setting.values() if drift < 0), default=0.0)
+    assert proposal.largest_drop == largest_drop
+    # The drop limit is a tenth, at least 0.1, and one tenth less would fail
+    # the largest drop.
+    tenths = round(proposal.maximum_relative_drop * 10)
+    assert proposal.maximum_relative_drop == tenths / 10
+    assert tenths == 1 or (tenths - 1) / 10 < largest_drop
+    if setting:
+        assert proposal.relative_tolerance == max(map(abs, setting.values()))
+        assert abs(setting[proposal.tolerance_column]) == proposal.relative_tolerance
+    else:
+        assert (proposal.relative_tolerance, proposal.tolerance_column) == (0.0, None)
+
+
+def test_the_rulings_are_the_method_on_their_pairs() -> None:
+    uk = propose_input_mass_values(_UK_10_NOVEMBER)
+    assert (uk.relative_tolerance, uk.maximum_relative_drop) == (
+        5.9984285545209834,
+        0.9,
+    )
+    us = propose_input_mass_values(_US_16_DECEMBER)
+    assert (us.relative_tolerance, us.maximum_relative_drop) == (5.043903789033258, 0.8)
+    assert us.receipts == {
+        "miscellaneous_income": {"drift": -5.567897129935888, "stale": False},
+        "taxable_sep_distributions": {"drift": -0.992504961333872, "stale": False},
+    }
+    # Graded with no receipt, the SEP drop rounds the drop limit up to 1.0,
+    # which fails only a sign change: the rounding the ruling avoided.
+    graded = [
+        {**row, "class": "in_band"}
+        if row["column"] == "taxable_sep_distributions"
+        else row
+        for row in _US_16_DECEMBER
+    ]
+    assert propose_input_mass_values(graded).maximum_relative_drop == 1.0
+
+
+@settings(max_examples=200, deadline=None)
+@given(rows=_drift_table(), extra=_drift_table(names=_OTHER_COLUMNS))
+def test_a_row_the_gate_does_not_judge_sets_no_value(rows, extra) -> None:
+    quiet = [
+        row
+        for row in extra
+        if row["class"] not in _VALUE_SETTING or row["drift"] is None
+    ]
+    before = propose_input_mass_values(rows)
+    after = propose_input_mass_values(rows + quiet)
+
+    def values(proposal):
+        return (
+            proposal.relative_tolerance,
+            proposal.tolerance_column,
+            proposal.maximum_relative_drop,
+            proposal.drop_column,
+        )
+
+    assert values(after) == values(before)
+
+
+@settings(max_examples=300, deadline=None)
+@given(rows=_drift_table())
+@example(rows=_US_16_DECEMBER)
+def test_a_column_below_minus_one_needs_a_receipt_and_a_needless_receipt_is_stale(
+    rows,
+) -> None:
+    proposal = propose_input_mass_values(rows)
+
+    assert proposal.needs_receipt == {
+        row["column"]: row["drift"]
+        for row in rows
+        if row["class"] in _VALUE_SETTING
+        and row["drift"] is not None
+        and row["drift"] < -1.0
+    }
+    for drift in proposal.needs_receipt.values():
+        assert drift < -proposal.maximum_relative_drop
+    assert set(proposal.receipts) == {
+        row["column"] for row in rows if row["class"] == "excluded"
+    }
+    for row in rows:
+        if row["class"] != "excluded":
+            continue
+        drift, stale = row["drift"], proposal.receipts[row["column"]]["stale"]
+        if drift is None:
+            assert stale is None
+        else:
+            assert stale == (
+                drift != -1.0
+                and abs(drift) <= proposal.relative_tolerance
+                and drift >= -proposal.maximum_relative_drop
+            )
+
+
+_NONZERO_REFERENCE = (
+    st.floats(min_value=1.0, max_value=1e12)
+    | st.floats(min_value=-1e12, max_value=-1.0)
+    | st.just(0.0)
+)
+_COLUMNS = st.sampled_from(["a", "b", "c", "d", "e", "f"])
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    candidate=st.dictionaries(_COLUMNS, st.floats(min_value=-1e12, max_value=1e12)),
+    reference=st.dictionaries(_COLUMNS, _NONZERO_REFERENCE),
+    floor=st.sampled_from([0.0, 1.0, 1e9]),
+)
+def test_the_gate_fails_its_own_pair_at_the_proposed_values_only_where_a_receipt_is_needed(
+    candidate, reference, floor
+) -> None:
+    measured = classify_input_mass_columns(
+        candidate,
+        reference,
+        relative_tolerance=math.inf,
+        minimum_reference_total=floor,
+        maximum_relative_drop=math.inf,
+    )
+    proposal = propose_input_mass_values(input_mass_drift_table(measured))
+    judged = classify_input_mass_columns(
+        candidate,
+        reference,
+        relative_tolerance=proposal.relative_tolerance,
+        minimum_reference_total=floor,
+        maximum_relative_drop=proposal.maximum_relative_drop,
+    )
+
+    failing = {
+        column
+        for column, comparison in judged.items()
+        if comparison.column_class in {"out_of_band", "excess_drop"}
+    }
+    assert failing == set(proposal.needs_receipt)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"column": "a", "class": "in_band"}],
+        [{"column": "a", "class": "in_band", "drift": 0.1, "total": 1.0}],
+        [{"column": " a", "class": "in_band", "drift": 0.1}],
+        [{"column": "a", "class": "worse", "drift": 0.1}],
+        [{"column": "a", "class": "in_band", "drift": math.nan}],
+        [{"column": "a", "class": "in_band", "drift": math.inf}],
+        [{"column": "a", "class": "in_band", "drift": True}],
+        [{"column": "a", "class": "in_band", "drift": "0.1"}],
+        [
+            {"column": "a", "class": "in_band", "drift": 0.1},
+            {"column": "a", "class": "excluded", "drift": 0.2},
+        ],
+        ["a"],
+    ],
+)
+def test_a_malformed_drift_table_is_refused(rows) -> None:
+    with pytest.raises(ValueError):
+        propose_input_mass_values(rows)

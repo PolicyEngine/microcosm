@@ -34,6 +34,10 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
     load_congressional_district_vintage_crosswalk,
 )
 from microcosm.build.us_runtime.h5_io import AuthenticatedPoolH5
+from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+)
 from microcosm.build.us_runtime.release_gate_preflight import (
     MAX_REPORTED_SPM_UNITS_HARD_CAP,
     PreflightReport,
@@ -464,7 +468,7 @@ def _risk(pool, reference, *, receipts=()):
 
 def test__export_mass_parity_risk__in_band__passes() -> None:
     reference = {"colA": 100e9, "colB": 200e9}
-    pool = {"colA": 90e9, "colB": 220e9}  # both within +/-50%
+    pool = {"colA": 90e9, "colB": 220e9}  # both in band
 
     result = _risk(pool, reference)
 
@@ -473,18 +477,29 @@ def test__export_mass_parity_risk__in_band__passes() -> None:
     assert result.details["out_of_band_at_base_weights"] == 0
 
 
-def test__export_mass_parity_risk__pool_below_band_floor__at_risk() -> None:
-    # The rental_income class: pool mass at base weights far below the band.
+@pytest.mark.parametrize(
+    ("factor", "column_class"),
+    [
+        # The rental_income class: the pool keeps half of what the drop
+        # limit lets it keep.
+        ((1.0 - US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP) / 2.0, "excess_drop"),
+        # A rise past the band.
+        (1.0 + 1.1 * US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE, "out_of_band"),
+    ],
+)
+def test__export_mass_parity_risk__pool_failing_the_declared_values__at_risk(
+    factor, column_class
+) -> None:
     reference = {"rental_like": 400e9}
-    pool = {"rental_like": 90e9}  # -77.5%, below the [200e9, 600e9] band
+    pool = {"rental_like": 400e9 * factor}
 
     result = _risk(pool, reference)
 
     assert result.status == "AT_RISK"
     (row,) = result.rows
     assert row["verdict"] == "out_of_band_at_base_weights"
-    assert row["class"] == "out_of_band"
-    assert row["drift"] == -0.775
+    assert row["class"] == column_class
+    assert row["drift"] == pytest.approx(factor - 1.0)
     assert result.at_risks and "fails the export check" in result.at_risks[0]
 
 
@@ -2171,11 +2186,9 @@ def test__run_preflight__reads_capital_gains_as_their_sum_on_both_sides(
     assert row["pool_mass_at_base_weights"] == pytest.approx(1292.6e9)
     assert row["reference_mass"] == pytest.approx(982.5e9)
     assert row["verdict"] == "in_band"
-    # The short-term column keeps its own total, and no receipt excludes it, so
-    # it is graded alone as well: a sign change, at risk.
-    short_row = next(r for r in check.rows if r["column"] == short)
-    assert short_row["pool_mass_at_base_weights"] == pytest.approx(-13.6e9)
-    assert short_row["verdict"] == "out_of_band_at_base_weights"
+    # The short-term column is graded only inside the sum, so it has no row
+    # of its own (María's ruling of 16 December 2026).
+    assert short not in {r["column"] for r in check.rows}
     assert check.details[f"{long}_counts"] == [long, short]
 
 
@@ -2186,10 +2199,10 @@ def test__run_preflight__compares_each_line_32_column_against_a_split_reference(
         monkeypatch, tmp_path, reference_s_corp_income=True
     )
 
-    assert check.status == "AT_RISK"
+    # Partnership income is graded alone: its own mass, not both columns'.
     row = next(r for r in check.rows if r["column"] == "partnership_income")
     assert row["pool_mass_at_base_weights"] == pytest.approx(3.9e11)
-    assert row["verdict"] == "out_of_band_at_base_weights"
+    assert row["drift"] == pytest.approx(3.9e11 / 8.5e11 - 1.0)
     assert "partnership_income_counts" not in check.details
 
 

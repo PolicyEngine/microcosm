@@ -8,7 +8,9 @@ packaged register, keyed to the build each receipt was earned on. The rules
 are held as properties: the record's totals are the frame's, each carrier
 count counts the records the totals read, the split terms read the candidate
 at its weights and the reference at any weight, and a receipt applies only to
-its own build.
+its own build. The declared values are the method of microcosm#1095 on the
+27 November 2026 certified build against the current build, read off the
+gate's own drift table (María's ruling of 16 December 2026).
 """
 
 from __future__ import annotations
@@ -25,8 +27,12 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from microcosm.build.input_mass_policy import propose_input_mass_values
 from microcosm.build.us_runtime.input_mass import us_input_mass_totals
 from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
+    US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
     US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     US_INPUT_MASS_REFERENCE_KIND,
     US_INPUT_MASS_STRUCTURAL_COLUMNS,
@@ -40,9 +46,32 @@ from microcosm.build.us_runtime.input_mass_reference import (
     us_totals_on_terms,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.paths import paths_for
 
 BUILD = "populace-us-2024-spm-20260915"
 LABEL = f"microcosm-us-2024-national@{BUILD}"
+
+#: The gate's drift table on the 27 November 2026 certified build against the
+#: current build, ratios only (tests/fixtures).
+_DRIFT_FIXTURE = (
+    paths_for("microcosm-build").tests
+    / "fixtures"
+    / "us_export_input_mass_drift_20261127_vs_20260915.json"
+)
+
+#: The structural columns of María's ruling of 16 December 2026: two
+#: geography codes, three industry and occupation recodes, the tipped
+#: occupation code and two mortgage origination years.
+_STRUCTURAL = (
+    "congressional_district_geoid",
+    "detailed_industry_recode",
+    "detailed_occupation_recode",
+    "first_home_mortgage_origination_year",
+    "major_industry_recode",
+    "second_home_mortgage_origination_year",
+    "state_fips",
+    "treasury_tipped_occupation_code",
+)
 
 # Amounts that are zero, cancel in pairs or go missing, and weights that
 # include zero.
@@ -160,7 +189,7 @@ def test_split_carriers_read_the_candidate_at_weight_and_the_reference_at_any(
 def test_the_structural_columns_leave_both_sides() -> None:
     """Codes stored as numbers are no mass: the check drops them from the
     candidate and the record before it compares (the shared structural rule)."""
-    totals = {"state_fips": 2.4e9, "congressional_district_geoid": 3.1e11}
+    totals = dict.fromkeys(_STRUCTURAL, 2.4e9)
     record = _record_from_payload(
         {
             "schema_version": 2,
@@ -173,16 +202,45 @@ def test_the_structural_columns_leave_both_sides() -> None:
                 "vintage": "2024",
             },
             "totals": {**totals, "estate_income": 4.6e10},
-            "carriers": {"state_fips": 9, "congressional_district_geoid": 9},
+            "carriers": dict.fromkeys(_STRUCTURAL, 9),
         }
     )
     carriers = us_term_carriers(_frame({}, [1.0]), record)
     candidate, reference = us_totals_on_terms(
         {**totals, "estate_income": 5.0e10}, record, term_carriers=carriers
     )
-    assert set(US_INPUT_MASS_STRUCTURAL_COLUMNS) == set(totals)
+    assert set(US_INPUT_MASS_STRUCTURAL_COLUMNS) == set(_STRUCTURAL)
     assert candidate == {"estate_income": 5.0e10}
     assert reference == {"estate_income": 4.6e10}
+
+
+def test_the_declared_values_are_the_method_on_the_27_november_pair() -> None:
+    """María's ruling of 16 December 2026: the tolerance is casualty loss's
+    drift, with no headroom, and the drop limit is collectibles' drop rounded
+    up to 0.8. The two receipts of the register are the only ones the pair
+    needs, and neither is stale."""
+    fixture = json.loads(_DRIFT_FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["reference"] == LABEL
+    proposal = propose_input_mass_values(fixture["drift_table"])
+
+    assert proposal.relative_tolerance == US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE
+    assert proposal.maximum_relative_drop == US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP
+    assert (proposal.tolerance_column, proposal.drop_column) == (
+        "casualty_loss",
+        "long_term_capital_gains_on_collectibles",
+    )
+    assert proposal.needs_receipt == {}
+    assert proposal.fails_at_any_value == {}
+    assert set(proposal.receipts) == set(us_input_mass_reviewed_exclusions(LABEL))
+    assert not any(row["stale"] for row in proposal.receipts.values())
+    # The table holds ratios only, and no column the declarations keep out:
+    # the codes, and short-term gains, which are graded inside their sum.
+    columns = {row["column"] for row in fixture["drift_table"]}
+    assert not columns & {*_STRUCTURAL, "short_term_capital_gains"}
+    assert all(
+        set(row) == {"column", "class", "drift"} for row in fixture["drift_table"]
+    )
+    assert US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL == 1.0e9
 
 
 def _receipt(**changes) -> dict[str, object]:

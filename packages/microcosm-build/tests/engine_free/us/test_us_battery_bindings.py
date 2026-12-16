@@ -106,15 +106,17 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the CPS educational-attainment signal gate's entry (#1356).
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by the export input-mass entry, which now compares with the
-        # national line's current build on the shared rule (microcosm#2088).
+        # national line's current build on the shared rule (microcosm#2088),
+        # then by its values, structural columns and summed term (María's
+        # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "c42d05a47642ffb8d0ff02ceb84f7054616dfe34ac06054f463916a33d9fe064"
+            "df334d9f2a3debcde72f49aa213b38844b2ab0c9d9742872a9547542b3481275"
         ),
         "policy_sha256": (
-            "5aa2175096cb360234470884ab4c300db8fcdbab53d4ef5380efff44d42c4bc6"
+            "3e8717e2106b1ae7a7a3cb04c3dde923d1b3b99b890471233177ea7f90033879"
         ),
         "spec_fingerprint": (
-            "3b1676c6a262f3e9b1ec348e44e1d171b094a2cf37c7e9ac736e99f34b7807b6"
+            "615ac63279e8c640cab6fa4325610f0728c7db6b2fcde8f76578648753d2aaca"
         ),
     },
     "us_local": {
