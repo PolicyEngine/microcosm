@@ -30,13 +30,19 @@ Pension within veterans' benefits. Assets are the household's imputed liquid
 assets, including the existing single-person SIPP asset imputation limitation
 (#1215). Both sides count income and threshold in whole cents, so income
 exactly on a band edge lands in the band above it.
+
+Releases built before the joint table recorded one factor per asset band. The
+ACS local lane reads its donor release's record back
+(``snap_fill_asset_propensity_from_record``), so a donor that recorded that
+shape still orders its ACS units by those asset-only factors
+(``SnapFillAssetOnlyPropensity``), as it ordered its own.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -62,9 +68,11 @@ __all__ = [
     "SNAP_FILL_MIN_HOUSEHOLDS",
     "SNAP_FILL_INCOME_COLUMNS",
     "SNAP_FILL_PERSON_INPUT_COLUMNS",
+    "SnapFillAssetOnlyPropensity",
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
     "snap_bbce_measurement_state_fips",
+    "snap_fill_asset_propensity_from_record",
     "us_snap_fill_income_columns",
     "us_snap_unit_fill_propensity",
     "us_snap_unit_income_ratio",
@@ -216,8 +224,277 @@ class SnapFillAssetPropensity:
         }
 
 
+@dataclass(frozen=True)
+class SnapFillAssetOnlyPropensity:
+    """One factor per household liquid-asset band, as older releases recorded it.
+
+    Releases built before the joint table measured receipt by asset band over
+    the receipt each household's income band predicted, and recorded the
+    factors in this shape. Only :func:`snap_fill_asset_propensity_from_record`
+    builds one, for an ACS local build whose donor release recorded it.
+    """
+
+    factors: tuple[float, ...]
+    donor_households: tuple[int, ...]
+    observed_receipt: tuple[float, ...]
+    expected_receipt: tuple[float, ...]
+    state_fips: tuple[int, ...]
+    min_households: int = SNAP_FILL_MIN_HOUSEHOLDS
+    asset_band_edges: tuple[float, ...] = SNAP_FILL_ASSET_BAND_EDGES
+    asset_band_labels: tuple[str, ...] = SNAP_FILL_ASSET_BAND_LABELS
+    reference_december: str = SIPP_2023_REFERENCE_DECEMBER
+    neutral_bands: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        n = len(self.asset_band_labels)
+        if len(self.asset_band_edges) != n + 1:
+            raise ValueError("SNAP fill asset bands need one more edge than labels.")
+        for name in (
+            "factors",
+            "donor_households",
+            "observed_receipt",
+            "expected_receipt",
+        ):
+            if len(getattr(self, name)) != n:
+                raise ValueError(f"SNAP fill propensity {name} must have {n} values.")
+        if not all(math.isfinite(f) and f > 0.0 for f in self.factors):
+            raise ValueError(
+                "SNAP fill propensity factors must be positive and finite."
+            )
+
+    def factor_for(self, liquid_assets: np.ndarray) -> np.ndarray:
+        """Each value's band factor; negative or missing assets read as zero."""
+        values = np.nan_to_num(np.asarray(liquid_assets, dtype=np.float64), nan=0.0)
+        values = np.maximum(values, 0.0)
+        bands = np.searchsorted(self.asset_band_edges, values, side="right") - 1
+        bands = np.clip(bands, 0, len(self.factors) - 1)
+        return np.asarray(self.factors, dtype=np.float64)[bands]
+
+    def record(self) -> dict[str, object]:
+        """The diagnostics record: what the stage divided draws by, and why."""
+        return {
+            "basis": (
+                "2023 SIPP December households under 200% of poverty in states "
+                "whose BBCE has no asset test; receipt by liquid-asset band over "
+                "receipt expected at each household's income-band rate"
+            ),
+            "reference_december": self.reference_december,
+            "state_fips": list(self.state_fips),
+            "min_households": self.min_households,
+            "neutral_bands": list(self.neutral_bands),
+            "bands": [
+                {
+                    "band": label,
+                    "lower": self.asset_band_edges[index],
+                    "upper": (
+                        None
+                        if math.isinf(self.asset_band_edges[index + 1])
+                        else self.asset_band_edges[index + 1]
+                    ),
+                    "factor": self.factors[index],
+                    "donor_households": self.donor_households[index],
+                    "observed_receipt": self.observed_receipt[index],
+                    "expected_receipt": self.expected_receipt[index],
+                }
+                for index, label in enumerate(self.asset_band_labels)
+            ],
+        }
+
+
 def _bands(values: np.ndarray, edges: tuple[float, ...]) -> np.ndarray:
     return np.searchsorted(edges[1:-1], values, side="right")
+
+
+def snap_fill_asset_propensity_from_record(
+    record: Mapping[str, object],
+) -> SnapFillAssetPropensity | SnapFillAssetOnlyPropensity:
+    """The propensity a stored ``record()`` describes.
+
+    The ACS local lane reads the factors its donor release measured from the
+    record that release's ``us_snap_state_take_up.json`` holds
+    (``fill_propensity``, microcosm#1712 part B). A record whose cells each
+    name an income band and an asset band gives the joint table; one with a
+    ``band`` per asset band, the shape releases built before the joint table
+    wrote, gives :class:`SnapFillAssetOnlyPropensity`. Either is rebuilt
+    whole from the record.
+
+    Raises:
+        ValueError: If the record is not a mapping, a field is missing or of
+            the wrong type, or its cells do not follow the module's bands.
+    """
+    if not isinstance(record, Mapping):
+        raise ValueError("The SNAP fill propensity record is not a mapping.")
+    bands = record.get("bands")
+    if (
+        isinstance(bands, list)
+        and bands
+        and all(isinstance(band, Mapping) and "income_band" in band for band in bands)
+    ):
+        return _joint_propensity_from_record(record)
+    return _asset_only_propensity_from_record(record)
+
+
+def _number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{value!r} is not a number")
+    return float(value)
+
+
+def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:
+    if type(households) is not int:
+        raise ValueError(f"households {households!r} is not an integer")
+    return _Receipt(
+        households, _number(weight), None if rate is None else _number(rate)
+    )
+
+
+def _joint_propensity_from_record(
+    record: Mapping[str, object],
+) -> SnapFillAssetPropensity:
+    cells_in_order = [
+        (income, asset)
+        for income in SNAP_FILL_INCOME_BAND_LABELS
+        for asset in SNAP_FILL_ASSET_BAND_LABELS
+    ]
+    try:
+        bands = record["bands"]
+        gradients = record["income_gradients"]
+        names = [(band["income_band"], band["asset_band"]) for band in bands]
+        factors = tuple(_number(band["factor"]) for band in bands)
+        cells = tuple(
+            _receipt_from(
+                band["donor_households"], band["weight"], band["observed_receipt"]
+            )
+            for band in bands
+        )
+        fallbacks = [band["fallback"] for band in bands]
+        gradient_names = [gradient["income_band"] for gradient in gradients]
+        small, large = (
+            tuple(
+                _receipt_from(
+                    gradient[key]["households"],
+                    gradient[key]["weight"],
+                    gradient[key]["rate"],
+                )
+                for gradient in gradients
+            )
+            for key in ("one_or_two", "three_or_more_comparison_only")
+        )
+        state_fips = tuple(record["state_fips"])
+        min_households = record["min_households"]
+        reference_rate = record["reference_rate"]
+        if reference_rate is not None:
+            reference_rate = _number(reference_rate)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            "The joint SNAP fill propensity record is incomplete or malformed: "
+            f"{error!r}."
+        ) from error
+    if names != cells_in_order or gradient_names != list(SNAP_FILL_INCOME_BAND_LABELS):
+        raise ValueError(
+            "The joint SNAP fill propensity record's cells must follow the "
+            "module's income and asset bands, income-major."
+        )
+    if type(min_households) is not int or not all(
+        type(state) is int for state in state_fips
+    ):
+        raise ValueError(
+            "The joint SNAP fill propensity record's min_households and "
+            "state_fips must be integers."
+        )
+    propensity = SnapFillAssetPropensity(
+        factors=factors,
+        cells=cells,
+        small=small,
+        large=large,
+        state_fips=state_fips,
+        min_households=min_households,
+        reference_rate=reference_rate,
+    )
+    if [band["fallback"] for band in propensity.record()["bands"]] != fallbacks:
+        raise ValueError(
+            "The joint SNAP fill propensity record's fallbacks disagree with its "
+            "cells and min_households."
+        )
+    return propensity
+
+
+def _asset_only_propensity_from_record(
+    record: Mapping[str, object],
+) -> SnapFillAssetOnlyPropensity:
+    try:
+        bands = record["bands"]
+        state_fips = tuple(int(state) for state in record["state_fips"])
+        min_households = record["min_households"]
+        neutral_bands = tuple(str(band) for band in record["neutral_bands"])
+        reference_december = record["reference_december"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"The SNAP fill propensity record is incomplete or malformed: {error!r}."
+        ) from error
+    if (
+        not isinstance(bands, list)
+        or not bands
+        or not all(isinstance(band, Mapping) for band in bands)
+    ):
+        raise ValueError("The SNAP fill propensity record holds no list of bands.")
+    if type(min_households) is not int or not isinstance(reference_december, str):
+        raise ValueError(
+            "The SNAP fill propensity record's min_households or "
+            "reference_december has the wrong type."
+        )
+    try:
+        labels = tuple(str(band["band"]) for band in bands)
+        lowers = [float(band["lower"]) for band in bands]
+        uppers = [band["upper"] for band in bands]
+        factors = tuple(float(band["factor"]) for band in bands)
+        donor_households = tuple(band["donor_households"] for band in bands)
+        observed = tuple(float(band["observed_receipt"]) for band in bands)
+        expected = tuple(float(band["expected_receipt"]) for band in bands)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"A SNAP fill propensity band is incomplete or malformed: {error!r}."
+        ) from error
+    if not all(type(count) is int for count in donor_households):
+        raise ValueError("SNAP fill propensity donor_households must be integers.")
+    if uppers[-1] is not None or any(upper is None for upper in uppers[:-1]):
+        raise ValueError(
+            "SNAP fill propensity bands need one open top band, and only one."
+        )
+    try:
+        closed_uppers = [float(upper) for upper in uppers[:-1]]
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"A SNAP fill propensity band's upper edge is malformed: {error!r}."
+        ) from error
+    edges = (*lowers, math.inf)
+    if (
+        lowers[0] != 0.0
+        or not all(math.isfinite(lower) for lower in lowers)
+        or any(
+            above <= below for below, above in zip(lowers[:-1], lowers[1:], strict=True)
+        )
+        or any(
+            upper != lower
+            for upper, lower in zip(closed_uppers, lowers[1:], strict=True)
+        )
+    ):
+        raise ValueError(
+            "SNAP fill propensity bands must run from 0, rising, with each band "
+            "starting where the one below ends."
+        )
+    return SnapFillAssetOnlyPropensity(
+        factors=factors,
+        donor_households=donor_households,
+        observed_receipt=observed,
+        expected_receipt=expected,
+        state_fips=state_fips,
+        min_households=min_households,
+        asset_band_edges=edges,
+        asset_band_labels=labels,
+        reference_december=reference_december,
+        neutral_bands=neutral_bands,
+    )
 
 
 def _poverty_ratio(income, threshold) -> np.ndarray:
@@ -543,13 +820,18 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
 
 
 def us_snap_unit_fill_propensity(
-    frame: Frame, propensity: SnapFillAssetPropensity
+    frame: Frame, propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity
 ) -> np.ndarray:
-    """Each unit's joint factor, in the frame's SPM-unit order.
+    """Each unit's factor, in the frame's SPM-unit order.
+
+    The joint table reads the unit's income ratio
+    (:func:`us_snap_unit_income_ratio`) and its household's liquid assets. An
+    asset-only propensity, read from an older release's record, reads the
+    assets alone.
 
     Raises:
-        ValueError: If the frame is not US-schema or the person table lacks
-            an imputed asset column.
+        ValueError: If the frame is not US-schema, the person table lacks an
+            imputed asset column, or, for the joint table, an income input.
     """
     if frame.schema != US_SCHEMA:
         raise ValueError("SNAP fill propensity requires the US schema.")
@@ -575,4 +857,6 @@ def us_snap_unit_fill_propensity(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
+    if isinstance(propensity, SnapFillAssetOnlyPropensity):
+        return propensity.factor_for(unit_liquid)
     return propensity.factor_for(unit_liquid, us_snap_unit_income_ratio(frame))

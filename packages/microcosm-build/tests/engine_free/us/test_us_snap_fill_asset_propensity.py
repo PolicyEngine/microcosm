@@ -16,11 +16,14 @@ from microcosm.build.us_runtime.population_structure_holdout import (
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
+    SNAP_FILL_ASSET_BAND_LABELS,
     SNAP_FILL_INCOME_BAND_EDGES,
     SNAP_FILL_INCOME_COLUMNS,
     SNAP_FILL_PERSON_INPUT_COLUMNS,
+    SnapFillAssetOnlyPropensity,
     measure_snap_fill_asset_propensity,
     snap_bbce_measurement_state_fips,
+    snap_fill_asset_propensity_from_record,
     us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
     us_snap_unit_income_ratio,
@@ -677,3 +680,173 @@ def test_an_input_a_later_stage_adds_passes_the_early_check() -> None:
     assert "keogh_distributions" in us_snap_fill_income_columns(
         columns, added_later=["keogh_distributions"]
     )
+
+
+# Records read back (microcosm#1712 part B): the ACS local lane rebuilds its
+# donor release's propensity from the record that release stored.
+
+
+def _joint_sample():
+    """The cells of the joint receipt test: supported, sparse and zero cells."""
+    rows = _households(
+        [
+            _person("a", 1, snap=1, weight=3),
+            _person("b", 1, weight=1),
+            _person("c", 1, snap=1, bank=250, weight=2),
+            _person("d", 1, bank=250, weight=2),
+            _person("e", 1, snap=1, ratio=1.3, weight=1),
+            _person("f", 1, ratio=1.3, weight=3),
+        ],
+        copies=15,
+    )
+    zero = _households([_person("z", 1, bank=3000, weight=2)], copies=30)
+    sparse = _households([_person("s", 1, bank=1000, snap=1)], copies=29)
+    return _measure(pd.concat([rows, zero, sparse]))
+
+
+def _stored(propensity) -> dict:
+    return json.loads(json.dumps(propensity.record(), allow_nan=False))
+
+
+def test_a_joint_record_rebuilds_the_propensity_it_describes() -> None:
+    propensity = _joint_sample()
+    rebuilt = snap_fill_asset_propensity_from_record(_stored(propensity))
+    assert rebuilt == propensity
+    assert rebuilt.record() == propensity.record()
+
+
+def _edited_joint(edit) -> dict:
+    record = _stored(_joint_sample())
+    edit(record)
+    return record
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda r: r.pop("income_gradients"), "incomplete or malformed"),
+        (lambda r: r.pop("reference_rate"), "incomplete or malformed"),
+        (lambda r: r["bands"][5].update(factor="1.0"), "incomplete or malformed"),
+        (lambda r: r["bands"][5].update(factor=0.0), "positive and finite"),
+        (lambda r: r["bands"][5].update(donor_households=30.0), "malformed"),
+        (lambda r: r["bands"][5].update(observed_receipt=True), "malformed"),
+        (lambda r: r["bands"][5].pop("weight"), "malformed"),
+        (lambda r: r["income_gradients"][1]["one_or_two"].pop("rate"), "malformed"),
+        (lambda r: r.update(reference_rate="0.375"), "malformed"),
+        # A cell out of place would give its factor to another cell's units.
+        (
+            lambda r: r["bands"].insert(1, r["bands"].pop(0)),
+            "follow the module's income and asset bands",
+        ),
+        (lambda r: r["bands"].pop(), "follow the module's income and asset bands"),
+        (
+            lambda r: r["income_gradients"].reverse(),
+            "follow the module's income and asset bands",
+        ),
+        (lambda r: r.update(min_households="30"), "must be integers"),
+        (lambda r: r.update(state_fips=[6.0]), "must be integers"),
+        (lambda r: r["bands"][2].update(fallback=None), "fallbacks disagree"),
+        # The sparse cell has 29 households: at a minimum of 1 it isn't sparse.
+        (lambda r: r.update(min_households=1), "fallbacks disagree"),
+    ],
+)
+def test_a_malformed_joint_record_is_refused(edit, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        snap_fill_asset_propensity_from_record(_edited_joint(edit))
+
+
+def _asset_only(factors) -> SnapFillAssetOnlyPropensity:
+    n = len(SNAP_FILL_ASSET_BAND_LABELS)
+    return SnapFillAssetOnlyPropensity(
+        factors=tuple(factors),
+        donor_households=(50,) * n,
+        observed_receipt=(0.5,) * n,
+        expected_receipt=(0.5,) * n,
+        state_fips=(6,),
+    )
+
+
+def test_an_asset_only_record_rebuilds_the_older_propensity() -> None:
+    """A donor built before the joint table stored one factor per asset band."""
+
+    propensity = _asset_only((1.5, 1.2, 0.8, 0.5, 0.3, 0.2))
+    record = _stored(propensity)
+    assert [band["band"] for band in record["bands"]] == list(
+        SNAP_FILL_ASSET_BAND_LABELS
+    )
+    rebuilt = snap_fill_asset_propensity_from_record(record)
+    assert isinstance(rebuilt, SnapFillAssetOnlyPropensity)
+    assert rebuilt.record() == propensity.record()
+    values = np.array([-10.0, np.nan, 0.0, 249.99, 250.0, 3_000.0, 49_999.0, 1e7])
+    np.testing.assert_allclose(
+        rebuilt.factor_for(values), [1.5, 1.5, 1.5, 1.5, 1.2, 0.5, 0.3, 0.2]
+    )
+
+
+def _edited_asset_only(edit) -> dict:
+    record = _stored(_asset_only((1.5, 1.2, 0.8, 0.5, 0.3, 0.2)))
+    edit(record)
+    return record
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda r: r.pop("bands"), "incomplete or malformed"),
+        (lambda r: r.update(bands=[]), "no list of bands"),
+        (lambda r: r["bands"][2].pop("factor"), "band is incomplete"),
+        (lambda r: r["bands"][2].update(factor=0.0), "positive and finite"),
+        (lambda r: r["bands"][2].update(donor_households=50.5), "integers"),
+        (lambda r: r["bands"][2].update(lower=1_500.0), "starting where"),
+        (lambda r: r["bands"][0].update(lower=-1.0), "run from 0"),
+        # Edges that touch but go down would misband every value above them.
+        (
+            lambda r: (
+                r["bands"][1].update(upper=100.0),
+                r["bands"][2].update(lower=100.0),
+            ),
+            "rising",
+        ),
+        (lambda r: r["bands"][1].update(upper=[1_000.0]), "upper edge"),
+        (lambda r: r["bands"][-1].update(upper=1e9), "one open top band"),
+        (lambda r: r["bands"][1].update(upper=None), "one open top band"),
+        (lambda r: r.update(min_households="30"), "wrong type"),
+    ],
+)
+def test_a_malformed_asset_only_record_is_refused(edit, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        snap_fill_asset_propensity_from_record(_edited_asset_only(edit))
+
+
+def test_a_missing_record_is_refused() -> None:
+    with pytest.raises(ValueError, match="not a mapping"):
+        snap_fill_asset_propensity_from_record(None)
+
+
+def test_an_asset_only_propensity_reads_no_income_input() -> None:
+    # Household 1 holds $3,300 (3k-10k) and household 2 $100 (under $250).
+    # The frame carries no income leaf: the asset-only factor needs none, and
+    # the joint table refuses the frame rather than read income as zero.
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3],
+            "person_household_id": [1, 1, 2],
+            "person_spm_unit_id": [10, 11, 20],
+            "person_tax_unit_id": [1_001, 1_001, 1_002],
+            "person_family_id": [3_001, 3_001, 3_002],
+            "person_marital_unit_id": [4_001, 4_002, 4_003],
+            "age": [42, 30, 28],
+            "bank_account_assets": [2_000.0, 0.0, 100.0],
+            "stock_assets": [0.0, 800.0, 0.0],
+            "bond_assets": [500.0, 0.0, 0.0],
+        }
+    )
+    frame = _frame(person)
+    np.testing.assert_allclose(
+        us_snap_unit_fill_propensity(
+            frame, _asset_only((1.5, 1.2, 0.8, 0.5, 0.3, 0.2))
+        ),
+        [0.5, 0.5, 1.5],
+    )
+    with pytest.raises(ValueError, match="person inputs"):
+        us_snap_unit_fill_propensity(frame, _joint_sample())
