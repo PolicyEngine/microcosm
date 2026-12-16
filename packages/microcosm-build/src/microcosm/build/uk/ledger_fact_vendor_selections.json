@@ -1484,6 +1484,48 @@
       ]
     },
     {
+      "resource": "hmrc_spi_table_3_11_regional_top_range_rows.json",
+      "purpose": "HMRC Survey of Personal Incomes 2023-24, Table 3.11 (income and tax by sex, region and country): the open top range of total income, GBP 200,000 and over, for all taxpayers in each of the twelve region-tier areas (England's nine regions, Wales, Scotland and Northern Ireland), for taxpayers and total income. Consumed by the SPI income band donors (uk_runtime.spi_band_donors, microcosm#1879), which place each reserved band's donors across the regions by the share of the band each area's Pareto tail above GBP 200,000 holds, the tail's index set by the area's published mean income in the range.",
+      "consumers": [
+        "uk_runtime.spi_band_donors"
+      ],
+      "planned_consumers": [],
+      "selections": [
+        {
+          "label": "spi_2023_24_table_3_11_region_tier_200000_and_over_rows",
+          "selector": {
+            "source_name": "hmrc",
+            "source_measure_id": [
+              "total_income_count",
+              "total_income_amount"
+            ],
+            "groupby_dimension": "hmrc.total_income_band_by_sex",
+            "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+            "geography_id": [
+              "E12000001",
+              "E12000002",
+              "E12000003",
+              "E12000004",
+              "E12000005",
+              "E12000006",
+              "E12000007",
+              "E12000008",
+              "E12000009",
+              "W92000004",
+              "S92000003",
+              "N92000002"
+            ],
+            "dimension_values": {
+              "sex": "all",
+              "total_income_lower_bound": 200000
+            },
+            "period_type": "tax_year"
+          },
+          "expected_row_count": 24
+        }
+      ]
+    },
+    {
       "resource": "hmrc_property_rental_income_facts.json",
       "purpose": "HMRC Property Rental Income Statistics 2026 release, tax year 2024-25 rows the property components stage allocates landlords' receipts from and reports against (microcosm#1106): Table 1 unincorporated landlords by type of tax entity (individuals, partnerships, all; the individuals' share that restates Table 13 on the individuals basis), Table 2 rental income before allowable expenses by type of tax entity (the individuals' receipts the open top band is solved to), Table 6 allowable expenses by type of tax entity (the individuals' share of expenses), Table 8 allowable expenses by expense type, all tax entities (residential finance costs among them, although ITTOIA 2005 s. 272A no longer deducts them) and Table 13 landlords by size of rental income, all tax entities (the eleven bands the receipts walk fills). No value is derived here.",
       "consumers": [

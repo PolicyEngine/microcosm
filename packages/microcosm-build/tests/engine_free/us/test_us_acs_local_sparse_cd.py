@@ -881,8 +881,9 @@ def test_the_chunk_comparison_reports_a_value_read_from_other_households(
     fixtures = _load_fixtures()
     own_columns = release._base_simulation_household_columns
 
-    def columns_reading_the_whole_batch(frame, target_specs, *, simulation, system):
-        columns = own_columns(frame, target_specs, simulation=simulation, system=system)
+    def columns_reading_the_whole_batch(frame, target_specs, **options):
+        assert options["soi_population"] == "filers"
+        columns = own_columns(frame, target_specs, **options)
         columns["tanf"] = columns["tanf"] + frame.n("household")
         return columns
 

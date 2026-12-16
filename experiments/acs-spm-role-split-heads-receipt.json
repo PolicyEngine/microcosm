@@ -1,0 +1,98 @@
+{
+  "artifact_kind": "acs_spm_role_split_heads_validation",
+  "asec": [
+    {
+      "income_year": 2022,
+      "one_person_spm_units": {
+        "aged_15_to_17": 36,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 18330
+      },
+      "persons": 146133,
+      "source": {
+        "archive_sha256": "d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11",
+        "csv_sha256": "19b56537e50e7663f954361ef2bb5ce9cef8d9d45f156fe1a69a99b654198ffe",
+        "official_archive_url": "https://www2.census.gov/programs-surveys/cps/datasets/2023/march/asecpub23csv.zip"
+      },
+      "split_off_analog": {
+        "aged_15_to_17": 35,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 2225
+      }
+    },
+    {
+      "income_year": 2023,
+      "one_person_spm_units": {
+        "aged_15_to_17": 40,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 18469
+      },
+      "persons": 144265,
+      "source": {
+        "archive_sha256": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+        "csv_sha256": "21a2b9e0e4b08534563578a45acad77868af4ae9a7d46f23776b707d4a559aa7",
+        "official_archive_url": "https://www2.census.gov/programs-surveys/cps/datasets/2024/march/asecpub24csv.zip"
+      },
+      "split_off_analog": {
+        "aged_15_to_17": 39,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 2346
+      }
+    },
+    {
+      "income_year": 2024,
+      "one_person_spm_units": {
+        "aged_15_to_17": 38,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 18459
+      },
+      "persons": 142125,
+      "source": {
+        "archive_sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+        "csv_sha256": "06921fe83fc66c907e6c7b86b82255dc70458ee7d76258fc48297cb34f0c06b5",
+        "official_archive_url": "https://www2.census.gov/programs-surveys/cps/datasets/2025/march/asecpub25csv.zip"
+      },
+      "split_off_analog": {
+        "aged_15_to_17": 33,
+        "aged_15_to_17_not_one_census_adult": 0,
+        "asec_rule_false": 0,
+        "not_headed_by_their_person": 0,
+        "units": 2264
+      }
+    }
+  ],
+  "asec_rule": "SPM_HEAD == 1 OR (A_FAMTYP in {1,4} AND A_FAMREL in {1,2})",
+  "code_commit": "9e7b4fba3a5b64881d8f9b8d333bb278a516db24",
+  "disclosure": "aggregate counts only; a count of one or two is published as '<3' and a total over one is withheld",
+  "pinned_income_years_not_measured": [
+    2025
+  ],
+  "split_off_analog": "one-person SPM units in a household of several SPM units whose person is not the household's reference person (A_EXPRRP other than 1 or 2)",
+  "totals": {
+    "one_person_spm_units": {
+      "aged_15_to_17": 114,
+      "aged_15_to_17_not_one_census_adult": 0,
+      "asec_rule_false": 0,
+      "not_headed_by_their_person": 0,
+      "units": 55258
+    },
+    "persons": 432523,
+    "split_off_analog": {
+      "aged_15_to_17": 107,
+      "aged_15_to_17_not_one_census_adult": 0,
+      "asec_rule_false": 0,
+      "not_headed_by_their_person": 0,
+      "units": 6835
+    }
+  }
+}
