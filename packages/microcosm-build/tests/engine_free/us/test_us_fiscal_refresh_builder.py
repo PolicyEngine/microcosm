@@ -28,6 +28,7 @@ from hypothesis import strategies as st
 from microcosm.build.gates import single_record_concentration, tail_concentration_gate
 from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
+from microcosm.build.us_runtime import worker_identity
 from microcosm.build.us_runtime.input_mass import UsLine32Carriers
 from microcosm.calibrate import (
     CalibrationHierarchy,
@@ -23426,6 +23427,9 @@ def test_a_sample_receipt_of_the_whole_base_records_no_sample() -> None:
 def test_a_release_resource_plan_names_the_microsimulation_batch_size(
     monkeypatch,
 ) -> None:
+    # Explicit QRF settings, so the block is the same whatever the machine.
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
     builder = _load_builder_module()
     budget = builder.host_resources.resource_budget(
         {}, total_memory_bytes=32 * 2**30, usable_cores=6
@@ -23439,6 +23443,9 @@ def test_a_release_resource_plan_names_the_microsimulation_batch_size(
     }
     assert plan["cores"] == 6
     assert "post_export_workers" not in plan
+    # The build run's and certification's plans record the QRF block the
+    # tool passes the shared resource plan.
+    assert plan.get("qrf") == worker_identity.qrf_worker_plan()
 
 
 def test_certify_main_refuses_another_commit_and_a_certified_build(
