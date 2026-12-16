@@ -1112,17 +1112,22 @@ def _uk_events(*, nodes_reused: int | None = 0) -> _Events:
     return events
 
 
-def test_a_smoke_run_is_skipped() -> None:
+@pytest.mark.parametrize(
+    ("country_code", "resource_plan"),
+    [("GB", UK_PLAN), ("GB", None), ("US", FULL_RELEASE_PLAN)],
+    ids=["UK with recipe", "UK without plan", "US"],
+)
+def test_a_smoke_run_is_skipped(country_code, resource_plan) -> None:
     """A smoke run builds a small part of its households, so its figures are
-    not a full build's."""
+    not a full build's, whatever its country or plan."""
     result = readings_from_run(
         _run(
             _uk_events(),
             pipeline="uk-frs-spine",
             run_kind="smoke",
             run_id=UK_SPINE_RUN,
-            resource_plan=UK_PLAN,
-            country_code="GB",
+            resource_plan=resource_plan,
+            country_code=country_code,
         )
     )
     assert result.readings == ()
@@ -1216,6 +1221,26 @@ def test_a_uk_run_without_its_recipe_is_skipped_for_it_even_after_reusing_steps(
     assert result.readings == ()
     assert result.skipped is not None
     assert reason in result.skipped and "household_recipe" in result.skipped
+
+
+def test_a_reuse_count_on_an_event_without_a_time_still_skips_the_run() -> None:
+    """Review round 2: the reuse count is read from every event, also one the
+    readings cannot place in time."""
+    events = _uk_events(nodes_reused=2)
+    del events.events[-1]["timestamp"]
+    result = readings_from_run(
+        _run(
+            events,
+            pipeline="uk-frs-spine",
+            run_kind="spine",
+            run_id=UK_SPINE_RUN,
+            resource_plan=UK_PLAN,
+            country_code="GB",
+        )
+    )
+    assert result.readings == ()
+    assert result.skipped is not None
+    assert "nodes_reused 2" in result.skipped
 
 
 def test_a_uk_run_whose_plan_is_not_an_object_is_skipped_as_sending_none() -> None:

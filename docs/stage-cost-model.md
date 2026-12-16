@@ -23,8 +23,9 @@ planner plans (below), keyed by:
   `us_acs_multispine_staging` and `us_acs_local_release`, and the UK builds',
   such as `uk-frs-spine` (the household build), `uk-frs-calibration` (the
   national calibration, which reads a finished household file) and
-  `uk-local-candidate` (the dense build, which runs the household build's
-  steps in its own graph);
+  `uk-local-candidate` (the dense build, which reads a finished household
+  file with `--input-h5` or runs the household build's steps in its own
+  graph with `--spine-request`);
 - the run kind: the US builds' `release`, `dry_run`, `certification` and
   `build`, and the UK builds' `spine` and `calibration` (and `dry_run`);
 - the stage ID: the telemetry stage's, or the pool's planner stage name
@@ -331,9 +332,11 @@ the model has a reading of; a reading in an entry with survey years is a UK
 run's. It reads the runs of both countries in order of their start, newest
 first, and reads each country's newest run again, since its later stages may
 have ended since. A run that was still running when an earlier
-refresh read it is read again only while no run the model holds started
-after it, or when named, so the tool prints each run the collector lists as
-running. Other options:
+refresh read it is read again only while no run of its country the model
+holds started after it, or when named, so the tool prints each run the
+collector lists as running. Until the model holds a UK reading, each refresh
+lists, downloads and skips every UK run the collector holds, and an error
+reading any of them leaves the model unchanged, US readings included. Other options:
 
 - `--run-id <run ID>`: read named runs; repeatable.
 - `--since <time>`: read the US and UK runs that started at or after an

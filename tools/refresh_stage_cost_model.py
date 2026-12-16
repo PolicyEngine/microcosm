@@ -34,8 +34,8 @@ The read token comes only from ``MICROCOSM_TELEMETRY_READ_TOKEN`` and is never
 printed. It goes only to the collector's address: a redirect is not followed.
 The tool only reads the collector; it sends it nothing. A run the collector
 lists as running is named, since its stages that end later are read again
-only while no run the model holds started after it, or when it is named with
-``--run-id``.
+only while no run of its country the model holds started after it, or when it
+is named with ``--run-id``.
 
 Exit codes: 0 when the model was refreshed (or a dry run printed what would
 change); 1 when the collector refused a request, answered with a redirect,
@@ -395,8 +395,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(
                     f"{result.run_id}: the collector lists it as running; its "
                     "stages that end later are read again only while no run "
-                    "the model holds started after it, or when named with "
-                    "--run-id"
+                    "of its country the model holds started after it, or when "
+                    "named with --run-id"
                 )
     except _UsageError as error:
         print(f"error: {error}; the model is unchanged.", file=sys.stderr)

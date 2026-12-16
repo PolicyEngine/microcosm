@@ -458,6 +458,44 @@ def test_each_country_is_read_from_its_newest_run_in_the_model(
     assert "skipped" not in capsys.readouterr().out
 
 
+def test_since_names_the_first_start_read_for_both_countries(
+    tmp_path, monkeypatch, collector_with
+) -> None:
+    """Review round 2: ``--since`` replaces each country's newest run in the
+    model as the earliest start read."""
+    tool = _load_tool()
+    model = _model_file(
+        tmp_path,
+        newest_run_started_at="2026-12-03T00:00:00Z",
+        newest_uk_run_started_at="2026-12-05T00:00:00Z",
+    )
+    collector = collector_with(
+        [
+            _run_document("older-run", "2026-12-03T00:00:00Z", peak=31 * GIB),
+            _run_document("new-run", "2026-12-06T09:00:00Z", peak=34 * GIB),
+            _run_document(
+                "old-uk-run", "2026-12-04T00:00:00Z", peak=9 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "older-uk-run", "2026-12-05T00:00:00Z", peak=7 * GIB, country_code="GB"
+            ),
+            _run_document(
+                "new-uk-run", "2026-12-07T00:00:00Z", peak=8 * GIB, country_code="GB"
+            ),
+        ]
+    )
+    monkeypatch.setenv(TOKEN_VARIABLE, TOKEN)
+    monkeypatch.delenv(URL_VARIABLE, raising=False)
+    arguments = ["--model", str(model), "--collector-url", collector.url]
+    assert tool.main([*arguments, "--since", "2026-12-04T12:00:00Z", "--dry-run"]) == 0
+    read = [path for path in collector.requests if path.startswith("/v2/runs/")]
+    assert read == [
+        "/v2/runs/new-uk-run",
+        "/v2/runs/new-run",
+        "/v2/runs/older-uk-run",
+    ]
+
+
 def test_a_country_the_model_has_no_reading_of_is_read_from_its_first_run(
     tmp_path, monkeypatch, collector_with
 ) -> None:
