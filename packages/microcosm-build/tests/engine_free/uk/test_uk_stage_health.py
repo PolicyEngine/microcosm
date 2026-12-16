@@ -5282,7 +5282,7 @@ def _area_home_values_receipt() -> dict:
             "knots_level": "constituency",
             "regional_reference_sha256": "d" * 64,
             "ranking": {
-                "rank_basis": "weighted_slice_within_msoa_band_cell_and_clone",
+                "rank_basis": "weighted_slice_within_region_imd_decile_band_and_clone",
                 "fallback_rank_basis": "weighted_slice_within_constituency_and_clone",
             },
             "rank_basis_column": "main_residence_value_rank_basis",

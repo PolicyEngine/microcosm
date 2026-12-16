@@ -5384,7 +5384,7 @@
      "value_column": "main_residence_value",
      "after_segment": 2,
      "rows": "owner households (tenure owned outright or with a mortgage) with a positive drawn main_residence_value in the FRS regions of England and Wales",
-     "rank": "a point inside the row's weighted slice of the drawn main_residence_value among the owner households of its key and geographic clone with a positive draw, both support channels, at the stage's household weights, ordered by the draw, ties broken by a draw keyed on the household id, each row's slice as wide as its weight and its point drawn keyed on the household id; the key is the row's (msoa_code, council_tax_band) cell where it reads one, ranked among the owners that read that cell, and otherwise its assigned constituency, ranked among every England and Wales owner there",
+     "rank": "a point inside the row's weighted slice of the drawn main_residence_value among the owner households of its key and geographic clone with a positive draw, both support channels, at the stage's household weights, ordered by the draw, ties broken by a draw keyed on the household id, each row's slice as wide as its weight and its point drawn keyed on the household id; the key is the row's (msoa_code, council_tax_band) cell where it reads one, ranked among the owners that read a cell in its region, imd_decile and council_tax_band, the cell the area draw draws its area in, the decile missing on SPI rows and where the survey observes none, as the draw has it; and otherwise its assigned constituency, ranked among every England and Wales owner there",
      "stream": [
       "sha256-u53-v1",
       "uk-spine-area-home-values-v1",
@@ -5396,6 +5396,7 @@
      "msoa_column": "msoa_code",
      "band_column": "council_tax_band",
      "band_observed_column": "council_tax_band_observed",
+     "decile_column": "imd_decile",
      "knots": "high_value_home_value_knots.json",
      "knots_level": "constituency",
      "constituency_column": "constituency_code",

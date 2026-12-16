@@ -38,12 +38,30 @@ must check that limit and report the counts for each category.
 
 ## Ranks and copies
 
-G8 ranks owners by their segment-2 draw within each cell and geographic
-clone. Each owner's slice has width proportional to its weight. The
-household ID keys both the tie-break and the point within the slice, using
-the existing `uk-spine-area-home-values-v1` stream. A fallback owner
-ranks among **all** eligible owners of its constituency and clone,
-including those who read cells. This preserves its method v2 value.
+G8 ranks the owners that read a cell by their segment-2 draw within their
+region, IMD decile and council tax band, and their geographic clone. That
+is the cell in which the area draw draws the household's area
+(`atomic_area_conditioning.uk_draw_inputs`). So an owner's point does not
+depend on the MSOA it drew, and its draw sets its point even when no other
+owner reads its cell. As in the area draw, an SPI copy and an FRS household
+without an observed decile rank within their region and band. Each owner's
+slice has width proportional to its weight. The household ID keys both the
+tie-break and the point within the slice, using the existing
+`uk-spine-area-home-values-v1` stream. A fallback owner ranks among **all**
+eligible owners of its constituency and clone, including those who read
+cells. This preserves its method v2 value.
+
+The WAS receipt keeps the cell rank's counts under `cell_rank`, among
+clone 0's cell readers of positive weight:
+
+| Field | Count |
+|---|---|
+| `groups` | The rank groups the cell readers form. |
+| `ranked_sources` | The distinct source households the cell rank ranks. |
+| `sources_alone_in_group` | The source households with a row alone in its group. The keyed slice uniform sets that row's point, whatever its draw. |
+| `share_alone_in_group` | Their share, floored to the hundredth. It prints only where neither the households alone nor the households that share a group print in a band. Otherwise the field repeats `sources_alone_in_group`. |
+
+Each count is rounded or banded as `receipt_counts` rounds counts.
 
 G8 interpolates at that point and divides by the regional factor computed
 on clone 0. Regional property uprating returns the value to rounding.
@@ -59,12 +77,18 @@ the same reader.
 ## Mean tolerance
 
 The synthetic property test sets the sum of owner weights to the cell's
-private count times its owner share. The illustrative homes follow the
+private count times its owner share. Its owners are the only owners in
+their rank group. The illustrative homes follow the
 piecewise-linear quantile curve, so its integral equals the cell's stored
 `mean_value`. Sampling once in each slice gives a weighted mean within
 the largest weight share times the knot range, plus a relative rounding
 allowance of `1e-9`. Each slice contributes at most its weight share
 times the rise of the curve across that slice.
+
+A rank group usually holds the owners of many cells. The area draw places
+those owners in cells independently of their points. So the owners of one
+cell read its knots at points spread over the unit interval, and the
+cell's mean holds on average over the draw, not to the slice error.
 
 In the stock table the exact mean and the integral of the knots can
 differ because of pooling, capping and interpolation. The bound against

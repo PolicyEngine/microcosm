@@ -3,14 +3,15 @@ else its constituency, G8 (microcosm#931, microcosm#1521).
 
 Invented households, toy knots, illustrative toy value blocks and a toy
 regional reference only. The tests hold form F: an England and Wales owner's
-value is its key's knots at a keyed point inside its weighted slice of its key
-and geographic clone, divided by the region's regional uprating factor on
-clone 0's draws, so the uprating, dividing by the kept draw, lands it back on
-the knots; every other row keeps its draw bit for bit. Its key is its cell
-for observed FRS bands and drawn SPI bands with owner homes, else its
-constituency, where it takes method v2's value bit for bit. They also hold the
-evidence to rounded clone-0 source counts and the declaration to its reviewed
-form.
+value is its key's knots at a keyed point inside its weighted slice of its
+rank group and geographic clone, divided by the region's regional uprating
+factor on clone 0's draws, so the uprating, dividing by the kept draw, lands
+it back on the knots; every other row keeps its draw bit for bit. Its key is
+its cell for observed FRS bands and drawn SPI bands with owner homes, where
+it ranks among the cell readers of the area draw's cell (its region, IMD
+decile and band, as ``uk_draw_inputs`` gives them), else its constituency,
+where it takes method v2's value bit for bit. They also hold the evidence to
+rounded clone-0 source counts and the declaration to its reviewed form.
 """
 
 from __future__ import annotations
@@ -33,12 +34,24 @@ from microcosm.build.source_manifest import (
     _reject_incumbent_dependencies,
 )
 from microcosm.build.uk_runtime import area_home_values as ahv
+from microcosm.build.uk_runtime.atomic_area_conditioning import (
+    BAND_INPUT_COLUMN,
+    DECILE_INPUT_COLUMN,
+    IDENTITY_COLUMN,
+    REGION_COLUMN,
+    uk_draw_inputs,
+)
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
     SLICE_POINT_COLUMN,
     localise_main_residence_values,
     owner_slice_uniforms,
+)
+from microcosm.build.uk_runtime.receipt_counts import (
+    distinct_count,
+    floored_share,
+    rounded_count,
 )
 from microcosm.build.uk_runtime.regional_uprating import (
     UK_REGIONAL_LAND_VALUES_RESOURCE,
@@ -83,8 +96,9 @@ def _resources(seats=None) -> ahv.UKAreaHomeValuesResources:
 
 #: id, region, tenure, constituency, support channel, segment-2 draw, weight.
 #: Each row's MSOA is its constituency's toy MSOA (:func:`_msoa_of`), its band
-#: D, observed; the toy resources hold no cell of those MSOAs unless a test
-#: gives them, so every owner reads its constituency.
+#: D, observed, and its IMD decile :data:`_DECILE`; the toy resources hold no
+#: cell of those MSOAs unless a test gives them, so every owner reads its
+#: constituency.
 _ROWS = (
     (1, "LONDON", "OWNED_OUTRIGHT", "E14000001", "frs", 450_000.0, 2.0),
     (2, "LONDON", "OWNED_WITH_MORTGAGE", "E14000002", "frs", 300_000.0, 1.0),
@@ -101,6 +115,8 @@ _ROWS = (
     (11, "SCOTLAND", "RENT_FROM_COUNCIL", "S14000001", "frs", 0.0, 1.0),
 )
 _ENGLAND_WALES_OWNERS = (1, 2, 4, 5, 6, 7)
+#: The invented rows' IMD decile, unless a test gives them others.
+_DECILE = 4
 
 
 def _msoa_of(constituency: str) -> object:
@@ -112,7 +128,7 @@ def _msoa_of(constituency: str) -> object:
 
 
 def _household(
-    rows=_ROWS, *, band=None, observed=None
+    rows=_ROWS, *, band=None, observed=None, decile=None
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     household = pd.DataFrame(
         {
@@ -126,6 +142,11 @@ def _household(
                 np.ones(len(rows), dtype=bool)
                 if observed is None
                 else np.asarray(observed, dtype=bool)
+            ),
+            "imd_decile": (
+                np.full(len(rows), _DECILE, dtype=np.int64)
+                if decile is None
+                else np.asarray(decile, dtype=np.int64)
             ),
             "household_support_channel": [row[4] for row in rows],
             "source_household_id": np.array([row[0] for row in rows], dtype=np.int64),
@@ -340,6 +361,7 @@ def test_a_home_at_the_knots_cap_comes_back_at_most_at_the_cap() -> None:
             "msoa_code": pd.array(["E02000001"] * 4, dtype="string"),
             "council_tax_band": ["D"] * 4,
             "council_tax_band_observed": np.ones(4, dtype=bool),
+            "imd_decile": np.full(4, _DECILE, dtype=np.int64),
             "source_household_id": np.arange(1, 5, dtype=np.int64),
         }
     )
@@ -413,6 +435,9 @@ def _random_households(n: int = 240, seed: int = 931):
             "household_support_channel": rng.choice(["frs", "spi"], n, p=[0.85, 0.15]),
             "council_tax_band": rng.choice(["B", "D", "F"], n),
             "council_tax_band_observed": rng.uniform(size=n) > 0.2,
+            # Every code the root writes, 0 (none observed) included, set
+            # without a draw so the generator's later draws stay as they were.
+            "imd_decile": (np.arange(n, dtype=np.int64) * 7) % 11,
             "source_household_id": np.arange(1, n + 1, dtype=np.int64) // 2,
             "household_clone_index": clone,
         }
@@ -549,8 +574,15 @@ def test_the_evidence_counts_rounded_sources_and_carries_no_value() -> None:
         "knots_level": "constituency",
         "regional_reference_sha256": _resources().regional_reference_sha256,
         "ranking": {
-            "rank_basis": "weighted_slice_within_msoa_band_cell_and_clone",
+            "rank_basis": "weighted_slice_within_region_imd_decile_band_and_clone",
             "fallback_rank_basis": "weighted_slice_within_constituency_and_clone",
+        },
+        # No owner reads a cell, so the cell rank ranks no one.
+        "cell_rank": {
+            "groups": 0,
+            "ranked_sources": 0,
+            "sources_alone_in_group": 0,
+            "share_alone_in_group": 0,
         },
         "rank_basis_column": RANK_BASIS_COLUMN,
         "slice_point_column": SLICE_POINT_COLUMN,
@@ -658,6 +690,7 @@ def _area_rows() -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
             "msoa_code": pd.array(["E02000002"] * len(rows), dtype="string"),
             "council_tax_band": ["D"] * len(rows),
             "council_tax_band_observed": np.ones(len(rows), dtype=bool),
+            "imd_decile": np.full(len(rows), _DECILE, dtype=np.int64),
             "household_support_channel": [row[2] for row in rows],
             "source_household_id": np.array([row[1] for row in rows], dtype=np.int64),
             "household_clone_index": np.array([row[4] for row in rows], dtype=np.int64),
@@ -717,6 +750,7 @@ def test_a_row_of_zero_weight_carries_no_source_into_the_evidence() -> None:
             "msoa_code": pd.array(["E02000002"], dtype="string"),
             "council_tax_band": ["D"],
             "council_tax_band_observed": np.array([True]),
+            "imd_decile": np.array([_DECILE], dtype=np.int64),
             "household_support_channel": ["frs"],
             "source_household_id": np.array([4], dtype=np.int64),
             "household_clone_index": np.array([0], dtype=np.int64),
@@ -807,6 +841,29 @@ def test_missing_and_misaligned_inputs_are_refused_by_name() -> None:
         ahv.localise_area_home_values(
             household, weights, np.where(drawn > 0, np.inf, 0.0), resources=_resources()
         )
+    with pytest.raises(ValueError, match="imd_decile") as caught:
+        ahv.localise_area_home_values(
+            household.drop(columns=["imd_decile"]),
+            weights,
+            drawn,
+            resources=_resources(),
+        )
+    assert _no_data_digit(str(caught.value))
+    # The decile as the root writes it, or refused: a float column, a missing
+    # code and a code no decile is.
+    for decile in (
+        household["imd_decile"].astype(float),
+        pd.array([pd.NA, *household["imd_decile"].iloc[1:]], dtype="Int64"),
+        household["imd_decile"].where(household["household_id"] != 2, 11),
+    ):
+        with pytest.raises(ValueError, match="imd_decile") as caught:
+            ahv.localise_area_home_values(
+                household.assign(imd_decile=decile),
+                weights,
+                drawn,
+                resources=_resources(),
+            )
+        assert _no_data_digit(str(caught.value))
 
 
 # --- The localiser on a frame --------------------------------------------------------
@@ -968,7 +1025,8 @@ def test_the_reviewed_operation_is_declarative() -> None:
         parameters["msoa_column"],
         parameters["band_column"],
         parameters["band_observed_column"],
-    ) == ("msoa_code", "council_tax_band", "council_tax_band_observed")
+        parameters["decile_column"],
+    ) == ("msoa_code", "council_tax_band", "council_tax_band_observed", "imd_decile")
     assert parameters["knots"] == ahv.KNOTS_RESOURCE
     assert parameters["regional_reference"] == UK_REGIONAL_LAND_VALUES_RESOURCE
     assert parameters["knots_level"] == "constituency"
@@ -1577,10 +1635,50 @@ def _cell_keys(household: pd.DataFrame) -> np.ndarray:
     return np.char.add(np.char.add(text("msoa_code"), "|"), text("council_tax_band"))
 
 
+def _draw_cells(household: pd.DataFrame, reads_cell: np.ndarray) -> np.ndarray:
+    """Each cell reader's area draw cell, read off the draw's own inputs
+    (``uk_draw_inputs``): its region, its decile input and its band input,
+    so the decile is missing on an SPI copy and where none is observed; ""
+    on every other row. The draw reads a copy off the support channel's
+    lineage, so the frame gains the copies' ordinals and invented geography
+    keys. Each label opens with "E", which ``owner_slice_uniforms`` ranks."""
+
+    copies = household["household_support_channel"].eq("spi").to_numpy(dtype=bool)
+    inputs = uk_draw_inputs(
+        household.assign(
+            **{
+                IDENTITY_COLUMN: pd.Series(
+                    [f"invented-key-{row}" for row in range(len(household))],
+                    index=household.index,
+                    dtype=pd.StringDtype(storage="python"),
+                ),
+                "household_support_clone_index": copies.astype(np.int64),
+            }
+        )
+    )
+
+    def text(column: str) -> list[str]:
+        return [
+            "" if pd.isna(value) else str(value) for value in inputs[column].tolist()
+        ]
+
+    labels = [
+        f"E|{region}|{decile}|{band}"
+        for region, decile, band in zip(
+            text(REGION_COLUMN),
+            text(DECILE_INPUT_COLUMN),
+            text(BAND_INPUT_COLUMN),
+            strict=True,
+        )
+    ]
+    return np.where(reads_cell, np.asarray(labels, dtype=object), "").astype(object)
+
+
 def _expected_on_cells(household, drawn, weights, resources, reads_cell):
     """The rows that read their cell, from the public helpers: the slice
-    uniform among the owners reading that cell in their clone, the cell's
-    knots read there on its own grid, divided by the region's factor."""
+    uniform among the owners reading a cell in their area draw cell
+    (:func:`_draw_cells`) and clone, their own cell's knots read there on its
+    grid, divided by the region's factor."""
 
     clone = (
         household["household_clone_index"].to_numpy(dtype=np.int64)
@@ -1589,7 +1687,7 @@ def _expected_on_cells(household, drawn, weights, resources, reads_cell):
     )
     rank, _ = owner_slice_uniforms(
         key=household["household_id"].astype(str).to_numpy(dtype=object),
-        cell=np.where(reads_cell, _cell_keys(household), "").astype(object),
+        cell=_draw_cells(household, reads_cell),
         stratum=clone,
         tenure_type=household["tenure_type"].to_numpy(),
         value=drawn,
@@ -1621,10 +1719,13 @@ def _expected_on_cells(household, drawn, weights, resources, reads_cell):
 
 def test_an_owner_reads_its_cells_knots_and_every_other_falls_back_to_v2() -> None:
     """The London owners of E02000002's band D and the North East owners of
-    E02000003's band D read their cell's knots at their slice of the cell;
-    the owner whose cell holds no owner-occupied home and the Welsh owner
-    whose cell the block lacks read their constituency as method v2 did, bit
-    for bit. Every other row keeps its draw."""
+    E02000003's band D read their cell's knots at their slice of their area
+    draw cell: the London survey owner and the London SPI copy, which the
+    draw reads no decile on, rank alone, and the two North East owners share
+    their region, decile and band. The owner whose cell holds no
+    owner-occupied home and the Welsh owner whose cell the block lacks read
+    their constituency as method v2 did, bit for bit. Every other row keeps
+    its draw."""
 
     household, drawn, weights = _household()
     resources = _cell_resources()
@@ -1676,15 +1777,24 @@ def test_an_owner_reads_its_cells_knots_and_every_other_falls_back_to_v2() -> No
     }
     assert evidence["cells_sha256"] == resources.cells_sha256
     assert evidence["ranking"] == {
-        "rank_basis": "weighted_slice_within_msoa_band_cell_and_clone",
+        "rank_basis": "weighted_slice_within_region_imd_decile_band_and_clone",
         "fallback_rank_basis": "weighted_slice_within_constituency_and_clone",
+    }
+    # Three groups: London's decile 4 and band D, London's band D without a
+    # decile (the SPI copy) and the North East's decile 4 and band D. Two
+    # sources rank alone and two share a group, so the share prints the band.
+    assert evidence["cell_rank"] == {
+        "groups": "3-9",
+        "ranked_sources": "3-9",
+        "sources_alone_in_group": "<3",
+        "share_alone_in_group": "<3",
     }
 
 
 def test_a_band_the_survey_did_not_give_reads_the_constituency() -> None:
     """An owner whose band is a placeholder (council_tax_band_observed false)
     reads its constituency even where its placeholder's cell exists, and the
-    owner left alone in the cell takes the whole cell's slice."""
+    owner left alone in its area draw cell takes the whole slice."""
 
     household, drawn, weights = _household(observed=[row[0] != 2 for row in _ROWS])
     resources = _cell_resources()
@@ -1732,9 +1842,9 @@ def test_an_spi_copy_uses_its_draw_regardless_of_its_parents_flag() -> None:
 
 
 def test_geographic_clone_zero_takes_the_one_clone_values_off_the_cells() -> None:
-    """Ranked within its cell and clone, geographic clone 0 of K clones takes
-    the one-clone frame's values off the cells too, whatever the other
-    clones draw and wherever they sit."""
+    """Ranked within its area draw cell and clone, geographic clone 0 of K
+    clones takes the one-clone frame's values off the cells too, whatever the
+    other clones draw and wherever they sit."""
 
     household, drawn, weights = _household(
         band=["F" if row[0] == 4 else "D" for row in _ROWS]
@@ -1801,7 +1911,8 @@ def test_a_home_at_its_cells_cap_comes_back_at_most_at_the_cap() -> None:
 
 def _cell_owner_rows(data, *, count, regions):
     """Invented households of ``regions``: owners and renters, some without a
-    home, on the toy MSOAs and bands, with draws that tie."""
+    home, on the toy MSOAs and bands and a few IMD deciles, the unobserved
+    code included, with draws that tie."""
 
     msoas = {
         "LONDON": (("E14000001", "E02000001"), ("E14000002", "E02000002")),
@@ -1810,7 +1921,7 @@ def _cell_owner_rows(data, *, count, regions):
         "SCOTLAND": (("S14000001", "S02000001"),),
         "NORTHERN_IRELAND": (("N05000001", None),),
     }
-    rows, msoa, band, observed, clone = [], [], [], [], []
+    rows, msoa, band, observed, decile, clone = [], [], [], [], [], []
     for index in range(count):
         region = data.draw(st.sampled_from(regions))
         seat, area = data.draw(st.sampled_from(msoas[region]))
@@ -1834,9 +1945,12 @@ def _cell_owner_rows(data, *, count, regions):
         msoa.append(pd.NA if area is None else area)
         band.append(data.draw(st.sampled_from(("B", "D", "F"))))
         observed.append(data.draw(st.booleans()) or data.draw(st.booleans()))
+        decile.append(data.draw(st.sampled_from((0, 1, 1, 10))))
         # The first row is clone 0's, so the clones run 0 to K - 1.
         clone.append(data.draw(st.sampled_from((0, 0, 1))) if index else 0)
-    household, drawn, weights = _household(tuple(rows), band=band, observed=observed)
+    household, drawn, weights = _household(
+        tuple(rows), band=band, observed=observed, decile=decile
+    )
     household["msoa_code"] = pd.array(msoa, dtype="string")
     household["household_clone_index"] = np.asarray(clone, dtype=np.int64)
     household["household_id"] = (
@@ -1851,11 +1965,13 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
     data,
 ) -> None:
     """Any invented households on the illustrative cells: each owner that
-    reads its cell lands, after the uprating, inside its cell's value range
-    and never above the cap; within a cell and clone a higher draw holds a
-    higher point and a higher point a value no lower; every row that is not
-    an England and Wales owner with a home keeps its draw bit for bit; and
-    the values, sources and evidence do not depend on the row order."""
+    reads its cell takes the slice point of its area draw cell and clone,
+    whichever MSOA it drew, and lands, after the uprating, inside its own
+    cell's value range and never above the cap; within an area draw cell and
+    clone a higher draw holds a higher point, and within a cell a higher
+    point holds a value no lower; every row that is not an England and Wales
+    owner with a home keeps its draw bit for bit; and the values, sources
+    and evidence do not depend on the row order."""
 
     household, drawn, weights = _cell_owner_rows(
         data,
@@ -1897,13 +2013,14 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
         assert uprated[row] <= _CAP
     clone = household["household_clone_index"].to_numpy()
     point = result.slice_point
+    groups = _draw_cells(household, reads_cell)
     for left in np.flatnonzero(reads_cell):
         for right in np.flatnonzero(reads_cell):
-            if keys[left] != keys[right] or clone[left] != clone[right]:
+            if clone[left] != clone[right]:
                 continue
-            if drawn[left] < drawn[right]:
+            if groups[left] == groups[right] and drawn[left] < drawn[right]:
                 assert point[left] < point[right]
-            if point[left] < point[right]:
+            if keys[left] == keys[right] and point[left] < point[right]:
                 assert uprated[left] <= uprated[right]
     in_england_wales = np.isin(
         household["region"].to_numpy(), list(ahv.FRS_REGION_TO_KNOTS_REGION)
@@ -1936,9 +2053,10 @@ def test_owners_read_inside_their_cell_in_rank_order_and_nothing_else_moves(
 )
 def test_owners_reproduce_the_stored_cell_mean_within_slice_error(data, count) -> None:
     """Owners of one cell whose weights add up to the cell's owner-occupied
-    homes (private count times owner share) hold, after the uprating, a
-    weighted mean within the stated tolerance of the cell's mean_value.
-    The illustrative population follows its piecewise-linear quantile curve.
+    homes (private count times owner share), and who make up their whole area
+    draw cell, hold, after the uprating, a weighted mean within the stated
+    tolerance of the cell's mean_value. The illustrative population follows
+    its piecewise-linear quantile curve.
 
     The tolerance: each owner's point lies inside its own slice of the cell's
     weight, and the knots never fall, so each owner's term is off its slice's
@@ -2009,6 +2127,153 @@ def test_owners_reproduce_the_stored_cell_mean_within_slice_error(data, count) -
     held = np.average(uprated, weights=weights)
     tolerance = weights.max() / owner_homes * (knots[-1] - knots[0])
     assert abs(held - target) <= tolerance + 1e-9 * target
+
+
+def test_an_owner_ranks_in_its_area_draw_cell_whichever_msoa_it_drew() -> None:
+    """The review's case (microcosm#2117): owners of one region, decile and
+    band rank together across the MSOAs they drew, so an owner alone in its
+    cell still takes the point its draw sets. Four London survey owners of
+    decile 4 and band D, two in each of two cells, hold the four quarters of
+    their group's weight in draw order. An owner of another decile ranks
+    alone and moves none of them; an SPI copy and an owner whose decile the
+    survey did not observe rank together, in their region and band, as the
+    area draw has them."""
+
+    rows = (
+        (31, "LONDON", "OWNED_OUTRIGHT", "E14000001", "frs", 100_000.0, 1.0),
+        (32, "LONDON", "OWNED_OUTRIGHT", "E14000001", "frs", 300_000.0, 1.0),
+        (33, "LONDON", "OWNED_OUTRIGHT", "E14000002", "frs", 200_000.0, 1.0),
+        (34, "LONDON", "OWNED_OUTRIGHT", "E14000002", "frs", 400_000.0, 1.0),
+        (35, "LONDON", "OWNED_OUTRIGHT", "E14000001", "frs", 250_000.0, 1.0),
+        (36, "LONDON", "OWNED_OUTRIGHT", "E14000002", "spi", 500_000.0, 1.0),
+        (37, "LONDON", "OWNED_OUTRIGHT", "E14000001", "frs", 150_000.0, 1.0),
+    )
+    household, drawn, weights = _household(rows, decile=[4, 4, 4, 4, 9, 4, 0])
+    resources = _cell_resources(owner_share={})
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    assert (result.source == 1).all()
+    point = dict(
+        zip(
+            household["household_id"].tolist(), result.slice_point.tolist(), strict=True
+        )
+    )
+    # In draw order 31, 33, 32 and 34: each holds its quarter of the group.
+    for row_id, quarter in ((31, 0), (33, 1), (32, 2), (34, 3)):
+        assert quarter / 4 <= point[row_id] < (quarter + 1) / 4
+    # The SPI copy's decile is not read, so it ranks with the owner of no
+    # observed decile: the higher draw takes the upper half.
+    assert 0.0 <= point[37] < 0.5 <= point[36] < 1.0
+    without = ahv.localise_area_home_values(
+        household.iloc[[0, 1, 2, 3, 5, 6]].reset_index(drop=True),
+        weights[[0, 1, 2, 3, 5, 6]],
+        drawn[[0, 1, 2, 3, 5, 6]],
+        resources=resources,
+    )
+    kept = np.asarray([0, 1, 2, 3, 5, 6])
+    assert (
+        _bits(without.slice_point).tolist() == _bits(result.slice_point[kept]).tolist()
+    )
+    assert result.evidence()["cell_rank"] == {
+        "groups": "3-9",
+        "ranked_sources": "3-9",
+        "sources_alone_in_group": "<3",
+        "share_alone_in_group": "<3",
+    }
+
+
+@settings(max_examples=60, deadline=None)
+@given(data=st.data())
+def test_the_cell_rank_receipt_counts_clone_zeros_groups_and_lone_sources(
+    data,
+) -> None:
+    """Any invented households on the illustrative cells: the receipt counts
+    the area draw cells clone 0's cell readers of positive weight rank in,
+    the distinct sources it ranks, and the sources with a row alone in its
+    group, rounded as receipt_counts rounds them; it gives the share alone
+    only where neither the sources alone nor those sharing a group print in
+    a band."""
+
+    household, drawn, weights = _cell_owner_rows(
+        data,
+        count=data.draw(st.integers(min_value=4, max_value=16)),
+        regions=sorted(_SEATS_BY_REGION),
+    )
+    if data.draw(st.booleans()):
+        weights = np.where(np.arange(len(weights)) % 3 == 0, 0.0, weights)
+    resources = _cell_resources()
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    reads_cell = result.source == 1
+    groups = _draw_cells(household, reads_cell)
+    ranked = (
+        reads_cell
+        & (household["household_clone_index"].to_numpy() == 0)
+        & (weights > 0)
+    )
+    labels, members = np.unique(groups[ranked].astype(str), return_counts=True)
+    alone = ranked & np.isin(groups.astype(str), labels[members == 1])
+    sources = household["source_household_id"].to_numpy()
+    ranked_sources = distinct_count(sources, ranked, weights)
+    alone_sources = distinct_count(sources, alone, weights)
+    sharing_sources = distinct_count(sources, ranked & ~alone, weights)
+    printed_alone = rounded_count(alone_sources)
+    given = (
+        alone_sources > 0
+        and not isinstance(printed_alone, str)
+        and not isinstance(rounded_count(sharing_sources), str)
+    )
+    assert result.evidence()["cell_rank"] == {
+        "groups": rounded_count(len(labels)),
+        "ranked_sources": rounded_count(ranked_sources),
+        "sources_alone_in_group": printed_alone,
+        "share_alone_in_group": (
+            floored_share(alone_sources / ranked_sources) if given else printed_alone
+        ),
+    }
+
+
+def test_the_cell_rank_gives_its_share_only_past_the_bands() -> None:
+    """Ten London owners rank alone, one in each decile of band D, and ten
+    share band F's decile 5: neither count prints in a band, so the receipt
+    gives the share alone, floored. With one owner fewer sharing, the
+    sharing count prints in a band, and the receipt prints the sources alone
+    in place of the share, so it narrows no banded count."""
+
+    rows = tuple(
+        (100 + index, "LONDON", "OWNED_OUTRIGHT", "E14000002", "frs", value, 1.0)
+        for index, value in enumerate(
+            [200_000.0 + 10_000.0 * index for index in range(20)]
+        )
+    )
+    band = ["D"] * 10 + ["F"] * 10
+    decile = list(range(1, 11)) + [5] * 10
+    household, drawn, weights = _household(rows, band=band, decile=decile)
+    resources = _cell_resources()
+    result = ahv.localise_area_home_values(
+        household, weights, drawn, resources=resources
+    )
+    assert (result.source == 1).all()
+    assert result.evidence()["cell_rank"] == {
+        "groups": 10,
+        "ranked_sources": 20,
+        "sources_alone_in_group": 10,
+        "share_alone_in_group": 0.5,
+    }
+    fewer = ahv.localise_area_home_values(
+        household.iloc[:-1].reset_index(drop=True),
+        weights[:-1],
+        drawn[:-1],
+        resources=resources,
+    )
+    assert fewer.evidence()["cell_rank"] == {
+        "groups": 10,
+        "ranked_sources": 20,
+        "sources_alone_in_group": 10,
+        "share_alone_in_group": 10,
+    }
 
 
 def test_a_moved_copy_reads_its_new_cell_and_a_copy_whose_key_held_keeps_its_home():

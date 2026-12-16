@@ -53,6 +53,7 @@ def test_e5_identity_receipt_is_stable_under_row_permutation() -> None:
                 "msoa_code": pd.array(["E02000001", "S02000001"]),
                 "council_tax_band": ["D", "D"],
                 "council_tax_band_observed": [True, True],
+                "imd_decile": [3, 0],
                 "source_household_id": [1, 2],
                 "main_residence_value": [100.0, 200.0],
                 "main_residence_value_rank_basis": [90.0, 200.0],

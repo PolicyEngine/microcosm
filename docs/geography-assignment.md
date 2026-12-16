@@ -302,11 +302,14 @@ order:
    - In `was_wealth`, each England and Wales owner with a positive drawn main
      residence reads its value off its (MSOA, council tax band) cell of the
      stock table when it has an observed FRS band or a drawn SPI band
-     and the cell holds owner-occupied homes. Otherwise it reads its
-     constituency's sale-price
-     distribution, at a keyed point inside its weighted slice of that key and
-     its geographic clone, and the chain's later wealth draws condition on it
-     (María's rulings of 6 and 17 November 2026; method v3, microcosm#1521,
+     and the cell holds owner-occupied homes. It reads at a keyed point
+     inside its weighted slice of the cell readers of its region, IMD decile
+     and band (the cell in which the area draw draws its area) and its
+     geographic clone. Otherwise it reads its constituency's sale-price
+     distribution, at a keyed point inside its weighted slice of that
+     constituency and its clone. The chain's later wealth draws condition on
+     the value (María's rulings of 6 and 17 November 2026 and her review of
+     microcosm#2117; method v3, microcosm#1521,
      [uk-home-value-key-1521.md](uk-home-value-key-1521.md)).
 9. `high_value_home_support` gives each copy it makes a place of its own, as
    another clone of its household would get (María's ruling of 25 November

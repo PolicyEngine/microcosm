@@ -110,10 +110,15 @@ def _toy_area_resources(regional_reference=None):
 def _with_toy_band_keys(household: pd.DataFrame) -> pd.DataFrame:
     """``household`` with the keys the area home values read first
     (microcosm#1521): each row's toy MSOA in its constituency's nation, band
-    D, observed. London owners read their illustrative cell and Welsh
-    owners fall back to constituency knots."""
+    D, observed, and, unless the table has one, an IMD decile for none
+    observed, which the cell rank reads. London owners read their
+    illustrative cell and Welsh owners fall back to constituency knots."""
 
     codes = household["constituency_code"].astype(object).to_numpy()
+    if "imd_decile" not in household.columns:
+        household = household.assign(
+            imd_decile=np.zeros(len(household), dtype=np.int64)
+        )
     return household.assign(
         msoa_code=pd.array(
             [

@@ -11701,6 +11701,7 @@
       "msoa_column",
       "band_column",
       "band_observed_column",
+      "decile_column",
       "knots",
       "knots_level",
       "constituency_column",
@@ -11755,6 +11756,9 @@
        "type": "string"
       },
       "band_observed_column": {
+       "type": "string"
+      },
+      "decile_column": {
        "type": "string"
       },
       "knots": {
