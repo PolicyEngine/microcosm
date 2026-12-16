@@ -114,7 +114,7 @@ The roster is clone-first (microcosm#931). The stages up to `frs_annual_income_s
 | Informed search, exact draw and refit (with `--dataset-households`) | `uk.full.size_search`, `uk.full.size_draw`, `uk.full.size_refit` |
 | Selected population (with `--dataset-households`) and installed calibrated weights | `uk.full.selected`, `uk.full.calibrated` |
 | Rotated local holdout (opt-in, `--rotated-holdout`; otherwise a recorded skip) and final gates/diagnostics | `uk.full.holdout`, `uk.full.gates.calibrated` |
-| Main-home land on the solved frame, its sidecar and a report-only seat comparison (microcosm#1521; see the [overlay's wiring](uk-household-land-overlay-1521.md#wiring-it-into-the-dense-build)) | `uk.full.household_land`, wherever the population carries the area home values' keyed point |
+| Main-home land on the solved frame, its sidecar and a report-only seat comparison (microcosm#1521; see [the leaf's notes](uk-household-land-leaf-1521.md)) | `uk.full.household_land`, wherever the population carries the area home values' keyed point |
 | Export contract, H5 readback and package inventory | `uk.full.export.prepare`, `uk.full.export.readback`, `uk.full.package` |
 | Gate, comparison and export evidence for certification | `uk.full.certification` |
 | National register, national problem and seam gates (`--release-role national`) | `uk.full.national_targets`, `uk.full.national_problem`, `uk.full.gates.calibrated` |
