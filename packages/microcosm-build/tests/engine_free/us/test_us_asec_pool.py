@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -309,7 +310,6 @@ def test_pool_refuses_mixed_hrhtype_coverage(raw_asec_source, years):
         ["9"],
         ["9.0"],
         ["9e0"],
-        pd.Series([9], dtype=object),
         pd.Series([9], dtype="string"),
     ],
 )
@@ -319,11 +319,25 @@ def test_pool_refuses_invalid_hrhtype_with_source_ids(raw_asec_source, kinds):
         pool_asec_sources([source])
 
 
-def test_pool_refuses_mixed_object_hrhtype(raw_asec_source):
-    source = raw_asec_source(2023, [107, 112], pd.Series([9, "1"], dtype=object))
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "1",
+        True,
+        np.bool_(True),
+        Decimal(2),
+        complex(2, 0),
+        np.timedelta64(2, "ns"),
+        pd.Timestamp(2),
+    ],
+)
+def test_pool_refuses_mixed_object_hrhtype(raw_asec_source, bad):
+    source = raw_asec_source(2023, [107, 112], pd.Series([9, bad], dtype=object))
     with pytest.raises(ValueError, match=r"2023.*HRHTYPE.*H_SEQ.*\[107, 112\]") as exc:
         pool_asec_sources([source])
     assert "dtype object" in str(exc.value)
+    assert f"type {type(bad).__name__}" in str(exc.value)
+    assert repr(bad) not in str(exc.value)
 
 
 def test_pool_reports_at_most_five_distinct_invalid_hrhtype_ids(raw_asec_source):
@@ -341,7 +355,7 @@ def test_pool_accepts_whole_float_hrhtype_as_int64(raw_asec_source):
     assert kinds.tolist() == [9]
 
 
-@pytest.mark.parametrize("dtype", ["Int64", "uint8", "float64"])
+@pytest.mark.parametrize("dtype", ["Int64", "uint8", "float64", "object"])
 def test_pool_normalizes_hrhtype_storage_to_int64(raw_asec_source, dtype):
     source = raw_asec_source(2024, [17, 23], pd.Series([1, 10], dtype=dtype))
     kinds = pool_asec_sources([source]).person["HRHTYPE"]

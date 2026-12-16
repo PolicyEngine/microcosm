@@ -95,7 +95,8 @@ import pandas as pd
 from .asec_household_type import (
     ASEC_HOUSEHOLD_KIND_COLUMN,
     ASEC_HOUSEHOLD_KIND_STORAGE,
-    valid_asec_household_kinds,
+    ASEC_HOUSEHOLD_KINDS,
+    invalid_household_kinds,
 )
 from .support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
@@ -337,35 +338,6 @@ def _household_arms(channel: pd.Series) -> pd.Series:
     return arm.astype(object)
 
 
-def _assert_acs_kind_storage(codes: pd.Series) -> None:
-    """Stacked pools pad integer codes with None, producing an object column."""
-    if codes.dtype == object:
-        # NumPy durations are instances of np.integer, and bool subclasses int.
-        invalid_type = next(
-            (
-                type(value).__name__
-                for value in codes.dropna()
-                if isinstance(value, (bool, np.bool_, np.timedelta64))
-                or not isinstance(value, (int, float, np.integer, np.floating))
-            ),
-            None,
-        )
-        _require(
-            invalid_type is None,
-            "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
-            f"ACS {ACS_HOUSEHOLD_KIND_COLUMN} requires real numbers in an "
-            f"object column. Found type {invalid_type}.",
-        )
-        return
-    _require(
-        pd.api.types.is_integer_dtype(codes.dtype)
-        or pd.api.types.is_float_dtype(codes.dtype),
-        "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
-        f"ACS {ACS_HOUSEHOLD_KIND_COLUMN} requires integer, floating-point or "
-        f"real-number object storage. Found dtype {codes.dtype}.",
-    )
-
-
 def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     """Validate the ACS record type and its confinement to the ACS arm."""
     acs = arm.eq(ACS_ARM).to_numpy()
@@ -389,13 +361,13 @@ def _household_kinds(household: pd.DataFrame, arm: pd.Series) -> pd.Series:
     )
     if acs.any():
         codes = raw[acs]
-        _assert_acs_kind_storage(codes)
-        unknown = ~codes.isin(ACS_HOUSEHOLD_KINDS)
+        unknown, storage = invalid_household_kinds(codes, ACS_HOUSEHOLD_KINDS)
         _require(
             not unknown.any(),
             "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
             f"{int(unknown.sum())} ACS household row(s) carry a missing or invalid "
-            f"{ACS_HOUSEHOLD_KIND_COLUMN} code. Expected one of {list(ACS_HOUSEHOLD_KINDS)}.",
+            f"{ACS_HOUSEHOLD_KIND_COLUMN} code (observed {storage}). "
+            f"Expected one of {list(ACS_HOUSEHOLD_KINDS)}.",
         )
         kind.iloc[acs] = codes.to_numpy(dtype=float)
     return kind
@@ -424,12 +396,14 @@ def _assert_asec_household_kinds(
         "SPM_UNIVERSE_OFF_ARM_HOUSEHOLD_KIND",
         f"{int(off_arm.sum())} non-ASEC household row(s) carry a {column} value.",
     )
-    unknown = asec & ~valid_asec_household_kinds(kind)
+    if not asec.any():
+        return
+    unknown, storage = invalid_household_kinds(kind[asec], ASEC_HOUSEHOLD_KINDS)
     _require(
         not unknown.any(),
         "SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND",
         f"{int(unknown.sum())} ASEC household row(s) lack a valid {column} code "
-        f"(observed dtype {kind.dtype}). {ASEC_HOUSEHOLD_KIND_STORAGE}",
+        f"(observed {storage}). {ASEC_HOUSEHOLD_KIND_STORAGE}",
     )
     if not household_ids.is_unique:
         counts = kind.groupby(
@@ -665,7 +639,9 @@ def classify_spm_universe(
 
     Args:
         household: The household table, carrying its provenance tag, ACS
-            ``TYPEHUGQ`` and optional ASEC ``HRHTYPE``.
+            ``TYPEHUGQ`` and optional ASEC ``HRHTYPE``. Both accept integer
+            and floating-point columns and object columns of Python or NumPy
+            integers or floats. Each code must equal an allowed integer exactly.
         person: The person table, carrying household and SPM-unit membership.
         unit_ids: The SPM unit ids to classify, in the order the caller wants
             the returned status.

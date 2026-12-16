@@ -911,16 +911,66 @@ def test_refuses_invalid_hrhtype_on_an_asec_household(kind):
         )
 
 
-def test_refuses_numeric_hrhtype_in_an_object_column():
+@pytest.mark.parametrize("dtype", ["object", "float64[pyarrow]"])
+def test_accepts_padded_floating_point_household_codes(dtype):
+    if dtype.endswith("[pyarrow]"):
+        pytest.importorskip("pyarrow")
     household, person, unit_ids = _tables(
-        [{"hid": 1, "unit": 1, "chan": _ASEC_CHANNEL, "spm_id": 11}]
+        [
+            {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL},
+            {"hid": 2, "unit": 2, "chan": _ASEC_CHANNEL, "spm_id": 21},
+        ]
     )
-    household["HRHTYPE"] = pd.Series([9], dtype=object)
+    household["TYPEHUGQ"] = pd.Series([np.float64(2), None], dtype=dtype)
+    household["HRHTYPE"] = pd.Series([None, np.float64(9)], dtype=dtype)
+    result = classify_spm_universe(
+        household=household, person=person, unit_ids=unit_ids
+    )
+    assert result.status.tolist() == [OUTSIDE, INCLUDED]
+
+
+@pytest.mark.parametrize("column", ["TYPEHUGQ", "HRHTYPE"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        True,
+        np.bool_(True),
+        Decimal(2),
+        np.timedelta64(2, "ns"),
+        "2",
+        complex(2, 0),
+        pd.Timestamp(2),
+        2.5,
+    ],
+)
+def test_refuses_invalid_second_household_code_in_object_storage(column, bad):
+    acs = column == "TYPEHUGQ"
+    household, person, unit_ids = _tables(
+        [
+            {"hid": 1, "unit": 1, "chan": _ACS_CHANNEL, "kind": 2},
+            {
+                "hid": 2,
+                "unit": 2,
+                "chan": _ACS_CHANNEL if acs else _ASEC_CHANNEL,
+                "spm_id": 21,
+            },
+            {"hid": 3, "unit": 3, "chan": _ASEC_CHANNEL, "spm_id": 31},
+        ]
+    )
+    household[column] = pd.Series(
+        [2, bad, None] if acs else [None, 9, bad], dtype=object
+    )
     with _refuses("SPM_UNIVERSE_UNKNOWN_HOUSEHOLD_KIND") as exc:
         classify_spm_universe(household=household, person=person, unit_ids=unit_ids)
-    assert "dtype object" in str(exc.value)
-    assert "all-null household HRHTYPE column of any dtype" in str(exc.value)
-    assert "person table may not carry HRHTYPE" in str(exc.value)
+    message = str(exc.value)
+    assert column in message
+    assert repr(bad) not in message
+    if not isinstance(bad, float):
+        assert f"type {type(bad).__name__}" in message
+    if not acs:
+        assert "dtype object" in message
+        assert "all-null household HRHTYPE column of any dtype" in message
+        assert "person table may not carry HRHTYPE" in message
 
 
 def test_refuses_hrhtype_on_an_acs_household():

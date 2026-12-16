@@ -40,7 +40,8 @@ from microcosm.build.us_runtime.asec_census_person_columns import (
 from microcosm.build.us_runtime.asec_household_type import (
     ASEC_HOUSEHOLD_KIND_COLUMN,
     ASEC_HOUSEHOLD_KIND_STORAGE,
-    valid_asec_household_kinds,
+    ASEC_HOUSEHOLD_KINDS,
+    invalid_household_kinds,
 )
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
@@ -120,6 +121,10 @@ def pool_asec_sources(
     anchor_year: int | None = None,
 ) -> PooledAsecSource:
     """Pool raw ASEC source years before unit construction.
+
+    When present, HRHTYPE accepts integer and floating-point columns and
+    object columns of Python or NumPy integers or floats. Validate exact
+    codes before converting them to int64.
 
     Shares are resolved at the weighted-person-population level. If no source
     declares shares, every year receives equal share. When ``anchor_year`` is
@@ -295,12 +300,12 @@ def _prepare_household_kinds(households: Mapping[int, pd.DataFrame]) -> None:
                 f"ASEC {year} household table has duplicate {column} columns."
             )
         kinds = household[column]
-        invalid = ~valid_asec_household_kinds(kinds)
+        invalid, storage = invalid_household_kinds(kinds, ASEC_HOUSEHOLD_KINDS)
         if invalid.any():
             ids = household.loc[invalid, "H_SEQ"].drop_duplicates().head(5).tolist()
             raise ValueError(
                 f"ASEC {year} {column} requires valid codes for H_SEQ {ids} "
-                f"(observed dtype {kinds.dtype}). {ASEC_HOUSEHOLD_KIND_STORAGE}"
+                f"(observed {storage}). {ASEC_HOUSEHOLD_KIND_STORAGE}"
             )
         counts = kinds.groupby(household["H_SEQ"], sort=False, dropna=False).nunique()
         conflicts = counts.index[counts > 1]

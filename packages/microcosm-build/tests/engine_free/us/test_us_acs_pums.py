@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -8,6 +9,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime import h5_io
 from microcosm.build.us_runtime.acs_bedrooms import prepare_acs_bedroom_donor
 from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
 from microcosm.build.us_runtime.acs_pums import (
@@ -32,7 +34,7 @@ from microcosm.build.us_runtime.spm_universe_source import (
     attach_spm_universe_status,
 )
 from microcosm.build.us_runtime.stacked_spine import assemble_stacked_spine
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
 
 
 def _write_csv_zip(
@@ -871,24 +873,13 @@ def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
     source, _ = build_acs_pums_unit_frame(_bedrooms_source(tmp_path, allocation=False))
     acs = map_acs_native_inputs(source).frame
     asec = _asec_shaped_frame().with_columns("person", SPM_ID=[11])
+    asec = asec.with_columns("household", HRHTYPE=[9])
     assert acs.table("household")["TYPEHUGQ"].dtype == np.int64
+    assert asec.table("household")["HRHTYPE"].dtype == np.int64
 
     local = with_optional_acs_spine(asec, acs)
-    stacked = assemble_stacked_spine(asec, acs, sample_fraction=1.0, sample_seed=42)
-    path = tmp_path / "stacked.h5"
-    write_nullable_us_h5(
-        stacked.frame,
-        path,
-        period=2024,
-        artifact_kind=US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
-    )
-    reloaded = load_legacy_calibrated_us_h5(path)
-
-    # Stacked assembly pads ASEC with None, while local pooling promotes to float.
     assert local.table("household")["TYPEHUGQ"].dtype == np.float64
-    kinds = reloaded.table("household")["TYPEHUGQ"]
-    assert kinds.dtype == object
-    assert kinds.tolist() == [2, 3, 1, 1, 1, None]
+    assert local.table("household")["HRHTYPE"].dtype == np.float64
     expected = attach_spm_universe_status(local).status
     assert expected.tolist() == [
         OUTSIDE,
@@ -898,7 +889,35 @@ def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
         INCLUDED,
         INCLUDED,
     ]
-    np.testing.assert_array_equal(attach_spm_universe_status(reloaded).status, expected)
+
+    def check_stack(frame: Frame) -> None:
+        # Each survey's integer column is padded with None on the other arm.
+        household = frame.table("household")
+        assert household["TYPEHUGQ"].dtype == object
+        assert household["HRHTYPE"].dtype == object
+        assert household["TYPEHUGQ"].tolist() == [2, 3, 1, 1, 1, None]
+        assert household["HRHTYPE"].tolist() == [None, None, None, None, None, 9]
+        np.testing.assert_array_equal(
+            attach_spm_universe_status(frame).status, expected
+        )
+
+    stacked = assemble_stacked_spine(asec, acs, sample_fraction=1.0, sample_seed=42)
+    check_stack(stacked.frame)
+    path = tmp_path / "stacked.h5"
+    write_nullable_us_h5(
+        stacked.frame,
+        path,
+        period=2024,
+        artifact_kind=US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
+    )
+    # The pool's own loader needs a publication receipt, which this synthetic
+    # stack lacks. Both loaders read tables through the same function.
+    for loader in (load_legacy_calibrated_us_h5, h5_io._load_us_multispine_pool):
+        assert (
+            inspect.getclosurevars(loader).globals["read_frame_table"]
+            is read_frame_table
+        )
+    check_stack(load_legacy_calibrated_us_h5(path))
 
 
 def test_build_acs_pums_unit_frame_canonicalizes_string_storage(

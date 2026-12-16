@@ -39,20 +39,19 @@ identify group quarters. Both belong to the CPS SPM sample.
 
 The classifier validates `HRHTYPE` separately from the SPM ruling. When the
 household column is present, each ASEC value must equal an integer from 1 to 10
-exactly, and every other row must be null. If the frame has ASEC households,
-`HRHTYPE` must have an integer or floating-point dtype. The pool and classifier
-reject text and boolean columns and numbers stored in an `object` column.
-On frames without ASEC households, the classifier accepts an all-null
-`HRHTYPE` household column of any dtype. It rejects `HRHTYPE` on the person
-table even when every value is null.
+exactly, and every other row must be null. Each ACS household must have a
+`TYPEHUGQ` code equal to 1, 2 or 3 exactly, with nulls on every other row.
+When a survey has no households in the frame, the classifier accepts an
+all-null household column for that survey's code in any dtype. It rejects
+`HRHTYPE` on the person table even when every value is null.
 
-Each ACS household must have a `TYPEHUGQ` code of 1, 2 or 3. The classifier
-accepts integer and floating-point columns, including nullable and Arrow
-types. It also accepts an `object` column when each ACS code is a Python or
-NumPy integer or floating-point number. Stacked pools use this storage
-because they pad the ASEC rows with `None`. Booleans, text, complex numbers,
-dates and durations cannot supply codes. Every non-ACS row must be null.
-On frames without ACS households, an all-null column of any dtype passes.
+The ASEC pool checks `HRHTYPE` and the classifier checks both codes using
+the same storage rule. Integer and floating-point columns pass, including
+NumPy, nullable and Arrow types. An `object` column also passes when every
+non-missing value is a Python or NumPy integer or float. Stacked pools use
+this storage because they pad each survey's code with `None` on the other
+survey's rows. Booleans, text, `Decimal` values, complex numbers, dates and
+durations cannot supply codes.
 
 `UNRESOLVED` is the engine's *absence* sentinel, not a producer value. A
 producer that cannot decide refuses.
