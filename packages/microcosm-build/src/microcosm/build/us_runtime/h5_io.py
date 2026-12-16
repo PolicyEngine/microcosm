@@ -66,6 +66,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    fragmentation_warnings_silenced,
     materialize_nullable_booleans_for_pytables,
     put_frame_table,
     read_frame_table,
@@ -1102,11 +1103,10 @@ def load_legacy_calibrated_us_h5(
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {
@@ -1333,11 +1333,10 @@ def load_legacy_calibrated_us_h5_columns(
             tables[entity] = with_unloaded_columns(
                 stored.read_table(entity, loaded), unloaded
             )
-        tables["household"] = tables["household"].copy()
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
-        frame = Frame(
+        frame = Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(household_weights, WeightKind.CALIBRATED)},
@@ -1365,7 +1364,11 @@ def _columns_of_the_whole_load(
     *,
     expected_sha256: str | None = None,
 ) -> Frame:
-    """The whole load, limited to the wanted columns afterwards."""
+    """The whole load, limited to the wanted columns afterwards.
+
+    The wanted columns are copied out of the whole load, so the frame holds
+    none of its arrays and they are freed when this returns.
+    """
 
     whole = load_legacy_calibrated_us_h5(path, expected_sha256=expected_sha256)
     tables = {}
@@ -1373,9 +1376,9 @@ def _columns_of_the_whole_load(
         table = whole.table(entity)
         loaded = _wanted_columns(table.columns, entity, columns, column_prefixes)
         tables[entity] = with_unloaded_columns(
-            table[loaded], set(table.columns) - set(loaded)
+            table[loaded].copy(), set(table.columns) - set(loaded)
         )
-    return Frame(tables, US_SCHEMA, {"household": whole.weights_for("household")})
+    return Frame.adopt(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
 
 class LegacyCalibratedUSH5Households:
@@ -1451,7 +1454,7 @@ class LegacyCalibratedUSH5Households:
                 .pop(_HOUSEHOLD_WEIGHT_COLUMN)
                 .to_numpy(dtype=np.float64)
             )
-            whole_structure = Frame(
+            whole_structure = Frame.adopt(
                 structure,
                 US_SCHEMA,
                 {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -4184,7 +4187,10 @@ def _export_table(frame: Frame, entity: str) -> pd.DataFrame:
     if entity != "household":
         return table
     household = table.copy(deep=False)
-    household["household_weight"] = frame.weights_for("household").values
+    # The household table keeps one block for each column the stages added,
+    # so pandas would warn that it is highly fragmented.
+    with fragmentation_warnings_silenced():
+        household["household_weight"] = frame.weights_for("household").values
     return household
 
 

@@ -48,7 +48,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -323,7 +327,7 @@ def derive_us_retirement_distributions_from_manifest(
             f"source column(s): {missing}."
         )
     output_by_code = _manifest_output_by_code(operation)
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     derived = _derived_outputs(result, output_by_code)
     preserved_puf_taxable_ira: np.ndarray | None = None
     puf_mask: np.ndarray | None = None
@@ -397,7 +401,7 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
             f"unexpected={unexpected}."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     if predictors != _PUF_PREDICTORS:
@@ -493,7 +497,7 @@ def impute_us_retirement_distributions_to_puf_support_from_manifest(
     )
     predictions = fitted.predict(test).clip(lower=0.0)
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     for column in _PUF_QRF_OUTPUT_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
     return result
@@ -619,6 +623,7 @@ def _retirement_distribution_surface_carries_signal(frame: Frame) -> bool:
     )
 
 
+@fragmentation_warnings_silenced()
 def with_us_retirement_distribution_inputs(
     frame: Frame,
     *,
@@ -646,7 +651,7 @@ def with_us_retirement_distribution_inputs(
     if not has_support_roles and _retirement_distribution_surface_carries_signal(frame):
         return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_roles:
         predictors = _person_retirement_distribution_predictors(frame)
@@ -673,16 +678,12 @@ def with_us_retirement_distribution_inputs(
                 f"person for {column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=np.float64)
+            for column in US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS
+        },
     )
 
 

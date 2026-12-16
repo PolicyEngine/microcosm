@@ -470,6 +470,10 @@ EXPECTED_HASHES = {
     # subclass and passes interpolation="linear" to predict. Imputed values
     # change by floating-point rounding, and wherever a leaf holds more rows
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
+    # The US runtime stage functions building their results with
+    # Frame.with_columns and Frame.replace_tables, in place of copying every
+    # table, move both again: the attested us_runtime modules' bytes change; no
+    # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
     # Calibration from stored target rows, a target_rows argument on solve's
@@ -484,8 +488,11 @@ EXPECTED_HASHES = {
     # Counting a head's own children within person_household_id, not PH_SEQ,
     # moves both again: scf_wealth's and scf_auto_loans' attested bytes change,
     # and so do their draws for households whose PH_SEQ repeats.
-    "seed_map": "5f17d9e0f74d0a5a8b242a519e45ce6435c5133af71ae55555e4da34d1634ce5",
-    "seed_protocol": "ec44865236775d292ea3ccf25f4d882e028b7b6df921f1b178320641b602ac70",
+    # microcosm#2040's positive_probability on the fitted regime-gated QRF in
+    # microcosm.fit.qrf, the gate probability its sign draw uses, which the UK
+    # TV licence level reads, moves both again; no draw changes.
+    "seed_map": '5a1463a88dadbfb22b6e923970088a27b1b28aeaeee800b77baa7da034d0abe0',
+    "seed_protocol": '6668557ce99945f6491846c757f7404301460878ad5b4182bf746986bff0ee30',
     "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

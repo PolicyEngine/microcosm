@@ -850,6 +850,78 @@ def test_a_us_build_with_another_dataset_name_is_refused(tmp_path: Path) -> None
         loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
 
 
+#: The one US compatibility recertification published (2026-11-15). Microcosm
+#: no longer makes or publishes them; the published one still loads by name.
+PUBLISHED_RECERTIFICATION = "populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9"
+#: The newer policyengine-us its wider claim names.
+RECERTIFIED_MODEL_VERSION = "1.800.0"
+
+
+def _us_hub_with_a_recertification(tmp_path: Path) -> FakeHubDownload:
+    """The US national release: its current build, and a published
+    compatibility recertification of it whose claim adds a newer
+    policyengine-us, in a folder of its own with its own copy of the H5."""
+    hub = _build_folder_hub(
+        tmp_path,
+        manifest=_us_build_folder_manifest(),
+        record=_releases_record(
+            US_NATIONAL_RELEASE_ID,
+            current=RELEASE_ID,
+            builds={RELEASE_ID: False, PUBLISHED_RECERTIFICATION: False},
+        ),
+        artifact_content=US_DATASET_BYTES,
+        repo_id=US_REPO_ID,
+    )
+    manifest = {
+        **_us_build_folder_manifest(),
+        "build": PUBLISHED_RECERTIFICATION,
+        "release_type": "compatibility_recertification",
+    }
+    manifest["compatible_model_packages"] = [
+        *manifest["compatible_model_packages"],
+        {
+            "name": "policyengine-us",
+            "specifier": f"=={RECERTIFIED_MODEL_VERSION}",
+            "basis": "publisher_claim",
+        },
+    ]
+    folder = f"releases/{US_NATIONAL_RELEASE_ID}/{PUBLISHED_RECERTIFICATION}"
+    hub._add(
+        tmp_path,
+        US_REPO_ID,
+        f"{folder}/release_manifest.json",
+        None,
+        json.dumps(manifest).encode(),
+    )
+    hub._add(
+        tmp_path, US_REPO_ID, f"{folder}/microcosm_us_2024.h5", None, US_DATASET_BYTES
+    )
+    return hub
+
+
+def test_published_recertification_loads_by_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A published compatibility recertification loads when ``build=`` names
+    it, under the newer policyengine-us its claim adds, and is never chosen
+    when no build is named. The loader has no recertification-specific code,
+    so this passes before and after Microcosm stopped making them; it guards
+    that removing them left loading alone."""
+    hub = _us_hub_with_a_recertification(tmp_path)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hub)
+    constructed = _patch_engine(monkeypatch, model_version=RECERTIFIED_MODEL_VERSION)
+
+    dataset = load("us", 2024, build=PUBLISHED_RECERTIFICATION)
+
+    folder = f"releases/{US_NATIONAL_RELEASE_ID}/{PUBLISHED_RECERTIFICATION}"
+    assert dataset.file_path == constructed[0]
+    assert Path(dataset.file_path).read_bytes() == US_DATASET_BYTES
+    assert hub.calls[-1] == (US_REPO_ID, f"{folder}/microcosm_us_2024.h5", None)
+
+    unnamed = loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
+    assert unnamed.build == RELEASE_ID
+
+
 def test_a_build_pin_is_refused_in_a_repository_without_releases_json(
     tmp_path: Path,
 ) -> None:

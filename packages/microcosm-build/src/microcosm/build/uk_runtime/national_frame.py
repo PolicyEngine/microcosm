@@ -833,6 +833,10 @@ UK_RELEASE_EXPORT_DROPPED_COLUMNS: Mapping[str, tuple[str, ...]] = {
         # council-tax predictor reads. They are no engine inputs.
         "council_tax_bill_provenance",
         "council_tax_frs_bill",
+        # The LCFS licence gate's probability that each household pays for a
+        # licence, which lcfs_consumption stores and tv_licence_holding draws
+        # the TV licence inputs from (microcosm#2040). It is no engine input.
+        "tv_licence_holding_probability",
     ),
 }
 

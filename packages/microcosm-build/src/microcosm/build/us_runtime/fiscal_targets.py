@@ -112,9 +112,7 @@ from microcosm.calibrate import (
     calibration_variable_label,
 )
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
-from microcosm.data.compatibility_recertification import (
-    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
-)
+from microcosm.data.us_engine_variables import SOI_NET_INCOME_LESS_LOSS_VARIABLES
 
 __all__ = [
     "US_FISCAL_MACRO_REALISM_BANDS",
@@ -134,6 +132,7 @@ __all__ = [
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
+    "SOI_DIFFERENCE_CONCEPTS",
     "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
     "SOI_VARIABLE_MAP",
     "UnregisteredSoiNetIncomeLessLossFamilyError",
@@ -147,6 +146,7 @@ __all__ = [
     "compile_us_fiscal_target_registry",
     "is_us_state_age_band_fact",
     "require_complete_us_s1501_attainment_cells",
+    "soi_difference_concept_values",
     "us_fiscal_target_exclusion_receipt",
     "us_state_age_band_population_totals",
 ]
@@ -209,6 +209,39 @@ SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
 _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = us_fiscal_target_register(
     "soi_base_variable_overrides"
 )
+
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_difference_concepts``),
+#: with the notes on its entries: SOI concepts that no single locked
+#: PolicyEngine-US variable carries, each as ``(minuend, subtrahend)``. A tax
+#: unit's value is :func:`soi_difference_concept_values` of the two, which the
+#: release tool (``tools/build_us_fiscal_refresh_release.py``) materializes. A
+#: concept here is never also a ``SOI_VARIABLE_MAP`` key (microcosm#1539).
+SOI_DIFFERENCE_CONCEPTS: dict[str, tuple[str, str]] = us_fiscal_target_register(
+    "soi_difference_concepts"
+)
+
+
+def soi_difference_concept_values(minuend, subtrahend):
+    """A ``SOI_DIFFERENCE_CONCEPTS`` concept per tax unit.
+
+    The value is ``minuend - subtrahend`` floored at zero and rounded half up
+    to whole dollars, as Form 1040 computes line 22 from lines 18 and 21 and
+    lets filers round. Both arguments hold one value per tax unit, in the same
+    order. The release tool reads the result as every SOI column's value, so
+    a returns row counts a unit exactly when its rounded value reaches $1.
+    """
+
+    import numpy as np
+
+    minuend = np.asarray(minuend, dtype=np.float64)
+    subtrahend = np.asarray(subtrahend, dtype=np.float64)
+    if minuend.shape != subtrahend.shape:
+        raise ValueError(
+            "A SOI difference concept takes one minuend and one subtrahend value "
+            f"per tax unit; got shapes {minuend.shape} and {subtrahend.shape}."
+        )
+    return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
+
 
 #: The return line each net-income-(less-loss) concept reports, stamped on its
 #: specs as ``soi_source_concept``.
@@ -5011,6 +5044,8 @@ def _soi_display_variable(variable: str) -> str:
 def _soi_base_variables(variable: str) -> tuple[str, ...]:
     if variable == "count":
         return ()
+    if variable in SOI_DIFFERENCE_CONCEPTS:
+        return SOI_DIFFERENCE_CONCEPTS[variable]
     return _SOI_BASE_VARIABLE_OVERRIDES.get(variable, (SOI_VARIABLE_MAP[variable],))
 
 
@@ -6175,11 +6210,14 @@ def _state_agi_top_tail_requirements() -> tuple[TargetCoverageRequirement, ...]:
 US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = (
     TargetCoverageRequirement(
         requirement_id="federal_income_tax_total",
-        label="Federal individual income tax return liability total",
+        label=(
+            "Federal income tax after nonrefundable credits (Form 1040 line 22) total"
+        ),
         accepted_families=("irs_soi",),
         required_metadata=(("target_role", "federal_income_tax_total"),),
         notes=(
-            "Must be the IRS SOI return-level income tax liability total. "
+            "Must be the IRS SOI return-level total of income tax after "
+            "nonrefundable credits (Form 1040 line 22, column A06500). "
             "CBO individual income tax receipts are macro cash receipts and "
             "remain reference diagnostics, not hard return-level calibration "
             "targets."

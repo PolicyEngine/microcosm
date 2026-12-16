@@ -9,7 +9,7 @@ countries:
 | --- | --- | --- | --- |
 | 1. The build and its checks | Builds the dataset, then certifies it: runs every data check and writes the certification record and the release directory | the country's builder, then `tools/certify_build.py <build folder>` | Microcosm |
 | 2. Upload and promotion | Checks the release directory against the release contract, runs a basic simulation, hands the build to the emitter, and later makes it the release's current build | `microcosm-publish-release-build`, and `microcosm-promote-release-build` | Microcosm and the emitter |
-| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `certify-data` (for the UK, through `tools/certify_uk_cut_in_policyengine_py.py`) | policyengine.py |
+| 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `scripts/bundle.py certify-build`, from a policyengine.py checkout | policyengine.py |
 
 Step 1 runs every data check. For a build it certified, step 2 checks only
 that the files are complete and unchanged and that the build loads and
@@ -232,7 +232,7 @@ approval is what admits a builder to the licensed inputs.
 | Input | Hosted at | Pinned by |
 | --- | --- | --- |
 | FRS 2024-25 (14 tabs) | `policyengine/policyengine-uk-data-private` `frs_2024_25.zip` (gated) | each member's digest |
-| SPI 2022-23, WAS round 8, ETB 1977-2024 | the same repository's `spi_2022_23.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
+| SPI 2023-24, WAS round 8, ETB 1977-2024 | the same repository's `spi_2023_24.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
 | HMRC personal incomes ODS | the gov.uk address in `source_stages.json` | its digest |
 | Chronicle UK consumer artifact (about 8 GB) | `policyengine/microcosm-uk-build-inputs` `chronicle-uk/<the feed's source commit>/` | both digests in `chronicle_feed.json`; each new pin needs its artifact hosted ([Rebuilding the Chronicle artifact](#rebuilding-the-chronicle-artifact)) |
 | NTS 2002-2024 (6 tabs) | `policyengine-uk-data-private` `nts_2002_24.zip` | revision and archive digest in `tools/uk_cut_inputs.json` |
@@ -422,22 +422,30 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh`. It runs the base,
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
-   before the build. The dry run grades every data-dependent register at
-   base weights: exit 0 (clean) or 2 (at risk only) passes, and exit 1, a
-   certain failure, stops the run with `ROUTE_A_FAILED`. Beside each check it
-   runs the same check from `gates.json` and records every difference in a
-   comparison file (`gate_battery_shadow/`); that comparison never stops a
-   run. A check whose stage the build doesn't run is recorded as not run, so
-   it is observed: the CPS educational-attainment entry
-   (`us_national_cps_educational_attainment`), for one, without
+   before the build. The base's checks are the ones `gates.json` declares
+   for it, which the gate battery decides: a check that blocks stops the
+   base before it writes, and the battery's report is in
+   `base-out/gate_battery/`. The dry run grades every data-dependent
+   register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
+   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. Beside
+   each of its checks it runs the same check from `gates.json` and records
+   every difference in a comparison file (`gate_battery_shadow/`); that
+   comparison never stops a run. A check whose stage the build doesn't run
+   is recorded as not run, so it is observed: the CPS educational-attainment
+   entry (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
-   `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, and the two
-   comparisons in `base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json`
-   and `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
-   Go on when the dry run passed and neither comparison records a
-   difference, an error or (before the solve) an unobserved check; otherwise
-   send the evidence (below) to the release's owner and wait. The script in
+   `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, the base's
+   battery report in `base-out/gate_battery/us_base.gate_battery_report.json`,
+   and the dry run's comparison in
+   `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
+   Go on when the dry run passed, the base's report says `shippable`, and
+   the comparison records no difference, error or (before the solve)
+   unobserved check; otherwise send the evidence (below) to the release's
+   owner and wait. A failure an allow flag waived still ships: the report
+   records it `failed` and lists its entry under `waivers`, so `shippable`
+   beside a waiver is expected. The driver passes the base no allow flag,
+   so a base it builds lists none. The script in
    [Reading the quick check](#reading-the-quick-check) applies these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
@@ -477,10 +485,13 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
 
 Run this from the checkout at `COMMIT`. It
 prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
-comparison must be a finished run's: completed, no verdict difference, and no
-difference, error or unobserved check. The dry run's is a run that stops on
-purpose: no difference or error, `preflight` and `assembled` among its
-recorded phases, and no check of those two phases unobserved.
+battery report must be shippable and not blocked. A failure an allow flag
+waived is recorded `failed`, listed under the report's `waivers`, and still
+ships, so the script prints each waived entry with its status and does not
+count it as a problem. The dry run's comparison is
+a run that stops on purpose: no difference or error, `preflight` and
+`assembled` among its recorded phases, and no check of those two phases
+unobserved.
 
 ```bash
 ( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
@@ -503,12 +514,10 @@ accepted = Path("release-dry-run-sup/ACCEPTED")
 verdict = accepted.read_text().split()[0] if accepted.exists() else "not accepted"
 if verdict not in ("returncode=0", "returncode=2"):
     problems.append(f"the dry run of the build's checks: {verdict}")
-base = read("base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json")
-if base and (base.get("run_completed") is not True or base.get("verdict_difference")):
-    problems.append("base shadow: the run did not complete, or it records a verdict difference")
-for key in ("differences", "shadow_errors", "not_observed"):
-    if base.get(key):
-        problems.append(f"base shadow {key}: {base[key]}")
+base = read("base-out/gate_battery/us_base.gate_battery_report.json")
+if base and (base.get("shippable") is not True or base.get("blocked_at_phase") is not None):
+    problems.append(f"base gate battery: not shippable (blocked at {base.get('blocked_at_phase')})")
+waived = base.get("waivers") or {}
 dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json")
 for key in ("differences", "shadow_errors"):
     if dry.get(key):
@@ -523,6 +532,9 @@ unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) i
 if unseen:
     problems.append(f"dry run shadow, not observed before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
+for entry, flags in sorted(waived.items()):
+    status = base.get("gates", {}).get(entry, {}).get("status")
+    print(f"base gate battery: {entry} is {status}, waived by {' '.join(flags)}")
 if problems:
     print("QUICK CHECK FOUND:\n- " + "\n- ".join(problems))
     print("Send the evidence and wait for the release's owner before the build.")
@@ -667,8 +679,10 @@ data check: certification ran them, and the build manifest's `build_checks`
 record says so. Upload still runs the full release contract, data checks
 included, for a build without that record (an older build, or a US build
 whose certification refused at its final checks), for a UK dense (local-area) build,
-and for a US source enrichment or compatibility recertification
-([the release contract](release-contract.md)).
+and for a US source enrichment ([the release contract](release-contract.md)).
+Upload refuses a US compatibility recertification before any check: Microcosm
+no longer publishes them
+([the recertification page](us-compatibility-recertification.md)).
 
 ```bash
 # check the release contract, run the simulation and list what would be
@@ -701,7 +715,8 @@ The UK builder's `--publish` uploads from the build's own commit.
 contract lists every refusal in order, in
 [Step 2](release-contract.md#step-2-upload-and-promotion)):
 
-1. The build is not a smoke run's output; for a build without a
+1. The build is not a US compatibility recertification; it is not a smoke
+   run's output; for a build without a
    `build_checks` record, its reform validation is complete and its
    progress uploads arrived, unless overridden; and neither
    `HF_HUB_OFFLINE` nor `TRANSFORMERS_OFFLINE` is set.
@@ -715,16 +730,14 @@ contract lists every refusal in order, in
    and the build manifest agree, the certification record matches the
    release, the build and the dataset, every listed file's bytes match its
    SHA-256, and the repository is the one the release manifest names.
-5. For a compatibility recertification, that its parent build is published;
-   for an annual build, that its base build is published.
+5. For an annual build, that its base build is published.
 6. A basic simulation (`microcosm.build.release_simulation`) of each of the
    build's dataset files (each projected year's file for an annual build):
    a baseline for the year the file stores, on 2,000 households drawn at
    random with a seed fixed in the code, their weights scaled to the file's
    total weight. It runs in a throwaway `uv` environment with the model
    package, policyengine-core and Python (major and minor) versions the
-   build records; a compatibility recertification uses the versions its
-   loader receipt tested. It computes the weighted totals of
+   build records. It computes the weighted totals of
    `household_net_income` and `income_tax`, plus `universal_credit`,
    `child_benefit`, `state_pension`, `pension_credit` and `housing_benefit`
    for the UK, and `snap`, `ssi`, `eitc`, `refundable_ctc` and
@@ -785,77 +798,36 @@ certification, both options are refused.
 ## Step 3: .py's certification
 
 policyengine.py serves a build only once its bundle pins it. That pin is a
-pull request in PolicyEngine/policyengine.py, made by policyengine.py's own
-`certify-data`, which checks that the published build loads and runs under
-the bundle's model and core versions. This step belongs to policyengine.py
-and checks compatibility only; it does not check the data again. A build need
-not be current to be pinned: the certificate pins one build, read from its
-folder at the Hugging Face commit that published it
+pull request in PolicyEngine/policyengine.py that certifies the published
+build for the bundle's model and core versions. This step belongs to
+policyengine.py and checks compatibility only; it does not check the data
+again. A build need not be current to be pinned: the certificate pins one
+build, read from its folder at the Hugging Face commit that published it
 (`hf://dataset/<repository>@<commit>/releases/<release>/<build>/release_manifest.json`).
 
-**US.** Run policyengine.py's `certify-data` from a policyengine.py checkout,
-as policyengine.py's own docs describe. Microcosm has no helper for it.
-
-**UK.** `tools/certify_uk_cut_in_policyengine_py.py` does the mechanical part
-on a new branch from policyengine.py's `main`:
+Both countries are certified the same way, with policyengine.py's
+`scripts/bundle.py certify-build`, run from a policyengine.py checkout. It
+checks each build not made with the model version it certifies for (by
+default the national build's own) against that version, certifies the
+national build with its regional route through `certify-data`,
+regenerates everything derived from the bundle and, with
+`--push --open-pr`, opens a draft pull request; it never merges or
+releases:
 
 ```bash
-uv run --no-sync python tools/certify_uk_cut_in_policyengine_py.py \
-  --national-build uk-frs-calibration-attempt-<ts>-<id> \
-  (--dense-build <local-area build> | --keep-regional-release | --area-coded-national-uri <uri> | --drop-regional-release) \
-  --pepy-repo <your clone of PolicyEngine/policyengine.py> \
-  [--national-data-commit <commit>] [--dense-data-commit <commit>] \
-  [--max-load1 <load>] [--min-free-gb <GB>] [--push --open-pr]
+python scripts/bundle.py certify-build --country <us|uk> \
+  --national-build <national build> \
+  --local-area-build <local-area build> \
+  --push --open-pr
 ```
 
-Builds are named as `releases.json` names them: the national build in
-`microcosm-uk-2024-25-national` and the local-area build in
-`microcosm-uk-2024-25-dense`. Each build is certified from its folder at the
-commit that published it, which the script asks the Hub for: the last commit
-of the build's `release_manifest.json` on `main`, since a build folder never
-changes. To pin another commit that holds the folder, such as the `commit`
-that `microcosm-publish-release-build` printed, pass `--national-data-commit`
-or `--dense-data-commit`: a full 40-character commit in `main`'s history.
-`--keep-regional-release` reads the local-area build at the folder and commit
-the current bundle pins. `--resume-worktree` continues an earlier attempt's
-worktree, and refuses one whose modified bundle pins another national commit
-or routes regions elsewhere than this run would (including nowhere), because
-the first attempt's rewrite already moved the constants to its own builds.
-The policyengine.py base (`--base-ref`) must read
-builds in their own folders (`read_build_folder`, policyengine.py#683); a base
-without it refuses before anything is downloaded.
-
-Each heavy step first checks the host: 55 GB of free disk by default
-(`--min-free-gb`), and no load limit unless `--max-load1` sets one.
-
-Before writing anything, it refuses:
-
-- a build another writer is already certifying: an open pull request that
-  names the build, or any open pull request or branch whose name contains
-  `certify-uk-<id>`. If it cannot read either listing, it refuses;
-- a build that `releases.json` at `main`, downloaded afresh, does not list or
-  has withdrawn;
-- a manifest that names another release or build;
-- a local-area build made with another policyengine-uk, naming the routes
-  ([UK local-area builds](#uk-local-area-builds)), and a kept local-area
-  release in `populace-uk-private` that is not a build in its own folder.
-
-Then it runs, in order: `certify-data` at the national build's own model,
-with each build's folder manifest at its commit (the certificate follows the
-bundle's shared core pin, `core_binding: bundle_pin`; `--core-version` binds
-it to one core instead); `uv lock` and `release_lock.py`;
-`generate --include-tros`; policyengine.py's certified-constant rewrite plus
-the local-area build's name and commit; the household snapshots;
-`check --published-spm --include-tros --strict-tros`; the Universal Credit
-floor; and the tests. It commits, and pushes and opens a draft pull request
-only when asked. The pull request body lists what needs a person: the
-Universal Credit floor acceptance, any dataset overlays certification
-dropped, warnings and failing tests.
-
-The commit and the pull request body credit only the git identity that
-commits. An agent session adds its own credit with
-`--co-author "Claude Opus 5.5 <noreply@anthropic.com>"` (repeatable) and
-`--pr-body-footer "🤖 Generated with [Claude Code](https://claude.com/claude-code)"`.
+Builds are named as `releases.json` names them. For a new model release
+you usually run nothing: policyengine.py's scheduled workflow checks each
+country's newest model release twice a week and opens the pull request
+itself. The other regional routes and every option are in policyengine.py's
+[Certifying a build](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#certifying-a-build),
+[Regional routes](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#regional-routes) and
+[Microcosm certification runbook](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/runbooks/microcosm-certification.md).
 
 ## UK local-area builds
 
@@ -945,16 +917,15 @@ before a local-area build on that version exists. There are four routes:
    model, skipping stored columns the model no longer defines; inputs added
    since take their defaults in area runs, and the mismatch record lists
    them. National figures are unaffected, but an area breakdown of a reform
-   that works through any of those inputs would be wrong. Pass
-   `--accept-regional-model-mismatch "<who accepted it and why>"`,
-   `--audited-by "<who ran the audit>"` (it appears in policyengine.py's
-   public bundle) and at least one `--regional-limitation "<text>"` to
-   `tools/certify_uk_cut_in_policyengine_py.py`. It then downloads every
-   local-area H5 from the build's folder at its commit, checks its SHA-256,
-   runs policyengine.py's `scripts/audit_regional_input_surface.py` in the
-   certification worktree, and refuses evidence that is not relative to the
-   build (schema 2) or that drops a stored column. There is no override for
-   a dropped column. The audit and `certify-data` need `uv` and PyPI.
+   that works through any of those inputs would be wrong. `certify-build`
+   with `--keep-regional-release` (the local-area build the bundle routes
+   to now) or `--local-area-build <older build>` checks that build against
+   the model version first, so a recorded mismatch is needed only when that
+   check can't be run. The audit, and the `certify-data` options that record
+   the mismatch, are in policyengine.py's
+   [An older local-area build, on an accepted mismatch](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#an-older-local-area-build-on-an-accepted-mismatch).
+   Certification refuses any stored column the target model drops; there
+   is no override.
 3. **Drop routing.** The simulation service then cannot serve the UK
    default's constituency and local-authority runs.
 4. **An enhanced-FRS release that claims the version.** This needs a new

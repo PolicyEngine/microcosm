@@ -54,7 +54,8 @@ def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+    "missing",
+    ["files_return_for_aca_ptc", "would_file_taxes_voluntarily", *helpers.ACA_INPUTS],
 )
 def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     builder = _load_builder_module()
@@ -68,6 +69,35 @@ def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     _install_fake_engine(builder, monkeypatch, reform_specs=())
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         builder._materialize_target_frame_and_rows(frame, (_soi("returns", "count"),))
+
+
+def test_soi_filers_read_a_file_built_before_the_aca_price_response(
+    monkeypatch,
+) -> None:
+    """Certification scores the national release's current build, which can
+    predate the price response: with none of its inputs, the engine reads the
+    stored take-up flag. The check names the columns the take-up stage writes."""
+    from microcosm.build.us_runtime.aca_take_up import (
+        US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+    )
+    from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
+
+    assert ACA_PRICE_RESPONSE_INPUTS == US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    older = frame.replace_tables(
+        tax_unit=frame.table("tax_unit").drop(columns=[*ACA_PRICE_RESPONSE_INPUTS])
+    )
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    target = _soi("returns", "count")
+    now, before = (
+        _household_with_target_rows(
+            *builder._materialize_target_frame_and_rows(one, (target,))[:2]
+        )[target.measure]
+        for one in (frame, older)
+    )
+    assert now.gt(0).any()
+    pd.testing.assert_series_equal(now, before)
 
 
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
@@ -94,10 +124,8 @@ def test_batched_base_simulation_matches_unbatched_target_frame(
     for spec in _TARGETS:
         assert unbatched_household[spec.measure].to_numpy().any(), spec.measure
 
-    assert batched_rows.names == unbatched_rows.names
-    np.testing.assert_array_equal(
-        batched_rows.household_ids, unbatched_rows.household_ids
-    )
+    assert batched_rows.row_names == unbatched_rows.row_names
+    np.testing.assert_array_equal(batched_rows.record_ids, unbatched_rows.record_ids)
     for part in ("indptr", "indices", "data"):
         assert (
             getattr(batched_rows.matrix, part).tobytes()
@@ -763,8 +791,8 @@ def _load_through_cache(builder, frame, path, identity, commit):
 
 
 def _assert_same_rows(rows, expected) -> None:
-    assert rows.names == expected.names
-    assert rows.household_ids.tobytes() == expected.household_ids.tobytes()
+    assert rows.row_names == expected.row_names
+    assert rows.record_ids.tobytes() == expected.record_ids.tobytes()
     for attribute in ("data", "indices", "indptr"):
         assert getattr(rows.matrix, attribute).tobytes() == (
             getattr(expected.matrix, attribute).tobytes()
@@ -837,7 +865,7 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
     }
     for target_frame, target_rows in ((miss_frame, miss_rows), (hit_frame, hit_rows)):
         from_rows = build_constraint_matrix_from_rows(
-            target_frame, targets, builder._stored_target_rows(target_rows)
+            target_frame, targets, target_rows
         )
         assert from_rows.names == from_columns.names
         assert [(skip.target.name, skip.reason) for skip in from_rows.skipped] == [
@@ -1324,7 +1352,7 @@ def test_target_compilation_adds_no_household_column(monkeypatch, batch_size) ->
     )
 
     assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(
-        target_rows.names
+        target_rows.row_names
     )
     for entity in frame.entities:
         pd.testing.assert_frame_equal(
@@ -1353,8 +1381,8 @@ def test_target_rows_hold_every_computed_column_without_its_zeros(
     names = tuple(columns)
     assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(names)
     assert names[-1] == "jct_mock_credit"
-    assert target_rows.names == names
-    np.testing.assert_array_equal(target_rows.household_ids, household_ids)
+    assert target_rows.row_names == names
+    np.testing.assert_array_equal(target_rows.record_ids, household_ids)
     matrix = target_rows.matrix
     assert matrix.shape == (len(names), len(household_ids))
     assert matrix.data.dtype == np.float64
@@ -1378,8 +1406,8 @@ def test_target_rows_give_the_kernels_constraint_matrix(
     calibration kernel compiles from the computed columns: the same values,
     column indices and row offsets, bit for bit."""
 
-    from microcosm.build.us_runtime.target_rows import constraint_matrix_for_targets
     from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target_rows import constraint_matrix_for_targets
 
     builder = _load_builder_module()
     target_frame, target_rows, registry, _, computed = _materialize_recording_columns(
@@ -1461,7 +1489,7 @@ def test_rows_from_the_computed_columns_equal_the_rows_built_while_materializing
     """The computed columns, laid side by side, give the same rows as target
     compilation built batch by batch."""
 
-    from microcosm.build.us_runtime.target_rows import (
+    from microcosm.calibrate.target_rows import (
         target_rows_from_household_columns,
     )
 
@@ -1472,12 +1500,12 @@ def test_rows_from_the_computed_columns_equal_the_rows_built_while_materializing
 
     from_columns = target_rows_from_household_columns(
         computed.column_target_frame(target_frame).table("household"),
-        target_rows.names,
+        target_rows.row_names,
     )
 
-    assert "jct_mock_credit" in target_rows.names
-    assert from_columns.names == target_rows.names
-    np.testing.assert_array_equal(from_columns.household_ids, target_rows.household_ids)
+    assert "jct_mock_credit" in target_rows.row_names
+    assert from_columns.row_names == target_rows.row_names
+    np.testing.assert_array_equal(from_columns.record_ids, target_rows.record_ids)
     assert from_columns.matrix.indptr.tobytes() == target_rows.matrix.indptr.tobytes()
     assert from_columns.matrix.indices.tobytes() == target_rows.matrix.indices.tobytes()
     assert from_columns.matrix.data.tobytes() == target_rows.matrix.data.tobytes()

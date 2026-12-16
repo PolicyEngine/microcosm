@@ -250,11 +250,21 @@ def _load_state_frame(
     state_abbreviation: str,
     legacy_pe_flat_h5: bool,
 ) -> tuple[Any, dict[str, object]]:
+    from microcosm.data.us_engine_variables import SOI_FILER_INPUTS
+
     if legacy_pe_flat_h5:
         frame, layout_metadata = fiscal_scorer._load_legacy_pe_flat_frame(path)
+        fiscal_scorer._check_legacy_aca_inputs(layout_metadata, "filers")
     else:
         frame = release._load_frame(path)
         layout_metadata = {"layout": "populace_entity_h5"}
+    tax_units = frame.table("tax_unit")
+    for column in SOI_FILER_INPUTS:
+        if column not in tax_units.columns:
+            raise RuntimeError(
+                f"score_us_state_files.py scores filers only and requires {column} "
+                f"in the tax_unit table of {path}."
+            )
     tagged = _frame_with_state_stratum(frame, state_abbreviation)
     return tagged, {
         "state": state_abbreviation,
@@ -392,7 +402,7 @@ def score_state_files(
     result = score_targets(
         target_frame,
         registry.to_target_set(),
-        target_rows=release._stored_target_rows(target_rows),
+        target_rows=target_rows,
         target_loss_weights=release._fiscal_target_loss_weights(registry),
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={

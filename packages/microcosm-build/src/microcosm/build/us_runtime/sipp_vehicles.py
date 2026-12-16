@@ -887,16 +887,12 @@ def with_us_sipp_vehicle_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
     )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS:
-        tables["household"][column] = imputed[column].to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "household",
+        **{
+            column: imputed[column].to_numpy()
+            for column in US_SIPP_VEHICLE_OUTPUT_COLUMNS
+        },
     )
 
 
