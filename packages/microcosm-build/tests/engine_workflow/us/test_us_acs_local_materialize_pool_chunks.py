@@ -45,7 +45,7 @@ def test_pooled_chunks_give_the_serial_target_matrix_with_the_real_engine(
     assert [stat["households"] for stat in serial.chunk_stats] == list(chunk_sizes)
 
     def run(workers: int) -> dict:
-        chunk_directory = tmp_path / f"chunks-{workers}"
+        batch_parent = tmp_path / f"chunks-{workers}"
         materialized = module.materialize_chunked(
             _frame(),
             _specs(),
@@ -58,13 +58,13 @@ def test_pooled_chunks_give_the_serial_target_matrix_with_the_real_engine(
                 usable_cores=8,
                 batch_size=batch,
             ),
-            chunk_directory=chunk_directory,
+            batch_parent=batch_parent,
         )
         label = f"{workers} pool worker(s)"
         record = materialized.workers or {}
         assert record.get("mode") == "pooled", label
         assert record["pool"]["units_completed"] == len(chunk_sizes), label
-        assert not chunk_directory.exists(), label
+        assert not batch_parent.exists(), label
         assert [stat["households"] for stat in materialized.chunk_stats] == list(
             chunk_sizes
         ), label

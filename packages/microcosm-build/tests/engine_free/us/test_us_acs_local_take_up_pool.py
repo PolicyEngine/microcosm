@@ -6,17 +6,24 @@ Before materialize's chunks, ``_with_local_ssi_medicaid_take_up``
 ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor households, then
 over the ACS households. With materialize's worker plan each run writes its
 view's household batches to files, once per view, and runs them in workers
-of the shared pool (:mod:`microcosm.build.worker_pool`). These tests cover:
+of the shared pool (:mod:`microcosm.build.worker_pool`). Since tracker task
+3.1 · 4a the batches are household batch files
+(:class:`~microcosm.build.us_runtime.household_batch_files.HouseholdBatchFiles`)
+and each run's batches run in the national release tool's pooled runner
+(``_run_input_batches_in_pool``), whose workers are the national input runs'
+(``_InputRunWorker``). These tests cover:
 
 - how many workers each run plans, and their limits
   (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`);
 - the assignment file's bytes, its digest and the take-up columns of a pooled
   step against a serial step, at one, two and three workers;
-- that the batch files are written once per view, and that the Medicaid run
-  over the ACS households sees the SSI take-up the step assigned;
+- that each run's batches run in the national runner and its workers, and
+  that the Medicaid runs' units carry the SSI take-up cells;
+- that the batch files are written once per view, in a directory of their
+  own, and that the Medicaid run over the ACS households sees the SSI take-up
+  the step assigned;
 - that each worker runs only its own batches, and the step's process none;
-- the run records, a serial setting, a failing batch, and the batch files an
-  earlier run left;
+- the run records, a serial setting, a failing batch and a refused batch;
 - that new batches and worker starts wait for free memory, and a run held
   for it still gives the serial step's assignment;
 - that the national release tool's batch loops compute each batch with the
@@ -31,9 +38,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import re
-import threading
-import time
 from collections import Counter
 from pathlib import Path
 
@@ -41,19 +45,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime import local_take_up_pool
+from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFiles
 from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-    MaterializeChunkFiles,
     plan_local_materialize_workers,
 )
 from microcosm.build.us_runtime.local_take_up_pool import (
-    FootprintPeakSampler,
     LocalTakeUpWorkerPlan,
     plan_local_take_up_workers,
     take_up_worker_peak_bytes,
 )
-from microcosm.build.worker_pool import WorkerPoolUnitError
+from microcosm.build.us_runtime.target_compilation_pool import (
+    run_release_tool_unit,
+    start_release_tool_worker,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_local_take_up_pool import (
@@ -254,39 +259,6 @@ def test_the_printed_plan_says_whether_its_planned_peak_is_within_the_budget() -
         ), every_household
 
 
-def test_the_footprint_sampler_reads_while_entered_and_stops_its_thread(
-    monkeypatch,
-) -> None:
-    """It reads on entry, from its thread while the batch runs, and on exit;
-    its thread stops when the batch raises; with no reading it has no peak."""
-
-    readings = iter(range(1, 1_000_000))
-    monkeypatch.setattr(
-        local_take_up_pool, "process_memory_bytes", lambda _pid: next(readings)
-    )
-    with pytest.raises(RuntimeError, match="the batch failed"):
-        with FootprintPeakSampler(interval_seconds=0.01) as sampler:
-            deadline = time.monotonic() + 30
-            while sampler.peak_bytes < 3 and time.monotonic() < deadline:
-                time.sleep(0.01)
-            during = sampler.peak_bytes
-            raise RuntimeError("the batch failed")
-    # The entry reading is 1; the thread's readings came after it.
-    assert during >= 3
-    # Each reading is larger than the one before, so the exit reading, the
-    # last, is the peak.
-    assert sampler.peak_bytes > during
-    assert not [
-        thread
-        for thread in threading.enumerate()
-        if thread.name == "take-up-footprint-reader"
-    ]
-    monkeypatch.setattr(local_take_up_pool, "process_memory_bytes", lambda _pid: None)
-    with FootprintPeakSampler(interval_seconds=0.01) as unreadable:
-        time.sleep(0.05)
-    assert unreadable.peak_bytes is None
-
-
 def test_the_pool_starts_no_more_workers_than_batches_and_hands_on_the_lock_check(
     monkeypatch,
 ) -> None:
@@ -352,6 +324,18 @@ def test_new_batches_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
 #: ACS households in six.
 _HH_CHUNK = 100
 _DONOR_HOUSEHOLDS, _ACS_HOUSEHOLDS = 40, 600
+#: The national input run each variable's batches run as, and how the
+#: national runner names it in its lines.
+_RUNS = {
+    "uncapped_ssi": "december_ssi_amounts",
+    "is_medicaid_eligible": "medicaid_eligibility",
+}
+_RUN_LABELS = {
+    "uncapped_ssi": "December SSI",
+    "is_medicaid_eligible": "Medicaid eligibility",
+}
+#: The start of the name of each view's batch directory.
+_BATCH_DIRECTORY_PREFIX = "ssi_medicaid_take_up_batches"
 
 
 def _take_up_fixtures():
@@ -422,7 +406,7 @@ class _TakeUpRuns:
         *,
         label: str,
         workers=None,
-        batch_directory=None,
+        batch_parent=None,
         hh_chunk: int = _HH_CHUNK,
     ):
         """The step, with each process's stand-in engine log."""
@@ -437,20 +421,22 @@ class _TakeUpRuns:
             summary_path=self.tmp_path / "staging.summary.json",
             hh_chunk=hh_chunk,
             workers=workers,
-            batch_directory=batch_directory,
+            batch_parent=batch_parent,
             worker_setup=install_take_up_stand_in,
         )
         return result, receipt, engine_log(log_directory)
 
     def pooled(self, workers: int, *, label: str, hh_chunk: int = _HH_CHUNK):
-        batch_directory = self.tmp_path / f"batches-{label}"
+        # The step makes this parent for its batch directories, and removes
+        # both once it has run.
+        batch_parent = self.tmp_path / f"batches-{label}"
         result, receipt, engines = self.run(
             label=label,
             workers=_pooled_plan(str(workers)),
-            batch_directory=batch_directory,
+            batch_parent=batch_parent,
             hh_chunk=hh_chunk,
         )
-        assert not batch_directory.exists(), label
+        assert not batch_parent.exists(), label
         return result, receipt, engines
 
     def outputs(self, result, receipt, *, label: str) -> dict:
@@ -517,18 +503,26 @@ def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
     view, and every batch of every run runs once, in a worker."""
 
     runs = _TakeUpRuns(monkeypatch, tmp_path)
-    writes: list[int] = []
-    own_write = MaterializeChunkFiles.write.__func__
+    writes: list[tuple[Path, int]] = []
+    own_init = HouseholdBatchFiles.__init__
 
-    def counted_write(cls, directory, chunks):
-        files = own_write(cls, directory, chunks)
-        writes.append(len(files))
-        return files
+    def counted_init(self, directory, batches, **options):
+        own_init(self, directory, batches, **options)
+        writes.append((Path(directory), len(self)))
 
-    monkeypatch.setattr(MaterializeChunkFiles, "write", classmethod(counted_write))
+    monkeypatch.setattr(HouseholdBatchFiles, "__init__", counted_init)
     _result, _receipt, engines = runs.pooled(3, label="three")
 
-    assert writes == [1, _ACS_HOUSEHOLDS // _HH_CHUNK]
+    assert [count for _directory, count in writes] == [
+        1,
+        _ACS_HOUSEHOLDS // _HH_CHUNK,
+    ]
+    # Each view's files are in a directory of their own in the step's parent.
+    batch_parent = tmp_path / "batches-three"
+    assert len({directory for directory, _count in writes}) == 2
+    for directory, _count in writes:
+        assert directory.parent == batch_parent
+        assert directory.name.startswith(_BATCH_DIRECTORY_PREFIX)
     assert os.getpid() not in engines
     frame = runs.frame()
     household_ids = frame.table("household")["household_id"].to_numpy()
@@ -562,6 +556,90 @@ def test_each_view_is_written_once_and_each_worker_runs_only_its_batches(
     assert ran == expected
     # A worker is replaced after two batches.
     assert max(len(events) for events in engines.values()) <= 2
+
+
+def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
+    monkeypatch, tmp_path
+) -> None:
+    """Each run hands its written batch files and its units to the national
+    release tool's pooled runner, named as the national run of its variable;
+    the pool's workers are the national input runs' (``_InputRunWorker``),
+    built by the shared worker loader, and the local-area tool has no worker
+    of its own. The Medicaid runs, which read the files their view's SSI run
+    wrote, carry each batch's SSI take-up cells in their units' ``columns``,
+    in the batch's person order; the SSI runs carry none."""
+
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    release = runs.release
+    handed: list[tuple] = []
+    own_runner = release._run_input_batches_in_pool
+
+    def recorded_runner(files, units, place, **options):
+        handed.append((options["run"], len(files), [unit.columns for unit in units]))
+        return own_runner(files, units, place, **options)
+
+    monkeypatch.setattr(release, "_run_input_batches_in_pool", recorded_runner)
+    pools: list[dict] = []
+    own_pool = release.WorkerPool
+
+    def recorded_pool(settings, **options):
+        pools.append(options)
+        return own_pool(settings, **options)
+
+    monkeypatch.setattr(release, "WorkerPool", recorded_pool)
+    result, _receipt, _engines = runs.pooled(2, label="two")
+
+    variables = ["uncapped_ssi", "is_medicaid_eligible"] * 2
+    assert [run for run, _batches, _columns in handed] == [
+        _RUNS[variable] for variable in variables
+    ]
+    assert [batches for _run, batches, _columns in handed] == [1, 1, 6, 6]
+    for options in pools:
+        assert options["initializer"] is start_release_tool_worker
+        assert options["unit_function"] is run_release_tool_unit
+        assert options["initargs"][0] == release.__name__
+        assert options["initargs"][3] is install_take_up_stand_in
+        assert options["initargs"][4] == "_InputRunWorker"
+    assert [options["initargs"][6] for options in pools] == [
+        _RUNS[variable] for variable in variables
+    ]
+    assert not hasattr(runs.module, "_TakeUpEngineWorker")
+
+    person = result.table("person")
+    household_persons = person.groupby("person_household_id")["person_id"].apply(list)
+    assigned = dict(
+        zip(
+            person["person_id"].to_numpy().tolist(),
+            [bool(value) for value in person[SSI]],
+            strict=True,
+        )
+    )
+    household_ids = runs.frame().table("household")["household_id"].to_numpy()
+    views = (
+        household_ids[:_DONOR_HOUSEHOLDS],
+        household_ids[_DONOR_HOUSEHOLDS:],
+    )
+    for position, (_run, _batches, columns) in enumerate(handed):
+        if position % 2 == 0:
+            assert columns == [None] * len(columns), position
+            continue
+        view = views[position // 2]
+        batch_size = min(_HH_CHUNK, len(view))
+        for batch, cells in enumerate(columns):
+            assert set(cells) == {"person"}
+            assert list(cells["person"]) == [SSI]
+            households = view[batch * batch_size : (batch + 1) * batch_size]
+            persons = [
+                person_id
+                for household in households
+                for person_id in household_persons[household]
+            ]
+            assert len(cells["person"][SSI]) == len(persons), (position, batch)
+            if position == 3:
+                # The ACS Medicaid run: the SSI take-up the step assigned.
+                assert [bool(value) for value in cells["person"][SSI]] == [
+                    assigned[person_id] for person_id in persons
+                ], batch
 
 
 def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
@@ -652,31 +730,15 @@ def test_the_receipt_records_each_runs_plan_batches_and_pool(
         assert entry["pool_workers"] == min(2, entry["batches"])
         assert entry["pool"]["units_completed"] == entry["batches"]
         assert list(entry["pool"]["failed_attempts"]) == []
-        stats = entry["batch_stats"]
-        assert [stat["batch"] for stat in stats] == list(range(1, entry["batches"] + 1))
-        assert sum(stat["persons"] for stat in stats) == entry["persons"]
-        assert os.getpid() not in {stat["worker_pid"] for stat in stats}
-
-
-def test_the_receipt_records_each_workers_peak(monkeypatch, tmp_path) -> None:
-    """Each batch records the largest footprint its worker reached while the
-    batch ran, and each run records each worker's peak, the largest over its
-    batches (Anthony, 7 December 2026)."""
-
-    runs = _TakeUpRuns(monkeypatch, tmp_path)
-    _result, receipt, _engines = runs.pooled(2, label="two")
-    engine_runs = receipt["engine_prepass"].get("engine_runs")
-    assert engine_runs is not None
-    for entry in engine_runs:
-        peaks = entry.get("worker_peak_gb")
-        assert peaks is not None, entry["variable"]
-        batch_peaks: dict[str, list[float]] = {}
-        for stat in entry["batch_stats"]:
-            assert stat["worker_peak_gb"] >= stat["worker_footprint_gb"] > 0
-            batch_peaks.setdefault(str(stat["worker_pid"]), []).append(
-                stat["worker_peak_gb"]
-            )
-        assert peaks == {pid: max(values) for pid, values in batch_peaks.items()}
+        assert 1 <= entry["pool"]["worker_starts"] <= entry["batches"]
+        # The pool's report holds the workers' largest footprint; the take-up
+        # runs keep no figures of their own for each batch or worker (tracker
+        # task 3.1 · 4a).
+        assert entry["pool"]["peak_worker_memory_bytes"] is None or (
+            entry["pool"]["peak_worker_memory_bytes"] > 0
+        )
+        assert "batch_stats" not in entry
+        assert "worker_peak_gb" not in entry
 
 
 def test_a_step_held_for_free_memory_gives_the_serial_assignment(
@@ -732,7 +794,16 @@ def test_a_step_held_for_free_memory_gives_the_serial_assignment(
         # a replacement's replacement can start while it is exiting: only the
         # run's worker count bounds the processes alive at once. The batch
         # order above shows that no two of them ran batches at the same time.
-        worker_pids = [stat["worker_pid"] for stat in entry["batch_stats"]]
+        worker_by_batch = {
+            event["batch"]: pid
+            for pid, events in held_engines.items()
+            for event in events
+            if event["variable"] == entry["variable"]
+            and event["batches"] == entry["batches"]
+        }
+        worker_pids = [
+            worker_by_batch[batch] for batch in range(1, entry["batches"] + 1)
+        ]
         assert (
             worker_pids
             == [pid for pid in dict.fromkeys(worker_pids) for _batch in range(2)][
@@ -751,12 +822,12 @@ def test_a_step_held_for_free_memory_gives_the_serial_assignment(
     for position, variable in enumerate(variables):
         started, stopped = hold_lines[2 * position : 2 * position + 2]
         assert started == (
-            f"Engine pre-pass {variable} holds new units and worker starts: "
+            f"The {_RUN_LABELS[variable]} run holds new units and worker starts: "
             "1.00 GiB free memory, less 0.00 GiB that busy workers may still "
             "grow by, is below one worker's planned peak of 6.00 GiB."
         )
         assert stopped.startswith(
-            f"Engine pre-pass {variable} stopped holding for free memory after "
+            f"The {_RUN_LABELS[variable]} run stopped holding for free memory after "
         )
         assert stopped.endswith(" s: the run ended.")
 
@@ -765,17 +836,14 @@ def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
     monkeypatch, tmp_path
 ) -> None:
     runs = _TakeUpRuns(monkeypatch, tmp_path)
-    batch_directory = tmp_path / "batches-serial"
-    batch_directory.mkdir()
-    left = batch_directory / "chunk-00000.pickle"
-    left.write_bytes(b"an earlier run's batch file")
+    batch_parent = tmp_path / "batches-serial"
     result, receipt, engines = runs.run(
         label="serial-setting",
         workers=_pooled_plan("serial"),
-        batch_directory=batch_directory,
+        batch_parent=batch_parent,
     )
     assert set(engines) == {os.getpid()}
-    assert not batch_directory.exists()
+    assert not batch_parent.exists()
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
     assert [entry["plan"]["mode"] for entry in engine_runs] == ["serial"] * 4
@@ -791,18 +859,26 @@ def test_a_serial_setting_runs_the_step_here_with_no_batch_file(
 def test_a_batch_that_fails_in_a_worker_stops_the_step_and_its_files_are_removed(
     monkeypatch, tmp_path
 ) -> None:
+    """A batch that raises in a worker comes back as the batch's failure, as
+    in the national input runs: this process raises it with its own class
+    and message, as the step raises it in this process, chained to the
+    worker's traceback. The batch files are removed."""
+
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     failing = int(runs.frame().table("household")["household_id"].iloc[-1])
     monkeypatch.setenv(FAIL_ON_HOUSEHOLD, str(failing))
+    with pytest.raises(Exception) as serial:
+        runs.run(label="serial-failing")
     with pytest.raises(Exception) as caught:
         runs.pooled(2, label="failing")
-    # A worker's failure, not this process's.
-    assert isinstance(caught.value, WorkerPoolUnitError), repr(caught.value)
-    assert re.search(
-        r"Engine pre-pass uncapped_ssi batch 6/6 failed in worker \d+: .*"
-        f"the stand-in engine refuses household {failing}",
-        str(caught.value),
+    assert type(caught.value) is type(serial.value) is RuntimeError
+    assert (
+        str(caught.value)
+        == str(serial.value)
+        == (f"the stand-in engine refuses household {failing}")
     )
+    cause = caught.value.__cause__
+    assert cause is not None and "in a pool worker" in str(cause)
     assert not (tmp_path / "batches-failing").exists()
 
 
@@ -819,30 +895,45 @@ def test_a_refusal_in_a_worker_stops_the_step_as_it_does_in_this_process(
     with pytest.raises(SystemExit) as serial:
         runs.run(label="serial-refused")
     assert f"the stand-in engine refuses household {refused}" in str(serial.value)
-    batch_directory = tmp_path / "batches-refused"
+    batch_parent = tmp_path / "batches-refused"
     with pytest.raises(BaseException) as pooled:
         runs.run(
             label="pooled-refused",
             workers=_pooled_plan("2"),
-            batch_directory=batch_directory,
+            batch_parent=batch_parent,
         )
     assert isinstance(pooled.value, SystemExit), repr(pooled.value)
     assert str(pooled.value) == str(serial.value)
-    assert not batch_directory.exists()
+    assert not batch_parent.exists()
 
 
-def test_batch_files_an_earlier_run_left_are_removed_before_the_step(
+def test_the_step_removes_its_batch_directories_and_nothing_else(
     monkeypatch, tmp_path
 ) -> None:
+    """In a parent that exists, such as the checkpoint directory, the step
+    removes the directories it made and leaves everything else. (Directories
+    a killed run left are removed by ``do_materialize`` before its first
+    run.)"""
+
     runs = _TakeUpRuns(monkeypatch, tmp_path)
-    batch_directory = tmp_path / "batches-two"
-    batch_directory.mkdir()
-    (batch_directory / "chunk-00007.pickle").write_bytes(b"an earlier run's file")
-    _result, receipt, _engines = runs.pooled(2, label="two")
+    batch_parent = tmp_path / "checkpoint"
+    batch_parent.mkdir()
+    kept = batch_parent / "kept.json"
+    kept.write_text("{}")
+    _result, receipt, _engines = runs.run(
+        label="checkpoint",
+        workers=_pooled_plan("2"),
+        batch_parent=batch_parent,
+    )
     engine_runs = receipt["engine_prepass"].get("engine_runs")
     assert engine_runs is not None
-    assert engine_runs[0]["batch_files"] == "written"
-    assert not batch_directory.exists()
+    assert [entry["batch_files"] for entry in engine_runs] == [
+        "written",
+        "reused",
+        "written",
+        "reused",
+    ]
+    assert sorted(batch_parent.iterdir()) == [kept]
 
 
 # ---------------------------------------------------------------------------

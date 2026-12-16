@@ -374,6 +374,7 @@ def _run_materialize(
     observe_checks: bool = False,
     workers: str | None = "serial",
     materialize_calls: list | None = None,
+    take_up_calls: list | None = None,
 ):
     """Run ``do_materialize`` on the staging fixture with invented targets.
 
@@ -388,7 +389,8 @@ def _run_materialize(
     registry's second evaluation recording what it observes. ``workers``
     is the stage's ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, if not
     ``None``; ``materialize_calls`` collects the options the stage hands
-    the engine pass.
+    the engine pass, and ``take_up_calls`` those it hands the SSI and
+    Medicaid step.
     """
 
     directory = staging.parent
@@ -454,7 +456,9 @@ def _run_materialize(
         module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
     )
 
-    def ssi_medicaid_step(frame, *, seed, **_kwargs):
+    def ssi_medicaid_step(frame, *, seed, **options):
+        if take_up_calls is not None:
+            take_up_calls.append(options)
         if seen is not None:
             seen.append(frame)
         if stop_after_draw is not None:
@@ -1074,9 +1078,65 @@ def test_materialize_plans_its_chunk_workers_and_records_the_plan(
     plan = options["workers"]
     assert isinstance(plan, LocalMaterializeWorkerPlan)
     assert (plan.serial, plan.workers, plan.batch_size) == (False, 3, 5_000)
-    assert options["chunk_directory"] == checkpoint / "materialize_chunks"
+    # The chunk files go in a directory of their own in the checkpoint folder
+    # (tracker task 3.1 · 4a).
+    assert options["batch_parent"] == checkpoint
     receipt = json.loads((checkpoint / "materialize_rss.json").read_text())
     assert receipt.get("materialize_workers") == _json_ready(plan.record())
+
+
+def test_materialize_removes_the_batch_directories_a_killed_run_left(
+    module, monkeypatch, tmp_path, small_staging, capsys
+) -> None:
+    """The SSI and Medicaid step and the engine pass each write their batch
+    files in a new directory in the checkpoint folder and remove it when they
+    return or raise; a run killed before that leaves it. Before its first
+    step writes any, ``do_materialize`` removes every directory in the
+    checkpoint folder whose name starts as theirs do, and prints each,
+    including the fixed directories that runs before tracker task 3.1 · 4a
+    wrote. Files of those names and other directories stay."""
+
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    left = [
+        checkpoint / "ssi_medicaid_take_up_batches",
+        checkpoint / "ssi_medicaid_take_up_batches4kq2z_0d",
+        checkpoint / "materialize_chunks",
+        checkpoint / "materialize_chunksx81mfa3u",
+    ]
+    for directory in left:
+        directory.mkdir()
+        (directory / "batch-00000.pickle").write_bytes(b"a killed run's batch")
+    kept_directory = checkpoint / "other_batches"
+    kept_directory.mkdir()
+    kept_file = checkpoint / "materialize_chunks.json"
+    kept_file.write_text("{}")
+    take_up_calls: list = []
+    materialize_calls: list = []
+    _run_materialize(
+        module,
+        monkeypatch,
+        small_staging,
+        checkpoint,
+        0.10,
+        workers="3",
+        take_up_calls=take_up_calls,
+        materialize_calls=materialize_calls,
+    )
+    for directory in left:
+        assert not directory.exists(), directory
+    assert kept_directory.is_dir()
+    assert kept_file.read_text() == "{}"
+    printed = capsys.readouterr().out
+    for directory in left:
+        assert f"removed the batch directory {directory} an earlier run left" in (
+            printed
+        ), directory
+    # Both steps are handed the checkpoint folder for their batch directories.
+    [take_up_options] = take_up_calls
+    assert take_up_options["batch_parent"] == checkpoint
+    [materialize_options] = materialize_calls
+    assert materialize_options["batch_parent"] == checkpoint
 
 
 def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_inputs(
