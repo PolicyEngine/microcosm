@@ -212,7 +212,7 @@ def uk_terminal_only_code_hash() -> str:
     or the dense solve itself does for most of them. Nine never re-solve, on
     any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs
     and schema, ``calibrate.hierarchy_labels``, the target loss attribution,
-    ``input_mass``, ``cgt_projection``, ``source_runtime`` and
+    ``input_mass_policy``, ``cgt_projection``, ``source_runtime`` and
     ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
     line, whose problem kernel hashes it. ``calibration_run`` and
     ``release_certification`` re-solve only on a bound spine, whose kernel
@@ -257,8 +257,13 @@ def uk_terminal_only_code_hash() -> str:
       review core's strict reader and review windows
       (``microcosm.build.declared_registers``; microcosm#1759), and the
       fit-weight records it rehydrates (``release_certification``);
-    - the terminal gates' evaluators: the input-mass parity
-      (``input_mass``), the CGT projection fence's conditioning facts
+    - the terminal gates' evaluators: the input-mass parity on the shared
+      rule (``input_mass_policy``, with its receipts' date and staleness
+      rules in ``microcosm.build.reviewed_exclusions``, which the target
+      kernels hash too, so an edit there re-solves; microcosm#2088; the
+      structural skip it applies, ``input_mass``, is in the kernel's hash,
+      since both phases' gates compute through it), the CGT projection
+      fence's conditioning facts
       (``hmrc_capital_gains``, read through the vendored-fact reader, the
       chronicle feed and its schema epochs), the take-up signal
       (``frs_take_up``, ``take_up_contract``, ``dfe_spring_term``), the
@@ -280,7 +285,13 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.diagnostics.schema as diagnostics_schema
     from microcosm.frame import table_copies as frame_table_copies
 
-    from .. import chronicle_epoch, declared_registers, input_mass, source_lineage
+    from .. import (
+        chronicle_epoch,
+        declared_registers,
+        input_mass_policy,
+        reviewed_exclusions,
+        source_lineage,
+    )
     from . import (
         calibration_run,
         cgt_projection,
@@ -335,7 +346,8 @@ def uk_terminal_only_code_hash() -> str:
         source_lineage,
         household_lineage,
         cut_reference,
-        input_mass,
+        input_mass_policy,
+        reviewed_exclusions,
         calibration_run,
         etb_services,
         etb_vat,
