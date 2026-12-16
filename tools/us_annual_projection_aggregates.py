@@ -49,7 +49,7 @@ def _totals(
     before: np.ndarray,
     after: np.ndarray,
     factor: float | dict,
-) -> tuple[dict, float | None]:
+) -> tuple[dict, float | None, bool]:
     """Reweight the original amounts, applying the receipt's factors by sign."""
     if original.dtype.kind not in "iuf" or original.name.endswith("_id"):
         raise ValueError(f"Invalid factor on {original.name}")
@@ -60,8 +60,7 @@ def _totals(
         raise ValueError(f"Expected numeric factors on {original.name}")
     scale = SignedScale(**factor) if isinstance(factor, dict) else factor
     expected = apply_scale(values, scale)
-    if not np.array_equal(np.sign(values), np.sign(observed)):
-        raise ValueError(f"{original.name} changed sign or zero support")
+    signs_preserved = np.array_equal(np.sign(values), np.sign(observed))
     # Opposite errors on two rows can cancel even within a sign. Leave
     # matching zeros at zero and treat a miss against zero as unbounded.
     errors = np.abs(observed - expected)
@@ -88,7 +87,11 @@ def _totals(
             "actual": actual,
             "relative_error": error if math.isfinite(error) else None,
         }
-    return results, max_row_error if math.isfinite(max_row_error) else None
+    return (
+        results,
+        max_row_error if math.isfinite(max_row_error) else None,
+        signs_preserved,
+    )
 
 
 def _weight_limit(settings: dict, receipt: dict) -> float:
@@ -185,14 +188,19 @@ def check_aggregates(
                     original.resolve_weights(entity).values,
                     current.resolve_weights(entity).values,
                 )
-            parts, max_row_error = _totals(source, actual, *weighted, factors[name])
+            parts, max_row_error, signs_preserved = _totals(
+                source, actual, *weighted, factors[name]
+            )
             evidence["totals"][name] = {
                 "entity": entity,
                 "factor": factors[name],
                 "max_row_relative_error": max_row_error,
+                "signs_preserved": signs_preserved,
                 **parts,
             }
             limit = tolerances["max_total_relative_error"]
+            if not signs_preserved:
+                failures.append(f"{entity}.{name} changed sign or zero support")
             if max_row_error is None or max_row_error > limit:
                 failures.append(
                     f"{entity}.{name} maximum row relative error "

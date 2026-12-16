@@ -377,6 +377,24 @@ def test_row_limit_catches_transfers_that_preserve_weighted_totals(
     assert wages["max_row_relative_error"] == 0.5
 
 
+@pytest.mark.parametrize(("row", "error"), [(0, 2.0), (2, None)])
+def test_changed_sign_or_zero_still_records_row_errors(inputs, capsys, row, error):
+    column = "employment_income_before_lsr"
+    h5 = inputs["candidate"] / f"{projected_key(2026)}.h5"
+    with pd.HDFStore(h5, "a") as store:
+        people = store["person"]
+        people.loc[row, column] = -people.loc[row, column] if row == 0 else 1
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    argv = inputs["argv"]
+    argv[argv.index("--max-total-relative-error") + 1] = "10"
+    evidence = _refused(inputs, capsys, "input_aggregates", "changed sign or zero")
+    totals = evidence["years"]["2026"]["checks"]["input_aggregates"]["totals"]
+    assert totals[column]["max_row_relative_error"] == error
+    assert not totals[column]["signs_preserved"]
+    assert totals["self_employment_income_before_lsr"]["signs_preserved"]
+
+
 @pytest.mark.parametrize("limit", [1.0, 2.0])
 def test_household_ratios_use_the_recorded_cap(inputs, capsys, limit):
     path = inputs["candidate"] / "annual_manifest.json"
