@@ -14,6 +14,14 @@ keyed point (`main_residence_value_slice_point`). The national line does not
 compose it: its graph has no export-preparation node, and it exports from a
 frame.
 
+A population without the keyed point composes no leaf, and the build refuses
+nothing for it. So a spine change that dropped the point would export no land
+column. `test_the_packaged_dense_line_composes_the_household_land_leaf` (in
+`tests/engine_free/uk/test_uk_full_build_preparation.py`) prepares the dense
+line on the packaged spine and fails if the leaf is not in its graph. In a
+dense build's sign-off, `uk.full.household_land.report.json` in the run
+directory shows that the leaf ran.
+
 The node is no ancestor of `uk.full.gates.calibrated`. So a change to the
 overlay, or to the stock cells' land side (`UK_POST_SOLVE_RESOURCES`), reruns
 the leaf and the export and reuses the solve. No solve or target-compile
@@ -49,9 +57,11 @@ digests.
 - **The sidecar.** Land at the share (the overlay's
   `main_residence_land_value_at_share`), land at the rank, land at κ = 1, the
   source, the share and the rank bin, keyed by household id, in
-  `uk.full.household_land.sidecar.json` in the build's run directory. It holds
-  one row per household, as the dataset does. Neither the staged bundle nor
-  the release assembler carries it, and no Orrery summary reads it.
+  `uk.full.household_land.sidecar.json` in the build's run directory. Neither
+  the staged bundle nor the release assembler carries it, and no Orrery
+  summary reads it. **Disclosure.** Keep the sidecar in the run directory: it
+  holds one row per household, as the dataset does. That is the rule
+  microcosm#2116 states for its per-authority table.
 - **The report.** `uk.full.household_land.report.json` carries the overlay's
   summary whole (`overlay_summary`): households by land source, households
   the cap binds on and the share of land the cap removes, and the rank
@@ -66,10 +76,20 @@ digests.
   correlation and largest share ratio, through the shared
   `microcosm.build.area_comparison`. It reads the seats that 3 or more
   distinct source households carry, counted over every row in the seat, as
-  the seat's total sums them. The comparison reads shares, so the price
-  basis of either side does not matter. Its thresholds
-  (`SEAT_COMPARISON_THRESHOLDS`) are None until María sets them before the
-  run, and it never blocks the build.
+  the seat's total sums them. Its thresholds (`SEAT_COMPARISON_THRESHOLDS`)
+  are None until María sets them before the run, and it never blocks the
+  build.
+
+  Both sides are at the value block's prices (`price_basis` in the report).
+  `was_wealth` divides each England and Wales owner's knot value by the
+  region's factor, and `regional_property_uprating` multiplies it back, so the
+  home value the leaf reads is the knot it was read off (microcosm#931).
+  `high_value_home_support` reads a moved copy's value again in the same way.
+  An owner read at a cell takes the stock table's land per home, and the cap
+  and a region's land share scale a home value at the same prices. So no
+  regional price factor stands between the two sides. If a later stage let
+  home values move off their knots, the comparison would have to divide that
+  factor out first.
 
 ## What it holds
 

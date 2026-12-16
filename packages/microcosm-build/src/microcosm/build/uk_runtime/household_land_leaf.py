@@ -30,7 +30,10 @@ shares × private homes × owner share × land per home), by rank correlation
 and largest share ratio (:mod:`microcosm.build.area_comparison`). It reads
 only seats that at least :data:`~.receipt_counts.UK_DISCLOSURE_FLOOR`
 distinct source households carry, counted over every row in the seat, as its
-total sums them. Its thresholds are
+total sums them. Both sides are at the value block's prices: the spine
+returns each England and Wales owner's home value to the knot it was read off
+(``was_wealth``, ``regional_property_uprating`` and
+``high_value_home_support``; microcosm#931). Its thresholds are
 :data:`SEAT_COMPARISON_THRESHOLDS`, stated before the run.
 
 The report carries the overlay's summary whole. Its own counts are taken as
@@ -474,6 +477,10 @@ def household_land(
             "expected": (
                 "stock cells' owner homes × land per home, by the value block's "
                 "seat shares"
+            ),
+            "price_basis": (
+                "the value block's prices on both sides: the spine returns each "
+                "England and Wales owner's home value to the knot it was read off"
             ),
             "carriers_counted_among": "every_row_in_the_seat",
             **comparison.to_payload(),

@@ -413,6 +413,21 @@ def test_a_spine_gives_the_run_its_clone_count(route, request, tmp_path, monkeyp
     assert prepared.bindings["configuration"]["n_clones"] == 7
 
 
+def test_the_packaged_dense_line_composes_the_household_land_leaf(request, tmp_path):
+    """The packaged spine writes the area home values' keyed point, so the
+    dense line composes the household land leaf (microcosm#1521), which reads
+    the spine's clone index. The leaf composes only where the population
+    carries that point: a spine change that dropped it would skip the leaf,
+    and the build would export no land column. This test fails first."""
+    from microcosm.build.uk_runtime import household_land_leaf
+    from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_COLUMNS
+
+    args = _dense_args("spine_request", request, tmp_path, clones=2)
+    graph = cli.prepare_full_build(args).full.graph
+    (inputs,) = graph.node(household_land_leaf.NODE_ID).inputs
+    assert DEFAULT_COLUMNS.clone in inputs.columns
+
+
 @pytest.mark.parametrize("route", ROUTES)
 def test_an_asserted_clone_count_other_than_the_spines_is_refused(
     route, request, tmp_path
