@@ -391,11 +391,12 @@ def test_views_that_fit_in_one_batch_run_in_this_process(monkeypatch, tmp_path) 
 def test_each_run_is_planned_by_the_shared_planner_when_it_starts(
     monkeypatch, tmp_path
 ) -> None:
-    """Each engine run plans its pool once its view is prepared, with the
-    pooled-stage planner's local-area stage of its pass: this process's
-    footprint then and 1 GiB for the run's results, its batches and its
-    largest batch's households, and the setting the materialize stage
-    reads."""
+    """Each engine run's plan is the pooled-stage planner's local-area stage
+    of its pass, with 1 GiB reserved for the run's results beside this
+    process's footprint, one unit per batch, its largest batch's
+    households, the stage's interim worker figure, the setting the
+    materialize stage reads, and the run's sample fraction. (When the
+    footprint is read is not checked here.)"""
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     _result, receipt, _engines = runs.pooled(2, label="two")
     engine_runs = receipt["engine_prepass"]["engine_runs"]

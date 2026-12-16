@@ -521,12 +521,12 @@ def test_no_chunk_file_is_written_before_the_chunks_are_entered(
 def test_the_chunks_are_planned_by_the_shared_planner_when_they_start(
     monkeypatch, tmp_path
 ) -> None:
-    """Tracker task 3.1 · 2: the chunks plan their pool once the frame is
-    prepared, before any chunk file is written, with the pooled-stage
-    planner's ``materialize_chunks``: this process's footprint then and
-    1 GiB for the results, the chunks, and the largest engine batch's
-    households, at most ``--batch``. A worker is replaced after two
-    chunks."""
+    """Tracker task 3.1 · 2: the chunks' plan is the pooled-stage planner's
+    ``materialize_chunks`` plan, with 1 GiB reserved for the results beside
+    this process's footprint, one unit per chunk, the largest engine
+    batch's households (at most ``--batch``), the stage's interim worker
+    figure, and a worker replaced after two chunks. (When the footprint is
+    read is not checked here.)"""
     runs = _PooledRuns(monkeypatch, tmp_path)
     materialized, _engines = runs.pooled(3, label="three")
     record = materialized.workers

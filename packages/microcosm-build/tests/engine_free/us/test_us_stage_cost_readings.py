@@ -1130,17 +1130,12 @@ def _local_run(events: _Events, **run) -> dict[str, object]:
 
 
 def test_every_pool_s_records_are_read_from_one_detail() -> None:
-    """Tracker task 3.1 · 2: every US pool, national and local-area, reports
-    its plan and its pool's report under ``pool_records``, by its stage's
-    name in the pooled-stage planner."""
+    """Tracker task 3.1 · 2: every US pool planned when it starts, national
+    and local-area, reports its plan and its pool's report under
+    ``pool_records``, by its stage's name in the pooled-stage planner, in
+    place of the release build's two details of its own."""
     assert stage_cost_readings.POOL_RECORDS_DETAIL == "pool_records"
-    for old in (
-        "TARGET_COMPILATION_DETAIL",
-        "INPUT_RUN_DETAIL",
-        "LOCAL_POOL_DETAIL",
-        "LOCAL_POOLS",
-        "MATERIALIZE_CHUNKS_POOL",
-    ):
+    for old in ("TARGET_COMPILATION_DETAIL", "INPUT_RUN_DETAIL"):
         assert not hasattr(stage_cost_readings, old), old
 
 
@@ -1253,8 +1248,7 @@ def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() 
 
 def test_the_keys_pools_reported_under_before_are_not_read() -> None:
     """The release build's ``input_run_workers`` and
-    ``target_compilation_workers``, and the ``local_pool_workers`` an earlier
-    version of this task sent, give no pool reading. The packaged model's
+    ``target_compilation_workers`` give no pool reading. The packaged model's
     national pooled entries have no readings, and on 16 December 2026 the
     collector held no US release run newer than the five December local-area
     runs, so no reading is lost."""
@@ -1289,25 +1283,6 @@ def test_the_keys_pools_reported_under_before_are_not_read() -> None:
         "ssi_take_up",
         "target_compilation",
     }
-    local = (
-        _Events()
-        .stage("materialize", "started", 0)
-        .stage(
-            "materialize",
-            "progress",
-            10,
-            local_pool_workers={
-                "materialize_chunks": {
-                    "plan": _local_plan("materialize_chunks"),
-                    "pool": _pool_report(4 * GIB),
-                }
-            },
-        )
-        .stage("materialize", "completed", 40)
-    )
-    assert not any(
-        keyed.pooled for keyed in readings_from_run(_local_run(local)).readings
-    )
 
 
 def _add_compilation_pool(

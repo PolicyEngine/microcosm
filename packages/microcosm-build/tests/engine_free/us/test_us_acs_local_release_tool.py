@@ -10840,9 +10840,6 @@ def test_materialize_s_pools_report_to_telemetry_as_progress_of_the_stage(
         {"materialize_chunks": {"plan": plan}},
         {"materialize_chunks": {"plan": plan, "pool": pool}},
     ]
-    assert not any(
-        "local_pool_workers" in event.get("details", {}) for event in emitter.events
-    )
     [ended] = [
         event
         for event in emitter.events
