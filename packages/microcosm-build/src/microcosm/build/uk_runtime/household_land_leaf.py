@@ -82,17 +82,30 @@ from microcosm.graph import (
     Slice,
     source_hash,
 )
+from microcosm.graph import canonical as graph_canonical
 from microcosm.graph.canonical import canonical_json
 
-from .. import area_comparison, residual_land, source_lineage
+from .. import (
+    area_comparison,
+    cell_pooling,
+    derived_resource,
+    residual_land,
+    source_lineage,
+    weighted_quantiles,
+)
 from ..area_comparison import AreaComparisonThresholds, compare_area_totals
 from . import (
     area_home_values,
     frs_area_draw_columns,
     household_land_overlay,
+    household_lineage,
+    national_frame,
     property_localisation,
     receipt_counts,
+    rowwise_geography,
+    stock_cell_declarations,
     stock_cells,
+    tenure_constants,
 )
 from .graph_population import population_columns
 from .household_land_overlay import (
@@ -509,19 +522,34 @@ class UKHouseholdLandKernel(KernelBase):
         self._blocks = packaged_household_land_blocks if blocks is None else blocks
 
     def implementation_hash(self) -> str:
-        # The blocks' bytes enter the key through the node's digests; their
-        # loaders, the overlay and what it computes through enter here.
+        # The blocks' bytes enter the key through the node's digests. Every
+        # module the kernel computes through enters here, as test_uk_graph's
+        # kernel rule holds (microcosm#931): the blocks' loaders (stock_cells,
+        # whose loader checks the knots, digests the block and checks each
+        # cell's pooling levels against the ladder stock_cell_declarations
+        # declares through cell_pooling), the overlay and G8's key, the
+        # counts' copy lineage on the national schema, the comparison and
+        # the artifacts' canonical JSON.
         return source_hash(
             sys.modules[__name__],
             household_land_overlay,
             area_home_values,
             frs_area_draw_columns,
             property_localisation,
+            rowwise_geography,
+            tenure_constants,
             stock_cells,
+            stock_cell_declarations,
+            cell_pooling,
+            weighted_quantiles,
+            derived_resource,
             receipt_counts,
             source_lineage,
+            household_lineage,
+            national_frame,
             residual_land,
             area_comparison,
+            graph_canonical,
         )
 
     def run(self, context: KernelContext) -> KernelResult:
