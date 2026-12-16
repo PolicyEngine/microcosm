@@ -17,6 +17,7 @@ columns for every vintage.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -289,12 +290,15 @@ def _prepare_year_input(source: AsecSource) -> dict[str, Any]:
 def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -> None:
     """Check all rows before sampling and convert weights once for both maps."""
     ids = household["H_SEQ"]
-    missing = ids.isna().to_numpy(dtype=bool) | _float_nan(ids)
+    if ids.dtype == object:
+        missing = ids.map(_object_id_unusable).to_numpy(dtype=bool)
+    else:
+        missing = ids.isna().to_numpy(dtype=bool) | _float_nan(ids)
     if missing.any():
         rows = ids.index[missing][:5].tolist()
         raise ValueError(
-            f"ASEC {year} household H_SEQ has {int(missing.sum())} missing value(s) "
-            f"(zero-based rows {rows})."
+            f"ASEC {year} household H_SEQ has {int(missing.sum())} missing or "
+            f"unusable value(s) (zero-based rows {rows})."
         )
     repeated = ids.duplicated(keep=False)
     if repeated.any():
@@ -305,10 +309,17 @@ def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -
         )
 
     weights = household["HSUP_WGT"]
-    if weights.dtype.kind not in "iuf":
-        weights = weights.map(_parse_household_weight)
-    values = weights.to_numpy(dtype=float, na_value=np.nan)
-    invalid = ~np.isfinite(values) | (values < 0)
+    if weights.dtype.kind in "iuf":
+        # Compared in the column's own precision: a long double negative too
+        # small for a float would otherwise round to -0.0 and pass.
+        negative = weights.lt(0).fillna(False).to_numpy(dtype=bool)
+        values = weights.to_numpy(dtype=float, na_value=np.nan)
+    else:
+        negative = np.zeros(len(weights), dtype=bool)
+        values = weights.map(_parse_household_weight).to_numpy(
+            dtype=float, na_value=np.nan
+        )
+    invalid = ~np.isfinite(values) | (values < 0) | negative
     if invalid.any():
         bad = household.loc[invalid, ["H_SEQ", "HSUP_WGT"]].head(5)
         examples = ", ".join(
@@ -322,6 +333,21 @@ def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -
         )
     # Adding 0.0 turns a stored -0.0 into 0.0, so no weight carries a sign.
     household["HSUP_WGT"] = values + 0.0
+
+
+def _object_id_unusable(value: Any) -> bool:
+    """A missing or unusable key in an object ID column.
+
+    Checked one value at a time: pandas' own missing check raises on a
+    signaling Decimal NaN and passes a masked value or an array.
+    """
+    if isinstance(value, np.ndarray):  # arrays, including np.ma.masked
+        return True
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    if not pd.api.types.is_scalar(value):
+        return True
+    return bool(pd.isna(value))
 
 
 def _float_nan(values: pd.Series) -> np.ndarray:
@@ -345,26 +371,51 @@ def _shown_value(value: Any) -> str:
     return text if len(text) <= 40 else f"{text[:37]}..."
 
 
+#: Plain decimal notation: digits with an optional point and exponent. No
+#: underscores, no "inf" or "nan", ASCII digits only.
+_WEIGHT_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _is_plain_number_type(kind: type) -> bool:
+    """Python's int and float and numpy's own integer and float scalars.
+
+    Exact types only: a subclass can override the conversion it reports, and
+    bool, numpy's bool and timedelta64 (which subclasses np.integer) are not
+    numbers here.
+    """
+    if kind is int or kind is float:
+        return True
+    return (
+        kind.__module__ == "numpy"
+        and issubclass(kind, (np.integer, np.floating))
+        and not issubclass(kind, np.timedelta64)
+    )
+
+
 def _parse_household_weight(value: Any) -> float:
     """Read one stored weight: a real number or numeric text.
 
-    Booleans, dates, durations, arrays and every other object are not
-    weights. Text, as str or ASCII bytes, is read exactly, so a negative too
-    small for a float ("-1e-400") stays negative instead of rounding to -0.0.
+    Weights are Python and numpy integer and float scalars, ``Decimal``, and
+    plain decimal text (str, or ASCII bytes). Booleans, dates, durations,
+    arrays, subclasses and every other object are not. Text is read exactly,
+    and a negative is refused in its own precision, so "-1e-400" or a long
+    double too small for a float stays negative instead of rounding to -0.0.
     """
-    # numpy's timedelta64 subclasses np.integer, so it is refused by name.
-    if isinstance(value, (bool, np.bool_, np.timedelta64)):
-        return np.nan
+    kind = type(value)
     try:
-        if isinstance(value, (int, float, np.integer, np.floating)):
-            return float(value)
-        if isinstance(value, bytes):
-            value = value.decode("ascii")
-        if isinstance(value, (str, Decimal)):
-            number = Decimal(value.strip()) if isinstance(value, str) else value
-            if not number.is_finite():
+        if kind is bytes:
+            value, kind = value.decode("ascii"), str
+        if kind is str:
+            text = value.strip()
+            if _WEIGHT_TEXT.fullmatch(text) is None:
                 return np.nan
-            return -1.0 if number < 0 else float(number)
+            value, kind = Decimal(text), Decimal
+        if kind is Decimal:
+            if not value.is_finite():
+                return np.nan
+            return -1.0 if value < 0 else float(value)
+        if _is_plain_number_type(kind):
+            return -1.0 if value < 0 else float(value)
     except (InvalidOperation, OverflowError, UnicodeDecodeError, ValueError):
         return np.nan
     return np.nan

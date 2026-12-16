@@ -272,6 +272,13 @@ def raw_asec_source(monkeypatch, tmp_path):
     return source
 
 
+class _ZeroConvertingFloat(np.float64):
+    """A float64 subclass whose float() conversion reports zero."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
 def test_pool_refuses_missing_household_id(raw_asec_source):
     source = raw_asec_source(2024, [17, np.nan])
     with pytest.raises(ValueError, match=r"2024.*H_SEQ.*1 missing.*rows \[1\]"):
@@ -329,6 +336,16 @@ def test_pool_counts_bad_weights_before_cap_and_shows_five_examples(raw_asec_sou
         "-1e-400",
         b"-1",
         10**5000,
+        "1_e_2",
+        "1__2",
+        b"_12_",
+        "1_000",
+        "\u0661\u0662",
+        b"1\xff2",
+        Decimal("-1e-400"),
+        Decimal("sNaN"),
+        _ZeroConvertingFloat(-1),
+        _ZeroConvertingFloat(3),
     ],
     ids=[
         "date",
@@ -339,6 +356,16 @@ def test_pool_counts_bad_weights_before_cap_and_shows_five_examples(raw_asec_sou
         "negative-text-below-float-range",
         "negative-bytes",
         "int-too-large-to-print",
+        "underscore-in-exponent",
+        "double-underscore",
+        "underscore-bytes",
+        "digit-group-underscore",
+        "non-ascii-digits",
+        "non-ascii-bytes",
+        "negative-decimal-below-float-range",
+        "signaling-nan-decimal",
+        "negative-float-subclass",
+        "positive-float-subclass",
     ],
 )
 def test_pool_refuses_object_weights_that_are_not_nonnegative_numbers(
@@ -348,6 +375,52 @@ def test_pool_refuses_object_weights_that_are_not_nonnegative_numbers(
     source = raw_asec_source(2023, [17, 23], weights=weights)
     with pytest.raises(ValueError, match=r"2023.*HSUP_WGT.*1 invalid.*H_SEQ 23"):
         pool_asec_sources([source])
+
+
+def test_pool_refuses_native_boolean_weight_column(raw_asec_source):
+    source = raw_asec_source(2023, [17, 23], weights=pd.Series([True, False]))
+    with pytest.raises(ValueError, match=r"2023.*HSUP_WGT.*2 invalid"):
+        pool_asec_sources([source])
+
+
+_WIDE_LONG_DOUBLE = bool(np.longdouble("-1e-400") < 0)
+
+
+@pytest.mark.skipif(
+    not _WIDE_LONG_DOUBLE, reason="this platform's long double has float64 range"
+)
+@pytest.mark.parametrize("as_object", [False, True], ids=["native", "object"])
+def test_pool_refuses_long_double_negative_below_float_range(
+    raw_asec_source, as_object
+):
+    raw = np.array([10_000, np.longdouble("-1e-400")], dtype=np.longdouble)
+    try:
+        weights = pd.Series(raw)
+    except (TypeError, ValueError):
+        pytest.skip("pandas cannot hold a long double column here")
+    if as_object:
+        weights = weights.astype(object)
+    source = raw_asec_source(2024, [17, 23], weights=weights)
+    with pytest.raises(ValueError, match=r"2024.*HSUP_WGT.*1 invalid.*H_SEQ 23"):
+        pool_asec_sources([source])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # pandas' own text parser reads this as 10000; it is 12000.
+        ("0.00000000000000012e20", 120.0),
+        (b"0.00000000000000012e20", 120.0),
+        ("0.30000000000000004", 0.30000000000000004 * 0.01),
+        ("  12500 ", 125.0),
+    ],
+    ids=["long-mantissa", "long-mantissa-bytes", "shortest-repr", "padded"],
+)
+def test_pool_reads_text_weights_exactly(raw_asec_source, text, expected):
+    weights = pd.Series([10_000, text], dtype=object)
+    source = raw_asec_source(2024, [17, 23], weights=weights)
+    pooled = pool_asec_sources([source])
+    assert pooled.household_weights.values.tolist() == [100.0, expected]
 
 
 def test_pool_refuses_tiny_negative_text_weight_outside_cap(raw_asec_source):
@@ -379,6 +452,34 @@ def test_pool_refuses_nan_household_id_in_nullable_float_column(raw_asec_source)
     ids = pd.Series([1.0, 0.0], dtype="Float64")
     # 0/0 is an IEEE NaN that a nullable float column need not mark missing.
     ids = ids / ids
+    source = raw_asec_source(2024, ids, person=pd.DataFrame([_asec_person(1, 1)]))
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*1 missing.*rows \[1\]"):
+        pool_asec_sources([capped])
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        pd.Series([1, np.ma.masked], dtype=object),
+        pd.Series([1, np.array(np.nan)], dtype=object),
+        pd.Series([1, np.array([2, 3])], dtype=object),
+        pd.Series([1, Decimal("NaN")], dtype=object),
+        pd.Series([1, Decimal("sNaN")], dtype=object),
+        pd.Series([1, None], dtype=object),
+        pd.Series([1, pd.NA], dtype="Int64"),
+    ],
+    ids=[
+        "masked",
+        "zero-dimensional-nan-array",
+        "array",
+        "decimal-nan",
+        "signaling-decimal-nan",
+        "none",
+        "nullable-integer-na",
+    ],
+)
+def test_pool_refuses_unusable_household_id_outside_cap(raw_asec_source, ids):
     source = raw_asec_source(2024, ids, person=pd.DataFrame([_asec_person(1, 1)]))
     capped = AsecSource(source.year, source.path, max_households=1)
     with pytest.raises(ValueError, match=r"2024.*H_SEQ.*1 missing.*rows \[1\]"):
@@ -420,10 +521,11 @@ def test_pool_names_year_column_and_count_for_ids_too_large_to_print(
         pd.Series([huge, huge], dtype=object),
         person=pd.DataFrame([_asec_person(1, 1)]),
     )
-    with pytest.raises(
-        ValueError, match=r"2024.*H_SEQ.*2 rows.*repeated.*int too large to show"
-    ):
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*2 rows.*repeated") as exc:
         pool_asec_sources([source])
+    # Bounded whatever sys.set_int_max_str_digits allows: the ID is shortened
+    # or replaced, never printed in full.
+    assert len(str(exc.value)) < 300
 
 
 @pytest.mark.parametrize(
