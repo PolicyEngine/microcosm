@@ -14,7 +14,7 @@
         ]
       },
       "taxable_sep_distributions": {
-        "reason": "An open finding, tracked in its own issue. The weighted total is about $321.9B in the current build and about $2.4B in the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z), a drift of -0.9925. The four taxable account columns (401(k), 403(b), IRA and SEP) together fall from about $872.1B to about $577.6B, so the mass did not move into the other columns. It is open which build is wrong: $321.9B is about two-thirds of the current build's own taxable IRA distributions (about $485.1B).",
+        "reason": "An open finding, tracked in microcosm#2134. The weighted total is about $321.9B in the current build and about $2.4B in the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z), a drift of -0.9925. The four taxable account columns (401(k), 403(b), IRA and SEP) together fall from about $872.1B to about $577.6B, so the mass did not move into the other columns. It is open which build is wrong: $321.9B is about two-thirds of the current build's own taxable IRA distributions (about $485.1B).",
         "approved_by": "juaristi22",
         "adjudication": "microcosm#2088: María's ruling in session, 2026-12-16: builds pass this column against the current build while the finding is open. Without this receipt the 27 November build fails the check on this column only.",
         "approved_on": "2026-12-16",
