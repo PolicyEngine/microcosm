@@ -102,13 +102,16 @@ def stage_build_folder(
             is not a build-folder release named after its release, a file
             whose bytes differ from the release manifest, a repeated name, a
             file with one of the sidecar roles or a role the emitter refuses,
-            an unsafe run ID, an empty ``repository``, a sidecar folder inside the
-            build folder or equal to the artifact root, a release with no
+            an artifact entry without a bare file name, a role or a SHA-256,
+            an unsafe run ID, an empty ``repository``, a sidecar folder inside
+            the build folder or another build folder, directly under
+            ``releases/`` or equal to the artifact root, a release with no
             registry entry when no ``repository`` is given, a build ID the
             collector interface refuses, or a destination the emitter cannot
             write. Every outcome of the hand-over is recorded in the
             delivery record instead.
         FileNotFoundError: If a file the release manifest lists is missing.
+        OSError: If the sidecar folder or a file cannot be read or written.
     """
 
     if repository is not None and not repository.strip():
@@ -152,11 +155,15 @@ def stage_build_folder(
                 f"the build ID {build!r} is not one the collector accepts "
                 f"({error}); nothing was handed over."
             ) from error
-        destination = (
-            spec_for_release(release).staged_bundle_repo
-            if repository is None
-            else repository
-        )
+        if repository is None:
+            try:
+                destination = spec_for_release(release).staged_bundle_repo
+            except ValueError as error:
+                raise ValueError(
+                    f"{error} Name the bundle's repository (--repo-id)."
+                ) from error
+        else:
+            destination = repository
         problem = write_access_problem(emitter, destination)
         if problem is not None:
             raise ValueError(problem)
@@ -271,8 +278,8 @@ def main(argv: list[str] | None = None) -> int:
 
     It prints the delivery record as JSON and exits 0 when the bundle was
     uploaded or already staged, or kept on disk with ``--local-only``, and 1
-    otherwise. A problem found before the hand-over prints ``error: <reason>``
-    and exits 1. With ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` set and no
+    otherwise. A problem found before the hand-over, or a file that cannot be
+    read or written, prints ``error: <reason>`` and exits 1. With ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` set and no
     ``--local-only``, it exits 1 before starting an emitter, which would
     inherit the setting and never upload.
     """
@@ -297,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
             local_only=args.local_only,
             wait_seconds=args.wait_seconds,
         )
-    except (ValueError, FileNotFoundError) as error:
+    except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     finally:

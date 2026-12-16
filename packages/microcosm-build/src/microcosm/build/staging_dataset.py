@@ -560,14 +560,7 @@ class StagedDatasetBundle:
             raise StagedDatasetError(
                 f"the sidecar folder {sidecars} is the artifact root."
             )
-        if sidecars.parent.name == _RELEASES_FOLDER or any(
-            (sidecars / name).exists()
-            for name in ("release_manifest.json", _BUILD_FOLDER_MANIFEST_NAME)
-        ):
-            raise StagedDatasetError(
-                f"the sidecar folder {sidecars} is a build folder, or would be "
-                f"read as one under {_RELEASES_FOLDER}/."
-            )
+        _refuse_sidecars_in_a_build_folder(sidecars)
         _repository, release, build = build_folder_identity(directory)
         _check_declared_artifacts(directory)
         listed = build_folder_files(directory, artifact_root=root)
@@ -1120,13 +1113,39 @@ def recorded_handover(
     return dict(record)
 
 
+def _refuse_sidecars_in_a_build_folder(sidecars: Path) -> None:
+    """Refuse a sidecar folder that is, or is inside, a build folder.
+
+    A build folder is a folder holding ``release_manifest.json``; the
+    sidecar folder may also not hold a ``build_manifest.json``. Every
+    folder directly under ``releases/`` is read as a release, so neither the
+    sidecar folder nor any folder ``write_sidecars`` would create for it may
+    sit there.
+    """
+
+    refusal = StagedDatasetError(
+        f"the sidecar folder {sidecars} is a build folder or inside one, or "
+        f"would be read as a build folder under {_RELEASES_FOLDER}/."
+    )
+    if sidecars.parent.name == _RELEASES_FOLDER:
+        raise refusal
+    if sidecars.is_dir() and (sidecars / _BUILD_FOLDER_MANIFEST_NAME).exists():
+        raise refusal
+    for folder in (sidecars, *sidecars.parents):
+        if folder.is_dir():
+            if (folder / "release_manifest.json").exists():
+                raise refusal
+        elif not folder.exists() and folder.parent.name == _RELEASES_FOLDER:
+            raise refusal
+
+
 def _check_declared_artifacts(build_folder: Path) -> None:
     """Refuse release-manifest ``artifacts`` that staging cannot hand over.
 
     Publication runs the release contract first; staging runs none, so it
     checks here what ``build_folder_files`` reads and the emitter accepts:
-    an object per artifact, with a bare file name as ``path``, a ``role``
-    and a ``sha256``.
+    an object per artifact, with a bare file name as ``path`` that a
+    ``sha256sums.txt`` line can hold, a ``role`` and a ``sha256``.
     """
 
     manifest_path = build_folder / "release_manifest.json"
@@ -1139,9 +1158,16 @@ def _check_declared_artifacts(build_folder: Path) -> None:
                 f"{manifest_path} artifact {key!r} is not an object."
             )
         try:
-            bare_file_name(entry.get("path"), label=f"artifact {key!r} path")
+            name = bare_file_name(entry.get("path"), label=f"artifact {key!r} path")
         except ValueError as error:
             raise StagedDatasetError(f"{manifest_path}: {error}") from error
+        if name.splitlines() != [name] or not _SUMS_LINE.fullmatch(
+            f"{'0' * 64}  {name}"
+        ):
+            raise StagedDatasetError(
+                f"{manifest_path} artifact {key!r} path {name!r} cannot be listed "
+                f"in {SHA256SUMS_FILENAME}."
+            )
         for field_name in ("role", "sha256"):
             if not isinstance(entry.get(field_name), str) or not entry[field_name]:
                 raise StagedDatasetError(
