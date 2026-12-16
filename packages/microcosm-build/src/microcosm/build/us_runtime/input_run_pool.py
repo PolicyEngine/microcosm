@@ -40,7 +40,9 @@ memory cap each runs under: the pooled-stage planner
 (:mod:`microcosm.build.pool_planner`, tracker task 2.6 · 5) plans the run's
 stage (named after the run) when the run starts, from the machine, the build
 process's memory footprint then, the cost model and the operator's
-``MICROCOSM_BUILD_ENGINE_WORKERS``, which target compilation shares.
+``MICROCOSM_BUILD_ENGINE_WORKERS``, which target compilation shares. The
+local-area release tool plans its three pools with it too, from the planner's
+local-area stages (``stages=LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ from typing import Any
 from microcosm.build.pool_planner import (
     INPUT_RUN_STAGES,
     ParentAtStart,
+    PooledStage,
     PooledStagePlan,
     plan_pooled_stage_at_start_from_environment,
 )
@@ -176,10 +179,16 @@ def plan_input_run_workers(
     usable_cores: int | None = None,
     model: StageCostModel | None = None,
     sample_fraction: float = 1.0,
+    stages: Mapping[str, PooledStage] = INPUT_RUN_STAGES,
 ) -> PooledStagePlan:
     """Plan one input run's pool workers and limits for this machine, when
     the run starts, with the pooled-stage planner
     (:func:`~microcosm.build.pool_planner.plan_pooled_stage_at_start`).
+    ``run`` is looked up in ``stages``: the national input runs by default,
+    or the local-area release tool's pools
+    (:data:`~microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task
+    3.1 · 2), which read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a
+    worker after two units and have interim figures of their own.
 
     With W, one worker's planned peak (the cost model's measured peak for
     ``run``'s stage at ``maximum_batch_size``'s batch band plus 25%, or,
@@ -216,14 +225,12 @@ def plan_input_run_workers(
     Raises:
         PoolPlanError: For a value that is not a setting, a budget the
             machine cannot give, or a cost model that cannot be read or used.
-        ValueError: For a run that is not one of the five, or a batch count
+        ValueError: For a run that is not one of ``stages``, or a batch count
             that is not a positive whole number.
     """
-    stage = INPUT_RUN_STAGES.get(run)
+    stage = stages.get(run)
     if stage is None:
-        raise ValueError(
-            f"{run!r} is not one of the input runs {tuple(INPUT_RUN_STAGES)}."
-        )
+        raise ValueError(f"{run!r} is not one of the stages {tuple(stages)}.")
     if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
         raise ValueError(f"A run has at least one household batch, not {batches!r}.")
     return plan_pooled_stage_at_start_from_environment(

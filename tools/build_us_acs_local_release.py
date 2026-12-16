@@ -178,6 +178,12 @@ import pandas as pd
 
 from microcosm.build import host_resources
 from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.pool_planner import (
+    LOCAL_AREA_STAGES,
+    PooledStagePlan,
+    PoolPlanError,
+    requested_workers,
+)
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
@@ -188,9 +194,10 @@ from microcosm.build.resource_plan import (
     read_invocation_plans,
     resource_plan,
 )
-from microcosm.build.stage_cost_readings import (
-    LOCAL_POOL_DETAIL,
-    MATERIALIZE_CHUNKS_POOL,
+from microcosm.build.stage_cost_model import (
+    StageCostModel,
+    StageCostModelError,
+    load_stage_cost_model,
 )
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
@@ -409,14 +416,13 @@ if TYPE_CHECKING:
     from microcosm.build.us_runtime.household_batches import HouseholdBatchPlan
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
-        LocalMaterializeWorkerPlan,
         MaterializeChunkFiles,
     )
     from microcosm.build.us_runtime.local_take_up_pool import (
         LocalTakeUpBatch,
         LocalTakeUpBatchResult,
-        LocalTakeUpWorkerPlan,
     )
+    from microcosm.build.worker_pool import WorkerPoolSettings
     from microcosm.calibrate.registry import TargetSpec
     from microcosm.frame import Frame
 
@@ -2705,7 +2711,7 @@ class _MaterializeChunks:
         specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
-        workers: LocalMaterializeWorkerPlan | None,
+        workers: PooledStagePlan | None,
         worker_setup: Callable[[ModuleType], None] | None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
@@ -2733,7 +2739,7 @@ class _MaterializeChunks:
         if self._plan_reported or self._report_pool is None or self._workers is None:
             return
         self._plan_reported = True
-        self._report_pool(MATERIALIZE_CHUNKS_POOL, {"plan": self._workers.record()})
+        self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": self._workers.record()})
 
     def __enter__(self) -> _MaterializeChunks:
         from microcosm.build.us_runtime.local_materialize_pool import (
@@ -2850,14 +2856,15 @@ class _MaterializeChunks:
             materialize_local_chunk,
             start_local_materialize_worker,
         )
-        from microcosm.build.us_runtime.target_compilation_pool import (
+        from microcosm.build.worker_pool import (
+            WorkerPool,
             pool_report_record,
+            process_memory_bytes,
         )
-        from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
 
         n_chunks = len(self._files)
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
-        settings = self._workers.pool_settings(chunks=n_chunks)
+        settings = _local_pool_settings(self._workers, units=n_chunks)
         parent_footprint = process_memory_bytes(os.getpid())
         log(
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
@@ -2907,7 +2914,7 @@ class _MaterializeChunks:
             report = pool.report()
         if self._report_pool is not None:
             self._report_pool(
-                MATERIALIZE_CHUNKS_POOL,
+                MATERIALIZE_CHUNKS_STAGE,
                 {"plan": self._workers.record(), "pool": pool_report_record(report)},
             )
         return assembly.surface(
@@ -2979,7 +2986,7 @@ def prepare_materialize_chunks(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     chunk_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
@@ -2987,17 +2994,23 @@ def prepare_materialize_chunks(
     """Prepare the frame for the engine pass and divide it into household chunks.
 
     The input projection, the reviewed-null fill and, for several chunks, the
-    nesting checks run here, on the whole frame. Then:
+    nesting checks run here, on the whole frame. With ``workers``, the
+    materialize stage's request to plan its pools (:class:`_LocalPoolPlanning`),
+    the chunks' pool is planned then, before any chunk file is written, by
+    the pooled-stage planner's ``materialize_chunks`` stage (tracker task
+    3.1 · 2, :func:`_plan_materialize_chunks`): from this process's memory
+    footprint at that moment, the chunks and the largest engine batch's
+    households. Then:
 
-    - with ``workers`` a pooled plan
-      (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-      entering the returned context writes each chunk's households, persons
-      and groups to a file of its own in ``chunk_directory``
-      (``MaterializeChunkFiles``) and drops the prepared frame;
-      ``materialize()`` runs the chunks in the shared worker pool, each worker
-      reading only its chunks' files;
-    - otherwise (``None``, or a serial plan) the prepared frame is kept and
-      ``materialize()`` runs the chunks in this process, as before.
+    - with a pooled plan, entering the returned context writes each chunk's
+      households, persons and groups to a file of its own in
+      ``chunk_directory`` (``MaterializeChunkFiles``) and drops the prepared
+      frame; ``materialize()`` runs the chunks in the shared worker pool,
+      each worker reading only its chunks' files;
+    - otherwise (no ``workers``, or a plan that runs the chunks in this
+      process: the setting's ``serial``, one chunk, or no room for one
+      worker) the prepared frame is kept and ``materialize()`` runs the
+      chunks in this process, as before.
 
     Returns a context manager. Entering it first removes chunk files an
     earlier run left in ``chunk_directory``; leaving it removes this run's,
@@ -3014,7 +3027,7 @@ def prepare_materialize_chunks(
     fake engine with it.
 
     With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
-    their pool's name (``materialize_chunks``) and ``{"plan": ...}`` before
+    their stage's name (``materialize_chunks``) and ``{"plan": ...}`` before
     any chunk file is written or chunk runs, and, for a pooled plan, their
     plan and the pool's report (``pool_report_record``) once the pool has
     closed, as ``{"plan": ..., "pool": ...}`` (tracker task 3.1 · 2).
@@ -3022,10 +3035,10 @@ def prepare_materialize_chunks(
 
     import build_us_fiscal_refresh_release as release_tool
 
-    pooled = workers is not None and not workers.serial
-    if pooled and chunk_directory is None:
+    if workers is not None and chunk_directory is None:
         raise ValueError(
-            "A pooled materialize run needs a chunk_directory for its chunk files."
+            "Materialize chunks planned for the pool need a chunk_directory "
+            "for their chunk files."
         )
     projected, dropped = project_input_only(base_frame, period=period)
     del base_frame
@@ -3076,9 +3089,16 @@ def prepare_materialize_chunks(
         assert_medicaid_claiming_tax_units_local(
             projected, work=release_tool.TARGET_MATERIALIZATION_PASS
         )
+    chunk_plan = (
+        None
+        if workers is None
+        else _plan_materialize_chunks(
+            workers, households=n_households, hh_chunk=hh_chunk, batch=batch
+        )
+    )
     return _MaterializeChunks(
         projected=projected,
-        pooled=pooled,
+        pooled=chunk_plan is not None and not chunk_plan.serial,
         chunk_directory=None if chunk_directory is None else Path(chunk_directory),
         household_ids=household_ids,
         person_position=person_position,
@@ -3086,7 +3106,7 @@ def prepare_materialize_chunks(
         specs=specs,
         hh_chunk=hh_chunk,
         batch=batch,
-        workers=workers,
+        workers=chunk_plan,
         worker_setup=worker_setup,
         report_pool=report_pool,
     )
@@ -3102,7 +3122,7 @@ def materialize_chunked(
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     chunk_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
@@ -3127,9 +3147,10 @@ def materialize_chunked(
     household's state and district. The first chunk also materializes one
     district row of each concept directly and refuses any difference.
 
-    With ``workers`` a pooled plan, the chunks run in the shared worker pool
-    (:func:`prepare_materialize_chunks`) and give the same matrix and check
-    counts, added in chunk order.
+    With ``workers``, the materialize stage's request to plan its pools, the
+    chunks are planned when they start and, when the plan pools them, run in
+    the shared worker pool (:func:`prepare_materialize_chunks`) and give the
+    same matrix and check counts, added in chunk order.
     """
 
     with prepare_materialize_chunks(
@@ -4246,11 +4267,11 @@ def _acs_engine_values(
     return values
 
 
-#: The pool each take-up engine run reports under, by the variable it
-#: computes: the name the release build gives the run of the same pass
-#: (``LOCAL_POOLS`` in ``microcosm.build.stage_cost_readings``, tracker task
-#: 3.1 · 2).
-_TAKE_UP_POOL_NAMES = {
+#: The stage of the pooled-stage planner that plans each take-up engine run's
+#: pool, and that the run's records name, by the variable it computes
+#: (``LOCAL_AREA_STAGES`` in ``microcosm.build.pool_planner``, tracker task
+#: 3.1 · 2): named as the release build names the run of the same pass.
+_TAKE_UP_STAGES = {
     "uncapped_ssi": "december_ssi_amounts",
     "is_medicaid_eligible": "medicaid_eligibility",
 }
@@ -4338,13 +4359,18 @@ class _TakeUpEngineRuns:
     call. Each call prepares the view in place, as a serial run does, and
     computes ``variable`` for each of its persons:
 
-    - with no ``workers`` plan (as in tests of the step), the national release
-      tool's batch loop runs in this process (:func:`_acs_engine_values`);
-    - otherwise each run plans its own workers once its view is prepared,
-      before any batch file is written
-      (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
-      from materialize's plan, this process's footprint at that moment and
-      ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
+    - with no ``workers`` request (as in tests of the step), the national
+      release tool's batch loop runs in this process
+      (:func:`_acs_engine_values`);
+    - otherwise each run's pool is planned once its view is prepared, before
+      any batch file is written, by the pooled-stage planner's local-area
+      stage of the run's pass (:data:`_TAKE_UP_STAGES`, tracker task
+      3.1 · 2), from the materialize stage's request
+      (:class:`_LocalPoolPlanning`), this process's footprint at that moment,
+      the view's household batches of up to ``hh_chunk`` households and the
+      largest batch's households. A plan that runs the batches in this
+      process (the setting's ``serial``, one batch, or no room for one
+      worker) runs the batch loop here. A pooled plan
       writes each household batch of the view to a file of its own in
       ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
       last view written hold the same view, divided the same way: the
@@ -4360,8 +4386,8 @@ class _TakeUpEngineRuns:
     it wrote or reused the batch files, the pool's report, each batch's
     figures and each worker's peak.
 
-    With a plan and ``report_pool``, each run hands ``report_pool`` its
-    pool's name (:data:`_TAKE_UP_POOL_NAMES`) and ``{"plan": ...}`` once it is
+    With a request and ``report_pool``, each run hands ``report_pool`` its
+    stage's name (:data:`_TAKE_UP_STAGES`) and ``{"plan": ...}`` once it is
     planned, before any batch file is written, and, for a pooled plan, its
     plan and the pool's report (``pool_report_record``) once the pool has
     closed (tracker task 3.1 · 2).
@@ -4372,15 +4398,15 @@ class _TakeUpEngineRuns:
         *,
         summary_path: Path,
         hh_chunk: int,
-        workers: LocalMaterializeWorkerPlan | None = None,
+        workers: _LocalPoolPlanning | None = None,
         batch_directory: Path | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        if workers is not None and not workers.serial and batch_directory is None:
+        if workers is not None and batch_directory is None:
             raise ValueError(
-                "Pooled take-up engine runs need a batch_directory for their "
-                "batch files."
+                "Take-up engine runs planned for the pool need a batch_directory "
+                "for their batch files."
             )
         self._summary_path = summary_path
         self._hh_chunk = hh_chunk
@@ -4424,23 +4450,25 @@ class _TakeUpEngineRuns:
             )
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            plan_local_take_up_workers,
-        )
-        from microcosm.build.worker_pool import process_memory_bytes
-
         started = time.time()
         loop_name, _batch_name, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
-        plan = plan_local_take_up_workers(
-            self._workers,
-            parent_footprint_bytes=process_memory_bytes(os.getpid()),
-            batch_size=self._hh_chunk,
+        # The batches the run's loop makes, counted without its checks, which
+        # the loop runs (or, for a pooled run, ``household_batch_plan`` below).
+        batch_sizes = [
+            len(positions)
+            for positions in household_position_batches(
+                view.n("household"), self._hh_chunk
+            )
+        ]
+        plan = self._workers.plan(
+            _TAKE_UP_STAGES[variable],
+            units=max(1, len(batch_sizes)),
+            maximum_batch_size=max(batch_sizes, default=None),
         )
-        log(plan.describe(work))
         if self._report_pool is not None:
-            self._report_pool(_TAKE_UP_POOL_NAMES[variable], {"plan": plan.record()})
+            self._report_pool(_TAKE_UP_STAGES[variable], {"plan": plan.record()})
         record: dict[str, object] = {
             "variable": variable,
             "households": int(view.n("household")),
@@ -4526,7 +4554,7 @@ class _TakeUpEngineRuns:
         self,
         view: Frame,
         variable: str,
-        plan: LocalTakeUpWorkerPlan,
+        plan: PooledStagePlan,
         batch_plan: HouseholdBatchPlan,
         *,
         work: str,
@@ -4539,10 +4567,7 @@ class _TakeUpEngineRuns:
             local_take_up_batch_values,
             start_local_take_up_worker,
         )
-        from microcosm.build.us_runtime.target_compilation_pool import (
-            pool_report_record,
-        )
-        from microcosm.build.worker_pool import WorkerPool
+        from microcosm.build.worker_pool import WorkerPool, pool_report_record
 
         batches = batch_plan.batches
         reused = self._written is not None and self._written.matches(view, batches)
@@ -4567,7 +4592,7 @@ class _TakeUpEngineRuns:
         values = np.zeros(
             len(written.person_ids), dtype=_TAKE_UP_ENGINE_FUNCTIONS[variable][3]
         )
-        settings = plan.pool_settings(batches=n_batches)
+        settings = _local_pool_settings(plan, units=n_batches)
         batch_stats: list[dict[str, object]] = []
         with WorkerPool(
             settings,
@@ -4620,7 +4645,7 @@ class _TakeUpEngineRuns:
             report = pool.report()
         if self._report_pool is not None:
             self._report_pool(
-                _TAKE_UP_POOL_NAMES[variable],
+                _TAKE_UP_STAGES[variable],
                 {"plan": plan.record(), "pool": pool_report_record(report)},
             )
         collect_pass_garbage()
@@ -4862,7 +4887,7 @@ def _with_local_ssi_medicaid_take_up(
     targets: dict,
     summary_path: Path,
     hh_chunk: int,
-    workers: LocalMaterializeWorkerPlan | None = None,
+    workers: _LocalPoolPlanning | None = None,
     batch_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
@@ -4876,10 +4901,12 @@ def _with_local_ssi_medicaid_take_up(
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
 
-    With ``workers``, materialize's plan, each engine run plans its own
-    workers and runs its batches in the shared worker pool, from batch files
-    in ``batch_directory`` (:class:`_TakeUpEngineRuns`); the receipt's
-    ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
+    With ``workers``, the materialize stage's request to plan its pools
+    (:class:`_LocalPoolPlanning`), each engine run's pool is planned when the
+    run starts and, when the plan pools it, the run's batches run in the
+    shared worker pool, from batch files in ``batch_directory``
+    (:class:`_TakeUpEngineRuns`); the receipt's ``engine_prepass`` records
+    each run's plan and pool as ``engine_runs``.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install a
     stand-in engine with it. With ``workers``, each engine run hands
@@ -5258,26 +5285,130 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
         )
 
 
-def _local_materialize_workers(args):
-    """How this run's materialize chunks run, printed.
+#: The pooled-stage planner's stage for the materialize stage's household
+#: chunks (``LOCAL_AREA_STAGES``, tracker task 3.1 · 2): its records' name.
+MATERIALIZE_CHUNKS_STAGE = "materialize_chunks"
 
-    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the machine decide
-    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-    for engine batches of ``--batch`` households. A setting that is not one,
-    or a machine without room for one worker, stops the stage.
+
+class _LocalPoolPlanning:
+    """The materialize stage's request to plan each of its pools when the
+    pool starts (tracker task 3.1 · 2): its household chunks, and the SSI and
+    Medicaid take-up step's engine runs.
+
+    Made when the stage starts, before anything is hashed or loaded: it
+    checks ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` in ``environment``, which
+    the three pools share, and reads ``model``, the stage cost model (the
+    packaged one when ``None``), so a setting that is not one, or a model
+    that cannot be read, stops the stage there. :meth:`plan` then plans one
+    pool with the pooled-stage planner's local-area stage of that name
+    (``LOCAL_AREA_STAGES``), as the release build plans its input runs
+    (``plan_input_run_workers``): from this process's memory footprint at
+    that moment, 1 GiB for the pool's results, the pool's units and its
+    largest engine batch's households, ``environment``'s
+    ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES``, and the model
+    read at ``sample_fraction``, the run's sample fraction. One unit, no
+    room for one worker, or a footprint that cannot be read runs the pool's
+    units in this process, and the plan says why. ``total_memory_bytes``
+    and ``usable_cores`` replace the machine's readings, for tests. (A plain
+    class, for the reason :class:`_WrittenTakeUpView` gives.)
     """
 
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LocalMaterializeWorkersError,
-        plan_local_materialize_workers,
+    def __init__(
+        self,
+        environment: Mapping[str, str] = os.environ,
+        *,
+        model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
+        total_memory_bytes: int | None = None,
+        usable_cores: int | None = None,
+    ) -> None:
+        stage = LOCAL_AREA_STAGES[MATERIALIZE_CHUNKS_STAGE]
+        try:
+            requested_workers(stage, environment.get(stage.workers_setting, ""))
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        if model is None:
+            try:
+                model = load_stage_cost_model()
+            except StageCostModelError as error:
+                raise SystemExit(str(error)) from None
+        self.environment = environment
+        self.model = model
+        self.sample_fraction = float(sample_fraction)
+        self.total_memory_bytes = total_memory_bytes
+        self.usable_cores = usable_cores
+
+    def plan(
+        self, stage_name: str, *, units: int, maximum_batch_size: int | None
+    ) -> PooledStagePlan:
+        """Plan the pool of ``stage_name`` for ``units`` units whose largest
+        engine batch holds ``maximum_batch_size`` households, now; printed."""
+        from microcosm.build.us_runtime.input_run_pool import plan_input_run_workers
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        try:
+            plan = plan_input_run_workers(
+                stage_name,
+                self.environment,
+                footprint_bytes=process_memory_bytes(os.getpid()),
+                batches=units,
+                maximum_batch_size=maximum_batch_size,
+                total_memory_bytes=self.total_memory_bytes,
+                usable_cores=self.usable_cores,
+                model=self.model,
+                sample_fraction=self.sample_fraction,
+                stages=LOCAL_AREA_STAGES,
+            )
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        log(plan.describe())
+        return plan
+
+
+def _plan_materialize_chunks(
+    planning: _LocalPoolPlanning, *, households: int, hh_chunk: int, batch: int
+) -> PooledStagePlan:
+    """The pool of ``households`` households' chunks of up to ``hh_chunk``,
+    planned now: one unit per chunk, and the largest engine batch, which is
+    ``batch`` households (``--batch``) or, for ``0`` (each chunk in one
+    simulation) or a chunk smaller than that, the largest chunk's
+    households."""
+    largest_chunk = min(hh_chunk, households)
+    return planning.plan(
+        MATERIALIZE_CHUNKS_STAGE,
+        units=max(1, -(-households // hh_chunk)),
+        maximum_batch_size=largest_chunk if batch <= 0 else min(batch, largest_chunk),
     )
 
-    try:
-        plan = plan_local_materialize_workers(batch_size=args.batch)
-    except LocalMaterializeWorkersError as error:
-        raise SystemExit(str(error)) from None
-    log(plan.describe())
-    return plan
+
+def _local_pool_settings(plan: PooledStagePlan, *, units: int) -> WorkerPoolSettings:
+    """A pooled plan's pool settings for ``units`` units: at most one worker
+    per unit, and this process's policyengine-us lock-check record in each
+    worker's environment, as the release build's pools hand them on
+    (``_release_pool_settings``). Workers otherwise inherit this process's
+    environment, its thread variables included."""
+    import build_us_fiscal_refresh_release as release_tool
+
+    settings = plan.pool_settings()
+    if settings is None:
+        raise ValueError(f"The {plan.stage.name} plan runs in this process.")
+    return release_tool._release_pool_settings(settings, units=units)
+
+
+def _local_planning_sample_fraction(args) -> float:
+    """The sample fraction the stage cost model is read at for the
+    materialize stage's pools: ``--sample-fraction`` below 1, else 1.0, as
+    the run's resource plan records it (:func:`_local_resource_plan`)."""
+    fraction = getattr(args, "sample_fraction", None)
+    return 1.0 if fraction is None or fraction >= 1 else float(fraction)
+
+
+def _local_materialize_workers(args) -> _LocalPoolPlanning:
+    """The materialize stage's request to plan its pools when each starts
+    (:class:`_LocalPoolPlanning`), at the run's sample fraction. A setting
+    that is not one, or a stage cost model that cannot be read, stops the
+    stage here."""
+    return _LocalPoolPlanning(sample_fraction=_local_planning_sample_fraction(args))
 
 
 def do_materialize(
@@ -5378,7 +5509,8 @@ def do_materialize(
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
     del compiled
-    # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
+    # Tracker tasks 2.5 · 1 and 3.1 · 2: the request to plan the stage's
+    # pools when each starts, whose setting and stage cost model are read
     # before anything is hashed or loaded.
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
@@ -12709,29 +12841,30 @@ def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
     )
 
 
-def _report_local_pool(telemetry, pool_name: str, record: dict[str, object]) -> None:
+def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
     """Send one of materialize's pools' record to telemetry, as progress of
-    the ``materialize`` stage, under :data:`LOCAL_POOL_DETAIL` with the
-    pool's name: its plan before its work starts, and its plan and the
-    pool's report once it has closed. The per-stage cost model's reader
-    takes each pool's reading from them (tracker task 3.1 · 2). The record
-    is run metadata: when telemetry cannot take it, the stage goes on with a
-    warning."""
+    the ``materialize`` stage, under ``pool_records`` by the pool's stage
+    name, the detail every US pool reports under
+    (``stage_cost_readings.POOL_RECORDS_DETAIL``): its plan before its work
+    starts, and its plan and the pool's report once it has closed. The
+    per-stage cost model's reader takes each pool's reading from them
+    (tracker task 3.1 · 2). The record is run metadata: when telemetry
+    cannot take it, the stage goes on with a warning."""
     message = (
-        f"Planned where the {pool_name} pool's work runs."
+        f"Planned where the {stage_name} pool's work runs."
         if record.get("pool") is None
-        else f"The {pool_name} pool finished."
+        else f"The {stage_name} pool finished."
     )
     try:
         telemetry.transition_stage(
             "materialize",
             status="progress",
             message=message,
-            **{LOCAL_POOL_DETAIL: {pool_name: record}},
+            pool_records={stage_name: record},
         )
     except Exception as error:
         print(
-            f"warning: the {pool_name} pool's record did not reach telemetry "
+            f"warning: the {stage_name} pool's record did not reach telemetry "
             f"({type(error).__name__}: {error}); the stage runs.",
             file=sys.stderr,
             flush=True,

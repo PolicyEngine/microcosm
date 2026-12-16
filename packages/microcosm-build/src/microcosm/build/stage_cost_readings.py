@@ -57,26 +57,27 @@ seconds summed, in the batch band of the run's largest batch.
 
 A release build whose target compilation or population-wide input runs ran
 in the worker pool gives each pool's reading (tracker task 2.6 · 5, Anthony,
-9 December 2026), under the planner's stage name for it
-(``pooled_target_compilation``, or the run's name; a rerun after calibration
-is its run's pool). Each pool reports its plan and, once it has closed, its
-plan and the pool's report, as progress within its telemetry stage
-(:data:`TARGET_COMPILATION_DETAIL`, :data:`INPUT_RUN_DETAIL`). For each pool
-whose report reached telemetry and whose telemetry stage completed: the
-build process's and the tree's largest peaks from the figures those stages
-sent when they ended, and the largest peak the pools' own reports read from
-any worker (source ``pool_report``), in the batch band of the plan's
-largest batch. The telemetry stages hold other work besides the pool, so no
-CPU or wall seconds are read for it.
-
-A local-area release build's pools (:data:`LOCAL_POOLS`, tracker task
-3.1 · 2) report the same way, as progress of its ``materialize`` stage under
-:data:`LOCAL_POOL_DETAIL`, each by its pool's name: materialize's matrix
-chunks, and the SSI and Medicaid take-up step's engine runs, named as the
-release build names the run of the same pass. Each gives its reading under
-the local-area release build, as the release build's pools do. The release
-build's details are read only in a release build's run, and the local-area
-pools' only in a local-area release build's run.
+9 December 2026), and so does a local-area release build whose
+``materialize`` pools did (tracker task 3.1 · 2): its matrix chunks, and the
+SSI and Medicaid take-up step's engine runs. Each pool reports its plan and,
+once it has closed, its plan and the pool's report, as progress within its
+telemetry stage, under :data:`POOL_RECORDS_DETAIL` by its stage's name in
+the pooled-stage planner. That name is looked up among the stages planned
+for the run's pipeline and run kind: the release build's
+(``STAGES_PLANNED_WHEN_THEY_START``: ``pooled_target_compilation`` and the
+input runs, where a rerun after calibration, :data:`AFTER_CALIBRATION_SUFFIX`,
+is its run's pool) and the local-area build's (``LOCAL_AREA_STAGES``), whose
+take-up runs share the national runs' names. For each pool whose report
+reached telemetry and whose telemetry stage completed: the build process's
+and the tree's largest peaks, and the build process's with its largest child
+at one reading, from the figures those stages sent when they ended, and the
+largest peak the pools' own reports read from any worker (source
+``pool_report``), in the batch band of the plan's largest batch. The
+telemetry stages hold other work besides the pool, so no CPU or wall seconds
+are read for it. The keys the release build's pools reported under before,
+``target_compilation_workers`` and ``input_run_workers``, are not read: the
+packaged model held no reading of those pools when the key changed (tracker
+task 3.1 · 2, 16 December 2026).
 
 A run's sample fraction is its resource plan's ``sample.fraction``; a run
 that records none is full-size (Anthony, 5 December 2026). A sample build
@@ -95,9 +96,9 @@ from datetime import datetime
 from typing import Any, Final
 
 from microcosm.build.pool_planner import (
-    INPUT_RUN_STAGES,
+    LOCAL_AREA_STAGES,
     STAGES_PLANNED_WHEN_THEY_START,
-    TARGET_COMPILATION,
+    PooledStage,
 )
 from microcosm.build.stage_cost_model import (
     MACHINE_FIELDS,
@@ -111,15 +112,11 @@ from microcosm.build.stage_cost_model import (
 
 __all__ = [
     "AFTER_CALIBRATION_SUFFIX",
-    "INPUT_RUN_DETAIL",
-    "LOCAL_POOLS",
-    "LOCAL_POOL_DETAIL",
-    "MATERIALIZE_CHUNKS_POOL",
     "POOLED_STAGE",
+    "POOL_RECORDS_DETAIL",
     "POOL_WORKERS_DETAIL",
     "POST_EXPORT_SCORING_STAGES",
     "SAMPLE_RUN_ID_SEGMENT",
-    "TARGET_COMPILATION_DETAIL",
     "RunReadings",
     "readings_from_run",
 ]
@@ -146,39 +143,24 @@ SAMPLE_RUN_ID_SEGMENT: Final = "-sample-"
 #: has none.
 POOL_WORKERS_DETAIL: Final = "workers"
 
-#: The detail of a release build's progress that holds target compilation's
-#: plan and, once its pool has closed, the pool's report
-#: (``_target_compilation_pooling`` in
-#: ``tools/build_us_fiscal_refresh_release.py``).
-TARGET_COMPILATION_DETAIL: Final = "target_compilation_workers"
-#: The detail that holds each input run's plan and pool report, by the run's
-#: record name (``_input_run_pooling`` in the release tool).
-INPUT_RUN_DETAIL: Final = "input_run_workers"
+#: The detail of a US build's stage progress that holds each pool's plan
+#: and, once the pool has closed, its plan and the pool's report, by the
+#: pool's stage name in the pooled-stage planner, ``{"plan": ..., "pool":
+#: ...}`` (tracker task 3.1 · 2): the release build's target compilation and
+#: input runs (``_target_compilation_pooling`` and ``_input_run_pooling`` in
+#: ``tools/build_us_fiscal_refresh_release.py``) and the local-area release
+#: build's ``materialize`` pools (``_report_local_pool`` in
+#: ``tools/build_us_acs_local_release.py``).
+POOL_RECORDS_DETAIL: Final = "pool_records"
 #: What a rerun after calibration's record name adds to its run's name
 #: (``_AFTER_CALIBRATION`` in the release tool).
 AFTER_CALIBRATION_SUFFIX: Final = "_after_calibration"
-
-#: The detail of the local-area release build's ``materialize`` progress
-#: that holds each of its pools' plan and, once the pool has closed, the
-#: pool's report, by the pool's name (``_report_local_pool`` in
-#: ``tools/build_us_acs_local_release.py``).
-LOCAL_POOL_DETAIL: Final = "local_pool_workers"
-#: The pool of materialize's matrix chunks (``prepare_materialize_chunks`` in
-#: the local-area release tool).
-MATERIALIZE_CHUNKS_POOL: Final = "materialize_chunks"
-#: The local-area release build's pools: materialize's matrix chunks, then
-#: the SSI and Medicaid take-up step's engine runs, under the names the
-#: release build gives the run of the same pass (``DECEMBER_SSI_RUN`` and
-#: ``MEDICAID_ELIGIBILITY_RUN`` in
-#: :mod:`microcosm.build.us_runtime.input_run_pool`).
-LOCAL_POOLS: Final = (
-    MATERIALIZE_CHUNKS_POOL,
-    "december_ssi_amounts",
-    "medicaid_eligibility",
-)
-#: The pipeline and run kind of the local-area release build's runs, the
-#: only runs whose :data:`LOCAL_POOL_DETAIL` is read.
-_LOCAL_POOL_RUNS: Final = ("us_acs_local_release", "build")
+#: Where a pool's stage name is looked up: the stages planned when they start
+#: of the release build, and of the local-area release build. Each run reads
+#: the stages planned for its own pipeline and run kind, so the local-area
+#: take-up runs, which share the national runs' names, are not confused with
+#: them.
+_STAGES_PLANNED_AT_START: Final = (STAGES_PLANNED_WHEN_THEY_START, LOCAL_AREA_STAGES)
 
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 #: The build's stage-end figure of the build process and its largest child
@@ -687,27 +669,26 @@ def _span_holding(
     return None
 
 
-def _planned_in(run: _Run, stage: str) -> bool:
-    """Whether ``run`` is a run of the pipeline and run kind the planner
-    plans the release build's pooled ``stage`` for."""
-    planned = STAGES_PLANNED_WHEN_THEY_START[stage]
-    return (run.pipeline, run.run_kind) == (planned.pipeline, planned.run_kind)
+def _stages_planned_for(run: _Run) -> dict[str, PooledStage]:
+    """The stages that plan when they start whose figures ``run``'s pipeline
+    and run kind give, by name."""
+    return {
+        name: stage
+        for stages in _STAGES_PLANNED_AT_START
+        for name, stage in stages.items()
+        if (stage.pipeline, stage.run_kind) == (run.pipeline, run.run_kind)
+    }
 
 
 def _pool_reports(
     run: _Run, events: list[Mapping[str, Any]], spans: dict[str, list[_Span]]
 ) -> list[_PoolReport]:
     """Every pool of ``run`` that ran pooled, reported its pool's figures
-    once it had closed, and whose telemetry stage completed.
-
-    In a release build, target compilation reports under
-    :data:`TARGET_COMPILATION_DETAIL`, the input runs under
-    :data:`INPUT_RUN_DETAIL` with each record's name; a rerun after
-    calibration (:data:`AFTER_CALIBRATION_SUFFIX`) is its run's pool. In a
-    local-area release build, each of :data:`LOCAL_POOLS` reports under
-    :data:`LOCAL_POOL_DETAIL` with its name. Neither build's details are
-    read in the other's runs."""
-    local_run = (run.pipeline, run.run_kind) == _LOCAL_POOL_RUNS
+    under :data:`POOL_RECORDS_DETAIL` once it had closed, and whose telemetry
+    stage completed. Each record's name is a stage planned for ``run``'s
+    pipeline and run kind (:func:`_stages_planned_for`); a rerun after
+    calibration (:data:`AFTER_CALIBRATION_SUFFIX`) is its run's pool."""
+    planned = _stages_planned_for(run)
     reports = []
     for event in events:
         if event.get("event_type") != "stage" or event.get("status") != "progress":
@@ -717,25 +698,13 @@ def _pool_reports(
         if instant is None or not isinstance(telemetry_stage, str):
             continue
         details = _mapping(event.get("details"))
-        records: list[tuple[str, Mapping[str, Any]]] = []
-        if TARGET_COMPILATION_DETAIL in details:
-            records.append(
-                (TARGET_COMPILATION.name, _mapping(details[TARGET_COMPILATION_DETAIL]))
-            )
-        for name, record in _mapping(details.get(INPUT_RUN_DETAIL)).items():
+        for name, record in _mapping(details.get(POOL_RECORDS_DETAIL)).items():
             if not isinstance(name, str):
                 continue
-            input_run = name.removesuffix(AFTER_CALIBRATION_SUFFIX)
-            if input_run in INPUT_RUN_STAGES:
-                records.append((input_run, _mapping(record)))
-        records = [
-            (stage, record) for stage, record in records if _planned_in(run, stage)
-        ]
-        if local_run:
-            for name, record in _mapping(details.get(LOCAL_POOL_DETAIL)).items():
-                if name in LOCAL_POOLS:
-                    records.append((name, _mapping(record)))
-        for stage, record in records:
+            stage = name.removesuffix(AFTER_CALIBRATION_SUFFIX)
+            if stage not in planned:
+                continue
+            record = _mapping(record)
             plan = _mapping(record.get("plan"))
             pool = _mapping(record.get("pool"))
             worker_peak = _whole(pool.get("peak_worker_memory_bytes"))
@@ -758,9 +727,10 @@ def _pool_reports(
 def _stage_start_pool_readings(
     run: _Run, events: list[Mapping[str, Any]], spans: dict[str, list[_Span]]
 ) -> list[KeyedReading]:
-    """The pooled readings of target compilation and the input runs, for a
-    release build (tracker task 2.6 · 5), and of the local-area pools, for a
-    local-area release build (tracker task 3.1 · 2): for each pool's stage
+    """The pooled readings of the stages that plan when they start: target
+    compilation and the input runs, for a release build (tracker task
+    2.6 · 5), and the ``materialize`` pools, for a local-area release build
+    (tracker task 3.1 · 2). For each pool's stage
     and batch band, the build process's largest peak, the tree's, and the
     build process's with its largest child at one reading, from the figures
     its telemetry stages sent when they ended, and the largest peak the

@@ -165,14 +165,19 @@ input run under the run's name (`december_ssi_amounts`, `aca_source_inputs`,
 as before.
 
 Each pool reports its plan and, once it has closed, its plan, units and the
-pool's report, as progress within its telemetry stage: target compilation
-under the detail `target_compilation_workers` (stages `target_compilation`
+pool's report, as progress within its telemetry stage, under the detail
+`pool_records` by its stage's name in the pooled-stage planner, the one
+detail every US pool reports under (tracker task 3.1 · 2): target
+compilation as `pooled_target_compilation` (stages `target_compilation`
 and, for the export audit's compilation, `post_export_audit`), and each
-input run under `input_run_workers`, by its record name (stages
-`ssi_take_up`, `source_inputs`, `medicaid_take_up`, `snap_state_take_up`,
-`other_health_insurance_inputs`, and the reruns after calibration in
-`take_up_final_diagnostics` and `medicaid_final_diagnostics`). A rerun after
-calibration counts as its run. For every pool whose report reached
+input run by its record name (stages `ssi_take_up`, `source_inputs`,
+`medicaid_take_up`, `snap_state_take_up`, `other_health_insurance_inputs`,
+and the reruns after calibration in `take_up_final_diagnostics` and
+`medicaid_final_diagnostics`). A rerun after calibration counts as its run.
+The keys the release build's pools reported under before,
+`target_compilation_workers` and `input_run_workers`, are not read: the
+packaged model held no reading of those pools when the key changed. The
+build's manifests keep their own records under those names. For every pool whose report reached
 telemetry and whose telemetry stage completed, the reading takes:
 
 - the largest worker peak the pools' reports read (source `pool_report`);
@@ -196,29 +201,42 @@ so a pool with many failed attempts listed may give none either.
 
 The local-area release build (`us_acs_local_release` / `build`) runs two
 steps of its `materialize` stage in worker pools (tracker tasks 2.5 · 1 and
-2.5 · 2), and from tracker task 3.1 · 2 on reports them as the release
-build's pools report:
+2.5 · 2). From tracker task 3.1 · 2 on, the pooled-stage planner plans each
+of its three pools when the pool starts, from the planner's local-area
+stages (`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`), and each
+reports as the release build's pools report:
 
-- `materialize_chunks`: the engine pass over the matrix's household chunks;
+- `materialize_chunks`: the engine pass over the matrix's household chunks,
+  one unit per chunk, whose largest engine batch is `--batch` households (or
+  the largest chunk, when smaller). Until a build measures it, one worker is
+  planned at post-export scoring's interim figures: 6 GiB for batches of up
+  to 2,000 households, 8 GiB above.
 - `december_ssi_amounts` and `medicaid_eligibility`: the SSI and Medicaid
   take-up step's engine runs, over the donor households and then the ACS
-  households, under the names the release build gives the run of the same
-  pass.
+  households, one unit per batch of up to `--hh-chunk` households, under the
+  names the release build gives the run of the same pass. Until a build
+  measures them, one worker is planned at 6 GiB for batches of up to 2,000
+  households and 16 GiB above.
+
+The three read `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` (`auto`, a count or
+`serial`). Each plans from the build process's footprint when the pool
+starts and 1 GiB for the pool's results, as the release build's input runs
+do; a worker is replaced after two units. One unit, no room for one worker,
+or a footprint that cannot be read runs the pool's units in the build
+process, and the plan says why.
 
 Each sends its plan before any batch file is written, and its plan and the
 pool's report once the pool has closed, as progress of the `materialize`
-stage under the detail `local_pool_workers`, by the pool's name. A plan that
-ran in the build process sends its plan only. Each pool gets pooled entries
-under the local-area release build, one per batch band, read as the release
-build's pools are read: the largest worker peak the pool's reports read, and
-the build process's, the tree's and `one_worker_peak` from the figures
-`materialize` sent when it ended, which cover all of the stage's work. Both
-pools' plans name their largest batch `maximum_batch_size`, the planner's
-key: `--batch` for the chunks, `--hh-chunk` for the take-up runs.
+stage under `pool_records`, by its stage's name. A plan that ran in the
+build process sends its plan only. Each pool gets pooled entries under the
+local-area release build, one per batch band, read as the release build's
+pools are read: the largest worker peak the pool's reports read, and the
+build process's, the tree's and `one_worker_peak` from the figures
+`materialize` sent when it ended, which cover all of the stage's work.
 
-The release build's pool details are read only in a release build's run,
-and `local_pool_workers` only in a local-area release build's run, so the two
-builds' pools of the same name never share an entry.
+A pool's stage name is looked up among the stages planned for the run's own
+pipeline and run kind, so the local-area take-up runs and the release
+build's input runs of the same name never share an entry.
 
 ### Sample runs and household limits
 

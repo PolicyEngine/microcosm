@@ -139,6 +139,7 @@ __all__ = [
     "WorkerPoolReport",
     "WorkerPoolSettings",
     "WorkerPoolUnitError",
+    "pool_report_record",
     "process_memory_bytes",
 ]
 
@@ -304,6 +305,30 @@ class WorkerPoolReport:
     held_seconds: float = 0.0
     lowest_free_memory_bytes: int | None = None
     units_sent_while_held: int = 0
+
+
+def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
+    """What a pool did, as run metadata."""
+    return {
+        "worker_starts": report.worker_starts,
+        "units_completed": report.units_completed,
+        "failed_attempts": [
+            {
+                "unit_index": attempt.unit_index,
+                "label": attempt.label,
+                "attempt": attempt.attempt,
+                "cause": attempt.cause,
+            }
+            for attempt in report.failed_attempts
+        ],
+        "max_live_workers": report.max_live_workers,
+        "peak_worker_memory_bytes": report.peak_worker_memory_bytes,
+        "workers_stopped_over_cap": report.workers_stopped_over_cap,
+        "holds": report.holds,
+        "held_seconds": report.held_seconds,
+        "lowest_free_memory_bytes": report.lowest_free_memory_bytes,
+        "units_sent_while_held": report.units_sent_while_held,
+    }
 
 
 @dataclass(frozen=True)

@@ -617,7 +617,6 @@ from microcosm.build.us_runtime.target_compilation_pool import (
     WorkerFailure,
     WorkerTracebackError,
     plan_target_compilation_workers,
-    pool_report_record,
     run_release_tool_unit,
     start_release_tool_worker,
     target_compilation_units,
@@ -656,6 +655,7 @@ from microcosm.build.worker_pool import (
     WorkerPoolReport,
     WorkerPoolSettings,
     WorkerPoolUnitError,
+    pool_report_record,
     process_memory_bytes,
 )
 from microcosm.calibrate import (
@@ -5655,8 +5655,10 @@ def _input_run_pooling(
     run's plan reaches ``telemetry`` at the run's stage
     (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
     plan and pool report again once its pool has closed (the run's stage is
-    still the current one, so that is progress within it); a telemetry
-    failure is printed as a warning and the run goes on."""
+    still the current one, so that is progress within it), under
+    ``pool_records`` by the record's name, the detail every US pool reports
+    under (tracker task 3.1 · 2); a telemetry failure is printed as a warning
+    and the run goes on."""
 
     report = None
     if telemetry is not None:
@@ -5671,7 +5673,7 @@ def _input_run_pooling(
                 telemetry.stage(
                     _INPUT_RUN_TELEMETRY_STAGES[record_name],
                     message=message,
-                    input_run_workers={record_name: record},
+                    pool_records={record_name: record},
                 )
             except Exception as error:
                 print(
@@ -11823,9 +11825,10 @@ def _target_compilation_pooling(
     reaches ``telemetry``'s ``stage`` as its details, and, when the pool ran,
     the plan, the units and the pool's report again once the pool has closed
     (the stage is still the current one, so that is progress within it, from
-    which the stage cost model's reader reads the pool's figures); a
-    telemetry failure is printed as a warning and the compilation goes
-    on."""
+    which the stage cost model's reader reads the pool's figures), under
+    ``pool_records`` by the planner's stage name, the detail every US pool
+    reports under (tracker task 3.1 · 2); a telemetry failure is printed as a
+    warning and the compilation goes on."""
 
     report = None
     if telemetry is not None:
@@ -11840,7 +11843,7 @@ def _target_compilation_pooling(
                 telemetry.stage(
                     stage,
                     message=message,
-                    target_compilation_workers=record,
+                    pool_records={TARGET_COMPILATION.name: record},
                 )
             except Exception as error:
                 print(

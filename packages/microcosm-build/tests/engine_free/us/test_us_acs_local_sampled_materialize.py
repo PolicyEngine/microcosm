@@ -653,6 +653,13 @@ def test_sampled_materialize_writes_the_whole_load_checkpoint(
     whole_rss = json.loads((whole / "materialize_rss.json").read_text())
     for receipt in (sampled_rss, whole_rss):
         receipt.pop("materialize_peak_rss_gb")
+        # The chunks' plan is made from this process's footprint when the
+        # chunks start (tracker task 3.1 · 2), run metadata that differs
+        # between two runs; the stage and its units are compared.
+        plan = receipt.pop("materialize_workers")
+        receipt["materialize_workers"] = {
+            key: plan[key] for key in ("stage", "units", "maximum_batch_size")
+        }
     assert sampled_rss == whole_rss
     for name in (
         module.TARGET_MATRIX_FILENAME,
