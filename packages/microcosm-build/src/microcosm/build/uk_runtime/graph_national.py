@@ -1183,6 +1183,7 @@ class UKNationalGateKernel(_NationalKernel):
             graph_targets,
             national_frame,
             receipt_counts,
+            spi_support,
             weighted_integrity,
         )
 
@@ -1234,6 +1235,8 @@ class UKNationalGateKernel(_NationalKernel):
                         etb_services,
                         cgt_projection,
                         donor_uprating,
+                        # The export's band flag uses the SPI channel names.
+                        spi_support,
                         canonical_json,
                         *uk_gate_registry_modules(),
                     ),
@@ -1347,10 +1350,12 @@ class UKNationalReadbackKernel(KernelBase):
         from .. import artifact_files, trace
         from . import (
             content_identity,
+            frs_area_draw_columns,
             geography_ladder,
             graph_population,
             hmrc_uprating,
             national_frame,
+            spi_support,
             weight_year,
         )
 
@@ -1365,6 +1370,8 @@ class UKNationalReadbackKernel(KernelBase):
             type(self),
             content_identity,
             national_frame,
+            frs_area_draw_columns,
+            spi_support,
             weight_year,
             artifact_files,
             trace,

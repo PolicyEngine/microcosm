@@ -66,6 +66,7 @@ from .. import (
     bounded_amounts,
     chronicle_epoch,
     clone_expansion,
+    derived_resource,
     gates,
     ledger_targets,
     logit_level,
@@ -77,6 +78,7 @@ from .. import (
     stochastic_assignment,
     target_materialization,
     trace,
+    weighted_quantiles,
 )
 from . import (
     advani_summers,
@@ -156,6 +158,7 @@ from . import (
     spine_council_tax,
     spine_geography,
     stage_health,
+    stock_cells,
     support_channel_names,
     support_clip,
     take_up_contract,
@@ -698,8 +701,9 @@ _STAGE_HELPER_MODULES = {
     # the fuel-relief flag re-run; and it rescales their council tax through
     # spine_council_tax at council_tax_band_d's Band D, Scotland's a vendored
     # fact checked against the pinned feed (María's ruling of 2026-11-25).
-    # A copy whose constituency changed reads its home again through
-    # area_home_values, under regional_uprating's factor (microcosm#1815).
+    # A copy whose key changed reads its home again through area_home_values,
+    # under regional_uprating's factor (microcosm#1815), off the cells
+    # stock_cells loads (microcosm#1521).
     "high_value_home_support": (
         *_ENGINE_STAGE_MODULES,
         area_home_values,
@@ -726,7 +730,10 @@ _STAGE_HELPER_MODULES = {
         spi_support,
         spine_council_tax,
         spine_geography,
+        stock_cells,
         tenure_constants,
+        derived_resource,
+        weighted_quantiles,
         *_FEED_FACT_MODULES,
         graph_canonical,
         graph_randomness,
@@ -841,7 +848,11 @@ _STAGE_HELPER_MODULES = {
     # name the HBAI income predictor. The WAS stage, and the LISA, bus, LCFS,
     # ETB, landlord, reporter and housing stages below, fit through the QRF
     # modules (microcosm#931). The WAS stage reads its main residences off each
-    # owner's constituency where its declaration asks (area_home_values): it
+    # owner's (MSOA, council tax band) cell, else its constituency, where its
+    # declaration asks (area_home_values; the cells since microcosm#1521): it
+    # reads the cells through stock_cells, whose loader checks their knots
+    # (weighted_quantiles) and digests the block (derived_resource), takes the
+    # band flag's name from frs_area_draw_columns, and
     # ranks owners and reads the knots through property_localisation, whose
     # owners are the tenure map's and whose keyed uniforms are
     # microcosm.graph's, which encodes each draw's coordinates as canonical
@@ -854,6 +865,8 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_QRF_MODULES,
         area_home_values,
+        derived_resource,
+        frs_area_draw_columns,
         frs_brma,
         gates,
         household_income,
@@ -861,8 +874,10 @@ _STAGE_HELPER_MODULES = {
         qrf_gates,
         regional_uprating,
         rowwise_geography,
+        stock_cells,
         support_clip,
         tenure_constants,
+        weighted_quantiles,
         uc_relationships,
         graph_randomness,
         graph_canonical,
