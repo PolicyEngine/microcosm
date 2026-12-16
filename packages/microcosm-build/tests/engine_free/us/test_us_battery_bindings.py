@@ -129,14 +129,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # notes of those three and the district ESS entry (#1585 item 11,
         # PR 3c).
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the ACS SPM-unit entry (microcosm#1023).
         "gates_manifest_sha256": (
-            "648b83e2fb72c6350d052a9d053958a30259582939759787e7ac70abc01396f3"
+            "838fd5c6eb9a7d8535270cb41a9d8b10a0a52f8adf92416c0795272020568097"
         ),
         "policy_sha256": (
-            "9e9eb0c20f73f0767b2c8d1612025033e9a293ee51c1e57f73e9e5525277f06c"
+            "6b32ded5b9cf600b01544eba4d3a13f172284b565e2b3058033f0b9280bdcf9a"
         ),
         "spec_fingerprint": (
-            "a422257c1dc91fd28749da22580ea69792f4af2ec410ced84b76f0ab3e3481c0"
+            "d30cab60569570e5b7c7f143ebb8c4a565a995bb9014f18f6cc209ee694911cb"
         ),
     },
 }

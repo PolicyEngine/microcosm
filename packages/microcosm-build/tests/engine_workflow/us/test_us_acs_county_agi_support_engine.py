@@ -24,6 +24,7 @@ import pytest
 from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _load_builder_module,
     _soi,
 )
@@ -83,6 +84,7 @@ def _frame(*, with_nulls: bool) -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(persons[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    tables["tax_unit"] = tables["tax_unit"].assign(**ACA_INPUTS)
     tables["tax_unit"]["would_file_taxes_voluntarily"] = tables["tax_unit"][
         "tax_unit_id"
     ].isin([10, 60])

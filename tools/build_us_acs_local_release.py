@@ -259,6 +259,12 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
     ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_GATE_NAME,
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    ACS_LOCAL_SPM_UNIT_METHOD,
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
     ACS_LOCAL_SSI_DISABILITY_GATE_NAME,
@@ -1793,8 +1799,10 @@ class DeclaredSourceInputNullError(UnregisteredNullError):
 _DECLARED_SOURCE_INPUT_REMEDY = (
     "Rebuild the ACS multispine staging (tools/build_us_acs_multispine_base.py): "
     "it derives is_spm_independent_minor_role for ACS persons from RELSHIPP on "
-    "the household SPM partition "
-    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role) "
+    "the staged SPM partition, the household partition with each split-off "
+    "adult roommate or other nonrelative heading a unit of their own "
+    f"({ACS_LOCAL_SPM_UNIT_ISSUE}) "
+    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role), "
     "and refuses to register it as a reviewed null. Staging built before that "
     "carries the role only on donor rows."
 )
@@ -5635,14 +5643,15 @@ def do_materialize(args) -> None:
             "reviewed_engine_input_nulls register."
         )
     staging_summary = _load_json(summary_path)
-    # microcosm#1020/#1021/#1022: refuse a pre-change staging run
-    # (including one without the native SNAP receipt anchor) before hashing
-    # or loading.
+    # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
+    # (including one without the native SNAP receipt anchor or the ACS
+    # SPM-unit split) before hashing or loading.
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -6692,6 +6701,7 @@ def do_calibrate(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -7826,6 +7836,7 @@ def _write_calibrated_artifact(
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -9396,6 +9407,84 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_spm_unit_adult_nonrelatives",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "reason": (
+                "The ACS has no SPM unit id, so the loader makes each ACS "
+                "housing unit one SPM unit. Staging "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}) gives every roommate or "
+                "housemate (RELSHIPP 34) aged 15 or over an SPM unit of their "
+                "own, per the Census SPM unit definition (related people, "
+                "co-resident unrelated children cared for by the family, and "
+                "cohabiting partners and their children). An other "
+                "nonrelative (36) aged 15 or over gets their own unit unless "
+                "the household has an unmarried partner (22 or 24) whose age "
+                "differs from theirs by at least 15 years (the closest-aged "
+                "partner, if several): the ACS records relationship to the "
+                "householder only, so a partner's child or parent is coded "
+                "36, and a generation's age gap makes a 36 plausibly one "
+                "(microcosm#1061 review, C2). This generational rule is a "
+                "documented proxy, not an exact SPM partition: the ACS codes "
+                "relationship to Person 1 only, so code 36 cannot separate a "
+                "partner's kin from an unrelated adult, and no fixed age "
+                "threshold can. Known misclassifications: a 31-year-old "
+                "partner's 17-year-old child coded 36 (a gap under 15) is "
+                "wrongly split from the couple, and a 50-year-old unrelated "
+                "lodger coded 36 living with a 25-year-old partner (a gap of "
+                "15 or more) is wrongly kept with them; a partner's sibling "
+                "or cousin near the partner's age is also split. The staging "
+                "receipt counts the 36s on each side, and benefit "
+                "sensitivity is measured in the first real build "
+                "(microcosm#1093). A build with the split also changes the "
+                "transfer's SPM-unit draws in households the split does not "
+                "touch, because the QRF draws by row; there, SNAP after the "
+                "receipt anchor is set from FS and does not change. RELSHIPP "
+                "relates each person to the reference person only, so a "
+                "couple or a parent and child among the nonrelatives is not "
+                "identifiable: each mover is a one-person unit, and a 36 "
+                "moved from a household that also holds a roommate, who may "
+                "be the roommate's child, is counted in the staging receipt, "
+                "with the unit-size sensitivity under the 34-only, "
+                "34-and-every-36 and 34-and-36-with-partner-kin rules. A "
+                "mover aged 15 to 17 heads their own unit and holds the SPM "
+                "independence role, as an independent minor "
+                "(docs/us-acs-spm-role.md). Census keeps a teen whose parent "
+                "also lives in the household as a nonrelative in that "
+                "parent's unit, as a child; RELSHIPP cannot link the two, so "
+                "the staging receipt counts the movers aged 15 to 17 and, as "
+                "an upper bound on such teens, those sharing a household with "
+                "a 34 or 36 at least 15 years older. Nonrelatives under 15 "
+                "stay in the reference person's unit, whose tax unit claims "
+                "them. Unmarried partners (22, 24), foster children (35) and "
+                "every relative stay with the reference person. Foster "
+                "children stay at every age, although the Census SPM unit "
+                "includes foster children only under 22 (SPM technical "
+                "documentation, footnote 12), so a foster child aged 22 or "
+                "over is kept in a unit Census would not count them in. New "
+                "units take the "
+                "household's tenure through SPM membership; the household's "
+                "measured housing amounts stay on the reference person, and "
+                "the transferred pre_subsidy_rent is a person-level fit. "
+                "ACS families remain whole households. Related adults who "
+                "buy and prepare food apart are not split: SNAP-unit "
+                "construction is option 2 of the same issue."
+            ),
+            "treatment": (
+                "Gated by acs_local_spm_unit_signal at staging and finalize: "
+                "no ACS SPM unit holds a mover together with the reference "
+                "person (a roommate aged 15 or over, or an other nonrelative "
+                "aged 15 or over in a household with no unmarried partner or "
+                "within 15 years of the closest partner's age), no other "
+                "nonrelative aged 15 or over at least 15 years from the "
+                "closest partner's age is outside the reference person's "
+                "unit, the ACS partition is exactly the rule, ACS tax units "
+                "nest in SPM units, and the staging receipt moved and kept as "
+                "many people as the packaged ACS rows hold."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_local_aca_take_up",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -9517,30 +9606,26 @@ def finalize_reviewed_limitations(
                 "is a constraint that at least one SPM unit of the housing "
                 "unit received SNAP (microcosm#1062 review): the only SPM "
                 "unit of a single-unit housing unit is True. The ACS loader "
-                "makes each ACS housing unit one SPM unit, so in this build "
-                "FS decides that unit directly. Known limitation: that unit "
-                "also holds any unrelated adult roommate (RELSHIPP 34/36) who "
-                "buys and prepares food apart, a SNAP household of their own "
-                "(7 U.S.C. 2012(m)(1)) and a separate Census SPM unit, so when "
-                "FS == 1 the combined unit is anchored as receiving SNAP and "
-                "takes it up, and the roommate's income and size enter the "
-                "recipient's SNAP test, which can change its eligibility and "
-                "benefit. This is the loader's household fallback "
-                "(microcosm#1023). The held adult-nonrelative split (microcosm#1061) "
-                "would give every roommate or housemate (RELSHIPP 34) aged 15+ a unit "
-                "of their own, and an other nonrelative (36) one too unless an "
-                "unmarried partner is present and the two are at least 15 years apart. "
-                "microcosm#1353 would replace that age-gap rule for code-36 adults in "
-                "partner households with an ASEC-estimated probability once a split is "
-                "restored. The size of this one-unit roommate error is unmeasured; "
-                "microcosm#1093 lists it. If a reconstructed SPM "
-                "partition puts several SPM units in a housing unit (a "
-                "roommate's own unit, say), each unit keeps its transferred "
-                "QRF value, which is conditioned on the unit's own size, "
-                "ages, income and tenure, and the reference person's unit is "
-                "set True when the QRF names none, so a roommate who buys and "
-                "prepares food apart is not forced to report the family's "
-                "receipt. Census "
+                "makes each ACS housing unit one SPM unit, and staging then "
+                "gives every roommate or housemate (RELSHIPP 34) aged 15+ a "
+                "unit of their own, and an other nonrelative (36) one too "
+                "unless an unmarried partner is present and the two are at "
+                "least 15 years apart (microcosm#1023, microcosm#1061). Where "
+                "that puts several SPM units in a housing unit, each unit "
+                "keeps its transferred QRF value, which is conditioned on the "
+                "unit's own size, ages, income and tenure, and the reference "
+                "person's unit is set True when the QRF names none, so a "
+                "roommate who buys and prepares food apart, a SNAP household "
+                "of their own (7 U.S.C. 2012(m)(1)), is not forced to report "
+                "the family's receipt. Known limitation: a 36 the split keeps "
+                "with an unmarried partner still shares the reference "
+                "person's unit, which is right for a partner's child or "
+                "parent and wrong for an unrelated lodger, whose income and "
+                "size then enter the recipient's SNAP test when FS == 1. "
+                "microcosm#1353 would replace that age-gap rule for code-36 "
+                "adults in partner households with an ASEC-estimated "
+                "probability. The size of the remaining error is unmeasured; "
+                "microcosm#1093 lists it. Census "
                 "prorates a household SNAP amount to every SPM unit (the "
                 "donor's SPM_SNAPSUB > 0) to measure poverty resources, which "
                 "does not establish that every unit enrolled. FS == 2 marks "
@@ -10702,6 +10787,44 @@ def _require_local_receipt_anchors(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_local_spm_units(staging_summary: dict) -> dict:
+    """The staging ACS SPM-unit receipt (microcosm#1023), or refuse it.
+
+    Staging gives every ACS roommate (``RELSHIPP`` 34) aged 15 or over, and
+    every other nonrelative (36) aged 15 or over unless an unmarried partner
+    (22/24) in the household is a generation (15+ years) from their age, an
+    SPM unit of their own, per the Census SPM unit definition, and gates the
+    partition before writing the H5. A summary without a passing receipt and
+    gate, or with an earlier method, is a pre-change staging run:
+    whole-household ACS SPM units, a partner's child split from the partner,
+    or an independent adult merged into a partner's household.
+    """
+
+    receipt = staging_summary.get("acs_local_spm_units")
+    gate = staging_summary.get("acs_local_spm_units_gate")
+    counted = (
+        isinstance(receipt, dict)
+        and type(receipt.get("persons_moved")) is int
+        and type(receipt.get("units_created")) is int
+        and receipt["persons_moved"] == receipt["units_created"]
+    )
+    if (
+        not counted
+        or receipt.get("issue") != ACS_LOCAL_SPM_UNIT_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SPM_UNIT_METHOD
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+    ):
+        raise SystemExit(
+            "The staging summary records no passing ACS SPM-unit split "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}): every ACS household would be one "
+            "SPM unit, with adult roommates and other nonrelatives in the "
+            "reference person's unit. Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return receipt
+
+
 #: The fill manifests of the two engine passes: materialize's (the calibrated
 #: surface) and the consumer export's (the published H5).
 REVIEWED_FILL_MANIFESTS = (
@@ -11184,6 +11307,19 @@ def do_finalize(args) -> None:
         EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
         stage_outcomes,
     )
+    # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
+    # other nonrelative with the reference person on the packaged bytes, or a
+    # staging receipt that did not split them.
+    spm_unit_gate = shadow_gate(
+        "us_local_spm_units",
+        lambda frame=frame: acs_local_spm_unit_signal_gate(
+            frame, receipt=staging_summary.get("acs_local_spm_units")
+        ),
+        lambda frame=frame: EvidenceContext(
+            frame=frame,
+            artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
+        ),
+    )
     del frame
     gc.collect()
     if _sha256(args.out_h5) != hours_artifact_sha:
@@ -11299,6 +11435,12 @@ def do_finalize(args) -> None:
             "passed": bool(reviewed_fill_gate.passed),
             "failures": list(reviewed_fill_gate.failures),
             "detail": dict(reviewed_fill_gate.details),
+            "artifact_sha256": hours_artifact_sha,
+        },
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: {
+            "passed": bool(spm_unit_gate.passed),
+            "failures": list(spm_unit_gate.failures),
+            "detail": dict(spm_unit_gate.details),
             "artifact_sha256": hours_artifact_sha,
         },
         "calibration": {
@@ -11448,7 +11590,14 @@ def do_finalize(args) -> None:
                 "acs_local_reviewed_fill_consumers.yaml, gated by "
                 "acs_local_reviewed_fill_consumers "
                 f"({ACS_LOCAL_REVIEWED_FILL_CONSUMERS_ISSUE}; reviewed limitation "
-                "acs_reviewed_default_fill_consumers)."
+                "acs_reviewed_default_fill_consumers). ACS SPM units are not the "
+                "loader's whole households: staging gives each ACS roommate "
+                "and other nonrelative aged 15 or over (except a 36 a "
+                "generation from an unmarried partner's age) an SPM unit of "
+                "their own before the transfer, gated by "
+                "acs_local_spm_unit_signal "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}; reviewed limitation "
+                "acs_spm_unit_adult_nonrelatives)."
             ),
         },
         "spine_composition": {
@@ -11546,6 +11695,7 @@ def do_finalize(args) -> None:
             ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
             ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME,
+            ACS_LOCAL_SPM_UNIT_GATE_NAME,
             "calibration",
             "consumer_ready",
         )
@@ -12000,6 +12150,9 @@ def do_package(
     _require_bound_finalize_gate(
         gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha
     )
+    # microcosm#1023: nor, before the SPM-unit gate existed, for the packaged
+    # ACS SPM units.
+    _require_bound_finalize_gate(gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha)
     # Old summaries can say simulation_ready despite #765. Recheck the
     # actual artifact and the source-null evidence before packaging it, and
     # bind that result to the bytes being packaged: the finalize-time report

@@ -1,19 +1,22 @@
 """UK FRS household-grain stochastic assignments.
 
-Four flags drawn against the take-up contract's rates, and one stored
-uniform: the Warm Home Discount receipt draw. policyengine-uk reads
-``warm_home_discount_random_draw`` as an input where a dataset carries it and
-hashes the household id it holds where it does not. That id is not always
-the frame's: the engine stores ids in 32 bits, and where a simulation's
-stored ids would repeat, the adapter gives it ranks in their place
-(``microcosm.frame.adapters.engine_identifiers``). A batched pass ranks each
-geographic clone's rows on their own, so every clone of a household then
-takes one rank and one draw, and a whole-frame pass another. The stored
-column is a uniform keyed on each household's own id, so every clone has its
-own draw, geographic clone 0's is the one-clone frame's, and every engine
-call from this stage on reads one value, whatever ids the engine holds
+Two flags drawn against the take-up contract's rates (a first home and a
+property purchase), and one stored uniform: the Warm Home Discount receipt
+draw. The TV licence inputs are the LCFS stage's, imputed from the diary's
+licence payments and levelled to the BBC (microcosm#2040).
+
+policyengine-uk reads ``warm_home_discount_random_draw`` as an input where a
+dataset carries it and hashes the household id it holds where it does not.
+That id is not always the frame's: the engine stores ids in 32 bits, and where
+a simulation's stored ids would repeat, the adapter gives it ranks in their
+place (``microcosm.frame.adapters.engine_identifiers``). A batched pass ranks
+each geographic clone's rows on their own, so every clone of a household then
+takes one rank and one draw, and a whole-frame pass another. The stored column
+is a uniform keyed on each household's own id, so every clone has its own
+draw, geographic clone 0's is the one-clone frame's, and every engine call
+from this stage on reads one value, whatever ids the engine holds
 (microcosm#1815). A copy a later stage makes keeps its parent's draw, as it
-keeps the four flags.
+keeps the two flags.
 """
 
 from __future__ import annotations
@@ -42,10 +45,8 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.build.uk_runtime.take_up_contract import UKTakeUpContract
 from microcosm.frame import Frame
 
-#: The four flags the stage draws against the take-up contract's rates.
+#: The two flags the stage draws against the take-up contract's rates.
 FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS = (
-    "household_owns_tv",
-    "would_evade_tv_licence_fee",
     "main_residential_property_purchased_is_first_home",
     "property_purchased",
 )
@@ -71,7 +72,7 @@ class UKFRSHouseholdDrawsStageTransform:
 
     def __call__(self, frame: Frame) -> Frame:
         result = add_frs_household_draws(frame, contract=self.contract)
-        # The four flags at the stage's weights, for the stage-time take-up
+        # The two flags at the stage's weights, for the stage-time take-up
         # signal gate (microcosm#1095); the stored uniform is no flag.
         object.__setattr__(
             self,
@@ -123,8 +124,6 @@ def derive_frs_household_draws(
     ids = household["household_id"].to_numpy()
     values = pd.DataFrame(index=household.index)
     for output, key in (
-        ("household_owns_tv", "tv_ownership_rate"),
-        ("would_evade_tv_licence_fee", "tv_licence_evasion_rate"),
         ("main_residential_property_purchased_is_first_home", "first_time_buyer_rate"),
         ("property_purchased", "property_purchase_rate"),
     ):

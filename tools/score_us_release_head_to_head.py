@@ -349,6 +349,7 @@ class _SliceWorkerState:
     #: (:func:`_spec_chunk_ranges`).
     chunk_ranges: tuple[tuple[int, int], ...]
     maximum_microsim_batch_size: int | None
+    soi_population: str = "filers"
 
 
 def _positive_workers(value: str) -> int:
@@ -372,6 +373,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "and every artifact-computable terminal battery comparison."
         )
     )
+    fiscal_scorer.add_soi_population_argument(parser)
     parser.add_argument("--incumbent", type=Path, required=True)
     parser.add_argument(
         "--candidate",
@@ -934,6 +936,7 @@ def _score_household_slice(
     chunk_specs: Sequence,
     positions: np.ndarray,
     *,
+    soi_population: str = "filers",
     chunk_loss_weights: np.ndarray,
     artifact_name: str,
     chunk_label: str,
@@ -957,6 +960,7 @@ def _score_household_slice(
             slice_frame,
             chunk_specs,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             refuse_population_aggregates=True if slice_count > 1 else None,
             target_materialization_cache_dir=None,
             target_materialization_cache_context=None,
@@ -1052,6 +1056,7 @@ def _score_chunk_household_sliced(
     base_frame: Frame,
     chunk_specs: Sequence,
     *,
+    soi_population: str = "filers",
     chunk_loss_weights: np.ndarray,
     artifact_name: str,
     chunk_label: str,
@@ -1085,6 +1090,7 @@ def _score_chunk_household_sliced(
                 slice_index=slice_index,
                 slice_count=len(slice_batches),
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
+                soi_population=soi_population,
             )
             # The reducer snapshots the first arrays and checks/adds each slice
             # before resuming this generator, as in the original sequential loop.
@@ -1110,6 +1116,7 @@ def _initialize_slice_worker(
     artifact_name: str,
     chunk_ranges: tuple[tuple[int, int], ...],
     maximum_microsim_batch_size: int | None,
+    soi_population: str = "filers",
 ) -> _SliceWorkerState:
     """Receive the slice files' paths and digests and the compiled specs once.
 
@@ -1131,6 +1138,7 @@ def _initialize_slice_worker(
         artifact_name=artifact_name,
         chunk_ranges=tuple(chunk_ranges),
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        soi_population=soi_population,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
     return state
@@ -1162,6 +1170,7 @@ def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> Scor
             slice_index=slice_index,
             slice_count=slice_count,
             maximum_microsim_batch_size=state.maximum_microsim_batch_size,
+            soi_population=state.soi_population,
         )
         del slice_frame
         gc.collect()
@@ -1317,6 +1326,7 @@ def _score_chunks_parallel(
     base_frame: Frame,
     specs: Sequence,
     *,
+    soi_population: str = "filers",
     loss_weights: np.ndarray,
     artifact_name: str,
     maximum_microsim_batch_size: int | None,
@@ -1375,6 +1385,7 @@ def _score_chunks_parallel(
             loss_weights=loss_weights,
             artifact_name=artifact_name,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
@@ -1403,6 +1414,7 @@ def _score_slice_files_in_pool(
     slice_files: Sequence[tuple[str, str]],
     specs: Sequence,
     *,
+    soi_population: str = "filers",
     loss_weights: np.ndarray,
     artifact_name: str,
     maximum_microsim_batch_size: int | None,
@@ -1452,6 +1464,7 @@ def _score_slice_files_in_pool(
             artifact_name,
             chunk_ranges,
             maximum_microsim_batch_size,
+            soi_population,
         ),
         unit_function=_score_slice_worker,
         describe_unit=describe_task,
@@ -2045,6 +2058,7 @@ def _terminal_battery_payload(artifact: LoadedArtifact) -> dict[str, object]:
 
 def score_loaded_artifact(
     *,
+    soi_population: str = "filers",
     artifact: LoadedArtifact,
     artifact_name: str,
     yardstick: FiscalYardstick,
@@ -2070,6 +2084,10 @@ def score_loaded_artifact(
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
+    if "layout_receipt" in artifact.loader:
+        fiscal_scorer._check_legacy_aca_inputs(
+            artifact.loader["layout_receipt"], soi_population
+        )
     cd_provenance = _validate_cd_provenance(artifact, yardstick)
     terminal_battery = _terminal_battery_payload(artifact)
     identity = dict(artifact.identity)
@@ -2103,6 +2121,7 @@ def score_loaded_artifact(
             loss_weights=np.asarray(yardstick.loss_weights, dtype=np.float64),
             artifact_name=artifact_name,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
@@ -2133,6 +2152,7 @@ def score_loaded_artifact(
                     artifact_name=artifact_name,
                     chunk_label=chunk_label,
                     maximum_microsim_batch_size=maximum_microsim_batch_size,
+                    soi_population=soi_population,
                 )
             )
             _assert_nothing_dropped(
@@ -2378,6 +2398,7 @@ def _comparison_payload(
 
 def score_head_to_head(
     *,
+    soi_population: str = "filers",
     incumbent: Path,
     candidate: Path | None,
     ledger_facts: Path,
@@ -2447,6 +2468,7 @@ def score_head_to_head(
             artifact_name=name,
             yardstick=yardstick,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             workers=workers,
             worker_max_slices=worker_max_slices,
             worker_memory_cap_bytes=worker_memory_cap_bytes,
@@ -2475,6 +2497,7 @@ def score_head_to_head(
             ),
         },
         "yardstick": {
+            "soi_population": soi_population,
             "fiscal_registry": dict(yardstick.identity),
             "fiscal_aggregate": {
                 "name": release.US_FISCAL_TARGET_LOSS_WEIGHTING,
@@ -2716,6 +2739,7 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         "",
         "## Frozen yardstick",
         "",
+        f"- IRS SOI population: `{yardstick.get('soi_population', 'unrecorded')}`.",
         f"- Fiscal registry: `{registry['version']}` with "
         f"{registry['target_count']:,} targets from Ledger facts "
         f"`{registry['ledger_facts']['sha256']}`.",
@@ -2930,6 +2954,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.congressional_district_vintage_crosswalk
         ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        soi_population=args.soi_population,
         candidate_manifest_sha256=args.candidate_manifest_sha256,
         candidate_worker_identity_attestation=(
             args.candidate_worker_identity_attestation
@@ -2943,6 +2968,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "json": str(json_path),
                 "markdown": str(markdown_path),
+                "soi_population": args.soi_population,
                 "incumbent_sha256": payload["artifacts"]["incumbent"]["identity"][
                     "sha256"
                 ],
