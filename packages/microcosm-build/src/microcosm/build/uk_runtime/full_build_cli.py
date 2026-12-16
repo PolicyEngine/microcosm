@@ -707,6 +707,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--allow-no-household-land",
+        action="store_true",
+        help=(
+            "Dense only: build a population that lacks the area home values' "
+            "keyed point (household.main_residence_value_slice_point, which "
+            "the WAS stage writes) without the household land leaf "
+            "(microcosm#1521). Without it the dense line refuses such a "
+            "population before any node runs, so no dense build exports "
+            "without its land column unnoticed. A population with the point "
+            "composes the leaf either way. The request records the leave."
+        ),
+    )
+    parser.add_argument(
         "--inspection-export",
         action="store_true",
         help=(
@@ -1641,10 +1654,14 @@ def prepare_full_build(
     )
     # The household land leaf (microcosm#1521): after the solve and its
     # gates, before the export, so the export carries its column and the
-    # leaf is no ancestor of the calibrated gates. It applies where the
-    # population carries the area home values' keyed point, and refuses here,
-    # before any node runs, what it can refuse from its inputs alone.
-    graph = add_uk_household_land_leaf(graph, population=full.population)
+    # leaf is no ancestor of the calibrated gates. It refuses here, before
+    # any node runs, a population without the area home values' keyed point
+    # (unless the request allows a build without it) and what else it can
+    # refuse from its inputs alone.
+    allow_no_household_land = bool(getattr(args, "allow_no_household_land", False))
+    graph = add_uk_household_land_leaf(
+        graph, population=full.population, required=not allow_no_household_land
+    )
     bindings = {
         "schema": "microcosm.uk.full-build-request.v1",
         "release_role": posture.role,
@@ -1690,6 +1707,11 @@ def prepare_full_build(
         },
         "geography": dict(spine_binding["geography"]),
     }
+    if allow_no_household_land:
+        # Only a request that allows a build without the household land leaf
+        # records it, so every other request keeps its bindings and the
+        # export's key (microcosm#1521).
+        bindings["allow_no_household_land"] = True
     graph = add_uk_export_preparation(
         graph,
         population=full.population,

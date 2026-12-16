@@ -96,6 +96,9 @@ def checkpoint_argv(tmp_path, toy_ladder, monkeypatch):
         "1",
         "--epochs",
         "8",
+        # The stand-in spine has no WAS stage, so it lacks the area home
+        # values' keyed point (microcosm#1521).
+        "--allow-no-household-land",
     ]
     return argv, sidecar_path, gates_path
 
@@ -193,10 +196,13 @@ def _checkpoint_request(
     sampling=None,
     posture="development",
     frs_vintages=None,
+    allow_no_household_land=True,
 ):
     """A dense request over a fresh stand-in checkpoint at ``clones``, built
     in the release ``posture`` its sidecar records, over ``frs_vintages``
-    where it records pooled years (microcosm#1765)."""
+    where it records pooled years (microcosm#1765). The stand-in spine has no
+    WAS stage, so the request allows a build without the household land leaf
+    unless ``allow_no_household_land`` is False (microcosm#1521)."""
     spine = tmp_path / "spine"
     spine.mkdir(parents=True)
     path, sidecar_path, gates_path, _ = _write_checkpoint(
@@ -226,6 +232,7 @@ def _checkpoint_request(
             str(tmp_path / "out"),
             "--epochs",
             "8",
+            *(("--allow-no-household-land",) if allow_no_household_land else ()),
             *extra,
         ]
     )
@@ -423,9 +430,34 @@ def test_the_packaged_dense_line_composes_the_household_land_leaf(request, tmp_p
     from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_COLUMNS
 
     args = _dense_args("spine_request", request, tmp_path, clones=2)
-    graph = cli.prepare_full_build(args).full.graph
-    (inputs,) = graph.node(household_land_leaf.NODE_ID).inputs
+    prepared = cli.prepare_full_build(args)
+    (inputs,) = prepared.full.graph.node(household_land_leaf.NODE_ID).inputs
     assert DEFAULT_COLUMNS.clone in inputs.columns
+    assert "allow_no_household_land" not in prepared.bindings
+
+
+def test_a_stand_in_without_the_keyed_point_builds_only_with_its_leave(
+    request, tmp_path
+):
+    """The stand-in checkpoint's spine has no WAS stage, so its population
+    lacks the area home values' keyed point. Without
+    --allow-no-household-land the dense line refuses it when the graph is
+    composed, before any node runs (microcosm#1521). With it, the build
+    composes no land leaf, and its request records the leave."""
+    from microcosm.build.uk_runtime import household_land_leaf
+
+    pytest.importorskip("tables")
+    request.getfixturevalue("stand_in_engine")
+    ladder = request.getfixturevalue("toy_ladder")[1]
+    refused = _checkpoint_request(
+        tmp_path / "refused", ladder, allow_no_household_land=False
+    )
+    with pytest.raises(ValueError, match="main_residence_value_slice_point"):
+        cli.prepare_full_build(refused)
+    allowed = cli.prepare_full_build(_checkpoint_request(tmp_path / "allowed", ladder))
+    nodes = {node.id for node in allowed.full.graph.nodes}
+    assert household_land_leaf.NODE_ID not in nodes
+    assert allowed.bindings["allow_no_household_land"] is True
 
 
 @pytest.mark.parametrize("route", ROUTES)

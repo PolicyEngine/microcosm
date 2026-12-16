@@ -9,17 +9,26 @@ step 1 is G8's key change and step 4 is policyengine-uk's.
 ## Where it runs
 
 The node is `uk.full.household_land`. The dense build composes it after the
-calibrated gates and before the export, wherever the population carries G8's
-keyed point (`main_residence_value_slice_point`). The national line does not
-compose it: its graph has no export-preparation node, and it exports from a
-frame.
+calibrated gates and before the export, on a population that carries G8's
+keyed point (`main_residence_value_slice_point`, which the WAS stage writes).
+The national line does not compose it: its graph has no export-preparation
+node, and it exports from a frame.
 
-A population without the keyed point composes no leaf, and the build refuses
-nothing for it. So a spine change that dropped the point would export no land
-column. `test_the_packaged_dense_line_composes_the_household_land_leaf` (in
+A population without the keyed point has no main-home land to look up. Its
+export would carry no land column and still pass every gate, because the
+column is an allowed extra one. So the dense line refuses such a population
+when the graph is composed, before any node runs (María's ruling of
+16 December 2026). Only a request with `--allow-no-household-land` builds it
+without the leaf, and the request's bindings then record
+`allow_no_household_land`. The national role refuses the flag. The test
+stand-ins, whose spines have no WAS stage, pass it. A population with the
+keyed point composes the leaf either way.
+
+`test_the_packaged_dense_line_composes_the_household_land_leaf` (in
 `tests/engine_free/uk/test_uk_full_build_preparation.py`) prepares the dense
-line on the packaged spine and fails if the leaf is not in its graph. In a
-dense build's sign-off, `uk.full.household_land.report.json` in the run
+line on the packaged spine and fails if the leaf is not in its graph, so a
+spine change that drops the keyed point fails CI before it reaches a build.
+In a dense build's sign-off, `uk.full.household_land.report.json` in the run
 directory shows that the leaf ran.
 
 The node is no ancestor of `uk.full.gates.calibrated`. So a change to the

@@ -45,13 +45,16 @@ dataset does, so it never leaves the build's run folder: the staged bundle
 carries only the outputs the candidate manifest registers, and the release
 assembler copies named files only.
 
-The dense line composes the leaf wherever its population carries the area
-home values' keyed point (``main_residence_value_slice_point``, which the
-WAS stage writes); the national line does not compose it. Everything the
-leaf can refuse from its inputs alone it refuses when the graph is composed,
-before any node runs: a missing column (every column the overlay names but
-the clone index, which a one-clone spine lacks), a band flag that is not
-boolean, and stock blocks that do not align.
+The dense line composes the leaf on its population, which must carry the
+area home values' keyed point (``main_residence_value_slice_point``, which
+the WAS stage writes). A population without it is refused when the graph is
+composed, unless the request allows a build without the leaf
+(``--allow-no-household-land``, which the test stand-ins pass), so no dense
+build exports without its land column unnoticed. The national line does not
+compose the leaf. Everything else the leaf can refuse from its inputs alone
+it refuses at the same point, before any node runs: a missing column (every
+column the overlay names but the clone index, which a one-clone spine
+lacks), a band flag that is not boolean, and stock blocks that do not align.
 """
 
 from __future__ import annotations
@@ -300,20 +303,38 @@ def add_uk_household_land_leaf(
     columns: Mapping[tuple[str, str], str] | None = None,
     blocks: HouseholdLandBlocks | None = None,
     thresholds: AreaComparisonThresholds = SEAT_COMPARISON_THRESHOLDS,
+    required: bool = True,
 ) -> Graph:
-    """Append the leaf to ``population`` where it applies, else return ``graph``.
+    """Append the leaf to ``population``.
 
-    The static refusals run here, before any node runs: the columns the leaf
-    reads, the band flag's type, and both stock blocks through the overlay's
-    own checks at the block's cost level and at :data:`VARIANT_KAPPA`. The
-    node's parameters bind the blocks' digests, so a new block re-keys the
-    leaf, and the export after it, and no node of the solve.
+    A population without the area home values' keyed point is refused
+    (microcosm#1521): it has no main-home land to look up, and without the
+    refusal its export would carry no land column and pass every gate,
+    since the column is an allowed extra one. Only ``required=False`` (the
+    dense line's ``--allow-no-household-land``) returns ``graph`` unchanged
+    for it.
+
+    The static refusals run here, before any node runs: the keyed point, the
+    columns the leaf reads, the band flag's type, and both stock blocks
+    through the overlay's own checks at the block's cost level and at
+    :data:`VARIANT_KAPPA`. The node's parameters bind the blocks' digests, so
+    a new block re-keys the leaf, and the export after it, and no node of the
+    solve.
     """
 
     if columns is None:
         columns = population_columns(graph, population)
     if not uk_household_land_applies(columns):
-        return graph
+        if not required:
+            return graph
+        raise ValueError(
+            f"Population {population!r} has no "
+            f"{_HOUSEHOLD}.{DEFAULT_COLUMNS.rank}, the area home values' keyed "
+            "point, so the household land leaf cannot run and the export would "
+            f"carry no {_HOUSEHOLD}.{LAND_COLUMN} (microcosm#1521). The WAS "
+            "stage writes the point; a dense request whose spine has no WAS "
+            "stage builds without the leaf only with --allow-no-household-land."
+        )
     _check_inputs(columns, DEFAULT_COLUMNS)
     blocks = packaged_household_land_blocks() if blocks is None else blocks
     cells = overlay_cells(blocks.value, blocks.structure)

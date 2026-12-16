@@ -19,6 +19,7 @@ Every MSOA, seat, value and count here is invented.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 from collections.abc import Mapping
 
@@ -718,10 +719,36 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_evidence(
     assert report == json.loads(json.dumps(expected.report))
 
 
-def test_a_population_without_the_keyed_point_composes_no_leaf() -> None:
+@pytest.mark.parametrize("keyed", [True, False])
+@pytest.mark.parametrize("required", [True, False])
+def test_the_keyed_point_decides_the_leaf_and_only_a_leave_skips_it(
+    keyed, required
+) -> None:
+    """A population with G8's keyed point composes the leaf whether or not
+    the leaf is required. One without it has no main-home land to look up:
+    the leaf refuses it when the graph is composed, before any node runs, so
+    a dense build never exports without its land column unnoticed, and only
+    ``required=False`` (the dense line's --allow-no-household-land) leaves
+    the graph as it is (microcosm#1521)."""
+
     households, weights = _fixed_households()
-    root, _ = _root_graph(_frame(households, weights), drop=SLICE_POINT_COLUMN)
-    assert leaf.add_uk_household_land_leaf(root, population="root") is root
+    root, _ = _root_graph(
+        _frame(households, weights), drop=None if keyed else SLICE_POINT_COLUMN
+    )
+    compose = functools.partial(
+        leaf.add_uk_household_land_leaf,
+        root,
+        population="root",
+        blocks=_fixed_blocks(),
+        required=required,
+    )
+    if keyed:
+        assert compose().node(leaf.NODE_ID).kernel == leaf.KERNEL_REF
+    elif required:
+        with pytest.raises(ValueError, match=SLICE_POINT_COLUMN):
+            compose()
+    else:
+        assert compose() is root
 
 
 _OVERLAY_FIELDS = tuple(
