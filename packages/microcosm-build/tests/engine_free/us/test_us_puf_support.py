@@ -1158,6 +1158,8 @@ def test_puf_tax_detail_snaps_sparse_taxable_interest_to_observed_zero(
         n_estimators=4,
         seed=0,
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
         # The snapped column keeps the recipient-share bound, which must not
         # zero its carrier. The dividends column is this test's untouched
         # passthrough control, and on a two-unit frame the bound would cap it.
@@ -1238,6 +1240,8 @@ def test_puf_tax_detail_preserves_sparse_educator_rate_and_earnings_allocation(
         # the sparsification together are covered in
         # test_us_puf_recipient_share_bound.py.
         recipient_share_bound_outputs=(),
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = imputed.table("person")
@@ -2069,6 +2073,8 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
         n_estimators=4,
         seed=0,
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = imputed.table("person")
@@ -2164,15 +2170,6 @@ def test_puf_tax_detail_imputation_snaps_origination_years_to_donor_values(
     ]
 
 
-def test_passive_partnership_s_corp_income_is_signed_mass_calibrated() -> None:
-    """A sparse two-signed leaf, pinned to the donor's legs like its peers."""
-
-    assert (
-        "passive_partnership_s_corp_income"
-        in _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
-    )
-
-
 @pytest.mark.parametrize(
     "column",
     [
@@ -2180,16 +2177,15 @@ def test_passive_partnership_s_corp_income_is_signed_mass_calibrated() -> None:
         "partnership_self_employment_net_earnings",
     ],
 )
-def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
+def test_finalize_pins_signed_person_leg_levels_to_loss_heavy_donor(
     monkeypatch: pytest.MonkeyPatch, column: str
 ) -> None:
-    """A sign-flipped QRF draw is recalibrated to the donor's signed leg masses.
+    """A sign-flipped QRF draw takes the donor's level per carrier on each leg.
 
-    Both columns run through the one signed-mass-calibration code path, so a
-    single fix restores the net sign for the farm defect and #432 alike.
+    The sparse sign-mixed columns of the farm defect and #432 run through the
+    donor-level pin like every amount output, so each leg keeps the loss-heavy
+    donor's level per carrier.
     """
-
-    assert column in _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
 
     # The fake QRF returns a sign-flipped draw (net positive, both legs) for the
     # six PUF recipients, reproducing the regime-gated QRF's regression toward a
@@ -2239,6 +2235,7 @@ def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
     raw_pos, raw_neg = _per_weight_legs(raw_prediction, [0.5, 0.5, 0.5, 1.5, 1.5, 1.5])
     assert raw_pos + raw_neg > 0.0  # the raw QRF draw flips the net sign
 
+    diagnostics: list[dict[str, object]] = []
     imputed = impute_us_puf_tax_detail_support(
         frame,
         donor,
@@ -2247,24 +2244,30 @@ def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
         tax_unit_outputs=(),
         n_estimators=4,
         seed=0,
-        tail_bound_diagnostics=[],
+        tail_bound_diagnostics=diagnostics,
     )
 
-    final_pos, final_neg = _puf_channel_person_legs(imputed, column)
-    # Each leg's per-unit-weight mass now equals the donor's, so the net sign
-    # tracks the loss-heavy source instead of the QRF's flipped draw.
-    assert final_pos == pytest.approx(donor_pos)
-    assert final_neg == pytest.approx(donor_neg)
-    assert final_pos + final_neg == pytest.approx(donor_pos + donor_neg)
-    assert final_pos + final_neg < 0.0
+    values, weights = _puf_channel_tax_unit_totals(imputed, (column,))
+    donor_levels = _per_carrier_levels(donor[column], donor["weight"])
+    final_levels = _per_carrier_levels(values, weights)
+    # Each leg's level per carrier now equals the donor's: the positive leg
+    # falls to the donor's small gains and the loss leg takes its large losses.
+    assert final_levels[0] == pytest.approx(donor_levels[0])
+    assert final_levels[1] == pytest.approx(donor_levels[1])
+    (pin,) = [
+        record for record in diagnostics if record["rule"] == "donor_level_per_carrier"
+    ]
+    assert pin["output"] == column
+    assert {leg["status"] for leg in pin["legs"].values()} == {"pinned"}
 
 
 def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sign() -> (
     None
 ):
     """End-to-end: fit the chain's real QRF on a faithful loss-heavy Schedule-F
-    donor, show the raw draw flips the national net sign, and confirm the
-    signed-mass calibration restores the source's net-negative mass."""
+    donor, show the raw draw regresses the net toward balance, and confirm the
+    donor-level pin restores each leg's level per carrier. The legs' carrier
+    rates stay the draw's: calibration sets counts (microcosm#1248, R13)."""
 
     column = "farm_operations_income"
     seed = 7
@@ -2361,13 +2364,14 @@ def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sig
     assert raw_pos > donor_pos  # the positive leg inflates
     assert abs(raw_net) < 0.5 * abs(donor_net)  # net regresses toward balance
 
-    final_pos, final_neg = _puf_channel_person_legs(imputed, column)
-    # The fix: each PUF-channel leg is pinned to the donor's per-unit-weight
-    # mass, so the imputed national net tracks the source's net-negative sign.
-    assert final_pos == pytest.approx(donor_pos, rel=1e-6)
-    assert final_neg == pytest.approx(donor_neg, rel=1e-6)
-    assert final_pos + final_neg == pytest.approx(donor_net, rel=1e-6)
-    assert final_pos + final_neg < 0.0
+    values, weights = _puf_channel_tax_unit_totals(imputed, (column,))
+    donor_levels = _per_carrier_levels(farm, donor_weight)
+    final_levels = _per_carrier_levels(values, weights)
+    # The fix: each PUF-channel leg takes the donor's level per carrier, so the
+    # gains are small and the losses large, as in the source.
+    assert final_levels[0] == pytest.approx(donor_levels[0], rel=1e-6)
+    assert final_levels[1] == pytest.approx(donor_levels[1], rel=1e-6)
+    assert abs(final_levels[1]) > final_levels[0]
 
 
 def _tenure_puf_frame(
@@ -2477,6 +2481,8 @@ def test_puf_housing_deductions_respect_spm_and_household_tenure() -> None:
             "first_home_mortgage_origination_year",
         ),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = result.table("person")
@@ -2539,6 +2545,8 @@ def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() 
         person_outputs=("real_estate_taxes", "home_mortgage_interest"),
         tax_unit_outputs=(),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
     person = result.table("person")
     puf_person = person.loc[
@@ -2559,6 +2567,8 @@ def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() 
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )
 
 
@@ -2602,6 +2612,8 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
         person_outputs=("real_estate_taxes", "home_mortgage_interest"),
         tax_unit_outputs=("first_home_mortgage_balance",),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
     person = result.table("person")
     puf_person = person.loc[
@@ -2635,6 +2647,8 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )
 
     # A missing household.tenure_type must fail closed even when SPM tenure
@@ -2659,4 +2673,6 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )

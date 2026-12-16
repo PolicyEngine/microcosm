@@ -613,7 +613,18 @@ def test_finalize_legacy_zero_fill_reproduces_the_audited_defect() -> None:
     )
 
 
-def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
+@pytest.mark.parametrize(
+    ("donor_level_pin_outputs", "digest"),
+    [
+        # Run 7's bytes: everything before the donor-level pin.
+        ((), "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"),
+        # The donor-level pin (microcosm#1248, R13) is the one later change.
+        (None, "014f11d4d535e05ab70f7258fd86f3e55fe6c7274e793d0800f2bd90b92a9de9"),
+    ],
+)
+def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin(
+    donor_level_pin_outputs: tuple[str, ...] | None, digest: str
+) -> None:
     """Pin every legacy run-7 output byte, not only its zero-region meaning."""
 
     cloned = _cloned_stacked_fixture()
@@ -625,6 +636,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
         tail_bound_diagnostics=[],
+        donor_level_pin_outputs=donor_level_pin_outputs,
     )
 
     actual = (
@@ -633,9 +645,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
     )
     actual_bytes = pickle.dumps(actual, protocol=5)
     assert actual_bytes[:2] == b"\x80\x05"
-    assert hashlib.sha256(actual_bytes).hexdigest() == (
-        "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"
-    )
+    assert hashlib.sha256(actual_bytes).hexdigest() == digest
 
 
 def test_preserve_nulls_sparsification_never_rewrites_native_rows() -> None:
