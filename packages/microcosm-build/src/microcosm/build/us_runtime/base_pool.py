@@ -44,6 +44,7 @@ from microcosm.frame import (
     MassChangeRecord,
     WeightKind,
     Weights,
+    fragmentation_warnings_silenced,
 )
 
 __all__ = [
@@ -926,7 +927,9 @@ def _assign_pooled_puma_ladder(
             index=derived_puma.index,
             dtype=object,
         )
-    household[_PUMA_LADDER_ANCHOR_COLUMN] = anchor
+    # The pooled household table holds one block per column.
+    with fragmentation_warnings_silenced():
+        household[_PUMA_LADDER_ANCHOR_COLUMN] = anchor
     assigned = assign_us_puma_ladder(
         household,
         ladder,
@@ -1256,8 +1259,9 @@ def _assign_pooled_block_location(
     derived = derive_us_block_geography(ladder, block_index)
     columns = location_geography_columns(ladder)
     changed = _rederived_donor_changes(household, derived, preserved, columns)
-    for column in columns:
-        household[column] = derived[column]
+    with fragmentation_warnings_silenced():  # one block per column
+        for column in columns:
+            household[column] = derived[column]
     if acs_rows.any():
         drawn_puma = pd.to_numeric(household.loc[acs_rows, "puma"]).to_numpy(np.int64)
         if not np.array_equal(drawn_puma, puma[acs_rows]):
@@ -1654,9 +1658,12 @@ def _geography_household_tables(
     The PUMA ladder (:func:`assign_us_puma_ladder`) deep-copies the pooled
     household table, whose columns sit in one block each, and pandas then
     merges the copy's blocks into one block per type, so the copy and the
-    merged table are held together for a moment: two tables. The block
-    location rule selects the donor rows of every household column, about
-    one table. A pool without geography holds none.
+    merged table are held together for a moment: two tables. The ladder
+    also builds an anchor column and per-row strings, which can take
+    another half table or more; the fixed allowance and the ACS input,
+    whose tables the pool has freed by then but the estimate still counts,
+    cover them. The block location rule selects the donor rows of every
+    household column, about one table. A pool without geography holds none.
     """
 
     if location_rule == US_LOCATION_RULE_BLOCK_V1:

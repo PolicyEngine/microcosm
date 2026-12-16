@@ -31,6 +31,7 @@ from microcosm.build.us_runtime.puf_support import (
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import frame_contents_sha256
+from test_support.paths import paths_for
 
 BASE_HOUSEHOLD_MASS = 400.0
 ACS_RAW_HOUSEHOLD_MASS = 50.0
@@ -888,6 +889,8 @@ print(json.dumps({{
         check=True,
         capture_output=True,
         text=True,
+        # The module imports ``test_support``, found from the repository root.
+        cwd=paths_for("microcosm-build").repository,
     )
     measurement = json.loads(completed.stdout.strip().splitlines()[-1])
 
