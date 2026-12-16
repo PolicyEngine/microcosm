@@ -52,7 +52,7 @@ from __future__ import annotations
 import functools
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 import pandas as pd
@@ -193,23 +193,15 @@ def packaged_household_land_blocks() -> HouseholdLandBlocks:
 def household_land_input_columns(
     columns: OverlayColumns = DEFAULT_COLUMNS,
 ) -> tuple[str, ...]:
-    """The household columns the leaf reads beside the household id."""
+    """The household columns the leaf reads beside the household id.
 
-    return tuple(
-        sorted(
-            {
-                columns.tenure,
-                columns.region,
-                columns.msoa,
-                columns.band,
-                columns.band_observed,
-                columns.value,
-                columns.rank,
-                SEAT_COLUMN,
-                SOURCE_HOUSEHOLD_ID_COLUMN,
-            }
-        )
-    )
+    They are every column ``columns`` names, so a column the overlay's key
+    comes to read is read here and checked at composition with no change to
+    the leaf, and the seat and source household id, which the report reads.
+    """
+
+    named = {getattr(columns, field.name) for field in fields(columns)}
+    return tuple(sorted(named | {SEAT_COLUMN, SOURCE_HOUSEHOLD_ID_COLUMN}))
 
 
 def uk_household_land_applies(

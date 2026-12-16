@@ -15,6 +15,7 @@ Every MSOA, seat, value and count here is invented.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
@@ -40,6 +41,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_export_surface_gate,
 )
 from microcosm.frame import MassChangeRecord, WeightKind
+from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 #: Invented MSOAs and the region code each sits in.
 _MSOAS = {
@@ -625,6 +627,32 @@ def test_a_population_without_the_keyed_point_composes_no_leaf() -> None:
     households, weights = _fixed_households()
     root, _ = _root_graph(_frame(households, weights), drop=SLICE_POINT_COLUMN)
     assert leaf.add_uk_household_land_leaf(root, population="root") is root
+
+
+_OVERLAY_FIELDS = tuple(
+    field.name for field in dataclasses.fields(overlay.OverlayColumns)
+)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    st.lists(
+        st.text(alphabet="abcdefghij_", min_size=1, max_size=12),
+        min_size=len(_OVERLAY_FIELDS),
+        max_size=len(_OVERLAY_FIELDS),
+        unique=True,
+    )
+)
+def test_the_leaf_reads_every_column_the_overlay_names(names) -> None:
+    # Whatever the overlay's columns are called, and however many its key
+    # comes to read, the leaf reads each of them, and besides them only the
+    # seat and the source household id its report reads.
+    columns = overlay.OverlayColumns(**dict(zip(_OVERLAY_FIELDS, names, strict=True)))
+    assert set(leaf.household_land_input_columns(columns)) == {
+        *names,
+        leaf.SEAT_COLUMN,
+        SOURCE_HOUSEHOLD_ID_COLUMN,
+    }
 
 
 @pytest.mark.parametrize(
