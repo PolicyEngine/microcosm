@@ -658,9 +658,7 @@ def test__given_incomplete_or_non_boolean_donor_partner_flag__then_raises(
     )
     for bad_values in bad_series:
         base = _base_donor_frame()
-        base.person[US_UNMARRIED_PARTNER_FLAG] = (
-            bad_values.to_numpy() if bad_values.dtype == object else bad_values
-        )
+        base.person[US_UNMARRIED_PARTNER_FLAG] = bad_values.to_numpy() if bad_values.dtype == object else bad_values
         monkeypatch.setattr(
             acs_multispine,
             "build_acs_pums_unit_frame",

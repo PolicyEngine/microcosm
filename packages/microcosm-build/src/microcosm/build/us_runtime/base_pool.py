@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Sequence
 from typing import Any
@@ -75,8 +76,9 @@ DONOR_ASSIGNED_GEOGRAPHY_COLUMNS = (
 )
 
 # The launch worker has a 30 GB RSS budget. The estimate includes the two
-# incoming frames, the assembled tables, the Frame constructor's defensive
-# copies, and a fixed allowance for pandas/Python scratch allocations.
+# incoming frames, the pooled tables once, a second household table when the
+# pool assigns geography, and a fixed allowance for pandas/Python scratch
+# allocations.
 DEFAULT_ACS_POOL_PEAK_LIMIT_BYTES = int(
     os.environ.get("POPULACE_ACS_POOL_PEAK_LIMIT_BYTES", 30_000_000_000)
 )
@@ -164,15 +166,25 @@ def with_optional_acs_spine(
     district, county) keep their assigned district and county, with PUMA
     derived exactly from the 2020 tract (see
     :func:`donor_assigned_geography_complete`). Assignment happens on the
-    newly assembled household table before the one final
-    :class:`~microcosm.frame.Frame` construction, avoiding a second copy of
-    every entity table.
+    newly assembled household table before the result is built from the
+    pooled tables with :meth:`~microcosm.frame.Frame.adopt`, which stores
+    them without copying.
+
+    The pool takes ``acs`` over. It builds the pooled tables one at a time,
+    the person table first, and each table one column at a time, so it holds
+    one pooled copy of the data; once a pooled table is built it replaces
+    the ACS frame's table with one that has the same rows and no columns, so
+    the ACS table and its pooled table are not held together. ``acs`` can't
+    be used after the call, nor after a failure once the tables are being
+    pooled, such as a geography error. Only the ACS frame object changes:
+    the DataFrame objects it held are left as they were, so another frame
+    or caller that holds one still reads it. ``base`` is unchanged.
 
     ``max_peak_bytes`` is a fail-fast bound on estimated frame-resident peak
-    memory. Pass ``None`` to disable the preflight. The estimate includes both
-    inputs and the defensive copies made by :class:`~microcosm.frame.Frame`; it
-    intentionally does not claim to account for unrelated objects already in
-    the process.
+    memory. Pass ``None`` to disable the preflight. The estimate counts both
+    inputs, the pooled tables once and, when the pool assigns geography, a
+    second household table; it intentionally does not claim to account for
+    unrelated objects already in the process.
 
     ``location_rule`` selects the household location rule. ``"legacy"`` (the
     default) is the PUMA-ladder behaviour above, byte for byte, and refuses
@@ -193,11 +205,10 @@ def with_optional_acs_spine(
 
     ``dropped_base_person_columns`` names base person columns the pool leaves
     out, for a column only base rows carry that no ACS row could fill (the
-    CPS attainment stage's, microcosm#297). The projection happens where the
-    pool aligns and assembles its tables, so the base is never copied without
-    them and the memory preflight sees the inputs as received and budgets the
-    projected output. Each name must be a base person column the ACS frame
-    does not carry.
+    CPS attainment stage's, microcosm#297). The pool's column order leaves
+    them out, so the base is never copied without them and the memory
+    preflight sees the inputs as received and budgets the projected output.
+    Each name must be a base person column the ACS frame does not carry.
     """
 
     if acs is None:
@@ -258,9 +269,12 @@ def with_optional_acs_spine(
         acs_tables=acs_tables,
         column_orders=column_orders,
         populate_acs_support_metadata=populate_acs_support_metadata,
-        id_offsets=id_offsets,
-        dropped_base_person_columns=dropped,
+        assigns_geography=(
+            location_rule == US_LOCATION_RULE_BLOCK_V1 or puma_ladder is not None
+        ),
     )
+    # The pool empties each ACS table as it goes; nothing else may hold them.
+    del acs_tables
     if limit is not None and estimated_peak > limit:
         raise MemoryError(
             "Optional ACS pool assembly is estimated to require "
@@ -279,13 +293,18 @@ def with_optional_acs_spine(
         acs_target=acs_target,
         original_mass=original_mass,
     )
+    acs_strata = pd.Series(
+        ACS_2024_1YR_SPINE,
+        index=pd.RangeIndex(acs.n("person")),
+        dtype=object,
+        name="stratum",
+    )
     tables, household_order = _combined_tables(
         base_tables,
-        acs_tables,
+        acs,
         column_orders=column_orders,
         id_offsets=id_offsets,
         populate_acs_support_metadata=populate_acs_support_metadata,
-        dropped_base_person_columns=dropped,
     )
     location_record: dict[str, Any] | None = None
     if location_rule == US_LOCATION_RULE_BLOCK_V1:
@@ -313,35 +332,19 @@ def with_optional_acs_spine(
         household_weights = Weights(reordered, household_weights.kind)
 
     household_weights = _with_exact_total(household_weights, original_mass)
-    strata = pd.concat(
-        [
-            base.strata,
-            pd.Series(
-                ACS_2024_1YR_SPINE,
-                index=acs.table("person").index,
-                dtype=object,
-                name="stratum",
-            ),
-        ],
-        ignore_index=True,
+    strata = pd.concat([base.strata, acs_strata], ignore_index=True)
+    result = Frame.adopt(
+        tables,
+        base.schema,
+        {"household": household_weights},
+        strata,
+        mass_log=mass_log,
+        metadata=(
+            None
+            if location_record is None
+            else {ACS_POOL_BLOCK_LOCATION_METADATA_KEY: location_record}
+        ),
     )
-    if location_record is None:
-        result = Frame(
-            tables,
-            base.schema,
-            {"household": household_weights},
-            strata,
-            mass_log=mass_log,
-        )
-    else:
-        result = Frame(
-            tables,
-            base.schema,
-            {"household": household_weights},
-            strata,
-            mass_log=mass_log,
-            metadata={ACS_POOL_BLOCK_LOCATION_METADATA_KEY: location_record},
-        )
     if not np.isclose(
         result.weights_for("household").total,
         original_mass,
@@ -361,13 +364,13 @@ def estimate_optional_acs_pool_peak_bytes(
     """Estimate frame-resident peak bytes for optional ACS pool assembly.
 
     This is a conservative data-dependent estimate rather than an RSS
-    measurement. It counts both live input frames, two aligned output copies
-    (the assembled pandas tables and the kernel's defensive copies), any group
-    sort scratch known to be necessary, and a fixed pandas/Python allowance.
-    The output copies leave out ``dropped_base_person_columns``, as
-    :func:`with_optional_acs_spine` does. Dropping them shares the kept base
-    person columns only under copy-on-write; without it (pandas 2 with the
-    option off), the drop copies them, and the estimate counts that copy.
+    measurement. It counts both live input frames, the pooled tables once,
+    and a fixed pandas/Python allowance. The pooled tables leave out
+    ``dropped_base_person_columns``, as :func:`with_optional_acs_spine` does.
+    It counts a pool without geography: a pool that assigns geography (a
+    ``puma_ladder``, or ``location_rule='block_v1'``) replaces the pooled
+    household table, and its own preflight counts that second household
+    table too.
     """
 
     _require_us_base_frame(base, label="base")
@@ -408,19 +411,8 @@ def estimate_optional_acs_pool_peak_bytes(
         populate_acs_support_metadata=(
             base_support_metadata and not acs_support_metadata
         ),
-        id_offsets=id_offsets,
-        dropped_base_person_columns=dropped,
+        assigns_geography=False,
     )
-
-
-def _copy_on_write_active() -> bool:
-    """Whether pandas shares unmodified columns between a frame and a
-    ``drop`` of it: always from pandas 3, and in pandas 2 only with
-    ``mode.copy_on_write`` set to True."""
-
-    if int(pd.__version__.split(".", 1)[0]) >= 3:
-        return True
-    return pd.get_option("mode.copy_on_write") is True
 
 
 def _validated_acs_share(value: Any) -> float:
@@ -502,14 +494,24 @@ def _validated_dropped_base_person_columns(
 
 def _combined_tables(
     base_tables: dict[str, pd.DataFrame],
-    acs_tables: dict[str, pd.DataFrame],
+    acs: Frame,
     *,
     column_orders: dict[str, list[str]],
     id_offsets: dict[str, int],
     populate_acs_support_metadata: bool,
-    dropped_base_person_columns: tuple[str, ...] = (),
 ) -> tuple[dict[str, pd.DataFrame], np.ndarray | None]:
-    """Assemble aligned entity tables without constructing source Frames."""
+    """Pool the base's and the ACS frame's tables, one column at a time.
+
+    Each pooled column is ``pd.concat`` of the base's and the ACS view's
+    one-column frames, or of a frame with no columns and the side's rows
+    where a side lacks the column, which gives the type a whole-table join
+    gives. A group table whose pooled IDs are out of order takes each column
+    in the stable order of its IDs as it builds it. Each pooled table holds
+    one block per column, its ``attrs`` and column-index name as
+    ``pd.concat`` of the two views keeps them, and a ``RangeIndex``. Once an
+    entity's pooled table is built, the ACS frame's table is replaced by one
+    with its rows and no columns (:func:`_release_acs_table`).
+    """
 
     tables: dict[str, pd.DataFrame] = {}
     household_order: np.ndarray | None = None
@@ -520,46 +522,70 @@ def _combined_tables(
             spine=ASEC_PUF_SPINE,
             id_offsets={},
             populate_support_metadata=False,
-            dropped_columns=(
-                dropped_base_person_columns if entity == US_SCHEMA.person_entity else ()
-            ),
         )
         acs_view = _prepared_source_view(
-            acs_tables[entity],
+            acs.table(entity),
             entity=entity,
             spine=ACS_2024_1YR_SPINE,
             id_offsets=id_offsets,
             populate_support_metadata=populate_acs_support_metadata,
         )
-        combined = pd.concat(
-            [base_view, acs_view],
-            ignore_index=True,
-            sort=False,
-        )
-        expected_columns = column_orders[entity]
-        if list(combined.columns) != expected_columns:
-            combined = combined.loc[:, expected_columns]
+        order: np.ndarray | None = None
         if entity in US_SCHEMA.group_entities:
-            id_column = US_SCHEMA.id_column(entity)
-            if not combined[id_column].is_monotonic_increasing:
-                order = np.argsort(
-                    combined[id_column].to_numpy(),
-                    kind="stable",
-                )
-                combined = combined.iloc[order].reset_index(drop=True)
+            ids = _pooled_column(base_view, acs_view, US_SCHEMA.id_column(entity))
+            if not ids.is_monotonic_increasing:
+                order = np.argsort(ids.to_numpy(), kind="stable")
                 if entity == "household":
                     household_order = order
-        # Frame defensively copies every incoming table. Pandas' deep copy can
-        # transiently allocate each unconsolidated block and a second merged
-        # block, tripling the wide person table at the process peak. These are
-        # newly owned assembly tables, so consolidating their blocks in place
-        # first leaves Frame's public copy/validation contract intact while
-        # bounding that transient to one merged block.
-        consolidate = getattr(combined, "_consolidate_inplace", None)
-        if callable(consolidate):
-            consolidate()
-        tables[entity] = combined
+            del ids
+        columns: dict[str, pd.Series] = {}
+        for column in column_orders[entity]:
+            pooled = _pooled_column(base_view, acs_view, column)
+            if order is not None:
+                pooled = pooled.take(order).reset_index(drop=True)
+            columns[column] = pooled
+        table = pd.DataFrame(columns, copy=False)
+        del columns
+        if base_view.columns.name == acs_view.columns.name:
+            table.columns.name = base_view.columns.name
+        if base_view.attrs and base_view.attrs == acs_view.attrs:
+            table.attrs = copy.deepcopy(base_view.attrs)
+        del base_view, acs_view
+        _release_acs_table(acs, entity)
+        tables[entity] = table
     return tables, household_order
+
+
+def _pooled_column(
+    base_view: pd.DataFrame, acs_view: pd.DataFrame, column: str
+) -> pd.Series:
+    """One pooled column: the base's rows, then the ACS rows.
+
+    A side without the column gives a frame with its rows and no columns,
+    so ``pd.concat`` fills those rows with missing values in the type a
+    whole-table join gives the column.
+    """
+
+    parts = [
+        view[column].to_frame()
+        if column in view.columns
+        else pd.DataFrame(index=pd.RangeIndex(len(view)))
+        for view in (base_view, acs_view)
+    ]
+    return pd.concat(parts, ignore_index=True, sort=False)[column]
+
+
+def _release_acs_table(acs: Frame, entity: str) -> None:
+    """Replace the ACS frame's ``entity`` table with its rows and no columns.
+
+    The pool takes the ACS frame over, so its data and the pooled tables are
+    not held together. Only the frame's own table mapping changes: the
+    DataFrame object it held is left as it was, so another frame or a caller
+    that holds it still reads it, and keeps it in memory.
+    """
+
+    held = acs._tables  # the pool owns ``acs`` from here on
+    held[entity] = pd.DataFrame(index=held[entity].index)
 
 
 def donor_assigned_geography_complete(
@@ -1321,22 +1347,11 @@ def _prepared_source_view(
     spine: str,
     id_offsets: dict[str, int],
     populate_support_metadata: bool,
-    dropped_columns: tuple[str, ...] = (),
 ) -> pd.DataFrame:
-    """Return a shallow source view with only new/replaced columns allocated.
-
-    ``dropped_columns`` leave the view; under copy-on-write the view still
-    shares every kept column with ``source``. Without it (pandas 2 with the
-    option off) the drop copies them, which the peak estimate budgets
-    (``_copy_on_write_active``).
-    """
+    """Return a shallow source view with only new/replaced columns allocated."""
 
     column = spine_column(entity)
-    table = (
-        source.drop(columns=list(dropped_columns))
-        if dropped_columns
-        else source.copy(deep=False)
-    )
+    table = source.copy(deep=False)
     # Always replace a compatible existing tag: nullable StringDtype columns
     # can pass validation with pd.NA because Series.all() skips missing values.
     # Every pooled record must receive a concrete spine value.
@@ -1600,21 +1615,13 @@ def _estimate_peak_bytes(
     acs_tables: dict[str, pd.DataFrame],
     column_orders: dict[str, list[str]],
     populate_acs_support_metadata: bool,
-    id_offsets: dict[str, int],
-    dropped_base_person_columns: tuple[str, ...] = (),
+    assigns_geography: bool,
 ) -> int:
+    """The inputs, the pooled tables once, a second household table when
+    the pool assigns geography (which replaces the pooled household table),
+    and the fixed allowance."""
+
     input_bytes = _frame_storage_bytes(base) + _frame_storage_bytes(acs)
-    # The base person view drops columns; without copy-on-write that copies
-    # every kept column (_prepared_source_view). Sum the kept columns' usage
-    # on the frame itself: sizing a drop of it would make that copy here,
-    # before the limit check.
-    drop_copy_bytes = 0
-    if dropped_base_person_columns and not _copy_on_write_active():
-        usage = base_tables[US_SCHEMA.person_entity].memory_usage(index=True, deep=True)
-        dropped = set(dropped_base_person_columns)
-        drop_copy_bytes = int(
-            usage[[label not in dropped for label in usage.index]].sum()
-        )
     output_table_bytes: dict[str, int] = {}
     for entity in US_SCHEMA.entities:
         output_table_bytes[entity] = _estimated_aligned_table_bytes(
@@ -1628,24 +1635,11 @@ def _estimate_peak_bytes(
     output_bytes = sum(output_table_bytes.values())
     output_bytes += _estimated_strata_bytes(base, acs)
     output_bytes += 8 * (base.n("household") + acs.n("household"))
-    sort_scratch = max(
-        (
-            output_table_bytes[entity]
-            for entity in US_SCHEMA.group_entities
-            if _group_concat_needs_sort(
-                base_tables[entity],
-                acs_tables[entity],
-                entity=entity,
-                id_offsets=id_offsets,
-            )
-        ),
-        default=0,
-    )
+    geography_bytes = output_table_bytes["household"] if assigns_geography else 0
     return int(
         input_bytes
-        + drop_copy_bytes
-        + 2 * output_bytes
-        + sort_scratch
+        + output_bytes
+        + geography_bytes
         + _PEAK_ESTIMATE_FIXED_OVERHEAD_BYTES
     )
 
@@ -1743,19 +1737,6 @@ def _estimated_strata_bytes(base: Frame, acs: Frame) -> int:
     base_width = _column_width(base.strata)
     acs_width = _column_width(_constant_object_series(ACS_2024_1YR_SPINE))
     return max(base_width, acs_width) * (base.n("person") + acs.n("person"))
-
-
-def _group_concat_needs_sort(
-    base: pd.DataFrame,
-    acs: pd.DataFrame,
-    *,
-    entity: str,
-    id_offsets: dict[str, int],
-) -> bool:
-    if entity in id_offsets:
-        return False
-    id_column = US_SCHEMA.id_column(entity)
-    return bool(base[id_column].iloc[-1] > acs[id_column].iloc[0])
 
 
 def _format_bytes(value: int) -> str:

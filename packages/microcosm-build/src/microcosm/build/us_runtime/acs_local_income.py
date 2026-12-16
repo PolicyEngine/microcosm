@@ -97,6 +97,7 @@ from microcosm.frame import (
     copy_for_pandas_writes,
     fragmentation_warnings_silenced,
 )
+from microcosm.frame.table_rows import selected_rows
 
 __all__ = [
     "ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS",
@@ -785,7 +786,7 @@ def acs_local_income_transfer_signal_gate(
         if not selected.any():
             failures.append(f"{spine}: no person rows.")
             continue
-        rows = person.loc[selected]
+        rows = selected_rows(person, selected, ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
         for column in ACS_LOCAL_INCOME_TRANSFER_COLUMNS:
             if column not in rows:
                 failures.append(
