@@ -25,9 +25,13 @@ module reaches the leaf or the overlay through any chain of imports
 
 When the graph is composed, the leaf refuses:
 
-- a population without a column it reads: every column the overlay's
-  `OverlayColumns` names, the seat (`constituency_code`) and the source
-  household id;
+- a population without a column it needs: every column the overlay's
+  `OverlayColumns` names but the clone index, the seat (`constituency_code`)
+  and the source household id. A one-clone spine has no clone index, and the
+  overlay then counts every row as clone 0's, so the leaf reads it only where
+  the population carries it (`OPTIONAL_OVERLAY_FIELDS`). A test holds this
+  split to the overlay's own: the overlay runs without each optional column
+  and refuses without any other;
 - a band flag that is not boolean;
 - blocks that `overlay_cells` refuses, at the block's cost level or at κ = 1.
 
@@ -42,25 +46,30 @@ digests.
   policyengine-uk reads it (policyengine-uk#3099). A household the overlay
   does not cover (`outside_england_wales`) takes -1, apart from a covered
   zero. The -1 is policyengine-uk#3099's proposal, not a decision.
-- **The sidecar.** Land at the rank, land at κ = 1, the source, the share and
-  the rank bin, keyed by household id, in
-  `uk.full.household_land.sidecar.json` in the build's run folder. It holds
+- **The sidecar.** Land at the share (the overlay's
+  `main_residence_land_value_at_share`), land at the rank, land at κ = 1, the
+  source, the share and the rank bin, keyed by household id, in
+  `uk.full.household_land.sidecar.json` in the build's run directory. It holds
   one row per household, as the dataset does. Neither the staged bundle nor
   the release assembler carries it, and no Orrery summary reads it.
-- **The report.** `uk.full.household_land.report.json` counts households by
-  source, households covered, households with land and households with land
-  but no seat, in distinct source households (`receipt_counts`, floor 3,
-  "3-9"). It holds no household's value, no minimum and no maximum. It also
-  holds the seat comparison of step 5: owners' main-home land by 2024
-  constituency against the stock table's owner-occupied land, by rank
-  correlation and largest share ratio, over seats that 3 or more distinct
-  source households carry, through the shared
-  `microcosm.build.area_comparison`. The comparison reads shares, so the price
+- **The report.** `uk.full.household_land.report.json` carries the overlay's
+  summary whole (`overlay_summary`): households by land source, households
+  the cap binds on and the share of land the cap removes, and the rank
+  counts. Its own counts are households covered, households with land and
+  households with land but no seat. Every count is of distinct source
+  households among geographic clone 0's rows (`counted_among: clone_0`),
+  through `receipt_counts` (floor 3, "3-9"), so a count does not grow with
+  the clone count. The report holds no household's value, no minimum and no
+  maximum.
+- **The seat comparison** (step 5), in the report: owners' main-home land by
+  2024 constituency against the stock table's owner-occupied land, by rank
+  correlation and largest share ratio, through the shared
+  `microcosm.build.area_comparison`. It reads the seats that 3 or more
+  distinct source households carry, counted over every row in the seat, as
+  the seat's total sums them. The comparison reads shares, so the price
   basis of either side does not matter. Its thresholds
   (`SEAT_COMPARISON_THRESHOLDS`) are None until María sets them before the
-  run, and it never blocks the build. The overlay summary's rank counts count
-  rows, so the report leaves them out until they are counted in distinct
-  source households.
+  run, and it never blocks the build.
 
 ## What it holds
 

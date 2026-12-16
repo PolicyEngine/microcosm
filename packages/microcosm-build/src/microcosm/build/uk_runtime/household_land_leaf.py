@@ -5,9 +5,9 @@ household's main home a land value. It loads the stock cell table's value
 and structure blocks, calls the household land overlay
 (:mod:`~microcosm.build.uk_runtime.household_land_overlay`) on the household
 frame, and writes the overlay's central value as ``main_residence_land_value``.
-The variants (land at the rank, land at κ = 1, the source and the share) go
-to a sidecar keyed by household id. The leaf holds no land rule, cap or key
-rule of its own. Each is the overlay's, so a change to the overlay changes the
+The variants (land at the share, land at the rank, land at κ = 1, the source
+and the share) go to a sidecar keyed by household id. The leaf holds no land
+rule, cap or key rule of its own. Each is the overlay's, so a change to the overlay changes the
 leaf's output and nothing here.
 
 The leaf changes no weight. It owns one column, which no node before the
@@ -29,22 +29,26 @@ stock table's owner-occupied land by constituency (the value block's seat
 shares × private homes × owner share × land per home), by rank correlation
 and largest share ratio (:mod:`microcosm.build.area_comparison`). It reads
 only seats that at least :data:`~.receipt_counts.UK_DISCLOSURE_FLOOR`
-distinct source households carry. Its thresholds are
+distinct source households carry, counted over every row in the seat, as its
+total sums them. Its thresholds are
 :data:`SEAT_COMPARISON_THRESHOLDS`, stated before the run.
 
-Every count in the report is of distinct source households, through
-:mod:`~.receipt_counts`. The report records no household's value, no minimum
-and no maximum. The sidecar holds one row per household, as the dataset does.
-It stays in the build's run folder: the staged bundle carries only the
-outputs the candidate manifest registers, and the release assembler copies
-named files only.
+The report carries the overlay's summary whole. Its own counts are taken as
+the summary's are: distinct source households among geographic clone 0's
+rows of positive weight, through :mod:`~.receipt_counts`, so a count does not
+grow with the clone count. The report records no household's value, no
+minimum and no maximum. The sidecar holds one row per household, as the
+dataset does, so it never leaves the build's run folder: the staged bundle
+carries only the outputs the candidate manifest registers, and the release
+assembler copies named files only.
 
 The dense line composes the leaf wherever its population carries the area
 home values' keyed point (``main_residence_value_slice_point``, which the
 WAS stage writes); the national line does not compose it. Everything the
 leaf can refuse from its inputs alone it refuses when the graph is composed,
-before any node runs: a missing column, a band flag that is not boolean, and
-stock blocks that do not align.
+before any node runs: a missing column (every column the overlay names but
+the clone index, which a one-clone spine lacks), a band flag that is not
+boolean, and stock blocks that do not align.
 """
 
 from __future__ import annotations
@@ -92,18 +96,20 @@ from .household_land_overlay import (
     COVERED_SOURCES,
     DEFAULT_COLUMNS,
     LAND_AT_RANK_COLUMN,
+    LAND_AT_SHARE_COLUMN,
     LAND_COLUMN,
     LAND_SHARE_COLUMN,
     RANK_BIN_COLUMN,
     SOURCE_COLUMN,
-    SOURCES,
     LandOverlayCells,
+    LandOverlaySummary,
     OverlayColumns,
     main_residence_land,
     overlay_cells,
 )
 from .national_frame import UK_NATIONAL_SCHEMA
 from .receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     distinct_carriers,
     distinct_count,
@@ -124,6 +130,7 @@ __all__ = [
     "LAND_AT_KAPPA_1_COLUMN",
     "METHOD_VERSION",
     "NODE_ID",
+    "OPTIONAL_OVERLAY_FIELDS",
     "REPORT_TYPE",
     "SEAT_COLUMN",
     "SEAT_COMPARISON_THRESHOLDS",
@@ -135,6 +142,7 @@ __all__ = [
     "add_uk_household_land_leaf",
     "household_land",
     "household_land_input_columns",
+    "household_land_optional_columns",
     "packaged_household_land_blocks",
     "register_uk_household_land_kernel",
     "uk_household_land_applies",
@@ -152,12 +160,18 @@ VARIANT_KAPPA = 1.0
 LAND_AT_KAPPA_1_COLUMN = "main_residence_land_value_kappa_1"
 #: The sidecar's columns beside its key, ``household_id``.
 SIDECAR_COLUMNS = (
+    LAND_AT_SHARE_COLUMN,
     LAND_AT_RANK_COLUMN,
     LAND_AT_KAPPA_1_COLUMN,
     SOURCE_COLUMN,
     LAND_SHARE_COLUMN,
     RANK_BIN_COLUMN,
 )
+#: The fields of :class:`~.household_land_overlay.OverlayColumns` a
+#: population may lack: without the clone index every row is geographic clone
+#: 0's (a one-clone spine), as the overlay and G8 read it. The overlay needs
+#: every other column it names.
+OPTIONAL_OVERLAY_FIELDS = frozenset({"clone"})
 #: The household's 2024 constituency, the stock table's seat system.
 SEAT_COLUMN = "constituency_code"
 #: The seat comparison's thresholds, stated before the run. None measures
@@ -193,15 +207,29 @@ def packaged_household_land_blocks() -> HouseholdLandBlocks:
 def household_land_input_columns(
     columns: OverlayColumns = DEFAULT_COLUMNS,
 ) -> tuple[str, ...]:
-    """The household columns the leaf reads beside the household id.
+    """The household columns the leaf needs beside the household id.
 
-    They are every column ``columns`` names, so a column the overlay's key
-    comes to read is read here and checked at composition with no change to
-    the leaf, and the seat and source household id, which the report reads.
+    They are every column ``columns`` names but the optional ones
+    (:data:`OPTIONAL_OVERLAY_FIELDS`), so a column the overlay's key comes to
+    read is needed here and checked at composition with no change to the
+    leaf, and the seat and source household id, which the report reads.
     """
 
-    named = {getattr(columns, field.name) for field in fields(columns)}
+    named = {
+        getattr(columns, field.name)
+        for field in fields(columns)
+        if field.name not in OPTIONAL_OVERLAY_FIELDS
+    }
     return tuple(sorted(named | {SEAT_COLUMN, SOURCE_HOUSEHOLD_ID_COLUMN}))
+
+
+def household_land_optional_columns(
+    columns: OverlayColumns = DEFAULT_COLUMNS,
+) -> tuple[str, ...]:
+    """The household columns the leaf reads where the population carries
+    them: the clone index, by which the counts take clone 0's rows."""
+
+    return tuple(sorted({getattr(columns, name) for name in OPTIONAL_OVERLAY_FIELDS}))
 
 
 def uk_household_land_applies(
@@ -275,11 +303,19 @@ def add_uk_household_land_leaf(
     cells = overlay_cells(blocks.value, blocks.structure)
     overlay_cells(blocks.value, blocks.structure, kappa=VARIANT_KAPPA)
     _seat_land(blocks.value, cells)
+    read = {
+        *household_land_input_columns(DEFAULT_COLUMNS),
+        *(
+            name
+            for name in household_land_optional_columns(DEFAULT_COLUMNS)
+            if (_HOUSEHOLD, name) in columns
+        ),
+    }
     node = Node(
         id=NODE_ID,
         kernel=KERNEL_REF,
         population=population,
-        inputs=(Slice(_HOUSEHOLD, household_land_input_columns(DEFAULT_COLUMNS)),),
+        inputs=(Slice(_HOUSEHOLD, tuple(sorted(read))),),
         outputs=(Owned(_HOUSEHOLD, LAND_COLUMN, "float64"),),
         params={
             "value_block_sha256": blocks.value.digest,
@@ -316,6 +352,17 @@ def _payload_floats(values: np.ndarray) -> list[float]:
     return [float(value) for value in np.asarray(values, dtype=float)]
 
 
+def _summary_payload(summary: LandOverlaySummary) -> dict[str, object]:
+    """Every field of the overlay's summary, so a field it gains reaches the
+    report with no change here."""
+
+    payload: dict[str, object] = {}
+    for field in fields(summary):
+        value = getattr(summary, field.name)
+        payload[field.name] = dict(value) if isinstance(value, Mapping) else value
+    return payload
+
+
 def household_land(
     households: pd.DataFrame,
     weights: np.ndarray,
@@ -327,8 +374,10 @@ def household_land(
     """The leaf on one household table: its column, sidecar and report.
 
     ``households`` holds the household id and the columns
-    :func:`household_land_input_columns` names, one row per household;
-    ``weights`` are the solved household weights in its row order.
+    :func:`household_land_input_columns` names, one row per household, and
+    the optional ones where the population carries them; ``weights`` are the
+    solved household weights in its row order, which the overlay's summary
+    and the report's counts read.
     """
 
     weights = np.asarray(weights, dtype=float)
@@ -339,10 +388,14 @@ def household_land(
         raise ValueError("A household id repeats; the sidecar is keyed by it.")
     frame = households.set_index(pd.Index(ids, name=_HOUSEHOLD_ID))
     cells = overlay_cells(blocks.value, blocks.structure)
-    central = main_residence_land(frame, cells)
+    central = main_residence_land(frame, cells, weights=weights)
     variant = main_residence_land(
-        frame, overlay_cells(blocks.value, blocks.structure, kappa=VARIANT_KAPPA)
+        frame,
+        overlay_cells(blocks.value, blocks.structure, kappa=VARIANT_KAPPA),
+        weights=weights,
+        at_rank=False,
     )
+    summary = central.summary
     source = central.frame[SOURCE_COLUMN].astype(str).to_numpy()
     covered = np.isin(source, sorted(COVERED_SOURCES))
 
@@ -354,13 +407,17 @@ def household_land(
         "schema_version": 1,
         "kind": "uk_household_land_sidecar",
         "method": METHOD_VERSION,
-        "overlay_method": central.summary.method,
+        "overlay_method": summary.method,
         "key": _HOUSEHOLD_ID,
         "columns": [_HOUSEHOLD_ID, *SIDECAR_COLUMNS],
         "kappa": float(cells.kappa),
         "variant_kappa": VARIANT_KAPPA,
+        "land_cap_share": summary.land_cap_share,
         "uncovered_land_value": UNCOVERED_LAND_VALUE,
         _HOUSEHOLD_ID: [int(value) for value in ids],
+        LAND_AT_SHARE_COLUMN: _payload_floats(
+            released(central.frame[LAND_AT_SHARE_COLUMN])
+        ),
         LAND_AT_RANK_COLUMN: _payload_floats(
             released(central.frame[LAND_AT_RANK_COLUMN])
         ),
@@ -371,10 +428,9 @@ def household_land(
     }
 
     sources = source_household_ids(households, stage=NODE_ID)
-    by_source = {
-        name: rounded_count(distinct_count(sources, source == name, weights))
-        for name in SOURCES
-    }
+    # The report's own counts are taken as the overlay's summary takes its:
+    # among geographic clone 0's rows, so none grows with the clone count.
+    counted = area_home_values.clone_zero_rows(households)
     seat = households[SEAT_COLUMN].astype("string").fillna("").str.strip()
     seat = seat.to_numpy(dtype=object)
     carrying = covered & (land > 0) & (weights > 0)
@@ -396,20 +452,21 @@ def household_land(
         "schema_version": 1,
         "kind": "uk_household_land_report",
         "method": METHOD_VERSION,
-        "overlay_method": central.summary.method,
         "line": "dense",
-        "kappa": float(cells.kappa),
         "variant_kappa": VARIANT_KAPPA,
         "uncovered_land_value": UNCOVERED_LAND_VALUE,
         "counted_in": "distinct_source_households",
+        "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
         "disclosure_floor": int(floor),
-        "households_by_source": by_source,
-        "covered_households": rounded_count(distinct_count(sources, covered, weights)),
+        "overlay_summary": _summary_payload(summary),
+        "covered_households": rounded_count(
+            distinct_count(sources, counted & covered, weights)
+        ),
         "households_with_land": rounded_count(
-            distinct_count(sources, carrying, weights)
+            distinct_count(sources, counted & carrying, weights)
         ),
         "households_with_land_without_seat": rounded_count(
-            distinct_count(sources, carrying & (seat == ""), weights)
+            distinct_count(sources, counted & carrying & (seat == ""), weights)
         ),
         "seat_comparison": {
             "seat_column": SEAT_COLUMN,
@@ -418,6 +475,7 @@ def household_land(
                 "stock cells' owner homes × land per home, by the value block's "
                 "seat shares"
             ),
+            "carriers_counted_among": "every_row_in_the_seat",
             **comparison.to_payload(),
         },
         "stock_cells": {

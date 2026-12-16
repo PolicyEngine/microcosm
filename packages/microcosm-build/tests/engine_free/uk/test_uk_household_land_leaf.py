@@ -1,14 +1,17 @@
 """The dense build's household land leaf (microcosm#1521), on synthetic data.
 
-The properties: the leaf passes the overlay's values through and adds no
-land rule of its own; land is zero for renters, never negative and never
-above the home's value; a household the overlay does not cover carries the
-stated sentinel, apart from a covered zero; every count is of distinct source
-households, so copies and clones count once; the leaf changes no weight and
-no column already on the frame, and no node appended before it depends on
-it; what its inputs alone can refuse is refused when the graph is composed;
-and the build writes its sidecar and report beside its other evidence, while
-the release keeps only its column, as an allowed extra column.
+The properties: the leaf passes the overlay's values and summary through
+and adds no land rule of its own; land is zero for renters, never negative
+and never above the cap's share of the home's value; a household the overlay
+does not cover carries the stated sentinel, apart from a covered zero; every
+count is of distinct source households among clone 0's rows, so copies and
+clones count once; the leaf needs every column the overlay needs and reads
+the clone index where the population carries it; the leaf changes no weight
+and no column already on the frame, and no node appended before it depends
+on it; what its inputs alone can refuse is refused when the graph is
+composed; and the build writes its sidecar and report beside its other
+evidence, while the release keeps only its column, as an allowed extra
+column.
 
 Every MSOA, seat, value and count here is invented.
 """
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
@@ -29,6 +33,7 @@ from microcosm.build.area_comparison import AreaComparisonThresholds
 from microcosm.build.uk_runtime import household_land_leaf as leaf
 from microcosm.build.uk_runtime import household_land_overlay as overlay
 from microcosm.build.uk_runtime import stock_cells
+from microcosm.build.uk_runtime.household_lineage import UK_COPY_LINEAGE
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.property_localisation import SLICE_POINT_COLUMN
 from microcosm.build.uk_runtime.receipt_counts import (
@@ -54,6 +59,15 @@ _FRS_REGION = {"E12000007": "LONDON", "E12000001": "NORTH_EAST", "W92000004": "W
 _SEATS = ("E14999901", "E14999902", "W07999903")
 _OWNERS = ("OWNED_OUTRIGHT", "OWNED_WITH_MORTGAGE")
 _RENTERS = ("RENT_PRIVATELY", "RENT_FROM_COUNCIL", "RENT_FROM_HA")
+#: The support channel's base value and its SPI copies' value, as the copy
+#: lineage names them; G8's key reads an SPI copy's drawn band.
+_SUPPORT_BRANCH = next(
+    branch
+    for branch in UK_COPY_LINEAGE.branches
+    if branch.name == "spi_support_channel"
+)
+_BASE_CHANNEL, _SPI_CHANNEL = _SUPPORT_BRANCH.original, _SUPPORT_BRANCH.copy
+_CLONE = overlay.DEFAULT_COLUMNS.clone
 
 
 def _blocks(cells: list[dict], *, kappa: float = 0.9) -> leaf.HouseholdLandBlocks:
@@ -179,6 +193,9 @@ def _household_table(rows: list[dict]) -> pd.DataFrame:
             "council_tax_band_observed": np.array(
                 [row["observed"] for row in rows], dtype=bool
             ),
+            overlay.DEFAULT_COLUMNS.channel: pd.array(
+                [row["channel"] for row in rows], dtype="string"
+            ),
             "main_residence_value": np.array(
                 [row["value"] for row in rows], dtype=float
             ),
@@ -217,6 +234,9 @@ def _households(draw, cells: list[dict]) -> tuple[pd.DataFrame, np.ndarray]:
                 "msoa": msoa,
                 "band": band,
                 "observed": draw(st.sampled_from([True, True, False])),
+                "channel": draw(
+                    st.sampled_from([_BASE_CHANNEL, _BASE_CHANNEL, _SPI_CHANNEL])
+                ),
                 "value": draw(st.one_of(st.just(0.0), st.floats(1.0, 5_000_000))),
                 "rank": draw(st.floats(0.0, 1.0)),
                 "seat": draw(st.sampled_from([*_SEATS, ""])),
@@ -234,10 +254,10 @@ def _households(draw, cells: list[dict]) -> tuple[pd.DataFrame, np.ndarray]:
     return _household_table(rows), weights
 
 
-def _overlay_on(households: pd.DataFrame, blocks, *, kappa=None):
+def _overlay_on(households: pd.DataFrame, weights, blocks, *, kappa=None):
     frame = households.set_index(pd.Index(households["household_id"]))
     cells = overlay.overlay_cells(blocks.value, blocks.structure, kappa=kappa)
-    return overlay.main_residence_land(frame, cells).frame
+    return overlay.main_residence_land(frame, cells, weights=weights)
 
 
 # ----------------------------------------------------------------------------
@@ -250,16 +270,19 @@ def test_the_leaf_passes_the_overlays_values_through_and_marks_uncovered_rows(
     data,
 ) -> None:
     """Land is the overlay's own on every covered row and the sentinel on
-    every other: zero for renters, never negative and never above the home's
-    value; the sidecar's variants are the overlay's too, keyed by household."""
+    every other: zero for renters, never negative and never above the cap's
+    share of the home's value; the sidecar's variants are the overlay's too,
+    keyed by household."""
 
     cells = data.draw(_synthetic_cells())
     blocks = _blocks(cells, kappa=data.draw(st.floats(0.4, 1.6)))
     households, weights = data.draw(_households(cells))
     result = leaf.household_land(households, weights, blocks)
 
-    central = _overlay_on(households, blocks)
-    at_kappa_1 = _overlay_on(households, blocks, kappa=leaf.VARIANT_KAPPA)
+    central = _overlay_on(households, weights, blocks).frame
+    at_kappa_1 = _overlay_on(
+        households, weights, blocks, kappa=leaf.VARIANT_KAPPA
+    ).frame
     source = central[overlay.SOURCE_COLUMN].astype(str).to_numpy()
     covered = np.isin(source, sorted(overlay.COVERED_SOURCES))
     land = result.land.to_numpy()
@@ -272,26 +295,23 @@ def test_the_leaf_passes_the_overlays_values_through_and_marks_uncovered_rows(
     assert np.array_equal(
         land[covered], central[overlay.LAND_COLUMN].to_numpy()[covered]
     )
-    assert np.all((land[covered] >= 0) & (land[covered] <= value[covered]))
+    # Under the cap, so never above the home's value.
+    cap = overlay.DEFAULT_LAND_CAP_SHARE * value
+    assert np.all((land[covered] >= 0) & (land[covered] <= cap[covered]))
+    assert np.all(land[covered] <= value[covered])
     assert np.all(land[covered & renter] == 0)
     assert leaf.UNCOVERED_LAND_VALUE < 0
 
     sidecar = result.sidecar
     assert sidecar["columns"] == ["household_id", *leaf.SIDECAR_COLUMNS]
     assert sidecar["household_id"] == households["household_id"].tolist()
-    for column, frame in (
-        (overlay.LAND_AT_RANK_COLUMN, central),
-        (leaf.LAND_AT_KAPPA_1_COLUMN, at_kappa_1),
+    assert sidecar["land_cap_share"] == overlay.DEFAULT_LAND_CAP_SHARE
+    for column, values in (
+        (overlay.LAND_AT_SHARE_COLUMN, central[overlay.LAND_AT_SHARE_COLUMN]),
+        (overlay.LAND_AT_RANK_COLUMN, central[overlay.LAND_AT_RANK_COLUMN]),
+        (leaf.LAND_AT_KAPPA_1_COLUMN, at_kappa_1[overlay.LAND_COLUMN]),
     ):
-        expected = np.where(
-            covered,
-            frame[
-                overlay.LAND_AT_RANK_COLUMN
-                if column == overlay.LAND_AT_RANK_COLUMN
-                else overlay.LAND_COLUMN
-            ].to_numpy(),
-            leaf.UNCOVERED_LAND_VALUE,
-        )
+        expected = np.where(covered, values.to_numpy(), leaf.UNCOVERED_LAND_VALUE)
         assert np.array_equal(np.array(sidecar[column]), expected)
     assert sidecar[overlay.SOURCE_COLUMN] == source.tolist()
     assert np.array_equal(
@@ -309,7 +329,9 @@ def test_the_leaf_passes_the_overlays_values_through_and_marks_uncovered_rows(
 
 
 def _banded(value: object) -> bool:
-    if value in (0, UK_WITHHELD, UK_BELOW_TEN_BAND):
+    """A count as ``receipt_counts`` writes one: zero, a band, or rounded."""
+
+    if value in (0, UK_WITHHELD, UK_BELOW_TEN_BAND, "10-49", "50-99"):
         return True
     return isinstance(value, int) and value >= 10 and value % 10 == 0
 
@@ -318,20 +340,35 @@ _REPORT_KEYS = {
     "schema_version",
     "kind",
     "method",
-    "overlay_method",
     "line",
-    "kappa",
     "variant_kappa",
     "uncovered_land_value",
     "counted_in",
+    "counted_among",
     "disclosure_floor",
-    "households_by_source",
+    "overlay_summary",
     "covered_households",
     "households_with_land",
     "households_with_land_without_seat",
     "seat_comparison",
     "stock_cells",
 }
+#: The report's own counts, beside the overlay's summary.
+_OWN_COUNTS = (
+    "covered_households",
+    "households_with_land",
+    "households_with_land_without_seat",
+)
+
+
+def _summary_counts(summary: Mapping) -> list[object]:
+    return [
+        *summary["sources_by_land_source"].values(),
+        summary["sources_capped"],
+        summary["sources_rank_bin_moved"],
+        summary["sources_rank_cell_unbinned"],
+        summary["sources_rank_pool_differs"],
+    ]
 
 
 @settings(max_examples=80, deadline=None)
@@ -339,46 +376,103 @@ _REPORT_KEYS = {
 def test_every_count_is_of_distinct_source_households_and_clones_count_once(
     data, copies
 ) -> None:
-    """The report's counts are banded counts of distinct source households
-    of positive weight; copying every household, at a share of its weight,
-    changes no count and no seat statistic. The report holds no other field,
-    so it holds no household's value."""
+    """The report carries the overlay's summary whole, and its counts are
+    banded counts of distinct source households of positive weight among
+    clone 0's rows. Copying every household, at a share of its weight,
+    changes no count and no seat statistic; geographic clones that sit
+    elsewhere change no count. The report holds no other field, so it holds
+    no household's value."""
 
     cells = data.draw(_synthetic_cells())
     blocks = _blocks(cells)
     households, weights = data.draw(_households(cells))
-    report = leaf.household_land(households, weights, blocks).report
+    result = leaf.household_land(households, weights, blocks)
+    report = result.report
     assert set(report) == _REPORT_KEYS
     assert report["counted_in"] == "distinct_source_households"
 
-    source = _overlay_on(households, blocks)[overlay.SOURCE_COLUMN].astype(str)
-    for name in overlay.SOURCES:
-        carriers = {
-            int(key)
-            for key, row_source, weight in zip(
-                households["source_household_id"], source, weights, strict=True
-            )
-            if row_source == name and weight > 0
-        }
-        assert report["households_by_source"][name] == rounded_count(len(carriers))
-    counts = [
-        *report["households_by_source"].values(),
-        report["covered_households"],
-        report["households_with_land"],
-        report["households_with_land_without_seat"],
-    ]
-    assert all(_banded(count) for count in counts)
+    summary = _overlay_on(households, weights, blocks).summary
+    assert report["counted_among"] == summary.counted_among
+    assert set(report["overlay_summary"]) == {
+        field.name for field in dataclasses.fields(summary)
+    }
+    for field in dataclasses.fields(summary):
+        value = getattr(summary, field.name)
+        assert report["overlay_summary"][field.name] == (
+            dict(value) if isinstance(value, Mapping) else value
+        )
 
+    def carriers(mask) -> int | str:
+        return rounded_count(
+            len(
+                {
+                    int(key)
+                    for key, selected, weight in zip(
+                        households["source_household_id"], mask, weights, strict=True
+                    )
+                    if selected and weight > 0
+                }
+            )
+        )
+
+    source = _overlay_on(households, weights, blocks).frame[overlay.SOURCE_COLUMN]
+    source = source.astype(str).to_numpy()
+    for name in overlay.SOURCES:
+        assert report["overlay_summary"]["sources_by_land_source"][name] == carriers(
+            source == name
+        )
+    covered = np.isin(source, sorted(overlay.COVERED_SOURCES))
+    with_land = covered & (result.land.to_numpy() > 0)
+    no_seat = (
+        households["constituency_code"]
+        .fillna("")
+        .str.strip()
+        .eq("")
+        .to_numpy(dtype=bool)
+    )
+    assert report["covered_households"] == carriers(covered)
+    assert report["households_with_land"] == carriers(with_land)
+    assert report["households_with_land_without_seat"] == carriers(with_land & no_seat)
+    counts = [
+        *_summary_counts(report["overlay_summary"]),
+        *(report[key] for key in _OWN_COUNTS),
+    ]
+    assert all(_banded(count) for count in counts if count is not None)
+    share = report["overlay_summary"]["capped_land_share"]
+    assert share == UK_WITHHELD or 0.0 <= share <= 1.0
+
+    # Copies with no clone index, as the SPI channel's are: every row counts,
+    # and each source household once.
     cloned = pd.concat([households] * copies, ignore_index=True)
     cloned["household_id"] = np.arange(1, len(cloned) + 1, dtype=np.int64)
     again = leaf.household_land(cloned, np.tile(weights / copies, copies), blocks)
-    for key in (
-        "households_by_source",
-        "covered_households",
-        "households_with_land",
-        "households_with_land_without_seat",
-    ):
+    for key in _OWN_COUNTS:
         assert again.report[key] == report[key]
+    assert _summary_counts(again.report["overlay_summary"]) == _summary_counts(
+        report["overlay_summary"]
+    )
+    # The share is summed over other weights, so it agrees to its rounding.
+    other = again.report["overlay_summary"]["capped_land_share"]
+    if isinstance(share, float):
+        assert other == pytest.approx(share, abs=1.5e-4)
+    else:
+        assert other == share
+
+    # Geographic clones: copy k carries clone index k, and the clones above 0
+    # sit in another row's place, tenure and value. The counts are taken
+    # among clone 0's rows, so the report's counts and the summary do not move.
+    parts = [households.assign(**{_CLONE: 0})]
+    for index in range(1, copies):
+        order = data.draw(st.permutations(range(len(households))))
+        moved = households.iloc[list(order)].reset_index(drop=True)
+        moved["source_household_id"] = households["source_household_id"].to_numpy()
+        parts.append(moved.assign(**{_CLONE: index}))
+    spread = pd.concat(parts, ignore_index=True)
+    spread["household_id"] = np.arange(1, len(spread) + 1, dtype=np.int64)
+    elsewhere = leaf.household_land(spread, np.tile(weights, copies), blocks).report
+    for key in ("counted_among", "overlay_summary", *_OWN_COUNTS):
+        assert elsewhere[key] == report[key]
+
     first, second = report["seat_comparison"], again.report["seat_comparison"]
     for key in ("areas_compared", "areas_below_floor", "areas_only_observed"):
         assert second[key] == first[key]
@@ -401,6 +495,7 @@ def _fixed_households() -> tuple[pd.DataFrame, np.ndarray]:
             "msoa": msoa,
             "band": band,
             "observed": True,
+            "channel": _BASE_CHANNEL,
             "value": value,
             "rank": 0.5,
             "seat": seat,
@@ -646,13 +741,44 @@ _OVERLAY_FIELDS = tuple(
 def test_the_leaf_reads_every_column_the_overlay_names(names) -> None:
     # Whatever the overlay's columns are called, and however many its key
     # comes to read, the leaf reads each of them, and besides them only the
-    # seat and the source household id its report reads.
+    # seat and the source household id its report reads. It needs each but
+    # the optional ones, which it reads where the population carries them.
     columns = overlay.OverlayColumns(**dict(zip(_OVERLAY_FIELDS, names, strict=True)))
-    assert set(leaf.household_land_input_columns(columns)) == {
-        *names,
-        leaf.SEAT_COLUMN,
-        SOURCE_HOUSEHOLD_ID_COLUMN,
-    }
+    needed = set(leaf.household_land_input_columns(columns))
+    optional = set(leaf.household_land_optional_columns(columns))
+    assert needed | optional == {*names, leaf.SEAT_COLUMN, SOURCE_HOUSEHOLD_ID_COLUMN}
+    assert optional == {getattr(columns, name) for name in leaf.OPTIONAL_OVERLAY_FIELDS}
+    assert not needed & optional
+
+
+@pytest.mark.parametrize("field", _OVERLAY_FIELDS)
+def test_the_leaf_needs_every_column_the_overlay_needs(field) -> None:
+    # The overlay runs without an optional field's column, and refuses
+    # without any other, so composition refuses what the run would.
+    households, weights = _fixed_households()
+    households = households.assign(**{_CLONE: 0})
+    blocks = _fixed_blocks()
+    column = getattr(overlay.DEFAULT_COLUMNS, field)
+    frame = households.drop(columns=[column]).set_index(
+        pd.Index(households["household_id"])
+    )
+    cells = overlay.overlay_cells(blocks.value, blocks.structure)
+    if field in leaf.OPTIONAL_OVERLAY_FIELDS:
+        overlay.main_residence_land(frame, cells, weights=weights)
+    else:
+        with pytest.raises(ValueError, match=column):
+            overlay.main_residence_land(frame, cells, weights=weights)
+
+
+def test_the_leaf_reads_the_clone_index_where_the_population_carries_it() -> None:
+    households, weights = _fixed_households()
+    for table, read in ((households, False), (households.assign(**{_CLONE: 0}), True)):
+        root, _ = _root_graph(_frame(table, weights))
+        node = leaf.add_uk_household_land_leaf(
+            root, population="root", blocks=_fixed_blocks()
+        ).node(leaf.NODE_ID)
+        (inputs,) = node.inputs
+        assert (_CLONE in inputs.columns) is read
 
 
 @pytest.mark.parametrize(
