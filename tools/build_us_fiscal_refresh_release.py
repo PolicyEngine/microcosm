@@ -338,10 +338,13 @@ from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_DIRECTORY,
     US_CERTIFICATION_COMPARISON_FILE,
     US_CERTIFICATION_COMPARISON_STEM,
+    US_EXPORT_INPUT_MASS_CHECK_KEY,
+    US_INPUT_MASS_PARITY_FILE,
     USComparisonBuild,
     checked_crosswalk,
     checked_feed_facts,
     comparison_summary,
+    input_mass_comparison,
     resolve_us_comparison_build,
     reusable_scorecard,
     scorecard_identity,
@@ -25408,7 +25411,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 f"Input mass parity failed: {failure}"
                 for failure in export_input_mass_gate.failures
             )
-        input_mass_parity_path = release_dir / "input_mass_parity.json"
+        input_mass_parity_path = release_dir / US_INPUT_MASS_PARITY_FILE
         input_mass_parity_path.write_text(
             json.dumps(
                 {
@@ -25426,7 +25429,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         if input_mass_reference_gate is not None
                         else None
                     ),
-                    "export_vs_base_frame": {
+                    US_EXPORT_INPUT_MASS_CHECK_KEY: {
                         "passed": export_input_mass_gate.passed,
                         "failures": list(export_input_mass_gate.failures),
                         "details": dict(export_input_mass_gate.details),
@@ -26053,14 +26056,31 @@ def _score_against_comparison_build(
         _refuse_other_scored_inputs(payload, expected)
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)
+    summary = comparison_summary(payload)
+    # microcosm#2088: the build's export drift against the national line's
+    # current build, from the build's own evidence: no threshold, no stop.
+    summary["input_mass"] = input_mass_comparison(
+        _build_input_mass_evidence(record), comparison=comparison.build
+    )
     return {
         "comparison_build": comparison.build.record(),
         "scorecard": {
             "path": US_CERTIFICATION_COMPARISON_FILE,
             "sha256": _sha256(copied),
         },
-        "summary": comparison_summary(payload),
+        "summary": summary,
     }
+
+
+def _build_input_mass_evidence(record: _USBuildRecord) -> Mapping[str, Any] | None:
+    """The build's input-mass evidence file, or None when it holds none."""
+
+    path = record.build_dir / US_INPUT_MASS_PARITY_FILE
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, Mapping) else None
 
 
 def _certify_us_build(

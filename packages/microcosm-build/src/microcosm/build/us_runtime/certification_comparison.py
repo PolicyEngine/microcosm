@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ __all__ = [
     "checked_crosswalk",
     "checked_feed_facts",
     "comparison_summary",
+    "input_mass_comparison",
     "resolve_us_comparison_build",
     "resolve_us_current_build",
     "reusable_scorecard",
@@ -441,6 +443,66 @@ def reusable_scorecard(
     if not isinstance(payload.get("comparison"), Mapping):
         return None
     return payload
+
+
+#: The build's own evidence file of its input-mass checks, and the key of the
+#: export check in it (a name kept from when the export was compared with
+#: its base frame; it holds the comparison with the current build since
+#: microcosm#2088).
+US_INPUT_MASS_PARITY_FILE = "input_mass_parity.json"
+US_EXPORT_INPUT_MASS_CHECK_KEY = "export_vs_base_frame"
+
+
+def input_mass_comparison(
+    evidence: Mapping[str, Any] | None, *, comparison: USComparisonBuild
+) -> dict[str, Any]:
+    """The build's export input-mass drift, as certification records it.
+
+    The build's export check compared the export with the national line's
+    current build when the build started (microcosm#2088), and kept its drift
+    table: each engine input column's class and drift, as ratios, with no
+    totals. Certification records that table beside the comparison, with the
+    build it was measured against and whether that is the build
+    certification compares with: it is, unless the line's current build
+    changed between the build and its certification. It applies no
+    threshold, and a build that kept no table is recorded as not evaluated,
+    so this never stops certification.
+    """
+
+    check = None if evidence is None else evidence.get(US_EXPORT_INPUT_MASS_CHECK_KEY)
+    details = check.get("details") if isinstance(check, Mapping) else None
+    table = details.get("drift_table") if isinstance(details, Mapping) else None
+    if not isinstance(table, list):
+        return {
+            "evaluated": False,
+            "no_threshold_applied": True,
+            "reason": (
+                f"the build's {US_INPUT_MASS_PARITY_FILE} holds no export drift "
+                "table (a build from before microcosm#2088, or one whose export "
+                "check was not evaluated)"
+            ),
+        }
+    reference = details.get("reference_label")
+    rows = []
+    for row in table:
+        drift = row.get("drift")
+        finite = isinstance(drift, (int, float)) and math.isfinite(drift)
+        rows.append(
+            {
+                "column": str(row["column"]),
+                "class": str(row["class"]),
+                "drift": float(drift) if finite else None,
+            }
+        )
+    return {
+        "evaluated": True,
+        "no_threshold_applied": True,
+        "reference": reference,
+        "reference_is_comparison_build": (
+            reference == f"{comparison.release}@{comparison.build}"
+        ),
+        "drift_table": rows,
+    }
 
 
 def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:

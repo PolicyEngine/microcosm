@@ -137,7 +137,13 @@ A US national build and its certification are two steps (microcosm#1585 item
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
     SHA-256. Its US part's `comparison_summary` keeps each build's weighted
-    loss and how many targets each fits more closely. The release manifest
+    loss and how many targets each fits more closely, and, under
+    `input_mass`, the build's export input-mass drift table from its own
+    `input_mass_parity.json`: each engine input column's class and drift, as
+    ratios, against the national line's current build when the build started
+    (microcosm#2088), with `reference_is_comparison_build` saying whether
+    that is the build certification compares with. No threshold applies to
+    it, and a build that kept no table is recorded as not evaluated. The release manifest
     declares the scorecard, and the release contract then requires the
     record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
