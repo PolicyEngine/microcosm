@@ -77,8 +77,9 @@ def uk_spine_transferred_only_code_hash() -> str:
     ``council_tax_band_d``'s Band D) and each England and Wales owner's home
     read off its (MSOA, band) cell, else its constituency, as the area home
     values read it (``area_home_values``, the value block's loader
-    ``stock_cells`` with the knots check and digest it computes through,
-    ``weighted_quantiles`` and ``derived_resource``, microcosm#1521; the
+    ``stock_cells`` with the knots check, digest and pooling ladder it
+    computes through, ``weighted_quantiles``, ``derived_resource`` and
+    ``stock_cell_declarations`` through ``cell_pooling``, microcosm#1521; the
     constituency reader ``property_localisation`` and the owner tenures of
     ``tenure_constants``); the float tolerance its exact
     identities are held to (``float_tolerance``) and the band donor stage's
@@ -110,7 +111,7 @@ def uk_spine_transferred_only_code_hash() -> str:
     local-authority stage before ``area_brma`` binds (``local_authority``;
     microcosm#931). So an edit to any of the nine re-keys every spine node
     from the first stage that hashes it onwards, the assembled gate
-    included. No stage before that gate hashes the other twenty-five, so an
+    included. No stage before that gate hashes the other twenty-seven, so an
     edit to one of those re-keys the stages that hash it, those after them and the
     transferred gate, never the assembled gate. Hashed once per process, as
     the assembled phase's own code is.
@@ -119,6 +120,7 @@ def uk_spine_transferred_only_code_hash() -> str:
 
     from .. import (
         bounded_amounts,
+        cell_pooling,
         chronicle_epoch,
         copy_agreement,
         derived_resource,
@@ -148,6 +150,7 @@ def uk_spine_transferred_only_code_hash() -> str:
         nts_bus_travel,
         property_localisation,
         spine_council_tax,
+        stock_cell_declarations,
         stock_cells,
         support_channel_names,
         take_up_contract,
@@ -188,6 +191,8 @@ def uk_spine_transferred_only_code_hash() -> str:
         support_channel_names,
         area_home_values,
         stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
         weighted_quantiles,
         derived_resource,
     )

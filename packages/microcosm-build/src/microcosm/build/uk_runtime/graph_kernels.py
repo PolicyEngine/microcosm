@@ -64,6 +64,7 @@ from .. import (
     atomic_support_conditioning,
     atomic_support_expectations,
     bounded_amounts,
+    cell_pooling,
     chronicle_epoch,
     clone_expansion,
     derived_resource,
@@ -158,6 +159,7 @@ from . import (
     spine_council_tax,
     spine_geography,
     stage_health,
+    stock_cell_declarations,
     stock_cells,
     support_channel_names,
     support_clip,
@@ -703,7 +705,9 @@ _STAGE_HELPER_MODULES = {
     # fact checked against the pinned feed (María's ruling of 2026-11-25).
     # A copy whose key changed reads its home again through area_home_values,
     # under regional_uprating's factor (microcosm#1815), off the cells
-    # stock_cells loads (microcosm#1521).
+    # stock_cells loads (microcosm#1521), whose loader checks each cell's
+    # pooling levels against the ladder stock_cell_declarations declares
+    # through cell_pooling.
     "high_value_home_support": (
         *_ENGINE_STAGE_MODULES,
         area_home_values,
@@ -731,6 +735,8 @@ _STAGE_HELPER_MODULES = {
         spine_council_tax,
         spine_geography,
         stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
         tenure_constants,
         derived_resource,
         weighted_quantiles,
@@ -851,8 +857,10 @@ _STAGE_HELPER_MODULES = {
     # owner's (MSOA, council tax band) cell, else its constituency, where its
     # declaration asks (area_home_values; the cells since microcosm#1521): it
     # reads the cells through stock_cells, whose loader checks their knots
-    # (weighted_quantiles) and digests the block (derived_resource), takes the
-    # band flag's name from frs_area_draw_columns, and
+    # (weighted_quantiles), checks each cell's pooling levels against the
+    # ladder stock_cell_declarations declares through cell_pooling and digests
+    # the block (derived_resource), takes the band flag's name from
+    # frs_area_draw_columns, and
     # ranks owners and reads the knots through property_localisation, whose
     # owners are the tenure map's and whose keyed uniforms are
     # microcosm.graph's, which encodes each draw's coordinates as canonical
@@ -875,6 +883,8 @@ _STAGE_HELPER_MODULES = {
         regional_uprating,
         rowwise_geography,
         stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
         support_clip,
         tenure_constants,
         weighted_quantiles,
