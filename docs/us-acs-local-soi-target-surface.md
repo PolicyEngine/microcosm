@@ -885,9 +885,11 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   pool, the view is written once: the Medicaid run reuses the files its
   view's SSI run wrote, and each of its units carries the batch's SSI take-up
   cells as the view holds them when the Medicaid run starts
-  (`InputRunUnit.columns`). The directory is removed when the view's runs
-  end, also when the step fails; `do_materialize` removes the directories a
-  killed run left before its first step (above).
+  (`InputRunUnit.columns`). A view's directory is removed when the next
+  view's files are written or the step ends, also when it fails, so after a
+  pooled donor view and a serial ACS run the donor files stay until the step
+  ends; `do_materialize` removes the directories a killed run left before
+  its first step (above).
 - **Workers.** Each run's batches run in the national release tool's pooled
   runner (`_run_input_batches_in_pool` in
   `tools/build_us_fiscal_refresh_release.py`), as the national input run of

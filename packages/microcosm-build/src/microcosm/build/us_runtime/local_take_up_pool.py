@@ -86,7 +86,8 @@ LARGE_BATCH_HOUSEHOLDS = 5_000
 #: :data:`LARGE_BATCH_HOUSEHOLDS` households (Anthony, 7 December 2026): twice
 #: the figure for 5,000, a planning figure, since no run of the take-up step
 #: has measured a worker at ``--hh-chunk``'s default of 40,000 households.
-#: Each run records its workers' footprints, so a full-size run measures it.
+#: Each pooled run records its pool's report, whose largest worker footprint
+#: (``peak_worker_memory_bytes``) a full-size run measures it with.
 LARGE_BATCH_WORKER_PEAK_BYTES = 16 * _GIB
 
 

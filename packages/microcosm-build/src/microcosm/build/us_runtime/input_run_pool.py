@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from microcosm.build.pool_planner import (
@@ -126,7 +126,9 @@ class InputRunUnit:
     batch: int
     n_batches: int
     refuse_population_aggregates: bool
-    columns: Mapping[str, Mapping[str, Any]] | None = None
+    # Not part of the unit's equality or hash: arrays have neither, and a
+    # unit names its batch by its other fields.
+    columns: Mapping[str, Mapping[str, Any]] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.run not in INPUT_RUN_LABELS:
