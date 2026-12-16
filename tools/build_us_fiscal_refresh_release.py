@@ -1654,20 +1654,21 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--skip-reform-coverage-smoke",
         action="store_true",
         help=(
-            "Do not run the reform-coverage smoke gate (microcosm#368): the "
-            "pinned bound-reform probes (SSI $10k/$20k asset limits) that must "
-            "score nonzero on the written release. Skipping loses the "
-            "end-to-end $0-reform backstop; release builds should leave it on. "
-            "Both manifests' gate_evidence block records the smoke as skipped."
+            "Do not run the reform-coverage smoke (microcosm#368): the pinned "
+            "bound-reform probes scored on the written release. The smoke is a "
+            "diagnostic (microcosm#2088): it records each probe's effect and "
+            "never stops a build. Release builds should leave it on. Both "
+            "manifests' gate_evidence block records the smoke as skipped."
         ),
     )
     parser.add_argument(
         "--allow-reform-coverage-smoke-failures",
         action="store_true",
         help=(
-            "Diagnostic escape hatch (microcosm#368): record the reform-coverage "
-            "smoke gate result without failing the build when a bound reform "
-            "probe scores ~$0. Release builds must leave this unset."
+            "No effect (microcosm#2088): the reform-coverage smoke is a "
+            "diagnostic, so a probe below its floor never fails a build or its "
+            "certification. Kept, with the build-record setting of the same "
+            "name, so the commands and build records that carry it still work."
         ),
     )
     parser.add_argument(
@@ -26466,18 +26467,22 @@ def _certify_us_build(
     # they had started included, instead of running until the process exits,
     # and its batch files are removed; then raise the error (tracker task
     # 1.4 · 8). The reform-coverage smoke's units are the first reform units
-    # the pool runs, so its refusal stops the reform-validation units that
-    # had already started.
+    # the pool runs, so an error while it scores stops the reform-validation
+    # units that had already started.
     try:
-        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
-        # gate above proves the required keys exist and carry signal; this is the
-        # end-to-end backstop: each pinned probe (first: SSI asset limits at
-        # $10k/$20k) mechanically binds through named input leaves and must move
-        # its budget measure. A ~$0 score on a bound reform means those leaves are
-        # absent or degenerate — the release aborts before any manifest or
-        # contract file certifies the artifact. Runs on both dense and sparse
-        # default paths (both reach this line). Until the asset stage is restored
-        # (Deliverable 2) the SSI probe fails by design; that is the gate working.
+        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. Each
+        # pinned probe binds through named input leaves and should move its
+        # budget measure by at least its floor. It is a diagnostic, at either
+        # tier (microcosm#2088, 16 Dec 2026): a probe below its floor is listed
+        # in reform_coverage_smoke.json and certification goes on. A narrow
+        # rule that binds on few households moves too much from build to build
+        # to stop a release on its size. The structural failure the smoke was
+        # made for, an input leaf that is absent or all zero, stops the build
+        # before certification: the input coverage gate requires every probe's
+        # binding inputs on the base and on the export, and the stored-input
+        # gate checks the written H5. An error while the smoke scores still
+        # stops certification, as any error here does. Runs on both dense and
+        # sparse default paths (both reach this line).
         if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
@@ -26501,7 +26506,7 @@ def _certify_us_build(
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "enforced": not args.allow_reform_coverage_smoke_failures,
+                        "enforced": False,
                         "reform_coverage_smoke": {
                             "passed": reform_coverage_smoke_gate.passed,
                             "failures": list(reform_coverage_smoke_gate.failures),
@@ -26522,34 +26527,15 @@ def _certify_us_build(
                 telemetry.attach_artifact(
                     "reform_coverage_smoke", reform_coverage_smoke_path
                 )
-            if (
-                not reform_coverage_smoke_gate.passed
-                and not args.allow_reform_coverage_smoke_failures
-            ):
-                if telemetry is not None:
-                    telemetry.stage(
-                        "reform_coverage_smoke",
-                        status="failed",
-                        message="Reform-coverage smoke gate failed.",
-                        failures=list(reform_coverage_smoke_gate.failures),
-                    )
-                smoke_failures = [
-                    f"Reform coverage smoke failed: {failure}"
-                    for failure in reform_coverage_smoke_gate.failures
-                ]
-                # At either tier, so the build is no reference unless a
-                # certification ships it (review of #1681).
-                _record_certification_failures(record, certification, smoke_failures)
-                if not args.evidence_release:
-                    raise RuntimeError(
-                        "Release gates failed: " + "; ".join(smoke_failures)
-                    )
-                # Evidence tier: the smoke verdict joins the recorded terminal
-                # set (owner-checked immediately, so an unowned failure aborts
-                # before further export work).
-                terminal_gate_failures.extend(smoke_failures)
-                _evidence_known_failures(
-                    terminal_gate_failures, evidence_failure_owner_patterns
+            if not reform_coverage_smoke_gate.passed:
+                # A diagnostic (see above): nothing joins the build's
+                # certification failures or the terminal set.
+                print(
+                    "Reform-coverage smoke: "
+                    f"{len(reform_coverage_smoke_gate.failures)} probe(s) below "
+                    "their floor, recorded as diagnostics in "
+                    "reform_coverage_smoke.json; certification goes on.",
+                    flush=True,
                 )
         if not args.skip_reform_validation:
             if telemetry is not None:

@@ -21760,12 +21760,12 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     )
     assert "args.evidence_release" in _ancestor_if_tests(owned_assignments[0], parents)
 
-    # Every owner-resolution site in certification: the reform-smoke and
-    # take-up recordings, the coverage-gate recording, and the final
-    # assignment before the manifest write; and certify_main's check of the
-    # recorded failures before anything is scored. A dropped site weakens the
-    # unowned-failure refusal.
-    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 4
+    # Every owner-resolution site in certification: the take-up recording,
+    # the coverage-gate recording, and the final assignment before the
+    # manifest write; and certify_main's check of the recorded failures before
+    # anything is scored. The smoke is a diagnostic and records no failure
+    # (microcosm#2088). A dropped site weakens the unowned-failure refusal.
+    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 3
     early = _builder_function(builder, "_refuse_an_unowned_evidence_certification")
     assert len(_calls_named(early, "_evidence_known_failures")) == 1
 
@@ -24429,8 +24429,8 @@ def test_a_failed_build_is_a_base_only_beside_a_reference(
 
 def test_a_build_that_failed_certification_is_no_reference(tmp_path: Path) -> None:
     """A build that passed its own release gates and then failed
-    certification's (the smoke, source coverage, a stale count-calibrated
-    take-up column) is held as a failed build, at either tier, until a
+    certification's (source coverage, a stale count-calibrated take-up
+    column) is held as a failed build, at either tier, until a
     certification ships it (review of #1681)."""
     from types import SimpleNamespace
 
@@ -24635,9 +24635,9 @@ def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> Non
 def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
     """Every failure certification finds is added to the build's register
     before the certified tier refuses it or the evidence tier checks its
-    owner, and the certified tier refuses a failed source-coverage gate, as
-    it refuses a failed smoke, before either manifest is written (review of
-    #1681). Read by structure, not line numbers, so a refusal moved out of
+    owner, and the certified tier refuses a failed source-coverage gate
+    before either manifest is written (review of #1681); the smoke is a
+    diagnostic and refuses nothing (microcosm#2088). Read by structure, not line numbers, so a refusal moved out of
     its tier's branch fails here (review of #1676)."""
     import ast
 
@@ -24660,9 +24660,10 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
         and ast.unparse(statement.test) == "not args.evidence_release"
         and any(refuses(child) for child in statement.body)
     ]
-    # The smoke, source coverage and a stale count-calibrated take-up column.
-    assert len(branches) == 3
-    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 3
+    # Source coverage and a stale count-calibrated take-up column. The smoke
+    # is a diagnostic and refuses nothing (microcosm#2088).
+    assert len(branches) == 2
+    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 2
     for block, index, branch in branches:
         # The certified tier refuses at once: the refusal is the whole branch.
         assert len(branch.body) == 1 and refuses(branch.body[0])

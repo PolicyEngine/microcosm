@@ -246,6 +246,11 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         # pensions back to zero.
         "taxable_public_pension_income",
         "tax_exempt_public_pension_income",
+        # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's
+        # input. The reform-coverage smoke is a diagnostic (microcosm#2088),
+        # so this gate is the structural check of every probe's binding
+        # inputs.
+        "passive_partnership_s_corp_income",
     }
 )
 
