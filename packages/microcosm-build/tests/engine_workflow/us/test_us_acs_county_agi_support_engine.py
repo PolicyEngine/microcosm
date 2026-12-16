@@ -2,7 +2,8 @@
 
 ``tools/check_us_acs_county_agi_support.py`` computes each household's AGI
 with R2's projection, reviewed-null fill and dataset builder, in household
-chunks. The engine counts only the positive income sources of a tax unit's
+chunks. Only filing units contribute (microcosm#1644). The engine counts
+only the positive income sources of a tax unit's
 head and spouse (``irs_gross_income``), and only an adult can be a head or a
 spouse, so income held by a dependent, or by a tax unit without an adult,
 adds nothing. This test runs the check's engine pass on six households and
@@ -18,20 +19,25 @@ import sys
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from microcosm.build.us_runtime.target_rows import household_values
+from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _load_builder_module,
     _soi,
 )
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-#: Household AGI: a dependent's wages (1), a head's wages (2), a retiree's
-#: interest beside a dependent's wages (3), a spouse's wages (4), a tax unit
-#: of one 16-year-old with wages (5), and a capital loss alone (6).
-_EXPECTED_AGI = [0.0, 30_000.0, 100.0, 20_000.0, 0.0, -2_000.0]
+# 10 files voluntarily, but only a dependent earned the $5k.
+# 20 must file on the head's $30k of wages.
+# 30 has $100 of interest and no filing reason. The $8k is a dependent's.
+# 40 files for the EITC on the spouse's $20k of wages.
+# 50 is a lone minor, with no head or spouse and no filing reason.
+# 60 files voluntarily, so the $2k capital loss remains negative.
+_EXPECTED_AGI = [0.0, 30_000.0, 0.0, 20_000.0, 0.0, -2_000.0]
 
 
 def _check():
@@ -78,14 +84,10 @@ def _frame(*, with_nulls: bool) -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(persons[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
-    if with_nulls:
-        # A runtime-owned take-up flag that R2's stages fill on ACS rows and
-        # the AGI does not read: the check holds it back while its nulls are
-        # on ACS rows only.
-        tables["spm_unit"]["takes_up_snap_if_eligible"] = pd.Series(
-            [True, None, True, True, True, True], dtype=object
-        )
-        tables["spm_unit"]["spm_unit_spine"] = "acs_2024_1yr"
+    tables["tax_unit"] = tables["tax_unit"].assign(**ACA_INPUTS)
+    tables["tax_unit"]["would_file_taxes_voluntarily"] = tables["tax_unit"][
+        "tax_unit_id"
+    ].isin([10, 60])
     tables["household"] = pd.DataFrame(
         {
             "household_id": np.arange(1, 7, dtype="int64"),
@@ -106,16 +108,10 @@ def _stage_filled_columns(check, release) -> set[str]:
     }
 
 
-def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
-    """The check holds back a null stage-filled column on ACS rows because
-    the AGI does not read it in R2's year; an engine release whose AGI read
-    one would make the check refuse a staging file R2 accepts (review of
-    #1660). The closure follows reads inside the engine's helper functions:
-    the self-employed health insurance deduction reads its two Form 7206
-    inputs only in the module-level ``form_7206_line_13`` (microcosm#1675).
-    policyengine-us 2.145.3's closure reaches stage-filled columns only
-    through formulas that read nothing in R2's year: the 2020 charitable
-    deduction, and the behavioral responses in a pass without a reform."""
+def test_filer_agi_cannot_hold_back_any_stage_fill() -> None:
+    """Filing reaches all stage fills through the credit formulas. AGI
+    also reaches two Form 7206 inputs only through the module-level helper
+    (microcosm#1675)."""
 
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
@@ -137,8 +133,22 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
         "self_employed_health_insurance_plan_business",
     }
     assert form_7206 <= inputs - gapped
+    assert "takes_up_aca_if_eligible" in inputs
+    assert "would_file_taxes_voluntarily" in inputs
     assert stage_filled
-    assert inputs.isdisjoint(stage_filled)
+    assert stage_filled <= inputs
+    frame = _frame(with_nulls=False).with_columns(
+        "tax_unit",
+        tax_unit_spine=["acs_2024_1yr"] * 6,
+        takes_up_eitc=[True] * 5 + [None],
+    )
+    with pytest.raises(SystemExit, match="takes_up_eitc.*--feed"):
+        check.hold_back_null_runtime_columns(
+            frame,
+            never_default_filled=release.NEVER_DEFAULT_FILLED,
+            stage_filled=check.reviewed_fills.stage_filled_never_default(release),
+            agi_inputs=inputs,
+        )
 
 
 def test_the_years_a_formula_reads_in_come_from_the_engine() -> None:
@@ -177,16 +187,17 @@ def test_the_years_a_formula_reads_in_come_from_the_engine() -> None:
     assert reading == listed
     index = PolicyEngineUSVariableMetadataIndex()
     stage_filled = _stage_filled_columns(check, release)
-    assert check.agi_engine_inputs(index, listed[0], system=system) & stage_filled
-    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
-        stage_filled
+    assert (
+        check._engine_inputs(index, (check.AGI_VARIABLE,), listed[0], system=system)
+        & stage_filled
     )
+    assert check._engine_inputs(
+        index, (check.AGI_VARIABLE,), release.PERIOD, system=system
+    ).isdisjoint(stage_filled)
 
 
-def test_agi_computes_no_stage_filled_column_in_r2_s_year() -> None:
-    """The engine's own trace of a household's AGI in R2's year, in a state
-    whose cash assistance reads housing assistance, computes none of the
-    columns the check holds back."""
+def test_filer_agi_computes_no_population_aggregate_in_r2_s_year() -> None:
+    """The AGI and filing trace stays clear of the batch guard's variables."""
 
     from policyengine_us import Simulation
 
@@ -222,6 +233,7 @@ def test_agi_computes_no_stage_filled_column_in_r2_s_year() -> None:
         }
     )
     simulation.trace = True
+    simulation.calculate("files_return_for_aca_ptc", year)
     simulation.calculate(check.AGI_VARIABLE, year)
     computed: set[str] = set()
     nodes = list(simulation.tracer.trees)
@@ -231,7 +243,8 @@ def test_agi_computes_no_stage_filled_column_in_r2_s_year() -> None:
         nodes.extend(node.children)
 
     assert check.AGI_VARIABLE in computed
-    assert computed.isdisjoint(_stage_filled_columns(check, release))
+    assert "files_return_for_aca_ptc" in computed
+    assert computed.isdisjoint(_load_builder_module().US_POPULATION_AGGREGATE_VARIABLES)
 
 
 def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
@@ -330,10 +343,12 @@ def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> N
     system = CountryTaxBenefitSystem()
     index = PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
     stage_filled = _stage_filled_columns(check, release)
-    assert not check.agi_engine_inputs(index).isdisjoint(stage_filled)
-    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
+    assert not check._engine_inputs(index, (check.AGI_VARIABLE,), None).isdisjoint(
         stage_filled
     )
+    assert check._engine_inputs(
+        index, (check.AGI_VARIABLE,), release.PERIOD, system=system
+    ).isdisjoint(stage_filled)
     year = engine_period(str(release.PERIOD))
     for name in (
         "labor_supply_behavioral_response",
@@ -429,23 +444,25 @@ def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(
     )
 
     agi, receipt = check.household_agi(
-        _frame(with_nulls=True), summary, release=release, hh_chunk=2
+        _frame(with_nulls=True), summary, release=release, hh_chunk=2, batch=1
     )
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
     assert receipt["chunks"] == 3
+    assert receipt["households_per_batch"] == 1
     assert receipt["reviewed_fill_columns"] == 1
-    assert receipt["null_runtime_columns_held_back"] == {
-        "spm_unit": ["takes_up_snap_if_eligible"]
-    }
+    assert receipt["null_runtime_columns_held_back"] == {}
 
     builder = _load_builder_module()
     _, target_rows, _registry, compilation = builder._materialize_target_frame_and_rows(
         _frame(with_nulls=False),
-        (_soi("agi_amount", "adjusted_gross_income"),),
+        (_soi("agi_amount", "adjusted_gross_income"), _soi("returns", "count")),
         maximum_microsim_batch_size=None,
     )
     assert compilation["dropped_target_names"] == []
+    np.testing.assert_array_equal(
+        household_values(target_rows, "returns"), [1, 1, 0, 1, 0, 1]
+    )
     np.testing.assert_array_equal(household_values(target_rows, "agi_amount"), agi)
 
 
@@ -472,13 +489,65 @@ def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
         )
     )
 
-    # R2's stages have filled the take-up flags by then, so its pass holds
-    # nothing back; the registered interest null is filled chunk by chunk.
-    frame = _frame(with_nulls=True)
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["spm_unit"] = tables["spm_unit"].assign(takes_up_snap_if_eligible=True)
-    frame = Frame(tables, frame.schema, {"household": frame.weights_for("household")})
-
-    agi = release._household_agi(frame, summary, hh_chunk=2)
+    agi = release._household_agi(_frame(with_nulls=True), summary, hh_chunk=2)
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
+
+
+@pytest.mark.parametrize(
+    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+)
+def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
+    import policyengine_us
+
+    check = _check()
+    release = check._release_tool()
+    frame = _frame(with_nulls=False)
+    if missing == "files_return_for_aca_ptc":
+        system = policyengine_us.CountryTaxBenefitSystem()
+        monkeypatch.delitem(system.variables, missing)
+        monkeypatch.setattr(policyengine_us, "CountryTaxBenefitSystem", lambda: system)
+    else:
+        frame = frame.replace_tables(
+            tax_unit=frame.table("tax_unit").drop(columns=missing)
+        )
+    summary = tmp_path / "summary.json"
+    summary.write_text("{}")
+    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
+        release._household_agi(frame, summary)
+    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
+        check.household_agi(frame, summary, release=release)
+
+
+def test_soi_counts_a_ptc_only_return_but_not_zero_credit_take_up():
+    from policyengine_us import Microsimulation
+
+    builder = _load_builder_module()
+    frame = _frame(with_nulls=False)
+    frame = frame.select(frame.table("person").person_household_id.isin([2, 3]))
+    frame = frame.with_columns(
+        "person",
+        employment_income_before_lsr=np.zeros(3),
+        taxable_interest_income=[200.0, 100.0, 0.0],
+    ).with_columns("tax_unit", takes_up_aca_if_eligible=[True, True])
+    sim = Microsimulation(dataset=builder._dataset_from_frame(frame, period_only=True))
+    # Isolate the filing decision from the premium schedule.
+    sim.set_input("aca_ptc_before_filing_gate", builder.PERIOD, np.array([500.0, 0.0]))
+    np.testing.assert_array_equal(
+        sim.calculate("tax_unit_is_filer", builder.PERIOD), [False, False]
+    )
+    np.testing.assert_array_equal(
+        sim.calculate("effective_takes_up_aca", builder.PERIOD), [True, True]
+    )
+    rows = builder._base_simulation_household_columns(
+        frame,
+        (_soi("returns", "count"), _soi("agi", "adjusted_gross_income")),
+        simulation=sim,
+        system=sim.tax_benefit_system,
+    )
+    np.testing.assert_array_equal(rows["returns"], [1, 0])
+    np.testing.assert_array_equal(rows["agi"], [200.0, 0.0])
+    np.testing.assert_array_equal(
+        _check()._release_tool()._soi_agi_by_household(frame, sim, builder.PERIOD),
+        rows["agi"],
+    )

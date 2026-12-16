@@ -3,11 +3,11 @@
 This document registers the test that gates any change to the default
 future-year projection method. It is a draft for review. The scored run, the
 one that scores methods for the gate, has not run, and it starts only after
-the review, the pass rule and the compute are approved (see "Before the scored
-run"). No method's score has been compared with a gate tolerance or an
-approved pass rule: no tolerance value is set, and the pass rule below is
-proposed. Two checking runs on 2026-12-11 used the pinned files for income
-years 2022, 2023 and 2025:
+the independent review is done, the tolerance and pass rules are fixed, and
+the compute is authorized (see "Before the scored run"). No method's score has
+been compared with a gate tolerance or a fixed pass rule: no tolerance value
+is set, and the pass rule below is proposed. Two checking runs on 2026-12-11
+used the pinned files for income years 2022, 2023 and 2025:
 
 - The reader run read each file once with `read_asec_year_frame`, refused
   none, measured the inputs and actuals for 2022 → 2025 and 2022 → 2023, and
@@ -20,7 +20,8 @@ years 2022, 2023 and 2025:
   scores with reference scores built from exact ratios and aggregates. Its
   summary reported the gaps between the two, the largest 1.78e-15, and the
   arithmetic check's results, but no score. Its full output kept the scores,
-  which are sealed until the pass rule is approved, in a file with SHA-256
+  which stay sealed until the scored run is finished and its outputs and
+  verdict are saved, in a file with SHA-256
   `aa8e5f63eb923cfa36dca62ffe8b701471545e8954f3e5084afc1a550633ae60`.
 
 AI agents in three runs saw scores before they were sealed. The run drafting
@@ -32,7 +33,8 @@ checking agent saw static aging's total population score again. No other
 session or agent log we checked shows a score. Every section that defines the
 test (years, frames, quantities, candidates, statistic, tolerances and pass
 rule) had its current text before any agent saw a score; since then only this
-opening and the wording that names the scored run have changed.
+opening, the wording that names the scored run, and the wording on who fixes
+the pass rule have changed.
 
 The test projects one CPS ASEC income year to a later one with each candidate
 method and scores each projection against the later year, measured the same
@@ -135,7 +137,7 @@ years. This needs the replicate-weight files pinned beside the two income
 years. The variance formula, the multiple of the standard error and the file
 pins are fixed in the registration review; no tolerance value is set here.
 
-## Pass rule (proposed; Max approves it before the scored run)
+## Pass rule (proposed; fixed before the scored run)
 
 A candidate replaces the default only if it beats the default on the
 registered Social Security count and average rows, by more than the
@@ -153,7 +155,7 @@ stops.
 2. Pin the replicate weights for 2018, 2023, 2022 and 2025.
 3. Review this registration (an independent reviewer), then fix the
    tolerance rule.
-4. Max approves the pass rule.
+4. Fix the pass rule after that review, and commit it before the scored run.
 5. Compute is authorized; the scored run is a backcast and runs nowhere until
    then.
 

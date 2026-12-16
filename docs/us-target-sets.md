@@ -51,15 +51,16 @@ Each mode states three things:
 
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
-   clauses on by id (`snap`, `medicaid`, `soi`, `age`); its default names
-   all four. The two county clauses of `state_county` (`county_soi` and
-   `acs_households`) are always on. They select the county rows that the
-   compile makes from the county facts, which only this mode passes
-   (microcosm#1760). The three population clauses of each local mode
+   clauses on by id: `snap`, `medicaid`, `soi`, `age` and `aca` by default,
+   and `ssa` when asked for. The tool refuses an id that no family clause of
+   the mode has, before it compiles. The two county clauses of `state_county`
+   (`county_soi` and `acs_households`) are always on. They select the county
+   rows that the compile makes from the county facts, which only this mode
+   passes (microcosm#1760). The three population clauses of each local mode
    (`population_state`, `population_cd` and `population_county`) select the
-   population rows that the compile makes from the PUMA ladder (decision 4
-   of microcosm#1760). `--geographies` turns on the clause of each level
-   that it names.
+   population rows that the compile makes from the PUMA ladder (decision 4 of
+   microcosm#1760). `--geographies` turns on the clause of each level that it
+   names.
 2. **Built rows.** The rows a tool makes outside the compile. The selector
    does not make them, and the declaration names their family and levels so
    that it states the whole target set. No US mode has built rows since the
@@ -341,6 +342,11 @@ and with its population rows from 5,122 (`8cb56576e3ee`) to 5,173
 needs the pinned county facts: its row above is from before
 microcosm#1850, and its surface now has the 51 rows more.
 
+Then microcosm#1973 added the `ssa` clause to the local modes (see "SSA's
+state SSI rows" below). It is off by default, so no count or version in the
+table above moves. With `--families` naming it, each local mode gains SSA's
+102 state SSI rows.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, the shares
@@ -425,7 +431,7 @@ builds use `state`. Their state rows, by family:
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands, Vintage 2024) | 51 (the sums of the Vintage 2025 age groups) |
 | `cms_aca` | 153 | 51 (APTC recipients only, microcosm#1994) |
-| `ssa` | 102 | — |
+| `ssa` | 102 | — (102 with `--families ssa`) |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
 | **State rows** | **6,013** | **4,788** |
@@ -450,6 +456,25 @@ clause of microcosm#1994). The two products bind
 different age rows: `national_state` the Vintage 2024 groups in 18 five-year
 bands, and `local` the Vintage 2025 groups in 15 bands (single years to age
 5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 74, and 75 and over).
+
+### SSA's state SSI rows
+
+Each local mode has an `ssa` clause, off by default. `--families` with `ssa`
+turns it on, as the County Files runbook does (microcosm#1973). It keeps
+SSA's state SSI rows, the ones the national build calibrates to: 51
+recipient counts (role `ssi_recipients`) and 51 federal payment totals
+(role `ssi_state_payments`). Its `base_variable` test keeps the rows bound to
+engine `ssi` alone, so an SSA state row bound to another variable, such as an
+OASDI row, stays out. It leaves out the country rows: the six OASDI
+and SSI payment totals, and SSI recipients in three December age bands
+(role `ssa_ssi_age_band_recipients`). Its `target_role` test keeps the age
+bands out at any level. The ACS take-up stage assigns SSI receipt by those
+bands before calibration, and the national build, which binds them, ends
+ages 18 to 64 above SSA and under 18 well short of it, because it has too
+few candidates under 18. The clause is in every local mode because
+`--families` is one option for all of them. The local loss weights classify
+the rows as the national ones are: recipients as counts, payments as
+amounts, each state row its own concept budget.
 
 ## A typed resource of the spec bundle
 
@@ -522,8 +547,8 @@ it:
 - The national modes use `"*"` for families and levels. `full` keeps every
   compiled target. `national_state` keeps every compiled target that the
   congressional-district classifier does not drop.
-- The local clauses name their families and levels. The SNAP and Medicaid
-  clauses keep state rows. The SOI clause keeps state rows in `state` and
+- The local clauses name their families and levels. The SNAP, Medicaid and
+  SSA clauses keep state rows. The SOI clause keeps state rows in `state` and
   `state_county`, and state and district rows in `full` and `state_cd`.
   The age clause keeps the state rows of one record set, the
   Census Vintage 2025 state age groups, so the compile's other
@@ -581,7 +606,9 @@ On the pinned feed:
 | `irs_soi` | `country` | 335 | every local mode |
 | `irs_soi` | `congressional_district` | 20,987 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
+| `ssa` | `country` | 9 | every local mode, with `--families ssa` |
 
+The SSA rows are counted only when `--families` turns the `ssa` clause on.
 The district rows are the rows that the compile nests (microcosm#1760): 49
 measures x 436 districts of the 119th Congress, less the 343 rows of the
 seven states that are at large on the district file's plan (the 118th), and
@@ -603,7 +630,7 @@ re-pin to `13294b93` the country count was 402.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
-these levels and no other. After a feed re-pin, a row of one of the four
+these levels and no other. After a feed re-pin, a row of one of the local
 families at a new level (for example a county SNAP row, or a district age
 row) stops the local build at the selection, with its family and level in
 the error. A clause that `--families` turned off refuses nothing: a run of
@@ -629,7 +656,7 @@ read each section (microcosm#1728):
 
 | Section | Shared module | What the section declares |
 |---|---|---|
-| `holdouts` | `microcosm.build.target_holdouts` | The district pass (`--soi-mode state_cd`) and the county pass (`state_county`): which records each pass writes (`scope`), which get a held unit (`eligible`), the unit key (`unit_fields`, with the concept-family rule), the salt, the default and largest fraction, the receipt keys, and how the held rows are scored against the pro-rata baseline. |
+| `holdouts` | `microcosm.build.target_holdouts` | The district pass (`--soi-mode state_cd`) and the county pass (`state_county`): which records each pass writes (`scope`), which get a held unit (`eligible`), the unit key (`unit_fields`, with the concept-family rule), the salt, the default and largest fraction, an optional cap on the held units of one field's value (`held_unit_cap`: the county pass holds at most one family of each state, microcosm#1982), the receipt keys, and how the held rows are scored against the pro-rata baseline. |
 | `ladder_population` | `microcosm.build.ladder_population_targets` | The PUMA ladder's state and district levels: the target names, the household column of each level, the code fields of each record, the geography ids and the label lookup of each level. |
 
 The tool functions keep their names (`assign_target_roles`,
@@ -650,7 +677,11 @@ only, never a build's rows.
 
 ### Refusals
 
-The targets, roles and receipts are the same as before the move. A refusal is
+The targets, roles and receipts are the same as before the move, but for
+the county pass's cap (microcosm#1982): where a state draws more than one
+family, the cap returns all but the lowest draw to training, and the
+receipt records it. `test_us_target_holdouts.py` applies the cap to the
+replaced code's roles and receipt (`county_cap_held_units`). A refusal is
 still a `ValueError`: the shared modules raise `TargetHoldoutError` and
 `LadderPopulationError`, which are subclasses. The texts are the replaced
 ones, and a declaration gives the words that name a level (`child_label` and

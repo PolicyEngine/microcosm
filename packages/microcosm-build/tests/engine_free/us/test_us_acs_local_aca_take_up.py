@@ -32,6 +32,12 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_platform_independent_floats,
+    with_receipts,
+)
 
 TAKE_UP = "takes_up_aca_if_eligible"
 RATIO = "selected_marketplace_plan_benchmark_ratio"
@@ -1337,3 +1343,54 @@ def test_thinning_leaves_donor_rows_and_stored_acs_true_alone(frame) -> None:
     assert sum(row["stored_true_mass"] for row in thinning["states"]) > 0
     assert receipt["anchor"]["stored_true_tax_units"] == len(stored)
     assert receipt["anchor"]["anchored_tax_units"] == len(stored)
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
+#: measured before the stage stopped copying every table. The fixture's
+#: floats are rounded so the digests are the same on every platform.
+#: microcosm#2019 changes the stage's outputs, which moves both digests;
+#: main's code, which copies every table, gives the same values.
+_ACA_TAKE_UP_ASSIGNED_SHA256 = (
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
+)
+_ACA_TAKE_UP_RECORDED_SHA256 = (
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
+)
+
+
+def _aca_take_up_input() -> Frame:
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
+def _aca_take_up_input_and_results() -> tuple[Frame, Frame, Frame]:
+    """The input frame, the assigned result and the recorded result."""
+
+    frame = _aca_take_up_input()
+    assigned, receipt = _assign(frame, excess_state="48")
+    recorded = with_recorded_acs_local_aca_take_up(
+        frame,
+        acs_local_aca_take_up_assignment(assigned),
+        assigned_sha256=receipt["assigned_sha256"],
+    )
+    return frame, assigned, recorded
+
+
+def test_aca_take_up_results_share_the_inputs_unchanged_columns() -> None:
+    frame, assigned, recorded = _aca_take_up_input_and_results()
+
+    for result in (assigned, recorded):
+        assert frame_columns_in_other_memory(result, frame) == {}
+        assert result.mass_log == frame.mass_log
+        assert result.metadata == frame.metadata
+    # The steps leave their input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(_aca_take_up_input())
+
+
+def test_aca_take_up_result_contents_are_unchanged() -> None:
+    _, assigned, recorded = _aca_take_up_input_and_results()
+
+    assert frame_contents_sha256(assigned) == _ACA_TAKE_UP_ASSIGNED_SHA256
+    assert frame_contents_sha256(recorded) == _ACA_TAKE_UP_RECORDED_SHA256

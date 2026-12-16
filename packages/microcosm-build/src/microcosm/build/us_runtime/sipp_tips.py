@@ -472,18 +472,12 @@ def with_us_sipp_tip_inputs(
         return frame
 
     imputed = impute_us_sipp_tips(person, sipp_donor, seed=int(seed))
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"]["tip_income"] = imputed["tip_income"].to_numpy(dtype=np.float64)
-    tables["person"]["treasury_tipped_occupation_code"] = imputed[
-        "treasury_tipped_occupation_code"
-    ].to_numpy(dtype=np.int16)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        tip_income=imputed["tip_income"].to_numpy(dtype=np.float64),
+        treasury_tipped_occupation_code=imputed[
+            "treasury_tipped_occupation_code"
+        ].to_numpy(dtype=np.int16),
     )
 
 

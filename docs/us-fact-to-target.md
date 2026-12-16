@@ -103,6 +103,33 @@ exclusion register instead.
 - Facts with **real measure ids** route through
   `SOI_AMOUNT_MEASURE_VARIABLES` / `SOI_RETURN_MEASURE_VARIABLES` (measure id
   → concept) and `SOI_VARIABLE_MAP` (concept → engine variable).
+- Bind each SOI column to the engine quantity that matches SOI's own
+  definition (the column's line in SOI's guide), not to the engine variable
+  with the nearest name. When no single engine variable carries it, list the
+  concept in `SOI_DIFFERENCE_CONCEPTS` (`soi_difference_concepts` in
+  `us/fiscal_target_registers.json`: concept → minuend and subtrahend)
+  instead of `SOI_VARIABLE_MAP`. Each tax unit's value is the minuend less
+  the subtrahend, floored at zero and rounded to whole dollars, as Form 1040
+  computes a line that subtracts one amount from another. SOI's income tax
+  after credits (A06500, N06500) works this way: Form 1040 line 22 is line
+  18, `income_tax_before_credits`, less line 21, the nonrefundable credits
+  `income_tax_non_refundable_credits` (microcosm#1539). Read the uncapped
+  credits, not `income_tax_capped_non_refundable_credits`: the engine
+  computes that cap in float32, so the tax less the capped credits lands
+  slightly above zero for some units whose credits exceed their tax, and a
+  returns row would count them. The rounding clears the float32 residue that
+  credits the engine limits one by one to the tax can leave.
+- Name the gaps between the engine quantity and SOI's column. For line 22
+  they run both ways: the engine has no excess advance premium tax credit
+  repayment (A05780, $7.57B in TY2023, 0.36% of A06500), which SOI's line 18
+  includes, and its nonrefundable credits leave out the general business,
+  prior-year minimum tax, adoption and mortgage interest credits, which SOI's
+  line 21 includes (at most $12.90B in TY2023, 0.61% of A06500: A07100 less
+  the seven credits Historic Table 2 itemizes). The engine's `income_tax` also subtracts the refundable credits
+  and adds the net investment income tax, so it matches no Historic Table 2
+  income tax column. The out-of-sample benchmark `soi_income_tax_net`
+  (`us/soi_baseline_levels.json`) compares it with Publication 1304 Table
+  3.3's total income tax less refundable credits instead.
 - Facts with **generic measure ids** (`amount`, `return_count` — the W-2
   item tables) route by layout in `_soi_layout_variable_override`, which
   runs before the unmapped early-return precisely so layout-only ids can
@@ -132,10 +159,23 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
 - **Which rows.** `return_count` and `adjusted_gross_income` from the
   per-state HT2 AGI record sets (`irs_soi.<ty>.historic_table_2.state_agi.<st>`),
   all filing statuses, bands from
-  `US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND` ($100,000) up. The floor is the
-  national size-of-AGI floor for the same reason: the SOI slice materializer
-  counts every tax unit in a band, filer or not. The HT2 `us` rows never
-  qualify; the national AGI shape belongs to Table 1.1.
+  `US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND` ($100,000) up. SOI counts and
+  amounts use `files_return_for_aca_ptc` (microcosm#1644). This includes
+  units that file only to claim a positive ACA premium tax credit. Taking
+  up coverage with a zero credit does not by itself count as filing.
+  The read-only tools `score_us_fiscal_targets.py`,
+  `score_us_release_head_to_head.py` and `audit_us_ctc_line19_proxies.py`
+  default to `--soi-population filers`, which requires the voluntary filing
+  flag and the ACA take-up flag. A file with none of the four ACA
+  price-response inputs is read on its stored take-up flag, as the engine
+  does; a file with only some of them is refused. For a file that lacks either
+  flag, choose `--soi-population all-tax-units` to include nonfilers in SOI
+  counts and amounts. That covers a file `score_us_fiscal_targets.py` reads
+  with `--legacy-pe-flat-h5`. Reports record the choice. Head-to-head
+  scoring applies it to both artifacts. Release builds always use filers.
+  The state floor and the national size-of-AGI floor
+  (microcosm#958) stay in place until we measure a build with the filer mask.
+  The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes

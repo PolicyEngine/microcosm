@@ -164,6 +164,7 @@ from microcosm.build.us_runtime import (
     SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
     SIPP_VEHICLE_SOURCE_COLUMNS,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+    SOI_DIFFERENCE_CONCEPTS,
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
@@ -208,6 +209,7 @@ from microcosm.build.us_runtime import (
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     reported_unsubsidized_marketplace_coverage_at_interview,
+    soi_difference_concept_values,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
     us_aca_fpl_fill_propensity,
@@ -380,6 +382,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     # the tool keeps them for readers of its namespace.
     AGE_BOUND_STAMP_FROM_CONSTRAINT_ROWS,
     AGE_BOUND_STAMP_SOURCE_KEY,
+    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     require_complete_us_s1501_attainment_cells,
 )
@@ -635,10 +638,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
-from microcosm.build.us_runtime.target_rows import (
-    TargetRowAssembler,
-    TargetRows,
-    household_values,
+from microcosm.build.us_runtime.target_row_cache import (
     read_target_rows,
     write_target_rows,
 )
@@ -673,7 +673,8 @@ from microcosm.calibrate.diagnostics import (
     target_surface_payload,
     write_calibration_diagnostics,
 )
-from microcosm.data import compatibility_recertification as recert
+from microcosm.calibrate.target_rows import TargetRowAssembler, household_values
+from microcosm.data import us_engine_variables
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
@@ -728,7 +729,14 @@ from microcosm.diagnostics import (
     DiagnosticsWriteOutcome,
     DiagnosticsWriteSuccess,
 )
-from microcosm.frame import Frame, MassChange, WeightKind, Weights, read_frame_table
+from microcosm.frame import (
+    Frame,
+    MassChange,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    read_frame_table,
+)
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
@@ -943,7 +951,13 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 13: the base simulation runs over household batches and its compilation
 # carries a batching receipt (microcosm#956), so checkpoints written by the
 # whole-pool base pass miss too.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 13
+# 14: SOI counts and amounts exclude non-filing tax units (microcosm#1644).
+# 15: SOI's income tax after credits rows (A06500 amounts, N06500 returns)
+# measure Form 1040 line 22, tax before credits less the nonrefundable
+# credits, floored at zero and rounded to whole dollars
+# (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
+# (microcosm#1539).
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
@@ -3605,7 +3619,7 @@ def _sample_supported_targets(
     specs: Sequence[TargetSpec],
     household: pd.DataFrame,
     *,
-    target_rows: TargetRows,
+    target_rows: StoredTargetRows,
     minimum_source_households: int = US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS,
 ) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
     """The targets a sample build calibrates to, and the record of the rest.
@@ -3634,9 +3648,7 @@ def _sample_supported_targets(
             "column, so a sample build cannot count the source households that "
             "support each state target."
         )
-    if not np.array_equal(
-        target_rows.household_ids, household["household_id"].to_numpy()
-    ):
+    if not np.array_equal(target_rows.record_ids, household["household_id"].to_numpy()):
         raise ValueError(
             "The stored target rows list the households in another household "
             "order than the materialized household table, so a sample build "
@@ -4262,6 +4274,8 @@ def _target_frame_checkpoint_identity(
     identity: dict[str, object] = {
         "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
+        # Invalidate any v14 development checkpoint predating PTC-only filers.
+        "soi_population": us_engine_variables.SOI_FILER_VARIABLE,
         "kind": "us_fiscal_refresh_target_frame",
         "country": "us",
         "base_dataset_sha256": str(base_dataset_sha256),
@@ -4328,7 +4342,7 @@ def _target_frame_checkpoint_digest(identity: Mapping[str, object]) -> str:
 def _write_target_frame_checkpoint(
     path: Path,
     *,
-    rows: TargetRows,
+    rows: StoredTargetRows,
     household_weights: Weights,
     identity: Mapping[str, object],
     compilation: Mapping[str, object],
@@ -4340,7 +4354,7 @@ def _write_target_frame_checkpoint(
     never sees a partial file. Its attributes hold the schema version, the
     identity and its SHA-256, the compilation record and the commit of the
     build that wrote it; the group ``rows`` holds ``rows``
-    (:func:`~microcosm.build.us_runtime.target_rows.write_target_rows`) and
+    (:func:`~microcosm.build.us_runtime.target_row_cache.write_target_rows`) and
     the group ``weights`` the household weights' kind and values.
     """
 
@@ -4405,7 +4419,7 @@ def _read_target_frame_checkpoint(
     identity: Mapping[str, object],
     target_specs: tuple,
     gate_congressional_district_targets: bool = True,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]] | None:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]] | None:
     """The cached target rows for ``base_frame``, or ``None`` on a miss.
 
     A missing file, a file in another schema version and a file written for
@@ -4459,8 +4473,8 @@ def _read_target_frame_checkpoint(
         stored_compilation = json.loads(str(h5.attrs.get("compilation_json", "{}")))
         stored_build_commit = h5.attrs.get("build_commit")
     household_ids = base_frame.table("household")["household_id"].to_numpy()
-    if rows.household_ids.dtype != household_ids.dtype or not np.array_equal(
-        rows.household_ids, household_ids
+    if rows.record_ids.dtype != household_ids.dtype or not np.array_equal(
+        rows.record_ids, household_ids
     ):
         raise RuntimeError(
             f"Target cache file {path} holds rows for other households, or "
@@ -4480,14 +4494,17 @@ def _read_target_frame_checkpoint(
             "than the staged frame, although its identity matches: it was "
             "changed after it was written. Delete it to recompute the targets."
         )
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": household_weights},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as on a miss,
+    # and carries the household weights and the strata, and no mass log or
+    # metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": household_weights},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        (*target_frame.table("household").columns, *rows.names),
+        (*target_frame.table("household").columns, *rows.row_names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
@@ -4695,17 +4712,20 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
+    # Each table is a new DataFrame read from the H5 that only this local
+    # dataset object holds, so the frame takes the tables over instead of
+    # copying them.
     tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
+        "person": dataset.person,
+        "household": dataset.household,
+        "tax_unit": dataset.tax_unit,
+        "spm_unit": dataset.spm_unit,
+        "family": dataset.family,
+        "marital_unit": dataset.marital_unit,
     }
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -6145,6 +6165,40 @@ def _aca_source_tax_unit_table(
     )
 
 
+def _frame_with_replaced_tables(
+    frame: Frame,
+    changed_tables: Mapping[str, pd.DataFrame],
+    *,
+    weights: Mapping[str, Weights],
+    strata: pd.Series,
+    mass_log: tuple[MassChangeRecord, ...] = (),
+) -> Frame:
+    """``frame`` with ``changed_tables`` swapped in, sharing every other table.
+
+    ``Frame.replace_tables`` builds a frame from shallow copies of ``frame``'s
+    tables and of ``changed_tables``, and records a SHA-256 digest of every
+    column of ``frame`` and of its strata for ``Frame.check_shared_columns``.
+    That frame carries ``frame``'s weights, mass log and metadata, so the
+    result is built with ``Frame.adopt`` from its tables and the ``weights``,
+    ``strata`` and ``mass_log`` given here, with no metadata. Under pandas
+    copy-on-write (always on from pandas 3) no table is copied; with it off,
+    ``replace_tables`` and ``adopt`` each deep-copy every table. The frame
+    from ``replace_tables`` is dropped on return, so the result is the only
+    frame holding those DataFrame objects.
+    """
+
+    replaced = frame.replace_tables(**changed_tables)
+    tables = {entity: replaced.table(entity) for entity in replaced.entities}
+    tables.update({name: replaced.link(name) for name in replaced.links})
+    return Frame.adopt(
+        tables,
+        replaced.schema,
+        weights,
+        strata,
+        mass_log=mass_log,
+    )
+
+
 def _with_aca_marketplace_source_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -6237,7 +6291,9 @@ def _with_aca_marketplace_source_outputs(
             diagnostics_out.clear()
             diagnostics_out.update(diagnostics)
 
-    tax_unit = frame.table("tax_unit").copy()
+    # Setting the output columns on a shallow copy leaves ``frame``'s own
+    # tax-unit table unchanged.
+    tax_unit = frame.table("tax_unit").copy(deep=False)
     output_by_id = source_output.set_index("tax_unit_id")
     aligned = output_by_id.reindex(tax_unit["tax_unit_id"])
     if aligned[list(US_ACA_SOURCE_OUTPUT_COLUMNS)].isna().any().any():
@@ -6252,13 +6308,15 @@ def _with_aca_marketplace_source_outputs(
             values = values.astype(np.float32)
         tax_unit[column] = values
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["tax_unit"] = tax_unit
-    return Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries
+    # neither its mass log nor its metadata.
+    return _frame_with_replaced_tables(
+        frame,
+        {"tax_unit": tax_unit},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
     )
 
 
@@ -7335,9 +7393,9 @@ PostExportKey = tuple[str, int, str | None]
 #: detector, not a proof of household locality (microcosm#956).
 #: ``test_us_post_export_scoring.py`` exercises the post-export Medicaid
 #: refusal on a written fixture H5, and ``test_us_input_batch_loops.py`` the
-#: input-stage refusals. Shared with the recertification tool
-#: (microcosm#1585).
-US_POPULATION_AGGREGATE_VARIABLES = recert.POPULATION_AGGREGATE_VARIABLES
+#: input-stage refusals. Shared with the household batches through
+#: ``microcosm.data.us_engine_variables`` (microcosm#1585).
+US_POPULATION_AGGREGATE_VARIABLES = us_engine_variables.POPULATION_AGGREGATE_VARIABLES
 
 #: The pass that target compilation's refusals name, and how its
 #: population-aggregate refusal ends.
@@ -10739,14 +10797,23 @@ def _assert_supported_ledger_filter_metadata(
     )
 
 
-_signed_component = recert.signed_component
+_signed_component = us_engine_variables.signed_component
 
 
 def _soi_component_row(
     values: np.ndarray, source_name: str, *, indicator: bool
 ) -> np.ndarray:
+    """One SOI target row per tax unit: the summed amount, or a return flag.
+
+    A return counts when its component is positive, except for a
+    net-income-(less-loss) concept, whose IRS count is every return with an
+    entry on the line, net income or net loss (HT2 N00900 = Table 1.4
+    col 31 + col 33, microcosm#1228).
+    """
     component = _signed_component(values, source_name)
     if indicator:
+        if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:
+            return (component != 0).astype(np.float64)
         return (component > 0).astype(np.float64)
     return component
 
@@ -10762,6 +10829,18 @@ def _person_variable_to_tax_unit(*, frame: Frame, values: np.ndarray) -> np.ndar
     out = np.zeros(len(tax_unit_ids), dtype=np.float64)
     np.add.at(out, tax_positions.astype(np.int64), np.asarray(values, dtype=np.float64))
     return out
+
+
+def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
+    """``variable`` per tax unit: a tax-unit variable as is, a person one summed."""
+
+    entity = _variable_entity(system, variable)
+    raw = _calculate_array(simulation, variable)
+    if entity == "tax_unit":
+        return raw.astype(np.float64)
+    if entity == "person":
+        return _person_variable_to_tax_unit(frame=frame, values=raw)
+    raise ValueError(f"SOI variable {variable!r} has unsupported entity {entity!r}.")
 
 
 def _make_zero_variable_reform(system, variable_name: str):
@@ -10818,6 +10897,12 @@ def _compile_materialized_target_registry(
         spec.name for spec in dropped_specs if _target_is_congressional_district(spec)
     )
     return registry, {
+        # Says how release checkpoints build the SOI rows: filing units only
+        # from version 14 (microcosm#1644), and income tax after credits as
+        # Form 1040 line 22 from version 15 (microcosm#1539). It is recorded
+        # even when checkpoint storage is disabled or the rows came from a
+        # hit. A scorer report records its population in soi_population.
+        "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         "declared_targets": len(target_specs),
         "compiled_candidate_targets": len(compileable_specs),
         "dropped_target_names": dropped,
@@ -10827,7 +10912,7 @@ def _compile_materialized_target_registry(
 
 
 def _refuse_targets_filtered_by_stored_rows(
-    registry: TargetRegistry, rows: TargetRows
+    registry: TargetRegistry, rows: StoredTargetRows
 ) -> None:
     """Refuse the registry's targets whose filter is a stored row.
 
@@ -10867,7 +10952,7 @@ def _load_or_materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = True,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """The target frame, the target values as sparse rows, registry and record.
 
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
@@ -10954,18 +11039,21 @@ def _load_or_materialize_target_frame(
     return target_frame, target_rows, registry, compilation
 
 
-def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
-    """The rows as the calibration kernel reads them, over the same matrix.
+def _soi_population_mask(frame, simulation, system, soi_population: str) -> np.ndarray:
+    """The tax units the IRS SOI rows count: the units that file, or every unit.
 
-    A target whose measure names a row reads it by household ID, on the pool
-    and on the subsets the L0 and exact-k refits calibrate on; any other
-    target is compiled from the frame's columns (decision 1.1 · 3).
+    Only the read-only scorers may ask for every unit, for a file that lacks
+    the filing inputs. A release build always counts the units that file.
     """
 
-    return StoredTargetRows(
-        matrix=target_rows.matrix,
-        record_ids=target_rows.household_ids,
-        row_names=target_rows.names,
+    if soi_population == "all-tax-units":
+        return np.ones(frame.n("tax_unit"), dtype=bool)
+    if soi_population != "filers":
+        raise ValueError(f"Unknown SOI population {soi_population!r}")
+    us_engine_variables.require_soi_filer_inputs(system, frame.table("tax_unit"))
+    return np.asarray(
+        _calculate_array(simulation, us_engine_variables.SOI_FILER_VARIABLE),
+        dtype=bool,
     )
 
 
@@ -10973,6 +11061,7 @@ def _base_simulation_household_columns(
     frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     simulation,
     system,
 ) -> dict[str, np.ndarray]:
@@ -10992,6 +11081,12 @@ def _base_simulation_household_columns(
     n_households = frame.n("household")
     columns: dict[str, np.ndarray] = {}
 
+    soi_specs = [spec for spec in target_specs if spec.family == "irs_soi"]
+    if soi_specs:
+        soi_population_mask = _soi_population_mask(
+            frame, simulation, system, soi_population
+        )
+
     income_tax_tax_unit = _calculate_array(simulation, "income_tax")
     taxable_income_tax_unit = _calculate_array(simulation, "taxable_income")
     agi_tax_unit = _calculate_array(simulation, "adjusted_gross_income")
@@ -11002,8 +11097,7 @@ def _base_simulation_household_columns(
         else None
     )
     needs_itemizer_mask = any(
-        spec.family == "irs_soi" and spec.metadata.get("itemized_only") == "true"
-        for spec in target_specs
+        spec.metadata.get("itemized_only") == "true" for spec in soi_specs
     )
     tax_unit_itemizes = (
         np.asarray(_calculate_array(simulation, "tax_unit_itemizes"), dtype=bool)
@@ -11255,29 +11349,28 @@ def _base_simulation_household_columns(
             continue
         if pe_name not in system.variables:
             continue
-        entity = _variable_entity(system, pe_name)
-        raw = _calculate_array(simulation, pe_name)
-        if entity == "tax_unit":
-            variable_cache[source_name] = raw.astype(np.float64)
-        elif entity == "person":
-            variable_cache[source_name] = _person_variable_to_tax_unit(
-                frame=frame,
-                values=raw,
-            )
-        else:
-            raise ValueError(
-                f"SOI variable {pe_name!r} has unsupported entity {entity!r}."
-            )
-
-    for spec in target_specs:
-        if spec.family != "irs_soi":
+        variable_cache[source_name] = _soi_tax_unit_values(
+            frame=frame, simulation=simulation, system=system, variable=pe_name
+        )
+    for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
+        if minuend not in system.variables or subtrahend not in system.variables:
             continue
+        variable_cache[source_name] = soi_difference_concept_values(
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=minuend
+            ),
+            _soi_tax_unit_values(
+                frame=frame, simulation=simulation, system=system, variable=subtrahend
+            ),
+        )
+
+    for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
             continue
         source_name = spec.metadata.get("source_variable", spec.metadata["variable"])
         lower = _as_bound(spec.metadata["agi_lower_bound"])
         upper = _as_bound(spec.metadata["agi_upper_bound"])
-        mask = (agi_tax_unit >= lower) & (agi_tax_unit < upper)
+        mask = soi_population_mask & (agi_tax_unit >= lower) & (agi_tax_unit < upper)
         if spec.metadata.get("taxable_only") == "true":
             mask &= (income_tax_tax_unit > 0) | (taxable_income_tax_unit > 0)
         status = FILING_STATUS_MAP[spec.metadata["filing_status"]]
@@ -11329,7 +11422,7 @@ def _base_simulation_household_columns(
     return columns
 
 
-_engine_known_periods = recert.engine_known_periods
+_engine_known_periods = us_engine_variables.engine_known_periods
 
 
 def _refuse_reform_moving_behavioral_responses(
@@ -11403,6 +11496,7 @@ def _materialize_base_simulation_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
@@ -11475,6 +11569,7 @@ def _materialize_base_simulation_rows(
             batch_columns = _base_batch_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 system=system,
                 microsimulation_cls=microsimulation_cls,
                 batch=batch,
@@ -11558,6 +11653,7 @@ def _base_batch_household_columns(
     batch_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     system,
     microsimulation_cls,
     batch: int,
@@ -11586,6 +11682,7 @@ def _base_batch_household_columns(
             batch_columns = _base_simulation_household_columns(
                 batch_frame,
                 target_specs,
+                soi_population=soi_population,
                 simulation=batch_simulation,
                 system=system,
             )
@@ -12274,13 +12371,14 @@ def _materialize_target_frame_and_rows(
     base_frame: Frame,
     target_specs: tuple,
     *,
+    soi_population: str = "filers",
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_materialization_cache_dir: Path | None = None,
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, StoredTargetRows, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
     target values, then each requested JCT reform's change in household
     ``income_tax``, from the reform cache where it holds them.
@@ -12305,6 +12403,10 @@ def _materialize_target_frame_and_rows(
     report. The frame, the rows, the registry and the rest of the record are
     the same either way.
     """
+    # Scorers partition their own work. The release compilation pool always
+    # uses the filing population, including its serial fallback.
+    if target_compilation_workers is not None and soi_population != "filers":
+        raise ValueError("Release target compilation requires SOI filers.")
     if (
         target_materialization_cache_dir is not None
         and target_materialization_cache_context is None
@@ -12367,6 +12469,7 @@ def _materialize_target_frame_and_rows(
         base_simulation_batching, jct_reform_families_simulated = _compile_targets_here(
             base_frame,
             target_specs,
+            soi_population=soi_population,
             requested_reforms=requested_reforms,
             cache=cache,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -12428,14 +12531,17 @@ def _materialize_target_frame_and_rows(
         jct_reform_families_simulated = len(to_compile)
     rows = target_rows.finish()
 
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": base_frame.weights_for("household")},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as a target cache
+    # hit's does, and carries the household weights and the strata, and no
+    # mass log or metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": base_frame.weights_for("household")},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
-        (*target_frame.table("household").columns, *rows.names),
+        (*target_frame.table("household").columns, *rows.row_names),
         target_specs,
         gate_congressional_district_targets=gate_congressional_district_targets,
     )
@@ -12471,6 +12577,7 @@ def _compile_targets_here(
     base_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    soi_population: str = "filers",
     requested_reforms: tuple[SimpleTaxExpenditureReform, ...],
     cache: _ReformIncomeTaxCache,
     maximum_microsim_batch_size: int | None,
@@ -12491,6 +12598,7 @@ def _compile_targets_here(
     whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
         base_frame,
         target_specs,
+        soi_population=soi_population,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -14179,7 +14287,9 @@ def _with_social_security_component_value_repair(
             f"{missing_targets}."
         )
 
-    person = frame.table("person").copy()
+    # Rescaling a column of a shallow copy leaves ``frame``'s own person
+    # table unchanged.
+    person = frame.table("person").copy(deep=False)
     person_weights = pd.Series(
         frame.resolve_weights("person").values, index=person.index
     )
@@ -14208,13 +14318,15 @@ def _with_social_security_component_value_repair(
             "repaired_estimate": initial * factor,
         }
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["person"] = person
-    repaired = Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
+    repaired = _frame_with_replaced_tables(
+        frame,
+        {"person": person},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
         mass_log=frame.mass_log,
     )
     return repaired, {
@@ -14272,7 +14384,9 @@ def _with_non_sch_d_cgd_value_repair(
             f"finite and positive; got {target!r}."
         )
 
-    person = frame.table("person").copy()
+    # Rescaling a column of a shallow copy leaves ``frame``'s own person
+    # table unchanged.
+    person = frame.table("person").copy(deep=False)
     if column not in person.columns:
         raise RuntimeError(
             f"non_sch_d capital-gain-distributions repair requires person "
@@ -14293,13 +14407,15 @@ def _with_non_sch_d_cgd_value_repair(
     if applied:
         person[column] = values.to_numpy(dtype=np.float64) * factor
 
-    tables_out = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables_out["person"] = person
-    repaired = Frame(
-        tables_out,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
+    # The result shares every other column with ``frame`` and carries its
+    # mass log but not its metadata.
+    repaired = _frame_with_replaced_tables(
+        frame,
+        {"person": person},
+        weights={
+            entity: frame.weights_for(entity) for entity in frame.weighted_entities
+        },
+        strata=frame.strata,
         mass_log=frame.mass_log,
     )
     return repaired, {
@@ -15969,7 +16085,7 @@ def _state_income_tax_target_sum(result) -> float:
 
 
 def _exported_target_values(
-    target_rows: TargetRows, target_frame: Frame, targets: Sequence
+    target_rows: StoredTargetRows, target_frame: Frame, targets: Sequence
 ) -> tuple[float, ...]:
     """Each target's weighted total, as calibration compiles the target.
 
@@ -24379,11 +24495,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibration_diagnostics.json (every run, gate-failed ones included) and
     # both manifests.
     calibration_runtime = _calibration_runtime()
-    # The kernel's view of the stored target rows, over the same matrix, for
-    # whichever solve runs. Built here, not inside the solve calls, so no call
-    # whose result outlives the constraint-matrix drop below names a function
-    # that reads the matrix.
-    stored_target_rows = _stored_target_rows(target_rows)
     ladder_outcome = None
     exact_k_puf_tail_gate: GateResult | None = None
     if args.exact_k is None:
@@ -24414,7 +24525,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ladder_outcome = calibrate_exact_k_ladder(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
             seed=args.seed,
@@ -24492,7 +24603,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             epochs=args.epochs,
             learning_rate=args.learning_rate,
             max_weight_ratio=args.max_weight_ratio,
@@ -24505,6 +24616,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             progress_callback=(
                 telemetry.calibration_progress if telemetry is not None else None
             ),
+            # The export frame is built below from base_frame and these
+            # weights, so calibrate builds no calibrated frame.
+            return_frame=False,
         )
         default_dataset = {
             "method": "dense_no_l0",
@@ -24519,7 +24633,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate_l0_refit(
             target_frame,
             registry.to_target_set(),
-            target_rows=stored_target_rows,
+            target_rows=target_rows,
             epochs=args.epochs,
             refit_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -24559,15 +24673,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
     # A calibrated frame built from target_frame by Frame.with_weights (the
-    # dense result, an L0 selection) shares the target tables' memory with it,
-    # so the tables are freed only once both references are gone: drop the
-    # input now, and replace those result frames after building the clean
-    # export from base_frame and the calibrated weights below. The stored
-    # target rows go too; when a constraint matrix is the stored matrix itself
-    # (a solve on the whole pool whose targets read every stored row in
-    # stored order, none of them zero), without_constraint_matrix below drops
-    # the last reference.
-    del target_frame, target_rows, stored_target_rows
+    # exact-k result, an L0 selection) shares the target tables' memory with
+    # it, so the tables are freed only once both references are gone: drop
+    # the input now, and replace those result frames after building the
+    # clean export from base_frame and the calibrated weights below. The
+    # dense calibration builds no calibrated frame. The stored target rows
+    # go too; when a constraint matrix is the stored matrix itself (a solve
+    # on the whole pool whose targets read every stored row in stored order,
+    # none of them zero), without_constraint_matrix below drops the last
+    # reference.
+    del target_frame, target_rows
     if telemetry is not None:
         telemetry.stage(
             "take_up_final_diagnostics",
@@ -26090,8 +26205,8 @@ def _score_against_comparison_build(
     the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
     Without it, the tool's own command scores in a separate process, under
     the tool's 20 GiB check of that process's own peak. A rerun reuses a
-    kept scorecard that scored the same two H5s, feed, crosswalk and target
-    options at this commit. The scorecard is copied
+    kept scorecard that scored the same two H5s, feed, crosswalk, target
+    options and filing units at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
     the returned record names the build compared with, the scorecard's
     digest and its losses; the certification record's ``comparison`` names
@@ -26117,6 +26232,7 @@ def _score_against_comparison_build(
         ),
         "age_targets": comparison.age_targets,
         "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
+        "soi_population": "filers",
         "microcosm_commit": certification.commit,
     }
     kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY

@@ -57,7 +57,11 @@ from microcosm.build.us_runtime.take_up_contract import (
     load_take_up_contract,
     seeded_take_up_programs,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -291,6 +295,7 @@ def _column_carries_signal(table: pd.DataFrame, variable: str) -> bool:
     return values.nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_take_up_inputs(
     frame: Frame,
     *,
@@ -328,7 +333,9 @@ def with_us_take_up_inputs(
         raise ValueError("US take-up inputs require the US schema.")
     seeded = programs if programs is not None else seeded_take_up_programs()
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     assembled = all(
         support_source_id_column(entity) in frame.table(entity)
         for entity in frame.entities
@@ -371,14 +378,7 @@ def with_us_take_up_inputs(
 
     if not changed:
         return frame
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def us_take_up_summary(

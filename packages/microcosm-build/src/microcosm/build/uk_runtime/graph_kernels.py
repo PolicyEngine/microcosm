@@ -66,8 +66,10 @@ from .. import (
     bounded_amounts,
     chronicle_epoch,
     clone_expansion,
+    derived_resource,
     gates,
     ledger_targets,
+    logit_level,
     raking,
     replicate_strata,
     source_lineage,
@@ -76,6 +78,7 @@ from .. import (
     stochastic_assignment,
     target_materialization,
     trace,
+    weighted_quantiles,
 )
 from . import (
     advani_summers,
@@ -155,6 +158,7 @@ from . import (
     spine_council_tax,
     spine_geography,
     stage_health,
+    stock_cells,
     support_channel_names,
     support_clip,
     take_up_contract,
@@ -243,6 +247,7 @@ _STAGE_MODULES = {
     "uc_take_up": "uc_take_up",
     "uc_legacy_closure_take_up": "legacy_closure_take_up",
     "pension_credit_take_up": "pension_credit_take_up",
+    "tv_licence_holding": "tv_licence_holding",
     "child_benefit_take_up": "child_benefit_take_up",
     "carers_allowance_take_up": "carers_allowance_take_up",
     "uc_deduction_attributes": "uc_deduction_attributes",
@@ -669,7 +674,9 @@ _STAGE_HELPER_MODULES = {
         stochastic_assignment,
     ),
     # The band donors read HMRC's ITL band taxpayers as vendored facts and the
-    # donors' age model through spi_income (microcosm#931).
+    # donors' age model through spi_income (microcosm#931), and share each
+    # band's carriers over the region-tier areas geography_constants names
+    # (microcosm#1879).
     "spi_income_band_donors": (
         support_channel_names,
         float_tolerance,
@@ -677,6 +684,7 @@ _STAGE_HELPER_MODULES = {
         copy_id_table,
         *_FEED_FACT_MODULES,
         frs_take_up,
+        geography_constants,
         spi_income,
         frame_materialize,
         stochastic_assignment,
@@ -693,8 +701,9 @@ _STAGE_HELPER_MODULES = {
     # the fuel-relief flag re-run; and it rescales their council tax through
     # spine_council_tax at council_tax_band_d's Band D, Scotland's a vendored
     # fact checked against the pinned feed (María's ruling of 2026-11-25).
-    # A copy whose constituency changed reads its home again through
-    # area_home_values, under regional_uprating's factor (microcosm#1815).
+    # A copy whose key changed reads its home again through area_home_values,
+    # under regional_uprating's factor (microcosm#1815), off the cells
+    # stock_cells loads (microcosm#1521).
     "high_value_home_support": (
         *_ENGINE_STAGE_MODULES,
         area_home_values,
@@ -721,7 +730,10 @@ _STAGE_HELPER_MODULES = {
         spi_support,
         spine_council_tax,
         spine_geography,
+        stock_cells,
         tenure_constants,
+        derived_resource,
+        weighted_quantiles,
         *_FEED_FACT_MODULES,
         graph_canonical,
         graph_randomness,
@@ -751,12 +763,18 @@ _STAGE_HELPER_MODULES = {
         target_materialization,
         stochastic_assignment,
     ),
+    # The clone's prior and the anchor band carriers on the CGT income proxy,
+    # whose trading profit counts after the losses brought forward through
+    # hmrc_income's declared term, which target_materialization evaluates
+    # (microcosm#1095, microcosm#1879).
     "cgt_incidence_clone": (
         rowwise_geography,
         copy_id_table,
         advani_summers,
         cgt_imputation,
+        hmrc_income,
         spi_support,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_incidence_anchor": (
@@ -765,6 +783,8 @@ _STAGE_HELPER_MODULES = {
         advani_summers,
         cgt_imputation,
         hmrc_capital_gains,
+        hmrc_income,
+        target_materialization,
         stochastic_assignment,
     ),
     "cgt_residential_split": (
@@ -828,7 +848,11 @@ _STAGE_HELPER_MODULES = {
     # name the HBAI income predictor. The WAS stage, and the LISA, bus, LCFS,
     # ETB, landlord, reporter and housing stages below, fit through the QRF
     # modules (microcosm#931). The WAS stage reads its main residences off each
-    # owner's constituency where its declaration asks (area_home_values): it
+    # owner's (MSOA, council tax band) cell, else its constituency, where its
+    # declaration asks (area_home_values; the cells since microcosm#1521): it
+    # reads the cells through stock_cells, whose loader checks their knots
+    # (weighted_quantiles) and digests the block (derived_resource), takes the
+    # band flag's name from frs_area_draw_columns, and
     # ranks owners and reads the knots through property_localisation, whose
     # owners are the tenure map's and whose keyed uniforms are
     # microcosm.graph's, which encodes each draw's coordinates as canonical
@@ -841,6 +865,8 @@ _STAGE_HELPER_MODULES = {
         *_PINNED_TAB_MODULES,
         *_QRF_MODULES,
         area_home_values,
+        derived_resource,
+        frs_area_draw_columns,
         frs_brma,
         gates,
         household_income,
@@ -848,8 +874,10 @@ _STAGE_HELPER_MODULES = {
         qrf_gates,
         regional_uprating,
         rowwise_geography,
+        stock_cells,
         support_clip,
         tenure_constants,
+        weighted_quantiles,
         uc_relationships,
         graph_randomness,
         graph_canonical,
@@ -1076,6 +1104,18 @@ _STAGE_HELPER_MODULES = {
         *_ENGINE_STAGE_MODULES,
         frame_rules,
         frs_release,
+        take_up_contract,
+        stochastic_assignment,
+    ),
+    # The TV licence draw reads the engine's free licence share and HBAI
+    # income through the adapter, ranks its receipt's deciles by the shared
+    # household income helpers and levels the LCFS gate's probability through
+    # logit_level to the BBC rates it reads from the take-up contract
+    # (microcosm#2040).
+    "tv_licence_holding": (
+        *_ENGINE_STAGE_MODULES,
+        household_income,
+        logit_level,
         take_up_contract,
         stochastic_assignment,
     ),
@@ -1319,6 +1359,7 @@ _COUNTING_STAGES = frozenset(
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "salary_sacrifice",
         "carers_allowance_take_up",
@@ -1735,6 +1776,7 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
     from .student_loans import UKStudentLoansStageTransform
     from .take_up_contract import load_uk_take_up_contract
     from .trading_allowance_receipts import UKTradingAllowanceReceiptsStageTransform
+    from .tv_licence_holding import UKTVLicenceHoldingStageTransform
     from .uc_capital_coherence import UKUCCapitalCoherenceStageTransform
     from .uc_deduction_attributes import UKUCDeductionAttributesStageTransform
     from .uc_housing_costs_claim import UKUCHousingCostsClaimStageTransform
@@ -2016,6 +2058,9 @@ def _fixture_implementations(source: Path) -> Mapping[str, object]:
             ),
             "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
                 stage=stages["pension_credit_take_up"], engine=engine
+            ),
+            "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+                stage=stages["tv_licence_holding"], engine=engine
             ),
             "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
                 stage=stages["child_benefit_take_up"], engine=engine
