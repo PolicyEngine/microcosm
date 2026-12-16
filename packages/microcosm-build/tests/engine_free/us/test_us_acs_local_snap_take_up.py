@@ -389,6 +389,21 @@ def test_units_outside_the_domain_draw_at_their_state_full_rate(assigned) -> Non
     flags, drawn, _states = _off_domain(frame, result, receipt)
     assert 0 < flags.sum() < len(flags)
     assert np.array_equal(flags, drawn)
+    # The receipt records the share those draws give the non-reporters
+    # outside the domain, which their liquid-asset propensities move off
+    # the full rate.
+    weights = np.asarray(frame.resolve_weights("spm_unit").values)
+    off = (after["acs"] & (after["share"] == 0) & ~after["reported"]).to_numpy()
+    taking = after["flag"].to_numpy()
+    for code in expected.index:
+        here = off & after["state"].eq(code).to_numpy()
+        assert _state(receipt, code)["off_domain_take_up_share"] == pytest.approx(
+            weights[here & taking].sum() / weights[here].sum()
+        )
+    assert receipt["national"]["off_domain_take_up_share"] == pytest.approx(
+        weights[off & taking].sum() / weights[off].sum()
+    )
+    assert "propensity" in receipt["off_domain_take_up_share_basis"]
 
 
 def test_anchors_above_the_residual_still_take_up_and_nothing_else_does() -> None:
@@ -463,6 +478,32 @@ def test_a_saturated_state_draws_off_domain_units_at_its_full_rate() -> None:
     assert flags[in_48].any() and not flags[in_48].all()
     assert np.array_equal(flags[in_48], drawn[in_48])
     assert acs_local_snap_take_up_signal_gate(result, receipt=receipt).passed
+
+
+@pytest.mark.parametrize("count", [0.0, 500.0])
+def test_a_state_with_no_units_in_the_domain_gets_a_full_rate_of_zero(count) -> None:
+    """With no donor or ACS unit of a state in the domain, its full rate is
+    0, set without dividing, whatever its count, and the gate's
+    recomputation agrees: its non-reporters outside the domain stay out. A
+    positive count then fails the run through the state stage alone."""
+
+    frame = _frame(n_donor=60, n_acs_households=400)
+    unit = frame.table("spm_unit").copy()
+    unit.loc[_unit_frame(frame)["state"].eq("06").to_numpy(), SHARE] = 0.0
+    frame = _with_tables(frame, spm_unit=unit)
+    result, receipt = _assign(frame, targets=_targets(frame, s06=count))
+    row = _state(receipt, "06")
+    assert row["domain_units"] == 0
+    assert row["domain_households"] == 0.0 == row["donor_domain_households"]
+    assert row["full_state_rate"] == 0.0
+    assert row["off_domain_take_up_share"] == 0.0
+    flags, _drawn, states = _off_domain(frame, result, receipt)
+    assert (states == "06").any() and not flags[states == "06"].any()
+    gate = acs_local_snap_take_up_signal_gate(result, receipt=receipt)
+    assert not any("full_state_rate" in line for line in gate.failures)
+    assert gate.passed is (count == 0.0)
+    if count:
+        assert all(line.startswith("state stage: ") for line in gate.failures)
 
 
 def test_engine_prepass_reads_donor_then_acs_households() -> None:

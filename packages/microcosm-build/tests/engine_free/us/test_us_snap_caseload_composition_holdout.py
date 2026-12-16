@@ -837,45 +837,99 @@ def _names_the_holdout(text: str) -> bool:
     )
 
 
+def _above_the_holdout(path: str) -> bool:
+    """A package the holdout's module is in."""
+    return _HOLDOUT_MODULE.startswith(f"{path}.")
+
+
+def _placed(tail: str) -> str | None:
+    """A relative import's dotted tail, placed in the holdout's path at the
+    part its first part names, since the guard reads source alone; ``None``
+    when no part of that path starts it."""
+    parts = _HOLDOUT_MODULE.split(".")
+    head = tail.partition(".")[0]
+    if head not in parts:
+        return None
+    return ".".join([*parts[: parts.index(head)], tail])
+
+
+def _import_targets(node: ast.AST) -> list[tuple[str, str | None]]:
+    """``(name, path)`` for each name an import binds, ``path`` being the
+    dotted path of what it names; ``name`` is ``*`` for a star import, whose
+    path is its module's. A relative import's path is placed by
+    :func:`_placed`, and is ``None`` when it cannot be."""
+    if isinstance(node, ast.Import):
+        targets = []
+        for alias in node.names:
+            if alias.asname:
+                targets.append((alias.asname, alias.name))
+            else:
+                top = alias.name.partition(".")[0]
+                targets.append((top, top))
+        return targets
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    targets = []
+    for alias in node.names:
+        star = alias.name == "*"
+        tail = ".".join(
+            part for part in (node.module, None if star else alias.name) if part
+        )
+        path = (_placed(tail) if tail else None) if node.level else tail
+        targets.append(("*" if star else alias.asname or alias.name, path))
+    return targets
+
+
+def _imports_holdout(node: ast.AST) -> bool:
+    """An import of the holdout or of a name in it, in any form but a star."""
+    if isinstance(node, ast.Import):
+        return any(_names_the_holdout(alias.name) for alias in node.names)
+    return any(
+        name != "*" and path is not None and _names_the_holdout(path)
+        for name, path in _import_targets(node)
+    )
+
+
+def _star_reaches_holdout(node: ast.AST) -> bool:
+    """A star import from the holdout or from a package it is in, which could
+    bind any name, the holdout's included."""
+    return any(
+        name == "*"
+        and path is not None
+        and (_names_the_holdout(path) or _above_the_holdout(path))
+        for name, path in _import_targets(node)
+    )
+
+
 def _holdout_reads_outside_qa(source: str) -> list[str]:
     """Each top-level statement of ``source``, other than its import of the
     holdout, that reaches the holdout and does not define a QA name
     (:func:`_is_qa_definition`).
 
     A statement reaches it by importing it in any form (from the module, from
-    its package, a dotted import), naming the module in a string (as
+    its package, a dotted or a relative import, a star import from it or a
+    package it is in), naming the module in a string (as
     ``importlib.import_module`` takes it), using a name imported from it or
-    an attribute chain through it, or using a QA helper whose own definition
-    reaches it. ``do_qa``, the stage the command line runs, is no helper.
+    an attribute chain through it, also from a name bound to a package it is
+    in, or using a QA helper whose own definition reaches it. ``do_qa``, the
+    stage the command line runs, is no helper. A star import counts where it
+    stands, since any name may come from it.
     """
     tree = ast.parse(source)
-
-    def imports_holdout(node: ast.AST) -> bool:
-        if isinstance(node, ast.ImportFrom):
-            return node.module == _HOLDOUT_MODULE or (
-                node.module == _HOLDOUT_PACKAGE
-                and any(alias.name == _HOLDOUT_NAME for alias in node.names)
-            )
-        if isinstance(node, ast.Import):
-            return any(_names_the_holdout(alias.name) for alias in node.names)
-        return False
-
-    imported: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module == _HOLDOUT_MODULE:
-            imported |= {alias.asname or alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module == _HOLDOUT_PACKAGE:
-            imported |= {
-                alias.asname or alias.name
-                for alias in node.names
-                if alias.name == _HOLDOUT_NAME
-            }
-        elif isinstance(node, ast.Import):
-            imported |= {
-                alias.asname
-                for alias in node.names
-                if alias.asname and _names_the_holdout(alias.name)
-            }
+    imported = {
+        name
+        for node in tree.body
+        for name, path in _import_targets(node)
+        if name != "*" and path is not None and _names_the_holdout(path)
+    }
+    # Names bound anywhere to a package the holdout is in: an attribute chain
+    # on one reaches the holdout through that package.
+    above = {
+        name: path
+        for node in ast.walk(tree)
+        for name, path in _import_targets(node)
+        if name != "*" and path is not None and _above_the_holdout(path)
+    }
 
     def reads(node: ast.AST, helpers: set[str]) -> set[str]:
         found: set[str] = set()
@@ -884,12 +938,16 @@ def _holdout_reads_outside_qa(source: str) -> list[str]:
                 found.add(child.id)
             elif isinstance(child, ast.Attribute):
                 dotted = _dotted(child)
-                if dotted is not None and _names_the_holdout(dotted):
-                    found.add(_HOLDOUT_MODULE)
+                if dotted is not None:
+                    head, dot, rest = dotted.partition(".")
+                    if _names_the_holdout(above.get(head, head) + dot + rest):
+                        found.add(_HOLDOUT_MODULE)
             elif isinstance(child, ast.Constant) and isinstance(child.value, str):
                 if _names_the_holdout(child.value):
                     found.add(_HOLDOUT_MODULE)
-            elif imports_holdout(child):
+            elif _star_reaches_holdout(child):
+                found.add("import *")
+            elif _imports_holdout(child):
                 found.add(_HOLDOUT_MODULE)
         return found
 
@@ -911,7 +969,7 @@ def _holdout_reads_outside_qa(source: str) -> list[str]:
         helpers |= more
     outside = []
     for node in tree.body:
-        if imports_holdout(node):
+        if _imports_holdout(node):
             continue
         names = _defined_names(node)
         found = sorted(reads(node, helpers))
@@ -997,4 +1055,43 @@ def do_finalize():
         f"['do_materialize']: ['{_HOLDOUT_MODULE}']",
         f"['do_export']: ['{_HOLDOUT_MODULE}']",
         "['do_finalize']: ['_QA_SHARES']",
+    ]
+
+
+def test_the_qa_guard_names_reads_through_packages_relative_and_star_imports():
+    """A name bound to a package the holdout is in reaches it through an
+    attribute chain, however the package was imported; a relative import
+    reaches it as an absolute one does; and a star import from it or from a
+    package it is in could bind any name, so it counts where it stands. A
+    chain from such a package to another module reads nothing."""
+    source = f"""
+from microcosm.build import us_runtime
+import microcosm.build.us_runtime as runtime
+from microcosm import build
+from {_HOLDOUT_PACKAGE} import *
+from .{_HOLDOUT_NAME} import SNAP_SATURATION_THRESHOLD as LIMIT
+from .. import us_runtime as nearby
+def do_calibrate():
+    return us_runtime.{_HOLDOUT_NAME}.SNAP_SATURATION_THRESHOLD
+def do_materialize():
+    return runtime.{_HOLDOUT_NAME}.SNAP_SATURATION_THRESHOLD
+def do_export():
+    return build.us_runtime.{_HOLDOUT_NAME}
+def do_finalize():
+    return LIMIT
+def do_stage():
+    from . import {_HOLDOUT_NAME}
+    return nearby.{_HOLDOUT_NAME}
+def do_weights():
+    return us_runtime.target_loss_weights, runtime.fiscal_targets
+def _qa_report():
+    return us_runtime.{_HOLDOUT_NAME}
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "ImportFrom: ['import *']",
+        f"['do_calibrate']: ['{_HOLDOUT_MODULE}']",
+        f"['do_materialize']: ['{_HOLDOUT_MODULE}']",
+        f"['do_export']: ['{_HOLDOUT_MODULE}']",
+        "['do_finalize']: ['LIMIT']",
+        f"['do_stage']: ['{_HOLDOUT_MODULE}']",
     ]

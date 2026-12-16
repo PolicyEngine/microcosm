@@ -42,10 +42,10 @@ ACS SPM unit. Donor rows keep the take-up the national gave them.
   outside the domain draws at the state's full rate instead, FNS's count
   over the donor and ACS rows' domain households together, capped at 1,
   as the national stage's off-domain units draw at their state's count
-  over its eligibles. The residual rate is 0 where the donor rows already
-  deliver the count and 1 where the residual exceeds the ACS domain, so a
-  reform that widens eligibility would enroll the newly eligible units of
-  those states at 0 or 1. Each unit's
+  over its eligibles. Were those units drawn at the residual rate, which is
+  0 where the donor rows already deliver the count and 1 where the residual
+  exceeds the ACS domain, a reform that widens eligibility would enroll
+  those states' newly eligible units at 0 or 1. Each unit's
   draw is divided by its liquid-asset propensity, the donor release's
   measured factors (its ``us_snap_state_take_up.json``) for the liquid assets
   of the unit's household (``bank_account_assets + stock_assets +
@@ -64,11 +64,13 @@ the donor.
 The receipt records, by state, the FNS count, the donor rows' part and
 their domain households, the residual, the full rate, the ACS rows' domain
 and anchored households, the households the stage assigns, saturation, the
-anchored and filled units and the take-up share among units in the domain.
-It also records the share of all ACS units that take up, which finalize's
-take-up gate reports without grading (the band it held that share to was
-set for the engine-free stage's national-rate draw; this stage's gate
-grades the counts), and how many ACS units the stage moved from that draw.
+anchored and filled units, the take-up share among units in the domain and
+the take-up share among the non-reporters outside it, whose draws at the
+full rate are divided by their liquid-asset propensity. It also records
+the share of all ACS units that take up, which finalize's take-up gate
+reports without grading (the band it held that share to was set for the
+engine-free stage's national-rate draw; this stage's gate grades the
+counts), and how many ACS units the stage moved from that draw.
 """
 
 from __future__ import annotations
@@ -147,6 +149,12 @@ _OFF_DOMAIN_RATE_BASIS = (
     "households (pre-calibration SPM-unit weight x month share), capped at 1 "
     "and 0 with no domain households, as the national stage's off-domain "
     "units draw at their state's count over its eligibles"
+)
+_OFF_DOMAIN_SHARE_BASIS = (
+    "share of the ACS units outside the domain, other than receives_snap "
+    "reporters, that take up, by pre-calibration SPM-unit weight: each draws "
+    "at the full rate divided by its liquid-asset propensity, so the share "
+    "differs from the rate"
 )
 #: A receipt's residual must be its count minus the donor part; the two are
 #: written from the same floats, so only a changed formula differs.
@@ -519,6 +527,8 @@ def with_acs_local_snap_take_up(
     updated[_COLUMN] = final
     result = frame.replace_tables(spm_unit=updated)
 
+    # The units outside the domain whose flags the full rate's draw sets.
+    off_domain_drawn = ~domain & ~reported
     states = []
     by_state = {
         row["state_fips"]: row for row in diagnostics.get("states", ())
@@ -529,6 +539,7 @@ def with_acs_local_snap_take_up(
         stage_row = by_state.get(code, {})
         donor_households = donor_part.get(code, 0.0)
         domain_here = here & domain
+        off_drawn = here & off_domain_drawn
         states.append(
             {
                 "state_fips": code,
@@ -542,6 +553,11 @@ def with_acs_local_snap_take_up(
                 "domain_units": int(domain_here.sum()),
                 "domain_households": acs_domain[code],
                 "off_domain_units": int((here & ~domain).sum()),
+                "off_domain_take_up_share": (
+                    _share(acs_weights[off_drawn], assigned[off_drawn])
+                    if off_drawn.any()
+                    else None
+                ),
                 "anchored_units": int((here & reported).sum()),
                 "anchored_domain_households": float(
                     month_weight[domain_here & reported].sum()
@@ -571,6 +587,7 @@ def with_acs_local_snap_take_up(
         "target_basis": _TARGET_BASIS,
         "domain_definition": ACS_LOCAL_SNAP_DOMAIN_DEFINITION,
         "off_domain_rate_basis": _OFF_DOMAIN_RATE_BASIS,
+        "off_domain_take_up_share_basis": _OFF_DOMAIN_SHARE_BASIS,
         "engine_prepass": {
             "rows": "donor_households_then_acs_households",
             "variable": ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE,
@@ -603,6 +620,11 @@ def with_acs_local_snap_take_up(
             "domain_households": float(month_weight[domain].sum()),
             "assigned_households": float(month_weight[domain & assigned].sum()),
             "take_up_share_in_domain": _share(month_weight[domain], assigned[domain]),
+            "off_domain_take_up_share": (
+                _share(acs_weights[off_domain_drawn], assigned[off_domain_drawn])
+                if off_domain_drawn.any()
+                else None
+            ),
         },
         # Finalize's take-up gate reports the share of all ACS units that take
         # up, without the band set for the engine-free national-rate draw.
