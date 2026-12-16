@@ -76,9 +76,9 @@ DONOR_ASSIGNED_GEOGRAPHY_COLUMNS = (
 )
 
 # The launch worker has a 30 GB RSS budget. The estimate includes the two
-# incoming frames, the pooled tables once, a second household table when the
-# pool assigns geography, and a fixed allowance for pandas/Python scratch
-# allocations.
+# incoming frames, the pooled tables once, the household tables that
+# assigning geography holds beside them (see _geography_household_tables),
+# and a fixed allowance for pandas/Python scratch allocations.
 DEFAULT_ACS_POOL_PEAK_LIMIT_BYTES = int(
     os.environ.get("POPULACE_ACS_POOL_PEAK_LIMIT_BYTES", 30_000_000_000)
 )
@@ -182,9 +182,10 @@ def with_optional_acs_spine(
 
     ``max_peak_bytes`` is a fail-fast bound on estimated frame-resident peak
     memory. Pass ``None`` to disable the preflight. The estimate counts both
-    inputs, the pooled tables once and, when the pool assigns geography, a
-    second household table; it intentionally does not claim to account for
-    unrelated objects already in the process.
+    inputs, the pooled tables once and, when the pool assigns geography, the
+    household tables that holds beside them: two for a ``puma_ladder``, one
+    for ``location_rule='block_v1'``. It intentionally does not claim to
+    account for unrelated objects already in the process.
 
     ``location_rule`` selects the household location rule. ``"legacy"`` (the
     default) is the PUMA-ladder behaviour above, byte for byte, and refuses
@@ -269,8 +270,8 @@ def with_optional_acs_spine(
         acs_tables=acs_tables,
         column_orders=column_orders,
         populate_acs_support_metadata=populate_acs_support_metadata,
-        assigns_geography=(
-            location_rule == US_LOCATION_RULE_BLOCK_V1 or puma_ladder is not None
+        geography_household_tables=_geography_household_tables(
+            location_rule, puma_ladder=puma_ladder
         ),
     )
     # The pool empties each ACS table as it goes; nothing else may hold them.
@@ -368,9 +369,9 @@ def estimate_optional_acs_pool_peak_bytes(
     and a fixed pandas/Python allowance. The pooled tables leave out
     ``dropped_base_person_columns``, as :func:`with_optional_acs_spine` does.
     It counts a pool without geography: a pool that assigns geography (a
-    ``puma_ladder``, or ``location_rule='block_v1'``) replaces the pooled
-    household table, and its own preflight counts that second household
-    table too.
+    ``puma_ladder``, or ``location_rule='block_v1'``) holds more household
+    tables for a moment, and its own preflight counts them too
+    (:func:`_geography_household_tables`).
     """
 
     _require_us_base_frame(base, label="base")
@@ -411,7 +412,7 @@ def estimate_optional_acs_pool_peak_bytes(
         populate_acs_support_metadata=(
             base_support_metadata and not acs_support_metadata
         ),
-        assigns_geography=False,
+        geography_household_tables=0,
     )
 
 
@@ -1615,11 +1616,11 @@ def _estimate_peak_bytes(
     acs_tables: dict[str, pd.DataFrame],
     column_orders: dict[str, list[str]],
     populate_acs_support_metadata: bool,
-    assigns_geography: bool,
+    geography_household_tables: int,
 ) -> int:
-    """The inputs, the pooled tables once, a second household table when
-    the pool assigns geography (which replaces the pooled household table),
-    and the fixed allowance."""
+    """The inputs, the pooled tables once, ``geography_household_tables``
+    more household tables (:func:`_geography_household_tables`), and the
+    fixed allowance."""
 
     input_bytes = _frame_storage_bytes(base) + _frame_storage_bytes(acs)
     output_table_bytes: dict[str, int] = {}
@@ -1635,13 +1636,34 @@ def _estimate_peak_bytes(
     output_bytes = sum(output_table_bytes.values())
     output_bytes += _estimated_strata_bytes(base, acs)
     output_bytes += 8 * (base.n("household") + acs.n("household"))
-    geography_bytes = output_table_bytes["household"] if assigns_geography else 0
+    geography_bytes = geography_household_tables * output_table_bytes["household"]
     return int(
         input_bytes
         + output_bytes
         + geography_bytes
         + _PEAK_ESTIMATE_FIXED_OVERHEAD_BYTES
     )
+
+
+def _geography_household_tables(
+    location_rule: str, *, puma_ladder: UsPumaLadder | None
+) -> int:
+    """How many household tables assigning geography holds beside the pooled
+    tables.
+
+    The PUMA ladder (:func:`assign_us_puma_ladder`) deep-copies the pooled
+    household table, whose columns sit in one block each, and pandas then
+    merges the copy's blocks into one block per type, so the copy and the
+    merged table are held together for a moment: two tables. The block
+    location rule selects the donor rows of every household column, about
+    one table. A pool without geography holds none.
+    """
+
+    if location_rule == US_LOCATION_RULE_BLOCK_V1:
+        return 1
+    if puma_ladder is not None:
+        return 2
+    return 0
 
 
 def _frame_storage_bytes(frame: Frame) -> int:
