@@ -23,6 +23,12 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     us_snap_unit_fill_propensity,
     us_snap_unit_income_ratio,
 )
+from microcosm.build.us_runtime.support_provenance import (
+    spine_source_id_column,
+    support_channel_column,
+    support_clone_index_column,
+    support_source_id_column,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 
@@ -40,6 +46,7 @@ def _person(
     weight=100.0,
     month=12,
     stocks=0.0,
+    bonds=0.0,
 ) -> dict[str, object]:
     return {
         "SSUID": ssuid,
@@ -54,7 +61,7 @@ def _person(
         "RSNAP_YRYN": snap,
         "TVAL_BANK": bank,
         "TVAL_STMF": stocks,
-        "TVAL_BOND": 0.0,
+        "TVAL_BOND": bonds,
     }
 
 
@@ -74,7 +81,9 @@ def _measure(rows, *, minimum=30):
 
 
 def test_joint_receipt_weights_and_sparse_fallback() -> None:
-    # Supported cells, equally weighted in total, with receipt .75, .5, .25.
+    # Four supported cells, equally weighted in total, with receipt .75, .5,
+    # .25 and 0. The zero cell stays in the reference rate of .375, and it and
+    # the sparse cell take the lowest measured factor of 2/3.
     rows = _households(
         [
             _person("a", 1, snap=1, weight=3),
@@ -86,15 +95,16 @@ def test_joint_receipt_weights_and_sparse_fallback() -> None:
         ],
         copies=15,
     )
+    zero = _households([_person("z", 1, bank=3000, weight=2)], copies=30)
     sparse = _households([_person("s", 1, bank=1000, snap=1)], copies=29)
-    propensity = _measure(pd.concat([rows, sparse]))
-    assert propensity.reference_rate == pytest.approx(0.5)
+    propensity = _measure(pd.concat([rows, zero, sparse]))
+    assert propensity.reference_rate == pytest.approx(0.375)
     np.testing.assert_allclose(
         propensity.factor_for(
-            np.array([-1, np.nan, 249.99, 250, 1000, 0, 0, 0]),
-            np.array([0, 0, 0.99, 0, 0, 1, 1.3, 2]),
+            np.array([-1, np.nan, 249.99, 250, 1000, 3000, 0, 0, 0]),
+            np.array([0, 0, 0.99, 0, 0, 0, 1, 1.3, 2]),
         ),
-        [1.5, 1.5, 1.5, 1, 0.5, 0.5, 0.5, 0.5],
+        [2, 2, 2, 4 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3, 2 / 3],
     )
     record = propensity.record()
     json.dumps(record, allow_nan=False)
@@ -103,41 +113,52 @@ def test_joint_receipt_weights_and_sparse_fallback() -> None:
     assert record["bands"][2]["donor_households"] == 29
     assert record["bands"][2]["fallback"] == "sparse"
     assert record["bands"][2]["factor"] <= record["bands"][12]["factor"]
+    assert record["bands"][3]["donor_households"] == 30
+    assert record["bands"][3]["fallback"] == "zero_receipt"
     assert record["bands"][-1]["fallback"] == "above_gross_limit"
     with pytest.raises(ValueError, match="positive and finite"):
         replace(propensity, factors=(0.0,) * 24)
 
 
-def test_units_above_the_gross_limit_never_outrank_lower_income_units() -> None:
-    # Receipt .4 under 100% and .6 at 100-130%, so the factors are .8 and 1.2
-    # and the empty 130-200% cell takes the floor of .8. A factor of 1 above
-    # 200% would rank those units ahead of the measured under-100% units.
-    rows = _households(
-        [
-            *[_person("p", n, snap=1 if n < 2 else 2) for n in range(5)],
-            *[_person("q", n, ratio=1.1, snap=1 if n < 3 else 2) for n in range(5)],
-        ],
-        copies=1,
-    )
-    rows["SSUID"] = [f"h{i}" for i in range(len(rows))]
-    rows = _households(rows.to_dict("records"), copies=10)
-    propensity = _measure(rows)
-    factors = np.asarray(propensity.factors).reshape(4, 6)
-    np.testing.assert_allclose(factors[:3, 0], [0.8, 1.2, 0.8])
-    np.testing.assert_allclose(factors[3], factors[:3].min(axis=0))
-    assert factors[3, 0] == pytest.approx(0.8)
-    assert (factors[3] <= factors[:3]).all()
+def test_the_top_income_band_takes_each_asset_bands_lowest_factor() -> None:
+    # Five cells of 100 households, so the reference rate is their mean, .62.
+    # With under $250 the empty 130-200% cell takes the floor, .4 / .62. The
+    # next asset band's lowest receipt is .6, above that floor, so one minimum
+    # across all asset bands would give the wrong factor there.
+    receipt = {(0.5, 0): 4, (1.1, 0): 6, (0.5, 250): 6, (1.1, 250): 7, (1.5, 250): 8}
+    rows = [
+        _person(f"r{ratio}b{bank}n{n}", 1, ratio=ratio, bank=bank, snap=1 + (n >= k))
+        for (ratio, bank), k in receipt.items()
+        for n in range(10)
+    ]
+    propensity = _measure(_households(rows, copies=10))
+    assert propensity.reference_rate == pytest.approx(0.62)
+    factors = np.asarray(propensity.factors).reshape(4, 6) * 0.62
+    np.testing.assert_allclose(factors[:3, 0], [0.4, 0.6, 0.4])
+    np.testing.assert_allclose(factors[:3, 1], [0.6, 0.7, 0.8])
+    np.testing.assert_allclose(factors[3], [0.4, 0.6, 0.4, 0.4, 0.4, 0.4])
     assert propensity.record()["bands"][18]["fallback"] == "above_gross_limit"
 
 
 def test_households_split_by_december_residence_and_sum_members() -> None:
     # Summing both transfers moves the two-person household below 100%.
     # The first PNUM supplies its weight even when the second reports SNAP.
+    # The $300 of assets reaches the second band only if the bank, stock and
+    # bond amounts of both members all count.
     rows = _households(
         [
-            _person("s", 102, residence=1, snap=1, bank=300, ratio=1.4, transfers=300),
             _person(
-                "s", 101, residence=1, weight=4, bank=300, ratio=1.4, transfers=200
+                "s",
+                102,
+                residence=1,
+                snap=1,
+                stocks=100,
+                bonds=100,
+                ratio=1.4,
+                transfers=300,
+            ),
+            _person(
+                "s", 101, residence=1, weight=4, bank=100, ratio=1.4, transfers=200
             ),
             _person("s", 103, residence=2, bank=5_000, ratio=1.0),
         ],
@@ -207,10 +228,10 @@ def test_measurement_requires_both_state_limits() -> None:
 
 
 def _with_reported_inputs(person: pd.DataFrame) -> pd.DataFrame:
-    """Add each required input a test leaves out: zero income, no head, related."""
+    """Add each required input a test leaves out: zero income, no head, ASEC row."""
     defaults: dict[str, object] = dict.fromkeys(SNAP_FILL_INCOME_COLUMNS, 0.0)
     defaults["is_household_head"] = False
-    defaults["is_related_to_head_or_spouse"] = True
+    defaults[support_channel_column("person")] = "asec"
     for name in SOCIAL_SECURITY_COMPONENTS:
         if f"{name}_reported" not in person:
             defaults[name] = 0.0
@@ -239,8 +260,9 @@ def _frame(person: pd.DataFrame) -> Frame:
 
 
 def test_spm_units_take_their_household_liquid_assets() -> None:
-    # Household 1 has two SPM units; the head carries the household's $5,000,
-    # so both units read the 3k-10k band. Household 2 holds $100.
+    # Household 1 has two SPM units and $3,300 in all, so both units read the
+    # 3k-10k band. Leaving out any one amount gives at most $2,800, one band
+    # lower. Household 2 holds $100.
     person = pd.DataFrame(
         {
             "person_id": [1, 2, 3],
@@ -251,9 +273,9 @@ def test_spm_units_take_their_household_liquid_assets() -> None:
             "person_marital_unit_id": [4_001, 4_002, 4_003],
             "age": [42, 30, 28],
             "employment_income_before_lsr": [0, 18_000, 0],
-            "bank_account_assets": [4_000.0, 0.0, 100.0],
-            "stock_assets": [1_000.0, 0.0, 0.0],
-            "bond_assets": [0.0, 0.0, 0.0],
+            "bank_account_assets": [2_000.0, 0.0, 100.0],
+            "stock_assets": [0.0, 800.0, 0.0],
+            "bond_assets": [500.0, 0.0, 0.0],
         }
     )
     propensity = _measure(
@@ -279,7 +301,9 @@ def test_spm_units_take_their_household_liquid_assets() -> None:
 
 
 def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
-    # Two units sharing one household, deliberately out of unit order.
+    # Two units sharing one household, deliberately out of unit order. Unit 10
+    # (person 1) has half of its threshold and unit 20 (person 2) all of it,
+    # counting the $100 of interest reported behind $68 of taxable interest.
     person = pd.DataFrame(
         {
             "person_id": [2, 1],
@@ -289,13 +313,13 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
             "person_family_id": [3001, 3001],
             "person_marital_unit_id": [4001, 4002],
             "age": [30, 64],
-            "employment_income_before_lsr": [14_000, 10_000],
+            "employment_income_before_lsr": [13_920, 1_840],
             "self_employment_income_before_lsr": [-500, 0],
             "tax_exempt_ira_distributions": [100, 0],
             "keogh_distributions": [200, 0],
             "strike_benefits": [300, 0],
             "miscellaneous_income": [400, 0],
-            "taxable_interest_income": [20, 0],
+            "taxable_interest_income": [68, 0],
             "qualified_dividend_income": [300, 0],
             "rental_income": [500, 0],
             "unemployment_compensation": [1000, 0],
@@ -316,7 +340,45 @@ def test_unit_income_uses_only_reported_leaves_in_spm_unit_order() -> None:
         snap_net_income=80_000,
         spm_unit_net_income=95_000,
     )
-    np.testing.assert_allclose(us_snap_unit_income_ratio(frame), [1, 1])
+    np.testing.assert_allclose(us_snap_unit_income_ratio(frame), [0.5, 1])
+
+
+@pytest.mark.parametrize("assembled", [False, True])
+def test_only_native_asec_rows_recover_their_untaxed_interest(assembled) -> None:
+    # ASEC carries 68% of $1,000 of reported interest as taxable and no
+    # tax-exempt part. A PUF copy keeps its own split. On an assembled frame a
+    # native ACS row and an ASEC row's PUF copy keep theirs too.
+    channels, clones, interest = ["asec", "puf_tax_detail"], [0, 1], [1_000, 780]
+    if assembled:
+        channels, clones, interest = (
+            ["asec", "asec", "acs"],
+            [0, 1, 0],
+            [1_000, 780, 780],
+        )
+    ids = np.arange(len(channels)) + 1
+    person = pd.DataFrame(
+        {
+            "person_id": ids,
+            "person_household_id": ids,
+            "person_spm_unit_id": ids * 10,
+            "person_tax_unit_id": ids + 1_000,
+            "person_family_id": ids + 3_000,
+            "person_marital_unit_id": ids + 4_000,
+            "age": 40,
+            "employment_income_before_lsr": 15_500.0,
+            "taxable_interest_income": 680.0,
+            "tax_exempt_interest_income": np.where(np.array(interest) == 780, 100, 0),
+            support_channel_column("person"): channels,
+            support_clone_index_column("person"): clones,
+        }
+    )
+    if assembled:
+        person[spine_source_id_column("person")] = ids
+        person[support_source_id_column("person")] = ids
+    np.testing.assert_allclose(
+        us_snap_unit_income_ratio(_frame(_with_reported_inputs(person))),
+        (15_500 + np.array(interest)) / 16_320,
+    )
 
 
 def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
@@ -338,7 +400,6 @@ def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
             "person_marital_unit_id": np.arange(8) + 4_000,
             "is_household_head": [False, True, True, False, True, False, False, True],
             "age": [64, 65, 64, 17, 70, 8, 7, 66],
-            "is_related_to_head_or_spouse": [1, 1, 1, 1, 1, 1, 0, 1],
             "employment_income_before_lsr": [6_000, 0, 10_000, 1_000, 0, 0, 0, 0],
             "social_security_retirement": [0, 3_000, 0, 0, 8_000, 0, 0, 9_000],
         }
@@ -348,7 +409,7 @@ def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
         [
             9_000 / thresholds[10, 0],
             11_000 / thresholds[1, 1],
-            8_000 / thresholds[2, 1],
+            8_000 / thresholds[2, 2],
             9_000 / thresholds[9, 0],
         ],
     )
@@ -357,6 +418,7 @@ def test_income_sums_members_and_selects_threshold_by_head_age_and_children(
 def test_thresholds_are_the_2024_census_table() -> None:
     # Each unit's income equals its published threshold, so every ratio is 1.
     units = [
+        ([42, 70], 21_006),  # the head sets the age, not the oldest member
         ([30], 16_320),  # one person under 65
         ([70], 15_045),  # one person 65 or older
         ([30, 5], 21_621),  # two people, head under 65, one child
@@ -368,6 +430,9 @@ def test_thresholds_are_the_2024_census_table() -> None:
         ([50, *[30] * 7, 9], 69_810),  # nine people, one child
         ([45, *[9] * 9], 60_645),  # ten people, eight or more children
     ]
+    # With no household head, the first adult is the reference person.
+    headless = len(units) + 1
+    units.append(([10, 70], 21_540))
     rows = []
     for unit, (ages, threshold) in enumerate(units, start=1):
         for member, age in enumerate(ages):
@@ -378,8 +443,7 @@ def test_thresholds_are_the_2024_census_table() -> None:
                     "person_tax_unit_id": unit + 1_000,
                     "person_family_id": unit + 3_000,
                     "age": age,
-                    "is_household_head": member == 0,
-                    "is_related_to_head_or_spouse": True,
+                    "is_household_head": member == 0 and unit != headless,
                     "employment_income_before_lsr": threshold if member == 0 else 0,
                 }
             )
@@ -413,7 +477,8 @@ def test_threshold_cells_are_filled_exactly_where_a_unit_can_reach() -> None:
         "veterans_benefits",
         "age",
         "is_household_head",
-        "is_related_to_head_or_spouse",
+        "taxable_interest_income",
+        "person_support_channel",
     ],
 )
 def test_unit_income_refuses_a_missing_person_input(column) -> None:

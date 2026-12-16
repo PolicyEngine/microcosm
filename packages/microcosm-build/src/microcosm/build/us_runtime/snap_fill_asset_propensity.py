@@ -11,14 +11,17 @@ small get at least the minimum benefit (policyengine-us 2.180.7,
 ``gov.usda.snap.min_allotment.maximum_household_size``, 7 CFR 273.10(e)(2)(ii)(C)).
 Larger eligible households can receive zero, so their receipt near the limit
 understates take-up among positive-benefit units. Record their income
-gradient for comparison only. Above the common gross limit only elderly or
-disabled households, who face no gross test, are eligible, so SIPP receipt
-there mixes eligibility with take-up. That band takes the smallest of the
-three lower-income factors for its asset band. This is an assumption: take-up
-above 200% is no higher than at any lower income with the same assets.
+gradient for comparison only. At 200% of poverty or more, a household mostly
+qualifies through an elderly or disabled member or in a month with lower
+income, so SIPP receipt there mixes eligibility with take-up. That band takes
+the smallest of the three lower-income factors for its asset band. This is an
+assumption: take-up at 200% or more is no higher than at any lower income with
+the same assets.
 
 SIPP's monthly THTOTINC less members' TPTRNINC removes means-tested cash
-transfers (including SSI, TANF, GA and Veterans Pension). The frame uses
+transfers (including SSI, TANF, GA and Veterans Pension). RHPOV counts every
+household member under 18 as a child, related to the reference person or not,
+and the frame's threshold counts children the same way. The frame uses
 annual reported income, which can still include Veterans Pension within
 veterans' benefits. Assets remain at household grain, including the existing
 single-person SIPP asset imputation limitation (#1215).
@@ -34,13 +37,18 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.alimony import US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS
+from microcosm.build.us_runtime.cps_carried import TAXABLE_INTEREST_FRACTION
 from microcosm.build.us_runtime.population_structure_holdout import (
     SOCIAL_SECURITY_COMPONENTS,
 )
 from microcosm.build.us_runtime.retirement_distributions import (
     US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
 )
-from microcosm.build.us_runtime.spm_composition import spm_independence_role
+from microcosm.build.us_runtime.support_provenance import (
+    BASE_ASEC_SUPPORT_CHANNEL,
+    PERSON_SUPPORT_CHANNEL_COLUMN,
+    support_role_series,
+)
 from microcosm.calibrate.geography_constants import US_STATE_POSTAL_TO_NUMERIC_FIPS
 from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
@@ -174,8 +182,9 @@ class SnapFillAssetPropensity:
                 "the lesser of 1 and the smallest positive measured factor. "
                 "At 200% and above, each asset band takes the smallest of its "
                 "three lower-income factors. This is an assumption, because "
-                "only elderly or disabled households are eligible there, so "
-                "SIPP receipt mixes eligibility with take-up."
+                "households there mostly qualify through an elderly or disabled "
+                "member or in a month with lower income, so SIPP receipt mixes "
+                "eligibility with take-up."
             ),
             "income": (
                 "SIPP (THTOTINC - sum(TPTRNINC)) / RHPOV for December. "
@@ -327,8 +336,9 @@ def measure_snap_fill_asset_propensity(
             factors.append(floor)
         else:
             factors.append(cell.rate / rate)
-    # Above the gross limit, never rank a unit ahead of a lower-income unit
-    # with the same assets (an assumption; see the module docstring).
+    # At 200% or more, the factor is never above a lower-income factor with the
+    # same assets (an assumption; see the module docstring). The draw still
+    # varies, so some of these units rank ahead of some lower-income units.
     below = len(incomes) - 1
     factors.extend(
         min(factors[i * len(assets) + a] for i in range(below)) for a in assets
@@ -383,8 +393,8 @@ SNAP_FILL_INCOME_COLUMNS = (
 # Rows 0-8 are units of one to nine or more people with a reference person
 # under 65 (the size alone sets the row from three people up). Rows 9 and 10
 # are one and two people with a reference person aged 65 or older. Columns
-# count related children from none to eight or more. A unit cannot have as
-# many children as people, so those cells are NaN and must never be read.
+# count children from none to eight or more. A unit cannot have as many
+# children as people, so those cells are NaN and must never be read.
 _NA = math.nan
 _POVERTY_THRESHOLDS_2024 = np.array(
     [
@@ -411,7 +421,7 @@ SNAP_FILL_PERSON_INPUT_COLUMNS = (
     *SNAP_FILL_INCOME_COLUMNS,
     "age",
     "is_household_head",
-    "is_related_to_head_or_spouse",
+    PERSON_SUPPORT_CHANNEL_COLUMN,
 )
 
 
@@ -420,8 +430,11 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
 
     The household head is the reference person where present. In secondary
     SPM units use the first adult in frame order (first member if none).
-    Approximate related children by dependent minors in the SPM unit, excluding
-    unrelated minors.
+    Children are the unit's members under 18, as SIPP's RHPOV counts them.
+
+    Native ASEC rows carry only the taxable part of reported interest, a fixed
+    share, and no tax-exempt part. Add the missing part back there. Other rows
+    keep the split their own source gave them.
 
     Raises:
         ValueError: If the person table lacks any of
@@ -455,16 +468,24 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     income = np.zeros(len(person))
     for column in (*SNAP_FILL_INCOME_COLUMNS, *sources):
         income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
+    native_asec = (
+        person[PERSON_SUPPORT_CHANNEL_COLUMN].eq(BASE_ASEC_SUPPORT_CHANNEL)
+        & support_role_series(person, entity="person").eq(BASE_ASEC_SUPPORT_CHANNEL)
+    ).to_numpy(dtype=bool)
+    taxable_interest = pd.to_numeric(
+        person["taxable_interest_income"], errors="coerce"
+    ).fillna(0)
+    income += np.where(
+        native_asec, taxable_interest * (1 / TAXABLE_INTEREST_FRACTION - 1), 0
+    )
     total = np.bincount(pos, weights=income, minlength=len(units))
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(age).all():
         raise ValueError("SNAP fill needs age for every person.")
-    adult = (age >= 18) | ((age >= 15) & spm_independence_role(person)[0])
+    adult = age >= 18
     head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
-    related = person["is_related_to_head_or_spouse"].fillna(True)
-    child = ~adult & ~head & related.to_numpy(dtype=bool)
-    children = np.bincount(pos[child], minlength=len(units))
+    children = np.bincount(pos[~adult], minlength=len(units))
 
     # Within each priority level reduce ties to the first person. No sorting
     # or copying of the full person table is necessary.
