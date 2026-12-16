@@ -29,8 +29,10 @@ from microcosm.build.us_runtime.population_structure_holdout import (
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_ASSET_BAND_LABELS,
+    SNAP_FILL_ASSET_ONLY_SHAPE,
     SNAP_FILL_INCOME_BAND_LABELS,
     SNAP_FILL_INCOME_COLUMNS,
+    SNAP_FILL_JOINT_SHAPE,
     SnapFillAssetOnlyPropensity,
     SnapFillAssetPropensity,
     snap_fill_asset_propensity_from_record,
@@ -240,6 +242,15 @@ def _joint_propensity() -> SnapFillAssetPropensity:
     top = SNAP_FILL_INCOME_BAND_LABELS[-1]
     return snap_fill_asset_propensity_from_record(
         {
+            # The measurement's descriptions, which the reader keeps as text.
+            "basis": "invented joint factors for the ACS stage's tests",
+            "income": "invented",
+            "reference_december": "2022-12-01",
+            "weight": "invented",
+            "receipt": "invented",
+            "minimum_benefit_size_parameter": (
+                "gov.usda.snap.min_allotment.maximum_household_size"
+            ),
             "bands": [
                 {
                     "income_band": income,
@@ -406,6 +417,8 @@ def test_acs_units_meet_their_state_residuals_and_donor_rows_are_kept(
     assert receipt["residual_floored_states"] == []
     assert receipt["fill_propensity"] == {
         "source": SOURCE,
+        "shape": SNAP_FILL_ASSET_ONLY_SHAPE,
+        "acs_income_nulls_read_as_engine_default": None,
         "record": _propensity().record(),
     }
     assert receipt["diagnostics"]["fill_propensity"] == _propensity().record()
@@ -494,7 +507,12 @@ def test_a_joint_donor_orders_acs_units_by_their_income_and_assets() -> None:
     joint = _joint_propensity()
     targets = _targets(frame)
     result, receipt = _assign(frame, targets=targets, propensity=joint)
-    assert receipt["fill_propensity"] == {"source": SOURCE, "record": joint.record()}
+    assert receipt["fill_propensity"] == {
+        "source": SOURCE,
+        "shape": SNAP_FILL_JOINT_SHAPE,
+        "acs_income_nulls_read_as_engine_default": {},
+        "record": joint.record(),
+    }
     assert receipt["diagnostics"]["fill_propensity"] == joint.record()
 
     # Units of one asset band take different factors by income.
@@ -513,6 +531,71 @@ def test_a_joint_donor_orders_acs_units_by_their_income_and_assets() -> None:
 
     with pytest.raises(ValueError, match="person inputs"):
         _assign(_frame(), propensity=joint)
+
+
+def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
+    """An ACS person's null income input reads as zero only where the build's
+    reviewed-null register gives that column the engine default of zero, as
+    the released file holds it. Any other null is refused. Donor rows are not
+    read, so their nulls don't count."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs_person = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    earner = acs_person & person["employment_income_before_lsr"].gt(0)
+    holes = earner[earner].index[:3]
+    person.loc[holes, "employment_income_before_lsr"] = np.nan
+    person.loc[acs_person[acs_person].index[:2], "s_corp_income"] = np.nan
+    person.loc[acs_person[~acs_person].index[:4], "rental_income"] = np.nan
+    with_nulls = _with_tables(frame, person=person)
+    joint = _joint_propensity()
+
+    unreviewed = (
+        r"does not fill with zero: "
+        r"\{'employment_income_before_lsr': 3, 's_corp_income': 2\}"
+    )
+    with pytest.raises(ValueError, match=unreviewed):
+        _assign(with_nulls, propensity=joint)
+
+    reviewed = ["employment_income_before_lsr", "s_corp_income"]
+    targets = _targets(frame)
+    result, receipt = with_acs_local_snap_take_up(
+        with_nulls,
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "employment_income_before_lsr": 3,
+        "s_corp_income": 2,
+    }
+    # Read as zero: the same assignment as the frame with zeros there.
+    zeroed = person.copy()
+    zeroed.loc[holes, "employment_income_before_lsr"] = 0.0
+    zeroed.loc[acs_person[acs_person].index[:2], "s_corp_income"] = 0.0
+    expected, _ = with_acs_local_snap_take_up(
+        _with_tables(frame, person=zeroed),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert np.array_equal(
+        result.table("spm_unit")[SNAP].to_numpy(),
+        expected.table("spm_unit")[SNAP].to_numpy(),
+    )
+
+    # An asset-only donor reads no income, so it records nothing and refuses
+    # nothing.
+    _result, asset_only = _assign(with_nulls)
+    assert (
+        asset_only["fill_propensity"]["acs_income_nulls_read_as_engine_default"] is None
+    )
 
 
 def test_anchors_above_the_residual_still_take_up_and_nothing_else_does() -> None:

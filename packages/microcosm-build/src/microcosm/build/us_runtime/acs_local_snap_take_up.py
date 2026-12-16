@@ -9,9 +9,9 @@ national file assigns the flag with the ``snap_state_take_up`` stage instead
 anchored on reported receipt, drawn at a rate per state and count-calibrated
 to FNS's average-monthly households, with each unit counted by the months it
 would receive a benefit (microcosm#1713) and the fill ordered by SPM-unit
-income and household liquid assets (microcosm#1712 part 2). This stage runs that stage on the ACS
-rows, after an engine pre-pass, and owns the final value of the flag on every
-ACS SPM unit. Donor rows keep the take-up the national gave them.
+income and household liquid assets (microcosm#1712 part 2). This stage runs
+that stage on the ACS rows, after an engine pre-pass, and owns the final value
+of the flag on every ACS SPM unit. Donor rows keep the take-up the national gave them.
 
 - **Engine pre-pass.** The domain is the national stage's: an SPM unit with a
   positive share of 2024's twelve months with ``snap_if_takes_up > 0``, which
@@ -79,7 +79,7 @@ counts), and how many ACS units the stage moved from that draw.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 import numpy as np
@@ -92,6 +92,8 @@ from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SnapFillAssetOnlyPropensity,
     SnapFillAssetPropensity,
+    snap_fill_propensity_shape,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.snap_state_take_up import (
@@ -363,6 +365,37 @@ def _origin_masks(frame: Frame) -> tuple[np.ndarray, np.ndarray]:
     return units, persons
 
 
+def _acs_income_nulls(
+    frame: Frame,
+    acs_persons: np.ndarray,
+    propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
+    reviewed: Collection[str],
+) -> dict[str, int] | None:
+    """The ACS persons' nulls in what the joint income ratio reads, by column.
+
+    The ratio reads a null income input as zero and a null head flag as False.
+    That matches the released file only where the build's reviewed-null
+    register fills the column with that engine default, so any other null is
+    refused. An asset-only propensity reads no income: None.
+    """
+    if not isinstance(propensity, SnapFillAssetPropensity):
+        return None
+    person = frame.table("person")
+    columns = [*us_snap_fill_income_columns(person.columns), "is_household_head"]
+    missing = person.loc[acs_persons, columns].isna().sum()
+    nulls = {str(column): int(count) for column, count in missing.items() if count}
+    allowed = set(reviewed)
+    unreviewed = {column: n for column, n in nulls.items() if column not in allowed}
+    if unreviewed:
+        raise ValueError(
+            "ACS persons carry nulls in SNAP fill income inputs that the "
+            f"build's reviewed-null register does not fill with zero: {unreviewed}. "
+            "The joint fill would read them as zero with no reviewed default "
+            "behind it."
+        )
+    return dict(sorted(nulls.items()))
+
+
 def with_acs_local_snap_take_up(
     frame: Frame,
     *,
@@ -371,6 +404,7 @@ def with_acs_local_snap_take_up(
     benefit_month_share: SnapMonthShare,
     fill_propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
     fill_propensity_source: Mapping[str, object] | None = None,
+    reviewed_income_nulls: Collection[str] = (),
 ) -> tuple[Frame, dict[str, Any]]:
     """Assign the ACS SPM units' SNAP take-up with the national state stage.
 
@@ -399,6 +433,12 @@ def with_acs_local_snap_take_up(
             donor built before it.
         fill_propensity_source: Where the propensity was read from (a file's
             name and sha256), for the receipt.
+        reviewed_income_nulls: Person columns the joint table's income ratio
+            reads that the build's reviewed-null register fills with an engine
+            default equal to what the ratio reads for a null (zero, or False
+            for ``is_household_head``). With a joint propensity, a null on an
+            ACS person in any other such column is refused, and the receipt
+            records the nulls read as that default, by column.
 
     Returns:
         The frame with the ACS units' flags assigned, and a JSON-ready
@@ -408,7 +448,9 @@ def with_acs_local_snap_take_up(
         ValueError: If the frame is not US-schema, a tag or column is missing,
             a flag is incomplete, an ACS household or SPM unit holds a donor
             person, an ACS unit lacks what its draw key reads, the targets
-            are malformed, or the engine callable returns misaligned values.
+            are malformed, the engine callable returns misaligned values, or,
+            with a joint propensity, an ACS person carries a null income input
+            outside ``reviewed_income_nulls``.
     """
 
     if frame.schema != US_SCHEMA:
@@ -467,6 +509,9 @@ def with_acs_local_snap_take_up(
     # ACS inputs read from the frame before the engine pre-pass edits its view.
     reported, reported_present = _flags(spm_unit.loc[acs, _REPORTED])
     keys = _acs_draw_keys(frame, acs)
+    income_nulls = _acs_income_nulls(
+        frame, acs_persons, fill_propensity, reviewed_income_nulls
+    )
     propensity = us_snap_unit_fill_propensity(frame, fill_propensity)[acs]
     acs_state = state[acs]
     acs_weights = weights[acs]
@@ -613,6 +658,10 @@ def with_acs_local_snap_take_up(
             "source": None
             if fill_propensity_source is None
             else dict(fill_propensity_source),
+            # Which stored shape the donor's record had: the joint table, or
+            # the asset-only factors of a donor built before it.
+            "shape": snap_fill_propensity_shape(fill_propensity),
+            "acs_income_nulls_read_as_engine_default": income_nulls,
             "record": fill_propensity.record(),
         },
         "states": states,

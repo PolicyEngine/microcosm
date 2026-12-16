@@ -724,14 +724,28 @@ def _edited_joint(edit) -> dict:
 @pytest.mark.parametrize(
     ("edit", "match"),
     [
-        (lambda r: r.pop("income_gradients"), "incomplete or malformed"),
-        (lambda r: r.pop("reference_rate"), "incomplete or malformed"),
+        # The record's own keys pick its shape, exactly.
+        (
+            lambda r: r.pop("income_gradients"),
+            r"match neither stored shape.*missing \['income_gradients'\], extra \[\]",
+        ),
+        (lambda r: r.pop("reference_rate"), r"missing \['reference_rate'\]"),
+        (lambda r: r.update(note="x"), r"match neither.*extra \['note'\]"),
+        # Half of each shape is neither.
+        (lambda r: r.update(neutral_bands=[]), "match neither stored shape"),
+        (lambda r: r.update(bands={}), "must be lists"),
+        (lambda r: r["bands"].__setitem__(3, [1.0]), "cell 3 is not a mapping"),
+        (lambda r: r["bands"][5].update(band="under_250"), "cell 5 needs exactly"),
+        (lambda r: r["bands"][5].pop("weight"), r"cell 5 needs.*missing \['weight'\]"),
+        (lambda r: r["income_gradients"][1].update(x=1), "gradient 1 needs exactly"),
+        (
+            lambda r: r["income_gradients"][1]["one_or_two"].pop("rate"),
+            r"gradient 1's one_or_two needs exactly.*missing \['rate'\]",
+        ),
         (lambda r: r["bands"][5].update(factor="1.0"), "incomplete or malformed"),
         (lambda r: r["bands"][5].update(factor=0.0), "positive and finite"),
         (lambda r: r["bands"][5].update(donor_households=30.0), "malformed"),
         (lambda r: r["bands"][5].update(observed_receipt=True), "malformed"),
-        (lambda r: r["bands"][5].pop("weight"), "malformed"),
-        (lambda r: r["income_gradients"][1]["one_or_two"].pop("rate"), "malformed"),
         (lambda r: r.update(reference_rate="0.375"), "malformed"),
         # A cell out of place would give its factor to another cell's units.
         (
@@ -792,9 +806,15 @@ def _edited_asset_only(edit) -> dict:
 @pytest.mark.parametrize(
     ("edit", "match"),
     [
-        (lambda r: r.pop("bands"), "incomplete or malformed"),
+        (lambda r: r.pop("bands"), r"match neither.*missing \['bands'\]"),
+        (lambda r: r.pop("neutral_bands"), r"missing \['neutral_bands'\]"),
+        (lambda r: r.update(reference_rate=0.3), r"extra \['reference_rate'\]"),
         (lambda r: r.update(bands=[]), "no list of bands"),
-        (lambda r: r["bands"][2].pop("factor"), "band is incomplete"),
+        (lambda r: r["bands"][2].pop("factor"), r"band 2 needs.*missing \['factor'\]"),
+        (
+            lambda r: r["bands"][2].update(income_band="under_100"),
+            r"band 2 needs.*extra \['income_band'\]",
+        ),
         (lambda r: r["bands"][2].update(factor=0.0), "positive and finite"),
         (lambda r: r["bands"][2].update(donor_households=50.5), "integers"),
         (lambda r: r["bands"][2].update(lower=1_500.0), "starting where"),
@@ -816,6 +836,153 @@ def _edited_asset_only(edit) -> dict:
 def test_a_malformed_asset_only_record_is_refused(edit, match) -> None:
     with pytest.raises(ValueError, match=match):
         snap_fill_asset_propensity_from_record(_edited_asset_only(edit))
+
+
+# microcosm main at 7b5d0f9f33 (packages/microcosm-build/src/microcosm/build/
+# us_runtime/snap_fill_asset_propensity.py, blob d5ef04efba7e), copied with
+# ``self`` replaced by arguments: the asset-only record(), factor_for() and
+# us_snap_unit_fill_propensity(). A donor that stored this shape must give
+# its ACS units exactly the factors main gave them.
+_MAIN_EDGES = (0.0, 250.0, 1_000.0, 3_000.0, 10_000.0, 50_000.0, math.inf)
+_MAIN_LABELS = (
+    "under_250",
+    "250_to_1k",
+    "1k_to_3k",
+    "3k_to_10k",
+    "10k_to_50k",
+    "50k_plus",
+)
+
+
+def _main_record(factors, donor_households, observed, expected) -> dict:
+    return {
+        "basis": (
+            "2023 SIPP December households under 200% of poverty in states "
+            "whose BBCE has no asset test; receipt by liquid-asset band over "
+            "receipt expected at each household's income-band rate"
+        ),
+        "reference_december": "2022-12-01",
+        "state_fips": [4, 8, 53],
+        "min_households": 30,
+        "neutral_bands": ["50k_plus"],
+        "bands": [
+            {
+                "band": label,
+                "lower": _MAIN_EDGES[index],
+                "upper": (
+                    None
+                    if math.isinf(_MAIN_EDGES[index + 1])
+                    else _MAIN_EDGES[index + 1]
+                ),
+                "factor": factors[index],
+                "donor_households": donor_households[index],
+                "observed_receipt": observed[index],
+                "expected_receipt": expected[index],
+            }
+            for index, label in enumerate(_MAIN_LABELS)
+        ],
+    }
+
+
+def _main_factor_for(factors, liquid_assets: np.ndarray) -> np.ndarray:
+    values = np.nan_to_num(np.asarray(liquid_assets, dtype=np.float64), nan=0.0)
+    values = np.maximum(values, 0.0)
+    bands = np.searchsorted(_MAIN_EDGES, values, side="right") - 1
+    bands = np.clip(bands, 0, len(factors) - 1)
+    return np.asarray(factors, dtype=np.float64)[bands]
+
+
+def _main_unit_fill_propensity(frame: Frame, factors) -> np.ndarray:
+    person = frame.table("person")
+    liquid = (
+        person.loc[:, ["bank_account_assets", "stock_assets", "bond_assets"]]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .sum(axis=1)
+    )
+    by_household = liquid.groupby(person["person_household_id"].to_numpy()).sum()
+    unit_household = person.groupby("person_spm_unit_id")["person_household_id"].first()
+    spm_unit_ids = frame.table("spm_unit")["spm_unit_id"]
+    unit_liquid = (
+        unit_household.reindex(spm_unit_ids)
+        .map(by_household)
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    return _main_factor_for(factors, unit_liquid)
+
+
+def _parity_frame(rng: np.random.Generator) -> Frame:
+    """Households of one to three SPM units, each of one to four people, whose
+    liquid assets land on, just under and just over every band edge, below
+    zero, missing, and far above the top edge."""
+
+    edges = np.array([0.0, 250.0, 1_000.0, 3_000.0, 10_000.0, 50_000.0])
+    totals = np.concatenate(
+        [edges, edges + 0.01, np.maximum(edges - 0.01, 0.0), [-500.0, 2e6, 7e8]]
+    )
+    rows, person_id, unit_id = [], 0, 0
+    for household in range(1, 241):
+        total = totals[household % len(totals)]
+        members = []
+        for _ in range(rng.integers(1, 4)):
+            unit_id += 1
+            members += [unit_id] * int(rng.integers(1, 5))
+        rng.shuffle(members)
+        # One member holds the whole amount, split over the three kinds; the
+        # rest hold zero or a missing value, so the household sum is exact.
+        for index, unit in enumerate(members):
+            person_id += 1
+            if index == 0:
+                bank, stock, bond = total, 0.0, 0.0
+                if household % 3 == 1:
+                    bank, stock = 0.0, total
+                elif household % 3 == 2:
+                    bank, bond = 0.0, total
+            else:
+                bank = stock = bond = np.nan if person_id % 5 == 0 else 0.0
+            rows.append(
+                {
+                    "person_id": person_id,
+                    "person_household_id": household,
+                    "person_spm_unit_id": unit,
+                    "person_tax_unit_id": household + 1_000,
+                    "person_family_id": household + 3_000,
+                    "person_marital_unit_id": 100_000 + person_id,
+                    "age": 40,
+                    "bank_account_assets": bank,
+                    "stock_assets": stock,
+                    "bond_assets": bond,
+                }
+            )
+    return _frame(pd.DataFrame(rows))
+
+
+def test_an_asset_only_record_gives_mains_factors_exactly() -> None:
+    """An old-shape record, as main's record() wrote it, read through the new
+    reader, gives every SPM unit the factor main's own code gives it: compared
+    exactly, not within a tolerance."""
+
+    rng = np.random.default_rng(1712)
+    factors = tuple(float(value) for value in rng.uniform(0.2, 2.0, 6))
+    written = _main_record(
+        factors,
+        donor_households=(412, 97, 63, 58, 41, 12),
+        observed=tuple(float(v) for v in rng.uniform(0.1, 0.6, 6)),
+        expected=tuple(float(v) for v in rng.uniform(0.1, 0.6, 6)),
+    )
+    stored = json.loads(json.dumps(written, allow_nan=False))
+    rebuilt = snap_fill_asset_propensity_from_record(stored)
+    assert isinstance(rebuilt, SnapFillAssetOnlyPropensity)
+    assert rebuilt.record() == stored
+
+    frame = _parity_frame(rng)
+    want = _main_unit_fill_propensity(frame, factors)
+    got = us_snap_unit_fill_propensity(frame, rebuilt)
+    assert got.dtype == want.dtype == np.float64
+    assert np.array_equal(got, want)
+    # Every band is reached, so every factor is compared.
+    assert set(want.tolist()) == set(factors)
 
 
 def test_a_missing_record_is_refused() -> None:

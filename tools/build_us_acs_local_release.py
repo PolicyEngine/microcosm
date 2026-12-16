@@ -405,6 +405,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SnapFillAssetPropensity,
     snap_fill_asset_propensity_from_record,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
@@ -5387,6 +5388,38 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _snap_fill_reviewed_income_nulls(
+    summary_path: Path, *, engine=None, system=None
+) -> tuple[str, ...]:
+    """Person columns the staging register fills with what the joint SNAP
+    fill reads for a null: zero, or False for ``is_household_head``.
+
+    The fill's income ratio reads a null input that way; the released file
+    holds the engine default there only for a column the register names
+    (:func:`fill_reviewed_nulls`). A declared dataset source input is never
+    filled, so it is never listed.
+    """
+
+    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    columns = []
+    for entity, column in sorted(context.register):
+        if entity != "person" or column in context.declared:
+            continue
+        if column not in context.system.variables:
+            continue
+        value, kind = _resolve_engine_default(context.system, column)
+        if column == "is_household_head":
+            if kind == "bool" and value is False:
+                columns.append(column)
+        elif (
+            kind not in {"bool", "enum"}
+            and isinstance(value, int | float | np.integer | np.floating)
+            and value == 0
+        ):
+            columns.append(column)
+    return tuple(columns)
+
+
 def _with_local_snap_take_up(
     frame,
     *,
@@ -5421,6 +5454,13 @@ def _with_local_snap_take_up(
     """
 
     started = time.time()
+    # A joint donor's fill reads the ACS persons' income: a null there reads as
+    # zero only where the staging register fills it with that default.
+    reviewed_income_nulls = (
+        _snap_fill_reviewed_income_nulls(summary_path)
+        if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
+        else ()
+    )
     with _TakeUpEngineRuns(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
@@ -5438,6 +5478,7 @@ def _with_local_snap_take_up(
                 ),
                 fill_propensity=targets["fill_propensity"],
                 fill_propensity_source=targets["fill_propensity_source"],
+                reviewed_income_nulls=reviewed_income_nulls,
             )
         except ValueError as exc:
             raise SystemExit(

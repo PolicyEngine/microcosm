@@ -4514,6 +4514,8 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     assert call["state_targets"] is targets["state_targets"]
     assert call["fill_propensity"] is targets["fill_propensity"]
     assert call["fill_propensity_source"] == targets["fill_propensity_source"]
+    # Not a joint table, so no income is read and none of the register is.
+    assert call["reviewed_income_nulls"] == ()
     assert callable(call["benefit_month_share"])
     assert recorded["gate"] == {
         "name": "acs_local_snap_take_up_signal",
@@ -4549,6 +4551,83 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
         module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
+
+
+def test_a_joint_donor_passes_the_registers_zero_filled_income_nulls(
+    monkeypatch,
+) -> None:
+    """With a joint donor, the stage reads the staging register's reviewed
+    income nulls, so a null it reads as zero is one the released file fills
+    with zero."""
+
+    module = _load_tool_module()
+    targets = {
+        "state_targets": pd.DataFrame({"state_fips": ["06"], "target": [1.0]}),
+        "fill_propensity": _snap_fixtures()._joint_propensity(),
+        "fill_propensity_source": {"name": "us_snap_state_take_up.json"},
+    }
+    read = []
+    monkeypatch.setattr(
+        module,
+        "_snap_fill_reviewed_income_nulls",
+        lambda path: read.append(path) or ("s_corp_income",),
+    )
+    calls = []
+
+    def assign(frame, **kwargs):
+        calls.append(kwargs)
+        return frame, copy.deepcopy(_snap_stage_receipt(share=0.6))
+
+    monkeypatch.setattr(module, "with_acs_local_snap_take_up", assign)
+    monkeypatch.setattr(
+        module,
+        "acs_local_snap_take_up_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_snap_take_up_signal", passed=True
+        ),
+    )
+    module._with_local_snap_take_up(
+        "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+    )
+    assert read == [Path("s")]
+    assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
+
+
+def test_the_register_lists_person_columns_it_fills_as_the_fill_reads(
+    tmp_path,
+) -> None:
+    """A registered person column whose engine default is zero, or False for
+    the head flag, is listed; a nonzero default or an unknown column isn't."""
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        FakeEngine,
+        write_summary,
+    )
+
+    module = _load_tool_module()
+    summary = write_summary(
+        tmp_path / "summary.json",
+        {
+            "s_corp_income": 9,
+            "employment_income_before_lsr": 4,
+            "is_household_head": 2,
+            "previous_year_income_available": 9,
+            "weekly_hours_worked": 1,
+            "not_an_engine_variable": 3,
+        },
+    )
+    system = SimpleNamespace(
+        variables={
+            "s_corp_income": SimpleNamespace(default_value=0),
+            "employment_income_before_lsr": SimpleNamespace(default_value=0.0),
+            "is_household_head": SimpleNamespace(default_value=False),
+            "previous_year_income_available": SimpleNamespace(default_value=True),
+            "weekly_hours_worked": SimpleNamespace(default_value=40.0),
+        }
+    )
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, engine=FakeEngine(), system=system
+    ) == ("employment_income_before_lsr", "is_household_head", "s_corp_income")
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:

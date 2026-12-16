@@ -68,11 +68,14 @@ __all__ = [
     "SNAP_FILL_MIN_HOUSEHOLDS",
     "SNAP_FILL_INCOME_COLUMNS",
     "SNAP_FILL_PERSON_INPUT_COLUMNS",
+    "SNAP_FILL_ASSET_ONLY_SHAPE",
+    "SNAP_FILL_JOINT_SHAPE",
     "SnapFillAssetOnlyPropensity",
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
     "snap_bbce_measurement_state_fips",
     "snap_fill_asset_propensity_from_record",
+    "snap_fill_propensity_shape",
     "us_snap_fill_income_columns",
     "us_snap_unit_fill_propensity",
     "us_snap_unit_income_ratio",
@@ -305,6 +308,97 @@ def _bands(values: np.ndarray, edges: tuple[float, ...]) -> np.ndarray:
     return np.searchsorted(edges[1:-1], values, side="right")
 
 
+#: The keys of each stored record shape, exactly: the joint table's record,
+#: its cells, its income gradients and their receipts, then the asset-only
+#: record every release before the joint table wrote, and its bands. The
+#: reader refuses any other key set rather than guess which shape it meant.
+_JOINT_RECORD_KEYS = frozenset(
+    {
+        "basis",
+        "income",
+        "reference_december",
+        "weight",
+        "receipt",
+        "minimum_benefit_size_parameter",
+        "reference_rate",
+        "state_fips",
+        "min_households",
+        "bands",
+        "income_gradients",
+    }
+)
+_JOINT_CELL_KEYS = frozenset(
+    {
+        "income_band",
+        "asset_band",
+        "factor",
+        "donor_households",
+        "weight",
+        "observed_receipt",
+        "fallback",
+    }
+)
+_JOINT_GRADIENT_KEYS = frozenset(
+    {"income_band", "one_or_two", "three_or_more_comparison_only"}
+)
+_RECEIPT_KEYS = frozenset({"households", "weight", "rate"})
+_ASSET_ONLY_RECORD_KEYS = frozenset(
+    {
+        "basis",
+        "reference_december",
+        "state_fips",
+        "min_households",
+        "neutral_bands",
+        "bands",
+    }
+)
+_ASSET_ONLY_BAND_KEYS = frozenset(
+    {
+        "band",
+        "lower",
+        "upper",
+        "factor",
+        "donor_households",
+        "observed_receipt",
+        "expected_receipt",
+    }
+)
+
+#: The two shapes, as :func:`snap_fill_propensity_shape` names them.
+SNAP_FILL_JOINT_SHAPE = "joint_income_by_liquid_assets"
+SNAP_FILL_ASSET_ONLY_SHAPE = "liquid_assets_only"
+
+
+def snap_fill_propensity_shape(
+    propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
+) -> str:
+    """Which stored shape a propensity is, for a receipt that records it."""
+    if isinstance(propensity, SnapFillAssetPropensity):
+        return SNAP_FILL_JOINT_SHAPE
+    if isinstance(propensity, SnapFillAssetOnlyPropensity):
+        return SNAP_FILL_ASSET_ONLY_SHAPE
+    raise ValueError(f"{type(propensity).__name__} is not a SNAP fill propensity.")
+
+
+def _key_difference(found: set[object], keys: frozenset[str]) -> str:
+    missing = sorted(keys - found)
+    extra = sorted(str(key) for key in found - keys)
+    return f"missing {missing}, extra {extra}"
+
+
+def _exact_keys(name: str, value: object, keys: frozenset[str]) -> Mapping:
+    """``value`` as a mapping with exactly ``keys``, or a refusal naming them."""
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} is not a mapping.")
+    found = set(value)
+    if found != keys:
+        raise ValueError(
+            f"{name} needs exactly the keys {sorted(keys)}: "
+            f"{_key_difference(found, keys)}."
+        )
+    return value
+
+
 def snap_fill_asset_propensity_from_record(
     record: Mapping[str, object],
 ) -> SnapFillAssetPropensity | SnapFillAssetOnlyPropensity:
@@ -312,26 +406,34 @@ def snap_fill_asset_propensity_from_record(
 
     The ACS local lane reads the factors its donor release measured from the
     record that release's ``us_snap_state_take_up.json`` holds
-    (``fill_propensity``, microcosm#1712 part B). A record whose cells each
-    name an income band and an asset band gives the joint table; one with a
-    ``band`` per asset band, the shape releases built before the joint table
-    wrote, gives :class:`SnapFillAssetOnlyPropensity`. Either is rebuilt
-    whole from the record.
+    (``fill_propensity``, microcosm#1712 part B). The record's key set picks
+    the shape, exactly: the joint table's keys give the joint table, and the
+    keys every release before it wrote give
+    :class:`SnapFillAssetOnlyPropensity`. Each cell, band, gradient and
+    receipt must have exactly its shape's keys too. Either is rebuilt whole
+    from the record.
 
     Raises:
-        ValueError: If the record is not a mapping, a field is missing or of
-            the wrong type, or its cells do not follow the module's bands.
+        ValueError: If the record is not a mapping, its keys or a cell's,
+            band's, gradient's or receipt's keys match neither shape exactly,
+            a field has the wrong type, or its cells do not follow the
+            module's bands.
     """
     if not isinstance(record, Mapping):
         raise ValueError("The SNAP fill propensity record is not a mapping.")
-    bands = record.get("bands")
-    if (
-        isinstance(bands, list)
-        and bands
-        and all(isinstance(band, Mapping) and "income_band" in band for band in bands)
-    ):
+    found = set(record)
+    if found == _JOINT_RECORD_KEYS:
         return _joint_propensity_from_record(record)
-    return _asset_only_propensity_from_record(record)
+    if found == _ASSET_ONLY_RECORD_KEYS:
+        return _asset_only_propensity_from_record(record)
+    raise ValueError(
+        "The SNAP fill propensity record's keys "
+        f"{sorted(str(key) for key in found)} match neither stored shape. "
+        "Against the joint table's record: "
+        f"{_key_difference(found, _JOINT_RECORD_KEYS)}. "
+        "Against the asset-only record: "
+        f"{_key_difference(found, _ASSET_ONLY_RECORD_KEYS)}."
+    )
 
 
 def _number(value: object) -> float:
@@ -356,9 +458,21 @@ def _joint_propensity_from_record(
         for income in SNAP_FILL_INCOME_BAND_LABELS
         for asset in SNAP_FILL_ASSET_BAND_LABELS
     ]
+    bands = record["bands"]
+    gradients = record["income_gradients"]
+    if not isinstance(bands, list) or not isinstance(gradients, list):
+        raise ValueError(
+            "The joint SNAP fill propensity record's bands and income_gradients "
+            "must be lists."
+        )
+    for index, band in enumerate(bands):
+        _exact_keys(f"Joint SNAP fill propensity cell {index}", band, _JOINT_CELL_KEYS)
+    for index, gradient in enumerate(gradients):
+        name = f"Joint SNAP fill propensity income gradient {index}"
+        _exact_keys(name, gradient, _JOINT_GRADIENT_KEYS)
+        for key in ("one_or_two", "three_or_more_comparison_only"):
+            _exact_keys(f"{name}'s {key}", gradient[key], _RECEIPT_KEYS)
     try:
-        bands = record["bands"]
-        gradients = record["income_gradients"]
         names = [(band["income_band"], band["asset_band"]) for band in bands]
         factors = tuple(_number(band["factor"]) for band in bands)
         cells = tuple(
@@ -438,6 +552,8 @@ def _asset_only_propensity_from_record(
         or not all(isinstance(band, Mapping) for band in bands)
     ):
         raise ValueError("The SNAP fill propensity record holds no list of bands.")
+    for index, band in enumerate(bands):
+        _exact_keys(f"SNAP fill propensity band {index}", band, _ASSET_ONLY_BAND_KEYS)
     if type(min_households) is not int or not isinstance(reference_december, str):
         raise ValueError(
             "The SNAP fill propensity record's min_households or "
