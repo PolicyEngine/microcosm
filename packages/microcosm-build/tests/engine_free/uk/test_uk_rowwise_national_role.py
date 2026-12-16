@@ -81,6 +81,10 @@ from test_support.microcosm_build.uk_full_build_cli import (
     use_national_exclusion_register,
     write_national_exclusion_register,
 )
+from test_support.microcosm_build.uk_state_pension_split import (
+    split_stage_evidence,
+    without_state_pension,
+)
 
 #: The review date the national graph's targets and gates evaluate the
 #: committed registers on: the latest approval across them, so every entry
@@ -124,7 +128,8 @@ def _bound_spine(tmp_path: Path, frame) -> Path:
             }
         ],
         "stage_evidence": {
-            "was_wealth": {"stage": "was_wealth", "support_clip": {"columns": {}}}
+            "was_wealth": {"stage": "was_wealth", "support_clip": {"columns": {}}},
+            **split_stage_evidence(frame),
         },
         "artifact_pins": {"person": "a" * 64},
         "input_artifact_pins": {"was_qrf_donor": {"sha256": "b" * 64}},
@@ -155,7 +160,7 @@ def _national_inputs(monkeypatch, tmp_path: Path, *, registry=None, frame=None):
     """The synthetic national build: bound frame (``frame``, the seam's by
     default), stood-in Chronicle artifact, no engine (the register
     materialises from the frame's own columns)."""
-    frame = seam._frame() if frame is None else frame
+    frame = without_state_pension(seam._frame() if frame is None else frame)
     input_h5 = _bound_spine(tmp_path, frame)
     registry = seam._registry() if registry is None else registry
     ledger_dir = tmp_path / "ledger"

@@ -41,7 +41,11 @@ from microcosm.build.uk_runtime.geography_first_roster import (
     GEOGRAPHY_FIRST_STAGES,
     SIDECAR_GEOGRAPHY_KEYS,
 )
-from microcosm.build.uk_runtime.graph_build import UKFullBuildConfig, UKFullGraph
+from microcosm.build.uk_runtime.graph_build import (
+    SPINE_PROVENANCE_TYPE,
+    UKFullBuildConfig,
+    UKFullGraph,
+)
 from microcosm.build.uk_runtime.graph_calibration import (
     SIZE_RECEIPT_TYPE,
     UKCalibrationNodes,
@@ -89,6 +93,10 @@ from test_support.microcosm_build.uk_full_population_graph import (
     toy_geography_binding,
 )
 from test_support.microcosm_build.uk_graph_terminal import _frame
+from test_support.microcosm_build.uk_state_pension_split import (
+    split_spine_provenance,
+    without_state_pension,
+)
 from test_support.paths import paths_for
 
 PIN = "0" * 64
@@ -858,7 +866,11 @@ class Fixture(KernelBase):
         return hashlib.sha256(self.ref.encode()).hexdigest()
 
     def run(self, context):
-        return KernelResult(frame=_frame())
+        frame = without_state_pension(_frame())
+        return KernelResult(
+            frame=frame,
+            artifacts={"spine_provenance": split_spine_provenance(frame)},
+        )
 
 
 class Evidence(KernelBase):
@@ -1110,7 +1122,7 @@ def prepared(
     # synthetic build keeps its node keys; likewise the holdout opt-in.
     posture = {"release_candidate": True} if release_candidate else {}
     rotation = {"rotated_holdout": True} if rotated_holdout else {}
-    frame = _frame()
+    frame = without_state_pension(_frame())
     fixture = tmp_path / "fixture.txt"
     fixture.write_text("constant source")
     identifiers = {
@@ -1125,6 +1137,7 @@ def prepared(
         Fixture.ref,
         structural=StructuralDelta.CREATE,
         sources=("fixture",),
+        artifact_outputs=(ArtifactOutput("spine_provenance", SPINE_PROVENANCE_TYPE),),
         outputs=tuple(
             Owned(
                 e,
@@ -1258,6 +1271,9 @@ def prepared(
                 "uk.full.gates.calibrated",
                 "gate_report",
                 FULL_GATE_REPORT_TYPE,
+            ),
+            ArtifactInput(
+                "spine_provenance", root.id, "spine_provenance", SPINE_PROVENANCE_TYPE
             ),
         ),
     )

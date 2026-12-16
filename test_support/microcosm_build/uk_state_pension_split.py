@@ -1,5 +1,6 @@
 """Synthetic inputs shared by the State Pension split stage and model tests."""
 
+import json
 import warnings
 
 import numpy as np
@@ -15,6 +16,7 @@ from microcosm.build.uk_runtime.national_frame import (
 )
 from microcosm.build.uk_runtime.state_pension_split import (
     STATE_PENSION_COMPONENT_COLUMNS,
+    STATE_PENSION_SPLIT_PAIR,
     STATE_PENSION_SPLIT_TYPE,
 )
 from microcosm.build.uk_runtime.state_pension_split_stage import STAGE, TYPE
@@ -40,6 +42,25 @@ def check_split_landing(path, engine):
             frame, [TYPE, *STATE_PENSION_COMPONENT_COLUMNS], uk_time_period(frame)
         )
         np.testing.assert_array_equal(stored, answers[TYPE])
+
+
+def without_state_pension(frame):
+    """Add the split inputs of people who receive no State Pension."""
+    share, addon = STATE_PENSION_SPLIT_PAIR
+    names = pd.array(["NONE"] * frame.n("person"), dtype="string")
+    return frame.with_columns(
+        "person", **{share: 0.0, addon: 0.0, STATE_PENSION_SPLIT_TYPE: names}
+    )
+
+
+def split_stage_evidence(frame) -> dict:
+    """Stage evidence whose split receipt names the frame's data year."""
+    return {STAGE: {"data_year": int(uk_time_period(frame))}}
+
+
+def split_spine_provenance(frame) -> bytes:
+    """The spine provenance that carries :func:`split_stage_evidence`."""
+    return json.dumps({"stage_evidence": split_stage_evidence(frame)}).encode()
 
 
 def state_pension_stage():

@@ -12,10 +12,7 @@ from microcosm.build.uk_runtime.graph_terminal import (
     register_uk_terminal_kernels,
     validate_uk_export,
 )
-from microcosm.build.uk_runtime.state_pension_split import (
-    STATE_PENSION_SPLIT_PAIR,
-    STATE_PENSION_SPLIT_TYPE,
-)
+from microcosm.build.uk_runtime.state_pension_split import STATE_PENSION_SPLIT_TYPE
 from microcosm.build.uk_runtime.weight_year import (
     UK_WEIGHT_YEAR_MASS_REASON,
     uk_weight_projection_factor,
@@ -24,6 +21,10 @@ from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_graph_terminal import _frame
 from test_support.microcosm_build.uk_hierarchy_fixtures import (
     uk_fixture_hierarchy,
+)
+from test_support.microcosm_build.uk_state_pension_split import (
+    split_spine_provenance,
+    without_state_pension,
 )
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
@@ -234,7 +235,6 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
     import json
 
     from microcosm.build.uk_runtime.graph_build import SPINE_PROVENANCE_TYPE
-    from microcosm.build.uk_runtime.national_frame import uk_time_period
     from microcosm.graph import (
         ArtifactInput,
         ArtifactOutput,
@@ -262,22 +262,12 @@ def test_graph_export_continuation_reuses_numerics_and_validates_recreated_file(
         )
 
         def run(self, context):
-            evidence = {
-                "state_pension_split": {"data_year": int(uk_time_period(frame))}
-            }
             return KernelResult(
                 frame=frame,
-                artifacts={
-                    "spine_provenance": json.dumps(
-                        {"stage_evidence": evidence}
-                    ).encode()
-                },
+                artifacts={"spine_provenance": split_spine_provenance(frame)},
             )
 
-    share, addon = STATE_PENSION_SPLIT_PAIR
-    frame = _frame().with_columns(
-        "person", **{share: 0.0, addon: 0.0, STATE_PENSION_SPLIT_TYPE: "NONE"}
-    )
+    frame = without_state_pension(_frame())
     identifiers = {
         "person_id",
         "benunit_id",
