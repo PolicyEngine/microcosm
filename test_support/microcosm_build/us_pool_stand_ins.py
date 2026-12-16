@@ -634,6 +634,7 @@ def stand_ins(tool) -> dict[str, Callable]:
             batches=None,
             refusal=refuse_population_aggregates,
             tables={"targets": names},
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
         households = sub_frame.table("household")
         household_ids = households["household_id"].to_numpy()

@@ -11905,13 +11905,14 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
     configuration; the ACA runs and the county AGI pass always run in this
     process. The flag is ``object``, the loader's dtype, in a batch without
     an ACS household, where the reviewed fill fills no null, and ``bool`` in
-    one with ACS households and in every matrix chunk. The county
-    configuration's AGI pass has a batch of donor households only.
+    one with ACS households and in every matrix chunk, whose engine runs
+    are handed the configuration's ``--batch``. The county configuration's
+    AGI pass has a batch of donor households only.
     """
 
     from test_support.microcosm_build import us_pool_stand_ins as stand_ins
 
-    _fraction, workers, county, _hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
+    _fraction, workers, county, hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
     pooled_runs = (
         set()
         if workers == "serial"
@@ -11934,6 +11935,9 @@ def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
                 else "object"
             )
             assert event["dtypes"][flag] == expected, event
+            if run == stand_ins.CHUNK_ENGINE_RUN:
+                # The runs pass --batch, which equals --hh-chunk.
+                assert event["maximum_microsim_batch_size"] == hh_chunk, event
     expected_runs = set(stand_ins.MATERIALIZE_RUNS)
     if not county:
         expected_runs.discard(stand_ins.COUNTY_AGI_RUN)

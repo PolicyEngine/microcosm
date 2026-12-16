@@ -29,8 +29,11 @@ cells; donor values and any stored ACS value are kept.
   which places the unit in a CMS FPL band, and the weight of its people the
   engine counts as Marketplace enrollees where there is no credit (the
   unsubsidized pool): the fiscal lane's ACA tax-unit table. The caller
-  supplies it as a callable over a view of whole households (the builder
-  owns the simulations and their household batching). The stage calls it on
+  supplies it as a callable (:data:`AcaTaxUnitTable`) that receives a person
+  mask, the tax-unit columns to set by tax-unit ID and the target tables; it
+  builds its own view of the masked persons' whole households (the builder
+  owns the views, the simulations and their household batching). The stage
+  calls it on
   the donor households first, with their stored cells, then on the ACS
   households, where a missing cell reads its engine default (take-up
   ``True``, a ratio of ``1.0``, unsubsidized take-up ``True`` and the static

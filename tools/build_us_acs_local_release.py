@@ -4259,10 +4259,12 @@ def _acs_engine_values(
     (input-schema projection plus reviewed-null fill), then the fiscal lane's
     batched helper evaluates ``variable`` in chunks of ``hh_chunk``
     households, so the pre-pass holds one chunk's simulation at a time. The
-    view is the stage's own copy of those households, so both contract steps
-    edit it in place (the classifier of :func:`project_input_only`, without
-    its copy): the pre-pass never holds a second copy of the rows, and the
-    donor view (about 5% of persons) is freed before the ACS view is built.
+    view is the callable's own copy of those households, built for this call
+    by :func:`_take_up_engine_values`, so both contract steps edit it in
+    place (the classifier of :func:`project_input_only`, without its copy):
+    the pre-pass never holds a second copy of the rows, and each view is
+    freed when its call returns, so the donor views (about 5% of persons)
+    are gone before an ACS view is built.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -4814,9 +4816,9 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """Materialize's engine-pass contract on a pre-pass view, in place.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The view is the stage's own copy of its households,
-    so both steps edit it in place: a pre-pass never holds a second copy of
-    the rows. A column a later materialize stage assigns reads its engine
+    reviewed-null fill. The view is the take-up callable's own copy of its
+    households (:func:`take_up_engine_view`), so both steps edit it in
+    place: a pre-pass never holds a second copy of the rows. A column a later materialize stage assigns reads its engine
     default where it is still null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the

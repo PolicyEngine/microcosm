@@ -19,11 +19,14 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
 - **Engine pre-pass.** Like the donor stages, both assignments read the
   engine: SSI candidates are ``uncapped_ssi > 0`` in December 2024 and the
   Medicaid domain is ``is_medicaid_eligible``. The caller supplies both as
-  callables over a view of whole households (the builder owns the
+  callables (:data:`EngineValues`) that receive a person mask and the
+  take-up columns to set, by person ID; each builds its own view of the
+  masked persons' whole households (the builder owns the views, the
   simulations and their household batching). The stage calls them first on
   the donor households, to measure what the donor rows already deliver, then
-  on the ACS households. In the ACS view a missing take-up cell reads
-  ``True``, and the Medicaid pass sees the SSI flags just assigned, because
+  on the ACS households. In the columns handed for the ACS households a
+  missing take-up cell reads ``True``, and the Medicaid pass is handed the
+  SSI flags just assigned, because
   SSI receipt is a Medicaid eligibility category
   (``is_ssi_recipient_for_medicaid``), exactly as the fiscal lane assigns SSI
   before Medicaid. From policyengine-us 2.180.7 ``is_medicaid_eligible``
@@ -241,6 +244,18 @@ ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS: Mapping[str, tuple[str, ...]] = MappingPro
     }
 )
 
+#: The person columns the step copies for the ACS persons: their IDs and
+#: households, besides the columns it reads, but no whole person row.
+_ACS_ROW_COLUMNS: tuple[str, ...] = (
+    "person_id",
+    "person_household_id",
+    *(
+        column
+        for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["person"]
+        if column != _AGE
+    ),
+)
+
 #: An engine pre-pass over the households of the masked persons. The stage
 #: hands a boolean mask over the frame's person rows and the person columns
 #: to set on that view, each a Series indexed by ``person_id``, never a
@@ -416,7 +431,7 @@ def _donor_contribution(
     counts["medicaid_eligible_rows"] = 0
     if not donor.any():
         return {}, {}, counts
-    rows = frame.table("person").loc[donor]
+    rows = frame.table("person").loc[donor, ["person_id", _SSI, _MEDICAID]]
     ssi_flags, ssi_present, ssi_invalid = _boolean_cells(rows[_SSI])
     medicaid_flags, medicaid_present, medicaid_invalid = _boolean_cells(rows[_MEDICAID])
     incomplete = int((~ssi_present | ssi_invalid).sum()) + int(
@@ -830,7 +845,7 @@ def with_acs_local_ssi_medicaid_take_up(
         )
     bands = _age_band_values(age)
     state = _normalize_state_fips(frame.broadcast(_STATE).to_numpy())
-    rows = person.loc[acs]
+    rows = person.loc[acs, list(_ACS_ROW_COLUMNS)]
     person_ids = rows["person_id"].to_numpy()
     keys = _acs_draw_keys(household, rows)
     acs_age = age[acs]
@@ -930,7 +945,7 @@ def with_acs_local_ssi_medicaid_take_up(
         updated[_MEDICAID] = _filled(person[_MEDICAID], medicaid_missing, full_medicaid)
         result = frame.replace_tables(person=updated)
 
-    final = result.table("person").loc[acs]
+    final = result.table("person").loc[acs, [_SSI, _MEDICAID]]
     final_ssi, final_ssi_present, _ = _boolean_cells(final[_SSI])
     final_medicaid, final_medicaid_present, _ = _boolean_cells(final[_MEDICAID])
     receipt: dict[str, Any] = {
@@ -1001,12 +1016,13 @@ def acs_local_ssi_medicaid_take_up_assignment(frame: Frame) -> pd.DataFrame:
     if tag not in person or person[tag].isna().any():
         raise ValueError(f"Missing person origin tags: {tag}.")
     acs = person[tag].eq(ACS_2024_1YR_SPINE).to_numpy(dtype=bool)
-    rows = person.loc[acs]
-    columns: dict[str, np.ndarray] = {"person_id": rows["person_id"].to_numpy()}
+    columns: dict[str, np.ndarray] = {
+        "person_id": person.loc[acs, "person_id"].to_numpy()
+    }
     for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS:
-        if column not in rows:
+        if column not in person:
             raise ValueError(f"The frame has no {column}.")
-        flags, present, invalid = _boolean_cells(rows[column])
+        flags, present, invalid = _boolean_cells(person.loc[acs, column])
         if not present.all() or invalid.any():
             raise ValueError(
                 f"{column} is not a complete boolean on the ACS rows; run the "
