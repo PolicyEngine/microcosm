@@ -109,9 +109,10 @@ PINNED_REGISTERS = {
     # (e6657f2e... before). Eight measures left it when microcosm#1230 and
     # microcosm#2098 closed their gaps (c4568c3c... before), and the two
     # income tax liability measures when microcosm#2121 bound their rows to
-    # Form 1040 line 22 (7db81d21... before).
+    # Form 1040 line 22 (7db81d21... before). The net capital gains returns'
+    # entry names microcosm#2136 beside its document (e383fdd6... before).
     ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
-        "e383fdd6083cfa98f0eada88bb7812ee01bdb2bd8d3c0d19daf35aba9db0c4cd"
+        "05b000f81483658be0d9764346109652dbefbe7a8891cd29231076230b6004c4"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (

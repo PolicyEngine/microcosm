@@ -137,6 +137,10 @@ district's ACS 2024 age bands as they nest in its state's age groups (the
 ruling of 15 December 2026 on microcosm#2036): the 436 district rows' values
 and sources move, and the district pro-rata populations of ``state_cd`` with
 them. No count, receipt or population digest moves.
+The receipt digest of ``state_cd`` was measured again when the register
+entry of the net capital gains returns named microcosm#2136 beside its
+document: the scored-only receipt gives each measure's references. No
+count, registry, role or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -217,7 +221,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
             "305e08ee75da497d62c8c69e55837716ff02236fcedf03e601d070205e486576"
         ),
         "receipts_sha256": (
-            "35d56dd64d524eae479addc6a6dd1667be36a839abd0511f04a2a061fa914afa"
+            "77394f358f05523a8626d6252b31c491b5b769b5a4277d94e300735bfd38cb38"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
