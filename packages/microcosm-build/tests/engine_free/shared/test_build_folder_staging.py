@@ -452,6 +452,18 @@ def _backslash_artifact(manifest: dict, folder: Path) -> None:
     }
 
 
+def _named_artifact(manifest: dict, folder: Path, name: str) -> None:
+    """Declare an artifact by a name ``sha256sums.txt`` cannot hold."""
+    odd = folder / name
+    odd.write_text("{}")
+    manifest["artifacts"]["odd"] = {
+        "role": "diagnostics",
+        "path": name,
+        "repo_id": "policyengine/populace-us",
+        "sha256": _sha(odd.read_bytes()),
+    }
+
+
 @pytest.mark.parametrize(
     "malform",
     [
@@ -465,6 +477,8 @@ def _backslash_artifact(manifest: dict, folder: Path) -> None:
         ),
         lambda manifest, _folder: manifest["artifacts"].update(extra="not an object"),
         lambda manifest, _folder: manifest.update(artifacts=["not", "a", "mapping"]),
+        lambda manifest, folder: _named_artifact(manifest, folder, " notes.json"),
+        lambda manifest, folder: _named_artifact(manifest, folder, "two\nlines.json"),
     ],
     ids=[
         "a file in a subfolder",
@@ -473,6 +487,8 @@ def _backslash_artifact(manifest: dict, folder: Path) -> None:
         "no sha256",
         "an entry that is not an object",
         "artifacts that are not a mapping",
+        "a name starting with a space",
+        "a name with a line break",
     ],
 )
 def test_a_release_manifest_the_emitter_would_refuse_is_raised_before_any_write(
@@ -502,36 +518,57 @@ def test_a_release_manifest_the_emitter_would_refuse_is_raised_before_any_write(
     assert hub.commits == []
 
 
+def _other_build_folder(parent: Path) -> Path:
+    """A second build folder in ``parent``, with its own checksum list."""
+    other = parent / "microcosm-us-2024-local"
+    other.mkdir(parents=True)
+    (other / "release_manifest.json").write_text("{}")
+    (other / "sha256sums.txt").write_text("unchanged\n")
+    return other
+
+
 @pytest.mark.parametrize(
     "sidecar_folder",
-    ["another build folder", "a new folder under releases"],
+    [
+        "another build folder",
+        "a folder inside another build folder",
+        "another build folder outside releases",
+        "a new folder under releases",
+        "a folder inside a new folder under releases",
+    ],
 )
 def test_the_sidecar_folder_is_never_a_build_folder(
     us_national, tmp_path, sidecar_folder
 ):
-    """Sidecars written into another build folder would overwrite its
-    checksum list, and a new folder under ``releases/`` would be read as a
-    release."""
+    """Sidecars written into or below another build folder would change it
+    (overwriting its checksum list, say), and a new folder under
+    ``releases/`` would be read as a release."""
     folder, root = us_national
+    other = None
     if sidecar_folder == "another build folder":
-        other = folder.parent / "microcosm-us-2024-local"
-        other.mkdir()
-        (other / "release_manifest.json").write_text("{}")
-        (other / "sha256sums.txt").write_text("unchanged\n")
-        before = _snapshot(other)
+        other = _other_build_folder(folder.parent)
+        sidecars = other
+    elif sidecar_folder == "a folder inside another build folder":
+        other = _other_build_folder(folder.parent)
+        sidecars = other / "staged"
+    elif sidecar_folder == "another build folder outside releases":
+        other = _other_build_folder(tmp_path / "elsewhere")
+        sidecars = other
+    elif sidecar_folder == "a new folder under releases":
+        sidecars = folder.parent / "staged-sidecars"
     else:
-        other = folder.parent / "staged-sidecars"
-        before = None
+        sidecars = folder.parent / "scratch" / "sidecars"
+    before = None if other is None else _snapshot(other)
     emitter, _hub = _emitter(tmp_path)
 
     with pytest.raises(StagedDatasetError, match="build folder"):
         build_folder_staging.stage_build_folder(
-            folder, emitter=emitter, artifact_root=root, sidecar_dir=other
+            folder, emitter=emitter, artifact_root=root, sidecar_dir=sidecars
         )
 
     assert emitter.bundle_requests == []
-    if before is None:
-        assert not other.exists()
+    if other is None:
+        assert sorted(path.name for path in folder.parent.iterdir()) == [folder.name]
     else:
         assert _snapshot(other) == before
 
@@ -568,7 +605,7 @@ def test_a_release_with_no_registry_entry_is_refused_without_a_repository(
     )
     emitter, hub = _emitter(tmp_path)
 
-    with pytest.raises(ValueError, match="no entry for release"):
+    with pytest.raises(ValueError, match="no entry for release.*--repo-id"):
         build_folder_staging.stage_build_folder(
             folder, emitter=emitter, artifact_root=root
         )
@@ -692,6 +729,35 @@ def test_the_command_reports_a_problem_and_closes_its_emitter(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.startswith("error: ")
+
+
+def test_the_command_reports_a_file_system_problem_without_a_traceback(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """A sidecar folder that cannot be created (here an existing file) is an
+    ``error:`` line and exit code 1, as every other problem is."""
+    folder, root = us_national
+    blocked = tmp_path / "a-file"
+    blocked.write_text("not a folder")
+    before = _snapshot(folder)
+
+    exit_code = build_folder_staging.main(
+        [
+            str(folder),
+            "--artifact-root",
+            str(root),
+            "--sidecar-dir",
+            str(blocked),
+            "--local-only",
+        ]
+    )
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error: ")
+    assert blocked.read_text() == "not a folder"
+    assert _snapshot(folder) == before
 
 
 def test_the_command_exits_1_when_the_bundle_has_not_landed(
