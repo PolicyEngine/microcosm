@@ -47,8 +47,9 @@ def reviewed_restamps(monkeypatch):
 def no_deferred_district_measures(monkeypatch):
     """The source-column guard on its own.
 
-    Since the feed re-pin the compile defers the district SALT and PTC
-    measures it reads (microcosm#1760), which would hide the guard.
+    Since the feed re-pin the compile defers the district PTC measures it
+    reads (microcosm#1760), which would hide the guard. It deferred the
+    district SALT measures too until microcosm#1731.
     """
 
     monkeypatch.setattr(
@@ -1170,8 +1171,10 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     Since the re-pin to Chronicle 13294b93 (microcosm#1760): the feed holds no
     ty2023 copy of the tips table; the district file reads the right IRS
     columns for SALT and the premium tax credit, so the source-column guard
-    drops no fact (microcosm#1038); and the 14 deferred district measures
-    drop 436 translated district facts each."""
+    drops no fact (microcosm#1038); and each deferred district measure drops
+    436 translated district facts. Since microcosm#1731 four measures are
+    deferred (the premium tax credit and the mortgage interest paid, amounts
+    and returns), 1,744 facts; the fourteen of the re-pin dropped 6,104."""
     _, _, receipt = pinned_feed_national_state_surface
     rules = receipt["rules"]
     m_chip_ids = rules["m_chip_state_chip_enrollment"]["source_record_ids"]
@@ -1198,14 +1201,14 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
     assert rules["source_column_concept_exclusion"]["source_record_ids"] == []
     deferred = rules["deferred_district_measure"]["source_record_ids"]
     measures = fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
-    assert len(measures) == 14
+    assert len(measures) == 4
     assert {
         measure: sum(
             f".{measure}." in source_record_id for source_record_id in deferred
         )
         for measure in measures
     } == dict.fromkeys(measures, 436)
-    assert len(deferred) == 14 * 436
+    assert len(deferred) == 4 * 436
 
 
 def test_pinned_feed_national_state_surface_restores_the_fences(
@@ -1332,42 +1335,63 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     returns with taxable income), and the state, band and district rows of
     the seven quantities take the level of their Table 1.4 rows.
 
-    The FNS average monthly SNAP persons of microcosm#1850 took it to 27,392
-    (full 30585d8d26ed) and 6,405 (d6c696d8162c): its 51 state rows and its
-    US row bind, and the subset relation that
-    ``us/cross_grain_declarations.json`` declares ties the state rows to the
-    US row, as for the household rows.
+    Ten district measures left the deferred register (microcosm#1731) and
+    took it to 31,630 (full 4b31698a34db): the 4,290 district rows of wages,
+    taxable income, the child tax credit, real estate taxes and limited state
+    and local taxes (429 each) nest in their Historic Table 2 state rows.
+    national_state binds no district row and keeps 6,353 (2d3b382a0cdd).
 
-    Measured again for microcosm#1228 (the signed net-income rows): the
-    six measures change bindings and labels on 312 Historic Table 2 rows
-    in both surfaces and 2,548 district rows in full. Every value holds,
-    as do the counts of 27,392 (full c473fea63762) and 6,405
-    (national_state 660a176b4ddf).
+    The district feed (microcosm#1731) took it to 34,204 (full
+    00b5b3e501cc): the 2,574 rows of the district file's AGI classes from
+    $100,000 up (three classes in 429 districts, returns and AGI) nest in
+    the state bands. national_state keeps 6,353 (2d3b382a0cdd).
 
-    Measured again for microcosm#1539 (15 December 2026): the 962 A06500
-    and N06500 rows (2 national, 102 state and 858 district) bind Form
-    1040 line 22 as ``income_tax_after_nonrefundable_credits`` in place of
-    ``income_tax``, which changes the metadata and hierarchy of 104 rows in
-    national_state and of all 962 in full. Every value holds, as do the
-    counts of 27,392 (full 6e33ee1745a4) and 6,405 (national_state
-    f99aec47ad30).
+    The returns with itemized deductions (microcosm#1731) took it to 34,685
+    (full 9da04c4e9ef7) and 6,405 (a4f42948d4ad): the Table 2.1 row binds as
+    the national control of the 51 Historic Table 2 state rows of column
+    N04470, which take its level, and 429 district rows nest in them. The
+    Historic Table 2 US row of the column binds nothing beside it.
+
+    The merge of main with the SNAP households counted by average month
+    (microcosm#1713) moved the versions and no count: the 52 SNAP household
+    rows carry ``indicator_months``, so full is a22ca07e5e19 and
+    national_state 499c0d22b30a.
+
+    The FNS average monthly SNAP persons of microcosm#1850, merged in with
+    microcosm#1994, took it to 34,737 (full ef276eab3bd5) and 6,457
+    (62682ebfc88f): its 51 state rows and its US row bind, and the subset
+    relation that ``us/cross_grain_declarations.json`` declares ties the
+    state rows to the US row, as for the household rows.
+
+    Measured again for the merge of main with microcosm#1228 (the signed
+    net-income rows): the six measures bind their signed concepts on 312
+    Historic Table 2 rows in both surfaces and 2,548 district rows in full.
+    The counts hold: 34,737 (full 36bc9233a7d7) and 6,457 (national_state
+    3e4b17120342).
+
+    Measured again for the merge of main with microcosm#2121 (microcosm#1539):
+    the A06500 and N06500 rows bind Form 1040 line 22 as
+    ``income_tax_after_nonrefundable_credits`` in place of ``income_tax``,
+    which changes their metadata and hierarchy. Every value holds, as do the
+    counts of 34,737 (full 9e4ba7540017) and 6,457 (national_state
+    76f12da6ac4f).
 
     Measured again for microcosm#1248 (16 December 2026): aging model 1.3.0
     ages the four TY2023 Table 1.4 partnership and S corporation rows
     (income and loss of each) by net business income, the series of the
     Historic Table 2 total of the same income, in place of AGI (ruling R6).
     Those four values move; every other value holds. The model's version
-    stamp changes the metadata of 12,714 aged rows. The counts hold: 27,392
-    (full 8e2d6233eff2) and 6,405 (national_state 7fac1ed455ad)."""
+    stamp changes the metadata of every aged row. The counts hold: 34,737
+    (full f849da149439) and 6,457 (national_state cd15957e187c)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_392
+    assert len(registry.specs) == 34_737
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "8e2d6233eff2"
-    assert len(surface.specs) == 6_405
-    assert surface.version == "7fac1ed455ad"
+    assert TargetRegistry(full, country="us").version == "f849da149439"
+    assert len(surface.specs) == 6_457
+    assert surface.version == "cd15957e187c"
     chip = [
         spec
         for spec in surface.specs
@@ -1800,23 +1824,43 @@ def test_pinned_feed_eitc_child_total_rows_count_each_split_once(
 
 
 def test_pinned_feed_no_district_target_reads_an_excluded_column(
-    pinned_feed_national_state_surface,
+    pinned_feed_facts, pinned_feed_national_state_surface
 ) -> None:
-    """No congressional-district SALT or premium-tax-credit target compiles on
-    the pinned feed: every district-file fact of those measures reads a
-    listed column. Before microcosm#1038 the 488 SALT amount specs summed to
-    1.98x the national Historic Table 2 target on the full surface (A18425,
-    state and local income taxes) and 488 premium-tax-credit return specs
-    counted additional-Medicare-tax payers (N85530)."""
+    """No congressional-district target compiles from a fact that reads a
+    column of ``US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS``. Before
+    microcosm#1038 the 488 SALT amount specs summed to 1.98x the national
+    Historic Table 2 target on the full surface (A18425, state and local
+    income taxes) and 488 premium-tax-credit return specs counted
+    additional-Medicare-tax payers (N85530). Since the re-pin to Chronicle
+    13294b93 the district file reads the listed measures from their own
+    columns (A18460 and N18460, the limited deduction of Schedule A line 5e;
+    A85770 and N85770, the premium tax credit), so no fact of the pinned feed
+    is excluded by its column. The compile deferred the district rows of both
+    measures until microcosm#1731; since then the SALT rows compile, 429 of
+    each measure, and the premium tax credit's stay deferred: its state rows
+    give way to the CMS 2024 ACA rows, so they would have no parent."""
     registry, _, _ = pinned_feed_national_state_surface
-    excluded = {measure for measure, _ in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS}
+    excluded_facts = {
+        fiscal_targets._source_record_id(fact)
+        for fact in pinned_feed_facts
+        if fiscal_targets._is_source_column_concept_exclusion(fact)
+    }
     assert not [
         spec.name
+        for spec in registry.specs
+        if spec.metadata.get("ledger_source_record_id") in excluded_facts
+    ]
+    excluded = {measure for measure, _ in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS}
+    assert collections.Counter(
+        spec.metadata["source_measure_id"]
         for spec in registry.specs
         if spec.metadata.get("source_measure_id") in excluded
         and ".congressional_district_"
         in spec.metadata.get("ledger_layout_record_set_id", "")
-    ]
+    ) == {
+        "limited_state_local_taxes_amount": 429,
+        "limited_state_local_taxes_returns": 429,
+    }
     # The Historic Table 2 rows of the non-PTC excluded measures still compile
     # (stale TY2022 SOI PTC rows are superseded by CMS 2024 OEP annualized APTC
     # outlays under decision d3800 / microcosm#168/#232).
@@ -1902,8 +1946,10 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     gives the earned income credit the level of Table 2.5, and a filter of
     ``all`` no longer keys a family apart, so the two credit families compare
     with Table 2.5 and the two taxable-interest families with their Table
-    4.3 control: 72. Some quantities still carry two national rows a few
-    percent apart, so the bound is the larger of them."""
+    4.3 control: 72. Since microcosm#1731 the state family of the returns
+    with itemized deductions compares with its Table 2.1 control, at 0.9982:
+    73. Some quantities still carry two national rows a few percent apart,
+    so the bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
 
@@ -1917,7 +1963,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 72
+    assert len(compared) == 73
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -2050,11 +2096,15 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
 
     The band is two-sided. Coverage (0.92-0.99 of Historic Table 2) keeps
     every compared family above 0.85 of its national target on this feed
-    (lowest: rental and royalty income, 0.947; highest: the EITC claims,
-    0.987), so a family below that has lost rows or reads another concept;
-    each compared family must also keep its district rows. 41 of the 49
-    families have a national comparator on this surface; the rest are
-    compared under other keys or not at all. Since the re-pin to Chronicle
+    (lowest: rental and royalty income, 0.947; highest: the real estate
+    taxes amount, 0.988), so a family below that has lost rows or reads
+    another concept; each compared family must also keep its district rows.
+    51 of the 59 families have a national comparator on this surface; the
+    eight EITC families by number of children are compared under other keys
+    or not at all. Since microcosm#1731 the ten measures that left the
+    deferred register compare too, between 0.976 (the taxable income amount)
+    and 0.988 (41 of 49 before; the EITC claims were the highest, 0.987).
+    Since the re-pin to Chronicle
     13294b93 the file has no state or US rows of its own (chronicle#451), and
     its newly read measures are deferred (microcosm#1760). Since the re-pin
     to e24e290e a universe counts through the mask it implies, so the
@@ -2067,7 +2117,12 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     took one family from each count. Since fix 3 of microcosm#1760 a filter
     of ``all`` keys no family apart, so the EITC claims compare with Table
     2.5 and the two taxable-interest families with their Table 4.3 control:
-    41 of the 49."""
+    41 of the 49, and 51 of the 59 since microcosm#1731. The district file's
+    AGI classes from $100,000 up (microcosm#1731) add six families, three
+    classes of returns and of AGI, which no national row of their class
+    compares: 51 of 65. The returns with itemized deductions (microcosm#1731)
+    add one family, which compares with its Table 2.1 control at 0.984: 52
+    of 66."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -2084,7 +2139,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (49, 41)
+    assert (len(district_file), len(compared)) == (66, 52)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }
@@ -2343,6 +2398,8 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "allow_unaged_dollar_targets",
         # microcosm#1528: a fence on one record-set family, not a scale knob.
         "state_age_band_targets",
+        # microcosm#1731: likewise, the ACS S0101 district age bands.
+        "district_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
         "county_facts",
@@ -8820,6 +8877,54 @@ def test_soi_itemized_deduction_targets_require_itemizing() -> None:
     assert salt_spec.metadata["variable"] == "salt_deduction"
     assert salt_spec.metadata["measure_mode"] == "indicator_sum"
     assert salt_spec.metadata["itemized_only"] == "true"
+
+
+def test_soi_itemized_return_counts_bind_itemizers_with_deductions() -> None:
+    """The returns with itemized deductions (microcosm#1731): Historic Table 2
+    and the district file give them as column N04470, over all returns, and
+    Publication 1304 Table 2.1 as its number of returns, over returns with
+    itemized deductions. Each row counts the tax units that itemize with
+    positive itemized deductions: the variable implies the itemizer mask, and
+    so does the Table 2.1 universe."""
+
+    rows = {
+        "irs_soi.ty2023.historic_table_2.us.all.itemized_deductions_returns": (
+            "itemized_deductions_returns",
+            "irs_soi.ty2023.historic_table_2.us",
+            14_940_520,
+            "all_returns",
+        ),
+        "irs_soi.ty2023.table_2_1.itemized_all_returns.all.itemized_return_count": (
+            "itemized_return_count",
+            "irs_soi.ty2023.table_2_1.itemized_all_returns",
+            15_106_257,
+            "itemized_returns",
+        ),
+    }
+    for source_record_id, (measure_id, record_set_id, value, universe) in rows.items():
+        registry = compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                _dynamic_ledger_fact(
+                    source_record_id=source_record_id,
+                    source_name="irs_soi",
+                    measure_id=measure_id,
+                    value=value,
+                    period_value=2023,
+                    dimensions={"income_range": "all", "filing_status": "all"},
+                    layout_record_set_id=record_set_id,
+                ),
+            ],
+            allow_unaged_dollar_targets=True,
+        )
+        spec = {spec.name: spec for spec in registry.specs}[source_record_id]
+        assert spec.family == "irs_soi"
+        assert spec.metadata["source_variable"] == (
+            "itemized_taxable_income_deductions"
+        )
+        assert spec.metadata["measure_mode"] == "indicator_sum"
+        assert spec.metadata["itemized_only"] == "true"
+        assert spec.metadata["soi_return_universe"] == universe
 
 
 def test_soi_table_2_1_mortgage_targets_bind_capped_deductible_concept() -> None:

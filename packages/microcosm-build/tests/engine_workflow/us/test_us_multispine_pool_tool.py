@@ -418,7 +418,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1973's local ssa clause moves it again.
             # microcosm#2040's positive_probability in microcosm.fit.qrf moves
             # it again through the module's attested bytes; no draw changes.
-            "spec_sha256": '4f6b385473181424d87f0ed008ec6199a60fac262b0d1d24deb065d1b0807caa',
+            "spec_sha256": 'f23ad56ee2477b511af9f8b3f06ea19a1ee542beb69333f7549bceb9bc44dc57',
         },
     }
 

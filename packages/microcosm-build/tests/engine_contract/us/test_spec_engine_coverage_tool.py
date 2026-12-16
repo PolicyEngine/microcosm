@@ -82,22 +82,22 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert_coverage_complete(coverage_report)
     assert coverage_report["status"] == "pass"
     fields = coverage_report["field_usage"]
-    assert fields["configuration_field_count"] == 52369
-    assert fields["authored_normative_field_count"] == 33430
+    assert fields["configuration_field_count"] == 52383
+    assert fields["authored_normative_field_count"] == 33444
     assert fields["resolved_binding_field_count"] == 18939
-    assert fields["consumed_field_count"] == 52369
+    assert fields["consumed_field_count"] == 52383
     assert fields["unused_field_count"] == 0
     assert fields["multiple_primary_use_field_count"] == 0
     assert fields["claim_count"] == 49
     assert fields["mode_counts"] == {
         "legacy_behavior": 23680,
         "compiler_semantic": 27975,
-        "front_end_validation": 610,
+        "front_end_validation": 624,
         "identity_only": 104,
     }
     assert fields["generation0_effect_counts"] == {
         "legacy_behavior": 48467,
-        "no_generation0_effect": 3902,
+        "no_generation0_effect": 3916,
     }
 
     inventory = coverage_report["inventory_coverage"]
