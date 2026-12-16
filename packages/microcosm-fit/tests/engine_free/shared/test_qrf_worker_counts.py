@@ -13,11 +13,10 @@ Each run records the thread pool the draw used, so a draw that silently ran
 on one thread fails, and the ``n_jobs`` each forest was configured with.
 
 Forests with a leaf-size cap (``max_samples_leaf``) keep a seeded subsample of
-each larger leaf, taken with Python's global :mod:`random`: for each tree in
-turn, the fit seeds it with the tree's seed and shuffles that tree's leaves.
-Their tests also record that every leaf was subsampled, on the thread that
-called the fit, and show that keeping other samples changes the draw, so equal
-bytes are not vacuous.
+each larger leaf: for each tree, the fit makes a :class:`random.Random` from the
+tree's seed and shuffles that tree's leaves with it. Their tests also record
+that every leaf was subsampled with its own tree's generator, and show that
+keeping other samples changes the draw, so equal bytes are not vacuous.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ import collections
 import functools
 import os
 import random
-import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -513,50 +511,38 @@ def _capped_leaf_fit_and_draw(
 ) -> tuple[dict[str, np.ndarray], list[int]]:
     """Fit and draw one capped-leaf case, recording the leaf-subsample calls.
 
-    For each tree in turn, the fit seeds the global :mod:`random` once with the
-    tree's seed, then subsamples each leaf longer than the cap by calling
-    :func:`random.shuffle` on the leaf's sample list and keeping the first
-    ``cap`` entries, so each leaf's shuffle continues the random stream the
-    previous one left. The fit runs with both functions wrapped, and the run
-    fails unless:
+    For each tree, the fit makes one :class:`random.Random` seeded with the
+    tree's seed, then subsamples each leaf longer than the cap by calling that
+    generator's ``shuffle`` on the leaf's sample list and keeping the first
+    ``cap`` entries. The fit runs with :class:`random.Random` replaced by a
+    subclass that records each generator's seed and shuffles, and the run fails
+    unless each tree made exactly one generator, from its own seed, and
+    shuffled every one of its leaves with it. So every leaf was subsampled, and
+    no tree's subsample depends on another tree's or on the order the trees
+    were handled in. Generators made without a seed (by other code that runs
+    during the fit) are not counted.
 
-    - each tree was seeded once with its own seed, and that seed was followed
-      by exactly one shuffle per leaf of that tree before the next seed. So
-      every leaf was subsampled and no tree's shuffles were mixed into another
-      tree's; the order of the trees is not checked, since it changes nothing;
-    - every call ran on the thread that called the fit. Worker threads sharing
-      the global :mod:`random` could interleave the trees' calls, and in these
-      small fixtures a tree's calls usually finish before a thread switch, so
-      the recorded seeds and shuffles alone would rarely show it.
-
-    With ``keep_other_samples`` the shuffle wrapper also reverses each shuffled
-    list, so the fit keeps a different subsample.
+    With ``keep_other_samples`` each recorded shuffle also reverses the list,
+    so the fit keeps a different subsample.
     """
-    # [seed, shuffles made after that seed and before the next one], in call
-    # order. A shuffle before any seed is recorded under the seed ``None``.
-    shuffles_after_each_seed: list[list] = []
-    subsample_threads: set[int] = set()
-    original_seed = random.seed
-    original_shuffle = random.shuffle
+    seeded_generators: list[random.Random] = []
 
-    def recording_seed(seed_value, *args, **kwargs) -> None:
-        original_seed(seed_value, *args, **kwargs)
-        shuffles_after_each_seed.append([seed_value, 0])
-        subsample_threads.add(threading.get_ident())
+    class _RecordingRandom(random.Random):
+        def __init__(self, seed_value=None) -> None:
+            self.tree_seed = seed_value
+            self.shuffle_count = 0
+            super().__init__(seed_value)
+            if seed_value is not None:
+                seeded_generators.append(self)
 
-    def recording_shuffle(samples, *args, **kwargs) -> None:
-        original_shuffle(samples, *args, **kwargs)
-        if keep_other_samples:
-            samples[:] = samples[::-1]
-        if not shuffles_after_each_seed:
-            shuffles_after_each_seed.append([None, 0])
-        shuffles_after_each_seed[-1][1] += 1
-        subsample_threads.add(threading.get_ident())
+        def shuffle(self, samples, *args, **kwargs) -> None:
+            super().shuffle(samples, *args, **kwargs)
+            if keep_other_samples:
+                samples[:] = samples[::-1]
+            self.shuffle_count += 1
 
-    fitting_thread = threading.get_ident()
     with pytest.MonkeyPatch.context() as fit_patch:
-        fit_patch.setattr(random, "seed", recording_seed)
-        fit_patch.setattr(random, "shuffle", recording_shuffle)
+        fit_patch.setattr(random, "Random", _RecordingRandom)
         fitted = QRF(
             n_estimators=N_ESTIMATORS,
             seed=47,
@@ -574,15 +560,12 @@ def _capped_leaf_fit_and_draw(
         for tree in forest.model.estimators_
     )
     recorded_seed_and_shuffle_counts = collections.Counter(
-        (seed_value, shuffle_count)
-        for seed_value, shuffle_count in shuffles_after_each_seed
+        (generator.tree_seed, generator.shuffle_count)
+        for generator in seeded_generators
     )
     assert recorded_seed_and_shuffle_counts == seed_and_leaf_count_per_tree, (
-        "the leaf subsample did not seed each tree once and then shuffle each "
-        "of that tree's leaves before seeding another tree"
-    )
-    assert subsample_threads == {fitting_thread}, (
-        "the leaf subsample ran on another thread than the one that called the fit"
+        "the leaf subsample did not make one generator from each tree's seed "
+        "and shuffle every one of that tree's leaves with it"
     )
     draws = fitted.predict(case.recipients)
     return (

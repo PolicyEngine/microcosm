@@ -169,10 +169,11 @@ pinned digest.
 
 The US annual builder can compare each year's weight growth with CBO's
 January 2026 file, pinned by its SHA-256, and does so only when the build is
-given that file (`--vintage-cbo-csv`, or under the CBO source a `--cbo-csv`
-with that digest). A default build (the SSA source, no `--vintage-cbo-csv`)
-makes no comparison: each receipt records `compared: false`, with the
-reason. See [the annual guide](us-annual-static-aging.md).
+given that file: from a PolicyEngine/chronicle checkout (`--chronicle-root`,
+the guide's standard build), as `--vintage-cbo-csv`, or under the CBO source
+as a `--cbo-csv` with that digest. A build given none of them makes no
+comparison: each receipt records `compared: false`, with the reason. See
+[the annual guide](us-annual-static-aging.md).
 
 ## Bounds
 

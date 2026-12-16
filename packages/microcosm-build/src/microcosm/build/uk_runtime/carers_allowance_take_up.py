@@ -16,7 +16,10 @@ limit alone keeps from the allowance at the survey year: a person whose
 cares for a severely disabled person, who reports no Carer's Allowance, and whom
 ``is_gainfully_employed_for_carers_allowance`` holds gainfully employed at the
 survey year (the 2024-25 limit of £151 a week; the engine reads a year's
-parameters at 30 April). Such a person claims at the take-up contract's
+parameters at 30 April). In a spine that pools FRS years every row's earnings
+are in the anchor year's money by then (``frs_year_aging``), so the anchor
+year's limit tests every row alike (microcosm#1765). Such a person claims at
+the take-up contract's
 ``carers_allowance_newly_entitled`` rate, on an identity-keyed uniform placed
 by weight within strata (below):
 

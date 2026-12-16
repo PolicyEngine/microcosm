@@ -546,20 +546,60 @@ programs:
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 4
+      operation_index: 6
+      operation_id: derive_aca_price_response_inputs
+  - kind: assignment
+    kernel: kernel:marketplace_assignment
+    source_operation_ref:
+      stage: aca_marketplace_inputs
+      operation_index: 7
       operation_id: compute_ratio
   - kind: assignment
     kernel: kernel:marketplace_assignment
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 5
+      operation_index: 8
       operation_id: support_clip
   - kind: count_calibration
     kernel: kernel:count_calibration
     source_operation_ref:
       stage: aca_marketplace_inputs
-      operation_index: 6
+      operation_index: 9
       operation_id: calibrate_binary_assignment
+  final_owner_stage: aca_marketplace_inputs
+- id: aca_unsubsidized
+  variable: takes_up_unsubsidized_aca_marketplace
+  ownership: modeled
+  documentation:
+    consumed_via: enrolls_in_aca_marketplace and person_receives_aca
+    scope_owner: aca_marketplace_inputs source stage (policyengine-us 2.180.7 PR A2 unsubsidized Marketplace
+      take-up)
+    notes: Decouples full-price unsubsidized Marketplace enrollment from subsidized PTC take-up so off-domain
+      $0-PTC tax units are not billed full unsubsidized SLCSP in marketplace_net_premium while preserving
+      exact CMS 2024 OEP unsubsidized plan selections (1,702,461). Enforces monotonicity takes_up_aca_if_eligible
+      |= takes_up_unsubsidized_aca_marketplace without perturbing on-domain 2024 APTC recipients.
+  pipeline:
+  - kind: assignment
+    kernel: kernel:binary_assignment
+    source_operation_ref:
+      stage: aca_marketplace_inputs
+      operation_index: 4
+      operation_id: assign_binary_from_rate
+  - kind: count_calibration
+    kernel: kernel:count_calibration
+    source_operation_ref:
+      stage: aca_marketplace_inputs
+      operation_index: 5
+      operation_id: calibrate_binary_assignment
+    rate_review:
+      status: no_administrative_rate_exists
+    calibration_review:
+      fact_family: cms_aca.oep2024.state_marketplace.*.unsubsidized_consumers (qhp_consumers - aptc_consumers
+        from pinned cms_aca_oep_2024_fpl_bands.json)
+      semantics: CMS 2024 OEP State-Level Public Use File unsubsidized QHP plan selections (QHP_Cnsmr
+        - APTC_Cnsmr = 1,702,461 nationally across 51 jurisdictions), anchored on ASEC NOW_MRKUN == 1
+        reporters over is_aca_marketplace_enrollee & ~(aca_ptc_before_filing_gate > 0) and calibrated
+        per state within aca_marketplace_inputs.
   final_owner_stage: aca_marketplace_inputs
 - id: ca_premium_subsidy
   variable: takes_up_ca_premium_subsidy_if_eligible
@@ -618,6 +658,38 @@ programs:
       rate_review:
         status: no_source
   final_owner_stage: policyengine_us_default
+- id: nm_puente_health
+  variable: takes_up_nm_puente_health_if_eligible
+  ownership: engine
+  documentation:
+    consumed_via: assigned_nm_puente_health_premium_assistance
+    notes: PolicyEngine-US 2.180.7 computes takes_up_nm_puente_health_if_eligible via a formula delegating
+      to effective_takes_up_aca. Microcosm must not seed it.
+  pipeline:
+  - kind: engine_default
+    operation_id: legacy_seeded_input_default
+    kernel: kernel:engine_default
+    debt:
+      populace_treatment: model_simulated
+      rate_review:
+        status: model_simulated_delegates_to_effective_takes_up_aca
+  final_owner_stage: policyengine_us_default
+- id: ri_rimap
+  variable: takes_up_ri_rimap_if_eligible
+  ownership: engine
+  documentation:
+    consumed_via: assigned_ri_rimap
+    notes: PolicyEngine-US 2.180.7 computes takes_up_ri_rimap_if_eligible via a formula delegating to
+      effective_takes_up_aca. Microcosm must not seed it.
+  pipeline:
+  - kind: engine_default
+    operation_id: legacy_seeded_input_default
+    kernel: kernel:engine_default
+    debt:
+      populace_treatment: model_simulated
+      rate_review:
+        status: model_simulated_delegates_to_effective_takes_up_aca
+  final_owner_stage: policyengine_us_default
 - id: ak_permanent_fund_dividend
   variable: takes_up_ak_permanent_fund_dividend_if_eligible
   ownership: engine
@@ -647,8 +719,8 @@ legacy_contract_metadata:
     #312.'
   asserted_engine:
     package: policyengine-us
-    constraint: '>=2.145.3,<3'
-    inventory_built_against: 2.145.3
+    constraint: '>=2.180.7,<3'
+    inventory_built_against: 2.180.7
     note: engine_class, entity, value_type, and default below are asserted against the installed engine
       by test. inventory_built_against records the version the curated treatments were reviewed against;
       the pin constraint is the contract the build honors.

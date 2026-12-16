@@ -350,3 +350,91 @@ def test_restricting_keeps_the_filters_that_restrict() -> None:
 
     filters = {"band": "low", "status": "All", "age": None, "sex": "", "n": 0}
     assert restricting(filters) == {"band": "low", "n": 0}
+
+
+def _column(spec: TargetSpec) -> tuple[tuple[str, str], ...] | None:
+    """A country's own cell: what is counted, where and when, with no
+    universe, as a materializer that applies no universe builds it. A spec of
+    the third level has no such cell."""
+
+    metadata = spec.metadata
+    if metadata["ledger_geography_level"] == "level2":
+        return None
+    band = metadata.get("ledger_filter_band", "")
+    return (
+        ("concept", metadata["ledger_measure_concept"]),
+        ("where", metadata["ledger_geography_id"]),
+        ("band", "" if restricts_nothing(band) else band),
+        ("period", str(spec.period)),
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(bindings=_bindings, noise=st.integers(0, 3))
+# Two universes of one quantity that a country's cell does not read, with
+# two values: one conflict (fix 1 of the quantities bound twice,
+# microcosm#1760).
+@example(
+    bindings=[
+        (0, 0, 0, None, 0, "domain", 2024, 0, 1.0),
+        (0, 0, 0, None, 1, "domain", 2024, 1, 2.0),
+    ],
+    noise=0,
+)
+# The same with one value: one target, as Tables 1.2 and 2.1 give one
+# itemized total (fix 4).
+@example(
+    bindings=[
+        (0, 0, 0, None, 0, "domain", 2024, 1, 1.0),
+        (0, 0, 0, None, 1, "both", 2024, 0, 1.0),
+    ],
+    noise=0,
+)
+# A spec with no cell of the country's is not read.
+@example(
+    bindings=[
+        (2, 0, 0, None, 0, "domain", 2024, 0, 1.0),
+        (2, 0, 0, None, 0, "domain", 2024, 1, 2.0),
+    ],
+    noise=0,
+)
+def test_a_country_may_pass_the_cell_it_reads(bindings, noise) -> None:
+    """The rule runs on the cell that a country passes (``cell``): targets of
+    one such cell with two values refuse, and targets of one value are one
+    target, the one of the smallest fact id. A spec with no such cell stays
+    as it is."""
+
+    specs = [
+        _spec(binding, noise=noise + index) for index, binding in enumerate(bindings)
+    ]
+    by_cell: dict[tuple, list[TargetSpec]] = {}
+    for binding, spec in zip(bindings, specs, strict=True):
+        level, place, quantity, band, _universe, _written, period, _s, _v = binding
+        if level == 2:
+            continue
+        band = None if band is not None and band.lower() == "all" else band
+        by_cell.setdefault((level, place, quantity, band, period), []).append(spec)
+    conflicting = [
+        cell for cell, members in by_cell.items() if len({s.value for s in members}) > 1
+    ]
+
+    assert len(ledger_cell_conflicts(specs, cell=_column)) == len(conflicting)
+    if conflicting:
+        with pytest.raises(
+            LedgerCellConflictError, match=f"^{len(conflicting)} calibration cell"
+        ):
+            one_target_per_ledger_cell(specs, cell=_column)
+        return
+    kept = {spec.name for spec in one_target_per_ledger_cell(specs, cell=_column)}
+    expected = {
+        spec.name
+        for spec in specs
+        if spec.metadata["ledger_geography_level"] == "level2"
+    } | {
+        min(
+            members,
+            key=lambda s: (s.metadata["ledger_source_record_id"], s.name),
+        ).name
+        for members in by_cell.values()
+    }
+    assert kept == expected

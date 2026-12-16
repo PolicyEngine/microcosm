@@ -10,13 +10,19 @@ decides which SOI specs it keeps.
 | `--soi-mode` | What it keeps | Status |
 |---|---|---|
 | `state` | State-level `irs_soi` specs at `ledger_geography_level == "state"` whose `ledger_layout_record_set_spec_id` is not a congressional-district file, of any `target_role` | Default |
-| `totals` | State-level `irs_soi` specs whose `target_role` is not `soi_fiscal_distribution` | Explicit opt-in |
 | `full` | Every state-level `irs_soi` spec; since microcosm#1760 the congressional-district file's district rows nest in the Historic Table 2 state row, as in `state_cd` | Explicit opt-in |
 | `state_cd` | `state`, plus the congressional-district file's district rows, each nested in its Historic Table 2 state row so that every state concept has one vintage (see [The `state_cd` surface](#the-state_cd-surface)) | Explicit opt-in |
 
 Every mode now materializes into a sparse target matrix (see
 [Target matrix storage](#target-matrix-storage)), so the surface size is no
 longer bounded by a dense households x targets matrix.
+
+There is no `totals` mode since microcosm#1994. It kept the state-level
+`irs_soi` specs whose `target_role` is not `soi_fiscal_distribution`, and
+after microcosm#1720 none was left (see [What `totals`
+contained](#what-totals-contained)). The tool refuses `--soi-mode totals`,
+and packaging refuses a checkpoint whose materialize stage recorded it. The
+measurements below keep its column as a record.
 
 "State-level" means the spec's metadata carries `state_fips`, which the
 congressional-district SOI rows also carry. The rule lives in
@@ -43,7 +49,7 @@ TY2023 congressional-district SOI file and no mode reproduced the historical
 contract until `state`.
 
 Max chose `state` as the default on 2026-09-22, after the measurements below
-showed that `totals` carries no state AGI, income-tax or EITC total and that
+showed that `totals` carried no state AGI, income-tax or EITC total and that
 `full` does not fit one 128 GB machine. It is the only surface that keeps the
 state income targets and fits, and it lets a new local build be scored against
 the published Build O on the same targets. Before that day the default was
@@ -117,27 +123,69 @@ surface](#what-stays-off-the-surface)):
 
 **Re-measured 9 December 2026 on the same feed** (sha256 `2e880fd3…`),
 after microcosm#1720: the ACS local compile no longer passes
-`supersede_stale_soi_ptc_with_cms_aca=False`, so the CMS 2024 ACA rows
+`supersede_stale_soi_ptc_with_cms_aca=False` (microcosm#1994 then removed
+the argument), so the CMS 2024 ACA rows
 supersede the 102 state premium tax credit rows (TY2022, returns and
 amounts), as in the national build (decision d3800, microcosm#1905). The
 stage that draws ACA take-up meets the CMS 2024 APTC recipients, and the
 TY2022 return counts, which are never aged, would pull the takers' weights
-back toward 2022 enrollment. The local families have no `cms_aca` yet
-(microcosm#1994), so no mode fits a state ACA row, and `totals` keeps no SOI
-row:
+back toward 2022 enrollment. The local families then had no `cms_aca`, so
+no mode fit a state ACA row (microcosm#1994 added the `aca` family, below),
+and `totals` kept no SOI row:
 
 | Family | `state` | `totals` | `full` |
 |---|---:|---:|---:|
 | `irs_soi` | 4,329 | 0 | 25,208 |
 | **Admin specs** | **4,482** | **153** | **25,361** |
 
+**Since microcosm#1731** ten of the fourteen deferred district measures
+compile: wages, taxable income, the child tax credit, real estate taxes and
+limited state and local taxes, returns and amounts. Their state rows were
+targets already, and their district rows nest in them in `full` and
+`state_cd`, as every district row does. The district rows of wages are scored
+only, in `state_cd` ([Scored-only district
+measures](#scored-only-district-measures)). The premium tax credit and the
+district file's mortgage interest stay deferred ([What stays off the
+surface](#what-stays-off-the-surface)).
+
+**Since microcosm#1731** the returns with itemized deductions (IRS column
+N04470) compile too: their 51 Historic Table 2 state rows join every mode
+with state rows, under the Table 2.1 count of the returns with itemized
+deductions, and their 429 district rows nest in them in `full` and
+`state_cd`, where they train ([US target nesting](us-target-nesting.md),
+"Returns with itemized deductions under Table 2.1").
+
 **Since microcosm#1528** the `age` family is in `--families` by default, and
 the pinned feed's scope lists the Census Vintage 2025 state age rows (816
 rows, at the same Chronicle commit). With the family `state` calibrates to
-5,734 targets: the 765 Census Vintage 2025 state age groups join the 4,482
-admin specs, and the 487 population marginals take Census Vintage 2025 levels
-([the state age groups note](us-acs-local-state-age.md)). With
-`--families snap,medicaid,soi` the counts above are unchanged.
+5,989 targets on the pinned feed: the 765 Census Vintage 2025 state age
+groups join the 4,737 admin specs and the 487 population marginals, which are
+at Census Vintage 2025 levels with or without the family (decision 4 of
+microcosm#1760; [the state age groups note](us-acs-local-state-age.md)). On
+the 4,482 admin specs of the last table that was 5,734. The 255 rows since
+are the filer count's 51 state rows, the 102 that tax year 2023 adds by
+splitting the top band of taxable interest at $1 million (both
+microcosm#1760), and the 51 state rows each of the SNAP persons
+(microcosm#1850) and of the returns with itemized deductions
+(microcosm#1731). With `--families snap,medicaid,soi` the counts above are
+unchanged.
+
+**Since microcosm#1994** the `aca` family is in `--families` by default too.
+Its clause keeps the 51 state CMS 2024 Marketplace APTC recipient rows
+(`cms_aca.oep2024.state_marketplace.<state>.aptc_recipients`): the counts
+that the ACS ACA take-up stage (`acs_local_aca_take_up`) aims at before the
+solve, so the solve targets them too instead of being free to move the
+takers' weights away from them. The rows come after the age groups:
+before the population rows, and in `state_county` before the county rows. On the pinned feed (Chronicle `00151520`), with the SNAP
+persons rows of microcosm#1850 (below), the default families give `state`
+6,040 targets (5,553 compiled and the 487 population marginals), and
+`full` and `state_cd` 41,681 compiled (measured 11 December 2026). The
+compile's derived state outlays and the Marketplace
+enrollment rows stay with the national build. With
+`--families snap,medicaid,soi,age` the counts of the paragraph above are
+unchanged. The same change removed `totals`: with no SOI row it fitted SNAP,
+Medicaid, the age groups and the ACA rows, the rows of `state` with
+`--families snap,medicaid,age,aca`.
 
 The rest of this section describes the 2026-09-22 measurement.
 
@@ -162,19 +210,20 @@ It holds no congressional-district SOI row and no row from the TY2023
 congressional-district file. The feed-gated test
 `test_pinned_feed_soi_surfaces_match_their_contracts` pins these counts.
 
-### What `totals` contains, and what it does not
+### What `totals` contained
 
-All 607 SOI specs that `totals` kept on 2026-09-22 are ACA premium tax credit
+All 607 SOI specs that `totals` kept on 2026-09-22 were ACA premium tax credit
 measures (547 returns, 60 amounts), 454 of them at congressional-district
-geography. Since microcosm#1038 it keeps 120 (60 returns and 60 amounts,
+geography. After microcosm#1038 it kept 120 (60 returns and 60 amounts,
 all Historic Table 2: the 51 states and the 9 at-large district copies), 18
 of them at district geography: the 487 district-file return rows read
 N85530, additional Medicare tax, not the premium tax credit.
 `_soi_target_role` in `us_runtime/fiscal_targets.py` gives named roles only to
 country-level all-income-range facts, the all-income-range PTC measures and
 the W-2 tip items; every other SOI fact gets `soi_fiscal_distribution`,
-whether or not it is an AGI band. **`totals` therefore carries no state or
-district AGI, income-tax or EITC total.**
+whether or not it is an AGI band. **`totals` therefore carried no state or
+district AGI, income-tax or EITC total.** After microcosm#1720 it carried no
+SOI row at all, and microcosm#1994 removed it.
 
 ### What `full` adds
 
@@ -218,24 +267,30 @@ storage](#target-matrix-storage) replaces this.
 ## The `state_cd` surface
 
 `state_cd` binds district-level SOI targets. It is the `state` surface plus
-the district rows of the TY2022 SOI congressional-district file (`22incd.csv`,
-record set `irs_soi.ty2022.congressional_district_2022.all_returns`), each
-nested in its Historic Table 2 state row, so that every state concept has one
-vintage. The rule is `us_acs_local_cd_surface.state_cd_soi_surface`. Since
-microcosm#1760 that function calls
-`us_runtime.target_nesting.district_soi_surface`: the shared cross-grain
-operator divides each state row among its district rows, with the choices
-below declared in `us/cross_grain_declarations.json`. `full` nests its
-district rows by the same rule. See [US target nesting](us-target-nesting.md).
+the district rows of the TY2023 SOI congressional-district file (`23incd.csv`,
+record set `irs_soi.ty2023.congressional_district_2023.all_returns`, on the
+118th Congress's plan; the TY2022 file `22incd.csv` until 8 December 2026),
+each nested in its Historic Table 2 state row, so that every state concept has one
+vintage. The compile nests the district rows before any mode selects
+(`us_runtime.target_nesting.nest_soi_levels`, microcosm#1760): in one call
+with the national-to-state pass, the shared cross-grain operator divides each
+state row among its district rows, with the choices below declared in
+`us/cross_grain_declarations.json`. `state_cd` and `full` select those rows,
+and national `full` binds the same district rows. Until that change the
+local tool ran the district tier at selection
+(`us_acs_local_cd_surface.state_cd_soi_surface`), and national `full` bound
+the district rows as the file gave them. See [US target
+nesting](us-target-nesting.md).
 
 ### One vintage per state concept
 
 Since the 2026-11-30 re-pin (Chronicle `13294b93`, PolicyEngine/chronicle#451)
 the district file carries district rows only: it has no `<st>_total` row.
-Historic Table 2 carries the state row of each of the 49 district measures
-that the surface binds. `state_cd` keeps **Historic Table 2 as the single
-vintage of every state concept**, and uses the district file only for each
-district's **share** of its state:
+Historic Table 2 carries the state row of each of the 60 district measures
+that the surface binds (49 before microcosm#1731, and 59 before the returns
+with itemized deductions). `state_cd` keeps
+**Historic Table 2 as the single vintage of every state concept**, and uses
+the district file only for each district's **share** of its state:
 
 ```
 district target = Historic Table 2 state total
@@ -248,38 +303,66 @@ Why Historic Table 2:
   2026-09-23 run), so a `state_cd` build is comparable to them state by state.
 - **The district file's level in a state is off in ways the shares are not.**
   Its taxable-interest rows are not rebased to Table 4.3 (Historic Table 2's
-  are; the rebase factor here is about 2.40). A within-state share is
-  unaffected by a level factor common to the state.
+  are). A within-state share is unaffected by a level factor common to the
+  state.
 - **Two vintages of one concept are contradictory constraints**; the solve can
   only split the difference.
 
-Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities
-are at the level of a newer national row (decision 2 of microcosm#1760: one
+Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities,
+and since 7 December 2026 those of six more (the charitable, SALT and real
+estate taxes deductions), are at the level of a newer national row (decision 2 of microcosm#1760: one
 factor for each quantity, [US target nesting](us-target-nesting.md),
-"National to state"). The district rows are shares of those state rows, so
-they move with them. The district-file rows take the same factor in the
-compile, so the factors below are as measured at the re-pin.
+"National to state"). Since 8 December 2026 the state rows of capital
+gains (under Table 1.4) and taxable interest (under Table 4.3) are four more
+pairs of that pass; they took the same factors before, from functions of
+their own. The district rows are shares of those state rows, so they move
+with them.
 
 The factor of a (state, concept) block is the Historic Table 2 state row over
-the sum of the state's district rows. On the pinned feed, by measure across
-the 43 states with district rows, the factors are mostly 1.00 to 1.05.
+the sum of the state's district rows. Since the one call over the SOI levels
+(microcosm#1760) the compile reads it before aging, on the district file's
+own values, after the state row took its national control. So the factor of
+a paired quantity also holds the pair's factor, which is the same in every
+state. The band compares each factor with its quantity's median, so the
+pair's factor does not change which blocks the band drops. On the pinned
+feed, by measure across the 44 states with district rows, every measure but
+the capital-gains returns has a median factor from 0.985 to 1.063 over the
+blocks that the band keeps.
 
-- **Counts and amounts cluster near 1.02** (median `return_count` factor
-  1.017, median AGI factor 1.019). Both files are tax year 2022 and are aged
-  to 2024 by the same factors, so a factor is the level difference between
-  the two publications: the district file's districts count about 1.7% fewer
-  returns than Historic Table 2. Before the re-pin the district file was
-  stamped tax year 2023 (PR #1040, #1030), so it was aged one year less, and
-  the amount factors clustered near 1.05.
-- **Taxable interest reflects a known level difference** (2.28 to 2.62,
-  median 2.40, the Table 4.3 rebase). Capital-gains factors sit near 1: since
-  microcosm#1038 (#1040) both files' capital-gains rows are shares of the same
-  Table 1.4 control (amounts 0.93 to 1.20, median 0.98; returns 0.98 to 1.00).
-- **The largest single-state factors** are on qualified and ordinary dividends
-  (Hawaii, 2.47 and 2.10), charitable contributions (Washington, 1.38),
-  tax-exempt interest (Utah, 1.39) and rental income (New York, 0.70), where
-  the two tables disagree about one state's level. The factor band below drops
-  those blocks.
+- **Counts and amounts cluster near 1.00.** Both files are tax year 2023, so
+  a factor is the level difference between the two publications, times the
+  pair's factor for a paired quantity. The median `return_count` factor is
+  1.0042, the pair's 1.0041 times 1.0001: the district file counts about as
+  many returns as Historic Table 2. The median AGI factor is 1.0035, the
+  pair's 1.0034 times 1.0001. On the files of tax year 2022 these medians
+  were 1.023 and 1.054 (the district file counted about 1.7% fewer returns),
+  and the pairs' factors held the change between two tax years. Before the
+  re-pin to `13294b93` the district file was stamped tax year 2023 (PR #1040,
+  #1030), so it was aged one year less, and the amount factors clustered
+  near 1.05.
+- **Taxable interest** (amounts 1.005 to 1.223, median 1.023; returns median
+  0.985). The Table 4.3 rebase of the Historic Table 2 state rows is 1.0053:
+  both are of tax year 2023. On the files of tax year 2022 the amounts were
+  2.35 to 2.70, median 2.47, because the rebase (2.352) also held the change
+  between the two tax years: Historic Table 2's US total of taxable interest
+  is $133.1 billion in tax year 2022 and $311.5 billion in tax year 2023, and
+  Table 4.3 of tax year 2023 gives $313.1 billion.
+- **Capital gains reflect a concept difference** (amounts 1.03 to 1.31 where
+  the band keeps them, median 1.06; returns 0.420 to 0.423, median 0.420).
+  The Historic Table 2 state row is a share of the Table 1.4 Schedule D
+  control, and the district file's rows count the returns with a line-7 gain
+  or loss. A district keeps its share of its state's line-7 rows, the
+  assumption that the share step of the state rows also makes ([US SOI
+  capital-gains concepts](us-soi-capital-gains-concepts.md)). On the files of
+  tax year 2022 the amounts were 0.77 to 1.00, median 0.82, and the returns
+  median 0.41. Before the one call the district rows were shares of the same
+  control, and the factors sat near 1 (amounts 0.93 to 1.20, median 0.98;
+  returns 0.98 to 1.00).
+- **The largest single-state gaps** are on the capital-gains amount
+  (Arkansas, 1.80, and Iowa, 1.48, against a median of 1.06) and on rental
+  and royalty income (New York, 1.92, against 1.01), where the two tables
+  disagree about one state's level. The factor band below drops those
+  blocks.
 
 `materialize_rss.json` records the table of the blocks the band keeps under
 `soi_surface.factor_by_measure`.
@@ -309,23 +392,29 @@ over every state's block of the concept, out-of-band blocks included. The
 receipt records each block that the bound takes off under `bridge.unbound`,
 with its factor.
 
-On the pinned feed the band drops five blocks:
+On the pinned feed the band drops three blocks (the median is over all 44
+blocks of the measure):
 
 | State | Measure | Factor | Median | Relative |
 |---|---|---:|---:|---:|
-| Hawaii | `qualified_dividends_amount` | 2.47 | 1.04 | 2.37 |
-| Hawaii | `ordinary_dividends_amount` | 2.10 | 1.04 | 2.03 |
-| Washington | `charitable_amount` | 1.38 | 1.05 | 1.32 |
-| Utah | `tax_exempt_interest_amount` | 1.39 | 1.06 | 1.32 |
-| New York | `rental_royalty_income_amount` | 0.70 | 1.02 | 0.68 |
+| Arkansas | `net_capital_gains_amount` | 1.80 | 1.06 | 1.69 |
+| Iowa | `net_capital_gains_amount` | 1.48 | 1.06 | 1.39 |
+| New York | `rental_royalty_income_amount` | 1.92 | 1.01 | 1.91 |
 
-That removes 44 district rows (Washington 10, Hawaii 2 x 2, New York 26,
-Utah 4). The largest gaps the band keeps are 1.22x (Wisconsin partnership and
-S-corporation income, West Virginia capital gains) and 1.20x (Mississippi
-capital gains); every other kept block is within 1.19x. So on this feed any
-tolerance above the largest kept gap (1.220) and below Utah's (1.316) drops
-the same five. The band is a reviewed tolerance, not an estimate; changing it
-moves the contract counts below, which a feed-gated test pins.
+That removes 34 district rows (Arkansas 4, Iowa 4, New York 26). The largest
+gaps the band keeps are 1.226x (West Virginia capital gains), 1.217x
+(Arkansas charitable amount, and New Jersey rental and royalty income at
+0.822) and 1.195x (Pennsylvania taxable interest). So on this feed any
+tolerance above the largest kept gap (1.226) and below Iowa's (1.386) drops
+the same three. The band is a reviewed tolerance, not an estimate; changing
+it moves the contract counts below, which a feed-gated test pins.
+
+On the files of tax year 2022 the band dropped five other blocks, 44 rows:
+Hawaii's qualified and ordinary dividends (relative 2.37 and 2.03),
+Washington's charitable amount (1.32), Utah's tax-exempt interest (1.32)
+and New York's rental and royalty income (0.68). The largest gap it kept
+was 1.22x. New York's rental and royalty income is out of the band on both
+files, below the median in tax year 2022 and above it in tax year 2023.
 
 Before the re-pin, the compile had no Historic Table 2 state target for
 charitable contributions, the QBI deduction or the interest-paid deduction.
@@ -346,10 +435,17 @@ the keys of every row that the shared cross-grain operator reconciles.
 
 | Rows | Rows on the pinned feed | Why |
 |---|---:|---|
-| District rows of the 14 measures in the `deferred_district_measures` register | 6,104 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). Twelve would be new district targets, which are for microcosm#1731: CTC, real estate taxes, taxable income, wages, and SALT and the premium tax credit, which the district file reads from the right IRS column since chronicle#451 (microcosm#1038). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own |
-| District `tax_filer_individual_count` | 436 | No state parent, so it could not nest in a bound state target |
-| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 441 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 9 districts on the 119th plan (Montana's row splits by population) x 49 measures |
-| District rows of the five out-of-band blocks | 44 | The factor band (above) |
+| District rows of the 4 measures in the `deferred_district_measures` register | 1,744 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). The premium tax credit's district rows have no state parent: the CMS 2024 ACA rows supersede its state rows, and the local `aca` family (microcosm#1994) binds only the CMS APTC recipients by state, which no declared relation makes their parent. The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own (microcosm#1731). Until microcosm#1731 the register held 14 measures (6,104 rows); the other ten compile now |
+| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 462 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 60 measures and the six AGI-class rows (343 with the 49 measures before microcosm#1731). Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
+| District rows of the three out-of-band blocks | 34 | The factor band (above) |
+
+The district file of tax year 2023 has no EITC amount: Chronicle leaves out
+IRS column A59660, whose units are mixed (chronicle#449). So the 427 district
+rows of that measure on the file of tax year 2022 have no successor. The
+district surface binds 60 measures: the 49 it bound before microcosm#1731,
+the ten that left the deferred register then (wages, taxable income, the
+child tax credit, real estate taxes and limited state and local taxes,
+returns and amounts), and the returns with itemized deductions.
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -357,46 +453,77 @@ the 117th Congress used, and 37.0% of NC's population mapped to a different
 119th district than the block plan registry (#1041) puts it in. #1043 rebuilt
 the crosswalk from the registry. `STATE_CD_EXCLUDED_CD_STATES` is empty, and a
 test pins the crosswalk digest it was reviewed against, so a later crosswalk
-change forces the same review.
+change forces the same review. Since the move to the district file of tax
+year 2023, that digest is the 118th→119th crosswalk's (`e3b65d94…`), which is
+built from the Census block equivalency files of the two plans (see District
+plans below).
 
 ### Counts on the pinned feed
 
 | Family | `state_cd` |
 |---|---:|
-| `usda_snap` | 102 |
+| `usda_snap` | 153 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,329 |
-| `irs_soi` district (427 districts x 49 measures, less 44 banded) | 20,879 |
-| **Admin specs** | **25,361** |
+| `irs_soi` state, Historic Table 2 | 4,533 |
+| `irs_soi` district (429 districts x 60 measures, less 34 banded) | 25,706 |
+| `irs_soi` district AGI classes (429 districts x 3 classes x 2 measures) | 2,574 |
+| **Admin specs** | **33,017** |
 
-Every district row nests in a Historic Table 2 parent. The 2,102 (state,
-concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 25,848 targets, before the holdout. The Historic
+Every district row nests in a Historic Table 2 parent: its state row, or, for
+an AGI class, its state's bands of the class. The 2,901 (state, concept)
+district blocks each sum to their parent within 1e-9. Adding the 487
+population marginals gives 33,504 targets, before the holdout. Since
+microcosm#1731 the ten measures that left the deferred register add 429
+district rows each and 44 blocks each (20,987 district rows, 25,622 admin
+specs, 2,153 blocks and 26,109 targets before), and the district file's AGI
+classes from $100,000 up add 2,574 district rows and 264 blocks (29,912 admin
+specs, 2,593 blocks and 30,399 targets before), and the returns with
+itemized deductions 51 state rows, 429 district rows and 44 blocks (32,486
+admin specs, 2,857 blocks and 32,973 targets before). Since
+microcosm#1850 the `snap` family keeps the 51 state rows of the FNS
+average monthly SNAP persons beside the household and benefit rows (32,966
+admin specs and 33,453 targets before). The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
-QBI deduction. Since microcosm#1720 it leaves out the 102 state premium tax
-credit rows, which the CMS 2024 ACA rows supersede (4,431 state rows, 25,463
-admin specs and 25,950 targets before). On the previous pin (Chronicle `41b2fb2`) the surface had 26,425
-admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
-under the level bridges and 21,743 district rows (51 measures, less 34
-banded). The feed-gated test
+QBI deduction, since 7 December 2026 the 51 state rows of the filer count
+(individuals on returns), which the compile dropped before, and since 8
+December 2026 the 102 state rows of the top taxable-interest band, which the
+band package of tax year 2023 splits at $1 million. Since microcosm#1720 it
+leaves out the 102 state premium tax credit rows, which the CMS 2024 ACA rows
+supersede (4,584 state rows, 25,724 admin specs and 26,211 targets before).
+Since microcosm#1731 it includes the 51 state rows of the returns with
+itemized deductions (4,482 before).
+On the files of tax year 2022 the surface had 25,941 admin specs (4,482
+Historic Table 2 state rows and 21,306 district rows: 427 districts x 50
+measures, less 44 banded). On the previous pin (Chronicle `41b2fb2`) the
+surface had 26,425 admin specs: 4,227 Historic Table 2 state rows, 302
+district-file state rows under the level bridges and 21,743 district rows (51
+measures, less 34 banded). The feed-gated test
 `test_pinned_feed_state_cd_surface_matches_its_contract` pins these counts
 and the reconciliation.
 
 ### District plans
 
-The SOI district file is tabulated on the 117th-Congress plan and the
-households carry 119th-plan districts (drawn within their PUMA from the
-ladder). The compiler maps the 117th rows onto the 119th plan with the
-packaged 2020-block population crosswalk, which #1043 builds from the block
-plan registry (#1041); `state_cd` uses that mapping as is and records the
-crosswalk's sha256. The mapping assumes returns spread with population inside
-each 117th/119th intersection. A household column on the 117th plan
-(`congressional_district_geoid__117th_congress`, written by the location v1
-block draw once the registry is attached) would let these targets bind as
-exact block sums with no crosswalk; the district rows are materialized
-against one named household column, so that change is a parameter, not a
-rewrite.
+The SOI district file of tax year 2023 is tabulated on the 118th-Congress
+plan, and the households carry 119th-plan districts (drawn within their PUMA
+from the ladder). The compiler maps the 118th rows onto the 119th plan with
+the packaged 2020-block population crosswalk of that plan
+(`congressional_district_vintage_crosswalk_118_to_119.csv`, sha256
+`e3b65d94…`), built from the Census block equivalency files of the two plans
+([the crosswalk notes](../packages/microcosm-build/src/microcosm/build/us_runtime/data/CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md)).
+The two plans differ only in the five states that were redrawn for the 119th
+Congress (Alabama, Georgia, Louisiana, New York and North Carolina). The
+compile reads the source plan from the crosswalk, and `state_cd` uses that
+mapping as is and records the crosswalk's sha256. The file of tax year 2022
+was on the 117th plan, and the compile mapped it with the 117th→119th
+crosswalk, which #1043 builds from the block plan registry (#1041); the
+location draw still names that one. The mapping assumes returns spread with
+population inside each intersection of the two plans. A household column on
+the file's plan (`congressional_district_geoid__118th_congress`, which the
+location v1 block draw writes when that plan of the registry is attached to
+its ladder) would let these targets bind as exact block sums with no
+crosswalk; the district rows are materialized against one named household
+column, so that change is a parameter, not a rewrite.
 
 ### Sigma
 
@@ -437,6 +564,47 @@ the baseline (mean, median and p90 absolute relative error, share within 10%,
 the capped loss the solve minimizes, per family, and the share of targets
 where the calibration beats the baseline). It is report-only.
 
+## Scored-only district measures
+
+A district row trains unless an open issue or pull request says that the row
+and the household measure count different things. Otherwise it is compiled
+and scored in every run, and never trained. State rows train in every case
+(ruled on 10 December 2026, microcosm#1731). The `scored_only_district_measures`
+register in `us/fiscal_target_registers.json` lists these measures, each with
+its reason and the issues, pull requests or documents that hold the question:
+
+| Measures | References | What the row and the household measure count |
+|---|---|---|
+| `net_capital_gains_returns` | microcosm#2136, [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
+| `wages_salaries_*` (amount and returns) | microcosm#1191 | The wages of Form 1040 line 1z (A00200, from W-2 box 1), which leave out traditional 401(k) and 403(b) elective deferrals, against the gross `employment_income`; the wage the engine taxes is `irs_employment_income`, net of `pre_tax_contributions`. The returns are those with a line-1z wage, the row the tax units with a positive gross wage |
+
+The Schedule C, partnership and S corporation, and rental and royalty
+amounts and returns left the register when microcosm#1230 bound their rows
+to the signed concepts that the IRS columns count (microcosm#1228). The
+return count and the individuals on returns left it when microcosm#2098
+masked every SOI row to the tax units that file (microcosm#1644). The
+income tax liability amount and returns (`income_tax_liability_*`) left it
+when microcosm#2121 bound their rows to Form 1040 line 22, SOI's income tax
+after credits (A06500 and N06500, microcosm#1539). Their district rows
+train. Who files is still open for refundable credits
+(microcosm#1133), and it bears on how many tax units the model counts, not
+on what the rows count.
+
+**The role.** In materialize, before the draw, `assign_scored_only_roles`
+(`tools/us_acs_local_cd_surface.py`) gives each district row of a listed
+measure its (state, concept family) unit and the role `scored_only`. The draw
+never sees such a row and `calibration_target_set` never builds it, as for a
+held row. A district row of a listed measure with no state parent is refused,
+because the baseline could not score it. The draw does not depend on which
+other units exist, so these rows leave it without moving any other unit.
+Only `state_cd` reads the register: `full` in this tool and the national
+build bind the same district rows and train them.
+
+**The score.** `calibration_summary.json` → `cd_scored_only` scores these
+rows in the form of `cd_holdout`, against the same pro-rata baseline, with
+the register's measures, reasons and references at its head. It is
+report-only, and it stays apart from the random holdout's score.
+
 ## Effective sample size and weight by origin
 
 `calibration_summary.json` → `weight_origin` records, at the design and at
@@ -447,13 +615,61 @@ the calibrated weights:
 - Kish ESS over **distinct households**: rows summed by (`household_spine`,
   `household_source_id`). ACS source ids are pre-offset and collide with donor
   ids, so the spine is part of the key; a donor household's native row and its
-  PUF-detail clone count once;
+  PUF-detail clone count once. `rows_without_source_id` counts the rows that
+  have no source id and so belong to no distinct household;
 - the share of total weight on the heaviest 1% of records;
 - household-weight share by spine.
+
+By congressional district it records what the weights do to each district,
+each map with its distribution across districts beside it
+(`<map>_distribution`):
+
+- `rows_by_district`;
+- `effective_sample_size_distinct_households_by_district`: Kish ESS over the
+  district's distinct source households. Copies of one household in a
+  district count once, with their weights summed; a household copied into two
+  districts counts in each;
+- `top_5_rows_weight_share_by_district` and
+  `top_1pct_weight_share_by_district`: the share of the district's weight on
+  its 5 heaviest rows and on its heaviest 1% of rows, rounded up to a whole
+  row;
+- `rows_holding_half_weight_by_district`: the fewest rows, heaviest first,
+  that hold half the district's weight;
+- `donor_weight_share_by_district`: the share of the district's weight on
+  rows of the donor spine (`donor_spine`, `asec_puf`).
+
+`district_effective_sample_size_summary` gives the lowest, the 10th
+percentile, the median, the 90th percentile and the highest district ESS,
+over rows and over distinct households, and how many districts are under
+100, 150 and 200. These thresholds are for reading the evidence: no gate
+reads them.
+
+All of it is report-only. The measures are functions of the lean frame's
+household columns (`congressional_district_geoid`, `household_spine`,
+`household_source_id`) and a weight vector
+(`cd_surface.district_weight_measures`, called by
+`cd_surface.weight_origin_summary`), so an engine-free harness computes the
+same figures from a stored checkpoint and its `weights_latest.npz`.
 
 The weight cap and `l2_lambda` are unchanged; the concentration they allow is
 a known issue (`low_effective_sample_size_lambda_zero`) under review. This
 reports it rather than tuning it.
+
+## Fit by family, level and role
+
+`calibration_summary.json` → `fit_by_family_level_role` scores every target
+row on the surface, trained or not, at the design and at the calibrated
+weights. A cell is the rows with one `family`, one `geography_level` and one
+`role`. The cells are whatever roles `target_roles.json` carries, so a new
+role makes new cells; `rows_by_role` counts the rows of each. Each cell gives
+its row count and, for each weight vector, the held-out scoring's error
+summary (`microcosm.build.target_holdouts.error_summary`): the absolute
+relative error `|estimate - target| / max(|target|, 1)` (mean, median, 90th
+percentile and largest), the share of rows within 10% (an error of at most
+0.10), and the capped loss with every row at `--target-loss-cap`. An estimate
+is the target matrix's row times the weights in float64, a block of rows at a
+time (`cd_surface.row_estimates`). It is report-only; a harness computes the
+same table from a stored checkpoint with `cd_surface.fit_by_family_level_role`.
 
 ## Development rungs
 
@@ -513,45 +729,57 @@ The materialize stage writes four files:
   and pro-rata populations.
 
 No dense households x targets matrix exists at any point. Each engine chunk's
-columns go straight into the CSR. District SOI rows are not materialized one
-column each: the engine pass materializes one geography-free **carrier**
-column per distinct SOI concept, and each district row is its carrier
-restricted to the district's households. That equals the direct
-materialization, because the SOI slice masks a tax unit by its household's
-state and district; the first chunk of every run also materializes one
-district row per carrier directly and compares it with the row the assembler
-actually stored for it, refusing any difference. That check covers one row
-per carrier in one chunk, which could miss the households a concept touches,
-so every chunk also checks the stored district rows against a state row
-materialized directly in the same pass (`cd_surface.district_row_parents`):
+columns go straight into the CSR. District SOI rows are not materialized: the
+compile nests every district row in a state parent (microcosm#1760), and each
+district row is its parent's stored row restricted to the district's
+households (`cd_surface.split_district_rows`, on the shared
+`target_matrix.split_parent_rows` that also splits the county rows). The
+engine pass therefore materializes no column for a district row that names
+one parent. A row of the district file's top AGI class, $500,000 or more,
+names the two state bands whose sum is its control, so the engine pass
+materializes it directly (microcosm#1731). On the district feed, the
+`state_cd` and `full` modes split 27,422 district rows from
+2,813 state parents and materialize the 858 rows of the top class
+directly (26,993 rows split from 2,769 parents before the returns with
+itemized deductions, 25,277 from 2,593 before the AGI classes, and 20,987
+from 2,153 before the ten measures of microcosm#1731).
 
-- In `state_cd`, each district row names its state parent, and a block's
-  rows partition the parent's state. Laid side by side, they must equal the
-  parent's column on every household of the chunk, bit for bit, and every
-  block is checked in every chunk. A `state_cd` row without a compiled parent
-  is refused, so the check cannot silently skip it.
-- In the other modes, a district row is checked against a state row of the
-  same materializer semantics in the same state (in `full`, the district
-  file's own state total), on the row's own households, since those blocks
-  need not cover the state. A row with no such state row is counted as
-  unchecked. This check and the carriers share one key
-  (`soi_materializer_semantics`), so a field the materializer reads that the
-  key omitted would slip past both; the `state_cd` check compares against a
-  named parent and does not share that blind spot.
+The split equals the direct materialization for two reasons:
 
-`materialize_rss.json` → `carrier_check` records the blocks and rows checked,
-the nonzero households they covered, and the unchecked rows. The calibrate
-stage builds
-each training target from its registry spec (value, metadata, hierarchy)
-with a callable measure that reads its CSR row, so the calibrate kernel's own
-`build_constraint_matrix` compiles them one row at a time, unchanged, and the
-schema-8 `calibration_diagnostics.json` names each measure by its matrix row
-(`target_matrix_row[i]`).
+- The compile refuses a block whose parent materializes differently from its
+  district rows (`soi_materializer_semantics`).
+- The SOI slice masks a tax unit by its household's state and district.
+
+The split refuses a stored household of a parent whose district has no row
+in the parent's block, and names it: its congressional district is not one of
+its state's current-plan districts, or the block is missing that district's
+row. Before any engine work, the plan refuses a district row whose parent is
+not a target of the run, is not a state row, or is in another state. A
+district row that names no parent is materialized directly, as any other
+target.
+
+The first chunk of every run also materializes one district row of each
+concept directly and compares it, bit for bit, with the row split from its
+parent. That is the evidence that the engine's district mask is the
+households' district code, and that the parent measures what its district
+rows measure. The concept key (`soi_materializer_semantics`) chooses these
+rows, so a field the materializer reads that the key omits would be checked
+for one row of the merged concepts only.
+
+`materialize_rss.json` → `district_split_check` records the district rows
+split, their parents, the district rows materialized directly, and the rows
+the first chunk checked with the nonzero households they covered.
+
+The calibrate stage builds each training target from its registry spec
+(value, metadata, hierarchy) with a callable measure that reads its CSR row,
+so the calibrate kernel's own `build_constraint_matrix` compiles them one row
+at a time, unchanged, and the schema-8 `calibration_diagnostics.json` names
+each measure by its matrix row (`target_matrix_row[i]`).
 
 A differential test materializes the fixture both ways: dense float32
-columns compiled by the kernel from frame columns, and the carrier-split CSR
-through the checkpoint. It requires the identical constraint matrix and the
-identical calibrated weights.
+columns compiled by the kernel from frame columns, and the CSR whose district
+rows are split from their parents, through the checkpoint. It requires the
+identical constraint matrix and the identical calibrated weights.
 
 ### Chunks in the worker pool
 
@@ -582,7 +810,9 @@ is `serial` (tracker task 2.5 · 1):
   entries and the check counts.
 - **Assembly.** The materialize process adds the results in chunk order, as a
   serial run does, so `target_matrix.npz`, the lean checkpoint, the roles,
-  the registry and `run_identity.json` are the serial run's, byte for byte.
+  the registry and `run_identity.json` are the serial run's, byte for byte,
+  apart from run metadata: the take-up step's wall time and peak, and its
+  `engine_runs` (below).
   A chunk that compiled a different target set is refused when its result
   comes back. The first error to reach the materialize process from any
   running chunk stops the run, so where a serial run reports an earlier
@@ -624,6 +854,83 @@ is `serial` (tracker task 2.5 · 1):
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.
 
+### SSI and Medicaid take-up runs in the worker pool
+
+Before the chunks, materialize assigns SSI and Medicaid take-up to the ACS
+persons (microcosm#1022). That step runs policyengine-us four times, one run
+after another: December `uncapped_ssi` and `is_medicaid_eligible` over the
+donor households, then over the ACS households, the Medicaid run with the SSI
+take-up the step has just assigned. Each run computes its households in
+batches of up to `--hh-chunk` households. Unless
+`MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is `serial`, each run's batches run in
+worker processes of the shared pool (tracker task 2.5 · 2):
+
+- **Batch files.** The materialize process prepares each view as a serial run
+  does (the input projection and the reviewed-null fill), then writes each
+  household batch to its own file in
+  `<checkpoint>/ssi_medicaid_take_up_batches/`, with its SHA-256. When both of
+  a view's runs use the pool, the view is written once: the Medicaid run
+  reuses the files its view's SSI run wrote, and each of its jobs carries the
+  batch's SSI take-up cells as the view holds them when the Medicaid run
+  starts. The files are removed when the step ends,
+  also when it fails, and the step first removes files an earlier run left.
+- **Workers.** Each worker loads policyengine-us and the release tools itself
+  (refusing a local-area release tool whose bytes differ), reads only its
+  batches' files (refusing changed bytes), and runs the national release
+  tool's per-batch function, `_december_ssi_batch` or
+  `_medicaid_eligibility_batch`, which the tool's own batch loops call too.
+  The materialize process places each batch's values by person, as the batch
+  loop does, so `acs_local_ssi_medicaid_take_up.npz`, `assigned_sha256` and
+  the take-up columns are the serial step's, byte for byte.
+- **Errors.** A batch the engine refuses with `ValueError` (an engine that
+  computed a population-wide sum, for example) comes back as the batch's
+  result; the materialize process raises it when it reaches that batch in
+  batch order, so the step ends with the serial step's message. Any other
+  exception in a worker (a changed batch file, an engine crash) stops the
+  run at once as the pool's `WorkerPoolUnitError`; only a batch whose worker
+  exits (a crash, the memory cap) or raises `MemoryError` runs again, once,
+  in a fresh worker. So where batches fail at the same time, a pooled run
+  can end with a later batch's error where a serial run reports an earlier
+  batch's refusal; neither writes outputs.
+- **How many workers** (`plan_local_take_up_workers` in
+  `microcosm.build.us_runtime.local_take_up_pool`), planned for each run once
+  its view is prepared, before its batch files are written. A number of
+  workers set in `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` is used as given.
+  Otherwise min(cores − 1, ⌊(budget − P) ÷ W⌋) workers run, where P is the
+  materialize process's memory footprint at that moment (which holds the
+  staging frame and the view) and W one worker's planned
+  peak: 6 GiB for `--hh-chunk` of 2,000 or fewer, 8 GiB up to 5,000 and 16 GiB
+  above (Anthony, 7 December 2026). The 16 GiB is a planning figure, not a
+  measurement: no run has measured one worker at the default 40,000
+  households. Where the budget leaves no room for one worker beside the
+  materialize process, the run's batches run in that process, as a serial
+  run does. Each worker is capped at max(W, (budget − P) ÷ workers) and
+  replaced after 2 batches. New batches and worker starts, first starts and
+  replacements, wait while the machine's free memory, less what busy workers
+  may still grow by to reach W each, is below W, as in materialize's pool and
+  the build's other pools (tracker task 2.6 · 3; Anthony, 11 December 2026);
+  when no worker is starting or running a batch, the next one goes out
+  anyway, so at worst a run's batches run one at a time.
+- **Records.** Each run prints its plan, saying whether its planned peak
+  is within the budget or above it (an operator's count of workers can plan
+  above it), and one line naming the run when its pool starts holding
+  batches for lack of free memory and one when it stops. The receipt's
+  `engine_prepass` (`run_identity.json` → `acs_local_ssi_medicaid_take_up`)
+  records, under `engine_runs`, each run's variable, household and person
+  counts, plan and wall time. For a run that uses the pool it also records
+  the batch count, whether the run wrote or reused the batch files, the
+  pool's report, each batch's worker process, its footprint when the batch
+  ended and the largest footprint it reached while the batch ran (read every
+  half second), and under `worker_peak_gb` each worker's peak, the largest
+  over its batches: run metadata, from which a full-size run measures W. The
+  pool's report includes the holds for free memory, the seconds held, the
+  lowest free-memory reading and the batches sent while held. A worker that
+  hands no batch back (one stopped over its memory cap) has no entry there; the pool's report counts it (`workers_stopped_over_cap`),
+  holds its reading in `failed_attempts` and includes it in
+  `peak_worker_memory_bytes`, the largest footprint of any worker.
+  `engine_prepass.peak_rss_gb` is the materialize process's own peak; in a
+  pooled run it leaves out the workers.
+
 ## Where the chosen mode is recorded
 
 - `materialize_rss.json` in the checkpoint directory (`soi_mode`), written by
@@ -646,8 +953,10 @@ record one of the four modes, before any release directory exists.
 - `run_identity.json`: the sha256 of `target_registry.json`,
   `target_roles.json`, `target_matrix.npz` (with its shape and nnz) and the
   lean H5; the CD holdout (unit, salt, fraction, held units and targets); the
-  sampling rung. Calibrate and finalize refuse any of the four files whose
-  bytes changed.
+  scored-only receipt (`cd_scored_only`: each measure's rows, units, reason and
+  references); the sampling rung. Calibrate and finalize refuse any of the
+  four files whose bytes changed, and a `state_cd` identity without
+  `cd_scored_only`, which older code materialized with those rows trained.
 - `weights_latest.npz` and `calibration_summary.json` carry the digest of
   that run identity (`run_identity_sha256`) and the solver settings (weight
   cap, loss cap, `l2_lambda`, seed, epoch batch). `--resume` and the
@@ -672,17 +981,27 @@ record one of the four modes, before any release directory exists.
   requires the summary to record the saved weights' digest.
 - Materialize refuses a district row without a positive ladder district and
   state population, since the pro-rata baseline could not score it.
-- `calibration_summary.json`: `cd_holdout`, `weight_origin` (ESS nationally,
-  per spine, per state and per district, over distinct households, and the
-  top-1% weight share, at the design and the calibrated weights),
-  `n_holdout_targets` and the checkpoint matrix's shape and nnz, beside the
-  fit summary.
+- `calibration_summary.json`: `cd_holdout`, `cd_scored_only`, `weight_origin`
+  (ESS nationally, per spine, per state and per district, over distinct
+  households, and the top-1% weight share; by district, ESS over distinct
+  households, the weight on the heaviest rows, the rows holding half the
+  weight and the donor share; at the design and the calibrated weights),
+  `fit_by_family_level_role`, `n_holdout_targets`, `n_scored_only_targets`
+  and the checkpoint matrix's shape and nnz, beside the fit summary. The
+  "already complete" shortcut recomputes this evidence from the checkpoint
+  and the saved weights, and refuses a summary that records other evidence,
+  such as one written before a field was added.
 - `materialize_rss.json`: the full SOI surface receipt (`soi_surface`: counts,
   every drop reason, rebase factors, crosswalk digest, sigma), the holdout
-  receipt with every held unit, and the carrier check.
-- `gate_summary.json`: `cd_holdout` and `weight_origin` (report-only),
-  `district_ess_collapse` (report-only unless `--district-ess-gate-blocking`),
-  and the calibrated surface's trained and held-out counts.
+  receipt with every held unit, the scored-only receipt, and the carrier
+  check.
+- `gate_summary.json`: `cd_holdout`, `cd_scored_only` and `weight_origin`
+  (report-only), `district_ess_collapse` (report-only unless
+  `--district-ess-gate-blocking`; its `distinct_households` block checks the
+  same floors on district ESS over distinct source households and is always
+  report-only), and the calibrated surface's trained, held-out and
+  scored-only counts.
+- `build_manifest.json`, under `materialize.cd_scored_only` (package).
 - The release refresh recipe, which names `--cd-holdout-fraction`, and the
   district ESS gate's flags when they differ from the defaults.
 
@@ -699,12 +1018,15 @@ record one of the four modes, before any release directory exists.
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
 - To reproduce the 2026-09-22 hours rebuild (#974), pass
   `--families snap,medicaid,soi --soi-mode totals` on a compiler from before
-  microcosm#1038; after it, `totals` no longer carries the 487 district-file
-  premium-tax-credit return rows that run calibrated to.
-  To reproduce a build that ran as `full` after `b7922b089`, pass
-  `--families snap,medicaid,soi --soi-mode full`. Both builds predate the
-  `age` family, which `--families` now includes by default
-  ([the state age groups note](us-acs-local-state-age.md)).
+  microcosm#1038; after it, `totals` no longer carried the 487 district-file
+  premium-tax-credit return rows that run calibrated to, and microcosm#1994
+  removed the mode.
+  To rerun a build that ran as `full` after `b7922b089` with its families
+  and mode, pass `--families snap,medicaid,soi --soi-mode full`. Both builds
+  predate the `age` family, which `--families` now includes by default. On
+  the current compiler the second command keeps the Census Vintage 2025
+  population targets, not that build's 2020 ladder totals, whatever the
+  families ([the state age groups note](us-acs-local-state-age.md)).
 - A checkpoint materialized under an earlier default records its own mode and
   packages as that mode.
 - `--soi-mode` only matters when `soi` is in `--families`. `state_cd` is

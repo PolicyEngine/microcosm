@@ -182,6 +182,7 @@ def test_dispatch_reads_each_reserved_field_with_registered_fake_entity(field):
     )
     row[field] = "registered_fake"
     result = receipt_dispatch_tables({"person": person, "registered_fake": fake}, row)
+    assert result.keys() == row.keys()
     assert result[field] is fake
     assert all(value is person for name, value in result.items() if name != field)
 

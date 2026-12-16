@@ -1423,13 +1423,21 @@ def _doubling_localiser(calls: list, *, rows: np.ndarray | None = None):
             # An invented point for each row, by its position.
             slice_point=(np.arange(len(value), dtype=float) + 0.5) / len(value),
             rewritten=rewritten,
+            source=rewritten.astype(np.int64),
             clone_count=1,
             sources_rewritten_by_region={},
+            sources_by_home_value_source={},
             sources_at_cap=0,
-            ranking="weighted_slice_within_constituency_and_clone",
+            ranking="weighted_slice_within_region_imd_decile_band_and_clone",
+            fallback_ranking="weighted_slice_within_constituency_and_clone",
+            rank_groups=0,
+            ranked_sources=0,
+            sources_alone_in_group=0,
+            sources_sharing_group=0,
             knots_basis_year=2024,
             knots_sha256="0" * 64,
             regional_reference_sha256="0" * 64,
+            cells_sha256="0" * 64,
         )
 
     return localise
@@ -1809,9 +1817,26 @@ def test_the_cap_counts_sources_in_clone_zero_not_the_union_over_clones() -> Non
     assert over_clones["property_wealth_capped_rows"] == "3-9"
 
 
+def _area_cells() -> tuple[str, str, str]:
+    """An English (MSOA, band) cell of the committed value block, and a Welsh
+    MSOA."""
+
+    from microcosm.build.uk_runtime.area_home_values import (
+        load_committed_area_home_values_resources,
+    )
+
+    keys = load_committed_area_home_values_resources().cells.keys
+    msoa, band = next(key for key in keys if key.startswith("E02")).split("|")
+    welsh = next(key for key in keys if key.startswith("W02")).split("|")[0]
+    return msoa, band, welsh
+
+
 def _area_frame() -> object:
     """``_frame``'s two owners placed in a London and a Welsh constituency of
-    the committed knots, each its own source household."""
+    the committed knots, each its own source household: the London owner in
+    an English cell of the committed value block, its band observed, which it
+    reads; the Welsh owner's band a placeholder, so it reads its
+    constituency (microcosm#1521)."""
 
     from microcosm.build.uk_runtime.area_home_values import (
         load_committed_area_home_values_resources,
@@ -1820,10 +1845,17 @@ def _area_frame() -> object:
     seats = sorted(load_committed_area_home_values_resources().knots.quantiles)
     english = next(code for code in seats if code.startswith("E"))
     welsh = next(code for code in seats if code.startswith("W"))
+    msoa, band, welsh_msoa = _area_cells()
     frame = _frame()
     household = frame.table("household").copy()
     household["region"] = ["LONDON", "WALES"]
     household["constituency_code"] = pd.array([english, welsh], dtype="string")
+    household["msoa_code"] = pd.array([msoa, welsh_msoa], dtype="string")
+    household["council_tax_band"] = [band, "D"]
+    household["council_tax_band_observed"] = np.array([True, False])
+    # The root's IMD decile, which the cell rank reads beside the region and
+    # the band; the Welsh row's is the code for none observed.
+    household["imd_decile"] = np.array([3, 0], dtype=np.int64)
     household["source_household_id"] = household["household_id"].to_numpy()
     household["household_support_channel"] = ["frs", "frs"]
     return uk_national_frame(
@@ -1863,6 +1895,7 @@ def _area_stage() -> SourceStageSpec:
                 "runtime_sha256_required": True,
             }
             for role, resource in (
+                (ahv.CELLS_ARTIFACT_ROLE, ahv.CELLS_RESOURCE),
                 (ahv.KNOTS_ARTIFACT_ROLE, ahv.KNOTS_RESOURCE),
                 (
                     ahv.REGIONAL_REFERENCE_ARTIFACT_ROLE,
@@ -1921,17 +1954,16 @@ def test_the_stage_builds_the_localiser_only_where_it_is_declared(
 
 def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> None:
     """End to end on two invented owners: the WAS stage reads their homes off
-    their constituencies' committed knots inside the chain, keeps the draw,
-    leaves the two exempt columns to the support clip and records the
-    evidence block; the regional uprating, dividing by the kept draw, lands
-    each home on its knot value to one rounding."""
+    the committed value block's cell and a committed constituency's knots
+    inside the chain, keeps the draw, leaves the two exempt columns to the
+    support clip and records the evidence block; the regional uprating,
+    dividing by the kept draw, lands each home on its knot value to one
+    rounding."""
 
     from microcosm.build.uk_runtime import area_home_values as ahv
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
         SLICE_POINT_COLUMN,
-        localise_main_residence_values,
-        owner_slice_uniforms,
     )
     from microcosm.build.uk_runtime.regional_uprating import (
         UKRegionalPropertyUpratingStageTransform,
@@ -1961,6 +1993,9 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
         resources=resources,
     )
     assert expected.rewritten.all()
+    # The London owner reads its cell; the Welsh owner, its band a
+    # placeholder, its constituency.
+    assert expected.source.tolist() == [1, 2]
     assert _bits(household["main_residence_value"]) == _bits(expected.value)
     # The point each owner read its knots at is kept beside the draw
     # (microcosm#1815).
@@ -1998,26 +2033,17 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
         stage=uprating_stage(RANK_BASIS_COLUMN)
     )
     landed = uprating(result).table("household")["main_residence_value"].to_numpy()
-    rank, _ = owner_slice_uniforms(
-        key=household["household_id"].astype(str).to_numpy(dtype=object),
-        cell=household["constituency_code"].astype(object).to_numpy(dtype=object),
-        stratum=(
-            household["household_clone_index"].to_numpy(dtype=np.int64)
-            if "household_clone_index" in household.columns
-            else np.zeros(len(household), dtype=np.int64)
-        ),
-        tenure_type=household["tenure_type"].to_numpy(),
-        value=drawn,
-        weight=frame.weights_for("household").values,
-        stream=ahv.AREA_HOME_VALUES_STREAM,
-    )
-    knot, _ = localise_main_residence_values(
-        u=rank,
+    knot = ahv.read_home_values(
+        household[SLICE_POINT_COLUMN].to_numpy(dtype=float),
         constituency_code=household["constituency_code"].to_numpy(dtype=object),
+        msoa_code=household["msoa_code"].to_numpy(dtype=object),
+        council_tax_band=household["council_tax_band"].to_numpy(dtype=object),
+        band_available=ahv.home_value_band_available(household),
         tenure_type=household["tenure_type"].to_numpy(),
         value=drawn,
         knots=resources.knots,
-    )
+        cells=resources.cells,
+    ).value
     assert np.all(np.abs(landed - knot) <= np.spacing(knot))
     # Form F's two halves come together: an uprating that divides by the
     # main residence refuses the localised households (C-15).
@@ -2083,7 +2109,16 @@ def test_the_stage_hands_the_cap_the_rows_its_localiser_rewrote(
             }
         },
     }
+    from test_support.microcosm_build.uk_area_home_values import toy_cells_payload
+
+    msoa, band, _ = _area_cells()
+    cells = toy_cells_payload(
+        {(msoa, band): [4_000_000.0, 5_000_000.0, 6_000_000.0]},
+        grid=[0.0, 0.5, 1.0],
+        cap=20_000_000.0,
+    )
     toy = ahv.load_area_home_values_resources(
+        cells=json.dumps(cells).encode(),
         knots=json.dumps(knots).encode(),
         regional_reference=files("microcosm.build.uk")
         .joinpath("regional_land_values.json")

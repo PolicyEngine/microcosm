@@ -1,25 +1,70 @@
 {
-  "version": 1,
+  "version": 2,
   "country": "uk",
-  "policy": "The UK FRS release pin freezes the raw Family Resources Survey vintage that seeds the UK build; runtime loaders and source manifests must agree on its survey, base, calibration, UKDS, DOI, acquisition, and hash identity before licensed tabs are consumed.",
-  "name": "frs_2024_25",
-  "survey_year": 2024,
-  "base_year": 2024,
-  "calibration_year": 2025,
-  "time_period": "2024",
-  "vintage": "2024_25",
-  "ukds_study_number": 9563,
-  "doi": "10.5255/UKDA-SN-9563-1",
-  "ukds_tab_zip": {
-    "filename": "9563tab_05DD0069587DBD25E5719D355CE05FC0827D5EDD58C24ECE9AB85ACD954A9AEB_V1.zip",
-    "sha256": "05dd0069587dbd25e5719d355ce05fc0827d5edd58c24ece9ab85acd954a9aeb"
+  "policy": "The UK FRS release pins freeze the raw Family Resources Survey vintages that can seed the UK build, one entry per vintage, and the build block names the anchor vintage and the build's years; runtime loaders and source manifests must agree on each vintage's survey, base, calibration, UKDS, DOI, acquisition, and hash identity before licensed tabs are consumed.",
+  "build": {
+    "anchor_vintage": "2024_25",
+    "base_year": 2024,
+    "calibration_year": 2025,
+    "time_period": "2024"
   },
-  "acquisition": {
-    "huggingface_repo": "policyengine/policyengine-uk-data-private",
-    "huggingface_revision": "a2039519d3b92aecc06c66dfd175cb46ac24cada",
-    "zip_filename": "frs_2024_25.zip",
-    "zip_sha256": "05dd0069587dbd25e5719d355ce05fc0827d5edd58c24ece9ab85acd954a9aeb",
-    "zip_size_bytes": 46637202
-  },
-  "notes": "Tape years labeled by tax year (2024_25) per the SPI-stage convention. Donor vintages (SPI 2022-23, WAS r8, LCFS 2023-24, ETB) unchanged. Adopted from the old E11 scope (microcosm#723)."
+  "releases": [
+    {
+      "name": "frs_2022_23",
+      "survey_year": 2022,
+      "vintage": "2022_23",
+      "ukds_study_number": 9252,
+      "doi": "10.5255/UKDA-SN-9252-3",
+      "ukds_tab_zip": {
+        "filename": "9252tab_9408BAE5A76F71E698297F92043F9776D6239828CC7B0970B803851D93AC6EDE_V1.zip",
+        "sha256": "9408bae5a76f71e698297f92043f9776d6239828cc7b0970b803851d93ac6ede"
+      },
+      "acquisition": {
+        "huggingface_repo": "policyengine/policyengine-uk-data-private",
+        "huggingface_revision": "6e8a8aa92b740dac2ee4e840cfe7508e48d144b5",
+        "zip_filename": "frs_2022_23_v2.zip",
+        "zip_sha256": "9408bae5a76f71e698297f92043f9776d6239828cc7b0970b803851d93ac6ede",
+        "zip_size_bytes": 88935209
+      },
+      "notes": "UKDS 3rd edition (May 2026). The build reads the administrative-data tables (tab/v2/<table>_v2.tab), whose major benefits and tax credits come from DWP and HMRC records as 2024-25's do; the zip's original tables (tab/v1) are survey answers and are never read. The Hub zip is the UKDS download unchanged (microcosm#1765)."
+    },
+    {
+      "name": "frs_2023_24",
+      "survey_year": 2023,
+      "vintage": "2023_24",
+      "ukds_study_number": 9367,
+      "doi": "10.5255/UKDA-SN-9367-2",
+      "ukds_tab_zip": {
+        "filename": "9367tab_E00F043844F013C519259D9F83003DE7ADB60C3371F195121D08994FB69AB993_V1.zip",
+        "sha256": "e00f043844f013c519259d9f83003de7adb60c3371f195121d08994fb69ab993"
+      },
+      "acquisition": {
+        "huggingface_repo": "policyengine/policyengine-uk-data-private",
+        "huggingface_revision": "6e8a8aa92b740dac2ee4e840cfe7508e48d144b5",
+        "zip_filename": "frs_2023_24_v2.zip",
+        "zip_sha256": "e00f043844f013c519259d9f83003de7adb60c3371f195121d08994fb69ab993",
+        "zip_size_bytes": 63541618
+      },
+      "notes": "UKDS 2nd edition (May 2026). The build reads the administrative-data tables (tab/v2/<table>_v2.tab), whose major benefits and tax credits come from DWP and HMRC records as 2024-25's do; the zip's original tables (tab/v1) are survey answers and are never read. The Hub zip is the UKDS download unchanged (microcosm#1765)."
+    },
+    {
+      "name": "frs_2024_25",
+      "survey_year": 2024,
+      "vintage": "2024_25",
+      "ukds_study_number": 9563,
+      "doi": "10.5255/UKDA-SN-9563-1",
+      "ukds_tab_zip": {
+        "filename": "9563tab_05DD0069587DBD25E5719D355CE05FC0827D5EDD58C24ECE9AB85ACD954A9AEB_V1.zip",
+        "sha256": "05dd0069587dbd25e5719d355ce05fc0827d5edd58c24ece9ab85acd954a9aeb"
+      },
+      "acquisition": {
+        "huggingface_repo": "policyengine/policyengine-uk-data-private",
+        "huggingface_revision": "a2039519d3b92aecc06c66dfd175cb46ac24cada",
+        "zip_filename": "frs_2024_25.zip",
+        "zip_sha256": "05dd0069587dbd25e5719d355ce05fc0827d5edd58c24ece9ab85acd954a9aeb",
+        "zip_size_bytes": 46637202
+      },
+      "notes": "Tape years labeled by tax year (2024_25) per the SPI-stage convention. Donor vintages (SPI 2022-23, WAS r8, LCFS 2023-24, ETB) unchanged. Adopted from the old E11 scope (microcosm#723)."
+    }
+  ]
 }

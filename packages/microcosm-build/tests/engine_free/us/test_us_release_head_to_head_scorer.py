@@ -1,6 +1,7 @@
 """Tests split from packages/microcosm-build/tests/test_us_release_head_to_head_scorer.py."""
 
 # ruff: noqa: F403, F405
+import ast
 import gc
 import hashlib
 import json
@@ -10,6 +11,7 @@ import signal
 import sys
 import time
 import weakref
+from functools import cache
 
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
@@ -26,6 +28,33 @@ from microcosm.build.worker_pool import (
 from test_support.microcosm_build.us_release_head_to_head_scorer import *
 
 
+def test_scorecard_code_citations_resolve() -> None:
+    @cache
+    def definitions(path):
+        tree = ast.parse((_TEST_PATHS.repository / path).read_text(), filename=path)
+        names = set()
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                names.add(node.name)
+            elif isinstance(node, ast.ClassDef):
+                names.update(
+                    f"{node.name}.{method.name}"
+                    for method in node.body
+                    if isinstance(method, ast.FunctionDef)
+                )
+            elif isinstance(node, ast.Assign):
+                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+        return names
+
+    module = _load_head_to_head_module()
+    for key, citations in module._CODE_CITATIONS.items():
+        for citation in citations.split("; "):
+            path, name = citation.split("::")
+            assert name in definitions(path), f"{key} cites missing {citation}"
+
+
 def test_head_to_head_signature_has_no_target_membership_switches() -> None:
     module = _load_head_to_head_module()
 
@@ -34,6 +63,7 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "candidate",
         "ledger_facts",
         "age_targets",
+        "soi_population",
         "allow_unaged_dollar_targets",
         "congressional_district_vintage_crosswalk",
         "maximum_microsim_batch_size",
@@ -231,13 +261,15 @@ def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
         (SimpleNamespace(measure="m_income"), SimpleNamespace(measure="n_flagged")),
     )
     materialized_measures: list[list[str]] = []
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
 
     def record_materialize(frame, specs, **options):
         materialized_measures.append([spec.measure for spec in specs])
         return materialize(frame, specs, **options)
 
-    monkeypatch.setattr(module.release, "_materialize_target_frame", record_materialize)
+    monkeypatch.setattr(
+        module.release, "_materialize_target_frame_and_rows", record_materialize
+    )
     monkeypatch.setattr(module, "WorkerPool", _in_process_pool())
     artifact = _three_household_fixture_artifact(
         module, sha256="a" * 64, measure_values=(100.0, 300.0)
@@ -309,7 +341,9 @@ def test_the_slice_files_are_removed_when_scoring_fails_or_stops_early(
 
     # A slice whose scoring fails.
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _failing_fixture_materialize
+        module.release,
+        "_materialize_target_frame_and_rows",
+        _failing_fixture_materialize,
     )
     with pytest.raises(RuntimeError, match="fixture materialization failed"):
         list(scored_chunks())
@@ -497,6 +531,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
     score_slice = module._score_household_slice
 
     def record_slice(slice_frame, chunk_specs, positions, **options):
+        assert options["soi_population"] == "all-tax-units"
         scored_households.append(
             slice_frame.table("household")["household_id"].tolist()
         )
@@ -515,6 +550,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
             workers=2,
             worker_max_slices=2,
             worker_memory_cap_bytes=6 * 2**30,
+            soi_population="all-tax-units",
         )
     )
 
@@ -535,6 +571,7 @@ def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
             chunk_loss_weights=yardstick.loss_weights[chunk_index : chunk_index + 1],
             artifact_name="fixture",
             chunk_label=f"chunk {chunk_index + 1}/2",
+            soi_population="all-tax-units",
             maximum_microsim_batch_size=2,
         )
         for field in ("estimates", "targets", "scales"):
@@ -688,9 +725,10 @@ def test_spawned_worker_failure_includes_chunk_and_slice_label(monkeypatch) -> N
     monkeypatch.setattr(
         module, "_initialize_slice_worker", _initialize_failing_fixture_slice_worker
     )
+    # Both chunks fail on the last household. Either worker can report first.
     with pytest.raises(
         RuntimeError,
-        match=r"incumbent chunk 1/2 slice 2/2.*fixture materialization failed",
+        match=r"incumbent chunk [12]/2 slice 2/2.*fixture materialization failed",
     ):
         module.score_head_to_head(
             incumbent=Path("/fixture/incumbent.h5"),
@@ -866,7 +904,7 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -
     _patch_release_seams(module, monkeypatch)
     frame = _tiny_frame(measure_values=(100.0, 300.0))
     yardstick = _fixture_yardstick(module)
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
 
     def assert_full_slice_guard(frame, specs, **kwargs):
         assert kwargs["refuse_population_aggregates"] is None
@@ -875,7 +913,7 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -
         return materialize(frame, specs, **kwargs)
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", assert_full_slice_guard
+        module.release, "_materialize_target_frame_and_rows", assert_full_slice_guard
     )
     # A worker reads its slice from the file the parent wrote for it.
     slice_files = _slice_files(module, tmp_path, [frame])
@@ -1179,15 +1217,15 @@ def test_canonical_battery_contract_matches_production_registries() -> None:
 
     single = len(module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY)
     joint = len(module.CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY)
-    assert single == 141
+    assert single == 142
     assert joint == 1
     assert len(contract) == single + joint
-    assert sum(len(row["metric_legs"]) for row in contract.values()) == 388
+    assert sum(len(row["metric_legs"]) for row in contract.values()) == 389
     assert (
         sum(row["metric"] == "monetary_sign_separated" for row in contract.values())
         == 82
     )
-    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 55
+    assert sum(row["metric"] == "boolean_incidence" for row in contract.values()) == 56
     assert sum(row["metric"] == "categorical_tvd" for row in contract.values()) == 5
     assert (
         "person/source_operator_immigration/"
@@ -1236,10 +1274,10 @@ def test_observed_origin_battery_is_evidence_not_assertion(monkeypatch) -> None:
     assert asec_only["observed_origins"]["entities"]["person"]["asec_rows"] == 2
     assert both_origins["status"] == "computed_finished_h5"
     assert both_origins["production_receipt_authenticated"] is False
-    assert both_origins["metric_leg_count"] == 388
-    assert both_origins["scalar_leg_status_counts"] == {"computed": 388}
+    assert both_origins["metric_leg_count"] == 389
+    assert both_origins["scalar_leg_status_counts"] == {"computed": 389}
     for payload in (no_columns, asec_only):
-        assert payload["comparison_count"] == 142
+        assert payload["comparison_count"] == 143
         assert all(
             row["status"] == "inapplicable" for row in payload["comparisons"].values()
         )
@@ -1403,6 +1441,15 @@ def test_fixture_end_to_end_is_deterministic_and_shares_one_path(
     assert "empty ACS side" in markdown
 
 
+def test_render_markdown_without_recorded_soi_population(monkeypatch) -> None:
+    module = _load_head_to_head_module()
+    artifact = _fixture_artifact(module, sha256="a" * 64, measure_values=(100, 300))
+    payload = _score_loaded_as_incumbent(module, monkeypatch, artifact)
+    del payload["yardstick"]["soi_population"]
+
+    assert "IRS SOI population: `unrecorded`" in module.render_markdown(payload)
+
+
 def test_chunked_scoring_recombination_matches_one_shot(monkeypatch) -> None:
     """Chunked materialize-and-score must reproduce a one-shot score_targets
     + production attribution bitwise: same aggregate, same per-target rows."""
@@ -1514,7 +1561,7 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
-    stub_materialize = module.release._materialize_target_frame
+    stub_materialize = module.release._materialize_target_frame_and_rows
     guard_receipt = {
         "armed": True,
         "population_aggregate_variables_checked": list(
@@ -1524,10 +1571,13 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
 
     def _materialize_with_receipt(frame, specs, **kwargs):
         assert kwargs["refuse_population_aggregates"] is True
-        target_frame, registry, compilation = stub_materialize(frame, specs, **kwargs)
+        target_frame, target_rows, registry, compilation = stub_materialize(
+            frame, specs, **kwargs
+        )
         compilation.pop("fixture_materialization")
         return (
             target_frame,
+            target_rows,
             registry,
             {
                 **compilation,
@@ -1540,7 +1590,7 @@ def test_slice_digests_ignore_the_per_slice_batching_receipt(monkeypatch) -> Non
         )
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _materialize_with_receipt
+        module.release, "_materialize_target_frame_and_rows", _materialize_with_receipt
     )
 
     artifact = _three_household_fixture_artifact(
@@ -1628,6 +1678,7 @@ def test_dropped_targets_fail_loudly_before_scoring(monkeypatch) -> None:
         kept = list(specs)[:-1]
         return (
             frame,
+            target_rows_from_household_columns(frame.table("household"), ()),
             TargetRegistry(kept, country="us"),
             {
                 "declared_targets": len(specs),
@@ -1637,7 +1688,7 @@ def test_dropped_targets_fail_loudly_before_scoring(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", _dropping_materialize
+        module.release, "_materialize_target_frame_and_rows", _dropping_materialize
     )
 
     with pytest.raises(ValueError, match="did not materialize the full fiscal"):
@@ -1714,8 +1765,13 @@ def test_sequential_cli_matches_origin_main_household_scoring(
     monkeypatch.setattr(module, "_fiscal_rows_and_aggregate", capture_estimates)
     json_documents = []
     markdown_documents = []
+
+    def baseline(*args, soi_population, **kwargs):
+        assert soi_population == "filers"
+        return origin_main_scorer(*args, **kwargs)
+
     for label, scorer in (
-        ("origin-main", origin_main_scorer),
+        ("origin-main", baseline),
         ("branch", branch_scorer),
     ):
         monkeypatch.setattr(module, "_score_chunk_household_sliced", scorer)
@@ -1770,12 +1826,12 @@ def test_sequential_slice_errors_match_origin_main(
     )
 
     _patch_release_seams(module, monkeypatch)
-    materialize = module.release._materialize_target_frame
+    materialize = module.release._materialize_target_frame_and_rows
     frame = _tiny_frame(measure_values=(1.0, 2.0))
     registry = _tiny_registry()
 
     def corrupt_materialize(slice_frame, specs, **kwargs):
-        target_frame, compiled_registry, compilation = materialize(
+        target_frame, target_rows, compiled_registry, compilation = materialize(
             slice_frame, specs, **kwargs
         )
         if corruption == "dropped_target":
@@ -1784,10 +1840,10 @@ def test_sequential_slice_errors_match_origin_main(
             compiled_registry = TargetRegistry(list(reversed(specs)), country="us")
         else:
             target_frame = frame
-        return target_frame, compiled_registry, compilation
+        return target_frame, target_rows, compiled_registry, compilation
 
     monkeypatch.setattr(
-        module.release, "_materialize_target_frame", corrupt_materialize
+        module.release, "_materialize_target_frame_and_rows", corrupt_materialize
     )
     errors = []
     for scorer in (origin_main_scorer, module._score_chunk_household_sliced):
@@ -1803,6 +1859,40 @@ def test_sequential_slice_errors_match_origin_main(
         assert type(caught.value) is expected_type
         errors.append((type(caught.value), str(caught.value).encode("utf-8")))
     assert errors[0] == errors[1]
+
+
+@pytest.mark.parametrize("batch_size", [1, None])
+def test_each_household_slice_scores_its_target_rows(monkeypatch, batch_size) -> None:
+    """Every household slice passes the target rows target compilation
+    returned for it to ``score_targets``, one row per scored measure.
+    ``test_sequential_cli_matches_origin_main_household_scoring`` compares the
+    bytes with main's loop, which scores the same values as columns."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    frame = _tiny_frame(measure_values=(1.0, 2.0))
+    registry = _tiny_registry()
+    score = module.score_targets
+    stored_rows = []
+
+    def recording_score(target_frame, targets, **kwargs):
+        stored_rows.append(kwargs.get("target_rows"))
+        return score(target_frame, targets, **kwargs)
+
+    monkeypatch.setattr(module, "score_targets", recording_score)
+    module._score_chunk_household_sliced(
+        frame,
+        registry.specs,
+        chunk_loss_weights=np.ones(len(registry.specs)),
+        artifact_name="fixture",
+        chunk_label="chunk 1/1",
+        maximum_microsim_batch_size=batch_size,
+    )
+
+    assert len(stored_rows) == (2 if batch_size == 1 else 1)
+    for rows in stored_rows:
+        assert rows is not None
+        assert set(rows.row_names) == {"m_income", "n_flagged"}
 
 
 def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
@@ -1852,3 +1942,103 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
         "lower_absolute_relative_error": "incumbent",
     }
     assert payload["terminal_battery"]["head_to_head_comparable"] is True
+
+
+@pytest.mark.parametrize(
+    "population,execution",
+    [
+        ("filers", "sequential"),
+        ("filers", "in-process"),
+        ("all-tax-units", "sequential"),
+        ("all-tax-units", "in-process"),
+        ("all-tax-units", "spawn"),
+    ],
+)
+def test_head_to_head_soi_population_reaches_both_artifacts_and_reports(
+    monkeypatch, tmp_path, capsys, population, execution
+):
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as helpers,
+    )
+
+    module = _load_head_to_head_module()
+    materialize = module.release._materialize_target_frame_and_rows
+    _patch_release_seams(module, monkeypatch)
+    started: list[tuple] = []
+    if execution == "spawn":
+        monkeypatch.setattr(
+            module, "_initialize_slice_worker", _initialize_soi_fixture_slice_worker
+        )
+    else:
+        monkeypatch.setattr(
+            module.release, "_materialize_target_frame_and_rows", materialize
+        )
+        _install_soi_fixture_engine(module, monkeypatch)
+        monkeypatch.setattr(module, "WorkerPool", _in_process_pool(started))
+
+    def load(path, **kwargs):
+        candidate = path.stem == "candidate"
+        artifact = _fixture_artifact(
+            module, sha256=("b" if candidate else "a") * 64, measure_values=(100, 300)
+        )
+        frame = artifact.frame.with_columns(
+            "tax_unit",
+            would_file_taxes_voluntarily=[True, False],
+            takes_up_aca_if_eligible=[False, False],
+        )
+        # The incumbent weights the filer at 10 and the nonfiler at 20.
+        if candidate:
+            frame = frame.with_weights(
+                "household",
+                Weights(np.array([20.0, 10.0]), WeightKind.CALIBRATED),
+                mass="conserve",
+            )
+        return replace(artifact, frame=frame)
+
+    registry = TargetRegistry(
+        [
+            helpers._soi("returns", "count"),
+            helpers._soi("agi", "adjusted_gross_income"),
+        ],
+        country="us",
+    )
+    monkeypatch.setattr(module, "load_artifact", load)
+    monkeypatch.setattr(
+        module,
+        "compile_yardstick",
+        lambda **kwargs: _fixture_yardstick(module, registry),
+    )
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 1)
+    prefix = tmp_path / "score"
+    args = [
+        "--incumbent",
+        "/fixture/incumbent.h5",
+        "--candidate",
+        "/fixture/candidate.h5",
+        "--ledger-facts",
+        "/fixture/feed",
+        "--out-prefix",
+        str(prefix),
+        "--congressional-district-vintage-crosswalk",
+        "/fixture/crosswalk.parquet",
+        "--workers",
+        "1" if execution == "sequential" else "2",
+    ]
+    if population != "filers":
+        args.extend(["--soi-population", population])
+    assert module.main(args) == 0
+    assert len(started) == (2 if execution == "in-process" else 0)
+    report = json.loads(prefix.with_suffix(".json").read_text())
+    assert report["yardstick"]["soi_population"] == population
+    for name, filer_weight, nonfiler_weight in (
+        ("incumbent", 10, 20),
+        ("candidate", 20, 10),
+    ):
+        rows = report["artifacts"][name]["fiscal"]["targets"]
+        included = nonfiler_weight if population == "all-tax-units" else 0
+        assert {row["name"]: row["actual"] for row in rows} == {
+            "returns": filer_weight + included,
+            "agi": 100 * filer_weight + 300 * included,
+        }
+    assert population in prefix.with_suffix(".md").read_text()
+    assert json.loads(capsys.readouterr().out)["soi_population"] == population

@@ -27,6 +27,7 @@ import pytest
 from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.registry import TargetSpec
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 
@@ -220,14 +221,43 @@ def _patch_release_seams(module, monkeypatch) -> None:
     monkeypatch.setattr(release, "_with_base_population_mass_repair", _identity_repair)
     monkeypatch.setattr(release, "_base_population_scale_gate", _stub_gate)
     monkeypatch.setattr(release, "_health_input_signal_gate", _stub_gate)
-    monkeypatch.setattr(release, "_materialize_target_frame", _fixture_materialize)
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", _fixture_materialize
+    )
     monkeypatch.setattr(release, "_read_cd_vintage_support_provenance", _stub_cd_probe)
 
 
 def _fixture_materialize(frame, specs, **kwargs):
-    """The same engine-free materializer in the parent and spawned children."""
+    """The same engine-free materializer in the parent and spawned children.
+
+    As target compilation does, it returns each target measure the household
+    table holds as a target row, and leaves that column out of the target
+    frame.
+    """
+    household = frame.table("household")
+    measures = [
+        measure
+        for measure in dict.fromkeys(spec.measure for spec in specs)
+        if isinstance(measure, str)
+        and measure != "household_id"
+        and measure in household.columns
+    ]
+    target_frame = Frame(
+        {
+            entity: (
+                household.drop(columns=measures)
+                if entity == "household"
+                else frame.table(entity)
+            )
+            for entity in frame.entities
+        },
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+    )
     return (
-        frame,
+        target_frame,
+        target_rows_from_household_columns(household, measures),
         TargetRegistry(list(specs), country="us"),
         {
             "declared_targets": len(specs),
@@ -260,6 +290,30 @@ def _initialize_fixture_slice_worker(*args):
     return state
 
 
+def _install_soi_fixture_engine(module, monkeypatch):
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as helpers,
+    )
+
+    helpers._install_fake_engine(module.release, monkeypatch, reform_specs=())
+    original = helpers._record_value
+
+    def value(variable, record_id):
+        if variable == "files_return_for_aca_ptc":
+            return record_id == 1
+        if variable == "adjusted_gross_income":
+            return {1: 100.0, 2: 300.0}[record_id]
+        return original(variable, record_id)
+
+    monkeypatch.setattr(helpers, "_record_value", value)
+
+
+def _initialize_soi_fixture_slice_worker(*args):
+    module = _load_head_to_head_module()
+    _install_soi_fixture_engine(module, pytest.MonkeyPatch())
+    return module._initialize_slice_worker(*args)
+
+
 def _failing_fixture_materialize(frame, specs, **kwargs):
     if 3 in frame.table("household")["household_id"].to_numpy():
         raise ValueError("fixture materialization failed for household 3")
@@ -269,7 +323,7 @@ def _failing_fixture_materialize(frame, specs, **kwargs):
 def _initialize_failing_fixture_slice_worker(*args):
     state = _initialize_fixture_slice_worker(*args)
     module = _load_head_to_head_module()
-    module.release._materialize_target_frame = _failing_fixture_materialize
+    module.release._materialize_target_frame_and_rows = _failing_fixture_materialize
     return state
 
 

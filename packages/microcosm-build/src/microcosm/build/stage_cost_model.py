@@ -106,13 +106,15 @@ MEASURES: Final = ("footprint", "rss")
 #: Where a figure came from: the build's own figures when a stage ends
 #: (:mod:`microcosm.build.stage_resource_use`), the base's figures for a
 #: step's process (:mod:`microcosm.build.stage_profile`), the emitter's
-#: heartbeat readings of the process tree, or the stage's start and end
-#: events.
+#: heartbeat readings of the process tree, the stage's start and end
+#: events, or a worker pool's own report of the largest footprint it read
+#: from any worker (``peak_worker_memory_bytes``, tracker task 2.6 · 5).
 SOURCES: Final = (
     "stage_end_figures",
     "base_step_figures",
     "heartbeat_readings",
     "stage_events",
+    "pool_report",
 )
 FIGURE_NAMES: Final = (
     "tree_peak",
@@ -194,8 +196,9 @@ class StageKey:
     Attributes:
         pipeline: The telemetry pipeline, such as ``us_fiscal_refresh``.
         run_kind: The telemetry run kind, such as ``release``.
-        stage: The telemetry stage ID; for the post-export worker pool,
-            ``post_export_scoring``.
+        stage: The telemetry stage ID; for a worker pool the pooled-stage
+            planner plans, the planner's stage name (``post_export_scoring``,
+            ``pooled_target_compilation``, or an input run's name).
         sample_fraction: The fraction of the households the run built on; 1.0
             for a full-size run.
         batch_band: For a pooled stage, :data:`SMALL_BATCHES` or

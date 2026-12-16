@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -218,6 +219,29 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
+def _check_entry(output: Path, generated: Path | None) -> None:
+    """Allow missing fixtures and stale bytes, but only at generated names and types."""
+    kind = stat.S_IFMT(output.lstat().st_mode)
+    if (
+        generated is None
+        or kind not in (stat.S_IFREG, stat.S_IFDIR)
+        or kind != stat.S_IFMT(generated.lstat().st_mode)
+    ):
+        raise SystemExit(f"Refusing to replace unexpected fixture output: {output}")
+    if kind == stat.S_IFDIR:
+        expected = {entry.name: entry for entry in generated.iterdir()}
+        for entry in output.iterdir():
+            _check_entry(entry, expected.get(entry.name))
+
+
+def replace_fixture_tree(generated: Path, output: Path) -> None:
+    """Check the entire destination before deleting any part of it."""
+    if output.exists(follow_symlinks=False):
+        _check_entry(output, generated)
+        shutil.rmtree(output)
+    shutil.copytree(generated, output)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -231,9 +255,7 @@ def main(argv: list[str] | None = None) -> int:
             if _tree(generated) != _tree(args.output):
                 raise SystemExit("staging version 3 fixtures are not reproducible")
             return 0
-        if args.output.exists():
-            shutil.rmtree(args.output)
-        shutil.copytree(generated, args.output)
+        replace_fixture_tree(generated, args.output)
     return 0
 
 

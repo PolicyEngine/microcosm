@@ -26,7 +26,10 @@ from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceOperationSpec, SourceStageSpec
 from microcosm.build.uk_runtime.atomic_area_support import IDENTITY_COLUMN
 from microcosm.build.uk_runtime.atomic_household_identity import household_draw_key
-from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
+from microcosm.build.uk_runtime.frs_release import (
+    load_uk_frs_release,
+    load_uk_frs_releases,
+)
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.geographic_expand import (
     GEOGRAPHIC_EXPAND_STAGE_NAME,
@@ -61,7 +64,11 @@ _RELEASE = load_uk_frs_release()
 _PERIOD = str(_RELEASE.survey_year)
 #: Years the release pins no vintage for: before its survey year and after
 #: its base year.
-_UNPINNED_EARLIER = min(_RELEASE.survey_year, _RELEASE.base_year) - 1
+# Every pinned FRS vintage's survey year is keyed (microcosm#1765), so the
+# unpinned earlier year is before the oldest of them.
+_UNPINNED_EARLIER = (
+    min(release.survey_year for release in load_uk_frs_releases().values()) - 1
+)
 _UNPINNED_LATER = max(_RELEASE.survey_year, _RELEASE.base_year) + 1
 _CLONE = ladder_clone_index_column("household")
 
@@ -214,8 +221,13 @@ def test_the_step_adds_the_key_alone() -> None:
 
 
 def test_the_vintage_is_frs_release_json_s_for_the_source_year() -> None:
+    # Every pinned vintage's survey year, and the anchor's base year
+    # (microcosm#1765).
     assert dict(frs_vintages_by_source_year()) == {
-        _RELEASE.survey_year: _RELEASE.vintage,
+        **{
+            release.survey_year: vintage
+            for vintage, release in load_uk_frs_releases().items()
+        },
         _RELEASE.base_year: _RELEASE.vintage,
     }
     # Another pin, for the year before, keys a frame of that year with its
@@ -516,3 +528,76 @@ def test_a_stage_without_the_frs_release_as_its_one_artifact_is_refused(
         UKGeographicIdentityStageTransform(_stage(artifacts=artifacts))
     assert repr(FRS_RELEASE_ARTIFACT_ROLE) in str(error.value)
     assert repr(FRS_RELEASE_RESOURCE) in str(error.value)
+
+
+# --- pooled FRS years (microcosm#1765) ----------------------------------------
+
+
+def _pooled_base(vintages: tuple[str, ...], households: int = 9) -> Frame:
+    """The same invented SERNUMs in every pooled year, on purpose."""
+    from microcosm.build.uk_runtime.frs_pool import (
+        concat_frs_years,
+        mint_frs_frame_ids,
+        uk_frs_pool,
+    )
+
+    pool = uk_frs_pool(vintages)
+    return concat_frs_years(
+        {
+            vintage: mint_frs_frame_ids(
+                _base_frame(households), pool=pool, vintage=vintage
+            )
+            for vintage in pool.vintages
+        },
+        pool,
+    )
+
+
+@pytest.mark.parametrize("clones", [1, 2, 4])
+def test_each_pooled_household_keys_on_its_own_year_and_sernum(clones: int) -> None:
+    pooled = expand_uk_geographic_clones(
+        _pooled_base(("2022_23", "2023_24", "2024_25")), clones=clones
+    ).frame
+    household = pooled.table("household")
+
+    keyed = key_uk_households_by_clone_path(pooled)
+
+    years = household[SOURCE_YEAR_COLUMN].tolist()
+    assert sorted(set(years)) == [2022, 2023, 2024]
+    keys = _keys(keyed.frame)
+    assert len(set(keys)) == len(keys)
+    by_year = {
+        2022: "2022_23",
+        2023: "2023_24",
+        2024: "2024_25",
+    }
+    sernums = household[SOURCE_HOUSEHOLD_ID_COLUMN].to_numpy() % 10**8
+    assert keys == [
+        household_draw_key(
+            source="frs",
+            source_vintage=by_year[year],
+            source_household_id=int(sernum),
+            clone_path=((GEOGRAPHIC_SUPPORT_BRANCH, clone),) if clone else (),
+        )
+        for year, sernum, clone in zip(
+            years, sernums, household[_CLONE].tolist(), strict=True
+        )
+    ]
+    assert keyed.evidence()["source_vintages"] == ["2022_23", "2023_24", "2024_25"]
+
+
+@pytest.mark.parametrize("clones", [1, 3])
+def test_an_anchor_households_key_does_not_move_when_years_join_the_pool(
+    clones: int,
+) -> None:
+    alone = key_uk_households_by_clone_path(_expanded(clones)).frame
+    pooled = key_uk_households_by_clone_path(
+        expand_uk_geographic_clones(
+            _pooled_base(("2023_24", "2024_25")), clones=clones
+        ).frame
+    ).frame
+
+    anchor = pooled.table("household")[SOURCE_YEAR_COLUMN] == _RELEASE.survey_year
+    assert set(_keys(alone)) == set(
+        pooled.table("household").loc[anchor, IDENTITY_COLUMN]
+    )

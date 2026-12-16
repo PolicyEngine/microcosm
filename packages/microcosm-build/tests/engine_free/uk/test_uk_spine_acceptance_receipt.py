@@ -157,6 +157,10 @@ def _apply_pending_roster_transformations(
     # post-SPI incomes, right after the Pension Credit redraw.
     assert "child_benefit_take_up" not in roster
     roster.insert(roster.index("pension_credit_take_up") + 1, "child_benefit_take_up")
+    # microcosm#2040 re-mint pending: the TV licence draw reads the redrawn
+    # Pension Credit claims, right after the Pension Credit redraw.
+    assert "tv_licence_holding" not in roster
+    roster.insert(roster.index("pension_credit_take_up") + 1, "tv_licence_holding")
     # microcosm#1319 re-mint pending: the Carer's Allowance draw reads the
     # post-SPI earnings, right after salary_sacrifice, whose converted pay
     # its earnings test reads (microcosm#1095 B5).
@@ -245,6 +249,14 @@ def _apply_pending_roster_transformations(
     # microcosm#1095 re-mint pending: the UC new-claimant draw runs last.
     assert "uc_new_claimant_draw" not in roster
     roster.append("uc_new_claimant_draw")
+    # microcosm#1765 re-mint pending: the FRS year ager runs right after the
+    # annual income spells and before the geographic clones.
+    assert "frs_year_aging" not in roster
+    roster.insert(roster.index("frs_annual_income_spells") + 1, "frs_year_aging")
+    # microcosm#1765 re-mint pending: Scotland's bills are levelled once,
+    # right after the ager.
+    assert "scottish_council_tax_level" not in roster
+    roster.insert(roster.index("frs_year_aging") + 1, "scottish_council_tax_level")
     return tuple(roster)
 
 
