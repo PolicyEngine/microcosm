@@ -1605,7 +1605,8 @@ def _every_read_contract() -> tuple[dict, TargetReferenceAuthoringConfig, list[d
     stale_member["period"]["value"] = 2024
     facts = [
         _spec_fact("one", "country", "K02000001", 1.0, "one"),
-        _spec_fact("two", "country", "K02000001", 2.0, "two-ons"),
+        # From the second source of the list: the facts of each listed source
+        # are read, not only the first's.
         _spec_fact(
             "two", "country", "K02000001", 3.0, "two-microcosm", source_name="microcosm"
         ),
@@ -1670,9 +1671,10 @@ def test_the_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> Non
     } == {
         "one_source": "active",
         "two_sources": "active",
-        # A row one source away from its fact still matches a selector that
-        # names no source, so it resolves two facts at one period.
-        "no_source": report["targets"]["no_source"]["status"],
+        # The row one source away from this target's fact still matches its
+        # selector, which names no source: it is kept, and the target
+        # resolves two facts at one period, from both reads alike.
+        "no_source": "multi_fact",
         "excluded": "signed_excluded",
         "banded": "active",
         "by_region": "active",
@@ -1687,12 +1689,26 @@ def test_the_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> Non
         report["targets"]["excluded"]["candidates"][0]["matched_fact_count_overall"]
         == 2
     )
-    # Only the rows one field away and the authority outside the composition
-    # are dropped (and the copies that still match the target naming no
-    # source are kept).
-    dropped = [fact for fact in every_row if not keep_fact(fact)]
-    assert [fact for fact in facts if fact in dropped] == [facts[-1]]
-    assert len(kept) == len(facts) - 1 + 1
+    # Of the facts, only the authority outside the composition is dropped; of
+    # the rows one field away, only the copy of the unsourced target's fact
+    # under another source is kept.
+    assert kept == [
+        *facts[:-1],
+        *(
+            row
+            for row in _rows_one_field_away(facts)
+            if row["layout"]["record_set_spec_id"] == "none"
+            and row["source"]["source_name"] == _UNSELECTED
+        ),
+    ]
+
+
+def _alias_fact(fact: dict) -> dict:
+    """A fact filed under the alias code ``A1X``, with the publisher's name
+    for the roster area ``A1``."""
+
+    fact["geography"]["name"] = "Area A1"
+    return fact
 
 
 def test_the_area_authoring_writes_the_same_from_the_rows_its_selectors_keep() -> None:
@@ -1718,7 +1734,9 @@ def test_the_area_authoring_writes_the_same_from_the_rows_its_selectors_keep() -
     )
     facts = [
         _area_fact("ons", "population", 10.0, area_id="A1", fact_key="a1-age-0"),
-        _area_fact("ons", "population", 12.0, area_id="A1X", fact_key="a1x-age-1"),
+        _alias_fact(
+            _area_fact("ons", "population", 12.0, area_id="A1X", fact_key="a1x-age-1")
+        ),
         _area_fact("ons", "population", 30.0, area_id="A2", fact_key="a2-age-0"),
         _area_fact("ons", "population", 40.0, area_id="A3", fact_key="a3-age-0"),
         _area_fact(
