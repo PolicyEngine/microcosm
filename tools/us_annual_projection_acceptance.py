@@ -37,7 +37,9 @@ _TOLERANCES = {
     "max_state_share_change": "largest absolute change in any state's household share",
     "max_county_share_change": "largest absolute change in any county's household share",
     "max_demographic_relative_error": "largest relative error in a population cell",
-    "max_total_relative_error": "largest relative error in a weighted uprated total",
+    "max_total_relative_error": (
+        "largest relative error allowed in any factored row or weighted total"
+    ),
 }
 _REPORT = "us_annual_projection_acceptance"
 
@@ -353,7 +355,15 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                 args.chronicle_root,
             )
         with _check(checks, "input_aggregates") as result:
-            check_aggregates(base_tables, tables, receipt, base_columns, limits, result)
+            check_aggregates(
+                base_tables,
+                tables,
+                receipt,
+                base_columns,
+                manifest["settings"],
+                limits,
+                result,
+            )
         del tables
 
 

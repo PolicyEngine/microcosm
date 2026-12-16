@@ -60,8 +60,8 @@ constructor itself reads the stored period without enforcing a requested
 period, and an unbounded `Microsimulation` can extend a single-year input.
 Engine callers must select the correct file and bound its projection window
 with `us_dataset_through`. The fixture workflow test checks own-year input
-calculations with that bounded dataset; independent acceptance must also
-check any earlier-year inputs policy formulas read.
+calculations with that bounded dataset. Acceptance also supplies the
+earlier-year inputs that policy formulas read.
 
 The candidate manifest has `layout: "fixed_nullable"`, and these entries:
 
@@ -115,8 +115,8 @@ Static aging changes two things, as on the national line
 
 It imposes no state or county target. State and county totals and shares
 therefore move only through each household's age-sex composition. A county
-with more people in fast-growing cells gains share. No household's weight
-moves above 5 times its 2024 weight (`--max-weight-ratio`). The projection
+with more people in fast-growing cells gains share. By default the builder
+caps each weight at 5 times its 2024 weight (`--max-weight-ratio`). The projection
 does not re-target state or county totals, and it adds no county-level
 re-targeting. County rows still sum to their state by construction, because
 each household keeps its one county and state. The 2024 county calibration's
@@ -187,9 +187,11 @@ step.
    not compute or attach those measures.
 4. **Measure and review acceptance.** A person sets all four tolerances.
    There are no defaults. Give each as a finite, nonnegative fraction. The
-   first two bound absolute changes in weighted household shares. The last
-   two bound relative errors against population targets and expected weighted
-   totals. A target of zero requires an actual value of zero.
+   first two bound absolute changes in weighted household shares. The third
+   bounds relative errors against population targets. The fourth,
+   `--max-total-relative-error`, applies both to each weighted total and to
+   every row of every factored column. An error above the limit fails the
+   check even if other rows offset it. A zero target requires exactly zero.
 
    ```sh
    uv run --no-sync python tools/us_annual_projection_acceptance.py \
@@ -216,11 +218,23 @@ step.
    promotes a factored integer to float64. It counts people at their
    household weights, derives targets from the pinned population series
    and checks every original cell against the receipt, including cells
-   pooled by raking. For 2024 the targets are the frame's own weighted
-   counts. Each later receipt must reproduce those counts. It checks
-   carried columns exactly, reweights base amounts with each year's
-   factors (including separate gains and losses) and measures state
-   and county drift. The base sets the unscaled totals and zero drift.
+   pooled by raking. It checks carried columns exactly, applies each year's
+   factors to base amounts (including separate gains and losses) and measures
+   state and county drift. Replayed demographic cells and geography shares
+   must match the receipt exactly.
+
+   For 2024, **demographics and input aggregates compare the base with
+   itself**. Its own weighted counts set the targets, all factors are one
+   and share drift is zero. Structural errors can still fail these checks.
+   A pass says nothing about the base's fit to SSA or CBO. That assessment
+   belongs to base certification.
+
+   The evidence records the largest relative row error per column and the
+   minimum and maximum household weight ratios to 2024 for each year. Each
+   projected weight must stay within the cap in the candidate manifest's
+   `settings.max_weight_ratio`. For ladder raking the runner uses the
+   year's receipt instead, taking `bounds.upper` for a bounded solve or the
+   upper end of `bounds.box` for a retained unbounded solve.
 
    Each simulation uses whole-household batches, the declared earlier
    files and the current file. In the 2024, 2026, 2027 family only 2025

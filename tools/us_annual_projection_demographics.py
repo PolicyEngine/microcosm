@@ -173,6 +173,11 @@ def check_demographics(
     """Replay frame anchoring for all original cells, including zero targets."""
     settings = manifest["settings"]
     base_year = manifest["base"]["year"]
+    if year == base_year:
+        evidence["comparison"] = (
+            "Base compared with itself. Targets are the base's own weighted "
+            "counts. This does not test the base's fit to SSA or CBO."
+        )
     source = evidence["source"] = settings["demographic_source"]
     if (
         source not in aging.DEMOGRAPHIC_SOURCES

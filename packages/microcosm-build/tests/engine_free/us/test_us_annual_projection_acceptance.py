@@ -1,5 +1,6 @@
 """Local projection acceptance using the real builder with engine stand-ins."""
 
+import math
 import shutil
 
 import pandas as pd
@@ -20,6 +21,7 @@ from test_support.microcosm_data.local_annual import (
 )
 from tools import assemble_us_annual_release_dir as assembler
 from tools import us_annual_projection_acceptance as runner
+from tools import us_annual_projection_aggregates as aggregates
 from tools import us_annual_projection_runtime as runtime_impl
 
 
@@ -181,6 +183,87 @@ def test_repinned_h5_still_has_to_pass_its_checks(inputs, capsys, edit, check, r
     _refused(inputs, capsys, check, reason)
 
 
+@pytest.mark.parametrize("limit", [0.5, math.nextafter(0.5, 0)])
+def test_row_limit_catches_transfers_that_preserve_weighted_totals(
+    inputs, capsys, limit
+):
+    column = "employment_income_before_lsr"
+    h5 = inputs["candidate"] / f"{projected_key(2026)}.h5"
+    with pd.HDFStore(h5, "a") as store:
+        people = store["person"]
+        weights = store["household"].set_index("household_id")["household_weight"]
+        person_weights = people.person_household_id.map(weights)
+        # Move half the second worker's wages to the larger earner.
+        people.loc[1, column] /= 2
+        people.loc[0, column] += (
+            people.loc[1, column] * person_weights[1] / person_weights[0]
+        )
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    argv = inputs["argv"]
+    argv[argv.index("--max-total-relative-error") + 1] = str(limit)
+    if limit == 0.5:
+        assert runner.main(argv) == 0
+        evidence = read_json(inputs["evidence"])
+    else:
+        evidence = _refused(
+            inputs, capsys, "input_aggregates", "maximum row relative error"
+        )
+    checks = evidence["years"]["2026"]["checks"]
+    wages = checks["input_aggregates"]["totals"][column]
+    assert wages["net"]["relative_error"] < 1e-10
+    assert wages["max_row_relative_error"] == 0.5
+
+
+@pytest.mark.parametrize("limit", [1.0, 2.0])
+def test_household_ratios_use_the_recorded_cap(inputs, capsys, limit):
+    path = inputs["candidate"] / "annual_manifest.json"
+    manifest = read_json(path)
+    manifest["settings"]["max_weight_ratio"] = limit
+    write_json(path, manifest)
+    if limit == 1.0:
+        evidence = _refused(inputs, capsys, "input_aggregates", "weight ratio exceeds")
+    else:
+        assert runner.main(inputs["argv"]) == 0
+        evidence = read_json(inputs["evidence"])
+    base = pd.read_hdf(inputs["root"] / f"{LOCAL_DATASET_KEY}.h5", "household")
+    for year, row in evidence["years"].items():
+        checks = row["checks"]
+        weights = checks["input_aggregates"]["household_weight"]
+        for name in ("demographics", "input_aggregates"):
+            if year == "2024":
+                assert "Base compared with itself" in checks[name]["comparison"]
+                assert "SSA or CBO" in checks[name]["comparison"]
+            else:
+                assert "comparison" not in checks[name]
+        if year == "2024":
+            assert weights["min_ratio"] == weights["max_ratio"] == 1
+            continue
+        annual = pd.read_hdf(inputs["candidate"] / f"{row['dataset']}.h5", "household")
+        ratios = annual.household_weight / base.household_weight
+        assert weights["min_ratio"] == ratios.min()
+        assert weights["max_ratio"] == ratios.max()
+        assert weights["max_weight_ratio"] == limit
+
+
+@pytest.mark.parametrize("limit", [None, 0, -1, True, "5"])
+def test_missing_or_invalid_fixed_cap_cannot_disable_the_check(limit):
+    with pytest.raises(ValueError, match="maximum household weight ratio"):
+        aggregates._weight_limit({"max_weight_ratio": limit}, {})
+
+
+@pytest.mark.parametrize(
+    ("name", "upper", "expected"),
+    [("unbounded", None, 2), ("box", 2, 2), ("wide", 5, 5)],
+)
+def test_ladder_uses_the_kept_years_bound(name, upper, expected):
+    settings = {"raking_bounds": "ladder", "max_weight_ratio": None}
+    receipt = {"bounds": {"bounds": name, "box": [0.5, 2], "upper": upper}}
+    assert aggregates._weight_limit(settings, receipt) == expected
+    with pytest.raises(ValueError, match="per-year raking bounds"):
+        aggregates._weight_limit(settings, {"bounds": None})
+
+
 @pytest.mark.parametrize("name", [f"{projected_key(2026)}.h5", "projection_2026.json"])
 def test_damaged_bytes_never_reach_the_engine(inputs, capsys, name):
     with (inputs["candidate"] / name).open("ab") as stream:
@@ -198,6 +281,24 @@ def test_share_limits_apply_independently(inputs, capsys, level):
     shares = evidence["years"]["2026"]["checks"]["input_aggregates"]["geography_shares"]
     assert set(shares) == {"state_fips", "county_fips_2023"}
     assert all(row["max_abs_share_change"] > 0 for row in shares.values())
+
+
+@pytest.mark.parametrize("column", ["state_fips", "county_fips_2023"])
+def test_share_replay_rejects_one_ulp_even_with_matching_hash(inputs, capsys, column):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    shares = receipt["geography_shares"][column]["values"]
+    code = next(iter(shares))
+    actual = shares[code]["projected_share"]
+    shares[code]["projected_share"] = math.nextafter(actual, 1.0)
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    evidence = _refused(inputs, capsys, "input_aggregates", "geography_shares differ")
+    result = evidence["years"]["2026"]["checks"]["input_aggregates"]
+    assert (
+        result["geography_shares"][column]["values"][code]["projected_share"] == actual
+    )
+    assert result["reported_geography_shares"] == receipt["geography_shares"]
 
 
 def test_unmodified_projection_must_meet_cell_limit_and_stale_pass_is_removed(
