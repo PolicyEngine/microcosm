@@ -38,7 +38,10 @@ cell, so the band rows add to the total rows exactly:
   band's share is multiplied by HMRC's Income Tax Liabilities Table 2.5
   growth for the band, the index the contract's Table 3.7 property rows are
   uprated by (taxpayers for the count, total income for the amount), and the
-  shares are scaled back to one. The factors come from the uprating applier
+  shares are scaled back to one. The growth is the UK's: Table 2.5 projects
+  ranges of total income for the UK, and the contract uprates Scotland's
+  Table 3.11 rows by the same growth, so each band moves with the regional
+  rows it sits inside. The factors come from the uprating applier
   itself (:func:`microcosm.build.uk_runtime.hmrc_uprating.align_hmrc_row_by_itl_growth`).
   The total rows keep their own all-ranges uprating, so the total stays as
   published and only the split moves.
@@ -502,8 +505,9 @@ def _band_note(measure: str, band: ScottishPropertyBand, band_total: int) -> str
         "the published landlords), ranges merged until each band's effective "
         f"sample size is at least {MINIMUM_EFFECTIVE_SIZE:g}, and the split "
         "moved to the calibration year by HMRC's Income Tax Liabilities Table "
-        "2.5 growth for each range, the index the UK Table 3.7 property rows "
-        "are uprated by. Sliced on the year's total income "
+        "2.5 growth for each range, the UK growth that the UK Table 3.7 "
+        "property rows and Scotland's Table 3.11 rows are uprated by. Sliced "
+        "on the year's total income "
         f"({_TOTAL_INCOME_VARIABLE}) by the band's edges, half-open as the "
         f"SPI bands are.{lowest}"
     )
