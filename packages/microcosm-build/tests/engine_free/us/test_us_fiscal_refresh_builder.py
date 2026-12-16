@@ -17010,8 +17010,11 @@ def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
         )
 
     complete = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # The relationship, retirement-distribution and eligibility stages, the
+    # only stages before the fill that write one of its inputs.
     later = {
         "is_household_head",
+        "veterans_benefits",
         "taxable_401k_distributions",
         "taxable_403b_distributions",
         "tax_exempt_ira_distributions",
@@ -17033,6 +17036,32 @@ def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
         for pooled_base in (False, True):
             with pytest.raises(ValueError, match=rf"\['{column}'\]"):
                 check(complete - {column}, pooled_base=pooled_base)
+
+
+def test_snap_take_up_reads_fill_inputs_before_eligibility_batches(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    calls: list[str] = []
+    monkeypatch.setattr(
+        builder, "_snap_state_target_table", lambda specs: pd.DataFrame({"x": [1]})
+    )
+
+    def fill_inputs(frame, propensity):
+        calls.append("fill_inputs")
+        raise ValueError("SNAP fill income needs the person inputs ['age'].")
+
+    def eligibility(*args, **kwargs):
+        calls.append("eligibility")
+        raise AssertionError("eligibility batches ran before the fill's inputs")
+
+    monkeypatch.setattr(builder, "us_snap_unit_fill_propensity", fill_inputs)
+    monkeypatch.setattr(builder, "_snap_spm_unit_eligibility", eligibility)
+    with pytest.raises(ValueError, match="age"):
+        builder._with_snap_state_take_up_outputs(
+            object(), (), seed=0, fill_propensity=object()
+        )
+    assert calls == ["fill_inputs"]
 
 
 def test_pool_owned_fiscal_transforms_are_guarded_for_prepared_pool_input() -> None:

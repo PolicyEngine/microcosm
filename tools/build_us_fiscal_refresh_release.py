@@ -168,6 +168,7 @@ from microcosm.build.us_runtime import (
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
+    US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
@@ -7122,7 +7123,8 @@ def _with_snap_state_take_up_outputs(
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
 
     ``fill_propensity``, measured from the build's SIPP rows, orders the fill
-    by reported unit income relative to poverty and household liquid assets.
+    by the unit's carried income relative to poverty and household liquid
+    assets.
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7133,6 +7135,13 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
+    # The fill reads no eligibility, so read its inputs first: a frame that
+    # lacks one stops before the eligibility batches.
+    unit_fill_propensity = (
+        None
+        if fill_propensity is None
+        else us_snap_unit_fill_propensity(frame, fill_propensity)
+    )
     # Count units by the months they would receive (microcosm#1713): the
     # stage's domain is a unit with any such month, and it weighs each unit by
     # its share of the year, matching the FNS average month.
@@ -7150,11 +7159,7 @@ def _with_snap_state_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         benefit_month_share=benefit_month_share,
-        fill_propensity=(
-            None
-            if fill_propensity is None
-            else us_snap_unit_fill_propensity(frame, fill_propensity)
-        ),
+        fill_propensity=unit_fill_propensity,
         fill_propensity_record=(
             None if fill_propensity is None else fill_propensity.record()
         ),
@@ -7191,9 +7196,11 @@ def _engine_bbce_gross_limits(instant: str) -> dict[str, float]:
 def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) -> None:
     """Stop a build whose base the SNAP take-up fill can't read, before long steps.
 
-    The relationship and retirement-distribution stages supply their inputs
-    after the load, each with its own gate. A pooled base skips those stages, so
-    it must already have them.
+    On a base without a pool, the relationship, retirement-distribution and
+    eligibility stages can still supply their outputs, so those pass here. Each
+    stage has its own gate, and the retirement-distribution stage leaves a frame
+    with support roles as it is, so the fill checks again before its eligibility
+    batches. A pooled base skips those stages and must have every input.
     """
     us_snap_fill_income_columns(
         frame.table("person").columns,
@@ -7202,6 +7209,7 @@ def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) ->
         else (
             *US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
             *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+            *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
         ),
     )
 

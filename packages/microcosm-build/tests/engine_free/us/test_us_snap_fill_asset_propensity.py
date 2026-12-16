@@ -16,6 +16,7 @@ from microcosm.build.us_runtime.population_structure_holdout import (
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_2023_REFERENCE_DECEMBER,
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
+    SNAP_FILL_INCOME_BAND_EDGES,
     SNAP_FILL_INCOME_COLUMNS,
     SNAP_FILL_PERSON_INPUT_COLUMNS,
     measure_snap_fill_asset_propensity,
@@ -389,6 +390,75 @@ def test_split_income_that_adds_up_to_the_threshold_reaches_it() -> None:
         }
     )
     assert us_snap_unit_income_ratio(_frame(_with_reported_inputs(person)))[0] == 1
+
+
+@pytest.mark.parametrize("edge", [1.0, 1.3, 2.0])
+def test_income_on_a_band_edge_reaches_it_for_every_threshold(edge) -> None:
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    assert edge in SNAP_FILL_INCOME_BAND_EDGES
+    rows, thresholds = [], []
+    for row, size in enumerate([*range(1, 10), 1, 2]):
+        for children in range(size):
+            threshold = fill._POVERTY_THRESHOLDS_2024[row, children]
+            ages = [70 if row > 8 else 40]
+            ages += [68 if row > 8 else 30] * (size - 1 - children) + [10] * children
+            # Two units per cell: exactly on the edge, and one cent under it.
+            for under in (0.0, 0.01):
+                unit = len(thresholds) + 1
+                thresholds.append(threshold)
+                on_edge = round(edge * threshold, 2) - under
+                for member, age in enumerate(ages):
+                    head = member == 0
+                    rows.append(
+                        {
+                            "person_household_id": unit,
+                            "person_spm_unit_id": unit * 10,
+                            "person_tax_unit_id": unit + 1_000,
+                            "person_family_id": unit + 3_000,
+                            "age": age,
+                            "is_household_head": head,
+                            # A split pension adds back to a hair off the total.
+                            "employment_income_before_lsr": (
+                                on_edge - 10_001 if head else 0.0
+                            ),
+                            "taxable_private_pension_income": (
+                                10_001 * 0.59 if head else 0.0
+                            ),
+                            "tax_exempt_private_pension_income": (
+                                10_001 * (1 - 0.59) if head else 0.0
+                            ),
+                        }
+                    )
+    person = pd.DataFrame(rows)
+    person["person_id"] = np.arange(len(person)) + 1
+    person["person_marital_unit_id"] = person["person_id"] + 4_000
+    ratio = us_snap_unit_income_ratio(_frame(_with_reported_inputs(person)))
+    assert len(ratio) == 2 * 48
+    # Exactly on the edge gives the edge itself, so the unit lands in the band
+    # above it; a cent under it stays below.
+    np.testing.assert_array_equal(ratio[0::2], np.full(48, edge))
+    assert (ratio[1::2] < edge).all()
+
+
+def test_sipp_income_on_a_band_edge_reaches_it() -> None:
+    # Each income is exactly 130% of its threshold, in whole cents. Dividing
+    # dollars gives less for the first; scaling to cents without rounding the
+    # income or the threshold gives less for the second or the third.
+    edges = [(1_300.26, 1_000.20), (1_306.11, 1_004.70), (1_334.32, 1_026.40)]
+    assert 1_300.26 / 1_000.20 < 1.3
+    assert 1_306.11 * 100 / 100_470 < 1.3
+    assert 133_432 / (1_026.40 * 100) < 1.3
+    rows = [
+        {**_person(f"e{i}", 1, snap=1), "THTOTINC": income, "RHPOV": threshold}
+        for i, (income, threshold) in enumerate(edges)
+    ]
+    # One cent under the edge stays below it.
+    rows.append({**_person("u", 1), "THTOTINC": 1_300.25, "RHPOV": 1_000.20})
+    record = _measure(pd.DataFrame(rows), minimum=1).record()
+    gradient = {row["income_band"]: row for row in record["income_gradients"]}
+    assert gradient["100_to_130"]["one_or_two"]["households"] == 1
+    assert gradient["130_to_200"]["one_or_two"]["households"] == 3
 
 
 def test_income_sums_members_and_selects_threshold_by_head_age_and_children(

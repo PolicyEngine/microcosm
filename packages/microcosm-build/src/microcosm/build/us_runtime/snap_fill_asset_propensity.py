@@ -1,4 +1,4 @@
-"""SNAP fill order by reported SPM-unit income and household liquid assets.
+"""SNAP fill order by SPM-unit income and household liquid assets.
 
 The 2023 SIPP December household is SSUID with ERESIDENCEID (Users' Guide,
 section 3.4). Take its state, weight and household fields from the first PNUM,
@@ -21,10 +21,15 @@ the same assets.
 SIPP's monthly THTOTINC less members' TPTRNINC removes means-tested cash
 transfers (including SSI, TANF, GA and Veterans Pension). RHPOV counts every
 household member under 18 as a child, related to the reference person or not,
-and the frame's threshold counts children the same way. The frame uses
-annual reported income, which can still include Veterans Pension within
-veterans' benefits. Assets remain at household grain, including the existing
-single-person SIPP asset imputation limitation (#1215).
+and the frame's threshold counts children the same way.
+
+The frame uses the annual income amounts it carries, which no reform changes.
+They stand in for reported income: building the base splits, imputes, prunes
+or rescales some amounts, interest among them. They can still include Veterans
+Pension within veterans' benefits. Assets are the household's imputed liquid
+assets, including the existing single-person SIPP asset imputation limitation
+(#1215). Both sides count income and threshold in whole cents, so income
+exactly on a band edge lands in the band above it.
 """
 
 from __future__ import annotations
@@ -103,7 +108,7 @@ SNAP_FILL_ASSET_BAND_LABELS: tuple[str, ...] = (
     "10k_to_50k",
     "50k_plus",
 )
-#: Reported income as a share of the poverty threshold, left-closed.
+#: Income as a share of the poverty threshold, left-closed.
 SNAP_FILL_INCOME_BAND_EDGES = (-math.inf, 1.0, 1.3, 2.0, math.inf)
 SNAP_FILL_INCOME_BAND_LABELS = ("under_100", "100_to_130", "130_to_200", "200_plus")
 SNAP_FILL_MIN_HOUSEHOLDS = 30
@@ -173,8 +178,9 @@ class SnapFillAssetPropensity:
                 "2023 SIPP December one- and two-person households in BBCE states "
                 "with no asset test and a gross limit of at least 200%. Weighted "
                 "annual SNAP receipt in each joint cell divided by receipt across "
-                "supported cells below 200%. Sparse and zero-receipt cells use "
-                "the lesser of 1 and the smallest positive measured factor. "
+                "supported cells below 200%. Below 200%, sparse and zero-receipt "
+                "cells use the lesser of 1 and the smallest positive measured "
+                "factor. "
                 "At 200% and above, each asset band takes the smallest of its "
                 "three lower-income factors. This is an assumption, because "
                 "households there mostly qualify through an elderly or disabled "
@@ -183,8 +189,9 @@ class SnapFillAssetPropensity:
             ),
             "income": (
                 "SIPP (THTOTINC - sum(TPTRNINC)) / RHPOV for December. "
-                "SPM units use annual reported income and 2024 Census poverty "
-                "thresholds. Veterans Pension may remain in veterans' benefits."
+                "SPM units use the annual income amounts the frame carries "
+                "and 2024 Census poverty thresholds. Both are counted in whole "
+                "cents. Veterans Pension may remain in veterans' benefits."
             ),
             "reference_december": SIPP_2023_REFERENCE_DECEMBER,
             "weight": "WPFINWGT of the member with the lowest PNUM",
@@ -211,6 +218,17 @@ class SnapFillAssetPropensity:
 
 def _bands(values: np.ndarray, edges: tuple[float, ...]) -> np.ndarray:
     return np.searchsorted(edges[1:-1], values, side="right")
+
+
+def _poverty_ratio(income, threshold) -> np.ndarray:
+    """Income over its poverty threshold, both counted in whole cents.
+
+    Floating-point division of two whole numbers is rounded correctly, so
+    income exactly on a band edge gives the edge itself. Dollar amounts with
+    cents can't do that: 42,749.20 / 32,884 is just under 1.3.
+    """
+    cents = np.rint(np.asarray(income, dtype=np.float64) * 100.0)
+    return cents / np.rint(np.asarray(threshold, dtype=np.float64) * 100.0)
 
 
 def _fallback(i: int, cell: _Receipt, minimum: int) -> str | None:
@@ -291,11 +309,13 @@ def measure_snap_fill_asset_propensity(
         & np.isfinite(households["RHPOV"])
         & np.isfinite(households["THTOTINC"])
     ]
-    ratio = (households["THTOTINC"] - households["transfers"]) / households["RHPOV"]
-    income = _bands(ratio.to_numpy(), SNAP_FILL_INCOME_BAND_EDGES)
+    ratio = _poverty_ratio(
+        households["THTOTINC"] - households["transfers"], households["RHPOV"]
+    )
+    income = _bands(ratio, SNAP_FILL_INCOME_BAND_EDGES)
     asset = _bands(households["liquid"].to_numpy(), SNAP_FILL_ASSET_BAND_EDGES)
     small = households["members"].to_numpy() <= 2
-    if not (small & (ratio.to_numpy() < 2)).any():
+    if not (small & (ratio < 2)).any():
         raise ValueError(
             "SNAP fill propensity has no SIPP household in the measurement sample."
         )
@@ -350,7 +370,7 @@ def measure_snap_fill_asset_propensity(
     )
 
 
-# Disjoint reported money income leaves. Keep losses signed. In particular,
+# Disjoint money income leaves the frame carries. Keep losses signed. In particular,
 # farm_income and passive_partnership_s_corp_income classify sums already here.
 SNAP_FILL_INCOME_COLUMNS = (
     "employment_income_before_lsr",
@@ -412,8 +432,9 @@ _POVERTY_THRESHOLDS_2024 = np.array(
 _POVERTY_THRESHOLDS_2024.flags.writeable = False
 del _NA
 
-#: Person inputs the income ratio must find. A missing one would silently read
-#: as zero and move units into lower income bands.
+#: Person inputs the income ratio reads. A missing one would silently read as
+#: zero and move units into lower income bands, so the fill refuses a frame
+#: without one, except a whole group in ``_SNAP_FILL_OLDER_BASE_GROUPS``.
 SNAP_FILL_PERSON_INPUT_COLUMNS = (
     *SNAP_FILL_INCOME_COLUMNS,
     "age",
@@ -461,9 +482,7 @@ def us_snap_fill_income_columns(
         if column not in present | older
     ]
     if missing:
-        raise ValueError(
-            f"SNAP fill income needs the reported person inputs {missing}."
-        )
+        raise ValueError(f"SNAP fill income needs the person inputs {missing}.")
     return [
         column
         for column in (*SNAP_FILL_INCOME_COLUMNS, *social_security)
@@ -472,15 +491,15 @@ def us_snap_fill_income_columns(
 
 
 def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
-    """Annual reported money income over a fixed threshold, in SPM-unit order.
+    """Annual money income the frame carries over a fixed threshold, by SPM unit.
 
     The household head is the reference person where present. In secondary
     SPM units use the first adult in frame order (first member if none).
     Children are the unit's members under 18, as SIPP's RHPOV counts them.
 
     Interest is the taxable plus the tax-exempt part on every row, as in the
-    SIPP asset stages. The total is rounded to the cent, so split amounts that
-    add up to a band edge reach it.
+    SIPP asset stages. Income and threshold are counted in whole cents, so split
+    amounts that add up to a band edge reach it.
 
     Raises:
         ValueError: If the person table lacks an input
@@ -499,7 +518,7 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     income = np.zeros(len(person))
     for column in income_columns:
         income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
-    total = np.round(np.bincount(pos, weights=income, minlength=len(units)), 2)
+    total = np.bincount(pos, weights=income, minlength=len(units))
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(age).all():
@@ -520,7 +539,7 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     threshold = _POVERTY_THRESHOLDS_2024[row, children]
     if not (np.isfinite(threshold) & (threshold > 0)).all():
         raise ValueError("SNAP fill read an empty 2024 poverty threshold cell.")
-    return total / threshold
+    return _poverty_ratio(total, threshold)
 
 
 def us_snap_unit_fill_propensity(
