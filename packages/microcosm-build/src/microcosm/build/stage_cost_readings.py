@@ -1,5 +1,5 @@
 """Each stage's costs, read from a run the telemetry collector holds (tracker
-task 2.6 · 1).
+tasks 2.6 · 1 and 3.2 · 1).
 
 A run document is what the collector's read API returns for one run
 (``GET /v2/runs/{run_id}``): ``{"run": ..., "events": [...]}``.
@@ -71,6 +71,26 @@ skipped: a build from before plans recorded samples, whose size is not
 known, or one on a sample receipt of the whole base, which records none but
 is still not a full build. So is a smoke run whose plan records a
 ``household_limit``.
+
+A run whose figures are not a whole build's is skipped too, with the reason
+(tracker task 3.2 · 1):
+
+- a run of kind ``smoke`` (:data:`SMOKE_RUN_KIND`), which builds a small part
+  of its households;
+- a run any of whose events reports ``nodes_reused`` (:data:`NODES_REUSED`)
+  above 0: a step that loads its stored result does not compute it;
+- a UK run (``country_code`` ``GB``) whose resource plan records no
+  ``household_recipe``, or that sent no plan: its survey years and household
+  copies are not known, and a build of other ones costs differently. A UK
+  calibration started from a spine request (``--spine-request``) builds no
+  households, so its plan records none;
+- a UK run none of whose events reports ``nodes_reused``: nothing says it
+  computed every step.
+
+A UK run's readings go into the entries of its recipe's survey years and
+household copies; a US run records no recipe, and its entries have neither.
+The end of a step with no start, such as the one that reports
+``nodes_reused``, gives no reading.
 """
 
 from __future__ import annotations
@@ -100,9 +120,12 @@ __all__ = [
     "INPUT_RUN_DETAIL",
     "POOLED_STAGE",
     "POOL_WORKERS_DETAIL",
+    "NODES_REUSED",
     "POST_EXPORT_SCORING_STAGES",
     "SAMPLE_RUN_ID_SEGMENT",
+    "SMOKE_RUN_KIND",
     "TARGET_COMPILATION_DETAIL",
+    "UK_COUNTRY_CODE",
     "RunReadings",
     "readings_from_run",
 ]
@@ -140,6 +163,15 @@ INPUT_RUN_DETAIL: Final = "input_run_workers"
 #: What a rerun after calibration's record name adds to its run's name
 #: (``_AFTER_CALIBRATION`` in the release tool).
 AFTER_CALIBRATION_SUFFIX: Final = "_after_calibration"
+
+#: The run kind of a run that builds a small part of its households (the UK
+#: household build's ``--smoke``).
+SMOKE_RUN_KIND: Final = "smoke"
+#: The detail in which a run reports how many of its graph's steps loaded a
+#: stored result instead of computing it.
+NODES_REUSED: Final = "nodes_reused"
+#: The country code a UK run records (``country_code``).
+UK_COUNTRY_CODE: Final = "GB"
 
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 _BASE_STEP_FIGURES: Final = "process_peak_rss_bytes"
@@ -266,6 +298,82 @@ def _sample_fraction(run_id: str, plan: Mapping[str, Any]) -> tuple[float, str |
     ):
         return 1.0, f"its resource plan's sample {sample!r} has no fraction below 1"
     return float(fraction), None
+
+
+def _whole_number_of_one_or_more(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 1
+
+
+def _household_recipe(
+    plan: Mapping[str, Any],
+) -> tuple[int | None, int | None, str | None]:
+    """The survey years and household copies the run's plan records, both
+    ``None`` when it records no recipe, or why the run is skipped."""
+    recipe = plan.get("household_recipe")
+    if recipe is None:
+        return None, None, None
+    fields = _mapping(recipe)
+    survey_years = fields.get("survey_years")
+    household_copies = fields.get("household_copies")
+    if not (
+        _whole_number_of_one_or_more(survey_years)
+        and _whole_number_of_one_or_more(household_copies)
+    ):
+        return (
+            None,
+            None,
+            f"its resource plan's household_recipe {recipe!r} does not hold "
+            "survey_years and household_copies as whole numbers of 1 or more",
+        )
+    return survey_years, household_copies, None
+
+
+def _partial_build_reason(
+    run: Mapping[str, Any],
+    plan: Mapping[str, Any] | None,
+    events: Sequence[object],
+) -> str | None:
+    """Why the run's figures are not a whole build's, or ``None``: a smoke
+    run; a run that loaded a step's stored result instead of computing it;
+    or a UK run whose plan (``None`` when it sent none) records no household
+    recipe, or none of whose events reports how many steps it reused."""
+    if run.get("run_kind") == SMOKE_RUN_KIND:
+        return (
+            f"it is a {SMOKE_RUN_KIND} run, which builds a small part of its "
+            "households: its figures are not a full build's"
+        )
+    counts = [
+        _whole(_mapping(event.get("details")).get(NODES_REUSED))
+        for event in events
+        if isinstance(event, Mapping)
+    ]
+    reported = [count for count in counts if count is not None]
+    if reported and max(reported) > 0:
+        return (
+            f"an event reports {NODES_REUSED} {max(reported)}: a step that loads "
+            "its stored result does not compute it, so the run's figures are not "
+            "a whole build's"
+        )
+    if run.get("country_code") != UK_COUNTRY_CODE:
+        return None
+    if plan is None:
+        return (
+            f"it is a UK run ({UK_COUNTRY_CODE}) that sent no resource plan, so "
+            "nothing records its household_recipe: its survey years and "
+            "household copies are not known"
+        )
+    if plan.get("household_recipe") is None:
+        return (
+            f"it is a UK run ({UK_COUNTRY_CODE}) whose resource plan records no "
+            "household_recipe: its survey years and household copies are not "
+            "known"
+        )
+    if not reported:
+        return (
+            f"it is a UK run ({UK_COUNTRY_CODE}) none of whose events reports "
+            f"{NODES_REUSED}, so nothing says it computed every step"
+        )
+    return None
 
 
 def _ordered(events: Sequence[object]) -> list[Mapping[str, Any]]:
@@ -486,6 +594,8 @@ class _Run:
     machine: dict[str, Any]
     threads: str | None
     sample_fraction: float
+    survey_years: int | None
+    household_copies: int | None
 
     def reading(
         self,
@@ -520,6 +630,8 @@ class _Run:
             stage=stage,
             sample_fraction=self.sample_fraction,
             batch_band=band,
+            survey_years=self.survey_years,
+            household_copies=self.household_copies,
         )
 
 
@@ -756,7 +868,8 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     )
     first_details = _mapping(first.get("details"))
     identity = _mapping(first_details.get("identity"))
-    plan = _mapping(identity.get("resource_plan"))
+    sent_plan = identity.get("resource_plan")
+    plan = _mapping(sent_plan)
     environment = _mapping(run.get("environment")) or _mapping(
         first_details.get("environment")
     )
@@ -776,6 +889,16 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     fraction, reason = _sample_fraction(run_id, plan)
     if reason is not None:
         return _skip(run, reason)
+    reason = _partial_build_reason(
+        run,
+        plan if isinstance(sent_plan, Mapping) else None,
+        raw_events if isinstance(raw_events, list) else [],
+    )
+    if reason is not None:
+        return _skip(run, reason)
+    survey_years, household_copies, reason = _household_recipe(plan)
+    if reason is not None:
+        return _skip(run, reason)
     threads = _mapping(plan.get("threads")).get("MICROCOSM_THREADS")
     commit = identity.get("git_commit")
     context = _Run(
@@ -787,6 +910,8 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
         machine=machine,
         threads=threads if isinstance(threads, str) and threads else None,
         sample_fraction=fraction,
+        survey_years=survey_years,
+        household_copies=household_copies,
     )
     heartbeat_measure = "footprint" if machine["os"] == "Darwin" else "rss"
     spans = _completed_spans(events)
