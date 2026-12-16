@@ -1546,6 +1546,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 "_TRANSFERRED_PER_MASS_BAND",
             ),
         ),
+        # microcosm#1023: the split's two thresholds, which the gate reads
+        # clause by clause. The relationship codes are the ACS's own.
+        USGateSpec(
+            check="spm_unit_signal",
+            legacy_name="acs_local_spm_unit_signal",
+            gate="tool:acs_local_spm_unit_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "spm_units_receipt"},
+            pinned=_pins(
+                "acs_local_spm_units",
+                "ACS_ADULT_NONRELATIVE_MIN_AGE",
+                "_GENERATION_GAP_YEARS",
+            ),
+        ),
         USGateSpec(
             check="reviewed_fill_consumers",
             legacy_name="acs_local_reviewed_fill_consumers",

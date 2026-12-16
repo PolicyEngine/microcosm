@@ -348,14 +348,15 @@ def test_no_county_materialization_matches_pre_county_surface(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
     # Nor does it record the staging's engine, which materialize refuses
     # (microcosm#1661); the release-tool tests cover that refusal.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)

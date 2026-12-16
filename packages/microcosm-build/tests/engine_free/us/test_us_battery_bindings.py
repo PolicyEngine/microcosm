@@ -120,16 +120,17 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # (review of #1635, rounds 1 and 2), then by the lane's two ESI
         # premium entries (microcosm#454, d2283 PR 0), then by the ACA
         # take-up stage's diagnostic entry (microcosm#1720).
-        # Moved by the policy text's rewrite (review of #2023), and by the SNAP
-        # take-up stage's entry (microcosm#1712 part B).
+        # Moved by the policy text's rewrite (review of #2023), by the ACS
+        # SPM-unit entry (microcosm#1023), and by the SNAP take-up stage's
+        # entry (microcosm#1712 part B).
         "gates_manifest_sha256": (
-            "3354a1f8c4feb76c6a0dc1d75b14a8e5cdbf2e9c3ca598f846c1212596bfb043"
+            "6d15e00fa38bfb236d44244f3c016a0cd8bcb1599a11ca458a26a29103e113f8"
         ),
         "policy_sha256": (
-            "48a0ad5cee92a7d21041a7ba5c93804d2521571309b488adefe29b58c8fc6032"
+            "4c5947cf53b58684ab93f280b0ffabe23e51eb1cb0d37e5f2d453824d90c840a"
         ),
         "spec_fingerprint": (
-            "3fdf6eefe2c6bba21ce022d2839b21abe861a55917a4c8dd8c52ee0b5601c932"
+            "dd78c40a5561fc49daa2d6711dd480544a49aedfe5d08b8387d9f102fb540c8e"
         ),
     },
 }

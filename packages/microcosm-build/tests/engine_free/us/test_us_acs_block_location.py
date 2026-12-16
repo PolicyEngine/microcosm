@@ -877,6 +877,9 @@ def _run_block_v1_main(
     )
     monkeypatch.setattr(builder, "_drop_acs_group_quarters_children", lambda: False)
     monkeypatch.setattr(builder, "_require_local_receipt_anchors", lambda result: {})
+    # microcosm#1023: the stand-in build records no SPM-unit split; this test
+    # checks the block location only.
+    monkeypatch.setattr(builder, "_require_local_spm_units", lambda result: {})
     monkeypatch.setattr(
         builder,
         "_require_acs_self_employment_identity",
@@ -1010,6 +1013,9 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         # microcosm#1720: lane A's staged-input stages run on every build.
         "status_inputs": True,
         "income_transfer": True,
+        # microcosm#1023: the ACS rows' adult nonrelatives get SPM units of
+        # their own on the loader frame.
+        "split_adult_nonrelative_spm_units": True,
         "se_health_premiums": True,
         "weeks_deferrals": True,
         "group_quarters_housing": True,

@@ -75,6 +75,9 @@ from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
     require_acs_snap_asset_donor,
     transfer_acs_snap_asset_draws,
 )
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    split_acs_adult_nonrelative_spm_units,
+)
 from microcosm.build.us_runtime.acs_local_status_inputs import (
     map_acs_local_status_inputs,
 )
@@ -188,6 +191,7 @@ def build_optional_acs_multispine(
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
+    split_adult_nonrelative_spm_units: bool = False,
     donor_spine: str = ASEC_PUF_DONOR_SPINE,
     donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
     seed: int = 0,
@@ -334,6 +338,12 @@ def build_optional_acs_multispine(
     per unit of household mass
     (:func:`~.acs_local_esi_premiums.with_acs_local_esi_premium_anchor`). Its
     receipt is ``provenance["local_esi_premiums"]``.
+    ``split_adult_nonrelative_spm_units`` (the ACS local lane, microcosm#1023)
+    gives every ACS roommate and other nonrelative aged 15 or over an SPM unit
+    of their own, per the Census SPM unit definition, on the loader frame
+    before any mapping or transfer; its receipt is
+    ``provenance["acs_local_spm_units"]``. The default keeps the loader's one
+    SPM unit per ACS household, which the pool lane still uses.
 
     Large intermediate frames are released as soon as the next stage has
     materialized its own frame.  This cannot make the final dense pool small,
@@ -419,6 +429,15 @@ def build_optional_acs_multispine(
         raw_acs = dropped.frame
         group_quarters_children_provenance = _json_ready_mapping(dropped.provenance)
         del dropped
+    spm_units = None
+    if split_adult_nonrelative_spm_units:
+        # Local lane only (microcosm#1023): the loader is shared with the pool
+        # and keeps one SPM unit per household. The split lands before the
+        # native mapping, so tenure maps through the new SPM membership, and
+        # before the transfers, so SPM-unit targets are fit to the new units.
+        # It follows the group-quarters drop above, so its receipt counts the
+        # staged rows too; a group-quarters record never holds a mover.
+        raw_acs, spm_units = split_acs_adult_nonrelative_spm_units(raw_acs)
     mapped = map_acs_native_inputs(raw_acs)
     del raw_acs
     native_provenance = _json_ready_mapping(mapped.native_inputs)
@@ -961,6 +980,8 @@ def build_optional_acs_multispine(
         )
     if receipt_anchors is not None:
         provenance["acs_local_receipt_anchors"] = _json_ready_mapping(receipt_anchors)
+    if spm_units is not None:
+        provenance["acs_local_spm_units"] = _json_ready_mapping(spm_units)
     if work_disability is not None:
         provenance["acs_local_work_disability"] = _json_ready_mapping(
             record_acs_local_work_disability_transfer(
