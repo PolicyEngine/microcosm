@@ -749,8 +749,10 @@ plan runs them in the materialize process (below):
   room for one worker, or a footprint that cannot be read also runs them
   there, and the plan says why. A setting that is not one stops the stage
   before the staging inputs are hashed. Each worker is capped at
-  max(W, room ÷ planned workers) of memory footprint and replaced after 2
-  chunks, and inherits the materialize process's thread variables. New
+  max(W, room ÷ workers) of memory footprint, with the worker count after
+  it is lowered to the number of chunks, so a run of few chunks gives each
+  worker a larger share of the room; each is replaced after 2 chunks, and
+  inherits the materialize process's thread variables. New
   chunks and worker starts, first starts and replacements, wait while the
   machine's free memory, less what busy workers may still grow by to reach
   W each, is below W, as in the build's other pools (tracker task 2.6 · 3);
@@ -831,7 +833,8 @@ of the shared pool (tracker task 2.5 · 2):
   a number as given (at most one per batch), or `serial`. One batch, no room
   for one worker, or a footprint that cannot be read runs the run's batches
   in the materialize process, as a serial run does. Each worker is capped at
-  max(W, room ÷ workers) and replaced after 2 batches. New batches and
+  max(W, room ÷ workers), with the worker count after it is lowered to the
+  number of batches, and replaced after 2 batches. New batches and
   worker starts, first starts and replacements, wait while the machine's
   free memory, less what busy workers may still grow by to reach W each, is
   below W, as in materialize's pool and the build's other pools (tracker

@@ -363,6 +363,14 @@ the change has measured it. A pooled step's entries for its two batch bands
 count as one step, at the larger. Dry runs' entries are left out, since a
 dry run runs a release's steps, and so are reduced-size runs' entries.
 
+A pool planned when it starts has no telemetry stage of its own: its
+`one_worker_peak`, like its main-process and tree peaks, is the figure of
+the telemetry stage it runs in, which covers all of that stage's work. So
+the list can show one measurement more than once, under the stage and
+under each pool in it (for the local-area build, `materialize` and its three
+pools), and a pool's figure can count another pool's worker as the largest
+child.
+
 ```bash
 export MICROCOSM_TELEMETRY_URL=https://<collector host>
 export MICROCOSM_TELEMETRY_READ_TOKEN=<read token>   # never printed
