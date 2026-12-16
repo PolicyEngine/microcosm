@@ -654,6 +654,10 @@ def test_refuses_infinite_age(age) -> None:
             "repeat a household id",
         ),
         (
+            lambda p, w: (p, w.set_axis(pd.MultiIndex.from_product([[1], w.index]))),
+            "one household id level",
+        ),
+        (
             lambda p, w: (p.assign(SS_VAL=p["SS_VAL"].where(p.index != 0, np.inf)), w),
             "SS_VAL holds an infinite value",
         ),
@@ -719,6 +723,34 @@ def test_counts_masked_and_unmasked_missing_household_ids(side: str) -> None:
     with pytest.raises(ErasureCheckError) as caught:
         us_social_security_erasure_check(person, weights)
     assert str(caught.value) == f"Missing household id on 2 {side} row(s)."
+
+
+@pytest.mark.parametrize(
+    ("household_dtype", "person_dtype"),
+    [("float64", "int64"), ("int64", "float64"), ("Float64", "Int64")],
+)
+def test_matches_mixed_numeric_household_ids_exactly(
+    household_dtype: str, person_dtype: str
+) -> None:
+    # As float64 the two large IDs are equal, so a common-dtype lookup would
+    # give the primary copy the other household's weight.
+    large = {"int64": 2**53 + 1, "Int64": 2**53 + 1}
+    person = _person(_INTACT[:2])
+    weights = _weights([1.0, 20.0])
+    for dtype in (household_dtype, person_dtype):
+        ids = pd.array([100, large.get(dtype, 2**53)], dtype=dtype)
+        if dtype == household_dtype:
+            weights.index = pd.Index(ids)
+        else:
+            person["person_household_id"] = ids
+    with pytest.raises(ErasureCheckError, match="1 person.s. belong"):
+        us_social_security_erasure_check(person, weights)
+
+    equal = pd.array([100, 2**53], dtype="int64")
+    person["person_household_id"] = equal.astype(person_dtype)
+    weights.index = pd.Index(equal.astype(household_dtype))
+    payload = us_social_security_erasure_check(person, weights)
+    assert payload["weighted_people"] == 21.0
 
 
 @pytest.mark.parametrize("column", ["SS_VAL", *_COMPONENTS, "household_weight", "age"])
@@ -1708,6 +1740,24 @@ def test_cli_refuses_malformed_numbers_without_quoting_them(
     printed = capsys.readouterr()
     assert printed.err.startswith("NOT CHECKED: ")
     assert _SENTINEL not in printed.err + printed.out
+
+
+@requires_pytables
+def test_cli_redacts_weights_it_cannot_identify(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cli = _load_cli()
+    household = _household([1.0]).assign(household_weight=_SENTINEL)
+    path = _write_h5(tmp_path / "donor.h5", _person(_INTACT[:1]), household=household)
+    # The shared deny-list check converts the weights first. Skip it so the
+    # loader's own conversion is the one that fails.
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(cli, "refuse_denied_pool_h5", lambda path, consumer: digest)
+    assert cli.main([str(path)]) == 2
+    printed = capsys.readouterr()
+    assert printed.err.startswith("NOT CHECKED: Cannot identify household_weight ")
+    assert _SENTINEL not in printed.err
+    assert not printed.out
 
 
 @requires_pytables

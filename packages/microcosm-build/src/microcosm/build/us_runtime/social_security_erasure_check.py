@@ -137,9 +137,10 @@ def us_social_security_erasure_check(
     """Count CPS Social Security reporters the microcosm#1178 erasure hit.
 
     Each person takes their household's weight from ``household_weights``,
-    indexed by household ID. Raises ``ErasureCheckError`` for missing columns,
-    invalid support-role metadata, missing or duplicate household IDs, missing
-    or invalid weights, or non-finite weighted products or totals. Amounts,
+    indexed by household ID on one index level. Raises ``ErasureCheckError``
+    for missing columns, invalid support-role metadata, missing or duplicate
+    household IDs, missing or invalid weights, or non-finite weighted products
+    or totals. An integer ID matches a float ID only if they are equal. Amounts,
     weights and ages must use integer or floating-point storage, or object
     columns of real numbers. Non-missing values must be finite.
     """
@@ -350,6 +351,8 @@ def _numeric_values(values: pd.Series, column: str) -> np.ndarray:
 def _person_weights(
     household_ids: pd.Series, household_weights: pd.Series
 ) -> np.ndarray:
+    if household_weights.index.nlevels != 1:
+        raise ErasureCheckError("Household weights need one household id level.")
     # Pandas can match two missing keys. Check the original mask as well as
     # the values because a nullable float array can hold an unmasked NaN.
     for side, ids in (
@@ -366,7 +369,10 @@ def _person_weights(
         raise ErasureCheckError(
             "household_weight must be numeric, finite and nonnegative."
         )
-    positions = household_weights.index.get_indexer(household_ids)
+    # Pandas casts mixed integer and float IDs to float64, which merges distinct
+    # IDs above 2**53. A dict compares an int with a float exactly.
+    rows = {key: row for row, key in enumerate(household_weights.index)}
+    positions = np.array([rows.get(key, -1) for key in household_ids], dtype=np.intp)
     if (positions < 0).any():
         raise ErasureCheckError(
             f"{int((positions < 0).sum())} person(s) belong to a household "
