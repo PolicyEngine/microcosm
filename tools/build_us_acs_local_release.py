@@ -385,6 +385,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.calibrate import StoredTargetRows
 from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
@@ -4370,8 +4371,10 @@ class _TakeUpEngineRuns:
     """The engine runs of the SSI and Medicaid take-up step (tracker task 2.5 · 2).
 
     ``values(view, variable=...)`` is what the step's two engine callables
-    call. Each call prepares the view in place, as a serial run does, and
-    computes ``variable`` for each of its persons:
+    call, on the view each builds from the frame, the person mask and the
+    columns the step hands it (:func:`_take_up_engine_values`). Each call
+    prepares the view in place, as a serial run does, and computes
+    ``variable`` for each of its persons:
 
     - with no ``workers`` plan (as in tests of the step), the national release
       tool's batch loop runs in this process (:func:`_acs_engine_values`);
@@ -4383,8 +4386,9 @@ class _TakeUpEngineRuns:
       writes each household batch of the view to a file of its own in
       ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
       last view written hold the same view, divided the same way: the
-      Medicaid run reuses the files its view's SSI run wrote, and its jobs
-      carry each batch's SSI take-up cells as the view holds them now. The
+      Medicaid run's view differs from its SSI run's only in the SSI take-up
+      cells, so it reuses the files the SSI run wrote, and its jobs carry
+      each batch's SSI take-up cells as the view holds them now. The
       batches run in the shared worker pool; their values are placed by
       person, as the batch loop places them.
 
@@ -4872,6 +4876,24 @@ def _acs_engine_aca_tax_units(
     return table
 
 
+def _take_up_engine_values(frame, engine: _TakeUpEngineRuns, *, variable: str):
+    """The SSI and Medicaid step's engine callable for ``variable``.
+
+    Given a person mask and the person columns to set, it builds the view of
+    the masked persons' households from ``frame`` with those columns
+    (:func:`take_up_engine_view`), has ``engine`` compute ``variable`` for
+    each of the view's persons, and returns the values by person ID. The view
+    is freed when it returns.
+    """
+
+    def values(mask, columns) -> pd.Series:
+        view = take_up_engine_view(frame, mask, columns, entity="person")
+        person_ids = np.array(view.table("person")["person_id"].to_numpy(), copy=True)
+        return pd.Series(engine.values(view, variable=variable), index=person_ids)
+
+    return values
+
+
 def _with_local_ssi_medicaid_take_up(
     frame,
     *,
@@ -4891,6 +4913,10 @@ def _with_local_ssi_medicaid_take_up(
     materialization. The ACS targets are what the donor rows leave of the SSA
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
+
+    The step hands each engine callable a person mask and the columns to
+    set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_engine_values`).
 
     With ``workers``, materialize's plan, each engine run plans its own
     workers and runs its batches in the shared worker pool, from batch files
@@ -4916,9 +4942,11 @@ def _with_local_ssi_medicaid_take_up(
                 ssi_band_targets=targets["ssi_band_targets"],
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
-                uncapped_ssi=lambda view: engine.values(view, variable="uncapped_ssi"),
-                medicaid_eligibility=lambda view: engine.values(
-                    view, variable="is_medicaid_eligible"
+                uncapped_ssi=_take_up_engine_values(
+                    frame, engine, variable="uncapped_ssi"
+                ),
+                medicaid_eligibility=_take_up_engine_values(
+                    frame, engine, variable="is_medicaid_eligible"
                 ),
             )
         except ValueError as exc:
@@ -5035,6 +5063,27 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _take_up_aca_tax_units(frame, *, summary_path: Path, hh_chunk: int):
+    """The ACA step's engine callable.
+
+    Given a person mask, the tax-unit columns to set and the target tables,
+    it builds the view of the masked persons' households from ``frame`` with
+    those columns (:func:`take_up_engine_view`) and returns the fiscal lane's
+    ACA tax-unit table over it, with each row's ``tax_unit_id``
+    (:func:`_acs_engine_aca_tax_units`). The view is freed when it returns.
+    """
+
+    def table(mask, columns, tables) -> pd.DataFrame:
+        return _acs_engine_aca_tax_units(
+            take_up_engine_view(frame, mask, columns, entity="tax_unit"),
+            tables,
+            summary_path=summary_path,
+            hh_chunk=hh_chunk,
+        )
+
+    return table
+
+
 def _with_local_aca_take_up(
     frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
 ):
@@ -5052,6 +5101,10 @@ def _with_local_aca_take_up(
     The grade is report-only: it goes into the receipt and the diagnostic
     shadow entry, a failure is logged, and the stage goes on. Only an input
     the stage cannot run on stops it.
+
+    The step hands its engine callable a person mask and the tax-unit columns
+    to set; the callable builds its view from ``frame`` with them
+    (:func:`_take_up_aca_tax_units`).
     """
 
     started = time.time()
@@ -5060,8 +5113,8 @@ def _with_local_aca_take_up(
             frame,
             seed=seed,
             target_tables=targets["target_tables"],
-            aca_tax_units=lambda view, tables: _acs_engine_aca_tax_units(
-                view, tables, summary_path=summary_path, hh_chunk=hh_chunk
+            aca_tax_units=_take_up_aca_tax_units(
+                frame, summary_path=summary_path, hh_chunk=hh_chunk
             ),
             period=PERIOD,
         )
