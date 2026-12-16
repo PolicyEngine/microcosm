@@ -19,7 +19,7 @@ The district build differs from the County Files build in five ways:
 - Ten settings are María's calls (section 3). The commands refuse to start
   while one is not filled in.
 
-The commands were checked against `main` at `d06128d2ce` (16 December 2026).
+The commands were checked against `main` at `7b5d0f9f33` (16 December 2026).
 `packages/microcosm-build/tests/engine_free/us/test_us_district_build_runbook.py`
 reads this file and parses each command with the tool's own parser, so a flag
 that a later commit removes fails that test.
@@ -35,7 +35,9 @@ that a later commit removes fails that test.
   Run nothing heavy beside the build.
 - Time on the 5 December build: R1 2 h 3 min, the reviewed-fill check 52 s,
   R2 11 h 28 min (step 4 gives each stage). Section 7 lists what has changed
-  since and has no measured time.
+  since and has no measured time. R2's SNAP take-up pre-passes are one such
+  change: the County Files runbook puts them between about 16 minutes and
+  about 4.5 hours.
 - CPU and power: start every step from a Terminal, on mains power with the
   lid open, and under `caffeinate -ims`. On 5 December qa stopped when the
   battery ran out and had to start again. `ps -o pri,%cpu -p <pid>` shows a
@@ -56,21 +58,24 @@ that a later commit removes fails that test.
 
 ```bash
 export RUN=/abs/path/district-build
+export DONOR_REVIEW=/abs/path/district-donor-review
 export ACS_INPUTS=/abs/path/acs-pums-archives
 export DONOR_DIR=/abs/path/releases/microcosm-us-2024-national/BUILD_ID
 export DONOR_H5="$DONOR_DIR/microcosm_us_2024.h5"
 export DONOR_MANIFEST="$DONOR_DIR/release_manifest.json"
+export DONOR_SNAP_TAKE_UP="$DONOR_DIR/us_snap_state_take_up.json"
 export LADDER=/abs/path/us_puma_ladder_2020.npz
 export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
 export FEED_SHA256=$(uv run --no-sync python -c 'import json; print(json.load(open("packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json"))["facts_sha256"])')
 export PYTHONUNBUFFERED=1
-mkdir -p "$RUN/logs"
+mkdir -p "$RUN/logs" "$DONOR_REVIEW"
 ```
 
 | Input | Read by | SHA-256 | Bytes | Where it comes from |
 | --- | --- | --- | --- | --- |
 | National build H5, `microcosm_us_2024.h5` | R1, the lineage review | the one microdata artifact of `release_manifest.json` | | the national build's folder, `releases/microcosm-us-2024-national/<build>/` |
 | Its `release_manifest.json`, `build_manifest.json` and `calibration_diagnostics.json` | R1 (the release manifest), the lineage review (all three) | | | the same folder |
+| Its `us_snap_state_take_up.json`, the national's SNAP take-up report | R2 materialize | materialize records it | | the same folder, where certification writes it |
 | PUMA ladder, `us_puma_ladder_2020.npz` (119th Congress plan, 436 districts) | R1, R2 | `39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8` | 446,791 | `policyengine/populace-us-staging`, `inputs/us-puma-ladder/39a2ab2a/` |
 | Chronicle feed, `consumer_facts.jsonl` | R2 materialize, the lineage review | the checkout's pin (`$FEED_SHA256`) | | built offline, below |
 | ACS PUMS 2024 1-year, `csv_hus.zip` | R1 | `8281008e53de98f0ef81e7a2ee5a8725991dda1ecfd2713ead73246425e515d0` | 251,500,587 | R1 fetches it into `$ACS_INPUTS/<sha256>/` |
@@ -82,22 +87,33 @@ mkdir -p "$RUN/logs"
 | SCF 2022 full extract, `p22i6.dta` | R1: car loans | `61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a` | 236,952,250 | R1's cache, or `--scf-full-extract` |
 
 - The lines carry no comments, so the block pastes into zsh as it is.
-  `$RUN` and `$ACS_INPUTS` are folders outside the checkout, and
-  `$DONOR_DIR` is the national build's folder.
+  `$RUN`, `$DONOR_REVIEW` and `$ACS_INPUTS` are folders outside the
+  checkout, and `$DONOR_DIR` is the national build's folder.
+- `$DONOR_REVIEW` holds the JSON files of the donor's review (section 4).
+  A small cell in one of them can reveal a single record's weight, so they
+  stay under the same access rules as the H5. That is why they are outside
+  `$RUN`, whose JSON files section 8 collects.
 - The donor is the national build's dataset and manifests. R1 checks the
   H5's SHA-256 against the release manifest's one microdata artifact, and
   the lineage review (section 4) checks it again against both manifests.
+- `us_snap_state_take_up.json` is the national's SNAP take-up report, which
+  certification writes in the national build's folder. Materialize reads
+  its `fill_propensity` record, the liquid-asset factors the national's SNAP
+  stage measured, and records the file's SHA-256 (microcosm#1712). In its
+  first minutes it refuses a command without the file and a file without
+  the record. A national built before `b225af4479` has no such record.
 - The feed is the pin of the build commit, which `$FEED_SHA256` reads from
-  the checkout. On `main` at `d06128d2ce` it is `6742db93…e5b5`: 64,347
-  rows, 276,426,680 bytes. Once microcosm#2036 is in the build commit it is
-  `0211cf41…7fc0`: 82,695 rows, 363,355,411 bytes. Both are built from the
+  the checkout. On `main` at `7b5d0f9f33` it is `0211cf41…7fc0`: 82,695
+  rows, 363,355,411 bytes (microcosm#2036). Before that PR it was
+  `6742db93…e5b5`: 64,347 rows, 276,426,680 bytes. Both are built from the
   same Chronicle commit, `00151520f356529d93725ccda1167d9fa2cb6454`, with
   `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
   <a clean Chronicle checkout at 00151520> --out <dir> --skip-artifact`
   ([the re-pin guide](us-chronicle-feed-repin.md)), run in the build
-  checkout, whose scope file decides the rows. The national build's feed is
-  the first of the two, so a build commit with microcosm#2036 needs the feed
-  built again. Materialize refuses a feed whose bytes are not the pin's.
+  checkout, whose scope file decides the rows. A national built at a commit
+  without microcosm#2036 was calibrated on the earlier of the two, so its
+  feed file is not this one: build the feed again in the build checkout.
+  Materialize refuses a feed whose bytes are not the pin's.
 - R1 reads each donor file from its cache under `~/.cache/microcosm`,
   fetches a missing one on first use, and checks every digest before it
   fetches the ACS archives. The national build reads the same donor files
@@ -134,8 +150,8 @@ settled() { if env | grep -q '=MARIA_TO_SET$'; then env | grep '=MARIA_TO_SET$';
 
 | | Setting | Variable and values | Measured | María, 16 December |
 | --- | --- | --- | --- | --- |
-| M1 | The build commit, and with it the feed and the district target set | No variable: the checkout. `main` as it is, where `state_cd` compiles 26,489 targets with the default families. Or a commit with microcosm#2036, where it compiles 41,681: that PR scores the district rows with a recorded concept gap without training them, compiles ten more district measures, the AGI classes from $100,000 up, the returns with itemized deductions and 7,848 ACS district age bands, and puts the district total row on ACS 2024 shares | The three target sets solved gave the same ESS within 2%. Training the district rows the rule allows took them from 29.8% to 91.2% within 10%. No solve has run on the 41,681 rows | She expects microcosm#2036 merged first. The commit is still to name |
-| M2 | Families in the fit | `R2_FAMILIES`: `snap,medicaid,soi,age,aca` (the default) or `snap,medicaid,soi,age,aca,ssa`, which adds 51 SSI recipient counts and 51 payment totals. `R2_SSA_MULTIPLIER`: empty for none, or a number, and only with `ssa` in `R2_FAMILIES` | Not measurable on the 5 December files: they hold no `age`, `aca` or `ssa` row. Without `ssa` no row holds SSI in the fit (microcosm#1973). The County Files run `ssa` with no multiplier; the national build runs it at 4 | "The other defaults", read as the default families. `ssa` has no answer |
+| M1 | The build commit, and with it the feed and the district target set | No variable: the checkout. A commit of `main` at or after `7b5d0f9f33`, which these commands need: R2 takes `--donor-snap-take-up` from there on. It holds microcosm#2036, with which `state_cd` compiles 41,681 targets with the default families (26,489 before it). That PR scores the district rows with a recorded concept gap without training them, compiles ten more district measures, the AGI classes from $100,000 up, the returns with itemized deductions and 7,848 ACS district age bands, and takes each district's population row from the sum of its ACS 2024 age bands | The three target sets solved gave the same ESS within 2%. Training the district rows the rule allows took them from 29.8% to 91.2% within 10%. No solve has run on the 41,681 rows | microcosm#2036 merged on 16 December, as she expected. The commit is still to name |
+| M2 | Families in the fit | `R2_FAMILIES`: `snap,medicaid,soi,age,aca` (the default) or `snap,medicaid,soi,age,aca,ssa`, which adds 51 SSI recipient counts and 51 payment totals. In `state_cd`, `age` brings the ACS district age bands with the state age groups. `R2_SSA_MULTIPLIER`: empty for none, or a number, and only with `ssa` in `R2_FAMILIES` | Not measurable on the 5 December files: they hold no `age`, `aca` or `ssa` row. Without `ssa` no row holds SSI in the fit (microcosm#1973). The County Files run `ssa` with no multiplier; the national build runs it at 4 | "The other defaults", read as the default families. `ssa` has no answer |
 | M3 | The `census_population` multiplier | `R2_POPULATION_MULTIPLIER`: empty for none, or 4 | At 4, from a share of 0.8: no district population more than 5% from its row (33 before), ESS +4.7%, loss +6.8%, trained district tax rows within 10% from 94.2% to 92.7%, CTC amount rows from 96.0% to 86.5%. Both solves ran on district rows at their 2020 shares; none has run on the ACS 2024 rows of microcosm#2036 | None: leave it empty |
 | M4 | The weight bound | `R2_BOUND_REFERENCE` and `R2_MAX_WEIGHT_RATIO`: `own` and `5` (the default: 5 times each row's own weight), or `district_mean` and `40` (40 times the district's mean weight) | At 40 times the district mean, with the 0.8 weights cut to the ceiling and no solve: ESS +10%, lowest district ESS over distinct households from 207 to 250, state rows within 10% down 0.2 points. At 20 times: ESS +47%, state rows down 2.6 points | The default: `own` and `5` |
 | M5 | The loss cap | `R2_TARGET_LOSS_CAP`: `1.0` (the default). The 5 December county build ran at 10, through the county profile | Not compared on one surface | The default: `1.0` |
@@ -188,7 +204,7 @@ It rules on nothing:
 ```bash
 uv run --no-sync python tools/review_us_national_donor_lineage.py \
   --release-dir "$DONOR_DIR" --feed "$FEED" \
-  --out "$RUN/donor_lineage_review.json"
+  --out "$DONOR_REVIEW/donor_lineage_review.json"
 ```
 
 - It checks the H5's SHA-256 against the manifests and the feed's against
@@ -202,22 +218,46 @@ uv run --no-sync python tools/review_us_national_donor_lineage.py \
   donor; and Social Security among people aged 65 and over, build-wide, by
   support role and for the primary PUF copies, with the CPS reporters who
   hold no Social Security component.
-- Send María the printed figures and `donor_lineage_review.json`. With her
-  rulings, the same command prints the register entry ready to paste, says
-  whether the build goes into `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`, and
-  writes the rulings beside the figures:
 
-  ```bash
-  uv run --no-sync python tools/review_us_national_donor_lineage.py \
-    --release-dir "$DONOR_DIR" --feed "$FEED" \
-    --holds miscellaneous_income_loss_side_donor_defect \
-    --holds tips_return_count_carrier_deficit_inherited \
-    --out "$RUN/donor_lineage_rulings.json"
-  ```
+The fifth limitation, the erasure of CPS-reported Social Security, has a
+check of its own as well (microcosm#2111). Run it on the same H5:
 
-  `--holds none` prints the entry of a build on which no limitation holds.
-  The reasons it drafts are María's to edit. Send `donor_lineage_rulings.json`
-  too: the commit that adds the entry is written from it.
+```bash
+uv run --no-sync python tools/check_us_donor_social_security.py "$DONOR_H5" \
+  --label "$(basename "$DONOR_DIR")" \
+  --out "$DONOR_REVIEW/donor_social_security_check.json"
+```
+
+- It exits 0 on a pass: no CPS reporter is erased in either support role,
+  and each primary PUF copy's components cover its reported amount. On the
+  27 November national it passed, in under a minute and 3 GB. It exits 1 on
+  a failure or an inconclusive reading, and 2 when it refuses the file, as
+  it does an H5 without valid support-role metadata.
+  [The County Files runbook](us-county-files-final-build.md#the-donors-lineage-review)
+  gives what a pass shows and what it does not.
+- The build goes into `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` by hand, and
+  only after a pass: the release reads that set and never runs the check.
+  After a failure the limitation holds. An inconclusive reading or a refusal
+  calls for other evidence.
+
+Send María the lines both commands print and the two JSON files, and send
+them to her only (section 2). With her rulings, the review command prints
+the register entry ready to paste, says whether the build goes into
+`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` once the check has passed, and
+writes the rulings beside the figures:
+
+```bash
+uv run --no-sync python tools/review_us_national_donor_lineage.py \
+  --release-dir "$DONOR_DIR" --feed "$FEED" \
+  --holds miscellaneous_income_loss_side_donor_defect \
+  --holds tips_return_count_carrier_deficit_inherited \
+  --out "$DONOR_REVIEW/donor_lineage_rulings.json"
+```
+
+`--holds none` prints the entry of a build on which no limitation holds.
+The reasons it drafts are María's to edit. Send her
+`donor_lineage_rulings.json` too: the commit that adds the entry is written
+from it.
 
 ## 5. Steps
 
@@ -243,12 +283,13 @@ uv run --no-sync python tools/review_us_national_donor_lineage.py \
   rows and the donor's rows: 0.8 gives the ACS rows 80% of it. It changes no
   row count. R2 records the share without checking it, so step 2 checks it.
 - R1 checks the donor in its first minutes: the manifest's digest, the
-  benefit participation inputs, the SPM role, the immigration, income, SSI
-  disability and work columns, that every column the transfer reads carries
-  signal, and the ESI employer premium. It then verifies the SIPP file, the
-  tip extract, the CPS ORG wage file and the SCF extracts, and only then
-  fetches the ACS archives. A refusal there means the donor or a donor file
-  lacks something. Stop and send the log.
+  benefit participation inputs, the SPM role, the immigration and income
+  columns, the SPM units' SNAP receipt (`receives_snap`, microcosm#1712),
+  the SSI disability and work columns, that every column the transfer reads
+  carries signal, and the ESI employer premium. It then verifies the SIPP
+  file, the tip extract, the CPS ORG wage file and the SCF extracts, and
+  only then fetches the ACS archives. A refusal there means the donor or a
+  donor file lacks something. Stop and send the log.
 - The two limits raise R1's own memory checks from their default of 30 GB
   to 100 GB, as on 5 December: the estimate of the pooled frame, and the
   estimate of the staging write, which was 49.0 GB then. R1 now writes the
@@ -317,6 +358,12 @@ prints before step 4; it is also in `$RUN/logs/staging_reading.log`:
   ran without `--donor-release-manifest` (the rehearsal of section 6).
 - `engine_versions` is the engine the checkout locks. Materialize refuses a
   staging made on another.
+- `gates` lists every gate the summary records, each `true`.
+  `acs_local_snap_asset_predictors_gate` is the newest: R1 draws the ACS
+  rows' bank, bond and stock assets again in a call that reads household
+  SNAP receipt (microcosm#1712), and the summary's
+  `acs_local_snap_asset_predictors` holds that call's receipt, with the
+  liquid-asset shares it records without grading.
 - `acs_local_tips`, `acs_local_overtime` and `acs_local_auto_loans` are the
   ACS rows' tip income, FLSA overtime premium and car-loan interest, drawn
   from the donor's own models (microcosm#1720). Each lists the cells it
@@ -380,7 +427,7 @@ clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo 
 Materialize:
 
 ```bash
-settled && clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" --sample-fraction 1.0
+settled && clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" --donor-snap-take-up "$DONOR_SNAP_TAKE_UP" --sample-fraction 1.0
 ```
 
 Calibrate to package, once materialize has ended and the donor's lineage
@@ -397,14 +444,20 @@ settled && clean && r2 --stage calibrate \
   surface. Do not add `county` to `--geographies`: the release tool then
   applies the county solver profile, a loss cap of 10 on every row.
 - **Materialize** (8 h 19 min on 5 December, in one process). It refuses, in
-  its first minutes, a feed whose bytes are not the pin's and a staging made
-  on another engine or without the staging stages R2 reads. It then assigns
-  the ACS rows' SSI and Medicaid take-up after an engine pre-pass (3 h
-  17 min on 5 December), assigns the ACS tax units' ACA take-up after one
-  more pre-pass (not measured yet), and runs the engine over every household
-  chunk to build the target matrix (4 h 57 min on 5 December). The first and
-  the last now run in worker processes (M9). It draws the district hold-out
-  and fixes each row's role: a later stage cannot change M2 or M7.
+  its first minutes, a feed whose bytes are not the pin's, a donor SNAP
+  report without its `fill_propensity` record, and a staging made on another
+  engine or without the staging stages R2 reads. It then assigns the ACS
+  rows' SSI and Medicaid take-up after an engine pre-pass (3 h 17 min on
+  5 December), and the ACS tax units' ACA take-up after one more (not
+  measured yet). It assigns the ACS SPM units' SNAP take-up after two more,
+  over the donor households and then the ACS households (microcosm#1712).
+  The County Files runbook puts those two between about 16 minutes and about
+  4.5 hours, and no full run has timed them. A failed SNAP take-up gate
+  stops materialize there. Last, it runs the engine over every household
+  chunk to build the target matrix (4 h 57 min on 5 December). The SSI and
+  Medicaid pre-pass, the SNAP pre-passes and the last pass now run in worker
+  processes (M9). It draws the district hold-out and fixes each row's role:
+  a later stage cannot change M2 or M7.
 - **Calibrate** (48 min on 5 December). It refuses a donor without its
   lineage entry before it solves. If the entry is not in the checkout yet,
   bring it in after materialize has ended and before calibrate starts
@@ -415,7 +468,9 @@ settled && clean && r2 --stage calibrate \
   file a chunk at a time, in one process. It records SSI recipients and
   payments in `spine_qa.json` (`ssa_ssi_comparison`): against SSA's national
   age bands, and against SSA's state figures when `ssa` is in the fit. It
-  records and never refuses.
+  records and never refuses. The same pass feeds two SNAP reports that
+  package ships with the release, `us_snap_caseload_composition_holdout.json`
+  and `us_snap_state_fit.json` (microcosm#1712). Neither is graded.
 - **Finalize** (3 min) writes the gate report,
   `$RUN/checkpoints/gate_summary.json`, and stops on a hard gate failure. It
   writes the report first, so read the other gates there.
@@ -512,6 +567,9 @@ differences from the final run:
   Build O limitations.
 - The preflight refuses `donor_release` null. Any other refusal is a
   finding.
+- Materialize needs the national's `us_snap_state_take_up.json`, which
+  certification writes. Until that file is in the national build's folder,
+  the rehearsal ends after step 3.
 
 The PUF-derived donor stays on the build laptop until it is published, so
 the rehearsal runs there. Never publish a rehearsal's release.
@@ -523,12 +581,19 @@ No R1 or R2 of this size has run since 5 December. Since then:
 - R1 draws the ACS rows' tips, overtime premium and car-loan interest
   (microcosm#1720), their voluntary filing (microcosm#1754), the tax
   families of the shared transfer on every donor row (microcosm#2022), the
-  ACS transfer's fix of microcosm#2038 and the SPM units of adult
-  nonrelatives (microcosm#2122), and writes the staging H5 in row ranges.
+  ACS transfer's fix of microcosm#2038, the SPM units of adult nonrelatives
+  (microcosm#2122) and the liquid assets again with household SNAP receipt
+  (microcosm#1712), and writes the staging H5 in row ranges.
 - R2 runs on policyengine-us 2.180.7 (2.145.3 on 5 December), draws the ACA
-  take-up, and compiles the `age` and `aca` rows, the `ssa` rows when M2
-  has them, and the filer population of the SOI rows (microcosm#2098).
+  take-up and the SNAP take-up (microcosm#1712), and compiles the `age` and
+  `aca` rows, the `ssa` rows when M2 has them, and the filer population of
+  the SOI rows (microcosm#2098).
+- The district target set is microcosm#2036's: 41,681 compiled targets with
+  the default families, the 7,848 ACS district age bands among them, and
+  each district's population row summed from those bands. No solve has run
+  on it.
 - Materialize's engine passes run in worker processes.
+- qa writes its two SNAP reports.
 - The 5 December build ran in county mode: it compiled county rows and no
   district SOI row, and its times are that mode's.
 
@@ -537,7 +602,9 @@ So the 5 December times are a guide, not a forecast.
 ## 8. What to send, and when to stop
 
 Send the logs and JSON records after step 3, after step 5, and after step 6
-or any stop, never the H5s:
+or any stop, never the H5s. The command collects every JSON under `$RUN`.
+The donor review's JSON files are in `$DONOR_REVIEW` and go to María only
+(section 4):
 
 ```bash
 ( cd "$RUN" && out="$HOME/district-build-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && find . -type f \( -name '*.json' -o -name '*.log' -o -name '*.csv' \) -not -name '*.h5' -print0 | tar -czf "$out" --null -T - && echo "$out" )

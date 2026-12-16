@@ -41,7 +41,9 @@ draft of each of those reasons built from the figures. A release publishes
 the reason as its own text, so the reviewer edits the draft as needed.
 
 Every figure is a count, a weighted total or a share over the whole build.
-The output holds no record ID and no record's value.
+The output holds no record ID and no row's value. A cell of one or two
+records beside its weighted total can still reveal a record's weight, so keep
+the printed figures and the JSON under the same access rules as the H5.
 
 Exit status: 0 when every figure was read; 2 when the folder, the H5 or the
 feed is refused.
@@ -1073,7 +1075,7 @@ def render(report: Mapping[str, Any]) -> str:
         "   This is microcosm#1186's measure and microcosm#1178's count. It "
         "does not test whether each PUF copy's components cover the reported "
         "amount: that is tools/check_us_donor_social_security.py "
-        "(microcosm#2111), where the checkout has it."
+        "(microcosm#2111), whose pass the register asks for."
     )
 
     rulings = report["rulings"]
@@ -1095,7 +1097,8 @@ def render(report: Mapping[str, Any]) -> str:
     if rulings["add_to_donors_without_social_security_erasure"]:
         lines.append(
             f'Add "{donor["build"]}" to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE as '
-            "well: the erasure is ruled absent."
+            "well, once tools/check_us_donor_social_security.py has passed on its "
+            "H5: the erasure is ruled absent."
         )
     else:
         lines.append(

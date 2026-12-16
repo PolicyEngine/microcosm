@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -192,6 +192,22 @@ def test_the_feed_digest_is_read_from_the_checkouts_pin(shell):
     assert (shell.root / "district-build").is_dir()
 
 
+def test_the_donor_reviews_folder_is_outside_the_run_folder(shell):
+    # Section 8 collects every JSON under $RUN. The donor review's JSON files
+    # stay under the H5's access rules, so the inputs put them elsewhere.
+    result = shell.run(_inputs(), extra='printf "%s\\n%s" "$RUN" "$DONOR_REVIEW"')
+    assert result.returncode == 0, result.stderr
+    run, review = (Path(line) for line in result.stdout.splitlines())
+    assert run == shell.root / "district-build"
+    assert review == shell.root / "district-donor-review"
+    assert review.is_dir()
+    assert run not in (review, *review.parents)
+    assert review not in run.parents
+    evidence = _block("district-build-evidence")
+    assert 'cd "$RUN"' in evidence
+    assert "DONOR_REVIEW" not in evidence
+
+
 def test_every_ruling_starts_as_a_placeholder_and_stops_the_commands(shell):
     settings = _settings()
     placeholders = re.findall(rf"^export (\w+)={_PLACEHOLDER}$", settings, re.MULTILINE)
@@ -249,13 +265,40 @@ def test_the_review_commands_parse_with_the_review_tool(shell):
     donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
     assert Path(args.release_dir) == donor
     assert Path(args.feed).name == "consumer_facts.jsonl"
-    assert Path(args.out) == shell.root / "district-build/donor_lineage_review.json"
+    review_folder = shell.root / "district-donor-review"
+    assert Path(args.out) == review_folder / "donor_lineage_review.json"
     assert not args.holds
 
     args = review._parse_args(entry[1:])
     assert set(args.holds) <= set(review.LIMITATIONS)
     assert len(args.holds) == 2
-    assert Path(args.out) == shell.root / "district-build/donor_lineage_rulings.json"
+    assert Path(args.out) == review_folder / "donor_lineage_rulings.json"
+
+
+def test_the_social_security_check_command_parses(shell, capsys):
+    check = _load(
+        _REPOSITORY / "tools" / "check_us_donor_social_security.py",
+        "runbook_check_us_donor_social_security",
+    )
+    result = shell.run(_inputs(), _block("check_us_donor_social_security.py"))
+    assert result.returncode == 0, result.stderr
+    (command,) = shell.recorded()
+    assert command[0] == "tools/check_us_donor_social_security.py"
+    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
+    out = shell.root / "district-donor-review/donor_social_security_check.json"
+    assert command[1:] == [
+        str(donor / "microcosm_us_2024.h5"),
+        "--label",
+        "BUILD_ID",
+        "--out",
+        str(out),
+    ]
+    # The tool's own parser takes the command: an option it does not know
+    # would raise SystemExit. It goes on to the H5, which this test has not,
+    # refuses, and writes nothing.
+    assert check.main(command[1:]) == 2
+    assert "while reading the H5" in capsys.readouterr().err
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +363,8 @@ def _staging_summary(*, share: float = 0.8) -> dict:
         },
         "weights_audit": {"passed": True},
         "local_hours_gate": {"passed": True},
+        "acs_local_snap_asset_predictors": {"method": "method"},
+        "acs_local_snap_asset_predictors_gate": {"passed": True},
         "acs_local_tips": receipt,
         "acs_local_overtime": receipt,
         "acs_local_auto_loans": {**receipt, "qualified_share": {"applied_share": 0.5}},
@@ -356,6 +401,7 @@ def test_the_staging_reading_passes_a_staging_at_the_share(shell):
     assert result.returncode == 0, result.stderr
     assert "acs_share: 0.8" in result.stdout
     assert '"weights_audit": true' in result.stdout
+    assert '"acs_local_snap_asset_predictors_gate": true' in result.stdout
     for block in ("tips", "overtime", "auto_loans", "voluntary_filing"):
         assert f"acs_local_{block}: " in result.stdout
     assert "acs_2024_1yr district_weight_share by district" in result.stdout
@@ -376,6 +422,18 @@ def test_the_staging_reading_refuses_a_failed_gate(shell):
     result = _read_staging(shell, summary)
     assert result.returncode == 1
     assert "gate failed: local_hours_gate" in result.stdout
+
+
+def test_the_staging_reading_names_the_snap_gate_as_r1_records_it(staging_tool):
+    from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
+        ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY,
+    )
+
+    text = _RUNBOOK.read_text()
+    assert f"`{ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY}`" in text
+    assert f"`{ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY}_gate`" in text
+    # R1 checks the donor's SNAP receipt before it fetches or fits anything.
+    assert callable(staging_tool._require_snap_asset_donor)
 
 
 def test_the_staging_reading_refuses_start_receipts_that_failed(shell):
@@ -454,6 +512,24 @@ def test_the_release_stages_run_in_order_in_district_mode(shell, release_tool):
     assert re.fullmatch(r"[0-9a-f]{64}", materialize.feed_sha256)
     assert materialize.sample_fraction == 1.0
     assert package.out == run / "release"
+    # Only materialize reads the national's SNAP take-up report.
+    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
+    assert materialize.donor_snap_take_up == donor / "us_snap_state_take_up.json"
+    assert all(args.donor_snap_take_up is None for args in parsed[1:])
+
+
+def test_materialize_refuses_a_command_without_the_donors_snap_report(release_tool):
+    # Why step 4 names the report: without it the tool stops before it reads
+    # the feed (microcosm#1712).
+    with pytest.raises(SystemExit, match="--donor-snap-take-up is required"):
+        release_tool.acs_local_snap_take_up_targets(
+            "facts.jsonl",
+            compiled=(SimpleNamespace(specs=[]), []),
+            donor_snap_take_up=None,
+        )
+    assert '--donor-snap-take-up "$DONOR_SNAP_TAKE_UP"' in _block(
+        "r2 --stage materialize"
+    )
 
 
 def test_the_optional_rulings_reach_every_stage(shell, release_tool):

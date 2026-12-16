@@ -455,6 +455,12 @@ def test_the_entry_holds_only_the_limitations_ruled_to_hold(
     text = review.render(report)
     assert report["register_entry"] in text
     assert f'Add "{_BUILD}" to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE' in text
+    # The register asks for the per-record check's pass before a build goes in
+    # (microcosm#2111), so the line names it, and the tool is in the checkout.
+    assert "once tools/check_us_donor_social_security.py has passed" in text
+    assert (
+        _TEST_PATHS.repository / "tools" / "check_us_donor_social_security.py"
+    ).is_file()
 
 
 def test_the_printed_entry_is_the_registers_own_source(review) -> None:
