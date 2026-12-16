@@ -16,7 +16,8 @@ and price basis, from explicit inputs only:
 - **(c) the household sector:** owner-occupied land plus household
   landlords' share of the privately rented land, against ONS's households
   sector (its land under dwellings where given, E44N as an upper bound, and
-  its dwellings plus E44N against the same homes' value).
+  its dwellings plus E44N against the same homes' value), and against a
+  caller's lower reference where given (:class:`LowerReference`).
 
 Every input states its geography, stock date, price year, edition and the
 split that carries a UK figure to England and Wales (:class:`Basis`). A
@@ -28,37 +29,43 @@ result records. An adjustment that answers no gap is refused too.
 The checks come back as data (:class:`Flag`), not prose: mixed vintages,
 differing UK splits, absent landlord coverage, land counted twice by
 overlapping ledger blocks (household land plus corporate land holding the
-same homes), ratios outside a tolerance the caller gives, and upper bounds
-the household sector exceeds. :func:`check_ledger` runs the same basis rules
-and the double-count check on any set of ledger blocks, all from the one
-edition it is given.
+same homes), ratios outside a tolerance the caller gives, upper bounds the
+household sector exceeds and a lower reference it falls below, a household
+check that ran on ceilings only, and the stock cells that route (b)'s factor
+puts above their value or above the land overlay's cap on a home's land
+share. :func:`check_ledger` runs the same basis rules and the double-count
+check on any set of ledger blocks, all from the one edition it is given.
 
 Every included ledger block and every comparator must come from the ONS
 edition (and, in :func:`compare_land_levels`, state the accounts' reference
 date) whatever its ``series``; a block from another source, such as the
 stock table or a build, comes in only by a recorded edition adjustment.
 
-The module reads no resource, feed or survey file; the caller passes every
-figure. :func:`stock_table_land_from_cells` sums the committed stock cell
-blocks' central land and value by tenure for a caller that wants them.
+The module reads no feed or survey file, and the caller passes every
+figure. :func:`stock_table_land_from_cells` sums the stock cell blocks'
+central land and value by tenure, keeps each cell's land share and homes,
+and reads the stock date and price year from the resources the blocks were
+loaded from (by default the committed ones), so no caller label sets them.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from importlib import resources as importlib_resources
 from itertools import combinations
-from typing import TYPE_CHECKING
 
 from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERANCE
-
-if TYPE_CHECKING:
-    from microcosm.build.uk_runtime.stock_cells import (
-        StockCellStructure,
-        StockCellValues,
-    )
+from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_LAND_CAP_SHARE
+from microcosm.build.uk_runtime.stock_cells import (
+    STOCK_CELL_RESOURCES,
+    StockCellStructure,
+    StockCellValues,
+    resource_digest,
+)
 
 __all__ = [
     "Adjustment",
@@ -77,12 +84,14 @@ __all__ = [
     "LandLevelComparison",
     "LandlordCoverage",
     "LedgerCheck",
+    "LowerReference",
     "NATIVE_SPLIT_BASIS",
     "PRICE_INDEX",
     "PriceIndex",
     "SEGMENTS",
     "STOCK_TABLE",
     "SectorAccounts",
+    "StockCells",
     "StockTableLand",
     "TENURES",
     "TOTAL_ECONOMY",
@@ -137,7 +146,12 @@ FLAG_CODES = (
     "ratio_undefined",
     "ratio_outside_tolerance",
     "above_upper_bound",
+    "below_lower_bound",
+    "household_check_one_sided",
     "rescaled_land_above_value",
+    "rescaled_cell_land_above_value",
+    "rescaled_cell_land_above_cap",
+    "route_b_cells_unchecked",
 )
 
 
@@ -201,14 +215,40 @@ class Figure:
 
 
 @dataclass(frozen=True)
+class StockCells:
+    """The stock table's cells, so route (b)'s factor is checked cell by cell.
+
+    ``names`` name the cells (``"<MSOA>:<band>"`` for a cell's private homes,
+    ``"social:<authority>"`` for an authority's social homes). ``land_share``
+    is each cell's land per home over its value per home, ``value_per_home``
+    its value per home in the stock table's prices, and ``homes`` maps each
+    tenure to each cell's homes. The cells must be the stock table's own:
+    their homes × value per home sum to its value by tenure, and × land
+    share to its land. Restating the stock table in other prices scales
+    ``value_per_home`` with it.
+    """
+
+    names: tuple[str, ...]
+    land_share: tuple[float, ...]
+    value_per_home: tuple[float, ...]
+    homes: Mapping[str, tuple[float, ...]]
+
+
+@dataclass(frozen=True)
 class StockTableLand:
     """The stock table's land and value in England and Wales by tenure,
-    under one variant (``"central"``, ``"target_b"``, ``"kappa_1"`` …)."""
+    under one variant (``"central"``, ``"target_b"``, ``"kappa_1"`` …).
+
+    ``cells``, where the variant has them, lets the comparison check route
+    (b)'s factor in each cell; without them it checks the tenure totals only
+    and says so.
+    """
 
     variant: str
     land: Mapping[str, float]
     value: Mapping[str, float]
     basis: Basis
+    cells: StockCells | None = None
 
 
 @dataclass(frozen=True)
@@ -300,6 +340,21 @@ class LandlordCoverage:
         if share == 1:
             return self.covers | _LET_HOMES
         return self.covers
+
+
+@dataclass(frozen=True)
+class LowerReference:
+    """A floor for the household sector's land under homes.
+
+    Until ONS gives households' land under dwellings (``S.14``), the
+    household check has ceilings only. A lower reference, such as E44N less
+    households' land other than under dwellings (mostly farmland), lets it
+    catch a route whose land is too low. ``provenance`` says how the figure
+    was put together and from which sources.
+    """
+
+    figure: Figure
+    provenance: str
 
 
 @dataclass(frozen=True)
@@ -451,6 +506,71 @@ def _check_segments(covers: Iterable[str], what: str) -> frozenset[str]:
     return out
 
 
+def _check_cells(cells: StockCells, stock: StockTableLand) -> None:
+    count = len(cells.names)
+    if not count:
+        raise ValueError("The stock table's cells hold no cell.")
+    if any(_blank(name) for name in cells.names) or len(set(cells.names)) != count:
+        raise ValueError("Each stock cell needs its own nonblank name.")
+    for what, column in (
+        ("land shares", cells.land_share),
+        ("values per home", cells.value_per_home),
+    ):
+        if len(column) != count:
+            raise ValueError(f"The stock cells' {what} do not align with their names.")
+    for share in cells.land_share:
+        _finite(share, "A stock cell's land share")
+    for worth in cells.value_per_home:
+        _finite(worth, "A stock cell's value per home")
+    if tuple(sorted(cells.homes)) != tuple(sorted(TENURES)):
+        raise ValueError(
+            f"The stock cells' homes must hold exactly {', '.join(TENURES)}."
+        )
+    for tenure in TENURES:
+        if len(cells.homes[tenure]) != count:
+            raise ValueError(
+                f"The stock cells' {tenure} homes do not align with their names."
+            )
+        for homes in cells.homes[tenure]:
+            _finite(homes, f"A stock cell's {tenure} homes")
+    for tenure in TENURES:
+        homes = cells.homes[tenure]
+        sums = {
+            "value": math.fsum(
+                h * v for h, v in zip(homes, cells.value_per_home, strict=True)
+            ),
+            "land": math.fsum(
+                h * a * v
+                for h, a, v in zip(
+                    homes, cells.land_share, cells.value_per_home, strict=True
+                )
+            ),
+        }
+        for what, total in sums.items():
+            table = stock.value if what == "value" else stock.land
+            if not math.isclose(total, table[tenure], rel_tol=1e-9, abs_tol=1e-9):
+                raise ValueError(
+                    f"The stock cells do not sum to the stock table's {tenure} {what}."
+                )
+
+
+def _check_cap(land_cap_share: float) -> float:
+    if isinstance(land_cap_share, bool) or not isinstance(land_cap_share, (int, float)):
+        raise ValueError("The land cap share must be a number in (0, 1].")
+    cap = float(land_cap_share)
+    if not (math.isfinite(cap) and 0.0 < cap <= 1.0):
+        raise ValueError("The land cap share must lie in (0, 1].")
+    return cap
+
+
+def _check_lower_reference(reference: LowerReference | None) -> None:
+    if reference is None:
+        return
+    if _blank(reference.provenance):
+        raise ValueError("The lower reference must state its provenance.")
+    _finite(reference.figure.gbp, reference.figure.name, positive=True)
+
+
 def _check_stock(stock: StockTableLand) -> None:
     if _blank(stock.variant):
         raise ValueError("The stock table's land must name its variant.")
@@ -464,6 +584,8 @@ def _check_stock(stock: StockTableLand) -> None:
     for tenure in TENURES:
         if stock.land[tenure] > stock.value[tenure]:
             raise ValueError(f"The stock table's {tenure} land exceeds its value.")
+    if stock.cells is not None:
+        _check_cells(stock.cells, stock)
 
 
 def _check_accounts(accounts: SectorAccounts) -> None:
@@ -781,6 +903,64 @@ def _above(amount: float, limit: float, *, abs_tol: float = 0.0) -> bool:
     )
 
 
+def _cell_flags(
+    cells: StockCells | None,
+    factor: float | None,
+    ons_ratio: float,
+    cap: float,
+) -> list[Flag]:
+    """Route (b) cell by cell: the cells its factor puts above their value
+    and above the land overlay's cap on a home's land share.
+
+    Route (b) multiplies each cell's land by ``factor``, so a cell's land
+    share becomes ``factor`` × its share. When route (a) has no land at all
+    (``factor`` is None), route (b) sets every cell's share to ONS's ratio.
+    The detail names the cells, which are public data, and counts them and
+    their homes by tenure.
+    """
+
+    if cells is None:
+        return [
+            Flag(
+                "route_b_cells_unchecked",
+                "route_b",
+                {"checked": "tenure totals only", "missing": "the stock table's cells"},
+            )
+        ]
+    if factor is None:
+        shares = [ons_ratio] * len(cells.names)
+    else:
+        shares = [factor * float(share) for share in cells.land_share]
+    flags = []
+    for code, limit, bound in (
+        ("rescaled_cell_land_above_value", 1.0, "the cell's value"),
+        (
+            "rescaled_cell_land_above_cap",
+            cap,
+            "the land overlay's cap on a home's land share (land_cap_share)",
+        ),
+    ):
+        over = [i for i, share in enumerate(shares) if _above(share, limit)]
+        if not over:
+            continue
+        homes = {t: math.fsum(float(cells.homes[t][i]) for i in over) for t in TENURES}
+        flags.append(
+            Flag(
+                code,
+                "route_b",
+                {
+                    "factor": factor,
+                    "limit": limit,
+                    "bound": bound,
+                    "cells": len(over),
+                    "homes": {**homes, "all": math.fsum(homes.values())},
+                    "cell_names": sorted(cells.names[i] for i in over),
+                },
+            )
+        )
+    return flags
+
+
 def _tolerance_flags(ratios: Mapping[str, float], tolerance: float) -> list[Flag]:
     # Subtracting one can lose precision at either endpoint. Allow rounding
     # at the scale of one for dimensionless deviations, never for amounts.
@@ -914,6 +1094,8 @@ def compare_land_levels(
     ledger_blocks: Sequence[LandBlock] = (),
     ledger_comparator: Figure | None = None,
     adjustments: Sequence[Adjustment] = (),
+    land_cap_share: float = DEFAULT_LAND_CAP_SHARE,
+    household_lower_reference: LowerReference | None = None,
 ) -> LandLevelComparison:
     """Routes (a) and (b), ONS's land under dwellings and the household
     sector, in England and Wales on ``target``'s stock date and price year.
@@ -927,12 +1109,23 @@ def compare_land_levels(
     ``ledger_comparator``; blocks that hold the same segment are flagged.
     Every ONS figure, included ledger block and comparator must come from
     the accounts' edition and state their reference date, unless adjusted.
+
+    With the stock table's cells, route (b)'s factor is checked in each cell
+    against its value and against ``land_cap_share``, the land overlay's cap
+    on a home's land share (default
+    :data:`~microcosm.build.uk_runtime.household_land_overlay.DEFAULT_LAND_CAP_SHARE`).
+    ``household_lower_reference`` is a floor for the household sector's
+    land; it must state the accounts' reference date, unless adjusted. With
+    neither it nor ONS's households' land under dwellings, the household
+    check runs on ceilings only and the result says so.
     """
     tolerance = _check_tolerance(tolerance)
+    cap = _check_cap(land_cap_share)
     _check_target(target, index)
     _check_stock(stock)
     _check_accounts(accounts)
     _check_coverage(landlord_coverage)
+    _check_lower_reference(household_lower_reference)
     _check_blocks(ledger_blocks)
     if any(block.name == HOUSEHOLD_BLOCK for block in ledger_blocks):
         raise ValueError(f"{HOUSEHOLD_BLOCK} is the comparison's own block.")
@@ -971,6 +1164,17 @@ def compare_land_levels(
     e44n = (
         None if accounts.household_land is None else ons_figure(accounts.household_land)
     )
+    lower: float | None = None
+    lower_record: InputRecord | None = None
+    if household_lower_reference is not None:
+        floor_figure = household_lower_reference.figure
+        lower_record = mover.bring(
+            floor_figure.name,
+            floor_figure.basis,
+            series=floor_figure.series,
+            reference_date=accounts.reference_date,
+        )
+        lower = mover.amount(floor_figure.gbp, lower_record)
 
     ledger_parts, comparator_gbp = _bring_ledger(
         mover,
@@ -1014,6 +1218,7 @@ def compare_land_levels(
                     {"land": land_b[tenure] * carry, "value": value[tenure] * carry},
                 )
             )
+    flags += _cell_flags(stock.cells, rescale, ons_ratio, cap)
     routes: dict[str, float | None] = {
         "stock_value": total_value * carry,
         "route_a_land": total_land_a * carry,
@@ -1091,6 +1296,7 @@ def compare_land_levels(
         ),
         "ons_household_land_e44n": None if e44n is None else e44n * carry,
         "ons_dwellings_plus_e44n": None if value_bound is None else value_bound * carry,
+        "lower_reference": None if lower is None else lower * carry,
     }
     if HOUSEHOLDS in lud:
         for route, amount in household_land.items():
@@ -1101,10 +1307,12 @@ def compare_land_levels(
     # Bounds apply to amounts, including zero. Their ratios are descriptive
     # and do not take part in the two-sided tolerance check.
     bounds: dict[str, float] = {}
+    ceilings: list[str] = []
 
     def check_bound(
         name: str, amount: float, limit: float, label: str, *figures: Figure
     ) -> None:
+        ceilings.append(name)
         ratio = _ratio(name, amount, limit, flags)
         if ratio is not None:
             bounds[name] = ratio
@@ -1145,6 +1353,52 @@ def compare_land_levels(
                 accounts.dwellings[HOUSEHOLDS],
                 accounts.household_land,
             )
+
+    # The floor: a lower reference where given. Its ratio is descriptive too.
+    if lower is not None and lower_record is not None:
+        assert household_lower_reference is not None
+        for route, amount in household_land.items():
+            name = f"household_{route}_land_over_lower_reference"
+            ratio = _ratio(name, amount, lower, flags)
+            if ratio is not None:
+                bounds[name] = ratio
+            if _above(lower, amount):
+                flags.append(
+                    Flag(
+                        "below_lower_bound",
+                        name,
+                        {
+                            "amount": amount * carry,
+                            "limit": lower * carry,
+                            "ratio": ratio,
+                            "bound": household_lower_reference.provenance,
+                            "splits": {
+                                lower_record.name: {
+                                    "share": lower_record.split,
+                                    "basis": lower_record.split_basis,
+                                }
+                            },
+                        },
+                    )
+                )
+    if HOUSEHOLDS not in lud and lower is None:
+        flags.append(
+            Flag(
+                "household_check_one_sided",
+                "household_sector",
+                {
+                    "ran": sorted(ceilings),
+                    "missing": [
+                        f"{HOUSEHOLDS} land under dwellings",
+                        "a lower reference",
+                    ],
+                    "consequence": (
+                        "the household check catches land that is too high, not "
+                        "land that is too low, so it cannot separate the routes"
+                    ),
+                },
+            )
+        )
 
     # The ledger: the household sector's land, each route, with the blocks.
     ledger = None
@@ -1208,6 +1462,16 @@ def compare_land_levels(
             }
         ),
         "tolerance": tolerance,
+        "land_cap_share": cap,
+        "stock_cells": None if stock.cells is None else len(stock.cells.names),
+        "household_lower_reference": (
+            None
+            if household_lower_reference is None
+            else {
+                "name": household_lower_reference.figure.name,
+                "provenance": household_lower_reference.provenance,
+            }
+        ),
     }
     return LandLevelComparison(
         basis=basis,
@@ -1226,35 +1490,89 @@ def compare_land_levels(
 # The committed stock cells
 
 
+def _resource_labels(kind: str, digest: str, payload: bytes | None) -> tuple[str, str]:
+    """The stock date and price year the resource a block was loaded from
+    states, tied to the block by its digest.
+
+    ``payload`` is the resource's bytes; ``None`` reads the committed one.
+    """
+
+    name = STOCK_CELL_RESOURCES[kind]
+    if _blank(digest):
+        raise ValueError(
+            f"The {kind} block records no digest, so the resource its labels "
+            "come from is unknown."
+        )
+    if payload is None:
+        payload = (
+            importlib_resources.files("microcosm.build.uk").joinpath(name).read_bytes()
+        )
+    data = json.loads(payload.decode("utf-8"))
+    if resource_digest(data) != digest:
+        raise ValueError(
+            f"The {kind} block was not loaded from this {name}: their digests differ."
+        )
+    stock_date, basis_year = data.get("stock_date"), data.get("basis_year")
+    if not isinstance(stock_date, str) or not _is_iso_date(stock_date):
+        raise ValueError(f"{name} states no ISO stock_date.")
+    if isinstance(basis_year, bool) or not (
+        isinstance(basis_year, int)
+        or (isinstance(basis_year, str) and basis_year.isdecimal())
+    ):
+        raise ValueError(f"{name} states no basis_year.")
+    return stock_date, str(basis_year)
+
+
 def stock_table_land_from_cells(
     value: StockCellValues,
     structure: StockCellStructure,
     *,
-    stock_date: str,
-    price_year: str,
+    stock_date: str | None = None,
+    price_year: str | None = None,
+    value_payload: bytes | None = None,
+    structure_payload: bytes | None = None,
 ) -> StockTableLand:
     """The central case's land and value by tenure, summed over the stock
-    cell blocks (:mod:`microcosm.build.uk_runtime.stock_cells`).
+    cell blocks (:mod:`microcosm.build.uk_runtime.stock_cells`), with each
+    cell's land share and homes (:class:`StockCells`).
 
     A cell's private homes split by its owner-occupied share; each
-    authority's social homes are one cell. ``stock_date`` is the date the
-    homes are counted at and ``price_year`` the prices the values are in.
-    The loaders do not keep them, so the caller copies them from the two
-    resources' top-level ``stock_date`` and ``basis_year``; every refusal
-    and flag downstream trusts these labels.
+    authority's social homes are one cell. A cell with no homes is left out.
+    The stock date and price year are the resources' top-level
+    ``stock_date`` and ``basis_year``: the loaders drop them, so they are
+    read again from the resources the blocks were loaded from, by default
+    the committed ones, or ``value_payload`` and ``structure_payload``. Each
+    block's digest must match its resource, and the two resources must
+    agree. ``stock_date`` and ``price_year``, when given, are a check: a
+    label that differs from the resources' is refused.
     """
     import numpy as np
 
-    if (
-        structure.value_block_sha256
-        and value.digest
-        and structure.value_block_sha256 != value.digest
-    ):
+    if structure.value_block_sha256 != value.digest:
         raise ValueError("The structure block was built on another value block.")
     if len(structure.land_per_home) != len(value.mean_value):
         raise ValueError("The structure block does not align with the value block.")
     if set(structure.social) != set(value.social):
         raise ValueError("The two blocks' social homes are in different authorities.")
+    labels = {
+        "value": _resource_labels("value", value.digest, value_payload),
+        "structure": _resource_labels("structure", structure.digest, structure_payload),
+    }
+    if labels["value"] != labels["structure"]:
+        raise ValueError(
+            "The value and structure resources state different stock dates or "
+            f"price years: {labels}."
+        )
+    read_date, read_year = labels["value"]
+    for what, given, read in (
+        ("stock_date", stock_date, read_date),
+        ("price_year", price_year, read_year),
+    ):
+        if given is not None and given != read:
+            raise ValueError(
+                f"The {what} {given!r} is not the stock cell resources' {read!r}."
+            )
+
     private = np.asarray(value.private_count, dtype=float)
     owner = private * np.asarray(value.owner_share, dtype=float)
     rented = private - owner
@@ -1273,6 +1591,39 @@ def stock_table_land_from_cells(
         "privately_rented": float((rented * value_per_home).sum()),
         "social": float(sum(count * mean for count, mean in value.social.values())),
     }
+
+    def share(land_one: float, value_one: float, name: str) -> float:
+        if value_one > 0:
+            return float(land_one) / float(value_one)
+        if land_one > 0:
+            raise ValueError(f"Stock cell {name} has land but no value.")
+        return 0.0
+
+    names: list[str] = []
+    shares: list[float] = []
+    per_home: list[float] = []
+    homes: dict[str, list[float]] = {tenure: [] for tenure in TENURES}
+    for row in range(len(private)):
+        if private[row] <= 0:
+            continue
+        name = f"{value.msoa[row]}:{value.band[row]}"
+        names.append(name)
+        shares.append(share(land_per_home[row], value_per_home[row], name))
+        per_home.append(float(value_per_home[row]))
+        homes["owner_occupied"].append(float(owner[row]))
+        homes["privately_rented"].append(float(rented[row]))
+        homes["social"].append(0.0)
+    for la in sorted(value.social):
+        count, mean = value.social[la]
+        if count <= 0:
+            continue
+        name = f"social:{la}"
+        names.append(name)
+        shares.append(share(structure.social[la][3], mean, name))
+        per_home.append(float(mean))
+        homes["owner_occupied"].append(0.0)
+        homes["privately_rented"].append(0.0)
+        homes["social"].append(float(count))
     edition = (
         f"stock cells: value block {value.digest[:12]}, "
         f"structure block {structure.digest[:12]}"
@@ -1281,7 +1632,11 @@ def stock_table_land_from_cells(
         variant="central",
         land=land,
         value=worth,
-        basis=Basis(
-            ENGLAND_AND_WALES, stock_date, price_year, edition, UkSplit.native()
+        basis=Basis(ENGLAND_AND_WALES, read_date, read_year, edition, UkSplit.native()),
+        cells=StockCells(
+            names=tuple(names),
+            land_share=tuple(shares),
+            value_per_home=tuple(per_home),
+            homes={tenure: tuple(counts) for tenure, counts in homes.items()},
         ),
     )

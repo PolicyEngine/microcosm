@@ -1,7 +1,9 @@
 """The national land level comparison and the ledger checks (microcosm#1521, D5).
 
 Every input here is synthetic and illustrative: small round numbers on an
-illustrative index, so no test reads, prints or asserts a real UK total.
+illustrative index, so no test prints or asserts a real UK total. One test
+reads the committed stock cell resources for their stock date and price
+year only.
 """
 
 from __future__ import annotations
@@ -16,9 +18,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime import land_level_comparison as llc
+from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_LAND_CAP_SHARE
 from microcosm.build.uk_runtime.stock_cells import (
     StockCellStructure,
     StockCellValues,
+    load_uk_stock_cells_structure,
+    load_uk_stock_cells_value,
+    resource_digest,
 )
 
 ILLUSTRATIVE = True
@@ -52,12 +58,47 @@ def _ew(price_year: str = "2024", **changes) -> llc.Basis:
     return dataclasses.replace(basis, **changes)
 
 
-def _stock(land=(600.0, 200.0, 100.0), value=(800.0, 300.0, 200.0), basis=None):
+def _tenure_cells(land, value) -> llc.StockCells:
+    """One illustrative cell per tenure, holding one home with its tenure's
+    land share."""
+
+    return llc.StockCells(
+        names=tuple(f"illustrative:{tenure}" for tenure in llc.TENURES),
+        land_share=tuple(
+            float(a) / float(v) if v else 0.0 for a, v in zip(land, value, strict=True)
+        ),
+        value_per_home=tuple(float(v) for v in value),
+        homes={
+            tenure: tuple(1.0 if other == tenure else 0.0 for other in llc.TENURES)
+            for tenure in llc.TENURES
+        },
+    )
+
+
+_TENURE_CELLS = object()
+
+
+def _stock(
+    land=(600.0, 200.0, 100.0),
+    value=(800.0, 300.0, 200.0),
+    basis=None,
+    cells=_TENURE_CELLS,
+):
     return llc.StockTableLand(
         variant="illustrative",
         land=dict(zip(llc.TENURES, land, strict=True)),
         value=dict(zip(llc.TENURES, value, strict=True)),
         basis=basis or _ew(),
+        cells=_tenure_cells(land, value) if cells is _TENURE_CELLS else cells,
+    )
+
+
+def _floor(gbp: float = 500.0, **basis_changes) -> llc.LowerReference:
+    """An illustrative lower reference for the household sector's land."""
+
+    return llc.LowerReference(
+        llc.Figure("illustrative.lower_reference", gbp, _uk(**basis_changes)),
+        "illustrative: E44N less households' land other than under dwellings",
     )
 
 
@@ -170,11 +211,15 @@ def _land_inputs(draw):
 
 def _restated_stock(stock, index, price_year):
     carry = index.carry(stock.basis.price_year, price_year)
+    cells = stock.cells and dataclasses.replace(
+        stock.cells, value_per_home=tuple(v * carry for v in stock.cells.value_per_home)
+    )
     return dataclasses.replace(
         stock,
         land={t: v * carry for t, v in stock.land.items()},
         value={t: v * carry for t, v in stock.value.items()},
         basis=dataclasses.replace(stock.basis, price_year=price_year),
+        cells=cells,
     )
 
 
@@ -247,6 +292,7 @@ def test_a_new_price_year_scales_every_pound_and_no_ratio(inputs, price_year) ->
             landlord_coverage=coverage,
             ledger_blocks=[_corporate()],
             ledger_comparator=llc.Figure("illustrative total", 1500, _uk("2021-12")),
+            household_lower_reference=_floor(),
         )
 
     base = compare(TARGET)
@@ -269,7 +315,7 @@ def test_a_new_price_year_scales_every_pound_and_no_ratio(inputs, price_year) ->
     for key in ("ons_land_ratio", "route_b_rescale"):
         if base.routes[key] is not None:
             assert moved.routes[key] == pytest.approx(base.routes[key], rel=1e-9)
-    for key in ("land_route_a", "land_route_b", "value"):
+    for key in ("land_route_a", "land_route_b", "value", "lower_reference"):
         assert moved.household[key] == pytest.approx(base.household[key] * carry)
     for key in ("total_route_a", "total_route_b", "comparator"):
         assert moved.ledger[key] == pytest.approx(base.ledger[key] * carry)
@@ -953,7 +999,37 @@ def test_check_ledger_reads_one_named_edition() -> None:
 # The committed stock cells' central land by tenure
 
 
-def _cells(digest: str = "a" * 64):
+def _resources(stock_date="2026-03-31", basis_year=2024, structure_basis_year=None):
+    """Synthetic stock cell resources: their bytes, as the reader takes them,
+    and the digests the blocks loaded from them record."""
+
+    value_data = {
+        "kind": "uk_stock_cells_value",
+        "schema_version": 1,
+        "illustrative": True,
+        "stock_date": stock_date,
+        "basis_year": basis_year,
+    }
+    value_digest = resource_digest(value_data)
+    structure_data = {
+        "kind": "uk_stock_cells_structure",
+        "schema_version": 1,
+        "illustrative": True,
+        "stock_date": stock_date,
+        "basis_year": basis_year
+        if structure_basis_year is None
+        else structure_basis_year,
+        "value_block_sha256": value_digest,
+    }
+    payloads = {
+        "value_payload": json.dumps(value_data).encode(),
+        "structure_payload": json.dumps(structure_data).encode(),
+    }
+    return payloads, value_digest, resource_digest(structure_data)
+
+
+def _cells(resources=None):
+    payloads, value_digest, structure_digest = resources or _resources()
     value = StockCellValues(
         msoa=np.array(["M1", "M1", "M2"]),
         band=np.array(["A", "B", "A"]),
@@ -973,7 +1049,7 @@ def _cells(digest: str = "a" * 64):
         msoa_authority={"M1": "LA1", "M2": "LA2"},
         msoa_region={"M1": "R1", "M2": "R1"},
         inputs_sha256="",
-        digest=digest,
+        digest=value_digest,
     )
     structure = StockCellStructure(
         floor_area=np.array([50.0, 60.0, 70.0]),
@@ -983,17 +1059,15 @@ def _cells(digest: str = "a" * 64):
         social={"LA1": (50.0, 0.5, 30.0, 50.0), "LA2": (50.0, 0.5, 30.0, 30.0)},
         kappa=1.0,
         level_status="illustrative",
-        value_block_sha256="a" * 64,
-        digest="b" * 64,
+        value_block_sha256=value_digest,
+        digest=structure_digest,
     )
-    return value, structure
+    return value, structure, payloads
 
 
 def test_stock_cells_sum_to_land_and_value_by_tenure() -> None:
-    value, structure = _cells()
-    stock = llc.stock_table_land_from_cells(
-        value, structure, stock_date="2026-03-31", price_year="2024"
-    )
+    value, structure, payloads = _cells()
+    stock = llc.stock_table_land_from_cells(value, structure, **payloads)
     assert stock.land["owner_occupied"] == pytest.approx(
         10 * 0.5 * 60 + 8 * 0.75 * 140 + 10 * 0.6 * 100
     )
@@ -1006,16 +1080,386 @@ def test_stock_cells_sum_to_land_and_value_by_tenure() -> None:
     )
     assert stock.value["social"] == pytest.approx(4 * 80 + 1 * 60)
     assert stock.basis.geography == EW and stock.basis.uk_split.share == 1.0
-    assert stock.basis.stock_date == "2026-03-31"
-    assert "aaaaaaaaaaaa" in stock.basis.edition
+    # The labels are the resources', not a caller's.
+    assert (stock.basis.stock_date, stock.basis.price_year) == ("2026-03-31", "2024")
+    assert value.digest[:12] in stock.basis.edition
     # Counted at March 2026, the stock table needs a recorded stock-date
     # adjustment before it sits beside end-2024 accounts.
     with pytest.raises(llc.ComparisonRefusedError, match="stock_date"):
         _compare(stock)
     with pytest.raises(ValueError, match="another value block"):
         llc.stock_table_land_from_cells(
-            _cells("c" * 64)[0], structure, stock_date="2026-03-31", price_year="2024"
+            dataclasses.replace(value, digest="c" * 64), structure, **payloads
         )
+
+
+def test_stock_cells_keep_each_cells_land_share_and_homes() -> None:
+    value, structure, payloads = _cells()
+    stock = llc.stock_table_land_from_cells(value, structure, **payloads)
+    cells = stock.cells
+    assert cells.names == ("M1:A", "M1:B", "M2:A", "social:LA1", "social:LA2")
+    per_home = (100.0, 200.0, 150.0, 80.0, 60.0)
+    assert cells.value_per_home == per_home
+    assert cells.land_share == pytest.approx(
+        (60 / 100, 140 / 200, 100 / 150, 50 / 80, 30 / 60)
+    )
+    assert cells.homes["owner_occupied"] == pytest.approx((5.0, 6.0, 6.0, 0.0, 0.0))
+    assert cells.homes["privately_rented"] == pytest.approx((5.0, 2.0, 4.0, 0, 0))
+    assert cells.homes["social"] == (0.0, 0.0, 0.0, 4.0, 1.0)
+    # Homes × share × value per home, summed over the cells, is each
+    # tenure's land: the cells are the stock table's own, and the comparison
+    # takes them.
+    counted_in_march = llc.Adjustment(
+        llc.STOCK_TABLE, "stock_date", 1.0, "illustrative: homes counted in March"
+    )
+    out = _compare(stock, adjustments=[counted_in_march])
+    assert out.basis["stock_cells"] == len(cells.names)
+    for tenure in llc.TENURES:
+        assert math.fsum(
+            homes * share * worth
+            for homes, share, worth in zip(
+                cells.homes[tenure], cells.land_share, per_home, strict=True
+            )
+        ) == pytest.approx(stock.land[tenure])
+    # A cell with no homes is left out.
+    empty = dataclasses.replace(value, private_count=np.array([10.0, 0.0, 10.0]))
+    assert (
+        "M1:B"
+        not in llc.stock_table_land_from_cells(empty, structure, **payloads).cells.names
+    )
+
+
+def test_the_stock_date_and_price_year_are_the_resources() -> None:
+    value, structure, payloads = _cells()
+    # A caller's label is a check: the same labels pass, others are refused.
+    llc.stock_table_land_from_cells(
+        value, structure, stock_date="2026-03-31", price_year="2024", **payloads
+    )
+    for label, match in (
+        ({"stock_date": "2024-12-31"}, "stock_date '2024-12-31' is not"),
+        ({"price_year": "2025"}, "price_year '2025' is not"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            llc.stock_table_land_from_cells(value, structure, **payloads, **label)
+    # The labels come from the resource the block was loaded from.
+    other, _, _ = _resources(stock_date="2025-03-31")
+    with pytest.raises(ValueError, match="digests differ"):
+        llc.stock_table_land_from_cells(
+            value, structure, **{**payloads, "value_payload": other["value_payload"]}
+        )
+    unknown = dataclasses.replace(value, digest="")
+    with pytest.raises(ValueError, match="records no digest"):
+        llc.stock_table_land_from_cells(
+            unknown,
+            dataclasses.replace(structure, value_block_sha256=""),
+            **payloads,
+        )
+    # The two resources must agree, and must state both labels.
+    for resources, match in (
+        (_resources(structure_basis_year=2025), "different stock dates or price years"),
+        (_resources(stock_date=None), "states no ISO stock_date"),
+        (_resources(stock_date="31 March 2026"), "states no ISO stock_date"),
+        (_resources(basis_year=True), "states no basis_year"),
+        (_resources(basis_year=None), "states no basis_year"),
+    ):
+        other_value, other_structure, other_payloads = _cells(resources)
+        with pytest.raises(ValueError, match=match):
+            llc.stock_table_land_from_cells(
+                other_value, other_structure, **other_payloads
+            )
+
+
+def test_the_committed_resources_state_the_labels() -> None:
+    # Labels and structure only: no figure of the committed blocks is
+    # asserted or printed here.
+    value = load_uk_stock_cells_value()
+    structure = load_uk_stock_cells_structure(value=value)
+    stock = llc.stock_table_land_from_cells(value, structure)
+    assert (stock.basis.stock_date, stock.basis.price_year) == ("2026-03-31", "2024")
+    # The cells are valid StockCells of this stock table: unique names that
+    # sum back to its land and value by tenure.
+    llc._check_stock(stock)
+    assert stock.cells is not None and stock.cells.names
+
+
+# ----------------------------------------------------------------------------
+# Route (b)'s factor, cell by cell
+
+
+def _cells_of(rows, value_per_home: float = 100.0) -> llc.StockCells:
+    """Illustrative cells from (land share, owner, rented, social homes)."""
+
+    return llc.StockCells(
+        names=tuple(f"illustrative:{i}" for i in range(len(rows))),
+        land_share=tuple(row[0] for row in rows),
+        value_per_home=(value_per_home,) * len(rows),
+        homes={
+            tenure: tuple(row[1 + k] for row in rows)
+            for k, tenure in enumerate(llc.TENURES)
+        },
+    )
+
+
+def _stock_from(cells: llc.StockCells):
+    """An illustrative stock table whose totals are its cells' sums."""
+
+    def total(tenure: str, with_share: bool) -> float:
+        return math.fsum(
+            h * (a if with_share else 1.0) * v
+            for h, a, v in zip(
+                cells.homes[tenure], cells.land_share, cells.value_per_home, strict=True
+            )
+        )
+
+    return _stock(
+        land=[total(t, True) for t in llc.TENURES],
+        value=[total(t, False) for t in llc.TENURES],
+        cells=cells,
+    )
+
+
+@settings(max_examples=120, deadline=None)
+@given(
+    rows=st.lists(
+        st.tuples(
+            _fraction,
+            st.floats(0.5, 50.0),
+            st.floats(0.0, 50.0),
+            st.floats(0.0, 50.0),
+        ),
+        min_size=1,
+        max_size=8,
+    ),
+    ons_share=st.floats(0.05, 0.95),
+    cap=st.floats(0.1, 1.0),
+)
+def test_route_b_flags_exactly_the_cells_its_factor_puts_over_a_limit(
+    rows, ons_share: float, cap: float
+) -> None:
+    stock = _stock_from(_cells_of(rows))
+    accounts = _accounts(lud=1000 * ons_share, dw=1000 * (1 - ons_share))
+    out = _compare(stock, accounts, land_cap_share=cap)
+    factor = out.routes["route_b_rescale"]
+    ons = out.routes["ons_land_ratio"]
+    flagged = {f.code: f.detail for f in out.flags if f.subject == "route_b"}
+    named = {}
+    for code, limit in (
+        ("rescaled_cell_land_above_value", 1.0),
+        ("rescaled_cell_land_above_cap", cap),
+    ):
+        names = set(flagged[code]["cell_names"]) if code in flagged else set()
+        named[code] = names
+        for i, (share, *_) in enumerate(rows):
+            # With no land under route (a), route (b) gives every cell ONS's
+            # ratio.
+            level = ons if factor is None else factor * share
+            if level > limit * (1 + 1e-9):
+                assert f"illustrative:{i}" in names
+            elif level < limit * (1 - 1e-9):
+                assert f"illustrative:{i}" not in names
+        if code not in flagged:
+            continue
+        detail = flagged[code]
+        over = [i for i in range(len(rows)) if f"illustrative:{i}" in names]
+        assert detail["cells"] == len(over)
+        assert detail["cell_names"] == sorted(detail["cell_names"])
+        assert (detail["factor"], detail["limit"]) == (factor, limit)
+        for k, tenure in enumerate(llc.TENURES):
+            assert detail["homes"][tenure] == pytest.approx(
+                math.fsum(rows[i][1 + k] for i in over)
+            )
+        assert detail["homes"]["all"] == pytest.approx(
+            math.fsum(sum(rows[i][1:]) for i in over)
+        )
+    # A cap of at most 1 binds on every cell above its value.
+    assert (
+        named["rescaled_cell_land_above_value"] <= named["rescaled_cell_land_above_cap"]
+    )
+
+
+def test_the_reviews_case_a_high_share_cell_above_its_value_is_flagged() -> None:
+    # The review's case on #2101: two owner-occupied cells with land shares
+    # of 0.9 and 0.3 and a factor of 1.3. The first cell's land reaches 117%
+    # of its value while each tenure's land stays below its value. Synthetic.
+    stock = _stock_from(_cells_of([(0.9, 1.0, 0.0, 0.0), (0.3, 1.0, 0.0, 0.0)]))
+    assert (stock.land["owner_occupied"], stock.value["owner_occupied"]) == (120, 200)
+    accounts = _accounts(lud=780.0, dw=220.0)  # route (b): 0.78 of 200 = 156
+    out = _compare(stock, accounts)
+    assert out.routes["route_b_rescale"] == pytest.approx(1.3)
+    assert "rescaled_land_above_value" not in out.flag_codes()
+    flags = {f.code: f.detail for f in out.flags if f.subject == "route_b"}
+    for code, limit in (
+        ("rescaled_cell_land_above_value", 1.0),
+        ("rescaled_cell_land_above_cap", DEFAULT_LAND_CAP_SHARE),
+    ):
+        detail = flags[code]
+        assert (detail["cell_names"], detail["cells"], detail["limit"]) == (
+            ["illustrative:0"],
+            1,
+            limit,
+        )
+        assert detail["homes"] == {
+            "owner_occupied": 1.0,
+            "privately_rented": 0.0,
+            "social": 0.0,
+            "all": 1.0,
+        }
+    # The cap is the land overlay's by default, and a parameter.
+    assert out.basis["land_cap_share"] == DEFAULT_LAND_CAP_SHARE == 0.9
+    lower_cap = _compare(stock, accounts, land_cap_share=0.3)
+    (cap_flag,) = [
+        f for f in lower_cap.flags if f.code == "rescaled_cell_land_above_cap"
+    ]
+    assert cap_flag.detail["cell_names"] == ["illustrative:0", "illustrative:1"]
+    for bad in (0.0, 1.5, math.nan, True, "0.9"):
+        with pytest.raises(ValueError, match="land cap share"):
+            _compare(stock, accounts, land_cap_share=bad)
+
+
+def test_a_stock_table_without_cells_says_route_b_was_checked_by_tenure() -> None:
+    out = _compare(_stock(cells=None))
+    (flag,) = [f for f in out.flags if f.code == "route_b_cells_unchecked"]
+    assert flag.detail["checked"] == "tenure totals only"
+    assert out.basis["stock_cells"] is None
+    assert _compare().basis["stock_cells"] == len(llc.TENURES)
+    good = _tenure_cells((600.0, 200.0, 100.0), (800.0, 300.0, 200.0))
+    broken = {
+        "own nonblank name": dataclasses.replace(good, names=("a", "a", "b")),
+        "land shares do not align": dataclasses.replace(good, land_share=(0.5,)),
+        "values per home do not align": dataclasses.replace(
+            good, value_per_home=(800.0,)
+        ),
+        "value per home must be a finite": dataclasses.replace(
+            good, value_per_home=(800.0, -1.0, 200.0)
+        ),
+        "do not sum to the stock table's owner_occupied land": dataclasses.replace(
+            good, land_share=(0.5, *good.land_share[1:])
+        ),
+        "do not sum to the stock table's social value": dataclasses.replace(
+            good, value_per_home=(800.0, 300.0, 250.0)
+        ),
+        "must hold exactly": dataclasses.replace(
+            good, homes={"owner_occupied": (1.0, 0.0, 0.0)}
+        ),
+        "social homes do not align": dataclasses.replace(
+            good, homes={**good.homes, "social": (1.0,)}
+        ),
+        "land share must be a finite": dataclasses.replace(
+            good, land_share=(0.5, math.nan, 0.5)
+        ),
+        "homes must be a finite": dataclasses.replace(
+            good, homes={**good.homes, "social": (0.0, 0.0, -1.0)}
+        ),
+        "hold no cell": llc.StockCells((), (), (), {t: () for t in llc.TENURES}),
+    }
+    for match, cells in broken.items():
+        with pytest.raises(ValueError, match=match):
+            _compare(_stock(cells=cells))
+
+
+# ----------------------------------------------------------------------------
+# The household check's floor
+
+
+def _without_household_land(accounts: llc.SectorAccounts) -> llc.SectorAccounts:
+    return dataclasses.replace(
+        accounts,
+        land_under_dwellings={"S.1": accounts.land_under_dwellings["S.1"]},
+    )
+
+
+@pytest.mark.parametrize("two_sided", [True, False])
+@pytest.mark.parametrize("floor", [True, False])
+def test_the_household_check_says_when_it_ran_on_ceilings_only(
+    two_sided: bool, floor: bool
+) -> None:
+    accounts = _accounts() if two_sided else _without_household_land(_accounts())
+    out = _compare(
+        accounts=accounts,
+        landlord_coverage=_coverage(),
+        household_lower_reference=_floor(50.0) if floor else None,
+    )
+    one_sided = [f for f in out.flags if f.code == "household_check_one_sided"]
+    assert bool(one_sided) == (not two_sided and not floor)
+    if one_sided:
+        assert one_sided[0].detail["ran"] == [
+            "household_route_a_land_over_e44n",
+            "household_route_b_land_over_e44n",
+            "household_value_over_ons_dwellings_plus_e44n",
+        ]
+    # Without E44N too, no ceiling ran and the flag says so.
+    bare = dataclasses.replace(
+        _without_household_land(_accounts()), household_land=None
+    )
+    (flag,) = [
+        f
+        for f in _compare(accounts=bare).flags
+        if f.code == "household_check_one_sided"
+    ]
+    assert flag.detail["ran"] == []
+
+
+def test_a_route_with_too_little_land_passes_the_ceilings_but_not_a_floor() -> None:
+    # The review's case on #2101: without ONS's households' land under
+    # dwellings only the ceilings run, so a route whose land is too low passes
+    # them. A lower reference catches it. Synthetic.
+    accounts = _without_household_land(_accounts())
+    low = _stock(land=(150.0, 50.0, 25.0))
+    ceilings = _compare(low, accounts, landlord_coverage=_coverage())
+    assert "above_upper_bound" not in ceilings.flag_codes()
+    assert "household_check_one_sided" in ceilings.flag_codes()
+
+    banded = _compare(
+        low, accounts, landlord_coverage=_coverage(), household_lower_reference=_floor()
+    )
+    assert "household_check_one_sided" not in banded.flag_codes()
+    below = {f.subject: f.detail for f in banded.flags if f.code == "below_lower_bound"}
+    assert set(below) == {"household_route_a_land_over_lower_reference"}
+    detail = below["household_route_a_land_over_lower_reference"]
+    assert detail["amount"] == pytest.approx(150 + 0.5 * 50)
+    assert detail["limit"] == pytest.approx(500 * 0.9)
+    assert detail["ratio"] == pytest.approx(175 / 450)
+    assert detail["bound"] == _floor().provenance
+    assert detail["splits"] == {
+        "illustrative.lower_reference": {"share": 0.9, "basis": SPLIT.basis}
+    }
+    # The floor's ratios are reported but kept out of the tolerance check.
+    route_b = banded.ratios["household_route_b_land_over_lower_reference"]
+    assert abs(route_b - 1) > 0.5
+    assert not any(
+        f.code == "ratio_outside_tolerance" and "lower_reference" in f.subject
+        for f in banded.flags
+    )
+    assert banded.household["lower_reference"] == pytest.approx(450)
+    assert banded.basis["household_lower_reference"] == {
+        "name": "illustrative.lower_reference",
+        "provenance": _floor().provenance,
+    }
+    json.dumps(banded.to_dict(), allow_nan=False)
+
+
+def test_a_lower_reference_states_its_basis_like_any_input() -> None:
+    with pytest.raises(ValueError, match="provenance"):
+        _compare(
+            household_lower_reference=dataclasses.replace(_floor(), provenance=" ")
+        )
+    with pytest.raises(ValueError, match="positive"):
+        _compare(household_lower_reference=_floor(0.0))
+    stale = _floor(stock_date="2021-12-31")
+    with pytest.raises(llc.ComparisonRefusedError) as refused:
+        _compare(household_lower_reference=stale)
+    assert (refused.value.input_name, refused.value.field_name) == (
+        "illustrative.lower_reference",
+        "stock_date",
+    )
+    adjustment = llc.Adjustment(
+        "illustrative.lower_reference", "stock_date", 1.0, "illustrative choice"
+    )
+    out = _compare(household_lower_reference=stale, adjustments=[adjustment])
+    assert "mixed_vintages" in out.flag_codes()
+    clash = llc.LowerReference(llc.Figure(E44N, 500.0, _uk()), "illustrative")
+    with pytest.raises(ValueError, match="Two inputs are named"):
+        _compare(household_lower_reference=clash)
 
 
 def test_the_comparison_is_illustrative_and_pure() -> None:

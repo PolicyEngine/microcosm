@@ -10,7 +10,9 @@ dwellings from the 2025 balance sheet and homes counted at 31 March 2026.
 
 `uk_runtime.land_level_comparison` sets the routes side by side on one
 stated stock date and price year, and says where the inputs disagree. It
-reads no resource, feed or survey file: the caller passes every figure.
+reads no feed or survey file, and the caller passes every figure. Only
+`stock_table_land_from_cells` reads the stock cell resources, for their
+stock date and price year.
 
 ## What it compares
 
@@ -29,13 +31,52 @@ in England and Wales on the target's basis:
   landlords' share of privately rented land. It is set against ONS's
   households sector: its land under dwellings where one is given, E44N as
   an upper bound, and its dwellings (E46V) plus E44N against the same
-  homes' value, which needs no cost level.
+  homes' value, which needs no cost level. A lower reference, where the
+  caller gives one, is its floor.
 
 The result includes the ratios of each route to ONS, of (a) to (b), and
 of the implied buildings to ONS's dwellings. The direct value check needs
 both households' dwellings (`S.14`) and E44N. If either is absent,
 `household_comparison_missing` lists the missing inputs and the other checks
 still run. A separate `S.14` land-under-dwellings figure is optional.
+
+### Route (b) cell by cell
+
+Route (b) multiplies every cell's land by one factor, so it can put a
+cell's land above its value while each tenure's total stays below its
+value. Take two owner-occupied cells with land shares of 0.9 and 0.3 and a
+factor of 1.3: the first cell's land becomes 1.17 times its value, and the
+second's 0.39 times.
+
+With the stock table's cells (`StockCells`: each cell's land share, value
+per home and homes by tenure, kept by `stock_table_land_from_cells`), the
+comparison multiplies each cell's share by the factor. The cells must sum
+to the stock table's land and value by tenure, or the comparison refuses
+them. `rescaled_cell_land_above_value` lists the cells above 1.
+`rescaled_cell_land_above_cap` lists the cells above `land_cap_share`, the
+land overlay's cap on a home's land share. Its default is
+`household_land_overlay.DEFAULT_LAND_CAP_SHARE`, 0.9. Each flag gives the
+factor, the limit, the number of cells, their homes by tenure and the
+cells' names. The stock cells come from published counts and prices, so
+the record names them. A stock table without cells gets
+`route_b_cells_unchecked`: the factor was checked on the tenure totals only.
+
+### The household check's floor
+
+Without ONS's households' land under dwellings (`S.14`), the household
+check has ceilings only: E44N, and households' dwellings plus E44N. The
+ceilings hold, because E44N also covers farmland and the land under
+households' other buildings. But a route whose land is too low passes both,
+so the check cannot choose between routes whose levels differ. The result
+then flags `household_check_one_sided` and lists the ceiling checks that
+ran.
+
+A `LowerReference(figure, provenance)` gives the check a floor.
+`below_lower_bound` flags a route whose household land is below it, and
+`household_{route}_land_over_lower_reference` reports the ratio. Like the
+ceilings' ratios, it stays out of the tolerance check. The figure
+states its basis like an ONS input, on the accounts' reference date unless
+adjusted.
 
 `check_ledger(blocks, edition=…, …)` applies the same basis rules to any
 set of ledger blocks, sums the included ones and sets the total beside a
@@ -55,12 +96,14 @@ bounds. They compare amounts directly against each bound, including zero.
 
 | Input | Type | Holds |
 |---|---|---|
-| The stock table | `StockTableLand` | land and value by tenure (owner-occupied, privately rented, social) under one variant |
+| The stock table | `StockTableLand` | land and value by tenure (owner-occupied, privately rented, social) under one variant, and optionally its cells (`StockCells`) |
 | ONS's sector accounts | `SectorAccounts` | one balance sheet edition and its reference date; land under dwellings and dwellings (AN.111) by sector, with the total economy (`S.1`) required; households' land (E44N) |
 | A price index | `PriceIndex` | its name, edition, area (UK or England and Wales) and a positive level for each price year used |
 | The basis | `ComparisonBasis` | the stock date and price year every figure is set on; optionally the stock table build it must read |
 | Landlord coverage | `LandlordCoverage` | the share of privately rented land and value the households sector holds, its source and the homes it covers |
 | Ledger blocks | `LandBlock` | a figure, the segments of land it holds (`SEGMENTS`) and whether the total includes it |
+| A lower reference | `LowerReference` | optional: a floor for the household sector's land, with its provenance |
+| The land cap | `land_cap_share` | the cap on a home's land share that route (b)'s cells are checked against; 0.9 by default, the land overlay's |
 
 Every figure carries a `Basis`: its geography (England and Wales or the
 UK), stock date, price year (a key of the index: `"2024"` for the calendar
@@ -126,20 +169,30 @@ Each check returns a `Flag(code, subject, detail)`, never prose.
 | `ratio_undefined` | a supplied denominator is zero, so the named ratio is absent from `ratios` or the standalone ledger's `ratio` is `None` |
 | `ratio_outside_tolerance` | a ratio of like figures is further from 1 than the tolerance the caller gives |
 | `above_upper_bound` | household land exceeds E44N or household value exceeds households' dwellings plus E44N. The detail gives the amount, limit, splits and ratio (`None` for a zero limit). A positive amount over zero also triggers `ratio_undefined` |
+| `below_lower_bound` | a route's household land is below the lower reference. The detail gives the amount, limit, ratio, provenance and split |
+| `household_check_one_sided` | neither `S.14` land under dwellings nor a lower reference was given, so the household check ran on ceilings only. The detail lists the ceiling checks that ran |
 | `rescaled_land_above_value` | route (b)'s factor would put a tenure's land above its value |
+| `rescaled_cell_land_above_value` | route (b)'s factor would put cells' land above their value. The detail gives the factor, the number of cells, their homes by tenure and their names |
+| `rescaled_cell_land_above_cap` | the same, above `land_cap_share` |
+| `route_b_cells_unchecked` | the stock table has no cells, so route (b)'s factor was checked on the tenure totals only |
 
 ## What a real run needs
 
 None of this is run here; the run is listed on the pull request.
 
-- **The stock table.** The central case's land and value by tenure come
-  from `stock_table_land_from_cells(load_uk_stock_cells_value(),
-  load_uk_stock_cells_structure(value=…), stock_date="2026-03-31",
-  price_year="2024")`: homes counted at VOA's 31 March 2026, values at
-  calendar-2024 prices. The loaders drop the resources' top-level
-  `stock_date` and `basis_year`, so the caller copies them into these two
-  arguments. The structure block holds the central case's land only. Other variants need their land and value by tenure from a build;
-  the provenance records land by tenure for targets (a) and (b), not value.
+- **The stock table.** The central case's land and value by tenure, and
+  its cells, come from `stock_table_land_from_cells(load_uk_stock_cells_value(),
+  load_uk_stock_cells_structure(value=…))`. Its stock date and price year
+  are the committed resources' top-level `stock_date` and `basis_year`:
+  homes counted at VOA's 31 March 2026, values at calendar-2024 prices. The
+  loaders drop those two fields, so the function reads them from the
+  resources again, ties each resource to its block by digest and refuses
+  resources that disagree. A caller's `stock_date` or `price_year` is a
+  check, and a label that differs is refused. Blocks loaded from other
+  bytes need those bytes too (`value_payload`, `structure_payload`). The
+  structure block holds the central case's land only. Other variants need
+  their land and value by tenure from a build; the provenance records land
+  by tenure for targets (a) and (b), not value.
 - **One ONS edition.** The 2025 balance sheet (end-2024) carries E46Y and
   E46V, dwellings in the whole economy and in households
   (PolicyEngine/chronicle#438), and E44N, E44R and E43B, land. Its
@@ -158,5 +211,21 @@ None of this is run here; the run is listed on the pull request.
 - **Adjustments.** At least the stock table's stock date (counted in March
   2026 against end-2024 accounts) and land under dwellings' stock date and
   edition, each with its reason.
-- **Landlord coverage and the tolerance**, each stated with its source and
+- **A lower reference for the household check.** Until ONS's households'
+  land under dwellings comes, E44N less an estimate of households' land
+  other than under dwellings gives the floor. Defra's farmland values or
+  ONS's natural capital accounts can estimate most of that land. Where ONS
+  has published households' land by use, that split checks the estimate. Its inputs come through Chronicle like the others.
+  Without it, the record says the household check was one-sided and could
+  not choose between the routes.
+- **Landlord coverage.** The share comes from the build: the build's
+  weighted value of households' let property, on the stock table's stock
+  date and price year, over the stock table's privately rented value. The household value check
+  (check (ii) on PolicyEngine/uk-land-value-tax#20) then rests on a
+  measured value, not an assumption about landlords. The build's
+  `other_residential_property_value` is WAS's other houses plus its
+  buy-to-let property, so it holds second homes as well as let homes. The
+  WAS stage cleans the buy-to-let value alone (`buy_to_let_property_value`),
+  but the build does not output it.
+- **The tolerance and the landlord share**, each stated with its source and
   fixed before the run.
