@@ -24,7 +24,7 @@ from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 

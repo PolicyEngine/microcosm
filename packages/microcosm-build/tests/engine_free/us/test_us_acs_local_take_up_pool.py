@@ -22,9 +22,12 @@ of the shared pool (:mod:`microcosm.build.worker_pool`). These tests cover:
 - that the national release tool's batch loops compute each batch with the
   per-batch functions the workers run.
 
-A stand-in engine (:mod:`test_support.microcosm_build.us_local_take_up_pool`)
-replaces the per-batch functions in each worker and the batch loops in this
-process, so no test here needs policyengine-us.
+Stand-ins (:mod:`test_support.microcosm_build.us_pool_stand_ins`) replace the
+per-batch functions in each worker and in this process, so no test here needs
+policyengine-us. Their values come from a digest of each batch they are
+handed, so a pooled step gives the serial step's assignment only when each
+worker is handed the batch the serial step's batch loop hands its own
+per-batch function.
 """
 
 from __future__ import annotations
@@ -56,15 +59,13 @@ from microcosm.build.us_runtime.local_take_up_pool import (
 from microcosm.build.worker_pool import WorkerPoolUnitError
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
-from test_support.microcosm_build.us_local_take_up_pool import (
-    ENGINE_LOG,
+from test_support.microcosm_build.us_pool_stand_ins import (
+    CALL_LOG,
     FAIL_ON_HOUSEHOLD,
     REFUSE_ON_HOUSEHOLD,
-    SSI,
-    engine_log,
-    install_take_up_stand_in,
-    stand_in_medicaid_person_eligibility,
-    stand_in_ssi_person_uncapped_amount,
+    call_log,
+    install_stand_ins,
+    install_stand_ins_in_worker,
 )
 from test_support.microcosm_build.worker_pool_identity import (
     assert_identical_across_worker_counts,
@@ -73,6 +74,12 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 _GIB = 2**30
 _PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+_SSI = "takes_up_ssi_if_eligible"
+#: The engine variable of each stand-in run the step calls.
+_VARIABLE_OF_RUN = {
+    "december_ssi_amounts": "uncapped_ssi",
+    "medicaid_eligibility": "is_medicaid_eligible",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -391,6 +398,11 @@ class _TakeUpRuns:
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
         )
         ssi, medicaid = self.fixtures._targets(frame)
+        # The fixture's counts come from its stub columns, which the stand-ins
+        # do not read, so each SSI band is set far above any capacity: every
+        # candidate takes SSI up and the band's delivery check holds whatever
+        # the stand-ins return. The other ACS persons still draw.
+        ssi = dict.fromkeys(ssi, 1.0e12)
         self.targets = {
             "ssi_band_targets": ssi,
             "medicaid_state_targets": medicaid,
@@ -402,15 +414,9 @@ class _TakeUpRuns:
         monkeypatch.setattr(
             self.module, "fill_reviewed_nulls", lambda frame, path, **options: None
         )
-        # This process's engine: the batch loops' stand-ins, for a serial step.
-        monkeypatch.setattr(
-            release, "_ssi_person_uncapped_amount", stand_in_ssi_person_uncapped_amount
-        )
-        monkeypatch.setattr(
-            release,
-            "_medicaid_person_eligibility",
-            stand_in_medicaid_person_eligibility,
-        )
+        # This process's per-batch functions, which a serial step's batch
+        # loops call.
+        install_stand_ins(release, monkeypatch)
 
     def frame(self) -> Frame:
         return self.fixtures._frame(
@@ -425,11 +431,12 @@ class _TakeUpRuns:
         batch_directory=None,
         hh_chunk: int = _HH_CHUNK,
     ):
-        """The step, with each process's stand-in engine log."""
+        """The step, with each process's stand-in calls, each with the engine
+        variable it computed."""
 
         log_directory = self.tmp_path / f"engine-log-{label}"
         log_directory.mkdir()
-        self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
+        self.monkeypatch.setenv(CALL_LOG, str(log_directory))
         result, receipt = self.module._with_local_ssi_medicaid_take_up(
             self.frame(),
             seed=5,
@@ -438,9 +445,14 @@ class _TakeUpRuns:
             hh_chunk=hh_chunk,
             workers=workers,
             batch_directory=batch_directory,
-            worker_setup=install_take_up_stand_in,
+            worker_setup=install_stand_ins_in_worker,
         )
-        return result, receipt, engine_log(log_directory)
+        engines = call_log(log_directory)
+        for events in engines.values():
+            for event in events:
+                event["variable"] = _VARIABLE_OF_RUN[event["run"]]
+                event["ssi_dtype"] = event["dtypes"].get(f"person.{_SSI}")
+        return result, receipt, engines
 
     def pooled(self, workers: int, *, label: str, hh_chunk: int = _HH_CHUNK):
         batch_directory = self.tmp_path / f"batches-{label}"
@@ -591,7 +603,7 @@ def test_the_acs_medicaid_run_sees_the_ssi_take_up_the_step_assigned(
     assigned = dict(
         zip(
             person["person_id"].to_numpy().tolist(),
-            [bool(value) for value in person[SSI]],
+            [bool(value) for value in person[_SSI]],
             strict=True,
         )
     )

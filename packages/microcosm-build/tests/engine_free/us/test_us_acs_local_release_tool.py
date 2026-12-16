@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import copy
 import functools
+import hashlib
 import importlib.util
 import inspect
 import json
@@ -11300,3 +11301,707 @@ def test_package_with_a_malformed_entry_file_records_no_stages(
     )
     assert build_manifest["stage_resource_use"]["stages"] == []
     assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# What materialize writes (tracker task 3.1 · 4)
+# ---------------------------------------------------------------------------
+
+#: Each configuration of the stage the outputs are recorded for: its sample
+#: fraction, its MICROCOSM_LOCAL_MATERIALIZE_WORKERS setting, whether it is a
+#: county run, and its --hh-chunk, which splits each take-up view of the
+#: sample into two batches and its households into several chunks. The
+#: pooled runs keep to these few batches and chunks: a worker is replaced
+#: after two.
+_MATERIALIZE_CONFIGURATIONS = {
+    "f001": (0.01, "serial", False, 1),
+    "f004": (0.04, "serial", False, 5),
+    "f010": (0.10, "serial", False, 15),
+    "f025": (0.25, "serial", False, 40),
+    "f100": (1.0, "serial", False, 150),
+    "f001-1-worker": (0.01, "1", False, 1),
+    "f001-2-workers": (0.01, "2", False, 1),
+    "f001-3-workers": (0.01, "3", False, 1),
+    "f100-1-worker": (1.0, "1", False, 150),
+    "f100-2-workers": (1.0, "2", False, 150),
+    "f100-3-workers": (1.0, "3", False, 150),
+    # The county AGI pass splits the sample's 100 households into chunks of
+    # 40 (each one batch): the first holds donor households only.
+    "county-f025": (0.25, "serial", True, 40),
+}
+_COUNTY_CONFIGURATION = "county-f025"
+
+#: The files of the checkpoint directory compared, by how they are read.
+_MATERIALIZE_ARRAY_FILES = (
+    "acs_local_ssi_medicaid_take_up.npz",
+    "acs_local_aca_take_up.npz",
+    "target_matrix.npz",
+)
+_MATERIALIZE_JSON_FILES = (
+    "held_back_columns.json",
+    "reviewed_null_fills.json",
+    "target_registry.json",
+    "target_roles.json",
+)
+_COUNTY_ARRAY_FILES = ("county_validation_measures.npz",)
+_COUNTY_JSON_FILES = (
+    "county_support.json",
+    "county_surface.json",
+    "county_validation.json",
+)
+#: The take-up receipts' entries that describe the run rather than its result.
+_TAKE_UP_RUN_METADATA = ("engine_runs", "stage_wall_s", "peak_rss_gb")
+
+
+@pytest.fixture(scope="module")
+def materialize_staging(tmp_path_factory) -> Path:
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    return stand_ins.write_staging(
+        tmp_path_factory.mktemp("materialize_staging"), stand_ins.staging_frame()
+    )
+
+
+def _sha256_of_json(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _arrays_sha256(path: Path) -> str:
+    """SHA-256 of each array's name, dtype, shape and bytes, in name order."""
+
+    digest = hashlib.sha256()
+    with np.load(path, allow_pickle=False) as arrays:
+        for name in sorted(arrays.files):
+            values = arrays[name]
+            digest.update(f"{name}|{values.dtype.str}|{values.shape}".encode())
+            digest.update(np.ascontiguousarray(values).tobytes())
+    return digest.hexdigest()
+
+
+def _lean_tables_sha256(path: Path) -> str:
+    """SHA-256 of the lean checkpoint's decoded tables: each table's columns,
+    dtypes, row labels and values. The file's bytes hold write times."""
+
+    digest = hashlib.sha256()
+    with pd.HDFStore(path, mode="r") as store:
+        for key in sorted(store.keys()):
+            table = store[key]
+            frame = table.to_frame() if isinstance(table, pd.Series) else table
+            digest.update(
+                json.dumps(
+                    [key, [str(column) for column in frame.columns]]
+                    + [str(dtype) for dtype in frame.dtypes]
+                ).encode()
+            )
+            digest.update(
+                pd.util.hash_pandas_object(frame, index=True).to_numpy().tobytes()
+            )
+    return digest.hexdigest()
+
+
+def _materialize_output_digests(checkpoint_dir: Path, *, county: bool) -> dict:
+    digests = {}
+    array_files = _MATERIALIZE_ARRAY_FILES + (_COUNTY_ARRAY_FILES if county else ())
+    json_files = _MATERIALIZE_JSON_FILES + (_COUNTY_JSON_FILES if county else ())
+    for name in array_files:
+        digests[name] = _arrays_sha256(checkpoint_dir / name)
+    for name in json_files:
+        digests[name] = _sha256_of_json(json.loads((checkpoint_dir / name).read_text()))
+    digests["target_frame_lean.h5"] = _lean_tables_sha256(
+        checkpoint_dir / "target_frame_lean.h5"
+    )
+    identity = json.loads((checkpoint_dir / "run_identity.json").read_text())
+    for key in ("acs_local_ssi_medicaid_take_up", "acs_local_aca_take_up"):
+        receipt = copy.deepcopy(identity[key])
+        for entry in _TAKE_UP_RUN_METADATA:
+            receipt["engine_prepass"].pop(entry, None)
+        digests[key] = _sha256_of_json(receipt)
+    return digests
+
+
+@functools.lru_cache(maxsize=1)
+def _county_surface_tests():
+    """The county surface tests, for their county fact and state row builders."""
+
+    path = (
+        _TEST_PATHS.tests / "engine_free" / "us" / "test_us_acs_local_county_surface.py"
+    )
+    spec = importlib.util.spec_from_file_location("county_surface_rows", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _county_admin_surface(module, monkeypatch):
+    """The compile's surface for a county run: each state's SOI return count
+    and AGI, the county tier on them, and the ladder's populations."""
+
+    from microcosm.build.us_runtime import county_facts as county_facts_module
+    from microcosm.calibrate import TargetRegistry
+    from test_support.microcosm_build import us_county_tier as tier
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    rows_module = _county_surface_tests()
+    counties = sorted(stand_ins.COUNTY_POPULATIONS)
+    codes = [f"{county:05d}" for county in counties]
+    parents = [
+        rows_module._state_spec(measure, value, state=state)
+        for state in ("06", "36")
+        for measure, value in (("return_count", 400.0), ("adjusted_gross_income", 4e7))
+    ]
+    county_rows = (
+        *(
+            rows_module._fact(code, measure, value)
+            for measure in ("return_count", "adjusted_gross_income")
+            for code, value in zip(codes, (3.0, 1.0, 3.0, 1.0), strict=True)
+        ),
+        *rows_module._production()._acs_rows(codes),
+    )
+    pin = rows_module.load_us_chronicle_county_facts_pin()
+
+    def county_facts(path, **_kwargs):
+        return SimpleNamespace(
+            rows=county_rows,
+            receipt=lambda: {
+                "path": "county_facts.jsonl",
+                "facts_sha256": pin.facts_sha256,
+                "row_count": len(county_rows),
+            },
+        )
+
+    monkeypatch.setattr(county_facts_module, "load_us_county_facts", county_facts)
+    monkeypatch.setattr(
+        module.county_surface,
+        "county_puma_overlaps",
+        lambda _path, _column="county_fips": stand_ins.COUNTY_OVERLAPS,
+    )
+    populations = {
+        "state": {6: 4_000.0, 36: 4_000.0},
+        "county": dict(stand_ins.COUNTY_POPULATIONS),
+    }
+    population_specs = module.population_target_specs(
+        ["pop_state_06", "pop_state_36", *(f"pop_county_{code}" for code in codes)],
+        [
+            4_000.0,
+            4_000.0,
+            *(stand_ins.COUNTY_POPULATIONS[county] for county in counties),
+        ],
+    )
+
+    def admin_surface(_feed, _families, *, county_facts=None, **_kwargs):
+        soi, acs = tier.tier(parents, county_facts.rows)
+        specs = [*parents, *soi.specs, *acs.specs]
+        return module.AdminSurface(
+            TargetRegistry(specs, country="us"),
+            [],
+            {},
+            compiled_registry=TargetRegistry(specs, country="us"),
+            county_facts=county_facts,
+            county_receipts={"soi": soi.receipt, "households": acs.receipt},
+            population_specs=population_specs,
+            populations=populations,
+        )
+
+    return admin_surface, pin
+
+
+def _state_admin_surface(module):
+    """The compile's surface for a state and district run: two invented state
+    rows and the ladder's populations."""
+
+    from microcosm.calibrate import TargetRegistry, TargetSpec
+
+    specs = [
+        TargetSpec(
+            name=name,
+            entity="household",
+            measure=name,
+            value=value,
+            period=2024,
+            source="invented state targets",
+            family="usda_snap",
+            metadata={"state_fips": state, "ledger_geography_level": "state"},
+        )
+        for name, state, value in (
+            ("persons_06", "06", 2_000.0),
+            ("medicare_36", "36", 300.0),
+        )
+    ]
+    population_specs = module.population_target_specs(
+        ["pop_state_06", "pop_state_36", "pop_cd_0601", "pop_cd_3601"],
+        [4_000.0] * 4,
+    )
+    surface = module.AdminSurface(
+        TargetRegistry(list(specs), country="us"),
+        [],
+        {},
+        compiled_registry=TargetRegistry(list(specs), country="us"),
+        population_specs=population_specs,
+        populations={
+            "state": {6: 4_000.0, 36: 4_000.0},
+            "cd": {601: 4_000.0, 3601: 4_000.0},
+        },
+    )
+    return lambda *_args, **_kwargs: surface
+
+
+def _run_materialize_for_outputs(
+    monkeypatch, staging: Path, checkpoint_dir: Path, configuration: str
+) -> dict:
+    """Run ``do_materialize`` on the staging fixture with the stand-in engines.
+
+    Returns the digests of what it wrote and, in a county run, of the
+    household AGI the county AGI pass handed to minimum support.
+    """
+
+    from microcosm.build import worker_pool as worker_pool_module
+    from microcosm.build.us_runtime.local_materialize_pool import (
+        LOCAL_MATERIALIZE_WORKERS_VARIABLE,
+    )
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    fraction, workers, county, hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
+    module = _load_tool_module()
+    # Loading the tool puts tools/ on the import path.
+    import build_us_fiscal_refresh_release as fiscal
+
+    directory = staging.parent
+    argv = [
+        "--stage",
+        "materialize",
+        "--staging-h5",
+        str(staging),
+        "--feed",
+        str(directory / "facts.jsonl"),
+        "--ladder",
+        str(directory / "ladder.npz"),
+        "--checkpoint-dir",
+        str(checkpoint_dir),
+        "--sample-fraction",
+        str(fraction),
+        "--hh-chunk",
+        str(hh_chunk),
+        "--batch",
+        str(hh_chunk),
+    ]
+    if county:
+        admin_surface, pin = _county_admin_surface(module, monkeypatch)
+        argv += [
+            "--feed-sha256",
+            hashlib.sha256((directory / "facts.jsonl").read_bytes()).hexdigest(),
+            "--county-facts",
+            str(directory / "county_facts.jsonl"),
+            "--county-facts-sha256",
+            pin.facts_sha256,
+            "--families",
+            "soi",
+            "--soi-mode",
+            "state_county",
+            "--geographies",
+            "state,county",
+            "--county-min-support",
+            "2",
+        ]
+    else:
+        admin_surface = _state_admin_surface(module)
+        argv += ["--geographies", "state,cd"]
+    args = module._parse_args(argv)
+    monkeypatch.setattr(module, "state_admin_surface", admin_surface)
+    monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
+    # The staging summary's receipts of earlier staging steps are not what
+    # this test records.
+    for check in (
+        "_require_local_immigration",
+        "_require_local_work_disability",
+        "_require_local_income_transfer",
+        "_require_local_ssi_disability",
+        "_require_local_receipt_anchors",
+        "_require_local_spm_units",
+        "_require_staging_engine",
+    ):
+        monkeypatch.setattr(module, check, lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        module,
+        "_compiled_fiscal_registry",
+        lambda *_a, **_k: (SimpleNamespace(specs=[]), []),
+    )
+    monkeypatch.setattr(
+        module,
+        "acs_local_ssi_medicaid_take_up_targets",
+        lambda *_a, **_k: copy.deepcopy(stand_ins.SSI_MEDICAID_TARGETS),
+    )
+    monkeypatch.setattr(
+        module,
+        "acs_local_aca_take_up_targets",
+        lambda *_a, **_k: copy.deepcopy(stand_ins.ACA_TARGET_TABLES),
+    )
+    stand_ins.install_policyengine_us(monkeypatch)
+    stand_ins.install_stand_ins(fiscal, monkeypatch)
+    monkeypatch.setattr(module, "_soi_agi_batch", stand_ins.soi_agi_batch)
+    household_agi = []
+    county_agi_pass = module._household_agi
+
+    def recorded_household_agi(*arguments, **options):
+        agi = county_agi_pass(*arguments, **options)
+        household_agi.append(np.array(agi, copy=True))
+        return agi
+
+    monkeypatch.setattr(module, "_household_agi", recorded_household_agi)
+    # Pools read this machine's free memory before each batch and worker
+    # start; psutil, which reads it, is not installed in the engine-free job.
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 2**40)
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, workers)
+    stand_ins.reset_changes()
+    module.do_materialize(args, worker_setup=stand_ins.install_stand_ins_in_worker)
+    digests = _materialize_output_digests(checkpoint_dir, county=county)
+    if county:
+        (agi,) = household_agi
+        digests["household_agi"] = hashlib.sha256(
+            np.ascontiguousarray(agi, dtype=np.float64).tobytes()
+        ).hexdigest()
+    return digests
+
+
+#: The digests of each serial configuration's outputs, recorded on main at
+#: 186b81e9d, before the take-up steps' callables took a mask and columns.
+#: A pooled configuration writes what the serial one of its fraction and
+#: --hh-chunk writes.
+_MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
+    "f001": {
+        "acs_local_aca_take_up": (
+            "60482ccb50dceae389e44d15d156181f4481ff967917601b6e0766cd25951a61"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "c106b9b0111edeed39ad3d4e9e9ac2af9071f1f6843fda1e6ea39f6af1a0bc98"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "cdece6c0a86ebcdedada5bd71fc3105ce7036d74c84cce39e0b5b7011c2ce4c1"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "5f5f5a959f32cd1f374e9a2d70b68133866a1ceb43b65362a5f3fa0a6a45a506"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "reviewed_null_fills.json": (
+            "9e3878dc338f9e519c77c25e7f930eef4fee145385517cb38a2e8a74b995dbc0"
+        ),
+        "target_frame_lean.h5": (
+            "bef33c2678dda2814631cc27bdae5bd7aad319aa33c258bf73d9be965c687972"
+        ),
+        "target_matrix.npz": (
+            "b1dc4e89ce3d4d9ee9cc584b0b743cd11ace316c10705aea4506fa29710aa1ad"
+        ),
+        "target_registry.json": (
+            "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
+        ),
+        "target_roles.json": (
+            "b48ccef44d78dbb91a01ec01fa637c1e5aa79dd328560cea74536a24cf3a2669"
+        ),
+    },
+    "f004": {
+        "acs_local_aca_take_up": (
+            "58391534a0ae13ff2c0da8a94cea90df3b553b905880e44c2f9cd76e09112c2d"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "2f9477838130fdd2e4467c5d16191b28231e7bfdbb5431cd61fe995a3800b54c"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "c31f8cf415f7a776935981e17f11aef6f55b7bf126eaa2c879faf2985c2b20bc"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "9babf2b1493f5736dcc6aeaac131e03a325335a75963044bbe8dbaef9ad6e6fd"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "reviewed_null_fills.json": (
+            "1680493afc77ca4e7f2f5195ac8730bd00d9405ec4f444000accc8bddf5ff03c"
+        ),
+        "target_frame_lean.h5": (
+            "fc889eb3dff1d97c3b911aabcb6891274e50a95e3df028a958e46768d4b34701"
+        ),
+        "target_matrix.npz": (
+            "5e258b81c7b5b18849711aa9ee604285f86162e204dadd28ec36ed049247db77"
+        ),
+        "target_registry.json": (
+            "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
+        ),
+        "target_roles.json": (
+            "b48ccef44d78dbb91a01ec01fa637c1e5aa79dd328560cea74536a24cf3a2669"
+        ),
+    },
+    "f010": {
+        "acs_local_aca_take_up": (
+            "beaa7b824dddee74dfcb2f4fb43a84f735c19e4b5914b72eb9dd7c3c682d053c"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "4a9aab6d69ab786aa74796072bf60bd1b78684594b20d86c84bc6bf3b03f95c8"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "350b029fc8f25954a404f02e7289fe08f80fcb37306cafd3a3e116d19969ec29"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "e17e09d54895fdcf882427c3d2623c95165a4c39090823009d762d1b7ef20bac"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "reviewed_null_fills.json": (
+            "2bb61025b2ebc91a7284eb375aa3f6dfcf33de12cd23883b7428ef8c509c56b8"
+        ),
+        "target_frame_lean.h5": (
+            "1c6cef22aa8055e23d4b582c1ad39f21d20ab395638177c10754ce895a8c1513"
+        ),
+        "target_matrix.npz": (
+            "208d61ef512373d515bdc5cb2ce9918e56687e52f1b028a8beee8a61560108de"
+        ),
+        "target_registry.json": (
+            "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
+        ),
+        "target_roles.json": (
+            "b48ccef44d78dbb91a01ec01fa637c1e5aa79dd328560cea74536a24cf3a2669"
+        ),
+    },
+    "f025": {
+        "acs_local_aca_take_up": (
+            "c9c3da22d8b42f6069d413c51b4ec70a0d97e863ac1caa5727fc57539e1ef532"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "fbdb16fefde3b59d73a00b7f20d788fe587c1a4ce581a49ff63ed56078ca7da8"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "54952c84a48a9518f669bc1aa0cf8be1e95c3910aaf5c6748285b9dabfa7bfed"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "78f82ed875ac6abdc4c8ec902bc937a7fefe64901eb9e9cf1d80be82d73d964d"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "reviewed_null_fills.json": (
+            "4aa1205411b8f1e04576884bcb812619923f797c62d9483b45b03c8fd6f31251"
+        ),
+        "target_frame_lean.h5": (
+            "262e9d0c0b04cd34c8631cbf3cd4b6c152083ebaed3a439b6810006ad07db5b7"
+        ),
+        "target_matrix.npz": (
+            "fedace48042a1b05329bd5a2791c8a10919d27c102fd686448f565e524511d92"
+        ),
+        "target_registry.json": (
+            "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
+        ),
+        "target_roles.json": (
+            "b48ccef44d78dbb91a01ec01fa637c1e5aa79dd328560cea74536a24cf3a2669"
+        ),
+    },
+    "f100": {
+        "acs_local_aca_take_up": (
+            "a4df9c04128db9b28c526fb65ed02682073e68c89d5ec126ed4033f876741b97"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "e6d315f019fc02097b4ae190d5f893607d1028faed13f4110024815de5ab1855"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "2dab4ddb502bfc612eaa43f4bb017871b8d4b6f6e387282fbc5300c464f6fdaf"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "35153416f7c7e987967f1fc3155866436f6aae8f20c7ac19d47ba0bf761af61a"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "reviewed_null_fills.json": (
+            "556f00a11e4f35921045b1eaf79cdb3a1b5557c9a32bc20f9a5b910478c87b82"
+        ),
+        "target_frame_lean.h5": (
+            "1a30904922bee74060d8beb8338d26367274678f6bed4b2628727ca75da544e4"
+        ),
+        "target_matrix.npz": (
+            "05096d7e60d99f60d5d221ccaf26aeece369a3581d27e9b4360df206597edf9f"
+        ),
+        "target_registry.json": (
+            "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
+        ),
+        "target_roles.json": (
+            "b48ccef44d78dbb91a01ec01fa637c1e5aa79dd328560cea74536a24cf3a2669"
+        ),
+    },
+    "county-f025": {
+        "acs_local_aca_take_up": (
+            "c9c3da22d8b42f6069d413c51b4ec70a0d97e863ac1caa5727fc57539e1ef532"
+        ),
+        "acs_local_aca_take_up.npz": (
+            "fbdb16fefde3b59d73a00b7f20d788fe587c1a4ce581a49ff63ed56078ca7da8"
+        ),
+        "acs_local_ssi_medicaid_take_up": (
+            "54952c84a48a9518f669bc1aa0cf8be1e95c3910aaf5c6748285b9dabfa7bfed"
+        ),
+        "acs_local_ssi_medicaid_take_up.npz": (
+            "78f82ed875ac6abdc4c8ec902bc937a7fefe64901eb9e9cf1d80be82d73d964d"
+        ),
+        "county_support.json": (
+            "be801b276257c4b1352eb8dcf075eba1777dddcbb321ab2a61d2d5601bba2441"
+        ),
+        "county_surface.json": (
+            "f35c4afc8e9a2a9f3ab498bfc506b1d6c0e77307506df1a720f757f5c0c6592b"
+        ),
+        "county_validation.json": (
+            "d96544d33483ab7c9a56c717fd64c7916c55055594bf96561ba9ce8d0901a5cc"
+        ),
+        "county_validation_measures.npz": (
+            "7bb7ee98b69b424776e5ba7a5c221b09a93bdb603b89658df4b823e8ca1ea879"
+        ),
+        "held_back_columns.json": (
+            "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
+        ),
+        "household_agi": (
+            "a5c2bcb4a2946d6e411c81741c49c2df3d496a70dc3854fc520f36437b1af3c0"
+        ),
+        "reviewed_null_fills.json": (
+            "4aa1205411b8f1e04576884bcb812619923f797c62d9483b45b03c8fd6f31251"
+        ),
+        "target_frame_lean.h5": (
+            "895d55c18c6df87a3c7d63069df504daba48e6ff845b93c4d01c7e31a3a069bb"
+        ),
+        "target_matrix.npz": (
+            "472d486473be7437e53472123a3eba9eb1d25565c1322ada7e59965043e2ef5a"
+        ),
+        "target_registry.json": (
+            "5d34dbd120e2b06d6eb35058e9f6775548537980e2bfc69d9115e4ee4a6bf4cc"
+        ),
+        "target_roles.json": (
+            "f80f3f866f532f87520c67a45b59f0392d7c5b8ea55c4fe09c44eadc420f0ea3"
+        ),
+    },
+}
+
+
+def _serial_configuration(configuration: str) -> str:
+    """The serial configuration of ``configuration``'s fraction, county
+    setting and --hh-chunk, whose recorded digests it must reproduce."""
+
+    fraction, _workers, county, hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
+    (serial,) = (
+        name
+        for name, (other_fraction, workers, other_county, other_hh_chunk) in (
+            _MATERIALIZE_CONFIGURATIONS.items()
+        )
+        if workers == "serial"
+        and (other_fraction, other_county, other_hh_chunk)
+        == (fraction, county, hh_chunk)
+    )
+    return serial
+
+
+def _assert_handed_today_s_batches(calls: dict, configuration: str) -> None:
+    """Each stand-in the configuration runs ran on several batches, in the
+    process it runs in, and was handed the registered flag with today's
+    dtype.
+
+    The SSI and Medicaid runs and the chunks run in pool workers in a pooled
+    configuration; the ACA runs and the county AGI pass always run in this
+    process. The flag is ``object``, the loader's dtype, in a batch without
+    an ACS household, where the reviewed fill fills no null, and ``bool`` in
+    one with ACS households and in every matrix chunk. The county
+    configuration's AGI pass has a batch of donor households only.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    _fraction, workers, county, _hh_chunk = _MATERIALIZE_CONFIGURATIONS[configuration]
+    pooled_runs = (
+        set()
+        if workers == "serial"
+        else {
+            stand_ins.STAND_IN_RUNS["_december_ssi_batch"],
+            stand_ins.STAND_IN_RUNS["_medicaid_eligibility_batch"],
+            stand_ins.CHUNK_ENGINE_RUN,
+        }
+    )
+    flag = f"person.{stand_ins.REGISTERED_FLAG}"
+    batches_of_run: dict[str, list[dict]] = {}
+    for pid, events in calls.items():
+        for event in events:
+            run = event["run"]
+            batches_of_run.setdefault(run, []).append(event)
+            assert (pid != os.getpid()) == (run in pooled_runs), event
+            expected = (
+                "bool"
+                if run == stand_ins.CHUNK_ENGINE_RUN or event["acs_households"]
+                else "object"
+            )
+            assert event["dtypes"][flag] == expected, event
+    expected_runs = set(stand_ins.MATERIALIZE_RUNS)
+    if not county:
+        expected_runs.discard(stand_ins.COUNTY_AGI_RUN)
+    assert set(batches_of_run) == expected_runs
+    for run, events in batches_of_run.items():
+        assert len(events) > 1, run
+    if county:
+        assert any(
+            not event["acs_households"]
+            for event in batches_of_run[stand_ins.COUNTY_AGI_RUN]
+        )
+
+
+@requires_pytables
+@pytest.mark.parametrize("configuration", sorted(_MATERIALIZE_CONFIGURATIONS))
+def test_materialize_outputs_unchanged(
+    configuration, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """``do_materialize`` writes the outputs recorded for each configuration:
+    the take-up assignments and receipts, the county support and surface
+    files, the lean checkpoint's tables, the target matrix and the files
+    that describe it, and the household AGI the county pass hands to
+    minimum support.
+
+    The stand-ins' values come from a digest of everything each is handed,
+    so a batch or chunk prepared otherwise than today changes a digest.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    log_directory = tmp_path / "calls"
+    log_directory.mkdir()
+    monkeypatch.setenv(stand_ins.CALL_LOG, str(log_directory))
+    digests = _run_materialize_for_outputs(
+        monkeypatch, materialize_staging, tmp_path / "checkpoint", configuration
+    )
+    _assert_handed_today_s_batches(stand_ins.call_log(log_directory), configuration)
+    assert digests == _MATERIALIZE_OUTPUT_DIGESTS[_serial_configuration(configuration)]
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    "run",
+    [
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+        "aca_source_inputs",
+        "county_soi_agi",
+        "materialize_chunk",
+    ],
+)
+def test_materialize_outputs_change_with_what_a_stand_in_is_handed(
+    run, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """One cell changed, one filled cell left null, or one column's dtype
+    changed, in one batch that a stand-in is handed, changes the county
+    configuration's outputs, each time to other digests."""
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    assert run in stand_ins.MATERIALIZE_RUNS
+    recorded = _MATERIALIZE_OUTPUT_DIGESTS[_COUNTY_CONFIGURATION]
+    changed = {}
+    for kind in ("cell", "null", "dtype"):
+        monkeypatch.setenv(stand_ins.CHANGE, f"{run}:{kind}")
+        digests = _run_materialize_for_outputs(
+            monkeypatch, materialize_staging, tmp_path / kind, _COUNTY_CONFIGURATION
+        )
+        assert digests != recorded, kind
+        changed[kind] = json.dumps(digests, sort_keys=True)
+    assert len(set(changed.values())) == len(changed)

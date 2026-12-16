@@ -2269,23 +2269,73 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
-    """Mask each tax unit before the same household sum as the state SOI row."""
+def _soi_filed_agi(simulation, period: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each tax unit's ID and its AGI where it files a return, 0 where it does
+    not, as the state SOI row masks it."""
 
-    import build_us_fiscal_refresh_release as fiscal
-
-    ids = np.asarray(simulation.calculate("tax_unit_id", period))
-    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
-        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    tax_unit_ids = np.asarray(simulation.calculate("tax_unit_id", period))
     filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
     agi = np.asarray(
         simulation.calculate("adjusted_gross_income", period), dtype=np.float64
     )
+    return tax_unit_ids, agi * filers
+
+
+def _household_soi_agi(
+    frame, tax_unit_ids: np.ndarray, filed_agi: np.ndarray
+) -> np.ndarray:
+    """Sum each tax unit's filed AGI into its household, as the state SOI row
+    does; refuse tax units in another order than the frame's."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    if not np.array_equal(
+        tax_unit_ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    ):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
     return fiscal._collapse_tax_unit(
-        agi * filers,
+        filed_agi,
         fiscal._tax_unit_to_household_positions(frame),
         frame.n("household"),
     )
+
+
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    return _household_soi_agi(frame, *_soi_filed_agi(simulation, period))
+
+
+def _soi_agi_batch(
+    part, *, period: int, batch: int, batches: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One household batch of the county AGI pass on policyengine-us.
+
+    Returns the household IDs and tax-unit IDs the engine read, in its order,
+    and each tax unit's filed AGI (:func:`_soi_filed_agi`). The engine is
+    checked for population aggregates and released before this returns.
+    :func:`_chunked_soi_agi` checks both ID orders against the batch frame.
+    """
+
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    simulation = Microsimulation(
+        dataset=fiscal._dataset_from_frame(
+            part, assert_no_formula_owned_columns=False, period_only=True
+        )
+    )
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=True,
+        batch=batch,
+        batches=batches,
+        work="county SOI AGI",
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        household_ids = np.asarray(simulation.calculate("household_id", period))
+        tax_unit_ids, filed_agi = _soi_filed_agi(simulation, period)
+    return household_ids, tax_unit_ids, filed_agi
 
 
 def _household_agi(
@@ -2344,9 +2394,12 @@ def _household_agi(
 
 
 def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
-    """Run bounded simulations for R2 or the pre-check's already filled frame."""
-    import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import Microsimulation
+    """Run bounded simulations for R2 or the pre-check's already filled frame.
+
+    Each batch runs in :func:`_soi_agi_batch`; this checks that the engine
+    read the batch's households and tax units in the frame's order before
+    summing each tax unit's filed AGI into its household.
+    """
 
     if min(hh_chunk, batch) <= 0:
         raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
@@ -2379,26 +2432,15 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
                 if len(batches) == 1
                 else select_households_by_position(chunk, rows)
             )
-            simulation = Microsimulation(
-                dataset=fiscal._dataset_from_frame(
-                    part, assert_no_formula_owned_columns=False, period_only=True
-                )
+            batch_household_ids, tax_unit_ids, filed_agi = _soi_agi_batch(
+                part, period=period, batch=number, batches=len(batches)
             )
-            with checked_batch_engine(
-                simulation,
-                refuse_population_aggregates=True,
-                batch=number,
-                batches=len(batches),
-                work="county SOI AGI",
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                got = np.asarray(simulation.calculate("household_id", period))
-                if not np.array_equal(got, household_ids[low + rows]):
-                    raise RuntimeError(
-                        "The AGI pass's household_id order differs from the frame."
-                    )
-                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
-            del simulation, part
+            if not np.array_equal(batch_household_ids, household_ids[low + rows]):
+                raise RuntimeError(
+                    "The AGI pass's household_id order differs from the frame."
+                )
+            agi[low + rows] = _household_soi_agi(part, tax_unit_ids, filed_agi)
+            del batch_household_ids, tax_unit_ids, filed_agi, part
             collect_batch_garbage()
         del chunk
         collect_pass_garbage()
@@ -5252,7 +5294,17 @@ def _local_materialize_workers(args):
     return plan
 
 
-def do_materialize(args) -> None:
+def do_materialize(
+    args, *, worker_setup: Callable[[ModuleType], None] | None = None
+) -> None:
+    """Run the materialize stage for ``args``.
+
+    ``worker_setup``, a module-level function, goes to the SSI and Medicaid
+    take-up step and to the engine pass's chunks: each pool worker calls it
+    with the national release tool before its first batch or chunk. A build
+    passes none; tests install stand-in engines with it.
+    """
+
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -5377,6 +5429,7 @@ def do_materialize(args) -> None:
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        worker_setup=worker_setup,
     )
     del ssi_medicaid_targets
     ssi_medicaid["assignment_file"] = {
@@ -5443,6 +5496,7 @@ def do_materialize(args) -> None:
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
         chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        worker_setup=worker_setup,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
         gc.collect()

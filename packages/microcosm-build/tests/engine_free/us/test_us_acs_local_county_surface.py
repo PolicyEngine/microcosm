@@ -31,7 +31,7 @@ from test_support.microcosm_build.frame_contents import (
     frame_contents_sha256,
     with_receipts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
