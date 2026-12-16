@@ -68,7 +68,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#2040's positive_probability in microcosm.fit.qrf moves it
     # again through the module's attested bytes; no draw changes.
     assert first.spec_sha256 == (
-        "683e9d1dc311793999d1b7442d53ef2cfd599b84eb40171618a4af6d702d4a8c"
+        "9b6d9441e578b062a4f12e313ef9aaf339bad3f92ae39bb1d80f58984a2c2429"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
