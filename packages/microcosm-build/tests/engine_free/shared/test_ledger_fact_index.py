@@ -219,6 +219,26 @@ def test_matching_any_of_no_selectors_is_every_fact():
 
 
 @pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"source_name": "ons"},
+        {"source_name": ["hmrc", "lps"]},
+        {"source_name": "ons", "geography_id": "E12000007"},
+    ],
+)
+def test_an_index_made_by_its_constructor_matches_as_a_scan_matches(selector):
+    # Review round 1, low: the constructor left the positions empty, so
+    # ``matching({})`` returned nothing and a pinned selector raised.
+    index = ledger_targets.LedgerFactIndex(
+        facts=_FACTS, by_identifier={}, by_aggregate_fact_key={}
+    )
+
+    assert _positions(_FACTS, index.matching(selector)) == _scan(_FACTS, selector)
+    assert _positions(_FACTS, index.matching_any([selector])) == _scan(_FACTS, selector)
+
+
+@pytest.mark.parametrize(
     ("field", "value", "expected"),
     [
         ("source_name", "ons", [0, 2, 6, 7]),
