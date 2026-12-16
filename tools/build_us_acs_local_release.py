@@ -355,17 +355,28 @@ from microcosm.build.us_runtime.gate_shadow import (
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+    remove_leftover_batch_directories,
+)
 from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
     collect_batch_garbage,
     collect_pass_garbage,
     household_batch_plan,
     household_position_batches,
     select_households_by_position,
+)
+from microcosm.build.us_runtime.input_run_pool import (
+    DECEMBER_SSI_RUN,
+    MEDICAID_ELIGIBILITY_RUN,
+    InputRunUnit,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
@@ -415,13 +426,8 @@ if TYPE_CHECKING:
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
         LocalMaterializeWorkerPlan,
-        MaterializeChunkFiles,
     )
-    from microcosm.build.us_runtime.local_take_up_pool import (
-        LocalTakeUpBatch,
-        LocalTakeUpBatchResult,
-        LocalTakeUpWorkerPlan,
-    )
+    from microcosm.build.us_runtime.local_take_up_pool import LocalTakeUpWorkerPlan
     from microcosm.calibrate.registry import TargetSpec
     from microcosm.frame import Frame
 
@@ -2471,8 +2477,8 @@ def _check_split_district_rows(
 
 
 #: The SHA-256 of the bytes this tool runs. A materialize pool worker loads
-#: the tool itself and refuses one whose bytes differ
-#: (``local_materialize_pool.local_release_tool``).
+#: the tool itself, with the release tools' shared worker loader, and refuses
+#: one whose bytes differ (``target_compilation_pool.start_release_tool_worker``).
 _LOCAL_TOOL_SHA256 = (
     globals().get("__loaded_sha256__")
     or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -2711,14 +2717,27 @@ def _household_chunk(
     )
 
 
+#: The start of the name of each pooled materialize run's chunk directory in
+#: the checkpoint directory; the fixed directory of runs before tracker task
+#: 3.1 · 4a has this name.
+MATERIALIZE_CHUNK_DIRECTORY_PREFIX = "materialize_chunks"
+#: How the chunk files name the work and the process that wrote them in a
+#: refusal (``HouseholdBatchFiles``).
+_MATERIALIZE_CHUNK_FILE_LABEL = "The materialize stage's engine pass"
+_MATERIALIZE_CHUNK_FILE_WRITER = "materialize process"
+
+
 class _MaterializeChunks:
     """Prepared household chunks of one materialize run.
 
-    Made by :func:`prepare_materialize_chunks`. A context manager: entering it
-    removes chunk files an earlier run left in the chunk directory and, in a
-    pooled run, writes this run's chunk files and drops the prepared frame;
-    leaving it removes the chunk files, also when the run fails. So a chunk
-    file exists only inside the context.
+    Made by :func:`prepare_materialize_chunks`. A context manager: in a
+    pooled run, entering it writes each chunk to a household batch file of
+    its own (``HouseholdBatchFiles``), in a new directory inside
+    ``batch_parent`` whose name starts with
+    :data:`MATERIALIZE_CHUNK_DIRECTORY_PREFIX`, and drops the prepared frame;
+    leaving it removes that directory, also when the run fails. So a chunk
+    file exists only inside the context. (``do_materialize`` removes the
+    directories a killed run left before its first step.)
     """
 
     def __init__(
@@ -2726,7 +2745,7 @@ class _MaterializeChunks:
         *,
         projected: Frame,
         pooled: bool,
-        chunk_directory: Path | None,
+        batch_parent: Path | None,
         household_ids: np.ndarray,
         person_position: np.ndarray,
         plan: cd_surface.DistrictSplitPlan,
@@ -2738,8 +2757,9 @@ class _MaterializeChunks:
     ) -> None:
         self._projected: Frame | None = projected
         self._pooled = pooled
-        self._chunk_directory = chunk_directory
-        self._files: MaterializeChunkFiles | None = None
+        self._batch_parent = batch_parent
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
         self._household_ids = household_ids
         self._person_position = person_position
         self._plan = plan
@@ -2753,37 +2773,34 @@ class _MaterializeChunks:
         self._refuse = True if self._n_chunks > 1 else None
 
     def __enter__(self) -> _MaterializeChunks:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-            remove_chunk_files,
-        )
-
-        if self._chunk_directory is None:
-            return self
         if not self._pooled:
-            remove_chunk_files(self._chunk_directory)
             return self
-        # ``write`` removes earlier chunk files first, and its own if it fails.
-        self._files = MaterializeChunkFiles.write(
-            self._chunk_directory,
-            (
-                _household_chunk(
-                    self._projected,
-                    self._household_ids,
-                    self._person_position,
-                    chunk_index,
-                    low,
-                    self._hh_chunk,
-                )
-                for chunk_index, low in enumerate(
-                    range(0, len(self._household_ids), self._hh_chunk)
-                )
-            ),
+        self._directory = new_household_batch_directory(
+            self._batch_parent, prefix=MATERIALIZE_CHUNK_DIRECTORY_PREFIX
         )
+        directory = self._directory[0]
         try:
+            self._files = HouseholdBatchFiles(
+                directory,
+                (
+                    _household_chunk(
+                        self._projected,
+                        self._household_ids,
+                        self._person_position,
+                        chunk_index,
+                        low,
+                        self._hh_chunk,
+                    )
+                    for chunk_index, low in enumerate(
+                        range(0, len(self._household_ids), self._hh_chunk)
+                    )
+                ),
+                label=_MATERIALIZE_CHUNK_FILE_LABEL,
+                writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+            )
             log(
                 f"materialize: wrote {len(self._files)} chunk file(s) of up to "
-                f"{self._hh_chunk:,} households to {self._chunk_directory}"
+                f"{self._hh_chunk:,} households to {directory}"
             )
             self._projected = None
             gc.collect()
@@ -2796,10 +2813,13 @@ class _MaterializeChunks:
         self.close()
 
     def close(self) -> None:
-        """Drop the prepared frame and remove the chunk files."""
+        """Drop the prepared frame and remove the chunk files' directory."""
         self._projected = None
-        if self._files is not None:
-            self._files.remove()
+        self._files = None
+        if self._directory is not None:
+            directory, made_parent = self._directory
+            self._directory = None
+            remove_household_batch_directory(directory, made_parent)
 
     @staticmethod
     def frame_after_chunks(frame):
@@ -2861,9 +2881,9 @@ class _MaterializeChunks:
     def _materialize_in_pool(self) -> MaterializedSurface:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            materialize_local_chunk,
-            start_local_materialize_worker,
+        from microcosm.build.us_runtime.target_compilation_pool import (
+            run_release_tool_unit,
+            start_release_tool_worker,
         )
         from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
 
@@ -2875,14 +2895,20 @@ class _MaterializeChunks:
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
             "worker(s)"
         )
+        # Each worker loads this tool with the release tools' shared loader,
+        # which refuses other bytes, and builds its _LocalMaterializeWorker;
+        # the worker calls the run's worker_setup with the national release
+        # tool, so the loader is given none.
         with WorkerPool(
             settings,
-            unit_function=materialize_local_chunk,
-            initializer=start_local_materialize_worker,
+            unit_function=run_release_tool_unit,
+            initializer=start_release_tool_worker,
             initargs=(
                 __name__,
                 str(Path(__file__).resolve()),
                 _LOCAL_TOOL_SHA256,
+                None,
+                "_LocalMaterializeWorker",
                 self._files.files,
                 self._specs,
                 self._batch,
@@ -2930,7 +2956,11 @@ class _MaterializeChunks:
 
 class _LocalMaterializeWorker:
     """A materialize pool worker's state: its chunk files, the district split
-    plan and the engine settings (``start_local_materialize_worker`` makes it)."""
+    plan and the engine settings. The release tools' shared worker loader
+    (``target_compilation_pool.start_release_tool_worker``) builds one in
+    each worker; each chunk is one :meth:`run`. ``worker_setup``, an
+    importable function or ``None``, is called with the national release
+    tool, whose functions the chunks run, before the first chunk."""
 
     def __init__(
         self,
@@ -2942,24 +2972,39 @@ class _LocalMaterializeWorker:
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-        )
-
         if worker_setup is not None:
             worker_setup(release_tool)
         self._release_tool = release_tool
-        self._chunks = MaterializeChunkFiles(files)
+        self._chunks = HouseholdBatchFiles.written(
+            files,
+            label=_MATERIALIZE_CHUNK_FILE_LABEL,
+            writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+        )
         self._plan = cd_surface.plan_district_split(specs)
         self._batch = batch
         self._refuse = refuse_population_aggregates
 
-    def materialize(self, chunk_index: int) -> LocalMaterializeChunkResult:
-        """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
+    def run(self, chunk_index: int) -> LocalMaterializeChunkResult:
+        """Read chunk ``chunk_index``'s file, and only it, and materialize it.
+
+        A file whose bytes changed, or that holds another chunk, is refused
+        (``HouseholdBatchFileError``)."""
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+        )
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
         chunk = self._chunks[chunk_index]
+        if (
+            not isinstance(chunk, LocalMaterializeChunk)
+            or chunk.chunk_index != chunk_index
+        ):
+            path = self._chunks.files[chunk_index][0]
+            raise HouseholdBatchFileError(
+                f"{_MATERIALIZE_CHUNK_FILE_LABEL} file {path} does not hold "
+                f"chunk {chunk_index}; the chunk is refused."
+            )
         result = _materialize_chunk(
             self._release_tool,
             self._plan,
@@ -2987,7 +3032,7 @@ def prepare_materialize_chunks(
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
     workers: LocalMaterializeWorkerPlan | None = None,
-    chunk_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> _MaterializeChunks:
     """Prepare the frame for the engine pass and divide it into household chunks.
@@ -2998,15 +3043,15 @@ def prepare_materialize_chunks(
     - with ``workers`` a pooled plan
       (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
       entering the returned context writes each chunk's households, persons
-      and groups to a file of its own in ``chunk_directory``
-      (``MaterializeChunkFiles``) and drops the prepared frame;
+      and groups to a household batch file of its own
+      (``HouseholdBatchFiles``), in a new directory inside ``batch_parent``
+      (the checkpoint directory in a build), and drops the prepared frame;
       ``materialize()`` runs the chunks in the shared worker pool, each worker
       reading only its chunks' files;
     - otherwise (``None``, or a serial plan) the prepared frame is kept and
       ``materialize()`` runs the chunks in this process, as before.
 
-    Returns a context manager. Entering it first removes chunk files an
-    earlier run left in ``chunk_directory``; leaving it removes this run's,
+    Returns a context manager. Leaving it removes the chunk files' directory,
     also when the run fails. Inside it, the caller replaces its own frame
     with ``frame_after_chunks(frame)``, so only the columns the steps after
     the engine pass read stay in memory while the chunks run::
@@ -3023,9 +3068,10 @@ def prepare_materialize_chunks(
     import build_us_fiscal_refresh_release as release_tool
 
     pooled = workers is not None and not workers.serial
-    if pooled and chunk_directory is None:
+    if pooled and batch_parent is None:
         raise ValueError(
-            "A pooled materialize run needs a chunk_directory for its chunk files."
+            "A pooled materialize run needs a batch_parent for the directory "
+            "of its chunk files."
         )
     projected, dropped = project_input_only(base_frame, period=period)
     del base_frame
@@ -3079,7 +3125,7 @@ def prepare_materialize_chunks(
     return _MaterializeChunks(
         projected=projected,
         pooled=pooled,
-        chunk_directory=None if chunk_directory is None else Path(chunk_directory),
+        batch_parent=None if batch_parent is None else Path(batch_parent),
         household_ids=household_ids,
         person_position=person_position,
         plan=plan,
@@ -3102,7 +3148,7 @@ def materialize_chunked(
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
     workers: LocalMaterializeWorkerPlan | None = None,
-    chunk_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
     """Household-chunked production materialization into a sparse matrix.
@@ -3141,7 +3187,7 @@ def materialize_chunked(
         summary_path=summary_path,
         fills_manifest_path=fills_manifest_path,
         workers=workers,
-        chunk_directory=chunk_directory,
+        batch_parent=batch_parent,
         worker_setup=worker_setup,
     ) as chunks:
         del base_frame
@@ -4248,26 +4294,28 @@ def _acs_engine_values(
 
 
 #: The take-up step's engine runs, by the variable they compute: the national
-#: release tool's batch loop over a whole view, its per-batch function (which
-#: returns the batch's person IDs and their values), the name of its pass in
+#: release tool's batch loop over a whole view, the national input run whose
+#: per-batch function (which returns the batch's person IDs and their values)
+#: a pooled run's workers call (``input_run_pool``), the name of its pass in
 #: refusals, and the dtype of its values.
 _TAKE_UP_ENGINE_FUNCTIONS = {
     "uncapped_ssi": (
         "_ssi_person_uncapped_amount",
-        "_december_ssi_batch",
+        DECEMBER_SSI_RUN,
         "_DECEMBER_SSI_PASS",
         np.float64,
     ),
     "is_medicaid_eligible": (
         "_medicaid_person_eligibility",
-        "_medicaid_eligibility_batch",
+        MEDICAID_ELIGIBILITY_RUN,
         "_MEDICAID_ELIGIBILITY_PASS",
         np.bool_,
     ),
 }
 
-#: The directory in the checkpoint directory that holds the take-up step's
-#: batch files while its pooled runs read them.
+#: The start of the name of each pooled take-up run's batch directory in the
+#: checkpoint directory; the fixed directory of runs before tracker task
+#: 3.1 · 4a has this name.
 TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
 
 
@@ -4338,20 +4386,24 @@ class _TakeUpEngineRuns:
       (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
       from materialize's plan, this process's footprint at that moment and
       ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
-      writes each household batch of the view to a file of its own in
-      ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
-      last view written hold the same view, divided the same way: the
-      Medicaid run reuses the files its view's SSI run wrote, and its jobs
-      carry each batch's SSI take-up cells as the view holds them now. The
-      batches run in the shared worker pool; their values are placed by
-      person, as the batch loop places them.
+      writes each household batch of the view to a household batch file of
+      its own (``HouseholdBatchFiles``), in a new directory inside
+      ``batch_parent`` whose name starts with :data:`TAKE_UP_BATCH_DIRECTORY`,
+      unless the files of the last view written hold the same view, divided
+      the same way: the Medicaid run reuses the files its view's SSI run
+      wrote, and its units carry each batch's SSI take-up cells as the view
+      holds them now (``InputRunUnit.columns``). The batches run in the
+      national release tool's pooled runner (``_run_input_batches_in_pool``)
+      as the national input run of the variable, December SSI amounts or
+      Medicaid eligibility, in that run's workers (tracker task 3.1 · 4a);
+      their values are placed by person, as the batch loop places them.
 
-    A context manager: entering it removes batch files an earlier run left in
-    ``batch_directory``, and leaving it removes this run's, also when the step
-    fails. ``records`` holds, as run metadata, each run's variable, households,
-    persons, plan and wall time, and for a pooled run its batch count, whether
-    it wrote or reused the batch files, the pool's report, each batch's
-    figures and each worker's peak.
+    A context manager: leaving it removes the last view's batch directory,
+    also when the step fails. (``do_materialize`` removes the directories a
+    killed run left before its first step.) ``records`` holds, as run
+    metadata, each run's variable, households, persons, plan and wall time,
+    and for a pooled run its batch count, whether it wrote or reused the
+    batch files, its pool's worker count and the pool's report.
     """
 
     def __init__(
@@ -4360,42 +4412,37 @@ class _TakeUpEngineRuns:
         summary_path: Path,
         hh_chunk: int,
         workers: LocalMaterializeWorkerPlan | None = None,
-        batch_directory: Path | None = None,
+        batch_parent: Path | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
     ) -> None:
-        if workers is not None and not workers.serial and batch_directory is None:
+        if workers is not None and not workers.serial and batch_parent is None:
             raise ValueError(
-                "Pooled take-up engine runs need a batch_directory for their "
-                "batch files."
+                "Pooled take-up engine runs need a batch_parent for the "
+                "directories of their batch files."
             )
         self._summary_path = summary_path
         self._hh_chunk = hh_chunk
         self._workers = workers
-        self._batch_directory = (
-            None if batch_directory is None else Path(batch_directory)
-        )
+        self._batch_parent = None if batch_parent is None else Path(batch_parent)
         self._worker_setup = worker_setup
-        self._files: MaterializeChunkFiles | None = None
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
         self._written: _WrittenTakeUpView | None = None
         self.records: list[dict[str, object]] = []
 
     def __enter__(self) -> _TakeUpEngineRuns:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            remove_chunk_files,
-        )
-
-        if self._batch_directory is not None:
-            remove_chunk_files(self._batch_directory)
         return self
 
     def __exit__(self, *exc_info: object) -> None:
         self._remove_files()
 
     def _remove_files(self) -> None:
-        if self._files is not None:
-            self._files.remove()
         self._files = None
         self._written = None
+        if self._directory is not None:
+            directory, made_parent = self._directory
+            self._directory = None
+            remove_household_batch_directory(directory, made_parent)
 
     def values(self, view, *, variable: str) -> np.ndarray:
         """``variable`` for each of ``view``'s persons, in its person order."""
@@ -4415,7 +4462,7 @@ class _TakeUpEngineRuns:
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
-        loop_name, _batch_name, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
+        loop_name, _run, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
         plan = plan_local_take_up_workers(
@@ -4457,13 +4504,11 @@ class _TakeUpEngineRuns:
         )
         return values
 
-    def _write_files(self, view, batches) -> None:
-        """Write each batch of ``view`` to its own file; remove the last view's."""
+    def _write_files(self, view, batches, *, run: str) -> None:
+        """Write each batch of ``view`` to its own file, in a new directory;
+        remove the last view's."""
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            LocalMaterializeChunk,
-            MaterializeChunkFiles,
-        )
+        import build_us_fiscal_refresh_release as release_tool
 
         self._remove_files()
         person_ids = view.table("person")["person_id"].to_numpy().copy()
@@ -4473,8 +4518,8 @@ class _TakeUpEngineRuns:
         )
         batch_person_positions: list[np.ndarray] = []
 
-        def chunks():
-            for batch_index, household_positions in enumerate(batches):
+        def batch_frames():
+            for household_positions in batches:
                 batch_frame = select_households_by_position(view, household_positions)
                 positions = person_positions.reindex(
                     batch_frame.table("person")["person_id"].to_numpy()
@@ -4485,14 +4530,21 @@ class _TakeUpEngineRuns:
                         "present in its view's person table."
                     )
                 batch_person_positions.append(positions.astype(np.int64))
-                yield LocalMaterializeChunk(
-                    chunk_index=batch_index,
-                    low=int(household_positions[0]),
-                    household_ids=household_ids[household_positions],
-                    frame=batch_frame,
-                )
+                yield batch_frame
+                del batch_frame
 
-        self._files = MaterializeChunkFiles.write(self._batch_directory, chunks())
+        # Recorded before any file is written, so that leaving the step
+        # removes the directory also when a write fails.
+        self._directory = new_household_batch_directory(
+            self._batch_parent, prefix=TAKE_UP_BATCH_DIRECTORY
+        )
+        directory = self._directory[0]
+        self._files = HouseholdBatchFiles(
+            directory,
+            batch_frames(),
+            label=release_tool._input_run_batch_file_label(run),
+            writer=release_tool._INPUT_RUN_BATCH_FILE_WRITER,
+        )
         self._written = _WrittenTakeUpView(
             person_ids=person_ids,
             household_ids=household_ids,
@@ -4502,7 +4554,7 @@ class _TakeUpEngineRuns:
         )
         log(
             f"take-up engine pre-pass: wrote {len(self._files)} batch file(s) of "
-            f"up to {self._hh_chunk:,} households to {self._batch_directory}"
+            f"up to {self._hh_chunk:,} households to {directory}"
         )
 
     def _values_in_pool(
@@ -4517,199 +4569,76 @@ class _TakeUpEngineRuns:
     ) -> np.ndarray:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            LocalTakeUpBatch,
-            local_take_up_batch_values,
-            start_local_take_up_worker,
-        )
-        from microcosm.build.worker_pool import WorkerPool
-
+        _loop_name, run, _pass_name, dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         batches = batch_plan.batches
         reused = self._written is not None and self._written.matches(view, batches)
         if not reused:
-            self._write_files(view, batches)
+            self._write_files(view, batches, run=run)
         written = self._written
         n_batches = len(batches)
-        jobs = []
+        units = []
         person = view.table("person")
         for batch_index in range(n_batches):
-            cells = None
+            columns = None
             if reused and ACS_LOCAL_SSI_TAKE_UP_COLUMN in person:
-                cells = person[ACS_LOCAL_SSI_TAKE_UP_COLUMN].array.take(
-                    written.batch_person_positions[batch_index]
-                )
-            jobs.append(
-                LocalTakeUpBatch(
-                    batch_index=batch_index, batches=n_batches, ssi_take_up=cells
+                # The SSI take-up the step assigned after the files were
+                # written, in the batch's person order.
+                columns = {
+                    "person": {
+                        ACS_LOCAL_SSI_TAKE_UP_COLUMN: person[
+                            ACS_LOCAL_SSI_TAKE_UP_COLUMN
+                        ].array.take(written.batch_person_positions[batch_index])
+                    }
+                }
+            units.append(
+                InputRunUnit(
+                    run=run,
+                    batch=batch_index,
+                    n_batches=n_batches,
+                    refuse_population_aggregates=(
+                        batch_plan.refuse_population_aggregates
+                    ),
+                    columns=columns,
                 )
             )
         del person
-        values = np.zeros(
-            len(written.person_ids), dtype=_TAKE_UP_ENGINE_FUNCTIONS[variable][3]
-        )
-        settings = plan.pool_settings(batches=n_batches)
-        batch_stats: list[dict[str, object]] = []
-        with WorkerPool(
-            settings,
-            unit_function=local_take_up_batch_values,
-            initializer=start_local_take_up_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _LOCAL_TOOL_SHA256,
-                self._files.files,
-                variable,
-                batch_plan.refuse_population_aggregates,
-                self._worker_setup,
-            ),
-            describe_unit=lambda _position, job: (
-                f"{work} batch {job.batch_index + 1}/{n_batches}"
-            ),
-            # One line when the pool starts holding batches for lack of free
-            # memory and one when it stops, as the build's other pools print
-            # (tracker task 2.6 · 3).
-            report_hold=functools.partial(release_tool._print_pool_hold, work),
-        ) as pool:
-            for result in pool.map(jobs):
-                if result.refusal is not None:
-                    # The engine refused the batch in a worker: raised here,
-                    # as the serial loop raises it, so the step ends with its
-                    # own message.
-                    raise ValueError(result.refusal)
-                positions = written.batch_person_positions[result.batch_index]
-                if not np.array_equal(
-                    result.person_ids, written.person_ids[positions]
-                ) or len(result.values) != len(positions):
-                    raise RuntimeError(
-                        f"{work} batch {result.batch_index + 1}/{n_batches} "
-                        "returned values for other persons than its view's."
-                    )
-                values[positions] = result.values
-                batch_stats.append(
-                    {
-                        "batch": result.batch_index + 1,
-                        "of": n_batches,
-                        "persons": len(positions),
-                        "wall_s": round(result.wall_seconds, 1),
-                        "worker_pid": result.worker_pid,
-                        "worker_footprint_gb": _gigabytes(result.footprint_bytes),
-                        "worker_peak_gb": _gigabytes(result.peak_footprint_bytes),
-                    }
+        values = np.zeros(len(written.person_ids), dtype=dtype)
+        placed_batches = 0
+
+        def place(batch_values) -> None:
+            nonlocal placed_batches
+            batch_person_ids, person_values = batch_values
+            positions = written.batch_person_positions[placed_batches]
+            if not np.array_equal(
+                np.asarray(batch_person_ids), written.person_ids[positions]
+            ) or len(person_values) != len(positions):
+                raise RuntimeError(
+                    f"{work} batch {placed_batches + 1}/{n_batches} returned "
+                    "values for other persons than its view's."
                 )
-                del result
-            report = pool.report()
-        collect_pass_garbage()
-        # Each worker's peak: the largest of its batches' peaks (Anthony, 7
-        # December 2026); None for a worker whose footprint cannot be read.
-        worker_peaks: dict[str, float | None] = {}
-        for stat in batch_stats:
-            worker = str(stat["worker_pid"])
-            known = [
-                peak
-                for peak in (worker_peaks.get(worker), stat["worker_peak_gb"])
-                if peak is not None
-            ]
-            worker_peaks[worker] = max(known) if known else None
+            values[positions] = person_values
+            placed_batches += 1
+
+        settings = plan.pool_settings(batches=n_batches)
+        # The national runner prints the run's line, and one line when the
+        # pool starts holding batches for lack of free memory and one when it
+        # stops (tracker task 2.6 · 3), naming the national run.
+        report = release_tool._run_input_batches_in_pool(
+            self._files,
+            units,
+            place,
+            run=run,
+            settings=settings,
+            worker_setup=self._worker_setup,
+            arguments={},
+        )
         record.update(
             batches=n_batches,
             batch_files="reused" if reused else "written",
             pool_workers=settings.workers,
             pool=dataclasses.asdict(report),
-            batch_stats=batch_stats,
-            worker_peak_gb=worker_peaks,
         )
         return values
-
-
-class _TakeUpEngineWorker:
-    """A take-up pool worker's state: one run's batch files, the variable and
-    the refusal setting (``start_local_take_up_worker`` makes it)."""
-
-    def __init__(
-        self,
-        files: Sequence[tuple[str, str]],
-        variable: str,
-        refuse_population_aggregates: bool,
-        worker_setup: Callable[[ModuleType], None] | None,
-    ) -> None:
-        import build_us_fiscal_refresh_release as release_tool
-
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-        )
-
-        if worker_setup is not None:
-            worker_setup(release_tool)
-        self._release_tool = release_tool
-        self._batches = MaterializeChunkFiles(files)
-        self._function_name = _TAKE_UP_ENGINE_FUNCTIONS[variable][1]
-        self._refuse = refuse_population_aggregates
-
-    def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
-        """Read batch ``job.batch_index``'s file, and only it, set the SSI
-        take-up cells the job carries, and compute the run's variable with
-        the national release tool's per-batch function; the result carries
-        the person IDs that function returns with its values.
-
-        A ``ValueError`` from the engine (a refusal, such as an engine that
-        computed a population-wide sum) comes back as the result's
-        ``refusal``: the materialize process raises it, so the step ends with
-        the serial step's message, and the pool does not retry a batch that
-        would be refused again.
-        """
-
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            FootprintPeakSampler,
-            LocalTakeUpBatchResult,
-        )
-        from microcosm.build.worker_pool import process_memory_bytes
-
-        started = time.time()
-        function = getattr(self._release_tool, self._function_name)
-        values = None
-        refusal = None
-        with FootprintPeakSampler() as footprint, automatic_gc_suspended():
-            frame = self._batches[job.batch_index].frame
-            person = frame.table("person")
-            if job.ssi_take_up is not None:
-                if len(job.ssi_take_up) != len(person):
-                    raise RuntimeError(
-                        f"Take-up batch {job.batch_index + 1}/{job.batches} "
-                        f"carries {len(job.ssi_take_up)} SSI take-up cell(s) for "
-                        f"{len(person)} person(s)."
-                    )
-                person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
-            person_ids = person["person_id"].to_numpy().copy()
-            try:
-                batch_person_ids, batch_values = function(
-                    frame,
-                    refuse_population_aggregates=self._refuse,
-                    batch=job.batch_index + 1,
-                    batches=job.batches,
-                )
-            except ValueError as error:
-                refusal = str(error)
-            else:
-                person_ids = np.asarray(batch_person_ids).copy()
-                values = np.asarray(batch_values)
-            del frame, person
-        collect_batch_garbage()
-        return LocalTakeUpBatchResult(
-            batch_index=job.batch_index,
-            person_ids=person_ids,
-            values=values,
-            wall_seconds=time.time() - started,
-            worker_pid=os.getpid(),
-            footprint_bytes=process_memory_bytes(os.getpid()),
-            peak_footprint_bytes=footprint.peak_bytes,
-            refusal=refusal,
-        )
-
-
-def _gigabytes(count: int | None) -> float | None:
-    """A byte count in gigabytes (10^9 bytes), to two decimals."""
-
-    return None if count is None else round(count / 1e9, 2)
 
 
 #: Never-default columns that a later materialize stage assigns on ACS rows:
@@ -4838,7 +4767,7 @@ def _with_local_ssi_medicaid_take_up(
     summary_path: Path,
     hh_chunk: int,
     workers: LocalMaterializeWorkerPlan | None = None,
-    batch_directory: Path | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ):
     """Assign and gate ACS-row SSI and Medicaid take-up (microcosm#1022).
@@ -4851,8 +4780,9 @@ def _with_local_ssi_medicaid_take_up(
     passes over the donor households (microcosm#1060 review).
 
     With ``workers``, materialize's plan, each engine run plans its own
-    workers and runs its batches in the shared worker pool, from batch files
-    in ``batch_directory`` (:class:`_TakeUpEngineRuns`); the receipt's
+    workers and runs its batches in the national release tool's pooled
+    runner, from batch files in a directory of their own inside
+    ``batch_parent`` (:class:`_TakeUpEngineRuns`); the receipt's
     ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install a
@@ -4864,7 +4794,7 @@ def _with_local_ssi_medicaid_take_up(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
         workers=workers,
-        batch_directory=batch_directory,
+        batch_parent=batch_parent,
         worker_setup=worker_setup,
     ) as engine:
         try:
@@ -5366,6 +5296,20 @@ def do_materialize(args) -> None:
     # engine pass materializes the Medicaid enrollment targets, and record the
     # assignment for the consumer export.
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    # Tracker task 3.1 · 4a: the take-up runs and the engine pass write their
+    # batch files in new directories in the checkpoint directory and remove
+    # them when they return or raise. A killed run leaves them; they are
+    # removed here, before the first step writes any, with the fixed
+    # directories that runs before that task wrote, whose names the same
+    # prefixes match. Only directories are removed.
+    for prefix in (TAKE_UP_BATCH_DIRECTORY, MATERIALIZE_CHUNK_DIRECTORY_PREFIX):
+        for leftover in remove_leftover_batch_directories(
+            args.checkpoint_dir, prefix=prefix
+        ):
+            log(
+                f"materialize: removed the batch directory {leftover} an "
+                "earlier run left"
+            )
     # Tracker task 2.5 · 2: its engine runs plan their pool workers from the
     # same setting as the chunks, with this process's footprint and
     # --hh-chunk.
@@ -5376,7 +5320,7 @@ def do_materialize(args) -> None:
         summary_path=summary_path,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
-        batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
+        batch_parent=args.checkpoint_dir,
     )
     del ssi_medicaid_targets
     ssi_medicaid["assignment_file"] = {
@@ -5442,7 +5386,7 @@ def do_materialize(args) -> None:
         summary_path=summary_path,
         fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
         workers=materialize_workers,
-        chunk_directory=args.checkpoint_dir / "materialize_chunks",
+        batch_parent=args.checkpoint_dir,
     ) as chunks:
         frame = chunks.frame_after_chunks(frame)
         gc.collect()

@@ -115,12 +115,18 @@ class InputRunUnit:
         refuse_population_aggregates: Whether the batch engine is refused
             when it computed a population-aggregate variable, as the run's
             plan says.
+        columns: Cells the worker sets on the batch before the run, by table
+            and column, in the batch's row order; ``None`` for none. The
+            national runs carry none; the local-area release's Medicaid runs
+            carry the SSI take-up its step assigned to each batch's persons,
+            on batch files its SSI runs wrote (tracker task 3.1 · 4a).
     """
 
     run: str
     batch: int
     n_batches: int
     refuse_population_aggregates: bool
+    columns: Mapping[str, Mapping[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         if self.run not in INPUT_RUN_LABELS:
@@ -135,6 +141,17 @@ class InputRunUnit:
             )
         if not isinstance(self.refuse_population_aggregates, bool):
             raise TypeError("InputRunUnit.refuse_population_aggregates must be a bool.")
+        if self.columns is not None:
+            if not isinstance(self.columns, Mapping) or not all(
+                isinstance(table, str)
+                and isinstance(cells_by_column, Mapping)
+                and all(isinstance(column, str) for column in cells_by_column)
+                for table, cells_by_column in self.columns.items()
+            ):
+                raise TypeError(
+                    "InputRunUnit.columns must map table names to mappings of "
+                    "column names to cells."
+                )
 
     def describe(self) -> str:
         """The unit's name in the pool's messages."""
