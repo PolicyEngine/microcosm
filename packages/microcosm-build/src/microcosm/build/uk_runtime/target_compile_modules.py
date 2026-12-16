@@ -183,9 +183,12 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
 #:   and re-keys only the problem besides;
 #: - the arithmetic of every rule is the shared
 #:   ``calibrate.target_loss_rules`` (microcosm#1729), which ``target_weights``
-#:   and ``national_doctrine`` call.
+#:   and ``national_doctrine`` call;
+#: - both read each national row's loss family from the UK declaration in
+#:   ``loss_families``.
 UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.local_rowwise",
+    "microcosm.build.uk_runtime.loss_families",
     "microcosm.build.uk_runtime.national_doctrine",
     "microcosm.build.uk_runtime.target_weights",
     "microcosm.calibrate.geography_constants",

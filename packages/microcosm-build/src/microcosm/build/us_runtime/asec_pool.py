@@ -37,6 +37,12 @@ from microcosm.build.source_pool import (
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
+from microcosm.build.us_runtime.asec_household_type import (
+    ASEC_HOUSEHOLD_KIND_COLUMN,
+    ASEC_HOUSEHOLD_KIND_STORAGE,
+    ASEC_HOUSEHOLD_KINDS,
+    invalid_household_kinds,
+)
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
     MICROUNIT_REQUIRED_COLUMNS,
@@ -116,6 +122,10 @@ def pool_asec_sources(
 ) -> PooledAsecSource:
     """Pool raw ASEC source years before unit construction.
 
+    When present, HRHTYPE accepts integer and floating-point columns and
+    object columns of Python or NumPy integers or floats. Validate exact
+    codes before converting them to int64.
+
     Shares are resolved at the weighted-person-population level. If no source
     declares shares, every year receives equal share. When ``anchor_year`` is
     provided, total population is anchored to that source year's weighted
@@ -128,9 +138,17 @@ def pool_asec_sources(
     years = [source.year for source in source_list]
     require_unique_years(years, label="ASEC")
     shares = resolve_shares([source.share for source in source_list], label="ASEC")
-    raw_inputs = [
-        _prepare_year_input(source, weight_scale=weight_scale) for source in source_list
-    ]
+    raw_inputs = [_prepare_year_input(source) for source in source_list]
+    _prepare_household_kinds(
+        {
+            year: prepared["household"]
+            for year, prepared in zip(years, raw_inputs, strict=True)
+        }
+    )
+    for prepared in raw_inputs:
+        prepared["raw_person_population"] = _raw_person_population(
+            prepared["person"], prepared["household"], weight_scale=weight_scale
+        )
     target_population = anchor_total(
         years,
         [float(prepared["raw_person_population"]) for prepared in raw_inputs],
@@ -218,14 +236,23 @@ def build_pooled_asec_unit_frame(
     # Keep raw household tenure through unit construction.  The archived eCPS
     # housing stage maps H_TENURE directly; SPM_TENMORTSTATUS is a distinct
     # concept and cannot reconstruct rent-free occupancy (H_TENURE == 3).
-    frame = _attach_household_attributes(frame, ("state_fips", "H_TENURE"))
+    # The source producer retains HRHTYPE, including positively weighted
+    # group quarters. Carry it through the person-only unit constructor so
+    # household targets can distinguish housing units from those records.
+    frame = _attach_household_attributes(
+        frame, ("state_fips", "H_TENURE", ASEC_HOUSEHOLD_KIND_COLUMN)
+    )
     return frame, pooled.metadata
 
 
-def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str, Any]:
+def _prepare_year_input(source: AsecSource) -> dict[str, Any]:
     tables = load_asec_h5_tables(source.path)
     person = tables["person"].reset_index(drop=True)
     household = tables["household"].reset_index(drop=True)
+    if ASEC_HOUSEHOLD_KIND_COLUMN in person:
+        raise ValueError(
+            f"ASEC {source.year} person table must not carry {ASEC_HOUSEHOLD_KIND_COLUMN}."
+        )
     census_person_columns: dict[str, Any] | None = None
     if source.census_person_source is not None:
         # Before the relationship recode (which prefers a source A_EXPRRP) and
@@ -246,6 +273,53 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         household = household[household["H_SEQ"].isin(keep)].copy()
         person = person[person["PH_SEQ"].isin(keep)].copy()
 
+    return {
+        "person": person.reset_index(drop=True),
+        "household": household.reset_index(drop=True),
+        "relationship_recode_source": relationship_source,
+        "census_person_columns": census_person_columns,
+    }
+
+
+def _prepare_household_kinds(households: Mapping[int, pd.DataFrame]) -> None:
+    """Validate every retained household row before any join can hide it."""
+    column = ASEC_HOUSEHOLD_KIND_COLUMN
+    present = {year for year, table in households.items() if column in table}
+    if not present:
+        return
+    absent = households.keys() - present
+    if absent:
+        raise ValueError(
+            f"ASEC {column} is present in years {sorted(present)} "
+            f"and absent in years {sorted(absent)}."
+        )
+
+    for year, household in households.items():
+        if (household.columns == column).sum() > 1:
+            raise ValueError(
+                f"ASEC {year} household table has duplicate {column} columns."
+            )
+        kinds = household[column]
+        invalid, storage = invalid_household_kinds(kinds, ASEC_HOUSEHOLD_KINDS)
+        if invalid.any():
+            ids = household.loc[invalid, "H_SEQ"].drop_duplicates().head(5).tolist()
+            raise ValueError(
+                f"ASEC {year} {column} requires valid codes for H_SEQ {ids} "
+                f"(observed {storage}). {ASEC_HOUSEHOLD_KIND_STORAGE}"
+            )
+        counts = kinds.groupby(household["H_SEQ"], sort=False, dropna=False).nunique()
+        conflicts = counts.index[counts > 1]
+        if len(conflicts):
+            raise ValueError(
+                f"ASEC {year} {column} has conflicting codes for H_SEQ "
+                f"{conflicts[:5].tolist()}."
+            )
+        household[column] = kinds.astype("int64")
+
+
+def _raw_person_population(
+    person: pd.DataFrame, household: pd.DataFrame, *, weight_scale: float
+) -> float:
     raw_weights = _household_weights_by_raw_id(household, weight_scale=weight_scale)
     person_weights = person["PH_SEQ"].map(raw_weights).astype(float)
     if person_weights.isna().any():
@@ -253,13 +327,7 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         raise ValueError(
             f"ASEC person rows reference household ids missing from household: {missing}."
         )
-    return {
-        "person": person.reset_index(drop=True),
-        "household": household.reset_index(drop=True),
-        "raw_person_population": float(person_weights.sum()),
-        "relationship_recode_source": relationship_source,
-        "census_person_columns": census_person_columns,
-    }
+    return float(person_weights.sum())
 
 
 def _remap_source_year(
@@ -292,21 +360,21 @@ def _remap_source_year(
             .astype("int64")
             .to_numpy()
         )
-    if "H_TENURE" in household:
-        tenure_by_household = (
-            household[["H_SEQ", "H_TENURE"]]
+    for column in ("H_TENURE", ASEC_HOUSEHOLD_KIND_COLUMN):
+        if column not in household:
+            continue
+        values_by_household = (
+            household[["H_SEQ", column]]
             .drop_duplicates("H_SEQ")
-            .set_index("H_SEQ")["H_TENURE"]
+            .set_index("H_SEQ")[column]
         )
-        result["H_TENURE"] = result["source_household_id"].map(tenure_by_household)
-        if result["H_TENURE"].isna().any():
+        result[column] = result["source_household_id"].map(values_by_household)
+        if result[column].isna().any():
             missing = (
-                result.loc[result["H_TENURE"].isna(), "source_household_id"]
-                .head()
-                .tolist()
+                result.loc[result[column].isna(), "source_household_id"].head().tolist()
             )
             raise ValueError(
-                f"ASEC H_TENURE is missing for source household id(s): {missing}."
+                f"ASEC {column} is missing for source household id(s): {missing}."
             )
     result["PH_SEQ"] = result["PH_SEQ"].map(household_map).astype("int64")
     result["household_id"] = result["PH_SEQ"]
