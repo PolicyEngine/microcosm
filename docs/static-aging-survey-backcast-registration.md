@@ -46,6 +46,14 @@ statistic, the weight pins and checks, the tolerances, the pass rule and
 the corresponding requirements before the run. From now on the rules change only by a dated amendment, made before
 the scored run by someone who has seen no score.
 
+**Amendment, 2026-12-16.** After the rules were fixed, the owner, still
+having seen no score, made two wording changes that the final check
+suggested. The Limits section now says a later-year reporting change can
+move total payments, since a change of reported reason alone leaves the
+total alone. The pin record now names the numbers of households with
+zero, one, and two or more reference persons. Neither changes a stop,
+the statistic, a threshold or the pass rule.
+
 The test projects one CPS ASEC income year to a later one with each candidate
 method and scores each projection against the later year, measured the same
 way. It tests the projection method alone: the PUF channel, engine programs
@@ -335,9 +343,10 @@ SHA-256 digests for the archive, uncompressed data and SAS program.
 Pin the corresponding Census person
 and household inputs used for the checks the same way, including any
 archive member names. Record the layout, record count, all published SAS
-weight totals with their printed precision, computed totals, join counts
-and count of mismatches for each check. Verify the pins against the bytes
-used, check gzip integrity and repeat all checks before scoring.
+weight totals with their printed precision, computed totals, join counts,
+the numbers of households with zero, one, and two or more reference
+persons, and count of mismatches for each check. Verify the pins against
+the bytes used, check gzip integrity and repeat all checks before scoring.
 
 - Read each year's file with the layout in that year's pinned SAS
   program. `census/SOURCES.md` records the same layout in all four
@@ -406,10 +415,12 @@ a verdict or delaying the deciding pair.
 - ASEC receipt in a year is not SSA's December stock, and the ASEC
   underreports Social Security. Both years share the concept and the
   underreport's direction, so growth compares like with like. A change in
-  reporting in the later year moves the actual growths and the later
-  year's total payments, which both methods take as an input. It leaves
-  the base year's receipt and the demographic fit alone, and so moves both
-  methods' errors on a row by the same amount. It says nothing about
+  reporting in the later year can move the actual growths and the later
+  year's total payments, which both methods take as an input. A change of
+  reported reason alone moves payments between types and leaves the total
+  alone. Either way it leaves the base year's receipt and the demographic
+  fit alone, and so shifts both methods' errors on a row by the same
+  amount. It says nothing about
   either method, but it can create or hide a control miss and can change
   the gain. A change in which base-year people report receipt is
   different: it can move static aging's predictions and leave uniform
