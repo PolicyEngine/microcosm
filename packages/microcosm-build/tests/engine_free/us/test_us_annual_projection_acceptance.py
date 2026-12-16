@@ -1,0 +1,404 @@
+"""Local projection acceptance using the real builder with engine stand-ins."""
+
+import shutil
+
+import pandas as pd
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from microcosm.data.annual_projections import validate_annual_projection_extension
+from microcosm.data.contract import US_LOCAL_ANNUAL_RELEASE_ID
+from test_support.microcosm_build.annual_acceptance import acceptance_inputs
+from test_support.microcosm_data.local_annual import (
+    ACCEPTANCE_CHECKS,
+    LOCAL_DATASET_KEY,
+    projected_key,
+    read_json,
+    sha256,
+    write_json,
+)
+from tools import assemble_us_annual_release_dir as assembler
+from tools import us_annual_projection_acceptance as runner
+from tools import us_annual_projection_runtime as runtime_impl
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    # Build once. Each corruption gets its own files and output paths.
+    with pytest.MonkeyPatch.context() as patch:
+        return acceptance_inputs(tmp_path_factory.mktemp("county"), patch)
+
+
+@pytest.fixture
+def inputs(tmp_path, monkeypatch, sample):
+    home = sample["root"].parent
+    shutil.copytree(home, tmp_path, dirs_exist_ok=True)
+    files = {
+        name: tmp_path / value.relative_to(home)
+        for name, value in sample.items()
+        if name != "argv"
+    }
+    files["argv"] = [arg.replace(str(home), str(tmp_path)) for arg in sample["argv"]]
+    calls = []
+
+    def runtime(paths, year, versions, evidence):
+        calls.append(year)
+        evidence["versions"] = versions
+
+    monkeypatch.setattr(runner, "check_runtime", runtime)
+    monkeypatch.setattr(
+        runner,
+        "native_year",
+        lambda path: int(pd.read_hdf(path, "_time_period").iloc[0]),
+    )
+    return {**files, "runtime_years": calls}
+
+
+def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path):
+    assert runner.main(inputs["argv"]) == 0
+    manifest_path = inputs["candidate"] / "annual_manifest.json"
+    manifest = read_json(manifest_path)
+    report = read_json(inputs["report"])
+    evidence = read_json(inputs["evidence"])
+    assert report["status"] == "passed"
+    assert report["projection_manifest_sha256"] == sha256(manifest_path)
+    assert report["evidence_sha256"] == sha256(inputs["evidence"])
+    assert (
+        report["tolerances"]
+        == evidence["tolerances"]
+        == {
+            "max_state_share_change": 0.1,
+            "max_county_share_change": 0.1,
+            "max_demographic_relative_error": 0.2,
+            "max_total_relative_error": 1e-10,
+        }
+    )
+    assert {"source", "source_files"} <= manifest["model"].keys()
+    assert report["model"] == {
+        name: manifest["model"][name]
+        for name in ("version", "commit", "source_tree_sha256")
+    }
+    assert report["runtime"] == manifest["runtime"]["versions"]
+    assert sorted(inputs["runtime_years"]) == [2024, 2026, 2027]
+    family = manifest["metadata"]["dataset_years"][LOCAL_DATASET_KEY]
+    assert set(report["years"]) == set(family)
+    for year, key in family.items():
+        record = report["years"][year]
+        assert record["checks"] == dict.fromkeys(ACCEPTANCE_CHECKS, "passed")
+        assert record["dataset"] == key
+        assert record["sha256"] == manifest["artifacts"][key]["sha256"]
+
+    out = tmp_path / "assembled"
+    assert (
+        assembler.main(
+            [
+                "--base-build-dir",
+                str(inputs["base"]),
+                "--base-artifact-root",
+                str(inputs["root"]),
+                "--candidate-dir",
+                str(inputs["candidate"]),
+                "--acceptance",
+                str(inputs["report"]),
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    release = out / "releases" / US_LOCAL_ANNUAL_RELEASE_ID
+    extension = validate_annual_projection_extension(
+        release,
+        read_json(release / "release_manifest.json"),
+        artifact_root=out / "artifacts",
+    )
+    assert extension is not None
+    assert extension.projected_artifacts == set(family.values()) - {LOCAL_DATASET_KEY}
+
+
+def _refused(inputs, capsys, check, reason, year="2026"):
+    assert runner.main(inputs["argv"]) != 0
+    assert not inputs["report"].exists()
+    evidence = read_json(inputs["evidence"])
+    assert evidence["status"] == "failed"
+    result = evidence["years"][year]["checks"][check]
+    assert result["status"] == "failed"
+    assert reason in result["error"]
+    assert f"{year} {check}" in capsys.readouterr().err
+    return evidence
+
+
+def _repin(inputs, *, receipt=False):
+    path = inputs["candidate"] / "annual_manifest.json"
+    manifest = read_json(path)
+    record = manifest["artifacts"][projected_key(2026)]
+    if receipt:
+        record = record["projection_receipt"]
+    record["sha256"] = sha256(path.parent / record["path"])
+    write_json(path, manifest)
+
+
+@pytest.mark.parametrize(
+    ("edit", "check", "reason"),
+    [
+        ("reorder", "schema", "order"),
+        ("retype", "schema", "dtypes"),
+        ("period", "year", "2025"),
+        ("attribute", "schema", "root_attributes"),
+        ("weight", "demographics", "achieved"),
+        ("income", "input_aggregates", "employment_income_before_lsr net total"),
+        ("loss", "input_aggregates", "negative total"),
+        ("carried", "input_aggregates", "worked_last_year"),
+    ],
+)
+def test_repinned_h5_still_has_to_pass_its_checks(inputs, capsys, edit, check, reason):
+    h5 = inputs["candidate"] / f"{projected_key(2026)}.h5"
+    with pd.HDFStore(h5, "a") as store:
+        if edit == "period":
+            store.put("_time_period", pd.Series([2025]), format="table")
+        elif edit == "attribute":
+            store.get_node("/")._v_attrs.populace_location_seed = "99"
+        elif edit == "weight":
+            table = store["household"]
+            table.loc[0, "household_weight"] *= 2
+            store.put("household", table, format="fixed")
+        else:
+            people = store["person"]
+            if edit == "reorder":
+                people = people[people.columns[::-1]]
+            elif edit == "retype":
+                people["age"] = people.age.astype("float64")
+            elif edit == "income":
+                people["employment_income_before_lsr"] *= 2
+            elif edit == "loss":
+                column = "self_employment_income_before_lsr"
+                people.loc[people[column] < 0, column] *= 2
+            elif edit == "carried":
+                people["worked_last_year"] = ~people.worked_last_year
+            store.put("person", people, format="fixed")
+    _repin(inputs)
+    _refused(inputs, capsys, check, reason)
+
+
+@pytest.mark.parametrize("name", [f"{projected_key(2026)}.h5", "projection_2026.json"])
+def test_damaged_bytes_never_reach_the_engine(inputs, capsys, name):
+    with (inputs["candidate"] / name).open("ab") as stream:
+        stream.write(b"x")
+    evidence = _refused(inputs, capsys, "source_identity", "SHA-256")
+    assert inputs["runtime_years"] == [2024]
+    assert evidence["years"]["2026"]["checks"]["schema"]["status"] == "not_run"
+
+
+@pytest.mark.parametrize("level", ["state", "county"])
+def test_share_limits_apply_independently(inputs, capsys, level):
+    argv = inputs["argv"]
+    argv[argv.index(f"--max-{level}-share-change") + 1] = "0"
+    evidence = _refused(inputs, capsys, "input_aggregates", level + "_fips")
+    shares = evidence["years"]["2026"]["checks"]["input_aggregates"]["geography_shares"]
+    assert set(shares) == {"state_fips", "county_fips_2023"}
+    assert all(row["max_abs_share_change"] > 0 for row in shares.values())
+
+
+def test_unmodified_projection_must_meet_cell_limit_and_stale_pass_is_removed(
+    inputs, capsys
+):
+    argv = inputs["argv"]
+    argv[argv.index("--max-demographic-relative-error") + 1] = "0"
+    write_json(
+        inputs["report"],
+        {"kind": "us_annual_projection_acceptance", "status": "passed"},
+    )
+    evidence = _refused(inputs, capsys, "demographics", "achieved")
+    for year, row in evidence["years"].items():
+        fit = row["checks"]["demographics"]
+        assert (fit["max_relative_error"] == 0) == (year == "2024")
+
+
+def test_false_demographic_receipt_fails_even_with_matching_hash(inputs, capsys):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    receipt["demographic_fit"][0]["target"] += 1
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    _refused(inputs, capsys, "demographics", "receipt target")
+
+
+@pytest.mark.parametrize("package", ["policyengine-us", "policyengine-core"])
+def test_installed_runtime_version_must_match_even_on_the_base(
+    inputs, monkeypatch, capsys, package
+):
+    versions = read_json(inputs["candidate"] / "annual_manifest.json")["runtime"][
+        "versions"
+    ]
+    monkeypatch.setattr(runner, "check_runtime", runtime_impl.check_runtime)
+    monkeypatch.setattr(
+        runtime_impl.metadata,
+        "version",
+        lambda name: "0.0" if name == package else versions[name],
+    )
+    evidence = _refused(inputs, capsys, "runtime", "installed versions", "2024")
+    for row in evidence["years"].values():
+        assert row["checks"]["runtime"]["installed_versions"][package] == "0.0"
+
+
+def test_base_compared_with_its_build_schema(inputs, capsys):
+    path = inputs["base"] / "build_manifest.json"
+    build = read_json(path)
+    build["dataset"] = {"period": 2024, "households": 100}
+    write_json(path, build)
+    _refused(inputs, capsys, "schema", "households", "2024")
+
+
+def test_cannot_drop_base_from_year_map(inputs, capsys):
+    path = inputs["candidate"] / "annual_manifest.json"
+    manifest = read_json(path)
+    del manifest["metadata"]["dataset_years"][LOCAL_DATASET_KEY]["2024"]
+    write_json(path, manifest)
+    assert runner.main(inputs["argv"]) != 0
+    assert "base year" in capsys.readouterr().err
+    assert not inputs["report"].exists()
+    assert read_json(inputs["evidence"])["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--max-state-share-change",
+        "--max-county-share-change",
+        "--max-demographic-relative-error",
+        "--max-total-relative-error",
+    ],
+)
+def test_each_missing_limit_stops_argument_parsing(inputs, flag, capsys):
+    argv = inputs["argv"]
+    index = argv.index(flag)
+    del argv[index : index + 2]
+    with pytest.raises(SystemExit) as error:
+        runner.main(argv)
+    assert error.value.code == 2
+    assert flag in capsys.readouterr().err
+    assert not inputs["report"].exists()
+
+
+@pytest.mark.parametrize("limit", ["NaN", "inf", "-1"])
+def test_rejects_nonfinite_and_negative_tolerances(inputs, limit):
+    inputs["argv"][-1] = limit
+    with pytest.raises(SystemExit) as error:
+        runner.main(inputs["argv"])
+    assert error.value.code == 2
+
+
+@given(st.dictionaries(st.text(), st.integers(), max_size=8))
+def test_model_identity_excludes_any_extra_fields(extra):
+    identity = {"version": "2.2.1", "commit": "c" * 40, "source_tree_sha256": "a" * 64}
+    assert runner._model_identity(extra | identity) == identity
+
+
+@given(
+    years=st.sets(st.integers(2025, 2036), min_size=1, max_size=6),
+    check=st.sampled_from(ACCEPTANCE_CHECKS),
+    status=st.sampled_from(["failed", "not_run", "passed", None]),
+    data=st.data(),
+)
+def test_pass_requires_every_year_and_check(years, check, status, data):
+    years = sorted({2024, *years})
+    records = {
+        str(year): {
+            "dataset": projected_key(year),
+            "sha256": "a" * 64,
+            "checks": {name: {"status": "passed"} for name in ACCEPTANCE_CHECKS},
+        }
+        for year in years
+    }
+    target = str(data.draw(st.sampled_from(years)))
+    if status is None:
+        del records[target]["checks"][check]
+    else:
+        records[target]["checks"][check]["status"] = status
+    evidence = {
+        "status": "passed",
+        "years": records,
+        "model": {},
+        "runtime": {},
+        "projection_manifest_sha256": "a" * 64,
+        "tolerances": {},
+    }
+    if status == "passed":
+        report = runner._report(evidence, "b" * 64)
+        assert report["status"] == "passed"
+        assert set(report["years"]) == set(records)
+    else:
+        with pytest.raises(ValueError):
+            runner._report(evidence, "b" * 64)
+    del records["2024"]
+    with pytest.raises(ValueError):
+        runner._report(evidence, "b" * 64)
+
+
+@pytest.mark.parametrize("damage", ["base bytes", "base reference", "build dataset"])
+def test_base_identity_failure_blocks_all_simulations(inputs, capsys, damage):
+    if damage == "base bytes":
+        with (inputs["root"] / f"{LOCAL_DATASET_KEY}.h5").open("ab") as stream:
+            stream.write(b"x")
+        reason = "sha256"
+    elif damage == "base reference":
+        path = inputs["candidate"] / "annual_manifest.json"
+        manifest = read_json(path)
+        manifest["base"]["parent_release"] = "another-build"
+        write_json(path, manifest)
+        reason = "base reference"
+    else:
+        path = inputs["base"] / "build_manifest.json"
+        build = read_json(path)
+        build["dataset"] = {"key": "another_dataset"}
+        write_json(path, build)
+        reason = "dataset.key"
+    _refused(inputs, capsys, "source_identity", reason, "2024")
+    assert inputs["runtime_years"] == []
+
+
+def test_base_schema_manifest_binds_each_column(inputs, capsys):
+    from tools import us_release_schema_manifest as schemas
+
+    h5 = inputs["root"] / f"{LOCAL_DATASET_KEY}.h5"
+    schema = schemas.build_manifest([schemas.describe_h5(h5)])
+    schema["files"][0]["tables"][0]["columns"][0]["dtype"] = "wrong"
+    sidecar = inputs["base"] / "schema_manifest.json"
+    write_json(sidecar, schema)
+    path = inputs["base"] / "release_manifest.json"
+    release = read_json(path)
+    release["artifacts"]["schema_manifest"] = {
+        "path": sidecar.name,
+        "sha256": sha256(sidecar),
+    }
+    write_json(path, release)
+    _refused(inputs, capsys, "schema", "differs from schema manifest", "2024")
+
+
+def test_native_loader_wrong_year_fails_even_when_stored_year_is_right(
+    inputs, capsys, monkeypatch
+):
+    monkeypatch.setattr(runner, "native_year", lambda path: 2023)
+    evidence = _refused(inputs, capsys, "year", "native 2023", "2024")
+    assert evidence["years"]["2024"]["checks"]["year"]["stored"] == 2024
+    assert inputs["runtime_years"] == []
+
+
+def test_failure_inside_one_batch_cannot_pass(inputs, capsys, monkeypatch):
+    def simulate(paths, year, versions, evidence):
+        if year == 2027:
+            raise RuntimeError("household_net_income could not be calculated")
+
+    monkeypatch.setattr(runner, "check_runtime", simulate)
+    _refused(inputs, capsys, "runtime", "household_net_income", "2027")
+
+
+def test_check_again_after_runtime(inputs, capsys, monkeypatch):
+    def replace_contents(paths, year, versions, evidence):
+        if year == 2027:
+            with paths[2026].open("ab") as stream:
+                stream.write(b"x")
+
+    monkeypatch.setattr(runner, "check_runtime", replace_contents)
+    _refused(inputs, capsys, "source_identity", "changed during acceptance")
