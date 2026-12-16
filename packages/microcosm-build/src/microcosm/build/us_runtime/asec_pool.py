@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -288,18 +289,18 @@ def _prepare_year_input(source: AsecSource) -> dict[str, Any]:
 def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -> None:
     """Check all rows before sampling and convert weights once for both maps."""
     ids = household["H_SEQ"]
-    missing = ids.isna()
+    missing = ids.isna().to_numpy(dtype=bool) | _float_nan(ids)
     if missing.any():
         rows = ids.index[missing][:5].tolist()
         raise ValueError(
-            f"ASEC {year} household H_SEQ has {missing.sum()} missing value(s) "
+            f"ASEC {year} household H_SEQ has {int(missing.sum())} missing value(s) "
             f"(zero-based rows {rows})."
         )
     repeated = ids.duplicated(keep=False)
     if repeated.any():
-        examples = ids[repeated].unique()[:5].tolist()
+        examples = _shown(ids[repeated].unique()[:5].tolist())
         raise ValueError(
-            f"ASEC {year} household H_SEQ has {repeated.sum()} rows with "
+            f"ASEC {year} household H_SEQ has {int(repeated.sum())} rows with "
             f"repeated IDs (examples {examples})."
         )
 
@@ -309,23 +310,64 @@ def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -
     values = weights.to_numpy(dtype=float, na_value=np.nan)
     invalid = ~np.isfinite(values) | (values < 0)
     if invalid.any():
-        examples = household.loc[invalid, ["H_SEQ", "HSUP_WGT"]].head(5)
-        raise ValueError(
-            f"ASEC {year} household HSUP_WGT has {invalid.sum()} invalid value(s). "
-            "Weights must be finite, nonnegative numbers. "
-            f"Examples {examples.to_dict('records')}."
+        bad = household.loc[invalid, ["H_SEQ", "HSUP_WGT"]].head(5)
+        examples = ", ".join(
+            f"H_SEQ {_shown_value(hid)}: {_shown_value(weight)}"
+            for hid, weight in bad.itertuples(index=False, name=None)
         )
-    household["HSUP_WGT"] = values
+        raise ValueError(
+            f"ASEC {year} household HSUP_WGT has {int(invalid.sum())} invalid "
+            "value(s). Weights must be finite, nonnegative numbers. "
+            f"Examples {examples}."
+        )
+    # Adding 0.0 turns a stored -0.0 into 0.0, so no weight carries a sign.
+    household["HSUP_WGT"] = values + 0.0
+
+
+def _float_nan(values: pd.Series) -> np.ndarray:
+    """IEEE NaN in a float column, which a nullable dtype need not mark missing."""
+    if values.dtype.kind != "f":
+        return np.zeros(len(values), dtype=bool)
+    return np.isnan(values.to_numpy(dtype=float, na_value=np.nan))
+
+
+def _shown(values: list[Any]) -> str:
+    """Render up to five values for a message."""
+    return f"[{', '.join(_shown_value(value) for value in values[:5])}]"
+
+
+def _shown_value(value: Any) -> str:
+    """Render one value in at most 40 characters, even one too large to print."""
+    try:
+        text = str(value)
+    except ValueError:
+        return f"<{type(value).__name__} too large to show>"
+    return text if len(text) <= 40 else f"{text[:37]}..."
 
 
 def _parse_household_weight(value: Any) -> float:
-    """Accept numeric text and mixed storage without turning booleans into 0 or 1."""
-    if isinstance(value, (bool, np.bool_, np.complexfloating, np.timedelta64)):
+    """Read one stored weight: a real number or numeric text.
+
+    Booleans, dates, durations, arrays and every other object are not
+    weights. Text, as str or ASCII bytes, is read exactly, so a negative too
+    small for a float ("-1e-400") stays negative instead of rounding to -0.0.
+    """
+    # numpy's timedelta64 subclasses np.integer, so it is refused by name.
+    if isinstance(value, (bool, np.bool_, np.timedelta64)):
         return np.nan
     try:
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            return float(value)
+        if isinstance(value, bytes):
+            value = value.decode("ascii")
+        if isinstance(value, (str, Decimal)):
+            number = Decimal(value.strip()) if isinstance(value, str) else value
+            if not number.is_finite():
+                return np.nan
+            return -1.0 if number < 0 else float(number)
+    except (InvalidOperation, OverflowError, UnicodeDecodeError, ValueError):
         return np.nan
+    return np.nan
 
 
 def _prepare_household_kinds(households: Mapping[int, pd.DataFrame]) -> None:

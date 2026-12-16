@@ -319,11 +319,121 @@ def test_pool_counts_bad_weights_before_cap_and_shows_five_examples(raw_asec_sou
 
 
 @pytest.mark.parametrize(
+    "bad",
+    [
+        np.datetime64("1970-01-02", "ns"),
+        np.timedelta64(1, "D"),
+        np.array(True),
+        np.array(5.0),
+        1 + 0j,
+        "-1e-400",
+        b"-1",
+        10**5000,
+    ],
+    ids=[
+        "date",
+        "duration",
+        "bool-array",
+        "number-array",
+        "complex",
+        "negative-text-below-float-range",
+        "negative-bytes",
+        "int-too-large-to-print",
+    ],
+)
+def test_pool_refuses_object_weights_that_are_not_nonnegative_numbers(
+    raw_asec_source, bad
+):
+    weights = pd.Series([10_000, bad], dtype=object)
+    source = raw_asec_source(2023, [17, 23], weights=weights)
+    with pytest.raises(ValueError, match=r"2023.*HSUP_WGT.*1 invalid.*H_SEQ 23"):
+        pool_asec_sources([source])
+
+
+def test_pool_refuses_tiny_negative_text_weight_outside_cap(raw_asec_source):
+    source = raw_asec_source(
+        2024,
+        [17, 23],
+        weights=pd.Series([10_000, "-1e-400"], dtype=object),
+        person=pd.DataFrame([_asec_person(17, 1)]),
+    )
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*HSUP_WGT.*1 invalid.*H_SEQ 23"):
+        pool_asec_sources([capped])
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[-0.0, 12_500.0], pd.Series(["-0", "12500"], dtype=object)],
+    ids=["float", "text"],
+)
+def test_pool_stores_negative_zero_weight_as_zero(raw_asec_source, weights):
+    source = raw_asec_source(2024, [17, 23], weights=weights)
+    pooled = pool_asec_sources([source])
+    first = pooled.household_weights.values.tolist()[0]
+    assert first == 0.0
+    assert math.copysign(1.0, first) == 1.0
+
+
+def test_pool_refuses_nan_household_id_in_nullable_float_column(raw_asec_source):
+    ids = pd.Series([1.0, 0.0], dtype="Float64")
+    # 0/0 is an IEEE NaN that a nullable float column need not mark missing.
+    ids = ids / ids
+    source = raw_asec_source(2024, ids, person=pd.DataFrame([_asec_person(1, 1)]))
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(ValueError, match=r"2024.*H_SEQ.*1 missing.*rows \[1\]"):
+        pool_asec_sources([capped])
+
+
+def test_pool_counts_missing_household_ids_before_cap_and_shows_five_rows(
+    raw_asec_source,
+):
+    source = raw_asec_source(
+        2024, [11] + [np.nan] * 6, person=pd.DataFrame([_asec_person(11, 1)])
+    )
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(
+        ValueError, match=r"2024.*H_SEQ.*6 missing.*rows \[1, 2, 3, 4, 5\]\)"
+    ):
+        pool_asec_sources([capped])
+
+
+def test_pool_counts_repeated_household_ids_before_cap_and_shows_five(
+    raw_asec_source,
+):
+    ids = [10] + [hid for hid in range(11, 17) for _ in range(2)]
+    source = raw_asec_source(2024, ids, person=pd.DataFrame([_asec_person(10, 1)]))
+    capped = AsecSource(source.year, source.path, max_households=1)
+    with pytest.raises(
+        ValueError,
+        match=r"2024.*H_SEQ.*12 rows.*repeated.*\[11, 12, 13, 14, 15\]\)",
+    ):
+        pool_asec_sources([capped])
+
+
+def test_pool_names_year_column_and_count_for_ids_too_large_to_print(
+    raw_asec_source,
+):
+    huge = 10**5000
+    source = raw_asec_source(
+        2024,
+        pd.Series([huge, huge], dtype=object),
+        person=pd.DataFrame([_asec_person(1, 1)]),
+    )
+    with pytest.raises(
+        ValueError, match=r"2024.*H_SEQ.*2 rows.*repeated.*int too large to show"
+    ):
+        pool_asec_sources([source])
+
+
+@pytest.mark.parametrize(
     "weights",
     [
         [0, 12_500],
         [0.0, 12_500.0],
         ["0", "12500"],
+        [b"0", b"12500"],
+        [Decimal("0"), Decimal("12500")],
         pd.Series([0, 12_500], dtype="Int64"),
     ],
 )
