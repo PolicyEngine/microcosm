@@ -255,7 +255,7 @@ def test_national_graph_composes_the_bound_checkpoint_line():
         "spine_provenance",
     ]
     problem = national.graph.node(NATIONAL_PROBLEM_NODE)
-    assert problem.params["target_weight_rule"] == "loss_family_equal"
+    assert problem.params["target_weight_rule"] == "loss_family_sized"
     assert problem.params["target_loss_cap"] == 10.0
     assert problem.params["max_weight_ratio"] == 10.0
     assert {source.name for source in national.graph.sources} == {
@@ -341,13 +341,13 @@ def test_national_problem_binds_the_seam_doctrine(tmp_path, monkeypatch):
         bindings["target_loss_weights"]
         == uk_national_target_loss_weights(
             families,
-            rule="loss_family_equal",
+            rule="loss_family_sized",
             contract_target_ids=[
                 spec.metadata.get("contract_target_id") for spec in registry.specs
             ],
         ).tolist()
     )
-    assert bindings["target_weight_rule"] == "loss_family_equal"
+    assert bindings["target_weight_rule"] == "loss_family_sized"
     assert bindings["target_loss_cap"] == 10.0
     assert bindings["max_weight_ratio"] == 10.0
     assert bindings["mass_rule"] == "free"
@@ -507,7 +507,7 @@ def test_national_gates_evaluate_the_seam_scope_and_record_the_evidence(
     assert calibration["solve"]["n_households"] == 4
     assert (
         calibration["parameters"]["doctrine"]["target_weight_rule"]
-        == "loss_family_equal"
+        == "loss_family_sized"
     )
     assert calibration["parameters"]["doctrine"]["epochs"] == 5
     assert calibration["target_materialization"]["prepared_count"] == 2
