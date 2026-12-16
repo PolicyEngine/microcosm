@@ -1,4 +1,4 @@
-"""The per-stage cost model the US build plans from (tracker task 2.6 · 1).
+"""The per-stage cost model that a build plans from (tracker task 2.6 · 1).
 
 The model is package data, :data:`MODEL_FILENAME` beside this module. It holds
 one entry per telemetry stage that recent builds ran: its pipeline, its run
@@ -194,7 +194,7 @@ class StageKey:
     """What one entry describes.
 
     Attributes:
-        pipeline: The telemetry pipeline, such as ``us_fiscal_refresh``.
+        pipeline: The telemetry pipeline whose runs the readings come from.
         run_kind: The telemetry run kind, such as ``release``.
         stage: The telemetry stage ID; for a worker pool the pooled-stage
             planner plans, the planner's stage name (``post_export_scoring``,

@@ -1352,14 +1352,28 @@ def _thread_controls(
 def audit_thread_controls() -> dict[str, object]:
     """The thread counts this process would launch the worker with.
 
-    The run's resource plan records them too
-    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4).
+    The run's resource plan records them too (:func:`qrf_worker_plan`).
     """
 
     return _thread_controls(
         unset_predict_workers=_default_predict_workers,
         unset_predict_workers_resolution=_PREDICT_WORKERS_FALLBACK,
     )
+
+
+def qrf_worker_plan() -> dict[str, object]:
+    """The QRF block of a US build command's resource plan
+    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4).
+
+    :func:`audit_thread_controls`, or, for a setting the QRF would refuse,
+    ``{"error": <its message>}``: the plan never stops a build, and the QRF
+    refuses the setting when it runs.
+    """
+
+    try:
+        return audit_thread_controls()
+    except ValueError as error:
+        return {"error": str(error)}
 
 
 def _schema_4_thread_controls() -> dict[str, object]:
@@ -2080,5 +2094,6 @@ __all__ = [
     "primary_qrf_worker_execution_binding",
     "primary_qrf_worker_semantic_identity",
     "primary_qrf_worker_semantic_projection",
+    "qrf_worker_plan",
     "validate_primary_qrf_worker_execution_binding",
 ]

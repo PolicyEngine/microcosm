@@ -247,6 +247,7 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
     fetch_sipp_2023_ssi_disability_donor,
 )
+from microcosm.build.us_runtime.worker_identity import qrf_worker_plan
 from microcosm.frame import (
     Frame,
     WeightKind,
@@ -725,6 +726,7 @@ def main(argv: list[str] | None = None) -> int:
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
+        qrf=qrf_worker_plan(),
         batch_size=BatchSize("--chunksize", args.chunksize),
         household_limit=(
             None

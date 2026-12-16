@@ -385,6 +385,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.worker_identity import qrf_worker_plan
 from microcosm.calibrate import StoredTargetRows
 from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
@@ -13505,6 +13506,7 @@ def _local_resource_plan(
     return resource_plan(
         budget,
         options=args,
+        qrf=qrf_worker_plan(),
         batch_size=BatchSize("--hh-chunk", args.hh_chunk),
         sample=sample,
         household_limit=(
