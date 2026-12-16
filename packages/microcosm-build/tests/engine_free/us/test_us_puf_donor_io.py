@@ -80,8 +80,10 @@ def test_loader_threads_source_alignment_and_summary(
         adjusted_gross_income,
         schedule_e_partnership_s_corp,
         donor_build_summary,
+        donor_aging,
     ) -> pd.DataFrame:
         captured["arrays"] = actual_arrays
+        captured["donor_aging"] = donor_aging
         captured["adjusted_gross_income"] = adjusted_gross_income
         captured["schedule_e"] = schedule_e_partnership_s_corp
         captured["donor_build_summary"] = donor_build_summary
@@ -141,10 +143,24 @@ def test_loader_threads_source_alignment_and_summary(
     assert captured["schedule_e_nonpassive"] is processed_nonpassive
     assert captured["schedule_e"] is schedule_e
     assert captured["donor_build_summary"] is summary
+    # No feed and no build year: the table keeps the stored levels.
+    assert captured["donor_aging"] is None
     assert summary == {
         "mortgage_field_quarantine": {"screened_record_count": 2},
         "schedule_e_line_32": {"weighted_line_32": 900.0},
     }
+
+
+@pytest.mark.parametrize(
+    "aging_inputs", [{"facts": ()}, {"build_year": 2024}], ids=["facts", "year"]
+)
+def test_loader_refuses_half_of_the_aging_inputs(
+    tmp_path: Path, aging_inputs: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match="both the feed facts and the build year"):
+        load_puf_tax_unit_donor(
+            tmp_path / "processed.h5", tmp_path / "puf_2015.csv", **aging_inputs
+        )
 
 
 def test_loader_refuses_missing_source_year_path(tmp_path: Path) -> None:

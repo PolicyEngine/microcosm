@@ -196,7 +196,8 @@ class RatioTerm:
     value before aging and that value times the bases' record factor after:
     the bases' factors weighted by their magnitudes on the record, or, where
     every base is zero, the first base's group factor for the sign of the
-    value. ``flag``, a helper column, gates the term on both sides.
+    value. ``flag`` gates the term on both sides: a helper column, or an
+    output that the plan declares unaged (a flag is read, never aged).
     """
 
     bases: tuple[str, ...]
@@ -474,7 +475,7 @@ def _check_plan(
     for group in plan.groups:
         _check_legs(group)
     for rule in plan.follows:
-        bases, helpers = _follow_inputs(rule)
+        bases, helpers = _follow_inputs(rule, plan.unaged)
         not_members = sorted(base for base in bases if base not in members)
         if not bases or not_members:
             raise DonorAgingError(
@@ -499,9 +500,17 @@ def _check_plan(
             )
 
 
-def _follow_inputs(rule: Follow) -> tuple[set[str], set[str]]:
-    """Return a follow rule's base columns and its helper columns."""
+def _follow_inputs(
+    rule: Follow,
+    unaged: Mapping[str, str] | None = None,
+) -> tuple[set[str], set[str]]:
+    """Return a follow rule's base columns and its helper columns.
 
+    A ratio term's flag that the plan declares unaged is an output the rule
+    reads, not a helper, so it is in neither set.
+    """
+
+    unaged = unaged or {}
     if isinstance(rule, FollowRule):
         return {rule.base}, set()
     if isinstance(rule, ComponentFollowRule):
@@ -514,7 +523,10 @@ def _follow_inputs(rule: Follow) -> tuple[set[str], set[str]]:
         helpers: set[str] = set()
         for term in rule.terms:
             bases.update(term.bases)
-            helpers.update(x for x in (term.flag, term.before) if x is not None)
+            if term.flag is not None and term.flag not in unaged:
+                helpers.add(term.flag)
+            if term.before is not None:
+                helpers.add(term.before)
         return bases, helpers
     raise DonorAgingError(f"Unknown follow rule {type(rule).__name__}.")
 

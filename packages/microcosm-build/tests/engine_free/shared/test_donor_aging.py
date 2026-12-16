@@ -315,6 +315,33 @@ def test_ratio_follow_of_sum_scales_with_the_positive_part():
     assert list(aged["w2"]) == [60.0, 6.0 * 8.0, 0.0, 4.0]
 
 
+def test_ratio_follow_reads_a_flag_that_is_an_unaged_output():
+    frame = pd.DataFrame(
+        {
+            "se": [100.0, 100.0, -50.0, 0.0],
+            "rent": [0.0, -80.0, 20.0, 10.0],
+            "flag": [1, 1, 1, 0],
+            "w2": [30.0, 6.0, 0.0, 4.0],
+        }
+    )
+    plan = _plan(
+        [
+            AgingGroup("se", ("se",), (IndexLeg(LEG_SIGNED, 2.0),)),
+            AgingGroup("rent", ("rent",), (IndexLeg(LEG_SIGNED, 0.5),)),
+        ],
+        follows=[
+            RatioFollowRule(
+                "w2",
+                (RatioTerm(("se",), flag="flag"), RatioTerm(("rent",), flag="flag")),
+            )
+        ],
+        unaged={"flag": "structural: a qualification flag"},
+    )
+    aged, _ = _age(frame, np.ones(4), plan)
+    assert list(aged["w2"]) == [60.0, 6.0 * 8.0, 0.0, 4.0]
+    assert list(aged["flag"]) == [1, 1, 1, 0]
+
+
 def test_ratio_follow_of_each_reads_a_before_column():
     frame = pd.DataFrame(
         {
@@ -502,6 +529,15 @@ def _index(column: str, leg: str = LEG_SIGNED) -> AgingGroup:
             ),
             ["a", "c"],
             "missing \\['missing'\\]",
+        ),
+        (
+            pd.DataFrame({"a": [1.0], "b": [1.0], "c": [1.0]}),
+            _plan(
+                [_index("a"), _index("b")],
+                follows=[RatioFollowRule("c", (RatioTerm(("a",), flag="b"),))],
+            ),
+            ["a", "b", "c"],
+            "not outputs",
         ),
         (
             pd.DataFrame({"a": [0.0], "c": [-1.0]}),

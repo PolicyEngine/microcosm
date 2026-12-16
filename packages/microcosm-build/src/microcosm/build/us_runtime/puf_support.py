@@ -13,7 +13,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -73,6 +73,9 @@ from microcosm.frame import (
     wquantile,
 )
 from microcosm.frame.schema import EntitySchema
+
+if TYPE_CHECKING:
+    from microcosm.build.us_runtime.puf_donor_aging import UsPufDonorAging
 
 QRF: Any | None = None
 
@@ -1457,6 +1460,7 @@ def puf_tax_unit_donor_from_arrays(
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     donor_build_summary: dict[str, object] | None = None,
+    donor_aging: UsPufDonorAging | None = None,
 ) -> pd.DataFrame:
     """Build a tax-unit donor table from processed PUF array columns.
 
@@ -1483,7 +1487,15 @@ def puf_tax_unit_donor_from_arrays(
         tax_unit_outputs: Tax-unit-grain PE input variables to carry or derive.
         donor_build_summary: Optional mutable sink for donor-construction
             provenance. When supplied, receives the field-local mortgage
-            quarantine cohort and per-field removed masses.
+            quarantine cohort and per-field removed masses, and the aging
+            receipt under ``donor_aging``.
+        donor_aging: The declared aging to the build year
+            (:func:`~microcosm.build.us_runtime.puf_donor_aging.prepare_us_puf_donor_aging`,
+            microcosm#1248). It runs after the E19200 split and before every
+            step that reads donor levels: the capital-gains metrics, the
+            mortgage quarantine's removed masses and the predictors. The
+            mortgage screen keeps the stored value. ``None`` keeps the stored
+            levels (unit tests of the table's construction).
 
     Returns:
         A tax-unit donor DataFrame with numeric predictors, requested outputs,
@@ -1644,6 +1656,16 @@ def puf_tax_unit_donor_from_arrays(
     # column (aliases skip already-present columns, so a post-alias split would
     # leave a stale total-interest predictor copy).
     _split_us_puf_e19200_components(tax_unit)
+    if donor_aging is not None:
+        # Age every output once, to the build year, before any step reads a
+        # donor level (microcosm#1248). The aging reads the two E19200
+        # components after the split, at the stored level its gate checks.
+        # The mortgage mask above keeps the stored value.
+        tax_unit = donor_aging.apply(
+            tax_unit,
+            columns=required_outputs,
+            donor_build_summary=donor_build_summary,
+        )
     if donor_build_summary is not None and set(PUF_SCHEDULE_D_JOINT_COLUMNS).issubset(
         tax_unit.columns
     ):
