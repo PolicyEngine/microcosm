@@ -1113,13 +1113,24 @@ def _uk_events(*, nodes_reused: int | None = 0) -> _Events:
 
 
 @pytest.mark.parametrize(
-    ("country_code", "resource_plan"),
-    [("GB", UK_PLAN), ("GB", None), ("US", FULL_RELEASE_PLAN)],
-    ids=["UK with recipe", "UK without plan", "US"],
+    ("country_code", "resource_plan", "reason"),
+    [
+        ("GB", UK_PLAN, "smoke"),
+        ("US", FULL_RELEASE_PLAN, "smoke"),
+        ("GB", None, "no resource plan"),
+        (
+            "GB",
+            {key: value for key, value in UK_PLAN.items() if key != "household_recipe"},
+            "resource plan records no household_recipe",
+        ),
+    ],
+    ids=["UK with recipe", "US", "UK without plan", "UK without recipe"],
 )
-def test_a_smoke_run_is_skipped(country_code, resource_plan) -> None:
-    """A smoke run builds a small part of its households, so its figures are
-    not a full build's, whatever its country or plan."""
+def test_a_smoke_run_is_skipped(country_code, resource_plan, reason) -> None:
+    """A smoke run stops before the end of the build, so its figures are not
+    a full build's, whatever its country. A UK smoke run without its recipe
+    is skipped for the missing recipe (review round 3), as every UK run
+    without one is."""
     result = readings_from_run(
         _run(
             _uk_events(),
@@ -1131,7 +1142,7 @@ def test_a_smoke_run_is_skipped(country_code, resource_plan) -> None:
         )
     )
     assert result.readings == ()
-    assert result.skipped is not None and "smoke" in result.skipped
+    assert result.skipped is not None and reason in result.skipped
 
 
 @pytest.mark.parametrize("country_code", ["US", "GB"])
