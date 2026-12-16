@@ -14,6 +14,7 @@ from microcosm.frame import Frame, MassChange
 from . import receipt_counts
 from .frs_release import resolve_uk_year_rule
 from .national_frame import uk_time_period
+from .rules_engine_provenance import rules_engine_provenance
 from .spi_support import SPI_SYNTHETIC_SUPPORT_CHANNEL
 from .state_pension_split import (
     STATE_PENSION_SPLIT_COLUMNS,
@@ -220,9 +221,7 @@ _VERIFIED_UK_RELEASE_REVISIONS: dict[str, str] = {}
 
 
 def _split_engine_provenance() -> dict[str, object]:
-    from .spine_build import _rules_engine_provenance
-
-    engine = _rules_engine_provenance()
+    engine = rules_engine_provenance()
     direct = engine.get("direct_install")
     revision = (
         direct.get("commit_id")

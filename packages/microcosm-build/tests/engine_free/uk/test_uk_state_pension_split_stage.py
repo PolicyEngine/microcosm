@@ -608,17 +608,15 @@ def test_landing_check_requires_fitted_type_input_even_with_warning(
 def test_stage_receipt_identifies_the_verified_engine_revision(
     monkeypatch, index_install
 ):
-    from microcosm.build.uk_runtime import spine_build
-
-    revision = "a" * 40
     from microcosm.build.uk_runtime import state_pension_split_stage as split
 
+    revision = "a" * 40
     install = {"package": "policyengine-uk", "version": "3.5.0"}
     if index_install:
         monkeypatch.setitem(split._VERIFIED_UK_RELEASE_REVISIONS, "3.5.0", revision)
     else:
         install["direct_install"] = {"kind": "vcs", "commit_id": revision}
-    monkeypatch.setattr(spine_build, "_rules_engine_provenance", lambda: install)
+    monkeypatch.setattr(split, "rules_engine_provenance", lambda: install)
     stage = _transform(FakeEngine(["BASIC"], [5200]))
     stage(state_pension_frame([({REPORT: 5200}, {})]))
     metadata = stage.checkpoint_metadata()["engine"]
