@@ -3,6 +3,7 @@ import json
 import pickle
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -1001,14 +1002,19 @@ def test__given_assigned_geography__then_the_preflight_budgets_a_household_copy(
 
 def _with_household_numbers(frame: Frame, count: int) -> Frame:
     """``frame`` with ``count`` number columns added to its household table,
-    so that their 8 bytes a row dominate the table's size."""
+    so that their 8 bytes a row dominate the table's size. The columns are
+    added as one block, so the table holds a few blocks, as a table the
+    ``Frame`` constructor copies does."""
 
     household = frame.table("household")
-    numbers = {
-        f"household_number_{position}": np.arange(len(household), dtype=np.float64)
-        for position in range(count)
-    }
-    return frame.replace_tables(household=household.assign(**numbers))
+    numbers = pd.DataFrame(
+        {
+            f"household_number_{position}": np.arange(len(household), dtype=np.float64)
+            for position in range(count)
+        },
+        index=household.index,
+    )
+    return frame.replace_tables(household=pd.concat([household, numbers], axis=1))
 
 
 def test__given_a_puma_ladder__then_the_preflight_budgets_two_household_tables() -> (
@@ -1053,6 +1059,35 @@ def test__given_a_puma_ladder__then_the_preflight_budgets_two_household_tables()
         max_peak_bytes=without_geography + household_bytes * 5 // 2,
         **options,
     )
+
+
+def test__given_a_wide_household_table__then_the_puma_ladder_warns_of_no_fragmentation() -> (
+    None
+):
+    """The pooled household table holds one block per column, so adding the
+    ladder's anchor column to a table of more than 100 columns would raise
+    pandas' "highly fragmented" warning; the pool silences it, as the frame
+    library's other writes to such tables do."""
+
+    # Given
+    base = _with_household_numbers(_base_frame(), 200)
+    acs = _with_household_numbers(_acs_frame(), 200)
+
+    # When
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with_optional_acs_spine(
+            base,
+            acs,
+            puma_ladder=_test_puma_ladder(),
+            geography_seed=17,
+            expected_congressional_district_vintage="119th_congress",
+        )
+
+    # Then
+    assert not [
+        warning for warning in caught if "highly fragmented" in str(warning.message)
+    ]
 
 
 @pytest.mark.parametrize(
