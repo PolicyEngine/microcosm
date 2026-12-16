@@ -56,7 +56,11 @@ from microcosm.build.source_runtime import (
     run_source_stage,
 )
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -194,7 +198,7 @@ def derive_us_snap_discretionary_exemption_from_manifest(
     low, high = _COVERED_AGE_RANGE
     eligible = ((age >= low) & (age <= high)).to_numpy()
     draws = _stable_person_draws(frame, seed=context.config.seed)
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN] = eligible & (draws < rate)
     return result
 
@@ -209,6 +213,7 @@ def _exemption_carries_signal(person: pd.DataFrame) -> bool:
     return person[US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN].dropna().nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_snap_discretionary_exemption_inputs(
     frame: Frame, *, seed: int, time_period: int
 ) -> Frame:
@@ -246,7 +251,7 @@ def with_us_snap_discretionary_exemption_inputs(
     ):
         return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_snap_discretionary_exemption_stage_spec(),
@@ -263,17 +268,13 @@ def with_us_snap_discretionary_exemption_inputs(
             f"{US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN!r}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN] = aligned[
-        US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN
-    ].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN: aligned[
+                US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN
+            ].to_numpy(dtype=bool)
+        },
     )
 
 

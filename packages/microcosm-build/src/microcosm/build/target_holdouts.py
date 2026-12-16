@@ -18,6 +18,10 @@ them. Each pass declares:
   ``concept_family`` stands for the record's concept family
   (:class:`ConceptFamilyRule`).
 - ``salt``, ``default_fraction`` and ``max_fraction``.
+- ``held_unit_cap`` (optional): at most ``max_held_units`` held units for
+  each value of one unit field, ``per``. When the hash holds more, the units
+  with the lowest draws stay held and the rest train. A pass without it holds
+  every unit the hash draws.
 - ``receipt``: the receipt keys the pass writes, in order.
 - ``scoring``: how :func:`score_holdout` scores the held rows against a
   pro-rata baseline, which is a parent target times the child's share of the
@@ -30,6 +34,13 @@ role pass adds ``holdout_unit`` and ``role``. The training target set
 (:func:`training_target_set`) holds the training rows only, so a held-out
 target never reaches the solve. Nothing here reads a frame or country code
 (microcosm#1728).
+
+A third role, ``scored_only``, marks a record that a country's own pass
+keeps out of every solve whatever the draw, such as a row whose concept is
+in question. That pass sets the role and the unit before the draw, and
+:func:`assign_holdout_roles` leaves such a record as it is. The training
+target set leaves it out, and :func:`score_holdout` scores it in the same
+form as the held rows (``role=ROLE_SCORED_ONLY``).
 """
 
 from __future__ import annotations
@@ -45,6 +56,7 @@ from scipy import sparse
 
 from microcosm.build.holdout import (
     HoldoutSplit,
+    hash_holdout_uniform,
     hash_holdout_unit,
     held_estimates,
 )
@@ -55,9 +67,11 @@ __all__ = [
     "RECEIPT_KEYS",
     "RECORD_TEST_KINDS",
     "ROLE_HOLDOUT",
+    "ROLE_SCORED_ONLY",
     "ROLE_TRAIN",
     "UNIT_SEPARATOR",
     "ConceptFamilyRule",
+    "HeldUnitCap",
     "HoldoutPass",
     "HoldoutScoring",
     "PopulationShares",
@@ -74,6 +88,7 @@ __all__ = [
     "pro_rata_baseline",
     "role_split",
     "score_holdout",
+    "scored_only_rows",
     "train_rows",
     "training_target_set",
 ]
@@ -81,6 +96,9 @@ __all__ = [
 #: The role a record trains under, and the role of a held-out record.
 ROLE_TRAIN = "train"
 ROLE_HOLDOUT = "holdout"
+#: The role of a record that is scored after every solve and never trained,
+#: whatever the draw (see the module docstring).
+ROLE_SCORED_ONLY = "scored_only"
 #: The separator of a unit key's fields.
 UNIT_SEPARATOR = "|"
 #: The unit field that stands for the record's concept family.
@@ -99,6 +117,7 @@ RECEIPT_KEYS = (
     "eligible_targets",
     "held_targets",
     "hash",
+    "held_unit_cap",
 )
 #: How the pro-rata baseline checks a row's populations: ``nonzero`` refuses
 #: a missing or zero population; ``finite_positive`` also refuses a negative
@@ -126,6 +145,9 @@ _PASS_KEYS = frozenset(
         "rationale",
     }
 )
+#: The pass keys that may be left out: a pass without them works as before.
+_OPTIONAL_PASS_KEYS = frozenset({"held_unit_cap"})
+_CAP_KEYS = frozenset({"per", "max_held_units"})
 _SCORING_KEYS = frozenset(
     {
         "level",
@@ -232,6 +254,20 @@ class HoldoutScoring:
 
 
 @dataclass(frozen=True)
+class HeldUnitCap:
+    """At most ``max_held_units`` held units for each value of the field ``per``.
+
+    ``per`` is one of the pass's unit fields, so every record of a unit has
+    the unit's value. When the hash holds more units of one value, the units
+    with the lowest draws stay held and the rest train. A unit held at one
+    fraction then stays held at any larger one.
+    """
+
+    per: str
+    max_held_units: int
+
+
+@dataclass(frozen=True)
 class HoldoutPass:
     """One declared hold-out pass (see the module docstring)."""
 
@@ -248,9 +284,22 @@ class HoldoutPass:
     hash_description: str | None
     scoring: HoldoutScoring | None
     rationale: str
+    held_unit_cap: HeldUnitCap | None = None
 
     def in_scope(self, record: Mapping[str, Any]) -> bool:
         return all(test.accepts(record) for test in self.scope)
+
+    def unit_part(
+        self,
+        record: Mapping[str, Any],
+        field: str,
+        concept_families: ConceptFamilyRule,
+    ) -> str:
+        """One unit field of the record, as its unit key writes it."""
+
+        if field == CONCEPT_FAMILY_FIELD:
+            return concept_families.of_record(record)
+        return f"{record[field]}"
 
     def unit_key(
         self, record: Mapping[str, Any], concept_families: ConceptFamilyRule
@@ -259,13 +308,10 @@ class HoldoutPass:
 
         if not all(test.accepts(record) for test in self.eligible):
             return None
-        parts = []
-        for field in self.unit_fields:
-            if field == CONCEPT_FAMILY_FIELD:
-                parts.append(concept_families.of_record(record))
-            else:
-                parts.append(f"{record[field]}")
-        return UNIT_SEPARATOR.join(parts)
+        return UNIT_SEPARATOR.join(
+            self.unit_part(record, field, concept_families)
+            for field in self.unit_fields
+        )
 
 
 @dataclass(frozen=True)
@@ -290,10 +336,16 @@ class TargetHoldouts:
 # ---------------------------------------------------------------------------
 
 
-def _mapping(value: Any, *, context: str, keys: frozenset[str]) -> Mapping[str, Any]:
+def _mapping(
+    value: Any,
+    *,
+    context: str,
+    keys: frozenset[str],
+    optional: frozenset[str] = frozenset(),
+) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise TargetHoldoutError(f"{context} must be an object.")
-    unknown = sorted(set(value) - keys)
+    unknown = sorted(set(value) - keys - optional)
     missing = sorted(keys - set(value))
     if unknown or missing:
         raise TargetHoldoutError(
@@ -409,14 +461,46 @@ def _scoring(value: Any, *, context: str) -> HoldoutScoring | None:
     )
 
 
+def _held_unit_cap(
+    value: Any, *, context: str, unit_fields: tuple[str, ...]
+) -> HeldUnitCap:
+    raw = _mapping(value, context=context, keys=_CAP_KEYS)
+    per = _text(raw["per"], context=f"{context} per")
+    if per not in unit_fields:
+        raise TargetHoldoutError(
+            f"{context} per must be one of the unit fields {list(unit_fields)}."
+        )
+    limit = raw["max_held_units"]
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise TargetHoldoutError(
+            f"{context} max_held_units must be a positive integer."
+        )
+    return HeldUnitCap(per=per, max_held_units=limit)
+
+
 def _holdout_pass(raw: Any) -> HoldoutPass:
-    raw = _mapping(raw, context="hold-out pass", keys=_PASS_KEYS)
+    raw = _mapping(
+        raw, context="hold-out pass", keys=_PASS_KEYS, optional=_OPTIONAL_PASS_KEYS
+    )
     pass_id = _text(raw["id"], context="hold-out pass id")
     context = f"hold-out pass {pass_id!r}"
+    unit_fields = _texts(raw["unit_fields"], context=f"{context} unit_fields")
     receipt = _texts(raw["receipt"], context=f"{context} receipt")
     unknown = sorted(set(receipt) - set(RECEIPT_KEYS))
     if unknown:
         raise TargetHoldoutError(f"{context} receipt has unknown keys {unknown}.")
+    held_unit_cap = None
+    if "held_unit_cap" in raw:
+        held_unit_cap = _held_unit_cap(
+            raw["held_unit_cap"],
+            context=f"{context} held_unit_cap",
+            unit_fields=unit_fields,
+        )
+    if ("held_unit_cap" in receipt) != (held_unit_cap is not None):
+        raise TargetHoldoutError(
+            f"{context}: the receipt has 'held_unit_cap' exactly when the pass "
+            "declares one."
+        )
     hash_description = raw["hash_description"]
     if ("hash" in receipt) != (hash_description is not None):
         raise TargetHoldoutError(
@@ -434,7 +518,7 @@ def _holdout_pass(raw: Any) -> HoldoutPass:
         pass_id=pass_id,
         label=_text(raw["label"], context=f"{context} label"),
         unit=_text(raw["unit"], context=f"{context} unit"),
-        unit_fields=_texts(raw["unit_fields"], context=f"{context} unit_fields"),
+        unit_fields=unit_fields,
         salt=_text(raw["salt"], context=f"{context} salt"),
         default_fraction=default_fraction,
         max_fraction=max_fraction,
@@ -444,6 +528,7 @@ def _holdout_pass(raw: Any) -> HoldoutPass:
         hash_description=hash_description,
         scoring=_scoring(raw["scoring"], context=f"{context} scoring"),
         rationale=_text(raw["rationale"], context=f"{context} rationale"),
+        held_unit_cap=held_unit_cap,
     )
 
 
@@ -513,7 +598,20 @@ def assign_holdout_roles(
     An eligible record gets its unit key and the unit's role: a unit is held
     out by :func:`microcosm.build.holdout.hash_holdout_unit` on its key, once.
     A record in scope that is not eligible gets no unit and trains. A record
-    out of scope keeps what it had.
+    out of scope keeps what it had, and so does a record that already has the
+    scored-only role: the draw never sees it, and the receipt does not count
+    it.
+
+    A pass with a ``held_unit_cap`` holds at most ``max_held_units`` units for
+    each value of its ``per`` field. When the hash holds more, the units with
+    the lowest draws (:func:`microcosm.build.holdout.hash_holdout_uniform`,
+    ties by key) stay held and the rest train. The cap counts only the units
+    the pass draws: a record the pass skips never counts. The roles do not
+    depend on the order of the records, and a unit held at one fraction stays
+    held at any larger one. The receipt's ``held_unit_cap`` names the cap, the
+    units it returned to training and their records. A pass with no eligible
+    unit had nothing to cap, and writes its receipt without ``held_unit_cap``:
+    a run without the pass's rows keeps the receipt it wrote before the cap.
 
     The salt and then the fraction are checked before any record is read.
     A salt that is not a non-empty string, and a fraction outside
@@ -534,10 +632,12 @@ def assign_holdout_roles(
             f"{holdout_pass.label} holdout fraction must be in "
             f"[0, {holdout_pass.max_fraction}], got {fraction!r}."
         )
+    cap = holdout_pass.held_unit_cap
     units: dict[str, bool] = {}
+    groups: dict[str, str] = {}
     eligible: list[dict] = []
     for record in records:
-        if not holdout_pass.in_scope(record):
+        if record.get("role") == ROLE_SCORED_ONLY or not holdout_pass.in_scope(record):
             continue
         unit = holdout_pass.unit_key(record, concept_families)
         record["holdout_unit"] = unit
@@ -546,9 +646,19 @@ def assign_holdout_roles(
             continue
         if unit not in units:
             units[unit] = hash_holdout_unit(unit, fraction=fraction, salt=salt)
+            if cap is not None:
+                groups[unit] = holdout_pass.unit_part(record, cap.per, concept_families)
         record["role"] = ROLE_HOLDOUT if units[unit] else ROLE_TRAIN
         eligible.append(record)
-    held_unit_keys = sorted(unit for unit, held in units.items() if held)
+    returned = _returned_by_cap(cap, units, groups, salt=salt)
+    returned_targets = 0
+    for record in eligible:
+        if record["holdout_unit"] in returned:
+            record["role"] = ROLE_TRAIN
+            returned_targets += 1
+    held_unit_keys = sorted(
+        unit for unit, held in units.items() if held and unit not in returned
+    )
     values = {
         "unit": holdout_pass.unit,
         "salt": salt,
@@ -559,8 +669,41 @@ def assign_holdout_roles(
         "eligible_targets": len(eligible),
         "held_targets": sum(1 for record in eligible if record["role"] == ROLE_HOLDOUT),
         "hash": holdout_pass.hash_description,
+        "held_unit_cap": None
+        if cap is None
+        else {
+            "per": cap.per,
+            "max_held_units": cap.max_held_units,
+            "returned_unit_keys": sorted(returned),
+            "returned_targets": returned_targets,
+        },
     }
-    return {key: values[key] for key in holdout_pass.receipt}
+    keys = holdout_pass.receipt
+    if not units:
+        keys = tuple(key for key in keys if key != "held_unit_cap")
+    return {key: values[key] for key in keys}
+
+
+def _returned_by_cap(
+    cap: HeldUnitCap | None,
+    units: Mapping[str, bool],
+    groups: Mapping[str, str],
+    *,
+    salt: str,
+) -> frozenset[str]:
+    """The held units that ``cap`` returns to training (none without a cap)."""
+
+    if cap is None:
+        return frozenset()
+    held_by_group: dict[str, list[str]] = defaultdict(list)
+    for unit, held in units.items():
+        if held:
+            held_by_group[groups[unit]].append(unit)
+    returned: set[str] = set()
+    for held in held_by_group.values():
+        held.sort(key=lambda unit: (hash_holdout_uniform(unit, salt=salt), unit))
+        returned.update(held[cap.max_held_units :])
+    return frozenset(returned)
 
 
 def train_rows(records: Sequence[Mapping]) -> list[int]:
@@ -572,6 +715,14 @@ def train_rows(records: Sequence[Mapping]) -> list[int]:
 def holdout_rows(records: Sequence[Mapping]) -> list[int]:
     return [
         index for index, record in enumerate(records) if record["role"] == ROLE_HOLDOUT
+    ]
+
+
+def scored_only_rows(records: Sequence[Mapping]) -> list[int]:
+    return [
+        index
+        for index, record in enumerate(records)
+        if record["role"] == ROLE_SCORED_ONLY
     ]
 
 
@@ -629,7 +780,8 @@ def training_target_set(
 ):
     """The TargetSet the calibrator sees: training targets only.
 
-    Held-out targets are never constructed, so they cannot reach the solve.
+    Held-out and scored-only targets are never constructed, so they cannot
+    reach the solve.
     With ``specs`` (the checkpoint's registry specs, row-aligned with
     ``records``) each target keeps its spec's value, period, source,
     metadata and calibration hierarchy, as ``TargetSpec.to_target`` would,
@@ -685,10 +837,12 @@ def training_target_set(
                 hierarchy=spec.hierarchy,
             )
         )
-    held = {records[index]["name"] for index in split.held_rows.tolist()}
+    held = {record["name"] for record in records if record["role"] != ROLE_TRAIN}
     leaked = held & {target.name for target in targets}
     if leaked:
-        raise AssertionError(f"held-out targets reached the calibrator: {leaked}")
+        raise AssertionError(
+            f"held-out or scored-only targets reached the calibrator: {leaked}"
+        )
     return TargetSet(targets)
 
 
@@ -823,13 +977,23 @@ def score_holdout(
     final_weights: np.ndarray,
     cap: float,
     receipt: Mapping | None = None,
+    role: str = ROLE_HOLDOUT,
 ) -> dict:
-    """Held-out rows at the scoring level: calibrated vs design vs pro-rata."""
+    """Rows of one role at the scoring level: calibrated vs design vs pro-rata.
 
+    The held-out rows, or with ``role=ROLE_SCORED_ONLY`` the rows that never
+    train whatever the draw. A row of either role carries its unit key in
+    ``holdout_unit``, which the scores by family read.
+    """
+
+    if role not in (ROLE_HOLDOUT, ROLE_SCORED_ONLY):
+        raise TargetHoldoutError(
+            f"Only held-out and scored-only rows are scored, not {role!r}."
+        )
     rows = [
         row
-        for row in role_split(records).held_rows.tolist()
-        if records[row].get("geography_level") == scoring.level
+        for row, record in enumerate(records)
+        if record["role"] == role and record.get("geography_level") == scoring.level
     ]
     base = {"report_only": True, **dict(receipt or {}), "n_targets": len(rows)}
     if not rows:

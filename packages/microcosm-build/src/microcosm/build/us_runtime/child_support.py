@@ -38,7 +38,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -205,7 +209,7 @@ def derive_us_child_support_from_asec(
 
     received = _strict_nonnegative_source(person, received_source_column)
     expense = _strict_nonnegative_source(person, expense_source_column)
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     result[received_output_column] = received
     result[expense_output_column] = expense
     return result
@@ -268,7 +272,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
             f"method; missing={missing_parameters}, unexpected={unexpected}."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     if predictors != _PREDICTORS:
@@ -376,7 +380,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
             f"US child-support QRF prediction is missing output(s): {missing_outputs}."
         )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     for output in US_CHILD_SUPPORT_OUTPUT_COLUMNS:
         predicted = pd.to_numeric(predictions[output], errors="coerce").to_numpy(
             dtype=np.float64
@@ -499,6 +503,7 @@ def _person_child_support_predictors(frame: Frame) -> pd.DataFrame:
     return predictors
 
 
+@fragmentation_warnings_silenced()
 def with_us_child_support_inputs(
     frame: Frame,
     *,
@@ -529,7 +534,7 @@ def with_us_child_support_inputs(
             f"measured ASEC source column(s): {missing}."
         )
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_role_metadata(person, entity="person"):
         predictors = _person_child_support_predictors(frame)
@@ -553,16 +558,12 @@ def with_us_child_support_inputs(
                 f"US child-support stage output {column!r} does not cover every person."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_CHILD_SUPPORT_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=np.float64)
+            for column in US_CHILD_SUPPORT_OUTPUT_COLUMNS
+        },
     )
 
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import warnings
 from importlib.resources import files
 
 import numpy as np
@@ -71,6 +72,10 @@ from microcosm.build.us_runtime.release_input_coverage import (
 )
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
 from test_support.paths import paths_for
 
 TIME_PERIOD = 2024
@@ -1163,6 +1168,16 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
     # 54 fenced record sets of four other sources, and moves the record-set
     # hash of the Table 1.4 rows.
     (_CHANGES_ROWS, "experiments/us-feed-00151520/anchor_rows.json", None),
+    # microcosm#1731: the district targets add, at the same Chronicle commit,
+    # the district file's AGI classes from $100,000 up (irs_soi) and the ACS
+    # district age and households tables (census_acs), 18,348 rows. Every row
+    # of the feed before stays byte for byte, but the added rows come from two
+    # sources, so the report lists the B4923C rows of both feeds.
+    (
+        _CHANGES_ROWS,
+        "experiments/us-feed-00151520-district-targets/anchor_rows.json",
+        None,
+    ),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.
@@ -2485,3 +2500,20 @@ class TestCellsTool:
             tool._row_values([row, row], "Ohio", 3, "X")
         with pytest.raises(tool.ExtractionError, match="has 3 values, not 8"):
             tool._row_values([row], "Ohio", 8, "X")
+
+
+def test_a_fragmented_person_table_takes_the_stage_without_a_fragmentation_warning():
+    """A person table read from a checkpoint holds one block per column, and
+    the stage adds its columns to a shallow copy of it; pandas' "highly
+    fragmented" warning must not reach the build log."""
+
+    fragmented = with_fragmented_table(
+        _frame([{"NOW_HIPAID": 1}, {}, {"NOW_HIPAID": 1}]), "person"
+    )
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        result = with_us_esi_premium_inputs(fragmented, seed=0, time_period=TIME_PERIOD)
+
+    assert fragmentation_warning_messages(recorded) == []
+    assert EMPLOYER in result.table("person")

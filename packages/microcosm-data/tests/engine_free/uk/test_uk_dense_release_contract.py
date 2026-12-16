@@ -844,6 +844,67 @@ def test_failing_release_blocking_gate_is_rejected(tmp_path: Path) -> None:
     assert "did not pass" in text and "shippable" in text
 
 
+def _local_report_failures(report: dict) -> str:
+    failures: list[str] = []
+    dc._check_uk_dense_gate_report(report, failures=failures)
+    return "\n".join(failures)
+
+
+def _with_waived_failure(report: dict, gate_id: str, **details: object) -> dict:
+    """``report`` with ``gate_id`` failed (its details plus ``details``) and
+    waived in the body and the attestation, as the battery records a waiver,
+    with the attestation's ``gate_outcomes_sha256`` recomputed."""
+    report = json.loads(json.dumps(report))
+    entry = report["gates"][gate_id]
+    entry["status"] = "failed"
+    entry["failures"] = ["seeded miss"]
+    entry["details"].update(details)
+    for record in (report, report["attestation"]):
+        record["waivers"] = {gate_id: ["--allow-x"]}
+    report["attestation"]["gate_outcomes_sha256"] = _canonical_sha256(report["gates"])
+    return report
+
+
+def test_the_local_report_ships_a_waived_failure_its_gate_measured() -> None:
+    report = _with_waived_failure(_local_report(), "uk_local_weight_ratio")
+
+    assert _local_report_failures(report) == ""
+
+    for record in (report, report["attestation"]):
+        del record["waivers"]
+    assert "release-blocking gate 'uk_local_weight_ratio' did not pass" in (
+        _local_report_failures(report)
+    )
+
+
+@pytest.mark.parametrize(
+    "key", ["evaluation_error", "evidence_error", "returned_type", "returned_gate"]
+)
+def test_the_local_report_refuses_a_waived_failure_the_battery_failed_closed(
+    key: str,
+) -> None:
+    report = _with_waived_failure(
+        _local_report(), "uk_local_weight_ratio", **{key: {"type": "RuntimeError"}}
+    )
+
+    text = _local_report_failures(report)
+    assert "release-blocking gate 'uk_local_weight_ratio' did not pass" in text
+    assert f"the battery failed it closed (['{key}'])" in text
+
+
+def test_the_local_report_checks_its_run_policy() -> None:
+    report = _local_report()
+    report["conditions"] = {"exact_k": "yes"}
+    report["waivers"] = {"uk_local_weight_ratio": []}
+    report["attestation"]["waivers"] = {"uk_local_weight_ratio": ["--allow-x"]}
+
+    text = _local_report_failures(report)
+    assert "conditions must map non-empty condition names to booleans" in text
+    assert "must be a non-empty list of non-empty flags or reasons" in text
+    assert "attestation.conditions must equal the report body's conditions" in text
+    assert "attestation.waivers must equal the report body's waivers" in text
+
+
 def test_dev_posture_report_is_rejected(tmp_path: Path) -> None:
     text = _failures(
         write_dense_bundle(tmp_path, report=_local_report(release_candidate=False))

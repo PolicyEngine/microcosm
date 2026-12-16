@@ -59,7 +59,7 @@ def test_official_hmrc_sources_and_sampling_weights_remain_bound():
     artifacts = {artifact["role"]: artifact for artifact in stage["artifacts"]}
     assert (
         artifacts["qrf_donor"]["sha256"]
-        == "5ef829461060c91a2a47be59ad541d9b519fc3976d66ca80d4920f711bb96f66"
+        == "89593e8b0907b7c8341cee389eae60ce54d9048e12f65991b6410bd25c06c954"
     )
     assert (
         artifacts["published_fact_surface"]["sha256"]

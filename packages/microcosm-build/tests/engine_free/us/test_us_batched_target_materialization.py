@@ -3,7 +3,101 @@
 # ruff: noqa: F403, F405
 import dataclasses
 
+from test_support.microcosm_build import us_batched_target_materialization as helpers
 from test_support.microcosm_build.us_batched_target_materialization import *
+
+
+def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    # Unit 11 shares a household with non-filer 10. The engine owns the
+    # filing decision, including credit and voluntary filing below threshold.
+    required, credit, voluntary = 11, 20, 30
+    frame = frame.with_columns(
+        "tax_unit",
+        would_file_taxes_voluntarily=frame.table("tax_unit")["tax_unit_id"].eq(
+            voluntary
+        ),
+    )
+
+    def record_value(variable, record_id):
+        if variable == "files_return_for_aca_ptc":
+            return record_id in (required, credit, voluntary)
+        if variable == "adjusted_gross_income":
+            return record_id * 1_000.0
+        return _record_value(variable, record_id)
+
+    monkeypatch.setattr(helpers, "_record_value", record_value)
+    targets = (
+        _soi("returns", "count"),
+        _soi("under_20k", "count", agi_upper_bound="20000"),
+        _soi("single", "count", filing_status="Single"),
+        _soi("agi", "adjusted_gross_income"),
+    )
+
+    def materialize(batch_size):
+        ledger = _install_fake_engine(builder, monkeypatch, reform_specs=())
+        result, rows, _, _ = builder._materialize_target_frame_and_rows(
+            frame, targets, maximum_microsim_batch_size=batch_size
+        )
+        return _household_with_target_rows(result, rows), ledger
+
+    whole, whole_ledger = materialize(None)
+    np.testing.assert_array_equal(whole["returns"], [1, 1, 1, 0, 0])
+    np.testing.assert_array_equal(whole["under_20k"], [1, 0, 0, 0, 0])
+    np.testing.assert_array_equal(whole["single"], [1, 0, 0, 0, 0])
+    np.testing.assert_array_equal(whole["agi"], [11_000, 20_000, 30_000, 0, 0])
+    batched, batch_ledger = materialize(2)
+    pd.testing.assert_frame_equal(batched, whole, check_exact=True)
+    for simulation in whole_ledger.simulations + batch_ledger.simulations:
+        assert simulation.known["files_return_for_aca_ptc"] == [str(builder.PERIOD)]
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["files_return_for_aca_ptc", "would_file_taxes_voluntarily", *helpers.ACA_INPUTS],
+)
+def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    if missing == "files_return_for_aca_ptc":
+        monkeypatch.delitem(_VARIABLE_ENTITIES, missing)
+    else:
+        frame = frame.replace_tables(
+            tax_unit=frame.table("tax_unit").drop(columns=missing)
+        )
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
+        builder._materialize_target_frame_and_rows(frame, (_soi("returns", "count"),))
+
+
+def test_soi_filers_read_a_file_built_before_the_aca_price_response(
+    monkeypatch,
+) -> None:
+    """Certification scores the national release's current build, which can
+    predate the price response: with none of its inputs, the engine reads the
+    stored take-up flag. The check names the columns the take-up stage writes."""
+    from microcosm.build.us_runtime.aca_take_up import (
+        US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+    )
+    from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
+
+    assert ACA_PRICE_RESPONSE_INPUTS == US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    older = frame.replace_tables(
+        tax_unit=frame.table("tax_unit").drop(columns=[*ACA_PRICE_RESPONSE_INPUTS])
+    )
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    target = _soi("returns", "count")
+    now, before = (
+        _household_with_target_rows(
+            *builder._materialize_target_frame_and_rows(one, (target,))[:2]
+        )[target.measure]
+        for one in (frame, older)
+    )
+    assert now.gt(0).any()
+    pd.testing.assert_series_equal(now, before)
 
 
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 0])
@@ -30,10 +124,8 @@ def test_batched_base_simulation_matches_unbatched_target_frame(
     for spec in _TARGETS:
         assert unbatched_household[spec.measure].to_numpy().any(), spec.measure
 
-    assert batched_rows.names == unbatched_rows.names
-    np.testing.assert_array_equal(
-        batched_rows.household_ids, unbatched_rows.household_ids
-    )
+    assert batched_rows.row_names == unbatched_rows.row_names
+    np.testing.assert_array_equal(batched_rows.record_ids, unbatched_rows.record_ids)
     for part in ("indptr", "indices", "data"):
         assert (
             getattr(batched_rows.matrix, part).tobytes()
@@ -638,6 +730,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         target_frame_checkpoint_build_commit="a" * 40,
         maximum_microsim_batch_size=2,
     )
+    assert compilation["materializer_version"] == identity["materializer_version"]
     assert compilation["target_frame_checkpoint"]["status"] == "miss_written"
     receipt = compilation["target_materialization_batching"]
     assert receipt["batches"] == 3
@@ -650,6 +743,9 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         target_frame_checkpoint_identity=identity,
         target_frame_checkpoint_build_commit="b" * 40,
         maximum_microsim_batch_size=2,
+    )
+    assert (
+        reloaded_compilation["materializer_version"] == identity["materializer_version"]
     )
     checkpoint = reloaded_compilation["target_frame_checkpoint"]
     assert checkpoint["status"] == "hit"
@@ -695,8 +791,8 @@ def _load_through_cache(builder, frame, path, identity, commit):
 
 
 def _assert_same_rows(rows, expected) -> None:
-    assert rows.names == expected.names
-    assert rows.household_ids.tobytes() == expected.household_ids.tobytes()
+    assert rows.row_names == expected.row_names
+    assert rows.record_ids.tobytes() == expected.record_ids.tobytes()
     for attribute in ("data", "indices", "indptr"):
         assert getattr(rows.matrix, attribute).tobytes() == (
             getattr(expected.matrix, attribute).tobytes()
@@ -769,7 +865,7 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
     }
     for target_frame, target_rows in ((miss_frame, miss_rows), (hit_frame, hit_rows)):
         from_rows = build_constraint_matrix_from_rows(
-            target_frame, targets, builder._stored_target_rows(target_rows)
+            target_frame, targets, target_rows
         )
         assert from_rows.names == from_columns.names
         assert [(skip.target.name, skip.reason) for skip in from_rows.skipped] == [
@@ -1109,6 +1205,114 @@ def test_refusal_reads_a_value_held_only_on_baseline() -> None:
         )
 
 
+# microcosm#1228: pinned inputs in household 4 (tax units 40 = persons 7 and
+# 8, 41 = person 9, 42 = person 10). Spouses 7 and 8 net to a Schedule C
+# loss; person 10's business is an SSTB, so all of it sits outside
+# self_employment_income; tax unit 40's only rental is Form 4835 farm rent.
+_NET_INCOME_LESS_LOSS_PINS = {
+    ("total_self_employment_income", 7): 300.0,
+    ("total_self_employment_income", 8): -500.0,
+    ("total_self_employment_income", 9): 0.0,
+    ("total_self_employment_income", 10): 150.0,
+    ("self_employment_income", 10): 0.0,
+    ("rental_income", 7): 0.0,
+    ("rental_income", 8): 0.0,
+    ("rental_income", 9): -100.0,
+    ("rental_income", 10): 0.0,
+    ("farm_rent_income", 7): 400.0,
+    ("farm_rent_income", 8): 0.0,
+    ("farm_rent_income", 9): 0.0,
+    ("farm_rent_income", 10): 0.0,
+    ("tax_unit_partnership_s_corp_income", 40): -50.0,
+    ("tax_unit_partnership_s_corp_income", 41): 0.0,
+    ("tax_unit_partnership_s_corp_income", 42): 75.0,
+}
+
+
+def test_net_income_less_loss_rows_materialize_signed_totals_and_nonzero_counts(
+    monkeypatch,
+) -> None:
+    """End to end through the SOI slice (microcosm#1228): each signed concept
+    sums its tax-unit total and counts the units with a nonzero total, after
+    the persons of a unit net; business reads every Schedule C, SSTB
+    included; line-26 rental leaves out farm rent, which only the Table 1.4
+    leg carries. Hand-computed for household 4."""
+
+    import test_support.microcosm_build.us_batched_target_materialization as harness
+    from microcosm.build.us_runtime.fiscal_targets import SOI_VARIABLE_MAP
+
+    real_record_value = harness._record_value
+
+    def record_value(variable, record_id):
+        pinned = _NET_INCOME_LESS_LOSS_PINS.get((variable, int(record_id)))
+        return real_record_value(variable, record_id) if pinned is None else pinned
+
+    monkeypatch.setattr(harness, "_record_value", record_value)
+    for variable, entity in (
+        ("total_self_employment_income", "person"),
+        ("self_employment_income", "person"),
+        ("tax_unit_partnership_s_corp_income", "tax_unit"),
+    ):
+        monkeypatch.setitem(harness._VARIABLE_ENTITIES, variable, entity)
+    builder = _load_builder_module()
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    concepts = (
+        "business_net_income_less_loss",
+        "business_net_profits",
+        "business_net_losses",
+        "partnership_and_s_corp_net_income_less_loss",
+        "rent_and_royalty_net_income_less_loss",
+        "rent_and_royalty_net_income",
+    )
+    # The fake engine installs a reduced map; add the real bindings of the
+    # concepts under test.
+    monkeypatch.setattr(
+        builder,
+        "SOI_VARIABLE_MAP",
+        {
+            **builder.SOI_VARIABLE_MAP,
+            **{concept: SOI_VARIABLE_MAP[concept] for concept in concepts},
+        },
+    )
+    specs = tuple(
+        spec
+        for concept in concepts
+        for spec in (
+            _soi(f"{concept}_amount", concept),
+            _soi(f"{concept}_returns", concept, measure_mode="indicator_sum"),
+        )
+    )
+
+    target_frame, target_rows, _, compilation = (
+        builder._materialize_target_frame_and_rows(
+            _nested_frame(), specs, maximum_microsim_batch_size=None
+        )
+    )
+    assert compilation["dropped_target_names"] == []
+    household = (
+        _household_with_target_rows(target_frame, target_rows)
+        .set_index("household_id")
+        .loc[4]
+    )
+
+    # Business: units 40 (300 - 500 = -200), 41 (0), 42 (SSTB-only 150).
+    assert household["business_net_income_less_loss_amount"] == -50.0
+    assert household["business_net_income_less_loss_returns"] == 2.0
+    assert household["business_net_profits_amount"] == 150.0
+    assert household["business_net_profits_returns"] == 1.0
+    assert household["business_net_losses_amount"] == 200.0
+    assert household["business_net_losses_returns"] == 1.0
+    # Partnership/S-corp: units 40 (-50), 41 (0), 42 (75).
+    assert household["partnership_and_s_corp_net_income_less_loss_amount"] == 25.0
+    assert household["partnership_and_s_corp_net_income_less_loss_returns"] == 2.0
+    # Line 26 rental: unit 40's farm rent does not count; unit 41 is a loss.
+    assert household["rent_and_royalty_net_income_less_loss_amount"] == -100.0
+    assert household["rent_and_royalty_net_income_less_loss_returns"] == 1.0
+    # The Table 1.4 leg includes farm rent and takes the positive part.
+    assert household["rent_and_royalty_net_income_amount"] == 400.0
+    assert household["rent_and_royalty_net_income_returns"] == 1.0
+
+
 # ---------------------------------------------------------------------------
 # Target values as float64 sparse rows (decision 1.1 · 3)
 # ---------------------------------------------------------------------------
@@ -1148,7 +1352,7 @@ def test_target_compilation_adds_no_household_column(monkeypatch, batch_size) ->
     )
 
     assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(
-        target_rows.names
+        target_rows.row_names
     )
     for entity in frame.entities:
         pd.testing.assert_frame_equal(
@@ -1177,8 +1381,8 @@ def test_target_rows_hold_every_computed_column_without_its_zeros(
     names = tuple(columns)
     assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(names)
     assert names[-1] == "jct_mock_credit"
-    assert target_rows.names == names
-    np.testing.assert_array_equal(target_rows.household_ids, household_ids)
+    assert target_rows.row_names == names
+    np.testing.assert_array_equal(target_rows.record_ids, household_ids)
     matrix = target_rows.matrix
     assert matrix.shape == (len(names), len(household_ids))
     assert matrix.data.dtype == np.float64
@@ -1202,8 +1406,8 @@ def test_target_rows_give_the_kernels_constraint_matrix(
     calibration kernel compiles from the computed columns: the same values,
     column indices and row offsets, bit for bit."""
 
-    from microcosm.build.us_runtime.target_rows import constraint_matrix_for_targets
     from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target_rows import constraint_matrix_for_targets
 
     builder = _load_builder_module()
     target_frame, target_rows, registry, _, computed = _materialize_recording_columns(
@@ -1285,7 +1489,7 @@ def test_rows_from_the_computed_columns_equal_the_rows_built_while_materializing
     """The computed columns, laid side by side, give the same rows as target
     compilation built batch by batch."""
 
-    from microcosm.build.us_runtime.target_rows import (
+    from microcosm.calibrate.target_rows import (
         target_rows_from_household_columns,
     )
 
@@ -1296,12 +1500,12 @@ def test_rows_from_the_computed_columns_equal_the_rows_built_while_materializing
 
     from_columns = target_rows_from_household_columns(
         computed.column_target_frame(target_frame).table("household"),
-        target_rows.names,
+        target_rows.row_names,
     )
 
-    assert "jct_mock_credit" in target_rows.names
-    assert from_columns.names == target_rows.names
-    np.testing.assert_array_equal(from_columns.household_ids, target_rows.household_ids)
+    assert "jct_mock_credit" in target_rows.row_names
+    assert from_columns.row_names == target_rows.row_names
+    np.testing.assert_array_equal(from_columns.record_ids, target_rows.record_ids)
     assert from_columns.matrix.indptr.tobytes() == target_rows.matrix.indptr.tobytes()
     assert from_columns.matrix.indices.tobytes() == target_rows.matrix.indices.tobytes()
     assert from_columns.matrix.data.tobytes() == target_rows.matrix.data.tobytes()

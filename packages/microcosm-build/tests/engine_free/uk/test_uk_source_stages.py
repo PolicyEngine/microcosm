@@ -155,6 +155,10 @@ UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES = [
 PENSION_CREDIT_TAKE_UP_STAGE_NAMES = [
     "pension_credit_take_up",
 ]
+# microcosm#2040: the TV licence draw reads the redrawn Pension Credit claims.
+TV_LICENCE_HOLDING_STAGE_NAMES = [
+    "tv_licence_holding",
+]
 CHILD_BENEFIT_TAKE_UP_STAGE_NAMES = [
     "child_benefit_take_up",
 ]
@@ -221,6 +225,7 @@ UK_SOURCE_STAGE_NAMES = [
     *UC_TAKE_UP_STAGE_NAMES,
     *UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES,
     *PENSION_CREDIT_TAKE_UP_STAGE_NAMES,
+    *TV_LICENCE_HOLDING_STAGE_NAMES,
     *CHILD_BENEFIT_TAKE_UP_STAGE_NAMES,
     *E9_STAGE_NAMES,
     *E8_STAGE_NAMES,
@@ -323,6 +328,7 @@ class TestUKSourceStagesManifest:
             *UC_TAKE_UP_STAGE_NAMES,
             *UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES,
             *PENSION_CREDIT_TAKE_UP_STAGE_NAMES,
+            *TV_LICENCE_HOLDING_STAGE_NAMES,
             *CHILD_BENEFIT_TAKE_UP_STAGE_NAMES,
             *E9_STAGE_NAMES,
         ]
@@ -509,6 +515,7 @@ class TestUKSourceStagesManifest:
                     "uc_take_up": _identity,
                     "uc_legacy_closure_take_up": _identity,
                     "pension_credit_take_up": _identity,
+                    "tv_licence_holding": _identity,
                     "child_benefit_take_up": _identity,
                     "carers_allowance_take_up": _identity,
                     "uc_deduction_attributes": _identity,
@@ -939,9 +946,9 @@ class TestE3ManifestLockstep:
             "assign_period_constant",
             "assign_binary_from_rate",
         ]
+        # The first-home and property-purchase flags; the TV licence inputs
+        # are tv_licence_holding's (microcosm#2040).
         assert [op.kind for op in stages["frs_household_draws"].operations] == [
-            "assign_binary_from_rate",
-            "assign_binary_from_rate",
             "assign_binary_from_rate",
             "assign_binary_from_rate",
             # The stored Warm Home Discount receipt draw (microcosm#1815).
@@ -995,7 +1002,8 @@ class TestE3ManifestLockstep:
             "materialize_rules_engine_predictors",
             "draw_budget_and_mix",
             "support_clip",
-            "impute_prepayment_meter",
+            "impute_lcfs_flag",
+            "impute_lcfs_flag",
             "iterative_proportional_fit",
             "price_domestic_energy",
             "price_bus_journeys",
@@ -1239,6 +1247,9 @@ class TestE3ManifestLockstep:
             *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
             "has_fuel_consumption",
             "uses_energy_prepayment_meter",
+            # The licence gate's probability, which tv_licence_holding draws
+            # the TV licence inputs from (microcosm#2040).
+            "tv_licence_holding_probability",
             "electricity_kwh",
             "gas_kwh",
             *UK_LCFS_EXCISE_DECLARED_OUTPUTS,
@@ -1301,11 +1312,17 @@ class TestE3ManifestLockstep:
             "extended_childcare_age_1_usage",
             "marriage_allowance",
             "apprentice_stock_19_to_24",
-            "tv_ownership_rate",
-            "tv_licence_evasion_rate",
             "first_time_buyer_rate",
             "property_purchase_rate",
         ]
+        # The TV licence rates level the LCFS licence gate after Pension
+        # Credit take-up instead of drawing two independent flags here
+        # (microcosm#2040).
+        assert [
+            (op.parameters["required_rate_key"], op.parameters["evasion_rate_key"])
+            for op in stages["tv_licence_holding"].operations
+            if op.kind == "level_tv_licence_holding"
+        ] == [("tv_licence_required_rate", "tv_licence_evasion_rate")]
         scp_bands = stages["frs_person_draws"].operations[1].parameters["bands"]
         assert [band["rate_key"] for band in scp_bands] == [
             "scp_under_6",
@@ -1407,8 +1424,9 @@ class TestE3ManifestLockstep:
             "price_domestic_energy": 0,
             # The road-fuel incidence redraw (microcosm#1113).
             "redraw_zero_road_fuel": 0,
-            # The prepayment-meter flag (microcosm#1110).
-            "impute_prepayment_meter": 0,
+            # The prepayment-meter and TV licence flags (microcosm#1110,
+            # microcosm#2040).
+            "impute_lcfs_flag": 0,
             # The gambling participation top-up (microcosm#1359).
             "top_up_gambling_participation": 0,
             # The vehicle excise duty inputs' car draws (microcosm#1095 B3).
@@ -1417,6 +1435,16 @@ class TestE3ManifestLockstep:
         assert stages["etb_vat"].operations[3].parameters["seed"] == 0
         assert stages["etb_vat"].operations[3].parameters["salt"] == "etb_vat"
         assert stages["etb_services"].operations[3].parameters["seed"] == 0
+        # The TV licence draw keeps the LCFS licence step's streams, and that
+        # step, which now stores its gate's probability, declares no salt of
+        # its own (microcosm#2040).
+        level = stages["tv_licence_holding"].operations[1].parameters
+        assert (level["seed"], level["salt"]) == (0, "lcfs_tv_licence")
+        assert [
+            op.parameters.get("salt")
+            for op in stages["lcfs_consumption"].operations
+            if op.kind == "impute_lcfs_flag"
+        ] == ["lcfs_prepayment_meter", None]
 
     def test_e7_declared_seed_lockstep(self) -> None:
         spec = load_country_spec("uk")

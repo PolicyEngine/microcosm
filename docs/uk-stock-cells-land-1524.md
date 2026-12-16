@@ -26,7 +26,8 @@ The digests chain: the structure block records the value block's digest, the
 rollups record both, and the provenance records all four. The structure
 block, the rollups and the provenance never feed the solve
 (`solve_scope.UK_POST_SOLVE_RESOURCES`); the value block does, since the
-frame's home values will be read from it.
+frame's England and Wales home values are read from it (method v3 of the area
+home values, [uk-home-value-key-1521.md](uk-home-value-key-1521.md)).
 
 ## Inputs
 
@@ -432,3 +433,12 @@ does not select.
 `--check` rebuilds and fails if a committed resource differs; the build date
 alone is not a difference. A full build takes about 12 minutes and peaks near
 12 GiB of memory.
+
+## Each household's main home
+
+The [household land overlay](uk-household-land-overlay-1521.md) gives each
+owner in England and Wales that G8 reads at its cell the cell's land per home,
+capped at a share of its home's value. Its variants are the cell's land share
+× the home's value, and the share at the home's value decile, read at G8's
+point. Other eligible owners receive a regional share. The overlay note
+describes the checks and the remaining dense build work.

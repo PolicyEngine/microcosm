@@ -138,12 +138,39 @@ def _district(name, value, unit, district, parent) -> TargetSpec:
     )
 
 
-def _surface(module):
+def _ssa_rows(state: str, recipients: float, payments: float) -> list[TargetSpec]:
+    """SSA's two state SSI rows, with the metadata the compile gives them."""
+
+    area = f"ssa_supplement.cy2024.ssi_{{}}.by_area_category.s{state}_total"
+    return [
+        _ledger(
+            f"{area.format('recipients')}.recipient_count",
+            "ssa",
+            recipients,
+            "count",
+            state,
+            target_role="ssi_recipients",
+            base_variable="ssi",
+        ),
+        _ledger(
+            f"{area.format('payments')}.payment_amount",
+            "ssa",
+            payments,
+            "usd",
+            state,
+            target_role="ssi_state_payments",
+            base_variable="ssi",
+        ),
+    ]
+
+
+def _surface(module, *, with_ssa: bool = False):
     """Specs, roles and a CSR matrix shaped like the release's checkpoint.
 
     Each row's measure is the household's design-weighted share of a
     geography, so every value sits within a factor of two of its design
-    estimate and the solve is well posed.
+    estimate and the solve is well posed. ``with_ssa`` adds California's
+    two SSA state SSI rows (microcosm#1973).
     """
 
     states = np.asarray([state for _id, state, _cd in _HOUSEHOLDS])
@@ -224,6 +251,12 @@ def _surface(module):
             in_district("3602"),
         ),
     ]
+    if with_ssa:
+        recipients, payments = _ssa_rows("06", 2.2, 9.0e3)
+        rows += [
+            (recipients, in_state("06") * 0.5),
+            (payments, in_state("06") * 2.0e3),
+        ]
     admin_specs = [spec for spec, _row in rows]
     population_names = [
         "pop_state_06", "pop_state_24", "pop_state_36",
@@ -293,10 +326,19 @@ def _load_release_tool_tests():
 
 @pytest.fixture
 def calibrate_run(monkeypatch, tmp_path):
+    return _calibrate_run(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def calibrate_run_with_ssa(monkeypatch, tmp_path):
+    return _calibrate_run(monkeypatch, tmp_path, with_ssa=True)
+
+
+def _calibrate_run(monkeypatch, tmp_path, *, with_ssa: bool = False):
     """Run ``do_calibrate`` on the fixture; record every ``calibrate`` call."""
 
     module = _load_tool_module()
-    registry, records, matrix, design = _surface(module)
+    registry, records, matrix, design = _surface(module, with_ssa=with_ssa)
     frame = _nested_frame()
     identity = {"staging_sha256": "s", "target_roles_sha256": "r"}
     monkeypatch.setattr(module, "_verify_run_identity", lambda args: identity)
@@ -444,6 +486,48 @@ def test_a_family_multiplier_reaches_calibrate_and_the_stamp(calibrate_run) -> N
     assert summary["target_loss"]["family_multipliers"] == {"usda_snap": 4.0}
     with pytest.raises(SystemExit, match="'ssa' matches no compiled target"):
         calibrate_run.run(target_family_loss_multipliers={"ssa": 2.0})
+
+
+def test_the_ssa_state_rows_take_the_national_basis_each_its_own_group() -> None:
+    """microcosm#1973: SSA's state SSI rows classify as the national release
+    classifies them, recipients as counts and payments as amounts, and each
+    state row is its own concept budget."""
+
+    specs = [*_ssa_rows("06", 1.2e6, 1.1e10), *_ssa_rows("36", 6.4e5, 5.6e9)]
+    bases = [lw.acs_local_target_value_basis(spec) for spec in specs]
+    assert bases == [lw.fiscal_target_value_basis(spec) for spec in specs]
+    assert bases == ["count", "amount", "count", "amount"]
+    keys = [lw.acs_local_target_concept_budget_key(spec) for spec in specs]
+    assert len(set(keys)) == len(specs)
+    weights = lw.us_acs_local_target_loss_weights(specs)
+    assert np.all(np.isfinite(weights)) and np.all(weights > 0)
+
+
+def test_an_ssa_multiplier_reaches_calibrate_on_the_same_checkpoint(
+    calibrate_run_with_ssa,
+) -> None:
+    """microcosm#1973: with SSA rows in the checkpoint,
+    ``--target-family-loss-multiplier ssa=<value>`` weights them when
+    calibrate runs again on the same materialization, and the stamp says so."""
+
+    run = calibrate_run_with_ssa
+    plain = run.run()
+    train = _train_specs(run)
+    ssa = np.asarray([spec.family == "ssa" for spec in train])
+    assert ssa.sum() == 2
+    base = lw.us_acs_local_target_loss_weights(train)
+    assert np.array_equal(plain[0]["target_loss_weights"], base)
+
+    boosted = run.run(target_family_loss_multipliers={"ssa": 3.0})[0][
+        "target_loss_weights"
+    ]
+    ratio = boosted / base
+    assert ratio[ssa] == pytest.approx(3.0 * ratio[~ssa][0], rel=1e-12)
+    summary = json.loads((run.path / "calibration_summary.json").read_text())
+    assert summary["target_loss"]["family_multipliers"] == {"ssa": 3.0}
+    assert summary["solver_settings"]["target_loss"]["family_multipliers"] == {
+        "ssa": 3.0
+    }
 
 
 def test_resume_refuses_weights_from_another_loss_weighting(calibrate_run) -> None:
