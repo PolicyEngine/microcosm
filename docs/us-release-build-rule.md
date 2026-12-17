@@ -783,7 +783,10 @@ The reform-coverage smoke, reform validation and demographics score the written
 release H5 through one household-batched scorer
 (`_HouseholdBatchedPostExportScorer` in
 `tools/build_us_fiscal_refresh_release.py`, microcosm#956). Each used to build
-one Microsimulation over the whole file.
+one Microsimulation over the whole file. All three record and do not gate: a
+smoke probe below its floor is listed in `reform_coverage_smoke.json`, and
+certification goes on (microcosm#2088). An error while any of them scores still
+stops certification.
 
 - The scorer loads the written H5 once, binds its SHA-256, and refuses to let
   the release manifest pin different bytes.

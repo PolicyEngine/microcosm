@@ -983,6 +983,10 @@ def export_input_mass_check(
     With no ``--export-input-mass-reference-h5`` the release compares the
     export with the staged frame itself. At base weights that drift is
     identically zero, so the check is SKIPPED and reports only the register.
+
+    Pass the totals on the gate's terms (each summed column as its sum, on
+    both sides). The details then copy the gate's ``*_counts`` entries, which
+    name the columns a row's mass measures.
     """
 
     exclusions = dict(reviewed_exclusions)
@@ -1158,6 +1162,13 @@ def export_input_mass_check(
                 "unused_reviewed_exclusions": list(
                     gate_details.get("unused_reviewed_exclusions", ())
                 ),
+            },
+            # A row whose mass measures more than one column (a sum, Schedule E
+            # line 32, pensions) is named here, as in the gate's details.
+            **{
+                str(key): list(value)
+                for key, value in gate_details.items()
+                if str(key).endswith("_counts")
             },
         },
     )
@@ -1671,11 +1682,6 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
     (
         "post_export_scoring_plan",
         "is built from the solved result's in-sample estimates",
-    ),
-    (
-        "reform_coverage_smoke",
-        "post-export: scores the written H5 with an engine "
-        "(tools/preflight_us_release_gates.py check 4 previews probe support)",
     ),
     (
         "stale_count_calibrated_take_up",
