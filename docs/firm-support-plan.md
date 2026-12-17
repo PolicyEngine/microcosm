@@ -501,6 +501,15 @@ other line passes. The share of private firms with a paybill above their turnove
 falls from 29% to 12%, and is still 77% at 1,000 or more staff. Later steps start
 from T5-ph and use neither flag.
 
+Tier 2 step T10p-2 (microcosm#2091, post hoc, one attempt) keeps T10p's rule but
+sets the count miss to zero for each legal status whenever its next division is
+in a different ONS Table 12 industry group. A group's band counts then move by at
+most one row's weight unless a cut is forced by an empty band or by cuts that
+cannot cross. In that case the 2-row-weight line can still fail, and made-up
+examples do fail. A stop fires if the running miss passes its proved bound. The
+build uses the new rule; T10p's rule stays reachable through a function argument
+for tests. Pre-registration: `tier2-T10p2-preregistration.md`. Result: pending.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

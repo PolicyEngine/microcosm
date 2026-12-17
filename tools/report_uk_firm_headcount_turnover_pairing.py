@@ -1,18 +1,23 @@
-"""Tier 2 step T10p: seal, build and judge the headcount-to-turnover match.
+"""Tier 2 step T10p-2: seal, build and judge the headcount-to-turnover match
+with the count carry reset per industry group.
 
 Two opt-in flags are tested together on T5-ph's ``step`` (the reference, never
 rebuilt): ``headcount_turnover_pairing`` and ``profit_net_of_rd_credit``. Every
-threshold is the pre-registration's (``tier2-T10p-preregistration.md``); nothing
-here is fitted, and no seed, strength or draw is retried.
+threshold is the pre-registration's (``tier2-T10p2-preregistration.md``, which
+keeps T10p's lines); nothing here is fitted, and no seed, strength or draw is
+retried. One attempt.
 
 Modes:
 
 - ``--stage0``: no build. Re-derives the reference's headcount consumers from
-  its own table (a stop if they differ), then computes the matching alone, the
-  repair alone and both, and seals the rows and lines expected from the builds.
-  Strength 0.90 is arithmetic for the report only.
+  its own table (a stop if they differ), then P15 (T10p's rule, the reset off,
+  gives T10p's built headcounts) before any T10p-2 figure, then computes the
+  matching alone, the repair alone and both, and seals the rows and lines
+  expected from the builds. Strength 0.90 is arithmetic for the report only.
 - ``--builds``: three thinned builds, one at a time, at the sealed commit, then
   the report.
+- ``--p16``: one thinned seed 42 build at the sealed commit with both flags
+  off; it must equal T5-ph's ``step`` byte for byte (P16).
 - ``--report-only``: the report on existing builds.
 
 Exit codes: 0 done; 2 a stop or a failed condition (not judged).
@@ -47,9 +52,10 @@ from microcosm.build.uk_runtime.firm_headcount import (
     uk_firm_employees,
 )
 from microcosm.build.uk_runtime.firm_headcount_turnover_pairing import (
-    UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS,
     UK_FIRM_PAIRING_STRENGTH,
+    UK_FIRM_T10P2_LABELS,
     uk_firm_headcount_turnover_pairing_assignment,
+    uk_firm_pairing_edges,
 )
 from microcosm.build.uk_runtime.firm_pay_by_size import uk_firm_pay_by_size_factors
 from microcosm.build.uk_runtime.firm_pay_distribution import (
@@ -84,12 +90,12 @@ from report_uk_firm_tax_totals_fit import (  # noqa: E402
 BASE_COMMIT = "59a9c4668"
 SEEDS = (42, 43, 44)
 TOL = 1e-9
-STEM = "tier2-T10p"
+STEM = "tier2-T10p2"
 PAIRING_FLAG = "headcount_turnover_pairing"
 PROFIT_FLAG = "profit_net_of_rd_credit"
 PAIRING_KEY = "uk_firm_headcount_turnover_pairing"
 PROFIT_KEY = "uk_firm_profit_net_of_rd_credit"
-LABELS = (*UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS, UK_FIRM_PROFIT_NET_LABEL)
+LABELS = (*UK_FIRM_T10P2_LABELS, UK_FIRM_PROFIT_NET_LABEL)
 REPORT_ONLY_STRENGTH = 0.90
 
 # --- pins ---------------------------------------------------------------------
@@ -123,6 +129,12 @@ BEFORE_T5_PINS = {
         "0d324ef69a0b5cab5e2901558d6213e4d47b60816805c41ad30f534c0b116658",
         "63bfa95bfc1de4657555e3ee924b00f69e51664c8e0d2e01e1d539fd24cb38f6",
     ),
+}
+#: T10p's built tables (``tier2-T10p-provenance.json``): P15.
+T10P_PINS = {
+    42: "ed61daff105f5ccfff9188e015f8380228e1047767d7d5231c5f9798f84ae516",
+    43: "e71d7f44dd7f60b4d6ce028654b73e4008b15f445936b56590dad9f72ff91992",
+    44: "bce390931f622126a2f5233e3d2059a18495c622e427d1b598151417c1139374",
 }
 T5PH_RESULTS_SHA256 = "5e73f26180135672837863a5902809da8022a5dbf9e0048533f7012225fbd796"
 BPE_SIZE_BANDS_SHA256 = (
@@ -229,6 +241,7 @@ HEADCOUNT_MAY_DIFFER = {
 SRC = "packages/microcosm-build/src/microcosm/build/uk_runtime"
 TESTS = "packages/microcosm-build/tests/engine_free/uk"
 CHANGELOG = "changelog.d/1705-uk-firm-headcount-turnover-pairing.added.md"
+CHANGELOG_T10P2 = "changelog.d/2091-uk-firm-headcount-pairing-group-reset.changed.md"
 PLAN = "docs/firm-support-plan.md"
 INSERT_ONLY = (f"{SRC}/firm_build.py", "tools/build_uk_firms.py", PLAN)
 NEW_FILES = (
@@ -238,6 +251,7 @@ NEW_FILES = (
     f"{TESTS}/test_uk_firm_profit_net_of_rd_credit.py",
     "tools/report_uk_firm_headcount_turnover_pairing.py",
     CHANGELOG,
+    CHANGELOG_T10P2,
 )
 
 _w = t5._w
@@ -479,7 +493,14 @@ def turnover_per_employee(
         model = math.fsum((w * turnover)[m]) / math.fsum((w * staff)[m])
         official = float(bpe.loc[list(rows), "turnover_million"].sum()) * 1e6
         official /= float(bpe.loc[list(rows), "employees_thousand"].sum()) * 1e3
-        out[name] = {"model": model, "bpe": official, "ratio": model / official}
+        model_total = math.fsum((w * turnover)[m])
+        official_total = float(bpe.loc[list(rows), "turnover_million"].sum()) * 1e6
+        out[name] = {
+            "model": model,
+            "bpe": official,
+            "ratio": model / official,
+            "turnover / BPE": model_total / official_total,
+        }
     return out
 
 
@@ -554,6 +575,106 @@ def table_12_cells(
     }
 
 
+def group_carry_check(
+    ref: pd.DataFrame,
+    step: pd.DataFrame,
+    record: dict[str, Any],
+    groups: list[str],
+    cells: dict[str, Any],
+) -> dict[str, Any]:
+    """P6: M at the end of each group, for every status and rule edge, worked
+    out again from ``ref`` and ``step`` without the module, against the
+    receipt (1e-9 relative to the status's weight in the group); and each L3
+    cell's miss against M at its upper ONS edge less M at its lower one."""
+
+    group_of = industry_group_divisions(groups)
+    mine, w = private(ref), _w(ref)
+    status = _status(ref)
+    group = ref["firm_sic_division"].astype(int).map(group_of).to_numpy()
+    old, new = ref[EMPLOYMENT].to_numpy(), step[EMPLOYMENT].to_numpy()
+    carry = record["group_carry"]
+    worst, worst_l3, missing = 0.0, 0.0, []
+    seen = set()
+    for code in (1, 2, 3, 4):
+        for g in dict.fromkeys(group[mine & (status == code)]):
+            m = mine & (status == code) & (group == g)
+            scale = max(math.fsum(w[m]), 1.0)
+            got = carry.get(str(code), {}).get(str(g))
+            if got is None:
+                missing.append(f"{code}|{g}")
+                continue
+            seen.add(f"{code}|{g}")
+            at = {}
+            for edge in uk_firm_pairing_edges(code):
+                mine_m = math.fsum(w[m & (new <= edge)]) - math.fsum(
+                    w[m & (old <= edge)]
+                )
+                at[int(edge)] = mine_m
+                theirs = got["edges"][str(int(edge))]["miss"]
+                worst = max(worst, abs(mine_m - theirs) / scale)
+            lows = (None, *ONS_EDGES.tolist())
+            highs = (*ONS_EDGES.tolist(), None)
+            for k, (low, high) in enumerate(zip(lows, highs, strict=True)):
+                band = (at[high] if high is not None else 0.0) - (
+                    at[low] if low is not None else 0.0
+                )
+                l3 = cells["misses (firms)"].get(f"{code}|{g}|{ONS_LABELS[k]}", 0.0)
+                worst_l3 = max(worst_l3, abs(band - l3) / scale)
+    extra = sorted(f"{code}|{g}" for code, gs in carry.items() for g in gs)
+    extra = [key for key in extra if key not in seen]
+    return {
+        "holds": not missing and not extra and worst <= TOL and worst_l3 <= TOL,
+        "largest gap, M (relative)": worst,
+        "largest gap, L3 cell against M (relative)": worst_l3,
+        "groups missing from the receipt": missing,
+        "groups only in the receipt": extra,
+    }
+
+
+def forced_beside_l3(cells: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    """Printed only: F at each L3 cell's two ONS edges and B2's bound. The limit
+    is 2 row weights whatever F is."""
+
+    out = {}
+    for key, miss in cells["misses (firms)"].items():
+        code, g, band = key.split("|")
+        entry = record["group_carry"][code][g]
+        k = ONS_LABELS.index(band)
+        low = None if k == 0 else int(ONS_EDGES[k - 1])
+        high = None if k == len(ONS_EDGES) else int(ONS_EDGES[k])
+        f = sum(entry["edges"][str(e)]["forced"] for e in (low, high) if e is not None)
+        half = 0.5 * sum(e is not None for e in (low, high))
+        w = entry["largest_row_weight"]
+        out[key] = {
+            "miss in row weights": abs(miss) / w,
+            "F at its two edges": int(f),
+            "B2 bound in row weights": half + f,
+        }
+    worst = max(out, key=lambda k: out[k]["miss in row weights"])
+    return {
+        "worst cell": {"cell": worst, **out[worst]},
+        "cells with a forced edge": int(
+            sum(v["F at its two edges"] > 0 for v in out.values())
+        ),
+        "cells above 2 row weights": {
+            k: v for k, v in out.items() if v["miss in row weights"] > L3_ROW_WEIGHTS
+        },
+        "largest |M| / W in any group": max(
+            g["largest_abs_miss_over_w"]
+            for gs in record["group_carry"].values()
+            for g in gs.values()
+        ),
+        "forced moves, all statuses, groups and edges": int(
+            sum(
+                v["forced"]
+                for gs in record["group_carry"].values()
+                for g in gs.values()
+                for v in g["edges"].values()
+            )
+        ),
+    }
+
+
 def judge(
     ref: pd.DataFrame,
     step: pd.DataFrame,
@@ -561,9 +682,10 @@ def judge(
     tax: dict[str, dict[str, Any]],
     take: dict[str, dict[str, Any]],
     sources: dict[str, Any],
+    record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """L1-L9 for one seed. ``tax`` and ``take`` have ``ref``, ``step`` and
-    ``before T5``."""
+    ``before T5``. ``record`` is the pairing record, for the printed F."""
 
     bpe = sources["bpe table 1"]
     off = officials(tax["ref"])
@@ -662,6 +784,14 @@ def judge(
         "turnover per employee": {"ref": a, "step": b},
         "ONS bands": bands,
         "Table 12 cells": cells,
+        "L3 beside: F and B2 (printed only)": (
+            forced_beside_l3(cells, record) if record is not None else None
+        ),
+        "P6 group carry": (
+            group_carry_check(ref, step, record, sources["industry groups"], cells)
+            if record is not None
+            else None
+        ),
     }
 
 
@@ -675,6 +805,27 @@ def bad_share(table: pd.DataFrame, low: float, high: float) -> float:
     m = private(table) & (staff >= low) & (staff <= high)
     above = table[PAYBILL].to_numpy(np.float64) > table[TURNOVER].to_numpy(np.float64)
     return math.fsum(_w(table)[m & above]) / math.fsum(_w(table)[m])
+
+
+def bad_share_employers(table: pd.DataFrame, low: float, high: float) -> float:
+    """Weighted share of all employers (any status) with paybill above turnover."""
+
+    staff = table[EMPLOYEES].to_numpy(np.float64)
+    m = (staff >= max(low, 1)) & (staff <= high)
+    above = table[PAYBILL].to_numpy(np.float64) > table[TURNOVER].to_numpy(np.float64)
+    return math.fsum(_w(table)[m & above]) / math.fsum(_w(table)[m])
+
+
+#: Ruling 7's bands for paybill above turnover (reported, never judged).
+BAD_BANDS = {
+    "1-9": (1, 9),
+    "10-49": (10, 49),
+    "50-249": (50, 249),
+    "250-499": (250, 499),
+    "500-999": (500, 999),
+    "1000+": (1_000, math.inf),
+}
+LONDON = "E12000007"
 
 
 def large_rows(table: pd.DataFrame) -> dict[str, float]:
@@ -731,7 +882,19 @@ def figures(
     }
     seven = _status(step) == 7
     ct = off["corporation_tax"]
+    london = step["ons_region_code"].astype(str).to_numpy() == LONDON
+    staff_w = _w(step) * step[EMPLOYEES].to_numpy(np.float64)
+    by_band = {
+        f"bad share, statuses 1-4, {name}": bad_share(step, low, high)
+        for name, (low, high) in BAD_BANDS.items()
+    } | {
+        f"bad share, all employers, {name}": bad_share_employers(step, low, high)
+        for name, (low, high) in BAD_BANDS.items()
+    }
     return {
+        **by_band,
+        "London's share of private staff": math.fsum(staff_w[mine & london])
+        / math.fsum(staff_w[mine]),
         "bad share, all with staff": bad_share(step, 1, math.inf),
         "bad share, 250-999": bad_share(step, 250, 999),
         "bad share, 1000+": bad_share(step, 1_000, math.inf),
@@ -865,6 +1028,36 @@ def receipt_differences(ref: dict[str, Any], step: dict[str, Any]) -> list[str]:
 # --- stage 0 ------------------------------------------------------------------
 
 
+def p15_check(
+    seed: int, args: argparse.Namespace, ref: pd.DataFrame, sources: dict[str, Any]
+) -> dict[str, Any]:
+    """P15: T10p's rule (``count_carry_reset_per_group`` False) on ``ref`` gives
+    T10p's built ``ons_employment`` on every row. Read before any T10p-2
+    figure."""
+
+    path = args.t10p_builds / f"seed{seed}" / "step" / "uk_firms.parquet"
+    if sha256_file(path) != T10P_PINS[seed]:
+        raise StopError(f"{path} differs from its pin.")
+    built = pd.read_parquet(path, columns=["firm_id", EMPLOYMENT])
+    old_rule, _ = uk_firm_headcount_turnover_pairing_assignment(
+        ref,
+        industry_groups=sources["industry groups"],
+        seed=seed,
+        strength=UK_FIRM_PAIRING_STRENGTH,
+        employment_column=EMPLOYMENT,
+        division_column="firm_sic_division",
+        count_carry_reset_per_group=False,
+    )
+    same_ids = np.array_equal(built["firm_id"].to_numpy(), ref["firm_id"].to_numpy())
+    differ = int(np.sum(old_rule != built[EMPLOYMENT].to_numpy()))
+    return {
+        "holds": bool(same_ids and differ == 0),
+        "same ids and order": bool(same_ids),
+        "rows that differ": differ,
+        "T10p table": str(path),
+    }
+
+
 def stage0_seed(
     seed: int, args: argparse.Namespace, sources: dict[str, Any], t5ph: dict[str, Any]
 ) -> tuple[dict[str, Any], pd.DataFrame]:
@@ -879,6 +1072,10 @@ def stage0_seed(
     p9 = t5.p9(tax_ref, t5ph[str(seed)]["step"])
     if not p9["holds"]:
         raise StopError(f"seed {seed}: P9 fails: {p9['detail']}")
+    p15 = p15_check(seed, args, ref, sources)
+    if not p15["holds"]:
+        raise StopError(f"seed {seed}: P15 fails: {p15}")
+    print(f"stage 0, seed {seed}: P15 holds", file=sys.stderr)
     matched, record, records = match(ref, sources, seed, UK_FIRM_PAIRING_STRENGTH)
     both, net_record = repair(matched)
     repaired, _ = repair(ref)
@@ -888,6 +1085,7 @@ def stage0_seed(
     weaker, _ = repair(weaker)
     conditions = column_conditions(ref, both)
     conditions["P8 taxes of statuses 5-6"] = public_taxes_unchanged(ref, both)
+    conditions["P15 the reset off gives T10p's built headcounts"] = p15["holds"]
     failed = [k for k, v in conditions.items() if v is False]
     if failed:
         raise StopError(f"seed {seed}: {failed}")
@@ -915,8 +1113,12 @@ def stage0_seed(
         for name, (table, rec, rd) in tables.items()
     }
     bpe = sources["bpe table 1"]
+    judged = judge(ref, both, before, tax, take, sources, record)
+    if not judged["P6 group carry"]["holds"]:
+        raise StopError(f"seed {seed}: P6 fails: {judged['P6 group carry']}")
     return {
-        "judged": judge(ref, both, before, tax, take, sources),
+        "judged": judged,
+        "P15": p15,
         "figures": shown,
         "unexpected": unexpected(shown["both"], RANGES),
         "unexpected without the repair": unexpected(
@@ -1071,6 +1273,62 @@ def run_builds(args: argparse.Namespace) -> int:
     return run_report(args)
 
 
+def build_flags_off(seed: int, out: Path) -> None:
+    """T5-ph's ``step`` recipe with both flags off (P16)."""
+
+    rules = MixDoubleRules()
+    build_uk_firm_dataset(
+        processed_dir=PROCESSED,
+        attributes_dir=ATTRIBUTES,
+        output_dir=out,
+        rules=rules,
+        config=_config(seed, rules),
+        employment_allowance=True,
+        bpe_mid_headcount=True,
+        out_of_frame_no_employees=True,
+        sut_input_ratio=True,
+        legal_status_counts=True,
+        public_headcount_by_industry_dir=t5.INDUSTRY_DIR,
+        pay_by_size_dir=t5.PAY_BY_SIZE_DIR,
+        pay_by_size_post_hoc=True,
+        **REFERENCE_DIRS,
+    )
+
+
+P16_SEED = 42
+
+
+def run_p16(args: argparse.Namespace) -> int:
+    """P16: a thinned seed 42 build at the sealed commit with both flags off
+    equals T5-ph's ``step`` table and receipt byte for byte."""
+
+    sealed = load_sealed(args)
+    clean, _, commit = t5.clean_tree()
+    if not clean or commit != sealed["commit"]:
+        raise StopError("P16 needs a clean tree at the sealed commit.")
+    folder = args.builds_dir / "p16" / f"seed{P16_SEED}"
+    if folder.exists():
+        raise StopError(f"{folder} exists; no build is repeated.")
+    start, clock = t5.utc_now(), time.time()
+    build_flags_off(P16_SEED, folder)
+    got = (
+        sha256_file(folder / "uk_firms.parquet"),
+        sha256_file(folder / "uk_firms.receipt.json"),
+    )
+    result = {
+        "commit": commit,
+        "start": start,
+        "seconds": round(time.time() - clock, 1),
+        "parquet sha256": got[0],
+        "receipt sha256": got[1],
+        "T5-ph step pins": list(REF_PINS[P16_SEED]),
+        "holds": got == REF_PINS[P16_SEED],
+    }
+    (args.builds_dir / "p16.json").write_text(json.dumps(result, indent=1) + "\n")
+    print(json.dumps(result, indent=1))
+    return 0 if result["holds"] else 2
+
+
 def report_seed(
     seed: int,
     args: argparse.Namespace,
@@ -1108,6 +1366,13 @@ def report_seed(
             tax["step"], expected["tax totals"], TOL
         ),
         "P6 the rule's stops hold": True,  # the build raises otherwise
+        "P6 the receipt's group carry, worked out again": group_carry_check(
+            ref,
+            step,
+            s_receipt[PAIRING_KEY],
+            sources["industry groups"],
+            table_12_cells(ref, step, sources["industry groups"]),
+        )["holds"],
         "P7 receipts": not receipt_differences(r_receipt, s_receipt),
         "P8 taxes of statuses 5-6": public_taxes_unchanged(ref, step),
         "P9 ref's taxes equal T5-ph's policyengine-uk results": t5.p9(
@@ -1132,7 +1397,7 @@ def report_seed(
             "records": records[:20],
             "receipt": receipt_differences(r_receipt, s_receipt),
         },
-        "judged": judge(ref, step, before, tax, take, sources),
+        "judged": judge(ref, step, before, tax, take, sources, s_receipt[PAIRING_KEY]),
         "figures": shown,
         "unexpected": unexpected(shown["both"], RANGES),
         "1000+ rows": {"ref": large_rows(ref), "step": large_rows(step)},
@@ -1214,6 +1479,11 @@ def run_report(args: argparse.Namespace) -> int:
     ]
     if not state["holds"]:
         failed.append("P10 files outside section 5")
+    p16_path = args.builds_dir / "p16.json"
+    p16 = json.loads(p16_path.read_text()) if p16_path.exists() else None
+    out["P16"] = p16
+    if p16 is not None and (not p16["holds"] or p16["commit"] != sealed["commit"]):
+        failed.append("P16 the flags-off build differs from T5-ph's step")
     if failed:
         out["outcome"] = {"judged": False, "failed conditions": failed}
         for s in out["seeds"].values():
@@ -1222,10 +1492,12 @@ def run_report(args: argparse.Namespace) -> int:
         check = policyengine_uk_check(out, args)
         out["P11"] = check
         waiting = [k for k, v in check["seeds"].items() if v.get("missing")]
+        if p16 is None:
+            waiting.append("P16")
         if waiting:
             out["outcome"] = {
                 "judged": False,
-                "waiting for": f"P11, the policyengine-uk check: seeds {waiting}",
+                "waiting for": f"P11 (the policyengine-uk check) or P16: {waiting}",
                 "lines so far (not a verdict)": outcome(out["seeds"]),
             }
         elif not check["holds"]:
@@ -1243,7 +1515,7 @@ def run_report(args: argparse.Namespace) -> int:
     path.write_text(json.dumps(_jsonable(out), indent=1, allow_nan=False) + "\n")
     shutil.copyfile(path, args.notes / f"{STEM}-results.json")
     (args.notes / f"{STEM}-report.md").write_text(
-        render(out, f"{STEM}: thinned builds, seeds 42, 43 and 44")
+        render(out, f"{STEM}: thinned builds, seeds 42, 43 and 44, and P16")
     )
     print(json.dumps(out["outcome"], indent=1))
     return 2 if failed else 0
@@ -1265,6 +1537,11 @@ def render(out: dict[str, Any], title: str) -> str:
     seeds = out["seeds"]
     lines = [f"# {title}", "", f"Commit `{out['commit']}`.", ""]
     lines += [f"- {label}" for label in out["labels"]]
+    if out.get("P16") is not None:
+        lines += [
+            "",
+            f"P16 (seed 42, both flags off, against T5-ph's step): {out['P16']}",
+        ]
     for key in ("outcome expected (not a verdict)", "outcome"):
         if key in out:
             lines += ["", f"## {key[0].upper()}{key[1:]}", ""]
@@ -1318,6 +1595,27 @@ def render(out: dict[str, Any], title: str) -> str:
                     lines.append(
                         f"- {row['line']}, before T5: {_number(row['before T5'])}"
                     )
+            beside = s["judged"].get("L3 beside: F and B2 (printed only)")
+            if beside:
+                for name, value in beside.items():
+                    if name != "cells above 2 row weights":
+                        lines.append(f"- L3 beside (printed only), {name}: {value}")
+                for name, value in beside["cells above 2 row weights"].items():
+                    lines.append(f"- L3 cell above 2 row weights: {name}: {value}")
+            carry = s["judged"].get("P6 group carry")
+            if carry:
+                lines.append(f"- P6 group carry, worked out again: {carry}")
+            if "P15" in s:
+                lines.append(f"- P15: {s['P15']}")
+            tpe = s["judged"]["turnover per employee"]
+            shown = ", ".join(
+                f"{band} {tpe['ref'][band]['turnover / BPE']:.4f} -> "
+                f"{tpe['step'][band]['turnover / BPE']:.4f}"
+                for band in tpe["step"]
+            )
+            lines.append(
+                f"- private turnover / BPE by size band (ref -> step): {shown}"
+            )
             cells = s["judged"]["Table 12 cells"]
             for name in (
                 "worst cell",
@@ -1345,14 +1643,24 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stage0", action="store_true")
     mode.add_argument("--builds", action="store_true")
+    mode.add_argument("--p16", action="store_true")
     mode.add_argument("--report-only", action="store_true")
     parser.add_argument("--t5ph-builds", type=Path, required=True)
     parser.add_argument("--t5ph-results", type=Path, required=True)
+    parser.add_argument("--t10p-builds", type=Path, required=True)
     parser.add_argument("--builds-dir", type=Path, required=True)
     parser.add_argument("--notes", type=Path, required=True)
     parser.add_argument("--sealed-sha256")
     args = parser.parse_args(argv)
-    run = run_stage0 if args.stage0 else run_builds if args.builds else run_report
+    run = (
+        run_stage0
+        if args.stage0
+        else run_builds
+        if args.builds
+        else run_p16
+        if args.p16
+        else run_report
+    )
     try:
         return run(args)
     except StopError as stop:

@@ -1,4 +1,4 @@
-"""Tier 2 step T10p: headcount matched to turnover.
+"""Tier 2 steps T10p and T10p-2: headcount matched to turnover.
 
 The rule is tested on synthetic frames only; no test reads a T10p value from
 data. The flag is tested through the real build at test size. The profit
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -292,12 +293,14 @@ def test_non_consecutive_groups_stop(monkeypatch) -> None:
         _assign(_random(0))
 
 
-def test_a_national_miss_above_two_row_weights_stops(monkeypatch) -> None:
+def test_t10p_a_national_miss_above_two_row_weights_stops(monkeypatch) -> None:
     monkeypatch.setattr(
-        t10p, "_cuts", lambda cumulative, targets, miss: np.zeros(len(targets), int)
+        t10p,
+        "_cuts",
+        lambda cumulative, targets, miss, forced=None: np.zeros(len(targets), int),
     )
     with pytest.raises(UKFirmHeadcountTurnoverPairingStopError):
-        _assign(_random(0).assign(employment=5))
+        _assign(_random(0).assign(employment=5), count_carry_reset_per_group=False)
 
 
 @pytest.mark.parametrize(
@@ -327,6 +330,305 @@ def test_apply_changes_employment_only() -> None:
     assert out["employment"].dtype == frame["employment"].dtype
     assert record["moved_rows"] == int((out["employment"] != frame["employment"]).sum())
     np.testing.assert_array_equal(out["employment"], _assign(frame)[0])
+
+
+# --- T10p-2: the count carry reset per industry group (section 4a) -----------------
+
+ONS_EDGES = (4, 9, 19, 49, 99, 249)
+BPE_EDGES = (0, 1, 4, 9, 19, 49, 99, 199, 249, 499, 999)
+OWNERS = {1: 0, 2: 1, 3: 2, 4: 0}
+
+
+def _groups_by_hand() -> dict[int, str]:
+    out = {}
+    for key in GROUPS:
+        low, _, high = key.partition("-")
+        for division in range(int(low), int(high or low) + 1):
+            out[division] = key
+    return out
+
+
+def _independent_carry(frame: pd.DataFrame, seed: int, strength: float) -> dict:
+    """F and M per status, group and edge, from the pre-registration's words
+    (section 4, definitions 1-7), written without the module's code."""
+
+    from scipy.special import ndtri
+
+    from microcosm.build.stochastic_assignment import (
+        integer_record_keys,
+        stable_identity_uniforms,
+    )
+
+    f = _pounds(frame)[_p(frame)].reset_index(drop=True)
+    keys = integer_record_keys(f["firm_id"].to_numpy(), label="firm_id")
+    tie = stable_identity_uniforms(keys, seed=seed, salt="uk_firm_t10p_ties")
+    u = stable_identity_uniforms(keys, seed=seed, salt="uk_firm_t10p_pairing")
+    u = np.maximum(u, np.finfo(np.float64).tiny)
+    group_of = _groups_by_hand()
+    out: dict[str, dict[str, dict]] = {}
+    for status in (1, 2, 3, 4):
+        edges = sorted({*ONS_EDGES, *(e + OWNERS[status] for e in BPE_EDGES)})
+        mine = f["ons_legal_status"].to_numpy() == status
+        if not mine.any():
+            continue
+        out[str(status)] = {}
+        group = None
+        for division in sorted(set(f.loc[mine, "sic_code"].astype(int))):
+            rows = np.flatnonzero(mine & (f["sic_code"].astype(int) == division))
+            if group_of[division] != group:
+                group = group_of[division]
+                m = np.zeros(len(edges))
+                forced = np.zeros(len(edges), dtype=np.int64)
+            w = f["firm_weight"].to_numpy(np.float64)[rows]
+            emp = f["employment"].to_numpy()[rows]
+            turnover = f["firm_turnover"].to_numpy(np.float64)[rows]
+            by_turnover = np.lexsort((tie[rows], turnover))
+            mid = np.empty(len(rows))
+            upper = np.cumsum(w[by_turnover])
+            mid[by_turnover] = (upper - 0.5 * w[by_turnover]) / upper[-1]
+            z = strength * ndtri(mid) + np.sqrt(1 - strength**2) * ndtri(u[rows])
+            new = np.lexsort((tie[rows], z))
+            bounds = np.concatenate([[0.0], np.cumsum(w[new])])
+            by_emp = np.lexsort((tie[rows], emp))
+            old = np.concatenate([[0.0], np.cumsum(w[by_emp])])
+            total, tol = bounds[-1], 1e-9 * max(bounds[-1], 1.0)
+            last_cut, last_target = 0, 0.0
+            for k, edge in enumerate(edges):
+                target = old[int(np.sum(emp <= edge))]
+                was_moved = False
+                if target - last_target <= tol:
+                    cut, was_moved = last_cut, True
+                elif total - target <= tol:
+                    cut = len(bounds) - 1
+                else:
+                    j = int(np.flatnonzero(bounds <= target + tol)[-1])
+                    if abs(bounds[j] - target) <= tol:
+                        choice = j
+                    else:
+                        lo_miss = abs(m[k] + bounds[j] - target)
+                        hi_miss = abs(m[k] + bounds[j + 1] - target)
+                        choice = j + 1 if hi_miss < lo_miss else j
+                    was_moved = choice < last_cut
+                    cut = max(choice, last_cut)
+                change = bounds[cut] - target
+                m[k] += change
+                forced[k] += int(was_moved and change != 0.0)
+                last_cut, last_target = cut, target
+            out[str(status)][group] = {
+                str(e): {"forced": int(a), "miss": float(b)}
+                for e, a, b in zip(edges, forced, m, strict=True)
+            }
+    return out
+
+
+def _lumpy(seed: int, n: int = 3_000) -> pd.DataFrame:
+    """Few headcounts, so many bands are empty, and heavy beside light rows."""
+
+    rng = np.random.default_rng(seed)
+    frame = _random(seed, n)
+    frame["employment"] = rng.choice([1, 2, 3, 6, 25, 300, 1_200], n)
+    frame["firm_weight"] = np.where(rng.random(n) < 0.2, 80.0, 1.0) * rng.uniform(
+        0.5, 1.5, n
+    )
+    return frame
+
+
+def _end_of_group_miss(frame, new) -> dict:
+    """M at the end of each group, from the old and new tables alone."""
+
+    p = _p(frame)
+    group = frame["sic_code"].map(_groups_by_hand()).to_numpy()
+    w = frame["firm_weight"].to_numpy(np.float64)
+    old = frame["employment"].to_numpy()
+    out = {}
+    for status in (1, 2, 3, 4):
+        edges = sorted({*ONS_EDGES, *(e + OWNERS[status] for e in BPE_EDGES)})
+        for g in GROUPS:
+            m = p & (frame["ons_legal_status"].to_numpy() == status) & (group == g)
+            if m.any():
+                out[(str(status), g)] = {
+                    str(e): math.fsum(w[m & (new <= e)]) - math.fsum(w[m & (old <= e)])
+                    for e in edges
+                }
+    return out
+
+
+def test_t10p2_is_the_default_and_labels_say_so() -> None:
+    _, record = _assign(_random(3))
+    assert record["count_carry_reset_per_group"] is True
+    assert record["labels"] == list(t10p.UK_FIRM_T10P2_LABELS)
+    assert record["labels"][-2:] == [
+        "post hoc: the failing L3 cells of T10p were seen before this rule was written",
+        "one attempt",
+    ]
+    _, old = _assign(_random(3), count_carry_reset_per_group=False)
+    assert old["labels"] == list(t10p.UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS)
+    assert "group_carry" not in old
+
+
+@pytest.mark.parametrize("make", [_random, _lumpy])
+@pytest.mark.parametrize(("seed", "strength"), [(1, 0.955), (2, 1.0), (3, 0.5)])
+def test_an_independent_count_of_f_and_m_agrees(make, seed, strength) -> None:
+    frame = make(seed)
+    new, record = _assign(frame, seed=seed, strength=strength)
+    mine = _independent_carry(frame, seed, strength)
+    theirs = record["group_carry"]
+    assert set(mine) == set(theirs)
+    for status, groups in mine.items():
+        assert set(groups) == set(theirs[status])
+        for group, edges in groups.items():
+            got = theirs[status][group]["edges"]
+            assert {e: v["forced"] for e, v in edges.items()} == {
+                e: v["forced"] for e, v in got.items()
+            }
+            for edge, v in edges.items():
+                assert got[edge]["miss"] == pytest.approx(v["miss"], abs=1e-9)
+    # M at the end of each group, again, from the tables alone.
+    for (status, group), edges in _end_of_group_miss(frame, new).items():
+        got = theirs[status][group]["edges"]
+        for edge, value in edges.items():
+            assert got[edge]["miss"] == pytest.approx(value, abs=1e-9)
+
+
+def test_the_lumpy_tables_force_some_cuts() -> None:
+    _, record = _assign(_lumpy(1))
+    forced = [
+        v["forced"]
+        for groups in record["group_carry"].values()
+        for g in groups.values()
+        for v in g["edges"].values()
+    ]
+    assert sum(forced) > 0
+
+
+def test_the_bound_holds_on_many_made_up_tables() -> None:
+    """B1 at the end of every group, and B2 for every ONS band."""
+
+    for seed in range(12):
+        for make in (_random, _lumpy):
+            frame = make(seed)
+            new, record = _assign(frame, seed=seed)
+            for groups in record["group_carry"].values():
+                for g in groups.values():
+                    w = g["largest_row_weight"]
+                    for v in g["edges"].values():
+                        assert abs(v["miss"]) <= w * (0.5 + v["forced"]) + 1e-6
+                    for low, high in zip(
+                        (None, *ONS_EDGES), (*ONS_EDGES, None), strict=True
+                    ):
+                        upper = g["edges"][str(high)] if high else None
+                        lower = g["edges"][str(low)] if low else None
+                        band = (upper["miss"] if upper else 0.0) - (
+                            lower["miss"] if lower else 0.0
+                        )
+                        f = (upper["forced"] if upper else 0) + (
+                            lower["forced"] if lower else 0
+                        )
+                        half = 0.5 * ((upper is not None) + (lower is not None))
+                        assert abs(band) <= w * (half + f) + 1e-6
+
+
+def _from_z_order(cells: list[tuple[int, list[tuple[int, float]]]], status: int):
+    """Rows (headcount, weight) listed in the new order; at strength 1 the new
+    order is the turnover order."""
+
+    rows = []
+    for division, cell in cells:
+        for rank, (emp, w) in enumerate(cell):
+            rows.append((division, emp, w, rank + 1))
+    n = len(rows)
+    return pd.DataFrame(
+        {
+            "firm_id": np.arange(1, n + 1),
+            "sic_code": [r[0] for r in rows],
+            "ons_legal_status": status,
+            "annual_turnover_k": [float(r[3]) for r in rows],
+            "employment": [r[1] for r in rows],
+            "firm_weight": [r[2] for r in rows],
+            "in_frame": True,
+        }
+    )
+
+
+def _ons_band_miss(frame, new, low, high) -> float:
+    w = frame["firm_weight"].to_numpy(np.float64)
+    old = frame["employment"].to_numpy()
+    return math.fsum(w[(new >= low) & (new <= high)]) - math.fsum(
+        w[(old >= low) & (old <= high)]
+    )
+
+
+def test_two_divisions_can_miss_l3_by_more_than_two_rows_without_a_stop() -> None:
+    """The second reader's example: status 2, W 0.8, band 10-19 misses by 1.85."""
+
+    frame = _from_z_order(
+        [
+            (10, [(30, 0.4), (8, 0.8), (15, 0.05)]),
+            (20, [(20, 0.75), (5, 0.15), (5, 0.2), (10, 0.8)]),
+        ],
+        status=2,
+    )
+    new, record = _assign(frame, strength=1.0)
+    g = record["group_carry"]["2"]["10-33"]
+    assert g["largest_row_weight"] == 0.8
+    band = _ons_band_miss(frame, new, 10, 19)
+    assert band == pytest.approx(1.85)
+    assert band / 0.8 > 2.0
+    assert band == pytest.approx(g["edges"]["19"]["miss"] - g["edges"]["9"]["miss"])
+    assert g["edges"]["9"]["forced"] + g["edges"]["19"]["forced"] >= 2
+
+
+def test_the_miss_can_grow_with_the_divisions_of_a_group_without_a_stop() -> None:
+    """The second reader's chain: band 10-19 gains 0.9 W per two divisions."""
+
+    b0 = [(15, 1.0), (3, 0.45)]
+    a = [(30, 1.0), (3, 0.10)]
+    b = [(15, 1.0), (3, 0.90)]
+    for cells, expected in ((5, 2.25), (7, 3.15)):
+        order = [b0, *([a, b] * ((cells - 1) // 2))]
+        frame = _from_z_order(
+            list(zip(range(10, 10 + cells), order, strict=True)), status=1
+        )
+        new, record = _assign(frame, strength=1.0)
+        assert _ons_band_miss(frame, new, 10, 19) == pytest.approx(expected)
+
+
+def test_the_reset_is_per_status_even_without_rows_in_a_groups_first_division() -> None:
+    """Status 2 has a heavy division in group 01-03 and its next cell in
+    division 20 (group 10-33), whose first division 10 holds only status 1."""
+
+    heavy = _from_z_order([(3, [(30, 9.0), (2, 1.0), (8, 7.0)])], status=2)
+    light = _from_z_order([(20, [(5, 0.3), (2, 0.2), (8, 0.25)])], status=2)
+    other = _from_z_order([(10, [(3, 1.0), (7, 1.0)])], status=1)
+    frame = pd.concat([heavy, light, other], ignore_index=True)
+    frame["firm_id"] = np.arange(1, len(frame) + 1)
+    new, record = _assign(frame, strength=1.0)
+    ends = _end_of_group_miss(frame, new)
+    got = record["group_carry"]["2"]["10-33"]["edges"]
+    for edge, value in ends[("2", "10-33")].items():
+        assert got[edge]["miss"] == pytest.approx(value, abs=1e-12)
+    # Without the reset, division 20 starts from division 3's miss.
+    _, before = _assign(frame, strength=1.0, count_carry_reset_per_group=False)
+    assert "group_carry" not in before
+
+
+def test_a_miss_above_the_bound_stops(monkeypatch) -> None:
+    def broken(cumulative, targets, miss, forced=None):
+        miss -= targets  # every cut at 0 rows, and not marked as forced
+        return np.zeros(len(targets), int)
+
+    monkeypatch.setattr(t10p, "_cuts", broken)
+    with pytest.raises(UKFirmHeadcountTurnoverPairingStopError, match="its bound"):
+        _assign(_random(0))
+
+
+def test_the_rounding_miss_still_runs_across_groups() -> None:
+    """Q1: the headcount rounding carry is not reset. Division 3 (group 01-03)
+    rounds 5.5 down; division 10 (group 10-33) then rounds it up."""
+
+    frame = _two_divisions([2.0, 1.0], [6, 5]).assign(sic_code=[3, 3, 10, 10])
+    new, _ = _assign(frame, strength=1.0)
+    assert new.tolist() == [5, 6, 6, 6]
 
 
 # --- the flags through the real build at test size ---------------------------------
