@@ -18,6 +18,7 @@ import microcosm.build.us_runtime.h5_io as h5_io
 import microcosm.build.us_runtime.post_transfer_calibration as post_transfer_calibration_runtime
 import microcosm.build.us_runtime.stacked_spine as stacked_spine_module
 import microcosm.build.us_runtime.worker_identity as worker_identity_module
+from microcosm.build import qrf_thread_controls
 from microcosm.build.frame_checkpoint import (
     load_frame_checkpoint,
     write_frame_checkpoint,
@@ -1320,7 +1321,7 @@ def _canonical_stacked_late_dag_receipt() -> dict[str, object]:
         _cached_canonical_stacked_late_dag_receipt(
             worker_identity_module.os.environ.get("POPULACE_FIT_N_JOBS"),
             worker_identity_module.os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-            worker_identity_module._default_predict_workers(),
+            qrf_thread_controls.default_predict_workers(),
         )
     )
 
