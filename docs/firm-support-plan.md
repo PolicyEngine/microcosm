@@ -508,7 +508,11 @@ most one row's weight unless a cut is forced by an empty band or by cuts that
 cannot cross. In that case the 2-row-weight line can still fail, and made-up
 examples do fail. A stop fires if the running miss passes its proved bound. The
 build uses the new rule; T10p's rule stays reachable through a function argument
-for tests. Pre-registration: `tier2-T10p2-preregistration.md`. Result: pending.
+for tests. Pre-registration: `tier2-T10p2-preregistration.md`. T10p-2 fails at
+stage 0, before any build: its national size-band line (L2) misses on seeds 43
+and 44 (0.99796 and 0.99509 against 0.9980), because group misses no longer
+cancel. L3 passes with room (at most 0.60 row weights). Later steps start from
+T5-ph and use neither flag.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
