@@ -52,7 +52,7 @@ Each entry in `gates`:
 | key | meaning |
 | --- | --- |
 | `id` | Unique, country-flavored (`uk_weight_ratio`). One gate function may be selected more than once under different ids and parameters. |
-| `gate` | Country-neutral, from `country_spec.ALLOWED_GATE_FUNCTIONS` (`weight_ratio`, `tail_concentration`, ...). The executor fails a gate closed if the evaluated result's name disagrees with this — one gate cannot impersonate another. |
+| `gate` | The check's name, unique across countries: `us_<name>` for a US check, `uk_<name>` for a UK check (`uk_stage_<check>` for a stage receipt check), and the plain shared name (`weight_ratio`, `tail_concentration`, ...) for a check Belgium, New Zealand, Armenia and Canada share. Each name has exactly one binding, which `microcosm.build.check_registry.check_bindings("<cc>")` returns. The name alone says what runs: no entry has a `check` parameter that chooses a function. The executor fails a check closed if the evaluated result's name disagrees with this — one check cannot impersonate another. |
 | `phase` | A member of the manifest's declared `phases`. |
 | `criticality` | `release_blocking` or `diagnostic`. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
 | `parameters` | Declarative gate inputs: tolerances, surfaces, exclusion registers, reference pins. Pure data, recursively frozen at load (mappings become read-only proxies, lists become tuples). Thresholds live *here*, covered by the policy hash — never in runner code. |
@@ -126,19 +126,24 @@ and evaluation: it declares `required_artifacts` and `requires_frame`
 optionally produces an evidence payload whose canonical sha256 lands in
 the report (`evidence_sha256` per entry). Unattestable evidence fails the
 entry closed: a pass becomes a failure, and a failure keeps its own
-failures and details and records `evidence_error` beside them. The shared
-`DEFAULT_REGISTRY` binds gates whose evidence already travels as plain
-data; a country passes `registry=` to add or override bindings. A declared
-gate with no binding in the active registry is a named `evidence_absent`
-gap — an incomplete registry cannot manufacture a pass.
+failures and details and records `evidence_error` beside them. Every
+runner call takes its bindings as a required argument, `registry=`, and
+every caller gets them from the one check registry:
+`microcosm.build.check_registry.check_bindings(country, *, checks=None,
+tool=None)`, which returns a new read-only mapping from check name to
+binding for `us`, `uk` or one of the countries that share their checks
+(`nz`, `be`, `am`, `ca`; `shared_check_bindings()` returns the same 18).
+`all_check_bindings()` merges all three and refuses a name bound twice. A
+declared check with no binding in the mapping a run is given is a named
+`evidence_absent` gap — an incomplete mapping cannot manufacture a pass.
 
 Two binding classes are shared. `FunctionBinding` routes declared parameters
 into a pure gate function's keyword arguments. `EvaluatorBinding` hands a
 country evaluator the whole `(context, parameters)` pair, may choose its
 artifacts and its need for a frame from the parameters, and re-mints a gate
 written before the battery: the executor fails any result whose name differs
-from the declared gate, so `legacy_name` names the one other name the
-evaluator may return, and that result is re-minted under the declared name.
+from the declared check, so `legacy_names` names the other names the
+evaluator may return, and such a result is re-minted under the declared name.
 The UK's `UKGateBinding` is an alias of it. A binding reads the packaged
 registers its declared `*_resource` parameters name with
 `country_resource("<cc>", name)`.
@@ -147,7 +152,7 @@ Canonical artifact keys:
 
 | key | supplied by | consumed by |
 | --- | --- | --- |
-| `fit_weight_records` | any build with production fits | `weights_audit` (the UK override fails the audit when the record set is empty — a fit stage that emitted nothing is not vacuously passing) |
+| `fit_weight_records` | any build with production fits | `weights_audit`, `us_weights_audit`, `uk_weights_audit` (the UK check fails the audit when the record set is empty — a fit stage that emitted nothing is not vacuously passing) |
 | `candidate_input_mass_totals`, `reference_input_mass_totals` | data-only builds | `input_mass_parity` (shared binding) |
 | `tail_concentration_values`, `tail_concentration_weights` | data-only builds | `tail_concentration` (shared binding) |
 | `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `release_input_coverage`, both phases |
@@ -160,9 +165,10 @@ Canonical artifact keys:
 | `local_target_diagnostics`, `exclusions_evaluated_on` | the UK local rowwise build | `per_family_fit` (the diagnostics only); `target_fit` on `surface: local_candidate` (UK binding; the local cells stand on `local_target_fit_reviewed_exclusions.json`, keyed `family/area_code/metric`, which lifts the fence only and is evaluated on the build's review date, microcosm#1301) |
 | `cgt_projection` | the UK calibration seam: read from the installed engine's growth path and exempt amounts, or stated from the manifest pins when no engine is installed (the receipt's `projection_engine` names the source, and the release certifier refuses a seam part whose fence read the pins) | `cgt_projection_entrants` (UK binding; the count is a cumulative stock by year, the bound is the vendored HMRC thin-band taxpayer count as a plausibility ceiling, and the growth path and exempt amount are pinned in the manifest and drift-checked, microcosm#970) |
 
-The UK registry
-(`microcosm.build.uk_runtime.battery_bindings.UK_GATE_REGISTRY`) is the
-reference implementation of a country registry. Its bindings adapt the
+The UK bindings
+(`microcosm.build.uk_runtime.battery_bindings.UK_CHECK_BINDINGS`, handed to
+a run by `check_bindings("uk")`) are the reference implementation of a
+country's bindings. They adapt the
 `Frame` onto the evidence surface the UK gate modules read, construct
 reviewed policy objects from the frozen declared parameters, hold
 runtime-supplied references to the spec-declared pins, declare the
@@ -354,8 +360,11 @@ build-shard test holds the copy equal to the battery's.
 
 `packages/microcosm-build/tests/engine_free/shared/test_gate_battery_contract_example.py` is
 this document's runnable companion: a minimal country (`xx`) declares
-three terminal gates and runs them on the shared registry alone. CI keeps
-it honest; change it and this section together.
+three terminal gates and runs them on its own bindings: the shared
+`input_mass_parity` and `tail_concentration` bindings
+(`shared_check_bindings()`) and a `weights_audit` binding over the shared
+check function (`test_support/microcosm_build/xx_check_bindings.py`). CI
+keeps it honest; change it and this section together.
 
 The declaration inlines the `gates.json` shape: three entries —
 `input_mass_parity` with a declared 10% tolerance, `tail_concentration`
@@ -486,10 +495,14 @@ builds always arm the shadow. The test suite turns it off for every test
 because its tests stand stubs in for whole stages, and the shadow's own
 tests turn it back on.
 
-Most US entries are `stage_health` entries whose `check` names the gate,
-and `us_runtime/battery_bindings.py` binds each check to the gate function
-its site calls, looked up in the tool's own globals or the runtime module
-where the site runs, so a test that patches one reaches both verdicts. A
+Every US entry names its own check, `us_<check>`, or `us_local_<check>`
+where the local-area part's check calls another function or takes other
+arguments. `us_runtime/battery_bindings.py` holds one spec per check
+(`US_CHECK_SPECS`), and `USCheckBinding` binds it to the function its site
+calls: a `tool:` reference, looked up in the tool's own globals
+(`check_bindings("us", checks=..., tool=globals())`), or a function on its
+runtime module, so a test that patches the function where the site finds
+it reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
@@ -531,10 +544,12 @@ enhanced FRS, through a closed registry of named identities with
    reach the battery. A country whose build tools each gate part of the
    spec gives each tool its own scope (`scoped_gate_manifest`), each pinned
    separately.
-2. **A registry**, if `DEFAULT_REGISTRY` does not already bind every
-   selected gate: bindings implementing the `GateBinding` protocol
-   (`FunctionBinding` over a pure gate function, `EvaluatorBinding` over a
-   country evaluator), passed as `GateBatteryRun(..., registry=...)`. A build
+2. **Bindings**, if the shared checks don't already cover every selected
+   check: bindings implementing the `GateBinding` protocol
+   (`FunctionBinding` over a pure check function, `EvaluatorBinding` over a
+   country evaluator), one per check name, added to the check registry
+   (`microcosm.build.check_registry`) and passed as
+   `GateBatteryRun(..., registry=check_bindings("<cc>"))`. A build
    that gates stage by stage evaluates through the run
    (`run.evaluate_entries`), so its stages use the same registry and the run
    keeps the outcome each one produced. A build whose stages run as separate
