@@ -1,10 +1,10 @@
-# The US per-stage cost model
+# The per-stage cost model
 
-Tracker task 2.6 · 1 (microcosm#1897). The model records what each stage of the
-US builds costs, as measured by recent builds. Its figures come only from
-telemetry; any margin belongs to the planner that reads them. The pooled-stage
-planner (`microcosm.build.pool_planner`, tracker task 2.6 · 2) plans each
-measured peak it reads 25% above it.
+Tracker tasks 2.6 · 1 (microcosm#1897) and 3.2 · 1. The model records what each
+stage of the US and UK builds costs, as measured by recent builds. Its figures
+come only from telemetry; any margin belongs to the planner that reads them.
+The pooled-stage planner (`microcosm.build.pool_planner`, tracker task 2.6 · 2)
+plans each measured peak it reads 25% above it.
 
 - The data: `packages/microcosm-build/src/microcosm/build/stage_cost_model.json`,
   shipped in the `microcosm-build` wheel.
@@ -12,20 +12,35 @@ measured peak it reads 25% above it.
   library, so a script can load it from its file before the microcosm packages
   are installed, as `tools/load_host_resources.py` loads `host_resources`.
 - The reader of runs: `microcosm.build.stage_cost_readings`.
-- The refresh tool: `tools/refresh_us_stage_cost_model.py`.
+- The refresh tool: `tools/refresh_stage_cost_model.py`.
 
 ## What an entry holds
 
 One entry per telemetry stage, and one per worker pool the pooled-stage
 planner plans (below), keyed by:
 
-- the pipeline (`us_fiscal_refresh`, `us_puf_support_base`,
-  `us_acs_multispine_staging`, `us_acs_local_release`);
-- the run kind (`release`, `dry_run`, `certification`, `build`);
-- the stage ID: the telemetry stage's, or the pool's name
+- the pipeline: the US builds' `us_fiscal_refresh`, `us_puf_support_base`,
+  `us_acs_multispine_staging` and `us_acs_local_release`, and the UK builds',
+  such as `uk-frs-spine` (the household build), `uk-frs-calibration` (the
+  national calibration, which reads a finished household file) and
+  `uk-local-candidate` (the dense build, which reads a finished household
+  file with `--input-h5` or runs the household build's steps in its own
+  graph with `--spine-request`);
+- the run kind: the US builds' `release`, `dry_run`, `certification` and
+  `build`, and the UK builds' `spine` and `calibration` (a UK `dry_run` runs
+  no graph and reports no `nodes_reused`, so it is skipped);
+- the stage ID: the telemetry stage's, or the pool's planner stage name
   (`post_export_scoring`, `pooled_target_compilation`, an input run's name,
-  or, in the local-area release, `materialize_chunks`);
+  or, in the local-area release, `materialize_chunks` and the take-up runs'
+  names);
 - the sample fraction the run built at (1.0 for a full-size run);
+- `survey_years` and `household_copies`: for a UK build, the number of survey
+  years and the number of copies of each household its households were made
+  from, from its resource plan's `household_recipe`. A build of one year in one copy, of one
+  year in five copies, and of three years in five copies has an entry each,
+  since steps before the copies are made cost by the survey years and later
+  ones by years times copies. A US build records no recipe, and its entries
+  hold `null` for both (schema version 2 added the two fields);
 - for a pooled stage, the batch band: up to 2,000 households (`up_to_2000`) or
   more (`over_2000`). A whole-file batch, or a batch size not known, counts as
   more.
@@ -53,8 +68,10 @@ A figure the run did not measure is `null`. The planner reads each figure as
 the largest over the kept readings, with the run it came from
 (`StageCost.figure`). Readings from every machine go into the same entry.
 
-The file's `schema_version` is 2: version 2 added `one_worker_peak` to every
-reading, and the loader refuses a version 1 file.
+The file's `schema_version` is 3: version 2 added `survey_years` and
+`household_copies` to each entry's key (tracker task 3.2 · 1), version 3
+added `one_worker_peak` to every reading (tracker task 3.1 · 2), and the
+loader refuses an earlier version.
 
 An entry that no run has measured keeps no readings. Its `unmeasured` field
 says why. A stage the model has no entry for has not been measured either.
@@ -287,6 +304,45 @@ None of the seed's runs looks capped: both base runs peaked at 22.3 GiB, as
 the base the release was built from did, and the two ACS staging runs at 48
 and 57 GiB.
 
+### Partial builds and UK runs
+
+Tracker task 3.2 · 1. A run whose figures are not a whole build's is skipped,
+with the reason:
+
+- a run of kind `smoke`, such as the UK household build's `--smoke`, which
+  stops after the household file and its checks;
+- a run any of whose events reports `nodes_reused` above 0: a step that loads
+  its stored result does not compute it, so its figures are not the step's
+  cost.
+
+A UK run (its `country_code` is `GB`) is read only when its resource plan
+records its `household_recipe` and one of its events reports `nodes_reused`
+(0, since a larger count skips it), so that nothing is filed under the wrong
+survey years or copies and every step was computed. So these UK runs are
+skipped too, a run without its recipe for that reason even when it is also
+a smoke run or reused steps:
+
+- a run that sent no resource plan, as every UK build did before tracker
+  task 3.2 · 2;
+- a run whose plan records no `household_recipe`. A calibration that reads a
+  finished household file (`--input-h5`) has its figures read only if its
+  plan records the recipe of the households in that file;
+- a run none of whose events reports `nodes_reused` as a whole number;
+- a run whose recipe does not hold two whole numbers of 1 or more.
+
+A UK run's readings go into the entries of its sample fraction as well as its
+recipe. A UK run's ID names no sample, so a UK build on a sample of its
+households (the household build's `--sample-fraction`) is filed apart from
+full-size builds only when its plan records its `sample` too.
+
+A run from another country whose plan records a `household_recipe` is
+skipped as well, since the refresh tool takes an entry with survey years to
+hold UK runs.
+
+The calibration reports `nodes_reused` when its graph's steps end, in an event
+that ends a step it sent no start for. A step that ends without a start gives
+no reading.
+
 ## What the packaged model holds
 
 The seed is the refresh tool's output from every US run the collector held on
@@ -323,8 +379,9 @@ These entries are unmeasured, with their reasons:
   post-export scoring's interim figure (tracker decision 1.4 · 6), and the
   build process from its footprint when the stage starts.
 
-Tracker task 3.1 · 2 (16 December 2026) moved the file to version 2, with
-`one_worker_peak` `null` in every reading already held, and read the five
+Tracker task 3.1 · 2 (16 December 2026) moved the file to version 3,
+after tracker task 3.2 · 1 moved it to version 2, with `one_worker_peak`
+`null` in every reading already held, and read the five
 local-area release runs of 4 and 5 December 2026, saved from the collector:
 one run of each of `materialize`, `calibrate`, `qa`, `finalize` and
 `package`, at commit `5e8944bfa`, on the same Mac. They sent heartbeats
@@ -334,6 +391,7 @@ staging run newer than the seed's.
 
 The model has no entries for:
 
+- UK builds: no UK run has recorded a household recipe yet;
 - 5% runs: no sample build has reported yet;
 - Route A's steps that send no telemetry (prefetch, the preflight checks, the
   publisher's dry run);
@@ -380,19 +438,27 @@ largest child.
 ```bash
 export MICROCOSM_TELEMETRY_URL=https://<collector host>
 export MICROCOSM_TELEMETRY_READ_TOKEN=<read token>   # never printed
-uv run python tools/refresh_us_stage_cost_model.py --dry-run   # what would change
-uv run python tools/refresh_us_stage_cost_model.py             # rewrite the model
+uv run python tools/refresh_stage_cost_model.py --dry-run   # what would change
+uv run python tools/refresh_stage_cost_model.py             # rewrite the model
 ```
 
-By default the tool reads every US run that started at or after the newest
-run the model has a reading of. It reads that run again, since its later
-stages may have ended since. A run that was still running when an earlier
-refresh read it is read again only while no run the model holds started
-after it, or when named, so the tool prints each run the collector lists as
-running. Other options:
+The tool lists the US runs and the UK runs apart, with the collector's
+`country` filter (`US`, `GB`), since nothing in the repository shows what the
+collector lists without one. By default it lists, for each
+country, every run that started at or after the newest run of that country
+the model has a reading of; a reading in an entry with survey years is a UK
+run's. It reads the runs of both countries in order of their start, newest
+first, and reads each country's newest run again, since its later stages may
+have ended since. A run that was still running when an earlier
+refresh read it is read again only while no run of its country the model
+holds started after it, or when named, so the tool prints each run the
+collector lists as running. Until the model holds a UK reading, each refresh
+lists, downloads and skips every UK run the collector holds, and an error
+reading any of them leaves the model unchanged, US readings included. Other options:
 
 - `--run-id <run ID>`: read named runs; repeatable.
-- `--since <time>`: read runs that started at or after an ISO 8601 time.
+- `--since <time>`: read the US and UK runs that started at or after an
+  ISO 8601 time.
 - `--run-file <file>`: read saved run documents (what `GET /v2/runs/{run_id}`
   returns) instead of the collector; repeatable.
 - `--model <file>`: refresh another model file.
@@ -419,6 +485,14 @@ from microcosm.build.stage_cost_model import load_stage_cost_model
 model = load_stage_cost_model()  # the packaged model
 entry = model.find("us_fiscal_refresh", "target_compilation", run_kind="release")
 peak = entry.figure("tree_peak")  # Figure(value, run_id, measure, source) or None
+
+uk_entry = model.find(  # None until a refresh reads a UK build
+    "uk-frs-calibration",
+    "target_compilation",
+    run_kind="calibration",
+    survey_years=1,
+    household_copies=1,
+)
 
 pool = model.find(
     "us_fiscal_refresh",

@@ -418,6 +418,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "property_wealth"),
             ("household", "owned_land"),
             ("household", "other_residential_property_value"),
+            # Scaled with its total (microcosm#1521).
+            ("household", "buy_to_let_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_support_channel"),
             ("household", "household_clone_index"),
@@ -1279,7 +1281,8 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         *_cells("household", ("cash_isa", "stocks_and_shares_isa")),
         *_cells("household", ("mortgage_debt", "consumer_debt")),
         _Cell("person", "student_loan_balance", "float64"),
-        # The share split and the secured debts (microcosm#1095).
+        # The share split and the secured debts (microcosm#1095), and the
+        # buy-to-let part of other residential property (microcosm#1521).
         *_cells(
             "household",
             (
@@ -1287,6 +1290,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 "unit_and_investment_trusts",
                 "other_residential_property_secured_debt",
                 "non_residential_property_secured_debt",
+                "buy_to_let_property_value",
             ),
         ),
     ),
@@ -1312,6 +1316,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
             "property_wealth",
             "owned_land",
             "other_residential_property_value",
+            "buy_to_let_property_value",
             "non_residential_property_value",
         ),
     ),
@@ -2465,7 +2470,7 @@ def uk_spine_operation_inventory(
                 "artifact_outputs": [output.name for output in node.artifact_outputs],
                 "randomness": "Existing literal/child seeds and draw order are preserved inside the registered transform.",
                 "coupling": (
-                    "Donor and recipient region and tenure encoding, eleven segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
+                    "Donor and recipient region and tenure encoding, twelve segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
                     if stage.stage == "was_wealth"
                     else "Source assembly, declared household sample selection and same-kind mass normalization execute once in CREATE."
                     if stage.stage == "frs_spine"

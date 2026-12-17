@@ -1,14 +1,21 @@
-"""Refresh the US per-stage cost model from builds' telemetry (tracker task
-2.6 · 1).
+"""Refresh the per-stage cost model from US and UK builds' telemetry
+(tracker tasks 2.6 · 1 and 3.2 · 1).
 
 Reads runs from the telemetry collector's read API, or from saved run
 documents (what ``GET /v2/runs/{run_id}`` returns), takes each completed
-stage's reading (:mod:`microcosm.build.stage_cost_readings`), merges them into
-the model (:func:`microcosm.build.stage_cost_model.merge_readings`: each
-entry keeps its three newest runs), prints every figure that moved, and
-rewrites the model file in place for a person to review and commit. The
-packaged model (``stage_cost_model.json`` in ``microcosm.build``) is the
-default.
+stage's reading (:mod:`microcosm.build.stage_cost_readings`, which also says
+which runs are skipped and why), merges them into the model
+(:func:`microcosm.build.stage_cost_model.merge_readings`: each entry keeps
+its three newest runs), prints every figure that moved, and rewrites the
+model file in place for a person to review and commit. The packaged model
+(``stage_cost_model.json`` in ``microcosm.build``) is the default.
+
+The tool lists the US runs (``US``) and the UK runs (``GB``) apart, with the
+collector's ``country`` filter, each from the newest run of that country the
+model has read: a reading in an entry with survey years is
+a UK build's (the UK records its household recipe; the US records none).
+It then reads the runs of both countries in order of their start, newest
+first.
 
 Then, for the model as refreshed (in a dry run too), it prints each
 full-size step whose newest reading held more than
@@ -25,23 +32,23 @@ are reduced-size runs' entries.
 
 Usage::
 
-    # Every US run the collector holds that started at or after the newest
-    # run the model has read (that run itself is read again, since its later
-    # stages may have ended since):
+    # Every US and UK run the collector holds that started at or after the
+    # newest run of its country the model has read (that run itself is read
+    # again, since its later stages may have ended since):
     MICROCOSM_TELEMETRY_URL=https://<collector host> \\
     MICROCOSM_TELEMETRY_READ_TOKEN=<read token> \\
-        uv run python tools/refresh_us_stage_cost_model.py
+        uv run python tools/refresh_stage_cost_model.py
 
     # Named runs, or runs saved from the collector, without writing:
-    uv run python tools/refresh_us_stage_cost_model.py --run-id <run ID> --dry-run
-    uv run python tools/refresh_us_stage_cost_model.py --run-file run.json
+    uv run python tools/refresh_stage_cost_model.py --run-id <run ID> --dry-run
+    uv run python tools/refresh_stage_cost_model.py --run-file run.json
 
 The read token comes only from ``MICROCOSM_TELEMETRY_READ_TOKEN`` and is never
 printed. It goes only to the collector's address: a redirect is not followed.
 The tool only reads the collector; it sends it nothing. A run the collector
 lists as running is named, since its stages that end later are read again
-only while no run the model holds started after it, or when it is named with
-``--run-id``.
+only while no run of its country the model holds started after it, or when it
+is named with ``--run-id``.
 
 Exit codes: 0 when the model was refreshed (or a dry run printed what would
 change); 1 when the collector refused a request, answered with a redirect,
@@ -80,7 +87,7 @@ from microcosm.build.stage_cost_model import (
     model_text,
     write_stage_cost_model,
 )
-from microcosm.build.stage_cost_readings import readings_from_run
+from microcosm.build.stage_cost_readings import UK_COUNTRY_CODE, readings_from_run
 
 DEFAULT_MODEL = (
     Path(__file__).resolve().parents[1]
@@ -94,7 +101,9 @@ DEFAULT_MODEL = (
 URL_VARIABLE = "MICROCOSM_TELEMETRY_URL"
 TOKEN_VARIABLE = "MICROCOSM_TELEMETRY_READ_TOKEN"
 TOKEN_HEADER = "X-Telemetry-Read-Token"
-COUNTRY = "US"
+US_COUNTRY_CODE = "US"
+#: The countries whose runs the collector is listed for, each apart.
+COUNTRIES = (US_COUNTRY_CODE, UK_COUNTRY_CODE)
 PAGE_SIZE = 50
 REQUEST_TIMEOUT_SECONDS = 120.0
 #: The most memory a step may hold with one worker to fit a 32 GB machine,
@@ -129,9 +138,10 @@ class _NoRedirects(HTTPRedirectHandler):
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Refresh the US per-stage cost model from builds' telemetry: "
-            "read runs from the collector or saved run documents, merge each "
-            "completed stage's reading, print what moved and rewrite the model."
+            "Refresh the per-stage cost model from US and UK builds' "
+            "telemetry: read runs from the collector or saved run documents, "
+            "merge each completed stage's reading, print what moved and "
+            "rewrite the model."
         )
     )
     parser.add_argument(
@@ -166,9 +176,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--since",
         default=None,
         help=(
-            "Read the collector's US runs that started at or after this ISO "
-            "8601 time; by default, the start of the newest run the model has "
-            "read (every run when it has read none)."
+            "Read the collector's US and UK runs that started at or after "
+            "this ISO 8601 time; by default, for each country, the start of "
+            "the newest run of that country the model has read (every run of "
+            "the country when it has read none)."
         ),
     )
     parser.add_argument(
@@ -235,13 +246,15 @@ class _Collector:
                 f"the collector's answer to GET {target} is not JSON: {error}"
             ) from None
 
-    def run_ids_since(self, since: datetime | None) -> Iterator[str]:
-        """The US runs that started at or after ``since``, as the collector
-        lists them (newest first). Listing stops after a page whose runs all
-        started before ``since``."""
+    def runs_since(
+        self, country: str, since: datetime | None
+    ) -> Iterator[tuple[datetime, str]]:
+        """The start and ID of each of ``country``'s runs that started at or
+        after ``since``, as the collector lists them (newest first). Listing
+        stops after a page whose runs all started before ``since``."""
         before: str | None = None
         while True:
-            query: dict[str, object] = {"country": COUNTRY, "limit": PAGE_SIZE}
+            query: dict[str, object] = {"country": country, "limit": PAGE_SIZE}
             if before is not None:
                 query["before"] = before
             page = self.get(f"/v2/runs?{urlencode(query)}")
@@ -253,9 +266,10 @@ class _Collector:
                 started_at = summary.get("started_at") if run_id else None
                 if not isinstance(run_id, str) or not isinstance(started_at, str):
                     raise _RefreshError(f"the collector listed a run as {summary!r}")
-                if since is None or _instant(started_at, run_id) >= since:
+                instant = _instant(started_at, run_id)
+                if since is None or instant >= since:
                     recent += 1
-                    yield run_id
+                    yield instant, run_id
             before = page.get("next_before")
             if not recent or not isinstance(before, str) or not before:
                 return
@@ -314,7 +328,43 @@ def _collector(args: argparse.Namespace) -> _Collector:
     return _Collector(url, token)
 
 
-def _documents(args: argparse.Namespace, since: datetime | None) -> Iterator[object]:
+def _since(
+    args: argparse.Namespace, model: StageCostModel
+) -> dict[str, datetime | None]:
+    """Each country's earliest start of a run to read: ``--since``, or the
+    start of the newest run of that country the model has read."""
+    if args.since is not None:
+        since = _instant(args.since, "--since")
+        return dict.fromkeys(COUNTRIES, since)
+    starts: dict[str, datetime | None] = {}
+    for country in COUNTRIES:
+        newest = model.newest_run_started_at(
+            household_recipe=country == UK_COUNTRY_CODE
+        )
+        starts[country] = (
+            None
+            if newest is None
+            else _instant(newest, f"the model's newest {country} run")
+        )
+    return starts
+
+
+def _listed_run_ids(
+    collector: _Collector, since: dict[str, datetime | None]
+) -> list[str]:
+    """Each country's runs since its start, newest first across both."""
+    runs = [
+        listed
+        for country in COUNTRIES
+        for listed in collector.runs_since(country, since[country])
+    ]
+    runs.sort(key=lambda listed: listed[0], reverse=True)
+    return list(dict.fromkeys(run_id for _, run_id in runs))
+
+
+def _documents(
+    args: argparse.Namespace, since: dict[str, datetime | None]
+) -> Iterator[object]:
     for path in args.run_file:
         try:
             yield json.loads(path.read_text(encoding="utf-8"))
@@ -325,7 +375,7 @@ def _documents(args: argparse.Namespace, since: datetime | None) -> Iterator[obj
     if args.run_file and not args.run_id:
         return
     collector = _collector(args)
-    run_ids = args.run_id or list(collector.run_ids_since(since))
+    run_ids = args.run_id or _listed_run_ids(collector, since)
     for run_id in run_ids:
         yield collector.run(run_id)
 
@@ -443,15 +493,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     try:
-        since = (
-            _instant(args.since, "--since")
-            if args.since is not None
-            else (
-                None
-                if model.newest_run_started_at() is None
-                else _instant(model.newest_run_started_at(), "the model's newest run")
-            )
-        )
+        since = _since(args, model)
         readings: list[KeyedReading] = []
         runs_read = 0
         for document in _documents(args, since):
@@ -467,8 +509,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(
                     f"{result.run_id}: the collector lists it as running; its "
                     "stages that end later are read again only while no run "
-                    "the model holds started after it, or when named with "
-                    "--run-id"
+                    "of its country the model holds started after it, or when "
+                    "named with --run-id"
                 )
     except _UsageError as error:
         print(f"error: {error}; the model is unchanged.", file=sys.stderr)

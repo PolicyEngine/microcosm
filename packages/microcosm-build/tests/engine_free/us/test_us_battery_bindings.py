@@ -110,14 +110,18 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # educational-attainment signal gate's entry (#1356), and by the
         # infant-support entry (#1888), which grades only the age-0 count.
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the export input-mass entry, which now compares with the
+        # national line's current build on the shared rule (microcosm#2088),
+        # then by its values, structural columns and summed term (María's
+        # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "e671ee7f928d1541a50c7e8c096145a05df07564ce7b18a5f90d4ee45524314f"
+            "1dec6518638f378f10b6dd77fdefca283122de94761684840383b53dfbe31d93"
         ),
         "policy_sha256": (
-            "493021957d247c5dd56ebb6e4d6b368a36730d7af01bc48a59666328dee5bd1f"
+            "b35ba63fe5b4b7134e6481bfbd5e3469491846fce007637924f962df2b53794c"
         ),
         "spec_fingerprint": (
-            "5bed62604524c97678d38af048dfcda219c09549f946202d5973fab83388b2c4"
+            "8bb1b25ccf51104c94461ae505d04b0f24c55dceb5cd60ca4d7214d4973ab78d"
         ),
     },
     "us_local": {

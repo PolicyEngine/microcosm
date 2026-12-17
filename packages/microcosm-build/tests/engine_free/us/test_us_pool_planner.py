@@ -105,6 +105,8 @@ def _entry(
         "run_kind": run_kind,
         "stage": stage,
         "sample_fraction": sample_fraction,
+        "survey_years": None,
+        "household_copies": None,
         "batch_band": band,
         "pooled": True,
         "unmeasured": None if readings else UNMEASURED,

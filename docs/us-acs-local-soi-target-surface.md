@@ -864,7 +864,7 @@ plan runs them in the materialize process (below):
   take-up runs' pools also send their plan, and once closed their report, to
   telemetry as progress of the `materialize` stage under `pool_records`, by
   their stage's name, which the per-stage cost model reads
-  (`docs/us-stage-cost-model.md`, tracker task 3.1 · 2).
+  (`docs/stage-cost-model.md`, tracker task 3.1 · 2).
 
 ### SSI and Medicaid take-up runs in the worker pool
 
