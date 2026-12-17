@@ -16,6 +16,7 @@ from microcosm.frame import (
     Weights,
     apply_scale,
 )
+from tools.us_annual_projection_weights import check_weights
 
 
 def _links(tables: dict[str, pd.DataFrame]) -> Frame:
@@ -142,23 +143,6 @@ def _totals(
     )
 
 
-def _weight_limit(settings: dict, receipt: dict) -> float:
-    """Read the fixed cap or the bounds the raking ladder kept for this year."""
-    limit = settings.get("max_weight_ratio")
-    if settings.get("raking_bounds") == aging.BOUNDS_LADDER:
-        bounds = receipt.get("bounds")
-        if limit is not None or not bounds:
-            raise ValueError("Expected per-year raking bounds instead of a fixed cap")
-        # An unbounded solve is kept only when its ratios fit the year's box.
-        if bounds["bounds"] == "unbounded":
-            limit = bounds["box"][1]
-        elif bounds["bounds"] in ("box", "wide"):
-            limit = bounds["upper"]
-    if type(limit) not in (int, float) or not math.isfinite(limit) or limit <= 0:
-        raise ValueError("Missing or invalid maximum household weight ratio")
-    return limit
-
-
 def check_aggregates(
     base: dict[str, pd.DataFrame],
     annual: dict[str, pd.DataFrame],
@@ -195,29 +179,7 @@ def check_aggregates(
         carried={},
     )
     failures = []
-    weights = evidence["household_weight"]
-    ratios = after / before
-    if not np.isfinite(ratios).all() or not (ratios > 0).all():
-        raise ValueError("Invalid household weight ratio")
-    weights.update(min_ratio=float(ratios.min()), max_ratio=float(ratios.max()))
-    if receipt is not None:
-        cap = weights["max_weight_ratio"] = _weight_limit(settings, receipt)
-        # Compare against the builder's product. Dividing a capped weight
-        # back by its base weight can round the ratio above the cap.
-        if (after > cap * before).any():
-            failures.append(f"household weight ratio exceeds {cap}")
-    shares = evidence["geography_shares"]
-    if "state_fips" not in shares or len(shares) != 2:
-        raise ValueError("The County Files require both state and county shares")
-    for name, values in shares.items():
-        level = "state" if name == "state_fips" else "county"
-        limit = tolerances[f"max_{level}_share_change"]
-        drift = values["max_abs_share_change"]
-        if drift > limit:
-            failures.append(f"{name} share change {drift} exceeds {limit}")
-    if receipt is not None and receipt["geography_shares"] != shares:
-        evidence["reported_geography_shares"] = receipt["geography_shares"]
-        failures.append("geography_shares differ from the projection receipt")
+    check_weights(before, after, settings, receipt, tolerances, evidence, failures)
 
     for entity, table in base.items():
         carried = evidence["carried"][entity] = {}

@@ -482,24 +482,6 @@ def test_household_ratios_use_the_recorded_cap(inputs, capsys, limit):
         assert weights["max_weight_ratio"] == limit
 
 
-@pytest.mark.parametrize("limit", [None, 0, -1, True, "5"])
-def test_missing_or_invalid_fixed_cap_cannot_disable_the_check(limit):
-    with pytest.raises(ValueError, match="maximum household weight ratio"):
-        aggregates._weight_limit({"max_weight_ratio": limit}, {})
-
-
-@pytest.mark.parametrize(
-    ("name", "upper", "expected"),
-    [("unbounded", None, 2), ("box", 2, 2), ("wide", 5, 5)],
-)
-def test_ladder_uses_the_kept_years_bound(name, upper, expected):
-    settings = {"raking_bounds": "ladder", "max_weight_ratio": None}
-    receipt = {"bounds": {"bounds": name, "box": [0.5, 2], "upper": upper}}
-    assert aggregates._weight_limit(settings, receipt) == expected
-    with pytest.raises(ValueError, match="per-year raking bounds"):
-        aggregates._weight_limit(settings, {"bounds": None})
-
-
 @pytest.mark.parametrize("name", [f"{projected_key(2026)}.h5", "projection_2026.json"])
 def test_damaged_bytes_never_reach_the_engine(inputs, capsys, name):
     with (inputs["candidate"] / name).open("ab") as stream:
@@ -517,6 +499,30 @@ def test_share_limits_apply_independently(inputs, capsys, level):
     shares = evidence["years"]["2026"]["checks"]["input_aggregates"]["geography_shares"]
     assert set(shares) == {"state_fips", "county_fips_2023"}
     assert all(row["max_abs_share_change"] > 0 for row in shares.values())
+
+
+@pytest.mark.parametrize(
+    ("flag", "limit", "reason"),
+    [
+        ("--min-effective-sample-size-ratio", "2", "effective sample size ratio"),
+        ("--max-weight-ratio-ceiling", "2", "exceeds ceiling"),
+        ("--max-state-share-relative-change", "0", "relative share change"),
+    ],
+)
+def test_optional_weight_limits_can_refuse_a_valid_receipt(
+    inputs, capsys, flag, limit, reason
+):
+    inputs["argv"].extend([flag, limit])
+    _refused(inputs, capsys, "input_aggregates", reason)
+
+
+def test_repinned_sample_size_ratio_must_match_even_without_a_floor(inputs, capsys):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    receipt["weight_shift"]["effective_sample_size_ratio"] *= 1.01
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    _refused(inputs, capsys, "input_aggregates", "effective_sample_size_ratio")
 
 
 @pytest.mark.parametrize("column", ["state_fips", "county_fips_2023"])

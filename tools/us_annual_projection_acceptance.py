@@ -46,6 +46,15 @@ _OPTIONAL_LIMITS = {
     "max_age_group_relative_error": (
         "largest relative error for under 18, ages 18 to 64, 65 and over or all ages"
     ),
+    "min_effective_sample_size_ratio": (
+        "minimum projected household effective sample size as a fraction of 2024"
+    ),
+    "max_state_share_relative_change": (
+        "largest change in any state's household share relative to its 2024 share"
+    ),
+    "max_weight_ratio_ceiling": (
+        "absolute ceiling on both the builder's cap and observed household weight ratios"
+    ),
 }
 _REPORT = "us_annual_projection_acceptance"
 
