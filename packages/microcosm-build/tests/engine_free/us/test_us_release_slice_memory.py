@@ -13,9 +13,9 @@ import pytest
 
 from microcosm.build.us_runtime.engine_lifecycle import (
     EngineVariableModuleScope,
-    release_engine_simulation,
     temporary_engine_variable_modules,
 )
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 from test_support.microcosm_build.us_release_head_to_head_scorer import (
     _fixture_materialize,
     _load_head_to_head_module,

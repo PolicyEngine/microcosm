@@ -276,6 +276,9 @@ def resolve_target_measures(
             route_stored_values=True,
         )
         skipped = tuple(result.skipped)
+        # The probe holds a copy of every entity table; free it before the
+        # provider computes this round's missing measures.
+        del probe, result
         round_receipt = {
             "round": round_index,
             "provided_before": len(measure_inputs),

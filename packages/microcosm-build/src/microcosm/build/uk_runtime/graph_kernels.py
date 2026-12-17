@@ -35,7 +35,11 @@ from microcosm.fit import qrf as fit_qrf
 from microcosm.frame import Frame, MassChangeRecord, WeightKind
 from microcosm.frame import materialize as frame_materialize
 from microcosm.frame import rules as frame_rules
-from microcosm.frame.adapters import engine_identifiers, engine_population
+from microcosm.frame.adapters import (
+    engine_identifiers,
+    engine_population,
+    engine_release,
+)
 from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 from microcosm.frame.adapters import (
     policyengine_uk_population as uk_engine_population_declaration,
@@ -282,6 +286,7 @@ _STAGE_MODULES = {
 _ENGINE_MODULES = (
     uk_engine_adapter,
     engine_population,
+    engine_release,
     uk_engine_population_declaration,
 )
 # What else the injected engine computes through when those stages call it:

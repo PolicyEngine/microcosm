@@ -447,7 +447,7 @@ def _child_engine_facts(conn, h5: str, household_ids) -> None:
     try:
         from policyengine_us import Microsimulation
 
-        from microcosm.build.us_runtime.engine_lifecycle import (
+        from microcosm.frame.adapters.engine_release import (
             release_engine_simulation,
         )
 

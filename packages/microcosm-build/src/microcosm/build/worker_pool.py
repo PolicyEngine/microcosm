@@ -12,7 +12,7 @@ How it works:
   ``spawn`` start method. Engine objects never cross between processes; each
   worker builds its own. Workers must be processes, not threads, because every
   policyengine-us construction sets a back-reference on the engine's shared
-  default rules (``us_runtime/engine_lifecycle.py``).
+  default rules (``microcosm/frame/adapters/engine_release.py``).
 * **Start-up data sent once per worker.** ``initializer(*initargs)`` runs once
   in each worker, and whatever it returns is passed to every unit that worker
   runs as ``unit_function(state, unit)``. ``initargs`` are pickled and sent

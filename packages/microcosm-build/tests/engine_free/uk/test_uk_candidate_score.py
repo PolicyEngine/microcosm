@@ -269,7 +269,7 @@ def test_binding_fallback_names_the_target_when_the_receipt_does_not(
         "test.target_b": {"bindings": {"policyengine": {"value_variable": "measure_b"}}}
     }
 
-    surface, pruned = prune_reference_unresolvable(
+    surface, pruned, _prepared_reference = prune_reference_unresolvable(
         reference,
         _registry(),
         2025,
@@ -750,7 +750,7 @@ def test_the_probe_bound_grows_with_the_register(monkeypatch, tmp_path):
     probes = _one_target_per_probe(monkeypatch, failing_h5=reference)
     registry, reviewed = _signed_targets(["m1", "m2", "m3", "m4"], per_measure=3)
 
-    surface, pruned = prune_reference_unresolvable(
+    surface, pruned, _prepared_reference = prune_reference_unresolvable(
         reference,
         registry,
         2025,

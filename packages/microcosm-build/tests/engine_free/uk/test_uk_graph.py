@@ -1166,6 +1166,8 @@ def test_the_engine_call_scan_sees_any_receiver(tmp_path) -> None:
         # contract and savings income projection, so every stage hashes it.
         ("microcosm.frame.adapters.policyengine_uk", True),
         ("microcosm.frame.adapters.engine_population", False),
+        # Each batch's engine is released through it.
+        ("microcosm.frame.adapters.engine_release", False),
         ("microcosm.frame.adapters.policyengine_uk_population", False),
         # The adapter builds each simulation's dataset through it.
         ("microcosm.frame.materialize", False),

@@ -219,7 +219,7 @@ def test_engine_reads_selected_years_and_fills_the_rest(national_candidate):
     from policyengine_core.parameters import get_parameter
     from policyengine_us import Microsimulation
 
-    from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+    from microcosm.frame.adapters.engine_release import release_engine_simulation
 
     directory, _ = national_candidate
     candidate = load_uncertified_us_annual_candidate(directory, years=(2024, 2027))
@@ -259,7 +259,7 @@ def test_engine_gives_every_household_weight_one_before_the_first_selected_year(
 ):
     from policyengine_us import Microsimulation
 
-    from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+    from microcosm.frame.adapters.engine_release import release_engine_simulation
 
     directory, _ = national_candidate
     candidate = load_uncertified_us_annual_candidate(directory, years=(2027,))

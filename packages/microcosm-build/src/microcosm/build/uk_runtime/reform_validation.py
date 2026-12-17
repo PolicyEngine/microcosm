@@ -31,7 +31,6 @@ policyengine-uk, inside the function, so the rest reads without the engine.
 
 from __future__ import annotations
 
-import gc
 import json
 import math
 import os
@@ -43,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from microcosm.build.spec_release_files import REFORM_VALIDATION_SCHEMA_VERSION
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 
 __all__ = [
     "UK_REFORM_VALIDATION_CURRENCY",
@@ -503,7 +503,9 @@ def uk_reform_validation_simulator(
         try:
             return {spec.measure: total(reformed, spec.measure)}
         finally:
+            # Not released: clone() gives the copy the current-law
+            # simulation's baseline, which the next reform still reads.
             del reformed
-            gc.collect()
+            collect_pass_garbage()
 
     return simulate

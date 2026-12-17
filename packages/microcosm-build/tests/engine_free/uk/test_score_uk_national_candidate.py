@@ -23,8 +23,8 @@ from microcosm.frame import WeightKind
 from tools.score_uk_national_candidate import (
     _load_registry,
     _sha256_file,
+    evaluate_uk_candidate_against_reference,
     main,
-    score_uk_national_candidate,
 )
 
 REFERENCE_RELEASE = "microcosm-uk-2024-25-national"
@@ -108,14 +108,14 @@ def _reference_record(path, h5) -> UKCutReference:
     return reference
 
 
-def test_score_uk_national_candidate_scores_synthetic_twins(tmp_path) -> None:
+def test_the_comparison_scores_synthetic_twins(tmp_path) -> None:
     pytest.importorskip("tables")
     candidate = tmp_path / "candidate.h5"
     reference = tmp_path / "reference.h5"
     _write(candidate, measure_a=[5.0, 5.0], measure_b=[5.0, 5.0])
     _write(reference, measure_a=[4.0, 4.0], measure_b=[10.0, 10.0])
 
-    score = score_uk_national_candidate(
+    score = evaluate_uk_candidate_against_reference(
         candidate_h5=candidate,
         reference_h5=reference,
         candidate_sha256=_sha256_file(candidate),
@@ -345,7 +345,7 @@ def test_scorer_refuses_artifacts_that_do_not_match_their_pins(tmp_path) -> None
     _write(reference, measure_a=[4.0, 4.0], measure_b=[10.0, 10.0])
 
     with pytest.raises(ValueError, match="candidate artifact sha mismatch"):
-        score_uk_national_candidate(
+        evaluate_uk_candidate_against_reference(
             candidate_h5=candidate,
             reference_h5=reference,
             candidate_sha256="0" * 64,
@@ -410,7 +410,7 @@ def test_scorer_refuses_prepared_measures_it_cannot_materialize(tmp_path) -> Non
     )
 
     with pytest.raises(RuntimeError, match="did not materialize for scoring"):
-        score_uk_national_candidate(
+        evaluate_uk_candidate_against_reference(
             candidate_h5=candidate,
             reference_h5=reference,
             candidate_sha256=_sha256_file(candidate),

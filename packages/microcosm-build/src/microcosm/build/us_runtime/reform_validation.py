@@ -32,7 +32,6 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
 from microcosm.build.us_runtime.fiscal_targets import (
     US_JCT_TAX_EXPENDITURE_REFORMS,
     SimpleTaxExpenditureReform,
@@ -40,6 +39,7 @@ from microcosm.build.us_runtime.fiscal_targets import (
 from microcosm.calibrate.geography_constants import (
     US_STATE_POSTAL_TO_NUMERIC_FIPS,
 )
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 
 __all__ = [
     "REFORM_VALIDATION_SCHEMA_VERSION",

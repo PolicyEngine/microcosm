@@ -29,8 +29,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")

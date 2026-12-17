@@ -9,7 +9,12 @@ cut recorded it when it fetched its inputs (:mod:`.cut_reference`).
 
 Both artifacts are materialized through the route the calibration seam
 uses, and compared target by target through the country-neutral
-:mod:`microcosm.build.head_to_head`. The comparison decides nothing: it is
+:mod:`microcosm.build.head_to_head`. Each file is prepared once: the
+candidate on the full register, the reference on the surface left once its
+probes have dropped what it cannot materialize, and both are scored on that
+surface. A file's measure resolver is released, and its simulations
+collected, before the file's scored columns are prepared, so no engine
+simulation is held while they are built. The comparison decides nothing: it is
 evidence for the owner's decision to promote the candidate, with no
 threshold, as the US head-to-head is. Until microcosm#1095 the reference was
 the enhanced FRS and the receipt carried a strict rule-1 verdict.
@@ -36,8 +41,14 @@ from microcosm.build.head_to_head import (
     compare_scored_targets,
     scored_targets_from_mapping,
 )
-from microcosm.build.target_materialization import MeasureResolutionError
-from microcosm.build.uk_runtime.national_calibration import prepare_uk_target_frame
+from microcosm.build.target_materialization import (
+    MeasureResolutionError,
+    resolve_target_measures,
+)
+from microcosm.build.uk_runtime.national_calibration import (
+    CalibrationFrameAdapter,
+    prepare_uk_target_frame,
+)
 from microcosm.build.uk_runtime.national_frame import (
     load_uk_national_frame,
     uk_time_period,
@@ -52,6 +63,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     load_uk_reference_scoped_exclusion_register,
 )
 from microcosm.calibrate import TargetRegistry, score_targets
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 
 UK_SCORE_LOSS_CAP = 10.0
 UK_SCORE_HOLDOUT_BASIS = "none_declared"
@@ -76,61 +88,49 @@ def _holdout_loss(basis: str) -> float | None:
     )
 
 
-def score_uk_national_candidate(
-    *,
-    candidate_h5: str | Path,
-    reference_h5: str | Path,
-    candidate_sha256: str,
-    reference_sha256: str,
-    target_registry: TargetRegistry,
-    calibration_year: int,
-    reference_label: str,
-    measure_resolver_factory: Callable[[Path, Any], Any] | None = None,
-    candidate_label: str | None = None,
-    band_edge_registry: TargetRegistry | None = None,
-) -> dict[str, Any]:
-    """Return the head-to-head score block on a shared target registry.
+@dataclass(frozen=True)
+class PreparedFile:
+    """One file prepared for scoring.
 
-    Both artifacts are verified against their declared digests before a byte
-    is read, and both sides are materialized through the same route the
-    calibration seam uses, so the score names the artifacts it actually
-    measured rather than two labels supplied on the command line.
+    ``frame`` carries the file's scored columns, ``resolution`` the record of
+    how its measures were resolved (None when it is scored on raw columns)
+    and ``artifact`` the file's path, SHA-256 and size, checked against its
+    pin before the file was read.
     """
 
-    if target_registry.country != "uk" or not target_registry.specs:
-        raise ValueError("UK candidate scoring requires a non-empty UK registry.")
-    candidate_path = Path(candidate_h5)
-    if candidate_label is None:
-        candidate_label = candidate_path.stem
-    candidate_pin = _verify_artifact("candidate", candidate_h5, candidate_sha256)
-    reference_pin = _verify_artifact("reference", reference_h5, reference_sha256)
-    candidate_frame, candidate_resolution = _scored_frame(
-        candidate_h5,
-        target_registry,
-        calibration_year,
-        measure_resolver_factory,
-        band_edge_registry=band_edge_registry,
-    )
-    reference_frame, reference_resolution = _scored_frame(
-        reference_h5,
-        target_registry,
-        calibration_year,
-        measure_resolver_factory,
-        band_edge_registry=band_edge_registry,
-        reference=True,
-    )
-    candidate = score_targets(
-        candidate_frame,
+    frame: Any
+    resolution: Mapping[str, Any] | None
+    artifact: Mapping[str, object]
+
+
+def _score_block(
+    *,
+    candidate: PreparedFile,
+    reference: PreparedFile,
+    target_registry: TargetRegistry,
+    calibration_year: int,
+    candidate_label: str,
+    reference_label: str,
+) -> dict[str, Any]:
+    """The head-to-head score block of two prepared files on one register.
+
+    Both frames are scored on ``target_registry``, the surface both can
+    materialize; each was prepared once, and a frame prepared on a larger
+    register is read only on this one's targets.
+    """
+
+    candidate_result = score_targets(
+        candidate.frame,
         target_registry.to_target_set(),
         target_loss_cap=UK_SCORE_LOSS_CAP,
     )
-    reference = score_targets(
-        reference_frame,
+    reference_result = score_targets(
+        reference.frame,
         target_registry.to_target_set(),
         target_loss_cap=UK_SCORE_LOSS_CAP,
     )
-    candidate_errors = _relative_errors(candidate)
-    reference_errors = _relative_errors(reference)
+    candidate_errors = _relative_errors(candidate_result)
+    reference_errors = _relative_errors(reference_result)
     names = sorted(candidate_errors)
     missing = sorted(set(names) ^ set(reference_errors))
     if missing:
@@ -144,16 +144,16 @@ def score_uk_national_candidate(
     head_to_head = compare_scored_targets(
         scored_targets_from_mapping(candidate_errors, families=families, order=names),
         scored_targets_from_mapping(reference_errors, families=families, order=names),
-        candidate_loss=float(candidate.final_loss),
-        reference_loss=float(reference.final_loss),
+        candidate_loss=float(candidate_result.final_loss),
+        reference_loss=float(reference_result.final_loss),
     )
     return {
-        "candidate_train_loss": float(candidate.final_loss),
+        "candidate_train_loss": float(candidate_result.final_loss),
         "candidate_holdout_loss": _holdout_loss(UK_SCORE_HOLDOUT_BASIS),
-        "candidate_full_loss": float(candidate.final_loss),
-        "reference_train_loss": float(reference.final_loss),
+        "candidate_full_loss": float(candidate_result.final_loss),
+        "reference_train_loss": float(reference_result.final_loss),
         "reference_holdout_loss": _holdout_loss(UK_SCORE_HOLDOUT_BASIS),
-        "reference_full_loss": float(reference.final_loss),
+        "reference_full_loss": float(reference_result.final_loss),
         "holdout_basis": UK_SCORE_HOLDOUT_BASIS,
         "loss": {
             "objective": "relative_error_loss",
@@ -166,20 +166,20 @@ def score_uk_national_candidate(
             "n_specs": len(target_registry),
         },
         "artifacts": {
-            "candidate": {"label": candidate_label, **candidate_pin},
-            "reference": {"label": reference_label, **reference_pin},
+            "candidate": {"label": candidate_label, **candidate.artifact},
+            "reference": {"label": reference_label, **reference.artifact},
         },
         "measure_resolution": {
-            "candidate": candidate_resolution,
-            "reference": reference_resolution,
+            "candidate": candidate.resolution,
+            "reference": reference.resolution,
         },
         # Each file's own year and the factor the engine multiplies its
         # household weights by to reach the scored year. Scores taken before
         # this block existed used the stored weights and do not compare.
         "weight_year": {
             "scored_year": int(calibration_year),
-            "candidate": _weight_year(candidate_frame, calibration_year),
-            "reference": _weight_year(reference_frame, calibration_year),
+            "candidate": _weight_year(candidate.frame, calibration_year),
+            "reference": _weight_year(reference.frame, calibration_year),
         },
         "head_to_head": head_to_head.to_payload(),
         "signed_asymmetries": [
@@ -269,20 +269,49 @@ def _scored_frame(
     band_edge_registry: TargetRegistry | None = None,
     reference: bool = False,
 ) -> tuple[Any, Any]:
+    """Prepare one file's scored columns for ``registry``.
+
+    The resolver ``factory`` builds for the file resolves the register's
+    measures (``band_edge_registry`` only bounds the bands), and is then
+    released: its ``release`` empties its simulations' holders, and the
+    pass's collection frees what refers to itself. Only then are the scored
+    columns prepared, so no simulation is held while they are built. The
+    collection that starts each preparation frees the simulations of an
+    earlier probe that raised.
+    """
+
+    collect_pass_garbage()
     frame, _provenance = load_uk_national_frame(h5_path)
     # policyengine-uk projects a file's household weights from the file's own
     # year to the scored year, so each side is scored with the weights its
     # users get there (microcosm#796 A19). The engine reads the file itself.
     frame = uk_engine_year_frame(frame, simulation_year=calibration_year)
+    resolution = None
     resolver = None if factory is None else factory(Path(h5_path), frame)
-    fallback = getattr(resolver, "use_current_income_for_annual_measures", None)
-    if reference and fallback is not None:
-        fallback(reason=UK_REFERENCE_ANNUAL_INCOME_FALLBACK)
+    if resolver is not None:
+        fallback = getattr(resolver, "use_current_income_for_annual_measures", None)
+        release = getattr(resolver, "release", None)
+        try:
+            if reference and fallback is not None:
+                fallback(reason=UK_REFERENCE_ANNUAL_INCOME_FALLBACK)
+            resolution = resolve_target_measures(
+                lambda: CalibrationFrameAdapter(frame),
+                registry,
+                resolver,
+                period=calibration_year,
+                band_edge_registry=band_edge_registry,
+            )
+        finally:
+            if callable(release):
+                release()
+            # The bound methods hold the resolver as well.
+            del resolver, fallback, release
+        collect_pass_garbage()
     return prepare_uk_target_frame(
         frame,
         registry,
         period=calibration_year,
-        measure_resolver=resolver,
+        resolution=resolution,
         band_edge_registry=band_edge_registry,
     )
 
@@ -489,7 +518,7 @@ def prune_reference_unresolvable(
     reviewed_measures: Mapping[str, UKReviewedExclusion] | None = None,
     evaluated_on: date | None = None,
     reference_label: str,
-) -> tuple[TargetRegistry, dict[str, PrunedTarget]]:
+) -> tuple[TargetRegistry, dict[str, PrunedTarget], tuple[Any, Any]]:
     """Drop every target whose measure the reference cannot materialize.
 
     Probes the reference's resolution on the scoring surface; on each
@@ -502,7 +531,13 @@ def prune_reference_unresolvable(
     contract binding gates or values through it, and records each drop with
     the failing measure and the entry's adjudication. An unlisted measure
     refuses; a failure that names no target refuses rather than pruning
-    blindly. Raw-column scoring (no resolver) has nothing to probe.
+    blindly. Raw-column scoring (no resolver) has nothing to probe: the
+    reference is prepared once on the full register, and nothing is dropped.
+
+    Returns the remaining surface, the dropped targets, and the reference
+    prepared on that surface by the probe that succeeded (its frame and its
+    measure-resolution record, as :func:`_scored_frame` gives them), which is
+    the reference the comparison scores.
 
     Every failing probe prunes at least one target or refuses, so the loop
     ends; ``max_rounds`` only bounds the probes. A signed measure's targets
@@ -510,8 +545,22 @@ def prune_reference_unresolvable(
     register: three probes per signed measure, and the clean probe.
     """
 
+    # The probes stand on the full register's band edges too (#803): a
+    # pruned surface never redraws its own edges, not even to be probed.
+    edges = registry if band_edge_registry is None else band_edge_registry
     if measure_resolver_factory is None:
-        return registry, {}
+        return (
+            registry,
+            {},
+            _scored_frame(
+                reference_h5,
+                registry,
+                calibration_year,
+                None,
+                band_edge_registry=edges,
+                reference=True,
+            ),
+        )
     reviewed = (
         load_uk_reference_unresolvable_measures(reference_label=reference_label)
         if reviewed_measures is None
@@ -520,16 +569,13 @@ def prune_reference_unresolvable(
     now = exclusion_evaluation_date(evaluated_on)
     pruned: dict[str, PrunedTarget] = {}
     surface = registry
-    # The probes stand on the full register's band edges too (#803): a
-    # pruned surface never redraws its own edges, not even to be probed.
-    edges = registry if band_edge_registry is None else band_edge_registry
     # On 11 November 2026 two of the enhanced FRS's nine signed measures took
     # two probes each: eleven failing probes, past the fixed bound of ten this
     # replaced.
     rounds = 3 * len(reviewed) + 1 if max_rounds is None else max_rounds
     for _round in range(rounds):
         try:
-            _scored_frame(
+            prepared = _scored_frame(
                 reference_h5,
                 surface,
                 calibration_year,
@@ -599,7 +645,7 @@ def prune_reference_unresolvable(
                     "remains to score."
                 ) from error
             continue
-        return surface, pruned
+        return surface, pruned, prepared
     raise RuntimeError(
         f"the reference's measure resolution still fails after {rounds} pruning rounds."
     )
@@ -728,12 +774,18 @@ def evaluate_uk_candidate_against_reference(
 ) -> dict[str, Any]:
     """Compare on the common resolvable surface and summarize, with no verdict.
 
+    Both files are checked against their SHA-256 pins first. The candidate is
+    then prepared once on the full register, and the reference once on the
+    surface its probes leave (:func:`prune_reference_unresolvable`); both are
+    scored on that surface.
+
     Returns the score block with ``reference_unresolvable_pruned`` (every
     row dropped, its family, the absent measure and the register entry it
     was pruned under) and ``evaluation`` (rule, reference, counts, losses).
     Pruning stands on the reviewed reference-unresolvable register's entries
     for ``reference_label`` (the packaged register unless ``reviewed_measures``
-    is supplied); with pruning off the strict scorer's refusal stands.
+    is supplied); with pruning off each file is prepared once on the full
+    register and the strict refusal stands.
     ``reference_record`` (the cut's :class:`~.cut_reference.UKCutReference`
     record) is kept in the receipt as ``reference``; it must name the scored
     file.
@@ -748,8 +800,15 @@ def evaluate_uk_candidate_against_reference(
             "The reference record names another build than the scored reference "
             f"({reference_label}, {reference_sha256})."
         )
-    surface = target_registry
-    pruned: dict[str, PrunedTarget] = {}
+    if target_registry.country != "uk" or not target_registry.specs:
+        raise ValueError("UK candidate scoring requires a non-empty UK registry.")
+    if candidate_label is None:
+        candidate_label = Path(candidate_h5).stem
+    # Both artifacts are verified against their declared digests before a
+    # byte of either is read, so the score names the artifacts it actually
+    # measured rather than two labels supplied on the command line.
+    candidate_artifact = _verify_artifact("candidate", candidate_h5, candidate_sha256)
+    reference_artifact = _verify_artifact("reference", reference_h5, reference_sha256)
     register_digest = (
         uk_reference_unresolvable_register_digest()
         if reviewed_measures is None
@@ -760,47 +819,58 @@ def evaluate_uk_candidate_against_reference(
         if reviewed_measures is None
         else reviewed_measures
     )
+    # Every band edge comes from the full register (#803): a pruned surface
+    # never redraws its own.
+    edges = target_registry if band_edge_registry is None else band_edge_registry
+    # The candidate is prepared once, on the FULL surface, before the
+    # reference is probed: a measure the candidate cannot materialize is a
+    # defect and refuses whether or not the reference shares the gap (review
+    # finding A1), so pruning only ever removes rows the reference cannot
+    # express. The comparison reads only the surface's targets from it.
+    candidate_frame, candidate_resolution = _scored_frame(
+        candidate_h5,
+        target_registry,
+        calibration_year,
+        measure_resolver_factory,
+        band_edge_registry=edges,
+    )
     if prune_reference_unresolvable_measures:
-        # The candidate is validated on the FULL surface before any pruning:
-        # a measure the candidate cannot materialize is a defect and refuses
-        # whether or not the reference shares the gap (review finding A1),
-        # so pruning only ever removes rows the reference cannot express.
-        _scored_frame(
-            candidate_h5,
-            target_registry,
-            calibration_year,
-            measure_resolver_factory,
-            band_edge_registry=(
-                target_registry if band_edge_registry is None else band_edge_registry
-            ),
+        surface, pruned, (reference_frame, reference_resolution) = (
+            prune_reference_unresolvable(
+                reference_h5,
+                target_registry,
+                calibration_year,
+                measure_resolver_factory,
+                band_edge_registry=band_edge_registry,
+                contract_targets=contract_targets,
+                reviewed_measures=reviewed,
+                evaluated_on=evaluated_on,
+                reference_label=reference_label,
+            )
         )
-        surface, pruned = prune_reference_unresolvable(
+    else:
+        # With pruning off the strict refusal stands: the reference is
+        # prepared once on the full register, with no probe.
+        surface, pruned = target_registry, {}
+        reference_frame, reference_resolution = _scored_frame(
             reference_h5,
             target_registry,
             calibration_year,
             measure_resolver_factory,
-            band_edge_registry=band_edge_registry,
-            contract_targets=contract_targets,
-            reviewed_measures=reviewed,
-            evaluated_on=evaluated_on,
-            reference_label=reference_label,
+            band_edge_registry=edges,
+            reference=True,
         )
-    # A pruned surface must never redraw its own band edges (#803): the
-    # edges come from the full register when the caller supplied none.
-    edges = band_edge_registry
-    if pruned and edges is None:
-        edges = target_registry
-    score = score_uk_national_candidate(
-        candidate_h5=candidate_h5,
-        reference_h5=reference_h5,
-        candidate_sha256=candidate_sha256,
-        reference_sha256=reference_sha256,
+    score = _score_block(
+        candidate=PreparedFile(
+            candidate_frame, candidate_resolution, candidate_artifact
+        ),
+        reference=PreparedFile(
+            reference_frame, reference_resolution, reference_artifact
+        ),
         target_registry=surface,
         calibration_year=calibration_year,
-        measure_resolver_factory=measure_resolver_factory,
         candidate_label=candidate_label,
         reference_label=reference_label,
-        band_edge_registry=edges,
     )
     score["reference_unresolvable_pruned"] = pruned_block(
         pruned,

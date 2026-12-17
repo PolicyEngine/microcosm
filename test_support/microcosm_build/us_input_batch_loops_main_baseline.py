@@ -20,11 +20,11 @@ from contextlib import contextmanager
 import numpy as np
 import pandas as pd
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
 from microcosm.build.us_runtime.other_health_insurance import (
     US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES,
 )
 from microcosm.frame import Frame
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
