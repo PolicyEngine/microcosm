@@ -559,6 +559,10 @@ def _joint_propensity_from_record(
             "The joint SNAP fill propensity record's min_households and "
             "state_fips must be integers."
         )
+    if min_households < 1:
+        raise ValueError(
+            "The joint SNAP fill propensity record's min_households must be positive."
+        )
     provenance = {key: record[key] for key in _JOINT_PROVENANCE_KEYS}
     if not all(isinstance(value, str) for value in provenance.values()):
         raise ValueError(
@@ -579,6 +583,17 @@ def _joint_propensity_from_record(
         raise ValueError(
             "The joint SNAP fill propensity record's fallbacks disagree with its "
             "cells and min_households."
+        )
+    # The factors and reference rate are the measurement's arithmetic on the
+    # cells, so the same cells give exactly the same floats.
+    try:
+        expected = _factors_and_rate(cells, min_households)
+    except ZeroDivisionError:
+        expected = None
+    if (factors, reference_rate) != expected:
+        raise ValueError(
+            "The joint SNAP fill propensity record's factors or reference rate "
+            "disagree with its cells and min_households."
         )
     # Every number, label and count the record holds is one its table writes
     # back: nothing the reader skipped or reinterpreted can differ.
@@ -782,52 +797,23 @@ def measure_snap_fill_asset_propensity(
         )
 
     weight = households["WPFINWGT"].to_numpy(dtype=np.float64)
-    with np.errstate(over="ignore"):
-        total_weight = float(weight.sum())
-    if not math.isfinite(total_weight):
-        raise ValueError(
-            "SNAP fill propensity's household weights sum past the float range."
-        )
     received = weight * households["receipt"].to_numpy(dtype=bool)
 
     def receipt(mask: np.ndarray) -> _Receipt:
-        total = float(weight[mask].sum())
-        return _Receipt(
-            int(mask.sum()),
-            total,
-            float(received[mask].sum()) / total if total else None,
-        )
+        # A sum past the float range is refused below, with the record.
+        with np.errstate(over="ignore", invalid="ignore"):
+            total = float(weight[mask].sum())
+            taken = float(received[mask].sum())
+        return _Receipt(int(mask.sum()), total, taken / total if total else None)
 
     incomes = range(len(SNAP_FILL_INCOME_BAND_LABELS))
     assets = range(len(SNAP_FILL_ASSET_BAND_LABELS))
     cells = tuple(
         receipt(small & (income == i) & (asset == a)) for i in incomes for a in assets
     )
-    # Normalize on supported cells only. An unstable donor rate cannot change
-    # even the scale of the draw for units in the measured cells.
-    supported = [
-        cell for cell in cells[: -len(assets)] if cell.households >= min_households
-    ]
-    total = sum(cell.weight for cell in supported)
-    rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
-    positive = [cell.rate / rate for cell in supported if cell.rate]
-    floor = min([1.0, *positive])
-    factors = []
-    for index, cell in enumerate(cells[: -len(assets)]):
-        if _fallback(index // len(assets), cell, min_households):
-            factors.append(floor)
-        else:
-            factors.append(cell.rate / rate)
-    # At 200% or more, the factor is never above a lower-income factor with the
-    # same assets (an assumption; see the module docstring). The draw still
-    # varies, so some of these units rank ahead of some lower-income units.
-    below = len(incomes) - 1
-    factors.extend(
-        min(factors[i * len(assets) + a] for i in range(below)) for a in assets
-    )
-
-    return SnapFillAssetPropensity(
-        factors=tuple(factors),
+    factors, rate = _factors_and_rate(cells, min_households)
+    propensity = SnapFillAssetPropensity(
+        factors=factors,
         cells=cells,
         small=tuple(receipt(small & (income == i)) for i in incomes),
         large=tuple(receipt(~small & (income == i)) for i in incomes),
@@ -835,6 +821,48 @@ def measure_snap_fill_asset_propensity(
         min_households=min_households,
         reference_rate=rate,
     )
+    # A weight sum past the float range, in any cell or band, would store a
+    # number the record can't hold.
+    try:
+        json.dumps(propensity.record(), allow_nan=False)
+    except ValueError as error:
+        raise ValueError(
+            "SNAP fill propensity's household weights sum past the float range."
+        ) from error
+    return propensity
+
+
+def _factors_and_rate(
+    cells: tuple[_Receipt, ...], min_households: int
+) -> tuple[tuple[float, ...], float | None]:
+    """The factors and the reference rate the measurement gives for its cells.
+
+    The record reader runs this on a stored record's cells too, so a record's
+    factors and rate must be exactly these.
+    """
+
+    assets = len(SNAP_FILL_ASSET_BAND_LABELS)
+    # Normalize on supported cells only. An unstable donor rate cannot change
+    # even the scale of the draw for units in the measured cells.
+    supported = [cell for cell in cells[:-assets] if cell.households >= min_households]
+    total = sum(cell.weight for cell in supported)
+    rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
+    positive = [cell.rate / rate for cell in supported if cell.rate]
+    floor = min([1.0, *positive])
+    factors = []
+    for index, cell in enumerate(cells[:-assets]):
+        if _fallback(index // assets, cell, min_households):
+            factors.append(floor)
+        else:
+            factors.append(cell.rate / rate)
+    # At 200% or more, the factor is never above a lower-income factor with the
+    # same assets (an assumption; see the module docstring). The draw still
+    # varies, so some of these units rank ahead of some lower-income units.
+    below = len(SNAP_FILL_INCOME_BAND_LABELS) - 1
+    factors.extend(
+        min(factors[i * assets + a] for i in range(below)) for a in range(assets)
+    )
+    return tuple(factors), rate
 
 
 # Disjoint money income leaves the frame carries. Keep losses signed. In particular,
@@ -906,6 +934,18 @@ SNAP_FILL_PERSON_INPUT_COLUMNS = (
     *SNAP_FILL_INCOME_COLUMNS,
     "age",
     "is_household_head",
+)
+
+#: Every person column whose null the income ratio reads as the engine
+#: default: the income leaves, each Social Security component under either
+#: name, and the head flag (False). Age has no such reading: a null is refused.
+SNAP_FILL_NULL_AS_DEFAULT_COLUMNS = frozenset(
+    {
+        *SNAP_FILL_INCOME_COLUMNS,
+        *SOCIAL_SECURITY_COMPONENTS,
+        *(f"{name}_reported" for name in SOCIAL_SECURITY_COMPONENTS),
+        "is_household_head",
+    }
 )
 
 #: Income inputs an older base can lack, as a whole group, with its total still
@@ -982,6 +1022,17 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     if (size == 0).any():
         raise ValueError("SNAP fill requires members for every SPM unit.")
 
+    # A date or duration column converts its missing values to a finite integer
+    # sentinel, so no later check would see them.
+    temporal = [
+        column
+        for column in (*income_columns, "age", "is_household_head")
+        if person[column].dtype.kind in "mM"
+    ]
+    if temporal:
+        raise ValueError(
+            f"SNAP fill inputs {temporal} hold dates or durations, not amounts."
+        )
     income = np.zeros(len(person))
     unreadable = {}
     for column in income_columns:
@@ -1004,7 +1055,7 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     total = np.bincount(pos, weights=income, minlength=len(units))
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
-    if not np.isfinite(age).all():
+    if person["age"].isna().any() or not np.isfinite(age).all():
         raise ValueError("SNAP fill needs age for every person.")
     adult = age >= 18
     head = head_flag.fillna(False).to_numpy(dtype=bool)

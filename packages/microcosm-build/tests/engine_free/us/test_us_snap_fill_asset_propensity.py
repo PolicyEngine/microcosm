@@ -656,6 +656,18 @@ def test_unit_income_refuses_a_value_it_cannot_read(column, value) -> None:
         us_snap_unit_income_ratio(_frame(person))
 
 
+@pytest.mark.parametrize("column", ["rental_income", "age", "is_household_head"])
+@pytest.mark.parametrize("dtype", ["datetime64[ns]", "timedelta64[ns]"])
+def test_unit_income_refuses_dates_and_durations(column, dtype) -> None:
+    """Their missing values convert to a finite integer, which would read as
+    an amount or an age."""
+
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    person[column] = pd.Series([pd.NaT], dtype=dtype)
+    with pytest.raises(ValueError, match=rf"\['{column}'\] hold dates or durations"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
 def test_a_null_income_input_reads_exactly_as_zero_at_a_band_edge() -> None:
     """Just under 130% of poverty with the null at zero: a null read as even
     a dollar would cross the edge."""
@@ -786,7 +798,8 @@ def _edited_joint(edit) -> dict:
         ),
         (lambda r: r["bands"][5].update(factor="1.0"), "incomplete or malformed"),
         (lambda r: r["bands"][5].update(factor=0.0), "positive and finite"),
-        (lambda r: r["bands"][5].update(donor_households=30.0), "malformed"),
+        # On a measured cell, where 30.0 households would otherwise pass.
+        (lambda r: r["bands"][0].update(donor_households=30.0), "not a count"),
         # On a measured cell, where a rate of 1 would otherwise be a valid one.
         (lambda r: r["bands"][0].update(observed_receipt=True), "malformed"),
         (lambda r: r.update(reference_rate="0.375"), "malformed"),
@@ -819,9 +832,17 @@ def _edited_joint(edit) -> dict:
         # A count the float can't hold reads as another number, so the table
         # writes back a record that differs from the stored one.
         (
-            lambda r: r["bands"][0].update(weight=2**53 + 1),
+            lambda r: r["income_gradients"][0]["one_or_two"].update(weight=2**53 + 1),
             "differs from the one its table writes back",
         ),
+        # The factors and reference rate must be the measurement's on the cells.
+        (lambda r: r.update(reference_rate=1.5), "factors or reference rate disagree"),
+        (lambda r: r.update(reference_rate=None), "factors or reference rate disagree"),
+        (
+            lambda r: r["bands"][0].update(factor=r["bands"][0]["factor"] * 1.5),
+            "factors or reference rate disagree",
+        ),
+        (lambda r: r["bands"][0].update(weight=2**53 + 1), "disagree"),
         (
             lambda r: r["income_gradients"][0]["one_or_two"].update(rate=math.nan),
             "not finite",
@@ -835,6 +856,26 @@ def _edited_joint(edit) -> dict:
 def test_a_malformed_joint_record_is_refused(edit, match) -> None:
     with pytest.raises(ValueError, match=match):
         snap_fill_asset_propensity_from_record(_edited_joint(edit))
+
+
+def test_a_joint_record_refuses_a_minimum_below_one() -> None:
+    """With every lower cell supported, a minimum of 0 changes no fallback or
+    factor, so only the minimum's own check refuses it."""
+
+    rows = _households(
+        [
+            _person(f"{i}{a}{snap}", 1, ratio=ratio, bank=bank, snap=snap)
+            for i, ratio in enumerate((0.5, 1.1, 1.5))
+            for a, bank in enumerate((0.0, 500.0, 2_000.0, 5_000.0, 20_000.0, 60_000.0))
+            for snap in (1, 2)
+        ],
+        copies=30,
+    )
+    record = _stored(_measure(rows))
+    assert all(band["fallback"] is None for band in record["bands"][:18])
+    record["min_households"] = 0
+    with pytest.raises(ValueError, match="min_households must be positive"):
+        snap_fill_asset_propensity_from_record(record)
 
 
 def test_the_sample_cells_the_receipt_checks_name_are_the_ones_meant() -> None:
@@ -866,6 +907,25 @@ def test_measurement_refuses_weights_that_sum_past_the_float_range() -> None:
     rows = _households([_person("a", 1, weight=1e308)], copies=2)
     with pytest.raises(ValueError, match="past the float range"):
         _measure(rows, minimum=1)
+
+
+def test_measurement_refuses_a_cell_sum_past_the_float_range() -> None:
+    """The sum over every household stays finite while one cell's doesn't:
+    every number the record holds is checked, not the total alone."""
+
+    top = np.finfo(np.float64).max
+    big = 3.0 * 2.0**968
+    weights = [1.0, 1.0, 1.0, 1.0, big, 1.0, big, top]
+    # Households sort by SSUID, so these weights keep this order.
+    assert np.isfinite(np.asarray(weights).sum())
+    rows = pd.DataFrame(
+        [
+            _person(f"h{k}", 1, ratio=0.5 if weight > 1 else 1.1, weight=weight)
+            for k, weight in enumerate(weights)
+        ]
+    )
+    with pytest.raises(ValueError, match="past the float range"):
+        _measure(rows)
 
 
 def _asset_only(factors) -> SnapFillAssetOnlyPropensity:

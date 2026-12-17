@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-import itertools
+import json
 
 import numpy as np
 import pandas as pd
@@ -233,51 +233,42 @@ def _stub(calls: list | None = None):
 
 def _joint_propensity() -> SnapFillAssetPropensity:
     """A joint income-by-asset table, read from the record a donor built with
-    it stores. Every cell has its own factor, so a unit's income band moves it."""
+    it stores. Every cell has its own receipt rate, so its own factor, and a
+    unit's income band moves it. The factors are the measurement's arithmetic
+    on the cells, as the reader requires."""
 
-    names = list(
-        itertools.product(SNAP_FILL_INCOME_BAND_LABELS, SNAP_FILL_ASSET_BAND_LABELS)
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    # Income bands step by more than the asset bands span, so no two lower
+    # cells share a rate. 100-130% is the lowest, so the top band, which takes
+    # each asset band's lowest lower-income factor, matches that band.
+    base = (0.41, 0.17, 0.29, 0.55)
+    cells = tuple(
+        fill._Receipt(100, 1_000.0, base[i] + 0.011 * a)
+        for i in range(len(SNAP_FILL_INCOME_BAND_LABELS))
+        for a in range(len(SNAP_FILL_ASSET_BAND_LABELS))
     )
-    receipt = {"households": 100, "weight": 1_000.0, "rate": 0.3}
-    top = SNAP_FILL_INCOME_BAND_LABELS[-1]
-    return snap_fill_asset_propensity_from_record(
-        {
-            # The measurement's descriptions, which the reader keeps as text.
-            "basis": "invented joint factors for the ACS stage's tests",
-            "income": "invented",
-            "reference_december": "2022-12-01",
-            "weight": "invented",
-            "receipt": "invented",
-            "minimum_benefit_size_parameter": (
-                "gov.usda.snap.min_allotment.maximum_household_size"
-            ),
-            "bands": [
-                {
-                    "income_band": income,
-                    "asset_band": asset,
-                    "factor": float(factor),
-                    "donor_households": 100,
-                    "weight": 1_000.0,
-                    "observed_receipt": 0.3,
-                    "fallback": "above_gross_limit" if income == top else None,
-                }
-                for (income, asset), factor in zip(
-                    names, np.linspace(2.4, 0.3, len(names)), strict=True
-                )
-            ],
-            "income_gradients": [
-                {
-                    "income_band": income,
-                    "one_or_two": receipt,
-                    "three_or_more_comparison_only": receipt,
-                }
-                for income in SNAP_FILL_INCOME_BAND_LABELS
-            ],
-            "state_fips": [4, 8],
-            "min_households": 30,
-            "reference_rate": 0.3,
-        }
+    factors, rate = fill._factors_and_rate(cells, 30)
+    gradient = fill._Receipt(600, 6_000.0, 0.3)
+    table = SnapFillAssetPropensity(
+        factors=factors,
+        cells=cells,
+        small=(gradient,) * len(SNAP_FILL_INCOME_BAND_LABELS),
+        large=(gradient,) * len(SNAP_FILL_INCOME_BAND_LABELS),
+        state_fips=(4, 8),
+        min_households=30,
+        reference_rate=rate,
     )
+    record = json.loads(json.dumps(table.record(), allow_nan=False))
+    # The measurement's descriptions, which the reader keeps as the donor wrote
+    # them.
+    record.update(
+        basis="invented joint factors for the ACS stage's tests",
+        income="invented",
+        weight="invented",
+        receipt="invented",
+    )
+    return snap_fill_asset_propensity_from_record(record)
 
 
 def _with_income(frame: Frame, *, seed: int = 11) -> Frame:
@@ -317,8 +308,7 @@ def _assign(
 
 def _fill_draws(frame: Frame, *, seed: int = 5, propensity=None) -> np.ndarray:
     """Each ACS unit's fill draw as the stage holds it against a rate: the
-    stable draw on its key over its liquid-asset propensity, clipped to
-    [0, 1]."""
+    stable draw on its key over its fill propensity, clipped to [0, 1]."""
 
     acs = frame.table("spm_unit")[UNIT_TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
     draws = stable_identity_uniforms(
@@ -536,8 +526,8 @@ def test_a_joint_donor_orders_acs_units_by_their_income_and_assets() -> None:
 def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
     """An ACS person's null income input reads as zero only where the build's
     reviewed-null register gives that column the engine default of zero, as
-    the released file holds it. Any other null is refused. Donor rows are not
-    read, so their nulls don't count."""
+    the released file holds it. Any other null is refused. Nulls on donor rows
+    don't count."""
 
     frame = _with_income(_frame())
     person = frame.table("person").copy()

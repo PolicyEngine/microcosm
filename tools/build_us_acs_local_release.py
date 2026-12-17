@@ -405,6 +405,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_NULL_AS_DEFAULT_COLUMNS,
     SnapFillAssetPropensity,
     snap_fill_asset_propensity_from_record,
 )
@@ -5396,10 +5397,11 @@ def _snap_fill_reviewed_income_nulls(
 
     The fill's income ratio reads a null input that way; the released file
     holds the engine default there only for a column :func:`fill_reviewed_nulls`
-    fills. So a column is listed only on the conditions it fills one: an engine
-    input the register names, neither a declared dataset source input nor a
-    :data:`NEVER_DEFAULT_FILLED` column, whose default, cast as that fill
-    casts it, is zero (False for the head flag).
+    fills. So a column is listed only if the fill reads it as a default
+    (:data:`SNAP_FILL_NULL_AS_DEFAULT_COLUMNS`) and that pass fills it: an
+    engine input the register names, neither a declared dataset source input
+    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, cast as that
+    fill casts it, is zero (False for the head flag).
     """
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
@@ -5407,6 +5409,7 @@ def _snap_fill_reviewed_income_nulls(
     for entity, column in sorted(context.register):
         if (
             entity != "person"
+            or column not in SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
             or column not in context.input_names
             or column in context.declared
             or (entity, column) in NEVER_DEFAULT_FILLED

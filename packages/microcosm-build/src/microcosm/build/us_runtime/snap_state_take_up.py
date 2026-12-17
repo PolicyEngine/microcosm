@@ -44,12 +44,12 @@ rather than choosing them.
 **Fill order by income and assets.** Both the rate prior and count
 calibration use ``snap_fill_draw``, the stable draw divided by the joint
 propensity for the SPM unit's carried income relative to its 2024 Census
-poverty threshold and its household's imputed liquid assets. Higher observed
-receipt brings a unit forward at the same draw. The builder measures the
+poverty threshold and its household's imputed liquid assets. A unit with a
+higher factor comes forward at the same draw. The builder measures the
 factors once on small December SIPP households
 (:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`). Eligibility
-and benefit months enter only the count calculation. Without a propensity
-the fill uses the stable draw unchanged.
+and month weights set each state's rate and counts but no unit's factor.
+Without a propensity the fill uses the stable draw unchanged.
 
 **A supplied anchor and supplied draw keys** (microcosm#1712 part B). The
 ACS local lane runs this stage on its ACS rows
