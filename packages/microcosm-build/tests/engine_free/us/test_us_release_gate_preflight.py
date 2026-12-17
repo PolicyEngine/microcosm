@@ -28,12 +28,16 @@ import pytest
 
 import microcosm.build.us_runtime.h5_io as h5_io
 import microcosm.build.us_runtime.release_gate_preflight as preflight_module
+from microcosm.build.input_mass_policy import TermCarriers
 from microcosm.build.us_runtime.congressional_district_vintage import (
     default_congressional_district_vintage_crosswalk_path,
     load_congressional_district_vintage_crosswalk,
 )
 from microcosm.build.us_runtime.h5_io import AuthenticatedPoolH5
-from microcosm.build.us_runtime.input_mass import UsLine32Carriers
+from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+)
 from microcosm.build.us_runtime.release_gate_preflight import (
     MAX_REPORTED_SPM_UNITS_HARD_CAP,
     PreflightReport,
@@ -422,40 +426,88 @@ def test__zero_support_preview__derived_measure__not_statically_checkable() -> N
 # ---------------------------------------------------------------------------
 
 
+def _risk(pool, reference, *, receipts=()):
+    """The export check run on the pool against a current-build record."""
+
+    from datetime import date
+
+    from microcosm.build.input_mass_policy import TermCarriers
+    from microcosm.build.us_runtime.input_mass_reference import (
+        USInputMassReference,
+        USReviewedExclusion,
+        us_current_build_input_mass_parity_gate,
+        us_export_input_mass_policy,
+    )
+
+    record = USInputMassReference(
+        totals=reference,
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-current",
+        sha256="a" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-current",
+        carriers={name: 1 for name in reference},
+    )
+    receipt = USReviewedExclusion(
+        reason="documented drift",
+        approved_by="juaristi22",
+        adjudication="microcosm#2088 test",
+        approved_on="2026-12-01",
+        expires_on="2027-06-01",
+    )
+    gate = us_current_build_input_mass_parity_gate(
+        pool,
+        record,
+        term_carriers=TermCarriers(candidate={}, reference={}),
+        policy=us_export_input_mass_policy({name: receipt for name in receipts}),
+        candidate_name="base_pool_at_base_weights",
+        now=date(2026, 12, 15),
+    )
+    return check_export_mass_parity_risk(gate, pool, reference)
+
+
 def test__export_mass_parity_risk__in_band__passes() -> None:
     reference = {"colA": 100e9, "colB": 200e9}
-    pool = {"colA": 90e9, "colB": 220e9}  # both within +/-50%
+    pool = {"colA": 90e9, "colB": 220e9}  # both in band
 
-    result = check_export_mass_parity_risk(pool, reference)
+    result = _risk(pool, reference)
 
     assert result.status == "PASS"
     assert result.details["in_band"] == 2
     assert result.details["out_of_band_at_base_weights"] == 0
 
 
-def test__export_mass_parity_risk__pool_below_band_floor__at_risk() -> None:
-    # The rental_income class: pool mass at base weights far below the band.
+@pytest.mark.parametrize(
+    ("factor", "column_class"),
+    [
+        # The rental_income class: the pool keeps half of what the drop
+        # limit lets it keep.
+        ((1.0 - US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP) / 2.0, "excess_drop"),
+        # A rise past the band.
+        (1.0 + 1.1 * US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE, "out_of_band"),
+    ],
+)
+def test__export_mass_parity_risk__pool_failing_the_declared_values__at_risk(
+    factor, column_class
+) -> None:
     reference = {"rental_like": 400e9}
-    pool = {"rental_like": 90e9}  # -77.5%, below the [200e9, 600e9] band
+    pool = {"rental_like": 400e9 * factor}
 
-    result = check_export_mass_parity_risk(pool, reference)
+    result = _risk(pool, reference)
 
     assert result.status == "AT_RISK"
     (row,) = result.rows
     assert row["verdict"] == "out_of_band_at_base_weights"
-    assert row["pool_mass_at_base_weights"] < row["band_low"]
-    assert result.at_risks and "outside the band" in result.at_risks[0]
+    assert row["class"] == column_class
+    assert row["drift"] == pytest.approx(factor - 1.0)
+    assert result.at_risks and "fails the export check" in result.at_risks[0]
 
 
 def test__export_mass_parity_risk__reviewed_exclusion__reported_not_at_risk() -> None:
     reference = {"rental_income": 400e9}
     pool = {"rental_income": 90e9}  # out of band, but excluded
 
-    result = check_export_mass_parity_risk(
-        pool,
-        reference,
-        reviewed_exclusions={"rental_income": "documented base-rebuild drift"},
-    )
+    result = _risk(pool, reference, receipts=("rental_income",))
 
     assert result.status == "PASS"
     (row,) = result.rows
@@ -467,7 +519,7 @@ def test__export_mass_parity_risk__below_minimum_reference_total__skipped() -> N
     reference = {"tiny": 5e8}  # below the 1e9 floor
     pool = {"tiny": 0.0}
 
-    result = check_export_mass_parity_risk(pool, reference)
+    result = _risk(pool, reference)
 
     assert result.status == "PASS"
     (row,) = result.rows
@@ -1025,29 +1077,15 @@ def test__cli__release_manifest_does_not_replace_required_static_inputs(
     assert "--selection-source-manifest" in stderr
 
 
-def test__cli__a_sample_build_is_no_export_input_mass_reference(
-    monkeypatch, tmp_path, capsys
+def test__cli__passes_the_export_input_mass_reference_record(
+    monkeypatch, tmp_path
 ) -> None:
-    """A sample build (--sample-receipt) ran on a sample of its base's
-    households, so the preflight refuses its H5 as its export input-mass
-    reference, as the release tool does (tracker task 1.9 · 2)."""
+    """The parity-risk check reads the run's current-build record, which the
+    resolver wrote from the build releases.json named (microcosm#2088). A
+    sample or failed build is never current, so the CLI checks no build
+    folder; it passes the record to the preflight as given."""
     cli = _load_preflight_cli()
-    out = tmp_path / "out"
-    reference = out / "artifacts" / "microcosm_us_2024.h5"
-    reference.parent.mkdir(parents=True)
-    reference.write_bytes(b"h5")
-    (out / "build_record.json").write_text(
-        json.dumps(
-            {
-                "kind": "microcosm_us_national_build_record",
-                "build": "populace-us-2024-sample-fixture",
-                "layout": {"build_dir": "build"},
-                "settings": {},
-                "terminal_gate_failures": [],
-                "sample": {"households": 9_000},
-            }
-        )
-    )
+    record = tmp_path / "reference" / "reference.json"
     reached: list[dict[str, object]] = []
 
     def run_preflight(**kwargs):
@@ -1061,69 +1099,14 @@ def test__cli__a_sample_build_is_no_export_input_mass_reference(
                 "--base-h5",
                 str(tmp_path / "base.h5"),
                 "--new-lineage",
-                "--export-input-mass-reference-h5",
-                str(reference),
+                "--export-input-mass-reference-record",
+                str(record),
             ]
         )
-
-    assert error.value.code == 2
-    assert reached == []
-    assert (
-        f"--export-input-mass-reference-h5 {reference} belongs to sample build "
-        "populace-us-2024-sample-fixture" in capsys.readouterr().err
-    )
-
-
-def test__cli__a_failed_build_is_no_export_input_mass_reference(
-    monkeypatch, tmp_path, capsys
-) -> None:
-    """A failed build keeps its H5, but no gate judges a build against it: the
-    preflight refuses it as its export input-mass reference, as the release
-    tool does (review of microcosm#1672, microcosm#1585 item 11). A green
-    build's H5 is read as before."""
-    cli = _load_preflight_cli()
-    out = tmp_path / "out"
-    reference = out / "artifacts" / "microcosm_us_2024.h5"
-    reference.parent.mkdir(parents=True)
-    reference.write_bytes(b"h5")
-    record = {
-        "kind": "microcosm_us_national_build_record",
-        "build": "populace-us-2024-failed",
-        "layout": {"build_dir": "build"},
-        "settings": {},
-        "terminal_gate_failures": ["Input coverage failed: x"],
-    }
-    (out / "build_record.json").write_text(json.dumps(record))
-    argv = [
-        "--base-h5",
-        str(tmp_path / "base.h5"),
-        "--new-lineage",
-        "--export-input-mass-reference-h5",
-        str(reference),
-    ]
-    reached: list[dict[str, object]] = []
-
-    def run_preflight(**kwargs):
-        reached.append(kwargs)
-        raise SystemExit(0)
-
-    monkeypatch.setattr(cli, "run_preflight", run_preflight)
-    with pytest.raises(SystemExit) as error:
-        cli.main(argv)
-    assert error.value.code == 2
-    assert (
-        f"--export-input-mass-reference-h5 {reference} belongs to build "
-        "populace-us-2024-failed" in capsys.readouterr().err
-    )
-    assert reached == []
-
-    (out / "build_record.json").write_text(
-        json.dumps({**record, "terminal_gate_failures": []})
-    )
-    with pytest.raises(SystemExit) as error:
-        cli.main(argv)
     assert error.value.code == 0
-    assert reached[0]["export_input_mass_reference_h5"] == reference
+    (arguments,) = reached
+    assert arguments["export_input_mass_reference_record"] == record
+    assert "relative_tolerance" not in arguments
 
 
 @pytest.mark.parametrize(
@@ -2054,14 +2037,24 @@ def _whole_pool_selection(pool: list[dict[str, object]]) -> SelectionSource:
 
 
 def _run_synthetic_preflight(
-    monkeypatch, tmp_path, *, frame: Frame, reference_frame: Frame | None = None, **mode
+    monkeypatch,
+    tmp_path,
+    *,
+    frame: Frame,
+    reference_totals: dict[str, float] | None = None,
+    reference_carriers: dict[str, int] | None = None,
+    **mode,
 ):
     """``run_preflight`` over a synthetic base, with every optional input given.
 
-    The base loader, the Ledger target compiler and the reference-H5 loader are
-    replaced by fixtures, so each of checks 2-5 has what it needs to run.
+    The base loader and the Ledger target compiler are replaced by fixtures.
+    The export check's reference is a current-build record: the base's own,
+    as the resolver writes one, unless ``reference_totals`` gives its totals.
+    So each of checks 2-5 has what it needs to run.
     """
-    import microcosm.build.us_runtime.l0_refit_export as l0_refit_export
+    from microcosm.build.us_runtime.input_mass_reference import (
+        us_input_mass_reference_payload,
+    )
 
     monkeypatch.setattr(
         preflight_module,
@@ -2080,19 +2073,26 @@ def _run_synthetic_preflight(
         "_load_ledger_target_specs",
         lambda path, *, target_period, ledger_facts_sha256, **kwargs: (spec,),
     )
-    monkeypatch.setattr(
-        l0_refit_export,
-        "load_us_frame",
-        lambda path: frame if reference_frame is None else reference_frame,
+    record = us_input_mass_reference_payload(
+        frame,
+        columns=("keogh_distributions",),
+        build="populace-us-2024-current",
+        filename="microcosm_us_2024.h5",
+        sha256="a" * 64,
+        vintage="2024",
     )
+    if reference_totals is not None:
+        record["totals"] = dict(reference_totals)
+        record["carriers"] = dict(reference_carriers or {})
+    path = tmp_path / "reference.json"
+    path.write_text(json.dumps(record))
     return preflight_module.run_preflight(
         base_h5=tmp_path / "base.h5",
-        export_input_mass_reference_h5=tmp_path / "reference.h5",
+        export_input_mass_reference_record=path,
         ledger_facts=tmp_path / "consumer_facts.jsonl",
         probes=(_probe(leaf="keogh_distributions"),),
         engine_input_variables=("keogh_distributions",),
         export_mass_reviewed_exclusions={},
-        minimum_reference_total=0.0,
         **mode,
     )
 
@@ -2100,33 +2100,42 @@ def _run_synthetic_preflight(
 def _line_32_preflight_check(monkeypatch, tmp_path, *, reference_s_corp_income):
     """The preflight's mass check on line 32 totals rounded from an 11/03 export.
 
-    The reference's ``s_corp_income`` total is zero either way; the carriers
-    say whether a reference record holds an amount, as records that cancel do.
+    The reference's ``s_corp_income`` total is zero either way; its record's
+    carriers say whether a reference record holds an amount, as records that
+    cancel do.
     """
     base = _new_lineage_frame()
-    reference = _new_lineage_frame()
     monkeypatch.setattr(
         preflight_module,
         "us_input_mass_totals",
-        lambda frame, columns=None: (
-            {"partnership_income": 8.5e11, "s_corp_income": 0.0}
-            if frame is reference
-            else {"partnership_income": 3.9e11, "s_corp_income": 6.6e11}
-        ),
+        lambda frame, columns=None: {
+            "partnership_income": 3.9e11,
+            "s_corp_income": 6.6e11,
+        },
     )
+    measured = preflight_module.us_term_carriers
 
-    def carriers(candidate, reference_frame):
-        # The check reads carriers from the frames whose totals it compares.
+    def carriers(candidate, reference):
+        # The candidate's carriers come from the frame whose totals the check
+        # compares, the reference's from the record.
         assert candidate is base
-        assert reference_frame is reference
-        return UsLine32Carriers(
-            candidate_partnership_income=True,
-            reference_s_corp_income=reference_s_corp_income,
+        held = measured(candidate, reference)
+        return TermCarriers(
+            candidate={**held.candidate, "partnership_income": True},
+            reference=held.reference,
         )
 
-    monkeypatch.setattr(preflight_module, "us_line_32_carriers", carriers)
+    monkeypatch.setattr(preflight_module, "us_term_carriers", carriers)
     report = _run_synthetic_preflight(
-        monkeypatch, tmp_path, frame=base, reference_frame=reference, new_lineage=True
+        monkeypatch,
+        tmp_path,
+        frame=base,
+        reference_totals={"partnership_income": 8.5e11, "s_corp_income": 0.0},
+        reference_carriers={
+            "partnership_income": 3,
+            "s_corp_income": int(reference_s_corp_income),
+        },
+        new_lineage=True,
     )
     return next(c for c in report.checks if c.name == "export_mass_parity_risk")
 
@@ -2150,6 +2159,39 @@ def test__run_preflight__reads_line_32_on_the_reference_terms(
     ]
 
 
+def test__run_preflight__reads_capital_gains_as_their_sum_on_both_sides(
+    monkeypatch, tmp_path
+) -> None:
+    """The preflight compares long-term gains as long-term plus short-term gains,
+    as the gate does (microcosm#2088). Totals from the 5% sample of the build at
+    74701b1a3 at base weights and its 1 July 2026 reference."""
+    base = _new_lineage_frame()
+    long, short = "long_term_capital_gains_before_response", "short_term_capital_gains"
+    monkeypatch.setattr(
+        preflight_module,
+        "us_input_mass_totals",
+        lambda frame, columns=None: {long: 1306.2e9, short: -13.6e9},
+    )
+    report = _run_synthetic_preflight(
+        monkeypatch,
+        tmp_path,
+        frame=base,
+        reference_totals={long: 864.4e9, short: 118.1e9},
+        reference_carriers={long: 3, short: 3},
+        new_lineage=True,
+    )
+    check = next(c for c in report.checks if c.name == "export_mass_parity_risk")
+
+    row = next(r for r in check.rows if r["column"] == long)
+    assert row["pool_mass_at_base_weights"] == pytest.approx(1292.6e9)
+    assert row["reference_mass"] == pytest.approx(982.5e9)
+    assert row["verdict"] == "in_band"
+    # The short-term column is graded only inside the sum, so it has no row
+    # of its own (María's ruling of 16 December 2026).
+    assert short not in {r["column"] for r in check.rows}
+    assert check.details[f"{long}_counts"] == [long, short]
+
+
 def test__run_preflight__compares_each_line_32_column_against_a_split_reference(
     monkeypatch, tmp_path
 ) -> None:
@@ -2157,10 +2199,10 @@ def test__run_preflight__compares_each_line_32_column_against_a_split_reference(
         monkeypatch, tmp_path, reference_s_corp_income=True
     )
 
-    assert check.status == "AT_RISK"
+    # Partnership income is graded alone: its own mass, not both columns'.
     row = next(r for r in check.rows if r["column"] == "partnership_income")
     assert row["pool_mass_at_base_weights"] == pytest.approx(3.9e11)
-    assert row["verdict"] == "out_of_band_at_base_weights"
+    assert row["drift"] == pytest.approx(3.9e11 / 8.5e11 - 1.0)
     assert "partnership_income_counts" not in check.details
 
 
