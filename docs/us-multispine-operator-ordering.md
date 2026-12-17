@@ -74,7 +74,7 @@ builder below, but the supported legacy release recipe is not left half-working.
 `build_us_multispine_pool.py` consumes only explicit local files and their
 declared SHA-256 values:
 
-- the dedicated `microcosm_us_asec_raw_stage` artifact emitted alongside the
+- the dedicated `populace_us_asec_raw_stage` artifact emitted alongside the
   producer's `source_construction` checkpoint. Its stage tag is
   `raw_source_mapping` and its operator status is `operator_untouched`;
 - the ACS household and person PUMS archives, whose caller-supplied hashes
@@ -90,8 +90,11 @@ declared SHA-256 values:
 
 The raw artifact is a second producer output, not a relabeling of
 `pre_clone_enrichment`. It contains pooled ASEC unit structure and measured raw
-columns. The only enrichment allowed there is faithful source mapping:
-`LKWEEKS` and `ED_VAL` are restored by exact, pinned Census identity joins.
+columns. Schema 6 requires `source_year`, `PERIDNUM`, `PERRP`, `TRDINT_VAL`,
+`PEN_SC1`, `PEN_SC2` and the five columns mapped by exact Census identity
+joins (`LKWEEKS`, `ED_VAL`, `PAW_TYP`, `PEN_VAL1` and `PEN_VAL2`). The loader
+checks that every `TRDINT_VAL` is a nonnegative whole-dollar amount before
+pool assembly.
 No `weeks_unemployed`, `educational_assistance`, carried-income split,
 eligibility, pregnancy, take-up, childcare, retirement, or immigration output
 is present. The producer still emits its historical enriched checkpoint and
