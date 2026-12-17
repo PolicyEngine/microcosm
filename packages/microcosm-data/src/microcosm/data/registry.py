@@ -228,10 +228,12 @@ register(
     )
 )
 
-# microcosm#898 reserves the UK local-area releases as variant "local", with
-# artifact microcosm_uk_2024_25_local_k<N>.h5 and release
-# microcosm-uk-2024-25-local-k<N>. The pull request that authorizes a k's
-# first publication adds its registry entry (docs/release-contract.md, C5).
+# Each UK local-area release, microcosm-uk-2024-25-local-k<N> with artifact
+# microcosm_uk_2024_25_local_k<N>.h5 (microcosm#898), gets its own entry,
+# keyed ("uk", 2025, "local-k<N>"), as test_support's uk_local_release_spec
+# builds it; the US local-area release below is the separate key
+# ("us", 2024, "local"). The pull request that authorizes a k's first
+# publication adds its registry entry (docs/release-contract.md, C5).
 # microcosm.data.contract.publishes_to_build_folder admits the release only
 # once an entry here names it, and microcosm-publish-release-build refuses it
 # before then.
@@ -252,5 +254,27 @@ register(
         release="microcosm-us-2024-national",
         staged_bundle_repo=_US_STAGING_REPOSITORY,
         build_folder_filename="microcosm_us_2024.h5",
+    )
+)
+
+register(
+    DatasetSpec(
+        country="us",
+        year=2024,
+        variant="local",
+        hf_repo="policyengine/populace-us",
+        filename="populace_us_2024_acs_local.h5",
+        engine_module="policyengine_us.data",
+        engine_class="USSingleYearDataset",
+        engine_package="policyengine-us",
+        # The ACS local-area builds. Their release manifests declare no
+        # compatibility lists, which the local-area contract does not ask
+        # for, so the loader certifies each for exactly the policyengine-us
+        # and policyengine-core it was built with. The builds published
+        # before December 2026 declare populace_us_2024_acs_local.h5, and
+        # the build published on 2026-12-07 microcosm_us_2024_acs_local.h5.
+        release="microcosm-us-2024-local",
+        staged_bundle_repo=_US_STAGING_REPOSITORY,
+        build_folder_filename="microcosm_us_2024_acs_local.h5",
     )
 )
