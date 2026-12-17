@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -571,6 +572,70 @@ def test_the_sidecar_folder_is_never_a_build_folder(
         assert sorted(path.name for path in folder.parent.iterdir()) == [folder.name]
     else:
         assert _snapshot(other) == before
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "a stray release manifest above the output folder",
+        "a named sidecar folder below a stray release manifest",
+        "a fetched bundle in the default sidecar folder",
+    ],
+)
+def test_a_folder_that_only_holds_a_release_manifest_is_not_a_build_folder(
+    us_national, tmp_path, layout
+):
+    """A build folder is named after its release (or sits directly under
+    ``releases/``). A donor's ``release_manifest.json`` beside a run folder,
+    or a bundle fetched into ``<out>/staged/<run ID>/``, leaves the sidecar
+    folder usable."""
+    folder, root = us_national
+    # The output folder is tmp_path: the build folder is tmp_path/releases/<release>.
+    sidecars = None
+    if layout == "a stray release manifest above the output folder":
+        (tmp_path / "release_manifest.json").write_text("{}")
+        expected = tmp_path / "staged" / RELEASE_ID
+    elif layout == "a named sidecar folder below a stray release manifest":
+        donor = tmp_path / "donor"
+        donor.mkdir()
+        (donor / "release_manifest.json").write_text("{}")
+        sidecars = donor / "checks" / "sidecars"
+        expected = sidecars
+    else:
+        expected = tmp_path / "staged" / RELEASE_ID
+        expected.mkdir(parents=True)
+        for name in ("release_manifest.json", "build_manifest.json"):
+            (expected / name).write_bytes((folder / name).read_bytes())
+    before = _snapshot(folder)
+
+    delivery = build_folder_staging.stage_build_folder(
+        folder,
+        emitter=None,
+        artifact_root=root,
+        sidecar_dir=sidecars,
+        local_only=True,
+    )
+
+    assert delivery["mode"] == "local_only"
+    assert (expected / STAGED_MANIFEST_FILENAME).is_file()
+    assert (expected / build_folder_staging.DELIVERY_RECORD_FILENAME).is_file()
+    assert _snapshot(folder) == before
+
+
+def test_a_refused_sidecar_folder_names_the_build_folder_it_is_in(
+    us_national, tmp_path
+):
+    folder, root = us_national
+    other = _other_build_folder(tmp_path / "elsewhere")
+
+    with pytest.raises(StagedDatasetError, match=re.escape(f"build folder {other}")):
+        build_folder_staging.stage_build_folder(
+            folder,
+            emitter=None,
+            artifact_root=root,
+            sidecar_dir=other / "staged" / "sidecars",
+            local_only=True,
+        )
 
 
 def test_a_missing_file_is_raised_before_the_hand_over(us_national, tmp_path):
