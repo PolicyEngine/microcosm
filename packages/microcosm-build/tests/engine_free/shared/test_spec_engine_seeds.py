@@ -507,10 +507,11 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     } == {"source_joint_count_calibration"}
     # Any byte edit to a module the protocol attests moves this digest: last,
     # the child SSI stage's fixed-cutoff callback in source_runtime and the
-    # under-18 reporter-floor check in ssi_take_up (microcosm#453).
+    # under-18 band's exact capacity and reporter floor in ssi_take_up
+    # (microcosm#453).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "e6be7f7159a28102a40631d55f3b7b4b3c9164673bc44eeb7446c711bca8e25a"
+        == "7114d0ce7529a94768aaed7f2f2e7a35dbcefb59a8f97e3f97d689b3a441686e"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

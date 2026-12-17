@@ -215,29 +215,45 @@ def _package_certification(
     built_field: str,
     release_id: str,
 ) -> _PackageCertification:
-    entries = manifest.get(field)
-    if not isinstance(entries, list):
-        raise ValueError(f"Release {release_id!r} has no {field!r} certification list.")
+    """The versions of ``package_name`` a build is certified for.
+
+    A manifest without the ``field`` key at all, as every published US
+    local-area build is (the local-area contract does not ask for the
+    lists), certifies the version the build was built with, as the PEP 440
+    specifier ``==<built version>`` from ``built_field``. policyengine.py
+    also reads an absent list as the built-with version alone, but compares
+    the version strings themselves, so it refuses ``1.764.6+local`` or
+    ``1.764.6.0`` for a build of ``1.764.6``; ``==`` admits them, as it does
+    for the ``==`` pins that national builds declare. A list that is present,
+    whatever it holds, must name the package with a valid specifier that
+    includes the built version.
+    """
     specifiers: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, Mapping) or entry.get("name") != package_name:
-            continue
-        specifier = entry.get("specifier")
-        if not isinstance(specifier, str) or not specifier.strip():
-            continue
-        try:
-            SpecifierSet(specifier)
-        except InvalidSpecifier as exc:
+    if field in manifest:
+        entries = manifest[field]
+        if not isinstance(entries, list):
             raise ValueError(
-                f"Release {release_id!r} has invalid {package_name} compatibility "
-                f"specifier {specifier!r}."
-            ) from exc
-        specifiers.append(specifier)
-    if not specifiers:
-        raise ValueError(
-            f"Release {release_id!r} does not certify compatibility with "
-            f"{package_name}."
-        )
+                f"Release {release_id!r} has no {field!r} certification list."
+            )
+        for entry in entries:
+            if not isinstance(entry, Mapping) or entry.get("name") != package_name:
+                continue
+            specifier = entry.get("specifier")
+            if not isinstance(specifier, str) or not specifier.strip():
+                continue
+            try:
+                SpecifierSet(specifier)
+            except InvalidSpecifier as exc:
+                raise ValueError(
+                    f"Release {release_id!r} has invalid {package_name} "
+                    f"compatibility specifier {specifier!r}."
+                ) from exc
+            specifiers.append(specifier)
+        if not specifiers:
+            raise ValueError(
+                f"Release {release_id!r} does not certify compatibility with "
+                f"{package_name}."
+            )
 
     # A build-folder manifest records what the build was built with at its
     # top level.
@@ -256,6 +272,10 @@ def _package_certification(
             f"Release {release_id!r} has invalid built {package_name} version "
             f"{built_version!r}."
         ) from exc
+    if field not in manifest:
+        return _PackageCertification(
+            package_name, (f"=={built_version}",), built_version
+        )
     if not any(parsed_built_version in SpecifierSet(item) for item in specifiers):
         raise ValueError(
             f"Release {release_id!r} certification for {package_name} does not "

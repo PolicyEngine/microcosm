@@ -1113,7 +1113,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # unchanged.
         # Both checkpoint families now bind the ACS bedroom donor and draw
         # contract. The legacy fixture's H5 and agreement bytes stay the same.
-        "manifest": "b340bd75eaca88d6ea511a70a8b41a59e867bf5b4f61393bc2cb50de3d82c84c",
+        # microcosm#453 moves the identity again: it binds the take-up
+        # contract, which gains the under-18 research-rate exception. pool_h5
+        # and agreement remain unchanged.
+        "manifest": "4ab48e1343e1f89a5a0b1b49ade8e52b7f076cf30e9f7d66923b6945b0b6d37e",
     }
 
 

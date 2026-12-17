@@ -62,8 +62,7 @@ from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_ARE
 CLOCK = date(2026, 11, 27)
 
 VALIDATE_REFERENCE = (
-    "microcosm.build.uk_runtime.weighted_integrity."
-    "_validate_input_mass_reference_for_descriptor"
+    "microcosm.build.input_mass_policy.validate_input_mass_reference_for_descriptor"
 )
 
 
