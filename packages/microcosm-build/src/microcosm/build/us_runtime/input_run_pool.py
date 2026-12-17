@@ -41,7 +41,7 @@ memory cap each runs under: the pooled-stage planner
 stage (named after the run) when the run starts, from the machine, the build
 process's memory footprint then, the cost model and the operator's
 ``MICROCOSM_BUILD_ENGINE_WORKERS``, which target compilation shares. The
-local-area release tool plans its three pools with it too, from the planner's
+local-area release tool plans its pools with it too, from the planner's
 local-area stages (``stages=LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
 """
 

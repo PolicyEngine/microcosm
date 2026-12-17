@@ -4424,6 +4424,9 @@ def _acs_engine_values(
 _TAKE_UP_STAGES = {
     "uncapped_ssi": "december_ssi_amounts",
     "is_medicaid_eligible": "medicaid_eligibility",
+    # microcosm#1712 part B: the SNAP take-up step's runs, which compute with
+    # the national SNAP eligibility run's per-batch function.
+    ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE: "snap_eligibility",
 }
 
 
@@ -5494,6 +5497,7 @@ def _with_local_snap_take_up(
     workers: _LocalPoolPlanning | None = None,
     batch_directory: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ):
     """Assign and gate the ACS SPM units' SNAP take-up (microcosm#1712 part B).
 
@@ -5514,7 +5518,11 @@ def _with_local_snap_take_up(
     the engine-free stage's national-rate draw only fills the column for the
     pre-pass. ``workers``, ``batch_directory`` and ``worker_setup`` run the
     pre-passes as the SSI/Medicaid step runs its own
-    (:func:`_with_local_ssi_medicaid_take_up`).
+    (:func:`_with_local_ssi_medicaid_take_up`), each planned by the
+    pooled-stage planner's local-area stage ``snap_eligibility``; with
+    ``workers``, each run hands ``report_pool`` its plan and, once its pool
+    has closed, the pool's report (:class:`_TakeUpEngineRuns`, tracker task
+    3.1 · 2).
     """
 
     started = time.time()
@@ -5524,6 +5532,7 @@ def _with_local_snap_take_up(
         workers=workers,
         batch_directory=batch_directory,
         worker_setup=worker_setup,
+        report_pool=report_pool,
     ) as engine:
         try:
             frame, receipt = with_acs_local_snap_take_up(
@@ -5723,11 +5732,11 @@ MATERIALIZE_CHUNKS_STAGE = "materialize_chunks"
 class _LocalPoolPlanning:
     """The materialize stage's request to plan each of its pools when the
     pool starts (tracker task 3.1 · 2): its household chunks, and the SSI and
-    Medicaid take-up step's engine runs.
+    Medicaid take-up step's and the SNAP take-up step's engine runs.
 
     Made when the stage starts, before anything is hashed or loaded: it
     checks ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` in ``environment``, which
-    the three pools share, and reads ``model``, the stage cost model (the
+    its pools share, and reads ``model``, the stage cost model (the
     packaged one when ``None``), so a setting that is not one, or a model
     that cannot be read, stops the stage there. :meth:`plan` then plans one
     pool with the pooled-stage planner's local-area stage of that name
@@ -6022,6 +6031,7 @@ def do_materialize(
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_directory=args.checkpoint_dir / SNAP_TAKE_UP_BATCH_DIRECTORY,
+        report_pool=report_pool,
     )
     del snap_targets
     snap["assignment_file"] = {

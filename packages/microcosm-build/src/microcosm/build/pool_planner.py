@@ -66,14 +66,15 @@ They stay out of :data:`POOLED_STAGES`, which Route A plans when each command
 starts (tracker task 2.6 · 4). While the cost model holds no pooled reading
 for them, their plans are those of the formulas they replace.
 
-The local-area release tool's three pools of its ``materialize`` stage
+The local-area release tool's pools of its ``materialize`` stage
 (:data:`LOCAL_AREA_STAGES`, tracker task 3.1 · 2) plan when they start in the
-same way: its matrix chunks, and the SSI and Medicaid take-up step's engine
-runs, which the national build's December SSI and Medicaid eligibility runs
-name. They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker
-after two units, and with no room for one worker run in the build process.
-They are kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which is
-keyed by name, because two of their names are the national input runs'.
+same way: its matrix chunks, the SSI and Medicaid take-up step's engine runs
+and the SNAP take-up step's (microcosm#1712 part B), which the national
+build's December SSI, Medicaid eligibility and SNAP eligibility runs name.
+They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after
+two units, and with no room for one worker run in the build process. They
+are kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which is keyed
+by name, because the take-up stages' names are the national input runs'.
 
 The module imports only the standard library, and its planning functions take
 the budget and the model as arguments, so Route A's driver and supervisor can
@@ -462,7 +463,7 @@ def _local_area_stage(
     (tracker task 3.1 · 2). A worker is replaced after two units, as the
     stage's own plans did before the shared planner; with no room for one
     worker the pool's units run in the build process, as they did before the
-    pool; the three share ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``."""
+    pool; they share ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``."""
     return PooledStage(
         name=name,
         pipeline="us_acs_local_release",
@@ -498,8 +499,9 @@ _LOCAL_TAKE_UP_INTERIM_SOURCE: Final = (
 )
 
 #: The local-area release tool's pools, by stage name: ``materialize``'s
-#: matrix chunks, then the SSI and Medicaid take-up step's engine runs, which
-#: the national build's runs of the same pass name. Kept apart from
+#: matrix chunks, then the SSI and Medicaid take-up step's engine runs and
+#: the SNAP take-up step's (microcosm#1712 part B), which the national
+#: build's runs of the same pass name. Kept apart from
 #: :data:`STAGES_PLANNED_WHEN_THEY_START`, which holds those names for the
 #: national runs, and from :data:`POOLED_STAGES`.
 LOCAL_AREA_STAGES: Final[Mapping[str, PooledStage]] = {
@@ -526,6 +528,13 @@ LOCAL_AREA_STAGES: Final[Mapping[str, PooledStage]] = {
         _local_area_stage(
             "medicaid_eligibility",
             "the local-area Medicaid eligibility run",
+            "household batch",
+            interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
+            interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,
+        ),
+        _local_area_stage(
+            "snap_eligibility",
+            "the local-area SNAP eligibility run",
             "household batch",
             interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
             interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,

@@ -202,10 +202,11 @@ so a pool with many failed attempts listed may give none either.
 
 The local-area release build (`us_acs_local_release` / `build`) runs two
 steps of its `materialize` stage in worker pools (tracker tasks 2.5 · 1 and
-2.5 · 2). From tracker task 3.1 · 2 on, the pooled-stage planner plans each
-of its three pools when the pool starts, from the planner's local-area
-stages (`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`), and each
-reports as the release build's pools report:
+2.5 · 2), and the SNAP take-up step (microcosm#1712 part B) runs its engine
+passes in the same way. From tracker task 3.1 · 2 on, the pooled-stage
+planner plans each of its pools when the pool starts, from the planner's
+local-area stages (`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`),
+and each reports as the release build's pools report:
 
 - `materialize_chunks`: the engine pass over the matrix's household chunks,
   one unit per chunk, whose largest engine batch is `--batch` households (or
@@ -218,8 +219,13 @@ reports as the release build's pools report:
   names the release build gives the run of the same pass. Until a build
   measures them, one worker is planned at 6 GiB for batches of up to 2,000
   households and 16 GiB above.
+- `snap_eligibility`: the SNAP take-up step's engine runs, each SPM unit's
+  share of the year's months with a positive `snap_if_takes_up`, over the
+  donor households and then the ACS households, in batches as above, under
+  the name the release build gives its SNAP eligibility run, with the
+  take-up runs' interim figures.
 
-The three read `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` (`auto`, a count or
+All of them read `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` (`auto`, a count or
 `serial`). Each plans from the build process's footprint when the pool
 starts and 1 GiB for the pool's results, as the release build's input runs
 do; a worker is replaced after two units. One unit, no room for one worker,
@@ -367,9 +373,9 @@ A pool planned when it starts has no telemetry stage of its own: its
 `one_worker_peak`, like its main-process and tree peaks, is the figure of
 the telemetry stage it runs in, which covers all of that stage's work. So
 the list can show one measurement more than once, under the stage and
-under each pool in it (for the local-area build, `materialize` and its three
-pools), and a pool's figure can count another pool's worker as the largest
-child.
+under each pool in it (for the local-area build, `materialize` and its
+four pools), and a pool's figure can count another pool's worker as the
+largest child.
 
 ```bash
 export MICROCOSM_TELEMETRY_URL=https://<collector host>

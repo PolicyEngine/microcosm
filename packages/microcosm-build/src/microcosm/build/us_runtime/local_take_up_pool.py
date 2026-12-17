@@ -41,7 +41,8 @@ once per view, and runs each batch in a worker process of the shared pool
   build's other pools.
 
 The pooled-stage planner plans each run's pool when the run starts
-(``december_ssi_amounts`` and ``medicaid_eligibility`` in
+(``december_ssi_amounts``, ``medicaid_eligibility`` and, for the SNAP runs,
+``snap_eligibility`` in
 :data:`microcosm.build.pool_planner.LOCAL_AREA_STAGES`, tracker task 3.1 · 2),
 from ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, which materialize's chunks
 share, the memory this process holds once the run's view is prepared, before

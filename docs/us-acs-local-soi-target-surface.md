@@ -860,8 +860,8 @@ plan runs them in the materialize process (below):
   pooled run it leaves out the workers, whose footprints are in
   `chunk_stats` and the pool's report.
   The plan records the most households of one engine batch as
-  `maximum_batch_size`. The chunks' pool and the SSI and Medicaid take-up
-  runs' pools also send their plan, and once closed their report, to
+  `maximum_batch_size`. The chunks' pool and the SSI, Medicaid and SNAP
+  take-up runs' pools also send their plan, and once closed their report, to
   telemetry as progress of the `materialize` stage under `pool_records`, by
   their stage's name, which the per-stage cost model reads
   (`docs/us-stage-cost-model.md`, tracker task 3.1 · 2).
@@ -960,8 +960,12 @@ tool's `_snap_eligibility_batch` with `benefit_month_share`, and the
 materialize process places each batch's values by SPM unit, so
 `acs_local_snap_take_up.npz` and `assigned_sha256` are the serial step's,
 byte for byte. Workers are planned, capped, replaced and held for free memory
-as above. The receipt's `engine_prepass` (`run_identity.json` →
-`acs_local_snap_take_up`) records the runs under `engine_runs`.
+as above, with the planner's local-area stage `snap_eligibility`, the name
+the release build gives its SNAP eligibility run, and the take-up runs'
+interim figures (tracker task 3.1 · 2). The receipt's `engine_prepass`
+(`run_identity.json` → `acs_local_snap_take_up`) records the runs under
+`engine_runs`, and each run sends its plan and report to telemetry under
+`pool_records`, as the SSI and Medicaid runs do.
 
 ## Where the chosen mode is recorded
 
