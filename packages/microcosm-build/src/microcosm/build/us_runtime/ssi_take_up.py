@@ -41,8 +41,10 @@ microcosm#477) — and :func:`us_ssi_take_up_delivery_gate` hard-fails the
 release when an enforced band's delivered recipients miss the ledger target
 beyond :data:`US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE`, forcing
 threshold recomputation exactly once from the failed attempt's delivered
-weights. The under-18 band stays honestly fenced (scorecard-only) until the
-SIPP child qualifying-disability stage lands (microcosm#453/#509).
+weights. Once child_disability has set the child medical cutoff, the
+under-18 band's basis is measured on the assignment frame, even on retry.
+Its delivery stays fenced pending release-weight evidence
+(microcosm#453/#509).
 
 The band targets are the SSA federal-payment universe (Σ = 7,289,843 in
 December 2024). The separate SSA by-area 7,404,820 count is the broader
@@ -61,7 +63,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -225,11 +227,8 @@ def _finite_float(value: object) -> float:
 #: :data:`US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE` of the ledger
 #: target on release weights, or the release fails
 #: (:func:`us_ssi_take_up_delivery_gate`). ``under_18`` is deliberately
-#: fenced: certified support carries no child qualifying-disability signal
-#: yet (Build N candidate capacity 177,582 against the 1,001,922 target), so
-#: enforcing it would reward saturation, not truth. The fence lifts as a
-#: deliberate roster edit when the SIPP child-disability stage lands
-#: (microcosm#453 / PR #509) — never as a side effect.
+#: fenced until child_disability demonstrates delivery on release weights
+#: (microcosm#453 / PR #509). Lifting it requires a deliberate roster edit.
 US_SSI_TAKE_UP_ENFORCED_BAND_KEYS: tuple[str, ...] = ("18_64", "65_plus")
 
 #: Relative envelope for the enforced-band delivery gate. Builds with
@@ -999,8 +998,8 @@ def ssi_take_up_prior_basis_from_artifact(
             # would only take the reporter-rate fallback and miss again.
             # Fail at load (before the expensive solve) so the capacity
             # defect gets investigated instead of iterated (sol review
-            # finding 5). Fenced bands keep the fallback: under-18 is
-            # EXPECTED to saturate until microcosm#453/#509 lands.
+            # finding 5). National assignment replaces the artifact's
+            # under-18 band with the child_disability solve.
             raise ValueError(
                 "US SSI take-up prior basis artifact delivered candidate "
                 f"capacity {capacity!r} at or below the {target!r} target "
@@ -1209,6 +1208,7 @@ def with_us_ssi_take_up(
     targets: Mapping[str, float],
     reporter_source_ids: Collection[str] | None = None,
     prior_basis: SSITakeUpPriorBasis | None = None,
+    under_18_current_frame: bool = False,
 ) -> tuple[Frame, dict[str, object]]:
     """Recompute SSI take-up and return the frame plus band diagnostics.
 
@@ -1219,7 +1219,17 @@ def with_us_ssi_take_up(
     default current-frame capacity basis with a prior attempt's
     delivered-weight measurements (microcosm#507/#508), read via
     :func:`ssi_take_up_prior_basis_from_artifact`; the draw still happens
-    exactly once, against whichever basis is documented.
+    exactly once.
+
+    ``under_18_current_frame`` measures the under-18 band's capacity and
+    reporter floor on this frame even when ``prior_basis`` is a
+    delivered-weight artifact. The national builder sets it after
+    child_disability has fixed the child medical cutoff: an artifact from an
+    earlier attempt would carry another child capacity, and SSI's parental
+    deeming makes each child's financial eligibility depend on which
+    siblings qualify, so only this frame's measurement keeps the band's
+    expected count at its target. A band whose capacity is not above its
+    target is refused rather than given the reporter-share fallback.
     """
 
     us_ssi_take_up_stage_spec()
@@ -1233,6 +1243,22 @@ def with_us_ssi_take_up(
     resolved_basis = (
         _current_frame_prior_basis(source) if prior_basis is None else prior_basis
     )
+    if under_18_current_frame:
+        child = _current_frame_prior_basis(source).band("under_18")
+        if child.candidate_capacity <= normalized_targets["under_18"]:
+            raise ValueError(
+                "US SSI under-18 candidate capacity "
+                f"{child.candidate_capacity!r} is not above the "
+                f"{normalized_targets['under_18']!r} target after "
+                "child_disability."
+            )
+        resolved_basis = replace(
+            resolved_basis,
+            bands=tuple(
+                child if band.key == "under_18" else band
+                for band in resolved_basis.bands
+            ),
+        )
     selected, bands, priors = _assign_sources(
         source, targets=normalized_targets, prior_basis=resolved_basis
     )
@@ -1628,7 +1654,7 @@ def us_ssi_take_up_delivery_gate(
     ``us_ssi_take_up.json``, recomputing the thresholds exactly once from
     the delivered weights. There is no in-build reconcile loop and no
     per-target knob (microcosm#492). The under-18 band stays fenced pending
-    microcosm#453/#509 and is reported in the details, never enforced.
+    evidence for child_disability on release weights (microcosm#453/#509).
 
     ``enforcement_fences`` fences normally-enforced bands for one builder
     arm with a documented adjudication (the under-18 pattern extended).
@@ -1737,12 +1763,9 @@ def us_ssi_take_up_delivery_gate(
                         fence_text
                         if fence_text is not None
                         else (
-                            "Fenced pending the SIPP child "
-                            "qualifying-disability stage (microcosm#453 / PR "
-                            "#509): certified support cannot truthfully "
-                            "carry the child band yet, so its miss ships in "
-                            "the scorecard — never as "
-                            "saturation-as-success."
+                            "Fenced until the SIPP child_disability stage "
+                            "(microcosm#453 / PR #509) demonstrates acceptable "
+                            "under-18 delivery on release weights."
                         )
                     ),
                 }

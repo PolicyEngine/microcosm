@@ -381,12 +381,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2",
+    "full_checkpoint": '7c806d084e648600cbb4bb4e019f78ab1d1b127c6f6f069626be6a06b0073850',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e",
+    "late_resource_semantics": 'a57f166cfa952f23a6ab97d8db8069591dde8ffd0cb2d5bf326ba060964cb934',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -494,10 +494,10 @@ EXPECTED_HASHES = {
     # microcosm#1712 part B's supplied anchor, draw keys and rates for units
     # outside the domain in the SNAP state stage move both again through its
     # attested bytes; without them no draw changes.
-    "seed_map": '971b02f62a6fd3440d41dfc63438560479646f78045e1a141ddf2f9cf5739b0d',
-    "seed_protocol": '0c053b2f921ba3dfc516a00240bde221ef1761e439323b41e2af9986d9da8c8c',
-    "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
-    "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
+    "seed_map": '92a50401a20f998ef168fd4d8661f7b74ac7f1ac10ad2cfc7d29b9b0eb096b8c',
+    "seed_protocol": 'b95996c0812637d2be44ea10f5ae7a920773d70d661013968a768292dc64dd91',
+    "source_manifest": '4264c2fe97a0cbd2a3b54eca1c30d46a8e8854d3858bb7b7b1801e1f61928c78',
+    "take_up": 'fdeac428d591f57add7189c0b9e1c7c1cec994dd098e3c733b24d6d6ff108906',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
@@ -574,7 +574,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "seed_sites": 52,
     "seed_streams": 14,
     "source_operators": 16,
-    "source_stages": 38,
+    "source_stages": 39,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
@@ -1324,7 +1324,7 @@ def build_inventory_coverage(
             "source manifest digest differs": sha256_json(source_manifest)
             == EXPECTED_HASHES["source_manifest"],
             "stage count differs": len(_array(sources["stages"], "source stages"))
-            == 38,
+            == 39,
         },
         homes=("/sources/stage_manifest", "/sources/stages"),
         consumers=(
@@ -1335,7 +1335,7 @@ def build_inventory_coverage(
             "stages": len(_array(sources["stages"], "source stages")),
             "sha256": sha256_json(source_manifest),
         },
-        expected={"stages": 38, "sha256": EXPECTED_HASHES["source_manifest"]},
+        expected={"stages": 39, "sha256": EXPECTED_HASHES["source_manifest"]},
     )
     pipeline = _mapping(spine["pipeline_contract"], "spine pipeline contract")
     operator_order = tuple(

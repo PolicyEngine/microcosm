@@ -219,5 +219,5 @@ def test_adapter_preserves_generation_zero_identity_components(
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
+        'fdeac428d591f57add7189c0b9e1c7c1cec994dd098e3c733b24d6d6ff108906'
     )

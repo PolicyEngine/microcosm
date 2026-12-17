@@ -20,6 +20,11 @@ import pytest
 from pandas.testing import assert_frame_equal
 
 from microcosm.build.us_runtime import sipp_december_person_rows as person_rows_module
+from microcosm.build.us_runtime.child_disability import us_child_disability_stage_spec
+from microcosm.build.us_runtime.child_disability_donor import (
+    SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
+    build_sipp_2023_child_disability_donor,
+)
 from microcosm.build.us_runtime.sipp_december_person_rows import (
     SippDecemberPersonRows,
     read_sipp_december_person_rows,
@@ -62,6 +67,7 @@ _UNREAD_COLUMN = "UNREAD_NOTE"
 _ALL_DONOR_COLUMNS = tuple(
     sorted(
         {
+            *SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
             *SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
             *SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
             *SIPP_HEAD_START_SOURCE_COLUMNS,
@@ -84,6 +90,10 @@ class _DonorRead:
 
 
 _DONOR_READS = {
+    "child_disability": _DonorRead(
+        SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
+        build_sipp_2023_child_disability_donor,
+    ),
     "financial_assets": _DonorRead(
         SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         build_sipp_2023_financial_asset_donor,
@@ -152,6 +162,15 @@ def _person_cells(
             "WPFINWGT": f"{1_000 + household_number * 17.125 + person_number / 7:.6f}",
             "TAGE": str(age),
             "ESEX": "1" if is_first_person else "2",
+            "THHLDSTATUS": "1",
+            "EHEARING": "2",
+            "ESEEING": "2",
+            "EDDELAY": "1" if 1 <= age <= 4 else "",
+            "EAMBULAT": "2" if age >= 5 else "",
+            "ECOGNIT": "2" if age >= 5 else "",
+            "ESELFCARE": "2" if age >= 5 else "",
+            "EPLAYDIF": "2" if 5 <= age <= 14 else "",
+            "ESCHOOLWK": "2" if 5 <= age <= 14 else "",
             "EMS": "1" if has_spouse and is_adult else "6",
             "TPTOTINC": str(monthly_earnings),
             "TJB1_MSUM": str(monthly_earnings),
@@ -411,8 +430,10 @@ def test_shared_read_counts_every_file_row_and_records_the_file(tmp_path: Path) 
     assert shared_rows.verified_size_bytes == path.stat().st_size
 
 
-def test_all_five_donors_pin_the_one_file_the_shared_read_verifies() -> None:
+def test_all_six_donors_pin_the_one_file_the_shared_read_verifies() -> None:
+    (child_artifact,) = us_child_disability_stage_spec().artifacts
     assert {
+        child_artifact["sha256"],
         SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
         SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
         SIPP_2023_HEAD_START_DONOR_SHA256,
@@ -420,6 +441,7 @@ def test_all_five_donors_pin_the_one_file_the_shared_read_verifies() -> None:
         SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
     } == {SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256}
     assert {
+        child_artifact["size_bytes"],
         SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
         SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES,
         SIPP_2023_HEAD_START_DONOR_SIZE_BYTES,

@@ -18,10 +18,11 @@ from microcosm.calibrate import DroppedConstraintMatrix
 from test_support.microcosm_build.us_gate_shadow import arm_us_tool_gate_shadows
 from test_support.microcosm_build.us_post_export_scoring import *
 
-#: The calls that make ``_main``'s nine donor tables, one per imputation stage:
-#: four read a file each, and five build a table from the shared SIPP December
+#: The calls that make ``_main``'s ten donor tables, one per imputation stage:
+#: four read a file each, and six build a table from the shared SIPP December
 #: rows, which ``_main`` deletes after the last of those stages.
 _DONOR_TABLE_CALLS = (
+    "build_sipp_2023_child_disability_donor",
     "build_sipp_2023_financial_asset_donor",
     "build_sipp_2023_head_start_donor",
     "build_sipp_2023_ssi_disability_donor",

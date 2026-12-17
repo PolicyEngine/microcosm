@@ -1396,6 +1396,52 @@ def test_ssi_candidate_amount_uses_december_person_values() -> None:
     np.testing.assert_array_equal(values, np.asarray([0.0, 125.0, -2.0]))
 
 
+def test_child_ssi_probe_uses_complete_households_and_preserves_teen_criteria(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    # Interleave a teen and parent, younger children with a teen sibling,
+    # and a household with no children.
+    criteria = [True, False, False, True, False, False, True]
+    person = pd.DataFrame(
+        {
+            "person_id": [86, 55, 31, 99, 43, 42, 60],
+            "person_household_id": [2, 1, 1, 3, 1, 1, 2],
+            "age": [17, 40, 14, 18, 15, 0, 49],
+            "meets_ssi_disability_criteria": criteria,
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": [1, 2, 3]}),
+        },
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.ones(3), WeightKind.DESIGN)},
+    )
+    calls = []
+
+    def amounts(subset, *, maximum_microsim_batch_size, refuse_population_aggregates):
+        assert maximum_microsim_batch_size == 3
+        assert refuse_population_aggregates is True
+        rows = subset.table("person")
+        flags = rows["meets_ssi_disability_criteria"].to_numpy()
+        ids = rows["person_id"].to_numpy()
+        calls.append(dict(zip(ids, flags, strict=True)))
+        return np.where(flags, ids, -ids).astype(float)
+
+    monkeypatch.setattr(builder, "_ssi_person_uncapped_amount", amounts)
+    result = builder._child_ssi_probe_amounts(frame, maximum_microsim_batch_size=3)
+
+    assert len(calls) == 2
+    assert {55: False, 31: True, 43: False, 42: True} in calls
+    assert {86: True, 60: True} in calls
+    np.testing.assert_array_equal(result[[0, 2, 3, 4, 5]], [86, 31, 0, -43, 42])
+    np.testing.assert_array_equal(
+        frame.table("person")["meets_ssi_disability_criteria"], criteria
+    )
+
+
 def _band_spec(value, lower, upper, name, *, role=None, extra=None):
     """A minimal registry target spec carrying first-class age bounds."""
     metadata = {
@@ -3355,6 +3401,7 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
     for donor_columns in (
         builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+        builder.SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
         builder.SIPP_HEAD_START_SOURCE_COLUMNS,
         builder.SIPP_VEHICLE_SOURCE_COLUMNS,
         builder.SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
@@ -9737,6 +9784,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("build_sipp_2023_financial_asset_donor", "financial_assets"),
         ("build_sipp_2023_ssi_disability_donor", "ssi_disability"),
         ("build_sipp_2023_head_start_donor", "head_start"),
+        ("build_sipp_2023_child_disability_donor", "child_disability"),
         ("build_sipp_2023_vehicle_donor", "vehicles"),
         ("build_sipp_2023_voluntary_filing_donor", "voluntary_filing"),
     ):
@@ -9898,6 +9946,54 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_sipp_head_start_signal_gate,
     )
 
+    child_diagnostics = {
+        "reference": {
+            "capacity": 1_000.0,
+            "reporter_floor": 100.0,
+            "eligible_under_18": 1_010.0,
+        }
+    }
+    child_delivery = {"capacity": 1_200.0, "implied_rate": 0.65}
+    probe_amounts = np.arange(4, dtype=float)
+
+    def fake_child_probe(frame, *, maximum_microsim_batch_size):
+        assert captured["ssi_disability_gate_called"]
+        assert (
+            maximum_microsim_batch_size == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+        )
+        captured["child_probe_frame"] = frame
+        return probe_amounts
+
+    def fake_with_child_disability(
+        frame,
+        *,
+        seed,
+        sipp_donor,
+        probe_uncapped_ssi,
+        target,
+        reporter_source_ids,
+        prior_basis,
+    ):
+        assert frame is captured["child_probe_frame"]
+        assert seed == 0
+        assert isinstance(sipp_donor, pd.DataFrame)
+        assert probe_uncapped_ssi is probe_amounts
+        assert target == fake_band_targets["under_18"]
+        assert reporter_source_ids == frozenset({"asec-reporter"})
+        assert prior_basis is None
+        captured["child_frame"] = FakeFrame()
+        return captured["child_frame"], child_diagnostics
+
+    def fake_child_delivery(frame, *, uncapped_ssi, target):
+        assert frame is captured["final_ssi_frame"]
+        assert uncapped_ssi is captured["ssi_final_uncapped"]
+        assert target == fake_band_targets["under_18"]
+        return child_delivery
+
+    monkeypatch.setattr(builder, "_child_ssi_probe_amounts", fake_child_probe)
+    monkeypatch.setattr(builder, "with_us_child_disability", fake_with_child_disability)
+    monkeypatch.setattr(builder, "us_child_ssi_delivery", fake_child_delivery)
+
     def fake_ssi_uncapped_amount(
         frame,
         *,
@@ -9943,6 +10039,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             {
                 "age_band": key,
                 "assignment_prior": prior,
+                "candidate_capacity": 1_050.0,
+                "reporter_candidate_floor": 105.0,
                 "prior_basis_candidate_capacity": 1_000.0,
                 "prior_basis_reporter_candidate_floor": 100.0,
             }
@@ -9958,7 +10056,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         targets,
         reporter_source_ids,
         prior_basis=None,
+        under_18_current_frame=False,
     ):
+        assert frame is captured["child_frame"]
+        assert frame is captured["ssi_uncapped_calls"][0][0]
+        assert uncapped_ssi is captured["ssi_uncapped_calls"][0][1]
+        assert under_18_current_frame is True
         captured["ssi_take_up_stage_called"] = True
         captured["ssi_take_up_seed"] = seed
         captured["ssi_take_up_uncapped"] = np.asarray(uncapped_ssi)
@@ -10851,7 +10954,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         )
     # The SSI retry-basis artifact is written even though the run fails
     # terminally — it IS the remedy input for the next attempt.
-    assert (release_dir / "us_ssi_take_up.json").exists()
+    recorded_child = {
+        **child_diagnostics,
+        "assignment_basis": {
+            "candidate_capacity": 1_050.0,
+            "reporter_candidate_floor": 105.0,
+            "assignment_prior": fake_stage_priors["under_18"],
+            "implied_rate": fake_band_targets["under_18"] / 1_050.0,
+            "capacity_minus_probe": 40.0,
+            "reporter_floor_minus_probe": 5.0,
+        },
+        "release_weights": child_delivery,
+    }
+    recorded_ssi = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+    assert recorded_ssi["child_disability"] == recorded_child
     final_weights_path = release_dir / "final_household_weights.npy"
     final_ids_path = release_dir / "final_household_weight_ids.npy"
     final_weights_metadata = json.loads(
@@ -11196,6 +11312,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("financial_assets", True, {}),
         ("ssi_disability", True, {"time_period": builder.PERIOD}),
         ("head_start", True, {}),
+        ("child_disability", True, {}),
         ("vehicles", True, {}),
         ("voluntary_filing", True, {}),
     ]
@@ -11233,7 +11350,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     gate_calls = captured["ssi_take_up_gate_calls"]
     assert [call["diagnostics"] for call in gate_calls] == [
         fake_stage_diagnostics,
-        {"checked": True},
+        {"checked": True, "child_disability": recorded_child},
     ]
     assert all(call["targets"] == fake_band_targets for call in gate_calls)
     # One-shot regime (microcosm#469): the frozen flags are measured on the

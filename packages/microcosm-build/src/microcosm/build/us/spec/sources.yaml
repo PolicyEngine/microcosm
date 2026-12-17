@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 37fdb0428c270dfd6d953efafee7760f708cc701f3473b998ebdd38545307829
+  sha256: af6abb267af46e9f3440fa0996d9d1ce740cf3caadc46146d3b77f2d9b860ed2
 stage_manifest:
   version: 1
   country: us
@@ -1791,6 +1791,49 @@ stages:
     neither aggregate is used for calibration or person assignment. A weighted QRF predicts once per stable
     source-person identity on the age-3--5 receiver domain, fans the same decision to both support clones,
     and leaves every out-of-domain person false; modeled eligibility remains solely in PolicyEngine-US.
+- stage: child_disability
+  survey: Census SIPP
+  source: https://www.census.gov/programs-surveys/sipp.html
+  grain: person
+  artifacts:
+  - kind: public_microdata
+    format: pipe_delimited_csv
+    vintage: '2023'
+    locator: Census SIPP 2023 public-use file; immutable mirror revision 21280dca5995e978d706740a8a4b9b7860cfd7b6
+    sha256: 5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2
+    size_bytes: 3726010471
+  operations:
+  - kind: read_table
+    table: sipp_person
+    delimiter: '|'
+    month_column: MONTHCODE
+    month: 12
+    source_columns:
+    - SSUID
+    - MONTHCODE
+    - WPFINWGT
+    - TAGE
+    - ESEX
+    - THHLDSTATUS
+    - EHEARING
+    - ESEEING
+    - ECOGNIT
+    - EAMBULAT
+    - ESELFCARE
+    - EDDELAY
+    - EPLAYDIF
+    - ESCHOOLWK
+  - kind: derive_child_disability
+  outputs:
+  - meets_ssi_disability_criteria
+  rewrites:
+  - meets_ssi_disability_criteria
+  notes: For ages 0–14, draw a December SIPP difficulty count by exact age and sex using WPFINWGT. Infants
+    use the age-one distribution. A seeded tie-breaker orders equal counts. The national builder probes
+    December financial eligibility under baseline rules and solves the medical cutoff against the registry
+    under-18 target and the claiming assumption in the take-up contract. Pin reporters and apply the reference
+    cutoff even to children currently ineligible on financial grounds. The sensitivity solve is diagnostic
+    only. Ages 15 and above retain the earlier SSI criteria.
 - stage: ssi_take_up
   survey: CPS ASEC reported SSI + SSA SSI Monthly Statistics December 2024
   source: https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html
@@ -1877,8 +1920,9 @@ stages:
     to both support clones. The capacity basis is this frame's weights by default, or a prior attempt's
     delivered-weight us_ssi_take_up.json diagnostics (microcosm#507/#508); either way the draw happens
     exactly once, with no reconcile loop. Delivered recipients on release weights are gated per enforced
-    band (18_64, 65_plus) within a documented relative tolerance; the under-18 band is fenced pending
-    microcosm#453/#509 and its gap ships in the release scorecard.
+    band (18_64, 65_plus) within a documented relative tolerance; the under-18 band stays fenced until
+    child_disability (microcosm#453/#509) demonstrates acceptable delivery on release weights. That band's
+    basis comes from the national child solve even on retry, and its gap ships in the release scorecard.
 - stage: sipp_tips
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html

@@ -19,11 +19,13 @@ from microcosm.build.us_runtime import (
     ASEC_2023_WEEKS_UNEMPLOYED_MEMBER_SIZE_BYTES,
     ASEC_2023_WEEKS_UNEMPLOYED_ZIP_SHA256,
     ASEC_2023_WEEKS_UNEMPLOYED_ZIP_SIZE_BYTES,
+    SIPP_CHILD_DISABILITY_READ_PARAMETERS,
     SIPP_HEAD_START_FIT_PARAMETERS,
     SIPP_HEAD_START_READ_PARAMETERS,
     SIPP_SSI_DISABILITY_FIT_PARAMETERS,
     SIPP_SSI_DISABILITY_READ_PARAMETERS,
     SSI_TAKE_UP_SSA_SOURCE_URL,
+    US_CHILD_DISABILITY_STAGE_NAME,
     US_CHILD_SUPPORT_STAGE_NAME,
     US_CHILDCARE_STAGE_NAME,
     US_DISABILITY_BENEFITS_STAGE_NAME,
@@ -52,7 +54,9 @@ from microcosm.build.us_runtime import (
     WEEKS_UNEMPLOYED_PUF_IMPUTATION_PARAMETERS,
     WEEKS_UNEMPLOYED_READ_PARAMETERS,
     BuildConfig,
+    us_child_disability_stage_spec,
     us_plan,
+    us_source_operation_handlers,
 )
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
@@ -269,6 +273,9 @@ class TestUsSources:
         ) < US_STAGE_NAMES.index(US_SIPP_HEAD_START_STAGE_NAME)
         assert US_STAGE_NAMES.index(
             US_SIPP_HEAD_START_STAGE_NAME
+        ) < US_STAGE_NAMES.index(US_CHILD_DISABILITY_STAGE_NAME)
+        assert US_STAGE_NAMES.index(
+            US_CHILD_DISABILITY_STAGE_NAME
         ) < US_STAGE_NAMES.index(US_SSI_TAKE_UP_STAGE_NAME)
         assert US_STAGE_NAMES.index(US_SSI_TAKE_UP_STAGE_NAME) < US_STAGE_NAMES.index(
             "sipp_tips"
@@ -331,6 +338,23 @@ class TestUsSources:
         assert "EEDHEADST" in stage.notes
         assert "AEDHEADST" in stage.notes
         assert "measured" in stage.notes.lower()
+
+    def test_child_disability_rewrites_the_ssi_criterion_before_take_up(self) -> None:
+        stages = US_SOURCE_MANIFEST.stage_map()
+        stage = stages[US_CHILD_DISABILITY_STAGE_NAME]
+        assert stage == us_child_disability_stage_spec()
+        assert stage.survey == US_DONORS[stage.stage].survey == "Census SIPP"
+        assert (
+            stage.artifacts == stages[US_SSI_DISABILITY_CRITERIA_STAGE_NAME].artifacts
+        )
+        assert stage.grain == "person"
+        assert stage.outputs == stage.rewrites == ("meets_ssi_disability_criteria",)
+        read, derive = stage.operations
+        assert read.kind == "read_table"
+        assert dict(read.parameters) == SIPP_CHILD_DISABILITY_READ_PARAMETERS
+        assert derive.kind == "derive_child_disability"
+        assert not derive.parameters
+        assert derive.kind in us_source_operation_handlers()
 
     def test_ssi_take_up_stage_pins_reporter_and_bernoulli_prior_contract(
         self,

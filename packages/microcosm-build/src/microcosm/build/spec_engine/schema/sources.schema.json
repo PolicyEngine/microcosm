@@ -1651,6 +1651,18 @@
      "additionalProperties": false,
      "properties": {
       "kind": {
+       "const": "derive_child_disability"
+      }
+     },
+     "required": [
+      "kind"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
        "const": "derive_childcare_inputs"
       }
      },

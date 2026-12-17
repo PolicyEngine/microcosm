@@ -159,6 +159,7 @@ from microcosm.build.us_runtime import (
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SIZE_BYTES,
     SIPP_2023_TIP_DONOR_SHA256,
+    SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
     SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
     SIPP_HEAD_START_SOURCE_COLUMNS,
     SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
@@ -182,6 +183,7 @@ from microcosm.build.us_runtime import (
     assert_take_up_treatments_consistent,
     assert_target_parity_manifest_current,
     assert_validation_leaf_registry_current,
+    build_sipp_2023_child_disability_donor,
     build_sipp_2023_financial_asset_donor,
     build_sipp_2023_head_start_donor,
     build_sipp_2023_ssi_disability_donor,
@@ -218,6 +220,7 @@ from microcosm.build.us_runtime import (
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
+    us_child_ssi_delivery,
     us_child_support_signal_gate,
     us_childcare_signal_gate,
     us_disability_benefits_signal_gate,
@@ -278,6 +281,7 @@ from microcosm.build.us_runtime import (
     us_weeks_unemployed_signal_gate,
     us_wic_claim_signal_gate,
     us_workers_compensation_signal_gate,
+    with_us_child_disability,
     with_us_childcare_inputs,
     with_us_education_inputs,
     with_us_eligibility_inputs,
@@ -6558,6 +6562,40 @@ def _ssi_person_uncapped_amount(
         input_run_workers=input_run_workers,
     )
     return uncapped
+
+
+def _child_ssi_probe_amounts(
+    frame: Frame, *, maximum_microsim_batch_size: int | None
+) -> np.ndarray:
+    """Probe baseline finances with children qualified, preserving whole families.
+
+    The first subset includes teen siblings. Only the remaining teen households
+    need a separate pass with unchanged criteria for the rest of the SSA band.
+    Frame.select preserves person order, as does the batched SSI calculation.
+    """
+    person = frame.table("person")
+    age = person["age"].to_numpy(dtype=float)
+    household = person["person_household_id"]
+    child_hh = household.isin(household[age < 15]).to_numpy()
+    teen_hh = household.isin(household[(age >= 15) & (age < 18)]).to_numpy()
+    amounts = np.zeros(len(person), dtype=np.float64)
+    for mask, qualify in ((child_hh, True), (teen_hh & ~child_hh, False)):
+        if not mask.any():
+            continue
+        subset = frame.select(mask)
+        if qualify:
+            criteria = subset.table("person")["meets_ssi_disability_criteria"]
+            subset = subset.with_columns(
+                "person",
+                meets_ssi_disability_criteria=criteria.to_numpy(dtype=bool)
+                | (age[mask] < 15),
+            )
+        amounts[mask] = _ssi_person_uncapped_amount(
+            subset,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            refuse_population_aggregates=True,
+        )
+    return amounts
 
 
 def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
@@ -21750,11 +21788,12 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
-# Every column the five donor tables built from the full SIPP 2023 file use.
+# Union of the columns used by all donors sharing the full SIPP 2023 file.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
     sorted(
         {
             *SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
+            *SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
             *SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
             *SIPP_HEAD_START_SOURCE_COLUMNS,
             *SIPP_VEHICLE_SOURCE_COLUMNS,
@@ -23412,10 +23451,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         scf_summary_extract_path,
         require_current=args.scf_summary_extract is None,
     )
-    # The asset blend, SSI criterion, Head Start, vehicle, and filing families
+    # The asset blend, SSI criteria, Head Start, vehicle, and filing families
     # share one immutable full SIPP artifact. Resolve it once and parse it once;
     # each stage builds its donor table from these December rows, which stay in
-    # memory until the last of the five stages. The CLI option's historical name
+    # memory until the last stage. The CLI option's historical name
     # remains stable for existing release invocations.
     sipp_full_donor_path = (
         Path(args.sipp_vehicle_donor)
@@ -23546,12 +23585,29 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     if telemetry is not None:
         telemetry.stage(
+            "child_disability",
+            message="Solving child SSI qualification under baseline December rules.",
+        )
+    base_frame, child_diagnostics = with_us_child_disability(
+        base_frame,
+        seed=args.seed,
+        sipp_donor=build_sipp_2023_child_disability_donor(sipp_december_person_rows),
+        probe_uncapped_ssi=_child_ssi_probe_amounts(
+            base_frame, maximum_microsim_batch_size=args.maximum_microsim_batch_size
+        ),
+        target=ssi_band_targets["under_18"],
+        reporter_source_ids=ssi_reporter_source_ids,
+        prior_basis=ssi_take_up_prior_basis,
+    )
+    if telemetry is not None:
+        telemetry.stage(
             "ssi_take_up",
             message=(
                 "Assigning SSI take-up once (microcosm#469): ASEC reporter "
                 "anchors plus a seeded Bernoulli draw at the registry's SSA "
                 "age-band priors."
             ),
+            child_disability=child_diagnostics,
             prior_weight_basis=(
                 "current_frame"
                 if ssi_take_up_prior_basis is None
@@ -23584,7 +23640,30 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         targets=ssi_band_targets,
         reporter_source_ids=ssi_reporter_source_ids,
         prior_basis=ssi_take_up_prior_basis,
+        under_18_current_frame=True,
     )
+    # The draw's under-18 basis comes from this pass, where only children
+    # above the cutoff are flagged. Parental deeming divides among eligible
+    # siblings, so it can differ from the solve's probe; record both.
+    child_band = next(
+        band
+        for band in ssi_take_up_stage_diagnostics["age_bands"]
+        if band["age_band"] == "under_18"
+    )
+    child_diagnostics = {
+        **child_diagnostics,
+        "assignment_basis": {
+            "candidate_capacity": child_band["candidate_capacity"],
+            "reporter_candidate_floor": child_band["reporter_candidate_floor"],
+            "assignment_prior": child_band["assignment_prior"],
+            "implied_rate": ssi_band_targets["under_18"]
+            / child_band["candidate_capacity"],
+            "capacity_minus_probe": child_band["candidate_capacity"]
+            - child_diagnostics["reference"]["eligible_under_18"],
+            "reporter_floor_minus_probe": child_band["reporter_candidate_floor"]
+            - child_diagnostics["reference"]["reporter_floor"],
+        },
+    }
     ssi_take_up_gate = shadow_gate(
         "us_national_ssi_take_up",
         lambda: us_ssi_take_up_gate(
@@ -24757,6 +24836,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             reporter_source_ids=ssi_reporter_source_ids,
         )
     )
+    ssi_take_up_diagnostics["child_disability"] = {
+        **child_diagnostics,
+        "release_weights": us_child_ssi_delivery(
+            export_frame,
+            uncapped_ssi=final_uncapped_ssi,
+            target=ssi_band_targets["under_18"],
+        ),
+    }
     # The delivered-weight measurement is written the moment it exists —
     # BEFORE any gate can raise — because this artifact is the retry's
     # prior basis and the forensic record. A simultaneous integrity and

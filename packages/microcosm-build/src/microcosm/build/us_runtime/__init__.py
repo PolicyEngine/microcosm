@@ -124,6 +124,21 @@ from microcosm.build.us_runtime.casualty_losses import (
     us_casualty_loss_stage_spec,
     us_casualty_loss_summary,
 )
+from microcosm.build.us_runtime.child_disability import (
+    US_CHILD_DISABILITY_OUTPUT_COLUMNS,
+    US_CHILD_DISABILITY_STAGE_NAME,
+    ChildSSISolution,
+    solve_child_ssi_cutoff,
+    us_child_disability_stage_spec,
+    us_child_ssi_delivery,
+    with_us_child_disability,
+)
+from microcosm.build.us_runtime.child_disability_donor import (
+    SIPP_CHILD_DISABILITY_READ_PARAMETERS,
+    SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
+    build_sipp_2023_child_disability_donor,
+    child_ssi_medical_severity_scores,
+)
 from microcosm.build.us_runtime.child_support import (
     CHILD_SUPPORT_ARCHIVED_PUF_IMPUTATION_URL,
     CHILD_SUPPORT_ARCHIVED_PUF_OUTPUTS_URL,
@@ -1497,6 +1512,17 @@ __all__ = [
     "us_esi_premiums_stage_spec",
     "us_esi_premiums_summary",
     "with_us_esi_premium_inputs",
+    "SIPP_CHILD_DISABILITY_READ_PARAMETERS",
+    "SIPP_CHILD_DISABILITY_SOURCE_COLUMNS",
+    "US_CHILD_DISABILITY_OUTPUT_COLUMNS",
+    "US_CHILD_DISABILITY_STAGE_NAME",
+    "ChildSSISolution",
+    "build_sipp_2023_child_disability_donor",
+    "child_ssi_medical_severity_scores",
+    "solve_child_ssi_cutoff",
+    "us_child_disability_stage_spec",
+    "us_child_ssi_delivery",
+    "with_us_child_disability",
     "CHILD_SUPPORT_ARCHIVED_PUF_IMPUTATION_URL",
     "CHILD_SUPPORT_ARCHIVED_PUF_OUTPUTS_URL",
     "CHILD_SUPPORT_EXPENSE_ARCHIVED_DERIVATION_URL",
@@ -2314,6 +2340,16 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "answers and the prediction is shared by support clones."
         ),
     ),
+    US_CHILD_DISABILITY_STAGE_NAME: DonorSpec(
+        survey="Census SIPP",
+        source="https://www.census.gov/programs-surveys/sipp.html",
+        notes=(
+            "2023 SIPP December child battery hot deck by exact age and sex. "
+            "Infants use age-one donors. The national SSI medical cutoff for "
+            "ages 0–14 uses baseline financial eligibility and the under-18 "
+            "claiming assumption in the take-up contract."
+        ),
+    ),
     US_SSI_TAKE_UP_STAGE_NAME: DonorSpec(
         survey="CPS ASEC reported SSI + SSA SSI Monthly Statistics December 2024",
         source=SSI_TAKE_UP_SSA_SOURCE_URL,
@@ -2709,6 +2745,7 @@ US_STAGE_NAMES: tuple[str, ...] = (
     "scf_wealth",
     US_SSI_DISABILITY_CRITERIA_STAGE_NAME,
     US_SIPP_HEAD_START_STAGE_NAME,
+    US_CHILD_DISABILITY_STAGE_NAME,
     US_SSI_TAKE_UP_STAGE_NAME,
     "sipp_tips",
     "org_wages",
