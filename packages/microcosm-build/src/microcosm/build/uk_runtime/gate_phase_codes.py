@@ -233,11 +233,13 @@ def uk_terminal_only_code_hash() -> str:
     ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
     line, whose problem kernel hashes it. ``calibration_run`` and
     ``release_certification`` re-solve only on a bound spine, whose kernel
-    hashes both, and nine that upstream of the solve only the spine's stage
+    hashes both, and eleven that upstream of the solve only the spine's stage
     and gate nodes hash re-solve only in the in-graph build
-    (``donor_aging``, ``etb_services``, ``etb_vat``, ``frs_take_up``,
-    ``hmrc_capital_gains``, ``household_lineage``, ``source_lineage``,
-    ``take_up_contract``, ``uc_capital_coherence``). That is the terminal
+    (``donor_aging``, the shared ``microcosm.build.donor_aging`` and
+    ``donor_aging_declaration``, ``etb_services``, ``etb_vat``,
+    ``frs_take_up``, ``hmrc_capital_gains``, ``household_lineage``,
+    ``source_lineage``, ``take_up_contract``, ``uc_capital_coherence``).
+    That is the terminal
     branch of the full gate kernel's run, and what the terminal gates compute
     through beyond the preflight's:
 
@@ -265,7 +267,10 @@ def uk_terminal_only_code_hash() -> str:
       the support floors, admin anchors and CGT projection it builds the
       gate context with (``support_floor``, ``etb_services``,
       ``cgt_projection``, ``donor_aging``, and the runner's admin totals
-      and projection artifact, ``calibration_run``), the input-mass reference
+      and projection artifact, ``calibration_run``), the WAS support bounds'
+      aging on their donors' declared plans (``donor_aging``'s resolver, on
+      the shared plan reader and kernel, ``donor_aging_declaration`` and
+      ``microcosm.build.donor_aging``), the input-mass reference
       (``weighted_integrity``), whose candidate carriers it counts in true
       source households through the shared lineage reader on the UK's copy
       lineage (``source_lineage``, ``household_lineage``) and whose signed
@@ -305,10 +310,12 @@ def uk_terminal_only_code_hash() -> str:
     from .. import (
         chronicle_epoch,
         declared_registers,
+        donor_aging_declaration,
         input_mass_policy,
         reviewed_exclusions,
         source_lineage,
     )
+    from .. import donor_aging as shared_donor_aging
     from . import (
         calibration_run,
         cgt_projection,
@@ -373,6 +380,8 @@ def uk_terminal_only_code_hash() -> str:
         lcfs_consumption,
         cgt_projection,
         donor_aging,
+        donor_aging_declaration,
+        shared_donor_aging,
         hmrc_capital_gains,
         frs_take_up,
         take_up_contract,
