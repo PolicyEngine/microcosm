@@ -4557,10 +4557,17 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch,
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
-    income nulls, so a null it reads as zero is one the released file fills
-    with zero."""
+    income nulls, probed in the frame's own column types, so a null it reads
+    as zero is one the released file fills with zero."""
 
     module = _load_tool_module()
+    person = pd.DataFrame(
+        {
+            "s_corp_income": pd.Series([1.0], dtype="Float64"),
+            "is_household_head": pd.Series([pd.NA], dtype="Int64"),
+        }
+    )
+    frame = SimpleNamespace(table={"person": person}.__getitem__)
     targets = {
         "state_targets": pd.DataFrame({"state_fips": ["06"], "target": [1.0]}),
         "fill_propensity": _snap_fixtures()._joint_propensity(),
@@ -4570,7 +4577,7 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "_snap_fill_reviewed_income_nulls",
-        lambda path: read.append(path) or ("s_corp_income",),
+        lambda path, *, dtypes: read.append((path, dtypes)) or ("s_corp_income",),
     )
     calls = []
 
@@ -4587,9 +4594,10 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
         ),
     )
     module._with_local_snap_take_up(
-        "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
     )
-    assert read == [Path("s")]
+    assert read == [(Path("s"), person.dtypes.to_dict())]
+    assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
 
 
@@ -4598,15 +4606,14 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
 ) -> None:
     """A column is listed only if the fill reads its null as a default and the
     engine pass fills it with that value: a registered person engine input the
-    fill reads, not a never-default column, whose default cast to its type is
-    zero (False for the head flag), whether the column holds the null as a
-    float or as a nullable integer. The rest aren't: a nonzero, Boolean or
-    enum default for an income column (a False default fills a float null
-    with 0.0, but a nullable integer refuses it), a zero default for the head
-    flag, a column the engine doesn't take as an input or doesn't know, a
-    never-default column, another entity's column, and a column the fill
-    doesn't read (an ESI premium, which the engine pass refuses to
-    default)."""
+    fill reads, not a never-default column, whose default, filled into a null
+    of the column's own type and cast to the variable's, is zero (False for
+    the head flag). The rest aren't: a nonzero, Boolean or enum default for
+    an income column, a zero default for the head flag, a column the engine
+    doesn't take as an input or doesn't know, a never-default column, another
+    entity's column, a column the fill doesn't read (an ESI premium, which
+    the engine pass refuses to default), and a column whose type refuses its
+    default."""
 
     from enum import Enum
 
@@ -4666,8 +4673,7 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
             "s_corp_income": SimpleNamespace(default_value=0, value_type=float),
             "employment_income_before_lsr": float_zero,
             "is_household_head": SimpleNamespace(default_value=False, value_type=bool),
-            # Cast to the variable's type, the pass fills a float null with
-            # 0.0, but can't fill a nullable integer's null with False.
+            # Cast to the variable's type, a False default fills a null as 0.0.
             "rental_income": SimpleNamespace(default_value=False, value_type=float),
             # Filled with False, not a number, so not read as zero income.
             "farm_rent_income": SimpleNamespace(default_value=False),
@@ -4692,8 +4698,23 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
     ) == (
         "employment_income_before_lsr",
         "is_household_head",
+        "rental_income",
         "s_corp_income",
     )
+
+    # The probe takes each column's own type. A nullable integer or float
+    # column fills a False default as zero, as a float column does, but a
+    # nullable Boolean column refuses a numeric default, so an income column
+    # held that way isn't listed.
+    held = {
+        "employment_income_before_lsr": "Int64",
+        "is_household_head": "Float64",
+        "rental_income": "Int64",
+        "s_corp_income": "boolean",
+    }
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, dtypes=held, engine=Engine(), system=system
+    ) == ("employment_income_before_lsr", "is_household_head", "rental_income")
 
     # A head flag the engine defaulted to anything but False isn't listed.
     system.variables["is_household_head"] = float_zero
@@ -4702,19 +4723,49 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
     )
 
 
-@pytest.mark.parametrize("dtype", ["Int64", "boolean", "float64", "object"])
+@pytest.mark.parametrize(
+    "dtype", ["Int64", "UInt8", "Float64", "boolean", "float64", "object"]
+)
+@pytest.mark.parametrize(
+    "default", [False, np.False_, 0], ids=["False", "numpy_False", "zero"]
+)
 def test_the_engine_pass_fills_a_null_flag_with_its_default_in_any_column_type(
-    dtype,
+    dtype, default
 ) -> None:
-    """A nullable integer column refuses a fill with False, so a Boolean
-    variable's nulls there are filled as the nullable booleans it holds."""
+    """A nullable integer or float column refuses a fill with False, so a
+    Boolean default fills there as the number it equals; a zero default fills
+    as it always has. A nullable Boolean column takes only a Boolean
+    default, as before."""
 
     module = _load_tool_module()
     null = np.nan if dtype == "float64" else None if dtype == "object" else pd.NA
     values = pd.Series([1, 0, null], dtype=dtype)
-    filled = module._filled_values(values, False, bool)
+    if dtype == "boolean" and not isinstance(default, bool | np.bool_):
+        with pytest.raises(TypeError):
+            module._filled_values(values, default, bool)
+        return
+    filled = module._filled_values(values, default, bool)
     assert filled.dtype == bool
     assert filled.tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "Float64", "float64"])
+def test_the_engine_pass_fills_a_false_default_on_a_float_variable_as_zero(
+    dtype,
+) -> None:
+    """Cast to the variable's type, a False default fills a null as 0.0, in a
+    NumPy float column and in a nullable integer or float one, and any other
+    default fills as itself."""
+
+    module = _load_tool_module()
+    null = np.nan if dtype == "float64" else pd.NA
+    filled = module._filled_values(pd.Series([2, null], dtype=dtype), False, float)
+    assert filled.dtype == np.float64
+    assert filled.tolist() == [2.0, 0.0]
+    if dtype != "Int64":
+        # Only a Boolean default is numbered: any other fills as itself.
+        other = module._filled_values(pd.Series([null], dtype=dtype), 2.5, float)
+        assert other.tolist() == [2.5]
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:

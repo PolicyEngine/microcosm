@@ -2266,13 +2266,14 @@ def _filled_values(values, fill_value, value_type):
     """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
 
     if (
-        value_type is bool
+        isinstance(fill_value, bool | np.bool_)
         and isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
-        and values.dtype.kind in "iu"
+        and values.dtype.kind in "iuf"
     ):
-        # A nullable integer column refuses a fill with False or True, so it
-        # is filled as the nullable booleans it holds.
-        values = values.astype("boolean")
+        # A nullable integer or float column refuses a fill with False or True,
+        # so the default fills as the number it equals. The cast to the
+        # variable's type below then gives what a NumPy float column gets.
+        fill_value = int(fill_value)
     filled = values.fillna(fill_value)
     if value_type is bool:
         filled = filled.astype(bool)
@@ -5398,7 +5399,7 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
 
 
 def _snap_fill_reviewed_income_nulls(
-    summary_path: Path, *, engine=None, system=None
+    summary_path: Path, *, dtypes: Mapping | None = None, engine=None, system=None
 ) -> tuple[str, ...]:
     """Person columns the engine pass fills with what the joint SNAP fill reads
     for a null: zero, or False for ``is_household_head``.
@@ -5408,8 +5409,10 @@ def _snap_fill_reviewed_income_nulls(
     fills. So a column is listed only if the fill reads it as a default
     (:data:`SNAP_FILL_NULL_AS_DEFAULT_COLUMNS`) and that pass fills it: an
     engine input the register names, neither a declared dataset source input
-    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, cast as that
-    fill casts it, is zero (False for the head flag).
+    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, filled and cast
+    as that fill does it into a null of the column's type in ``dtypes`` (the
+    person table's; a float column without them), is zero (False for the head
+    flag).
     """
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
@@ -5426,12 +5429,11 @@ def _snap_fill_reviewed_income_nulls(
             continue
         fill_value, _kind = _resolve_engine_default(context.system, column)
         value_type = getattr(context.system.variables[column], "value_type", None)
-        # A null as an input column holds it (float NaN, or a nullable
-        # integer's NA), filled as the pass fills it.
-        if all(
-            _fill_reads_as_snap_null(column, null, fill_value, value_type)
-            for null in (pd.Series([np.nan]), pd.Series([pd.NA], dtype="Int64"))
-        ):
+        # A null as the column holds it (an empty column of its type, extended
+        # by one row), filled as the pass fills it.
+        dtype = (dtypes or {}).get(column, np.float64)
+        null = pd.Series([], dtype=dtype).reindex([0])
+        if _fill_reads_as_snap_null(column, null, fill_value, value_type):
             columns.append(column)
     return tuple(columns)
 
@@ -5493,7 +5495,9 @@ def _with_local_snap_take_up(
     # A joint donor's fill reads the ACS persons' income: a null there reads as
     # zero only where the staging register fills it with that default.
     reviewed_income_nulls = (
-        _snap_fill_reviewed_income_nulls(summary_path)
+        _snap_fill_reviewed_income_nulls(
+            summary_path, dtypes=frame.table("person").dtypes.to_dict()
+        )
         if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
         else ()
     )

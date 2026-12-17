@@ -390,10 +390,11 @@ def _acs_income_nulls(
     }
     if unreviewed:
         raise ValueError(
-            "ACS persons carry nulls in SNAP fill income inputs that the "
-            f"build's reviewed-null register does not fill with zero: {unreviewed}. "
-            "The joint fill would read them as zero with no reviewed default "
-            "behind it."
+            "ACS persons carry nulls in SNAP fill inputs that the build's "
+            "reviewed-null register does not fill with what the joint fill reads "
+            "for a null (zero income, or False for is_household_head): "
+            f"{unreviewed}. The fill would read them that way with no reviewed "
+            "default behind it."
         )
     return dict(sorted(nulls.items()))
 

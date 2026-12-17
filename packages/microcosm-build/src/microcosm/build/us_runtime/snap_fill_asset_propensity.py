@@ -735,11 +735,22 @@ def _asset_only_propensity_from_record(
 
 def _sipp_amount(values: pd.Series) -> tuple[pd.Series, pd.Series]:
     """A SIPP amount as float64, and where a value is present but isn't a
-    finite real number: text, an infinity, or a complex number with an
-    imaginary part, which a cast to float would drop. Those read as missing
-    here, and the measurement refuses them."""
-    numbers = pd.to_numeric(values, errors="coerce")
+    finite real number: text, a date or duration, an infinity, or a complex
+    number with an imaginary part, which a cast to float would drop. Those
+    read as missing here, and the measurement refuses them."""
     present = values.notna().to_numpy(dtype=bool)
+    if values.dtype.kind in "mM":
+        # A date or duration column converts to a count of time units, and its
+        # missing values to a finite integer sentinel, so none of it is an
+        # amount: a missing value reads as missing, and a present one can't
+        # be read.
+        amounts = np.full(len(values), np.nan)
+        unreadable = present
+        return (
+            pd.Series(amounts, index=values.index),
+            pd.Series(unreadable, index=values.index),
+        )
+    numbers = pd.to_numeric(values, errors="coerce")
     if numbers.dtype.kind == "c":
         held = numbers.to_numpy(dtype=np.complex128, na_value=np.nan)
         amounts = held.real.copy()
@@ -846,12 +857,19 @@ def measure_snap_fill_asset_propensity(
             how="left",
         )
     )
+    # The ratio reads the threshold in whole cents, so a threshold is one only
+    # if it comes to a positive, finite number of cents: under half a cent it
+    # rounds to none, and a huge one passes the float range.
+    with np.errstate(over="ignore", invalid="ignore"):
+        threshold_cents = np.rint(
+            households["RHPOV"].to_numpy(dtype=np.float64, na_value=np.nan) * 100.0
+        )
     households = households.loc[
         households["TEHC_ST"].isin(states)
-        & households["RHPOV"].gt(0)
+        & (threshold_cents > 0)
+        & np.isfinite(threshold_cents)
         & households["WPFINWGT"].gt(0)
         & np.isfinite(households["WPFINWGT"])
-        & np.isfinite(households["RHPOV"])
         & np.isfinite(households["THTOTINC"])
     ]
     # A member's amount that is present but not a finite real number would

@@ -261,6 +261,62 @@ def test_measurement_refuses_a_sipp_amount_it_cannot_read(column, value) -> None
     assert _measure(missing) == _measure(sample)
 
 
+@pytest.mark.parametrize("column", ["TPTRNINC", "TVAL_BANK"])
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        ("datetime64[ns]", pd.Timestamp("2023-12-01")),
+        ("datetime64[ns, UTC]", pd.Timestamp("2023-12-01", tz="UTC")),
+        ("timedelta64[ns]", pd.Timedelta(days=1)),
+    ],
+    ids=["date", "date_with_zone", "duration"],
+)
+def test_measurement_reads_no_amount_from_a_date_or_duration_column(
+    column, dtype, value
+) -> None:
+    """A date or duration column converts to a count of time units, and its
+    missing values to a large negative sentinel. Neither is an amount: a
+    missing one reads as missing, and a present one is refused in a household
+    the measurement reads, and nowhere else."""
+
+    sample = _households(
+        [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
+        copies=30,
+    )
+    missing = sample.assign(**{column: np.nan})
+    blank = sample.assign(
+        **{column: pd.Series(pd.NaT, index=sample.index, dtype=dtype)}
+    )
+    assert _measure(blank) == _measure(missing)
+    for where in ("measured", "outside"):
+        extra = pd.DataFrame([_person("x", 1, state=16 if where == "outside" else 6)])
+        rows = pd.concat([sample, extra], ignore_index=True)
+        rows[column] = pd.Series(pd.NaT, index=rows.index, dtype=dtype)
+        rows.loc[rows.index[-1], column] = value
+        if where == "outside":
+            assert _measure(rows) == _measure(missing)
+        else:
+            with pytest.raises(ValueError, match="present but not finite numbers"):
+                _measure(rows)
+
+
+@pytest.mark.parametrize("threshold", [0.001, 0.0, -1.0, 1e307, math.inf, math.nan])
+def test_measurement_leaves_out_a_threshold_that_is_no_whole_cents(threshold) -> None:
+    """The ratio reads a household's poverty threshold in whole cents, so one
+    that comes to no positive, finite number of cents (under half a cent, at
+    or below zero, or past the float range once counted in cents) is left out
+    of the measurement, as a household outside it is."""
+
+    sample = _households(
+        [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
+        copies=30,
+    )
+    extra = _person("x", 1, ratio=0.0, threshold=1.0)
+    extra["RHPOV"] = threshold
+    rows = pd.concat([sample, pd.DataFrame([extra])], ignore_index=True)
+    assert _measure(rows) == _measure(sample)
+
+
 @pytest.mark.parametrize("case", ["assets", "transfers", "income_less_transfers"])
 def test_measurement_refuses_sipp_amounts_that_sum_past_the_float_range(case) -> None:
     """Each amount is finite, but a household's sum isn't, and an infinite sum
@@ -1169,11 +1225,18 @@ _TINY = float(np.finfo(np.float64).tiny)
 def test_measurement_refuses_a_positive_cell_rate_below_the_smallest_normal() -> None:
     """A recipient weighing 1 beside a nonrecipient weighing 1e308 gives the
     cell a positive rate of about 1e-308, below the smallest normal float,
-    where it has lost precision."""
+    where it has lost precision. Two recipients at the same income with more
+    assets keep the income band's rate and the reference rate normal, so only
+    the cell's own rate is refused."""
 
-    assert 0 < 1 / 1e308 < _TINY
+    assert 0 < 1 / 1e308 < _TINY < 201 / 1e308
     rows = pd.DataFrame(
-        [_person("a0", 1, weight=1e308), _person("a1", 1, weight=1.0, snap=1)]
+        [
+            _person("a0", 1, weight=1e308),
+            _person("a1", 1, weight=1.0, snap=1),
+            _person("b0", 1, weight=100.0, snap=1, bank=500.0),
+            _person("b1", 1, weight=100.0, snap=1, bank=500.0),
+        ]
     )
     with pytest.raises(ValueError, match="below the smallest normal float"):
         _measure(rows, minimum=2)

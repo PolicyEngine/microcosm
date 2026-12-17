@@ -576,7 +576,7 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
     joint = _joint_propensity()
 
     unreviewed = (
-        r"does not fill with zero: "
+        r"False for is_household_head\): "
         r"\{'employment_income_before_lsr': 3, 's_corp_income': 2\}"
     )
     calls: list = []
@@ -623,7 +623,9 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
     headless = person.copy()
     headless["is_household_head"] = headless["is_household_head"].astype(object)
     headless.loc[acs_person[acs_person].index[0], "is_household_head"] = None
-    with pytest.raises(ValueError, match=r"zero: \{'is_household_head': 1"):
+    with pytest.raises(
+        ValueError, match=r"False for is_household_head\): \{'is_household_head': 1"
+    ):
         with_acs_local_snap_take_up(
             _with_tables(frame, person=headless),
             seed=5,
