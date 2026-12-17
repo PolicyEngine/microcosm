@@ -413,11 +413,25 @@ def _failures(summary: Mapping[str, Any]) -> list[str]:
                 f"{target['value']!r}; its ratio is undefined."
             )
         elif not target["within_tolerance"]:
+            # The verdict is exact; the figures shown are rounded, so name the
+            # bound the exact count crossed (a count past 1.02 can print 1.0200).
+            weighted = summary["weighted_age_0_persons"]
+            value = target["value"]
+            if weighted > value:
+                side = (
+                    f"; the exact count is above {1.0 + tolerance:g} times the target"
+                )
+            elif weighted < value:
+                side = (
+                    f"; the exact count is below {1.0 - tolerance:g} times the target"
+                )
+            else:
+                side = ""
             failures.append(
-                f"weighted age-0 persons {summary['weighted_age_0_persons']:,.0f} "
+                f"weighted age-0 persons {weighted:,.0f} "
                 f"are {ratio:.4f} of the PEP age-0 target "
-                f"{target['value']:,.0f} ({target['name']}), outside "
-                f"+/-{tolerance:.0%}."
+                f"{value:,.0f} ({target['name']}), outside "
+                f"+/-{tolerance:.0%}{side} (figures shown are rounded)."
             )
     return failures
 

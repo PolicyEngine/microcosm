@@ -109,6 +109,8 @@ class TestPassRule:
         assert gate.passed is passes
         if not passes:
             assert "outside +/-2%" in gate.failures[0]
+            bound = "below 0.98" if count < 100.0 else "above 1.02"
+            assert f"the exact count is {bound} times the target" in gate.failures[0]
 
     @pytest.mark.parametrize(
         "weights",
@@ -155,6 +157,11 @@ class TestPassRule:
             )
             assert gate.passed is passes, (order, gate.failures)
             assert gate.details["age_0_target"]["within_tolerance"] is passes
+            if not passes:
+                # The rounded ratio prints as 1.0200; the message names the
+                # bound the exact count crossed (review of #1892, round 4).
+                assert "1.0200 of the PEP" in gate.failures[0]
+                assert "above 1.02 times the target" in gate.failures[0]
 
 
 class TestExtremeWeights:
