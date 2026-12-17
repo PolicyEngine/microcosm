@@ -396,7 +396,7 @@ from microcosm.build.us_runtime.fsa_student_loan_targets import (
     fsa_student_loan_target_receipt,
     plan_fsa_student_loan_targets,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,
@@ -3260,8 +3260,8 @@ US_SAMPLE_MINIMUM_BATCHES = 3
 class _SampleInformationalCheck:
     """A check a sample build records as information instead of failing on.
 
-    ``entry`` is the check's ``us/gates.json`` entry in the ``us_national``
-    scope (the three target-fit parts of the release checks share theirs, and the
+    ``entry`` is the check's ``us/checks.json`` entry in the ``national``
+    part (the three target-fit parts of the release checks share theirs, and the
     QRF register mismatch shares the tail-concentration entry), or None when
     no entry declares it. ``classification`` is ``size_dependent`` when the
     verdict can change with about twenty times fewer households, and
@@ -21102,9 +21102,9 @@ def _print_built_result(
     )
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: This tool's part of us/checks.json, evaluated in shadow beside today's
 #: gates (microcosm#1585 item 11, PR 2 of 4).
-US_NATIONAL_GATE_SCOPE = "us_national"
+US_NATIONAL_PART = "national"
 _ACTIVE_GATE_SHADOW: GateBatteryShadow | None = None
 
 #: The waiver flags, each with the entries it waives today.
@@ -21203,19 +21203,19 @@ def _start_national_gate_shadow(args: argparse.Namespace, *, release_id: str) ->
     _finish_national_gate_shadow(stopped_at="a previous run in this process")
     if not tool_gate_shadows_enabled():
         return
-    gates = us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE)
+    gates = us_part_manifest(US_NATIONAL_PART)
     report, comparison = shadow_file_paths(
-        _national_gate_shadow_directory(args), US_NATIONAL_GATE_SCOPE
+        _national_gate_shadow_directory(args), US_NATIONAL_PART
     )
     shadow = GateBatteryShadow(
         gates,
-        scope=US_NATIONAL_GATE_SCOPE,
+        part=US_NATIONAL_PART,
         release_id=release_id,
         report_path=report,
         comparison_path=comparison,
-        registry=us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_NATIONAL_PART, tool=globals()),
         waivers=_national_gate_waivers(args),
-        overrides=us_flag_overrides(gates, us_gate_specs(US_NATIONAL_GATE_SCOPE), args),
+        overrides=us_flag_overrides(gates, us_gate_specs(US_NATIONAL_PART), args),
         hold_files=args.dry_run_gates_report is None,
     )
     arm_gate_shadow(shadow)

@@ -71,7 +71,7 @@ _TOOL = "tool"
 
 
 def declared_value(value: object) -> object:
-    """``value`` as a ``gates.json`` entry declares it (JSON's data model)."""
+    """``value`` as a ``checks.json`` entry declares it (JSON's data model)."""
 
     if isinstance(value, Mapping):
         return {str(key): declared_value(item) for key, item in value.items()}
@@ -547,7 +547,7 @@ def us_check_binding(
 
 
 # ---------------------------------------------------------------------------
-# The four scopes' gates
+# The four parts' gates
 # ---------------------------------------------------------------------------
 
 _US = "microcosm.build.us_runtime"
@@ -1597,30 +1597,31 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
-_SCOPE_SPECS: Mapping[str, Callable[[], tuple[USGateSpec, ...]]] = MappingProxyType(
+#: Each part of ``us/checks.json`` to the gates its tool's entries name.
+_PART_SPECS: Mapping[str, Callable[[], tuple[USGateSpec, ...]]] = MappingProxyType(
     {
-        "us_base": _us_base_specs,
-        "us_pool": _us_pool_specs,
-        "us_national": _us_national_specs,
-        "us_local": _us_local_specs,
+        "base": _us_base_specs,
+        "pool": _us_pool_specs,
+        "national": _us_national_specs,
+        "local": _us_local_specs,
     }
 )
 
 
-def us_gate_specs(scope: str) -> tuple[USGateSpec, ...]:
-    """The gates a scope's ``stage_health`` entries name by ``check``."""
+def us_gate_specs(part: str) -> tuple[USGateSpec, ...]:
+    """The gates a part's ``stage_health`` entries name by ``check``."""
 
     try:
-        build = _SCOPE_SPECS[scope]
+        build = _PART_SPECS[part]
     except KeyError:
         raise ValueError(
-            f"no US gate specs for scope {scope!r}; declared: {sorted(_SCOPE_SPECS)}."
+            f"no US gate specs for part {part!r}; declared: {sorted(_PART_SPECS)}."
         ) from None
     return build()
 
 
-def us_gate_registry(scope: str, *, tool: ToolNamespace) -> dict[str, GateBinding]:
-    """A fresh registry for one tool's scope.
+def us_gate_registry(part: str, *, tool: ToolNamespace) -> dict[str, GateBinding]:
+    """A fresh registry for one tool's part.
 
     ``tool`` is the build tool's live ``globals()``, whose names the bindings
     call, so the gate a site calls is the gate the battery calls. Resolves
@@ -1628,4 +1629,4 @@ def us_gate_registry(scope: str, *, tool: ToolNamespace) -> dict[str, GateBindin
     gate runs.
     """
 
-    return us_check_binding("stage_health", us_gate_specs(scope), tool=tool)
+    return us_check_binding("stage_health", us_gate_specs(part), tool=tool)

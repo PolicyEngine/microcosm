@@ -340,7 +340,7 @@ from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     refuse_unassigned_us_esi_premiums,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,
@@ -12986,9 +12986,9 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     telemetry.transition_stage(stage)
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
+#: This tool's part of us/checks.json, evaluated in shadow beside today's
 #: gates (microcosm#1585 item 11, PR 2 of 4).
-US_LOCAL_GATE_SCOPE = "us_local"
+US_LOCAL_PART = "local"
 _LOCAL_GATE_SHADOW_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
@@ -13282,22 +13282,22 @@ def _recorded_local_gate_waivers(args, stage: str) -> dict[str, list[str]]:
 def _local_gate_shadow(
     args, directory: Path, *, waivers: dict[str, list[str]] | None = None
 ) -> GateBatteryShadow:
-    gates = us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE)
-    report_path, comparison_path = shadow_file_paths(directory, US_LOCAL_GATE_SCOPE)
+    gates = us_part_manifest(US_LOCAL_PART)
+    report_path, comparison_path = shadow_file_paths(directory, US_LOCAL_PART)
     return GateBatteryShadow(
         gates,
-        scope=US_LOCAL_GATE_SCOPE,
+        part=US_LOCAL_PART,
         release_id=US_LOCAL_RELEASE_ID,
         report_path=report_path,
         comparison_path=comparison_path,
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_LOCAL_PART, tool=globals()),
         waivers=_local_gate_waivers(args) if waivers is None else waivers,
-        overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_GATE_SCOPE), args),
+        overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_PART), args),
     )
 
 
 def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
-    """Rebuild the scope's shadow files from every stage saved so far.
+    """Rebuild the part's shadow files from every stage saved so far.
 
     Only a package stage that finished is a finished run, whose differences
     are flagged and printed. A stage today's code stopped, or one a later
@@ -13338,14 +13338,14 @@ def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
 
 @contextmanager
 def _local_gate_shadow_stage(args, stage: str):
-    """Observe one stage's gates in shadow, then bring the scope's files up to date.
+    """Observe one stage's gates in shadow, then bring the part's files up to date.
 
     The stages may run as separate processes, so each saves what it observed,
     and the waivers its flags applied to its own entries, beside the
     checkpoint; finalize's waiver record also names, by SHA-256, the gate
     report bytes that run wrote (:func:`_write_gate_report`), or none.
     Rerunning a stage discards its own and every later stage's files.
-    Afterwards the scope's report and comparison are rebuilt from every stage
+    Afterwards the part's report and comparison are rebuilt from every stage
     saved so far. With the switch off (the test suite) the stage runs without
     a shadow and touches no shadow file.
     """
@@ -13361,7 +13361,7 @@ def _local_gate_shadow_stage(args, stage: str):
         # discarded, so they go too: a stage that never reaches its end, killed
         # before it rebuilds them, must not leave an earlier run's verdict.
         for stale in shadow_file_paths(
-            _local_gate_shadow_directory(args), US_LOCAL_GATE_SCOPE
+            _local_gate_shadow_directory(args), US_LOCAL_PART
         ):
             stale.unlink(missing_ok=True)
     except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
