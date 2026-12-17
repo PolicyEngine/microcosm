@@ -295,6 +295,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # aging, which imports the kernel too.
         "microcosm.build.donor_aging",
         "microcosm.build.us_runtime.puf_donor_aging",
+        # microcosm#2158: us_runtime.worker_identity reads the QRF thread
+        # counts from the shared module the resource plan reads them from.
+        "microcosm.build.qrf_thread_controls",
     ]
 )
 BATTERY = "toy.gates.terminal"
