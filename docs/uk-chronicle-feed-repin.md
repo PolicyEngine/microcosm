@@ -562,3 +562,24 @@ register and the release input coverage manifest change only their source digest
 fixture moves the stage contract hashes of the 21 stages that bind vendored resources, and regenerates
 byte-identically. The high-value home stock and the conditioned atomic-area supports pass their
 feed-input checks on the new pin, so neither is rebuilt.
+
+The `0aba8c73` re-pin (microcosm#2116) is the merge of PolicyEngine/chronicle#494 into Chronicle
+main. It adds two Welsh packages from StatsWales exports that Chronicle already pins, 3,154 facts
+in all. The first gives the average Band D council tax and its county council, community council and
+police elements, for Wales and its 22 billing authorities from 1996-97 to 2026-27 (2,970 facts). The
+second gives the CT1 council tax base (line E5) and the Band D equivalents before the collection rate
+(line E1) for 2023-24 to 2026-27 (184 facts). That is 2,163,991 rows in all, under the same row
+contract. A row-by-row diff with `e4d46c93` finds no row dropped and no value moved. The council tax
+collection check reads the new facts to carry a published total to a later year; no build reads
+them. The 2026-27 Band D restates Wales's levels table under its own spec, so the land leaf, which
+reads that table's spec (`levels_wales.band_d`), still sees one row per authority.
+
+The national and local references and both compile-parity receipts regenerate byte-identically. The
+national membership moves its feed label and the candidate counts of the ten Welsh dwelling stock
+targets (140 more matching facts each); every target resolves to the same fact. The local membership
+moves its feed label and the 1,263 DESNZ constituency keys, each to the same record. Every vendored
+resource changes only its pin stamps, and the DESNZ constituency resource keeps the same 2,526 rows
+and values, with new keys and input digests. The local census, the validation-level register and the
+release input coverage manifest change only their source digests. The charter-H2 fixture moves only
+the stage contract hashes of 24 stages. The high-value home stock and the conditioned atomic-area
+supports pass their feed-input checks on the new pin, so neither is rebuilt.

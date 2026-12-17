@@ -142,8 +142,9 @@ a band's) of the registered concepts, as a count summed over dwellings. A
 `.csv` supplies `authority_code`, `measure`, `value`, `source` and `period`.
 
 The pinned UK feed (`uk/chronicle_feed.json`) is built from Chronicle
-`e4d46c93`, which descends from PolicyEngine/chronicle#415's merge and whose
-UK bundle lists all four packages. It also holds the nine dwelling counts for
+`0aba8c73`, the merge of PolicyEngine/chronicle#494. It descends from
+PolicyEngine/chronicle#415's merge, and its UK bundle lists all four packages.
+It also holds the nine dwelling counts for
 every authority: England's for October 2023 to 2025, Wales's returns for
 2023-24 to 2026-27, Scotland's chargeable dwellings for September 2023 to 2025
 and its second and empty homes for September 2024 and 2025. None of these
