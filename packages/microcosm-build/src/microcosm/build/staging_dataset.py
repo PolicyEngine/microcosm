@@ -527,8 +527,10 @@ class StagedDatasetBundle:
         ``sha256sums.txt``: the bundle's ``sha256sums.txt``, written in
         ``sidecar_dir`` with ``staged_manifest.json``, lists the same files
         and digests. ``sidecar_dir`` may not be the build folder, a folder
-        inside it, ``artifact_root``, another build folder or a new folder
-        under ``releases/``, so nothing is written into a build folder. No
+        inside it, ``artifact_root``, inside another build folder (a folder
+        holding ``release_manifest.json`` that is named after a build-folder
+        release or sits directly under ``releases/``) or a new folder under
+        ``releases/``, so nothing is written into a build folder. No
         release contract or check runs: a build folder is staged whatever its
         checks found, so the release manifest's ``artifacts`` are checked
         here for what the listing and the emitter need (an object per
@@ -1116,27 +1118,37 @@ def recorded_handover(
 def _refuse_sidecars_in_a_build_folder(sidecars: Path) -> None:
     """Refuse a sidecar folder that is, or is inside, a build folder.
 
-    A build folder is a folder holding ``release_manifest.json``; the
-    sidecar folder may also not hold a ``build_manifest.json``. Every
-    folder directly under ``releases/`` is read as a release, so neither the
-    sidecar folder nor any folder ``write_sidecars`` would create for it may
-    sit there.
+    A build folder holds ``release_manifest.json`` and is named after a
+    release that publishes into build folders, or sits directly under
+    ``releases/``, where every folder is read as a release. A folder that
+    only holds a ``release_manifest.json`` (a donor's beside a run folder,
+    or a bundle fetched into ``<out>/staged/<run ID>/``) is not one. Neither
+    the sidecar folder nor any folder ``write_sidecars`` would create for it
+    may sit directly under ``releases/``.
     """
 
-    refusal = StagedDatasetError(
-        f"the sidecar folder {sidecars} is a build folder or inside one, or "
-        f"would be read as a build folder under {_RELEASES_FOLDER}/."
-    )
+    from microcosm.data.contract import publishes_to_build_folder
+
     if sidecars.parent.name == _RELEASES_FOLDER:
-        raise refusal
-    if sidecars.is_dir() and (sidecars / _BUILD_FOLDER_MANIFEST_NAME).exists():
-        raise refusal
+        raise StagedDatasetError(
+            f"the sidecar folder {sidecars} would be read as a build folder "
+            f"under {_RELEASES_FOLDER}/."
+        )
     for folder in (sidecars, *sidecars.parents):
         if folder.is_dir():
-            if (folder / "release_manifest.json").exists():
-                raise refusal
+            if (folder / "release_manifest.json").is_file() and (
+                publishes_to_build_folder(folder.name)
+                or folder.parent.name == _RELEASES_FOLDER
+            ):
+                raise StagedDatasetError(
+                    f"the sidecar folder {sidecars} is the build folder {folder} "
+                    "or inside it."
+                )
         elif not folder.exists() and folder.parent.name == _RELEASES_FOLDER:
-            raise refusal
+            raise StagedDatasetError(
+                f"the sidecar folder {sidecars} would create {folder}, which "
+                f"would be read as a build folder under {_RELEASES_FOLDER}/."
+            )
 
 
 def _check_declared_artifacts(build_folder: Path) -> None:
