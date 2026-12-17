@@ -912,7 +912,7 @@ def test_a_gate_clock_before_the_solve_clock_is_refused():
         _gate_nodes(gate_review_date="2026-09-09")
 
 
-@pytest.mark.parametrize("phase", ["preflight", "terminal"])
+@pytest.mark.parametrize("phase", ["preflight", "end"])
 def test_each_gate_kernel_refuses_the_other_phase(phase):
     from types import SimpleNamespace
 
@@ -1595,7 +1595,7 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     assert geography_constants_module.__name__ not in hashed_module_names[-1]
 
 
-@pytest.mark.parametrize("phase", ["preflight", "terminal"])
+@pytest.mark.parametrize("phase", ["preflight", "end"])
 @pytest.mark.parametrize("code", ["0" * 64, None])
 def test_each_gate_phase_refuses_a_stale_or_missing_phase_code(phase, code) -> None:
     """Each full gate phase's node carries its own code, which the kernel
@@ -1714,7 +1714,7 @@ def test_every_gate_key_that_reads_the_review_core_carries_it(monkeypatch):
             kernel(coverage_engine=object(), engine_identity="fixture"),
         )
         assert core not in hashed, kernel.__name__
-    for phase, carries in (("terminal", True), ("preflight", False)):
+    for phase, carries in (("end", True), ("preflight", False)):
         code = gate_phase_codes.UK_FULL_GATE_PHASE_CODE[phase]
         hashed = _hashed_names(
             monkeypatch,
@@ -1736,7 +1736,7 @@ def test_each_full_gate_node_carries_its_own_phase_code() -> None:
     graph = _gate_nodes()
     for node, phase in (
         ("uk.full.gates.preflight", "preflight"),
-        ("uk.full.gates.calibrated", "terminal"),
+        ("uk.full.gates.calibrated", "end"),
     ):
         params = graph.node(node).params
         assert params["phase"] == phase

@@ -341,15 +341,17 @@ def test_the_gate_only_set_is_the_gate_registers_in_lockstep():
             resource = (entry.parameters or {}).get(key)
             if resource is not None:
                 named.setdefault(resource, set()).add(entry.phase)
-    # Each gate-only register is a gate's own register, read at the terminal
-    # phase only. The degenerate register is a gate register too, but stays
+    # Each gate-only register is a gate's own register, read at an end stage
+    # only. The degenerate register is a gate register too, but stays
     # solve-scoped by ruling: the release contract pins its digest.
     assert set(named) - UK_GATE_ONLY_RESOURCES == {
         "degenerate_reviewed_exclusions.json"
     }
     assert UK_GATE_ONLY_RESOURCES <= set(named)
     for resource in UK_GATE_ONLY_RESOURCES:
-        assert named[resource] == {"terminal"}, resource
+        assert {stage.rpartition(".")[2] for stage in named[resource]} == {"end"}, (
+            resource
+        )
 
 
 def test_the_solve_reuse_refusal_reads_every_gate_only_register():
@@ -424,7 +426,10 @@ def test_every_gate_reading_a_gate_only_register_is_terminal():
     for entry in country_spec.load_country_spec("uk").gates.gates:
         if entry.gate in gates:
             phases.setdefault(entry.gate, set()).add(entry.phase)
-    assert phases and all(found == {"terminal"} for found in phases.values()), phases
+    assert phases and all(
+        {stage.rpartition(".")[2] for stage in found} == {"end"}
+        for found in phases.values()
+    ), phases
 
 
 # ---------------------------------------------------------------------------

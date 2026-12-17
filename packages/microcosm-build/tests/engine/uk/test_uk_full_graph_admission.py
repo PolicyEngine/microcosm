@@ -210,8 +210,8 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export_and_certifica
     cold = run_graph(checkpoint, sources=sources, store=store, kernels=registry())
     key = cold.nodes["uk.full.gates.preflight"].opaque_artifacts["gate_report"]
     payload = store.load_bytes(key)
-    report, enforcement = decode_full_gate_report(payload)
-    assert report.phase == "preflight"
+    (report,), enforcement = decode_full_gate_report(payload)
+    assert report.phase == "national.preflight"
     assert not enforcement["artifact_permitted"]
     assert "uk_release_family_build_stages" in enforcement["structural_failures"]
     selection = json.loads(payload)["selection_receipt"]

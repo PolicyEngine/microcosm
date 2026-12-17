@@ -1430,7 +1430,9 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     rows = load_spool_rows(out / "build" / "logbook-spool")
     assert rows[0].disposition == "failed"
     assert "candidate_blocked" in rows[0].phases_reached
-    assert rows[0].gate_verdicts["uk_aggregate_admin"]["verdict"] == "failed"
+    assert (
+        rows[0].gate_verdicts["uk_calibration_aggregate_admin"]["verdict"] == "failed"
+    )
 
 
 def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_path):
@@ -1456,12 +1458,16 @@ def test_uk_national_role_closes_a_seam_block_as_a_blocked_run(monkeypatch, tmp_
     runs = sorted(path.name for path in (out / "build" / "staging" / "runs").iterdir())
     bundle = validate_v2_bundle(out / "build" / "staging", runs[0])
     assert bundle["progress"]["status"] == "blocked"
-    assert bundle["progress"]["block"]["phase"] == "terminal"
-    assert "uk_aggregate_admin" in bundle["progress"]["block"]["blocking_gate_ids"]
+    assert bundle["progress"]["block"]["phase"] == "calibration.end"
+    assert (
+        "uk_calibration_aggregate_admin"
+        in bundle["progress"]["block"]["blocking_gate_ids"]
+    )
     checks = [
         e for e in bundle["events"] if e["stage_id"] == "release_check_evaluation"
     ]
-    assert checks[-1]["details"]["gate_statuses"]["uk_aggregate_admin"] == "failed"
+    statuses = checks[-1]["details"]["gate_statuses"]
+    assert statuses["uk_calibration_aggregate_admin"] == "failed"
     assert load_spool_rows(out / "build" / "logbook-spool")[0].disposition == "failed"
 
 
