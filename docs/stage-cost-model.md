@@ -424,8 +424,10 @@ steps are above 28 GiB, within it and unmeasured. The figure is:
 It judges each step's newest reading, not the largest of the three kept, so
 a step that a change brought under 28 GiB counts as within once a run after
 the change has measured it. A pooled step's entries for its two batch bands
-count as one step, at the larger. Dry runs' entries are left out, since a
-dry run runs a release's steps, and so are reduced-size runs' entries.
+count as one step, at the larger; a UK step's entries of other survey years
+or household copies are steps of their own. Dry runs' entries are left out,
+since a dry run runs a release's steps, and so are reduced-size runs'
+entries.
 
 A pool planned when it starts has no telemetry stage of its own: its
 `one_worker_peak`, like its main-process and tree peaks, is the figure of

@@ -26,7 +26,9 @@ memory with one worker is the reading's ``one_worker_peak``, the build
 process and its largest child at one reading. A reading from before that
 figure gives, for a pooled step, at most its build process's peak plus its
 worker's peak, and for any other step its whole process tree's peak. A
-pooled step's entries for its batch bands count as one step, at the largest.
+pooled step's entries for its batch bands count as one step, at the largest;
+a UK step's entries of other survey years or household copies are steps of
+their own.
 Dry runs' entries are left out, since a release runs the same steps, and so
 are reduced-size runs' entries.
 
@@ -446,12 +448,22 @@ def _gib(value: int) -> str:
 def _print_one_worker_memory(model: StageCostModel) -> None:
     """Print each full-size step above :data:`ONE_WORKER_LIMIT_BYTES` with
     one worker, largest first, then how many steps are above, within and
-    unmeasured."""
-    steps: dict[tuple[str, str, str], list[_OneWorkerMemory | None]] = {}
+    unmeasured. A step is an entry's key without its batch band: a UK
+    build's survey years and household copies make a step of their own."""
+    steps: dict[
+        tuple[str, str, str, int | None, int | None], list[_OneWorkerMemory | None]
+    ] = {}
     for entry in model.entries:
-        if entry.key.sample_fraction != 1.0 or entry.key.run_kind == _DRY_RUN:
+        key = entry.key
+        if key.sample_fraction != 1.0 or key.run_kind == _DRY_RUN:
             continue
-        step = (entry.key.pipeline, entry.key.run_kind, entry.key.stage)
+        step = (
+            key.pipeline,
+            key.run_kind,
+            key.stage,
+            key.survey_years,
+            key.household_copies,
+        )
         steps.setdefault(step, []).append(_memory_with_one_worker(entry))
     largest = []
     unmeasured = 0
