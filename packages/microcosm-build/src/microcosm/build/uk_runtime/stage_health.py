@@ -3334,6 +3334,8 @@ _WEALTH_IDENTITY_ZERO_KEYS = (
     # The share split and the secured debts (microcosm#1095).
     "share_split_violation_rows",
     "secured_debt_violation_rows",
+    # The buy-to-let part of other residential property (microcosm#1521).
+    "buy_to_let_violation_rows",
 )
 
 
@@ -3353,8 +3355,9 @@ def _wealth_coherence_gate(
     none off an owner tenure carries a main-residence value, every total
     equals its components, the share split and the ISA sum to corporate
     wealth, every secured debt sits on a held asset within the mortgages on
-    other property, and owners without a main-residence value are no more
-    common than on the donor beyond the reviewed excess.
+    other property, the buy-to-let part lies between zero and the other
+    residential property it is part of, and owners without a main-residence
+    value are no more common than on the donor beyond the reviewed excess.
     """
 
     check = "wealth_coherence"
