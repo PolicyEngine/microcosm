@@ -100,6 +100,11 @@ UK_FIRM_T10P2_LABELS = (
     "post hoc: the failing L3 cells of T10p were seen before this rule was written",
     "one attempt",
 )
+#: T10p-3's labels (sealed pre-registration, section 1).
+UK_FIRM_T10P3_LABELS = (
+    *UK_FIRM_T10P2_LABELS,
+    "third design; written after T10p failed L3 and T10p-2 failed L2; both failures were seen",
+)
 #: Weight on the turnover score. The rank correlation that results is close to it,
 #: not equal.
 UK_FIRM_PAIRING_STRENGTH = 0.955
@@ -259,6 +264,103 @@ def _round_running(
     return out, miss
 
 
+def _cuts_preferring_national(
+    cumulative: np.ndarray,
+    targets: np.ndarray,
+    miss: np.ndarray,
+    national: np.ndarray,
+    half_row_weight: float,
+    forced: np.ndarray,
+    forced_beyond_tolerance: np.ndarray,
+    counts: dict[str, np.ndarray],
+) -> np.ndarray:
+    """T10p-3's cuts (definition 12); ``miss`` (M) and ``national`` (N) updated.
+
+    Cases 2 and 3 are as in :func:`_cuts`. In case 1:
+
+    - (i) an exact match is the only candidate and is moved up to the previous
+      cut if below it (in F when its change is not 0); if the lower boundary is
+      below the previous cut, the cut is the upper boundary, which must equal
+      the previous cut. It is forced unless it passes the allowed test.
+    - (ii) otherwise T10p-2's pick (nearer zero for M, ties lower) is always
+      allowed, and the other boundary is allowed if
+      ``|M + d| <= max(|M|, W/2) + tol``.
+    - (iii) if both are allowed, the one with the smaller ``|N + d|`` is taken
+      (strict; ties lower).
+
+    ``counts`` holds int arrays per edge: ``both_allowed``, ``one_allowed``,
+    ``national_choice_differs``, ``moved_up_forced`` and
+    ``moved_up_not_forced``.
+    """
+
+    rows = len(cumulative) - 1
+    total = float(cumulative[-1])
+    tolerance = _RELATIVE_TOLERANCE * max(total, 1.0)
+    cuts = np.empty(len(targets), dtype=np.int64)
+    last_cut, last_target = 0, 0.0
+    for k, target in enumerate(targets):
+        counted = False
+        if target - last_target <= tolerance:  # case 3: the band stays empty
+            cut = last_cut
+            counted = True
+        elif total - target <= tolerance:  # case 2: every firm at or below
+            cut = rows
+        else:
+            low = int(np.searchsorted(cumulative, target + tolerance, "right")) - 1
+            if abs(cumulative[low] - target) <= tolerance:  # (i) exact match
+                cut = max(low, last_cut)
+                counted = low < last_cut
+            else:
+                high = low + 1
+                if high < last_cut:
+                    raise UKFirmHeadcountTurnoverPairingStopError(
+                        "a case 1 upper candidate is below the previous cut."
+                    )
+                d_low = cumulative[low] - target
+                d_high = cumulative[high] - target
+                room = max(abs(miss[k]), half_row_weight) + tolerance
+                if low < last_cut:  # (i) the cut is the upper boundary
+                    cut = high
+                    counted = abs(miss[k] + d_high) > room
+                    counts["moved_up_forced" if counted else "moved_up_not_forced"][
+                        k
+                    ] += 1
+                else:  # (ii) and (iii)
+                    below = abs(miss[k] + d_low)
+                    above = abs(miss[k] + d_high)
+                    pick = high if above < below else low
+                    other = low if pick == high else high
+                    if abs(miss[k] + cumulative[other] - target) <= room:
+                        counts["both_allowed"][k] += 1
+                        n_low = abs(national[k] + d_low)
+                        n_high = abs(national[k] + d_high)
+                        cut = high if n_high < n_low else low
+                        if cut != pick:
+                            counts["national_choice_differs"][k] += 1
+                    else:
+                        counts["one_allowed"][k] += 1
+                        cut = pick
+        cuts[k] = cut
+        change = cumulative[cut] - target
+        miss[k] += change
+        national[k] += change
+        if counted and change != 0.0:
+            forced[k] = True
+        if counted and abs(change) > tolerance:
+            forced_beyond_tolerance[k] = True
+        last_cut, last_target = cut, float(target)
+    return cuts
+
+
+_NATIONAL_COUNTS = (
+    "both_allowed",
+    "one_allowed",
+    "national_choice_differs",
+    "moved_up_forced",
+    "moved_up_not_forced",
+)
+
+
 def uk_firm_headcount_turnover_pairing_assignment(
     firms: pd.DataFrame,
     *,
@@ -271,12 +373,17 @@ def uk_firm_headcount_turnover_pairing_assignment(
     division_column: str = "sic_code",
     id_column: str = "firm_id",
     count_carry_reset_per_group: bool = True,
+    national_preference: bool = True,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """New employment per row (int64, row order) and the record.
 
     ``count_carry_reset_per_group`` True (the default, T10p-2) sets the running
     cut miss to 0 for each status at each change of industry group and stops on
     section 4a's bound; False is T10p's rule, with its national stop.
+    ``national_preference`` True (the default, T10p-3) chooses case 1 cuts by
+    definition 12: inside the group's bound, the cut that brings the national
+    running miss nearer zero. False with the reset gives T10p-2's rule. The
+    reset False with the preference True is refused.
 
     Pure: ``firms`` is not changed. ``industry_groups`` are ONS Table 12's
     industry group keys. The result does not depend on the order of rows. The
@@ -286,6 +393,10 @@ def uk_firm_headcount_turnover_pairing_assignment(
 
     if not 0.0 <= strength <= 1.0:
         raise ValueError("strength must be in [0, 1].")
+    if national_preference and not count_carry_reset_per_group:
+        raise ValueError(
+            "national_preference needs count_carry_reset_per_group (T10p-3)."
+        )
     employment = firms[employment_column].to_numpy(np.float64)
     if (
         not np.all(np.isfinite(employment))
@@ -334,13 +445,19 @@ def uk_firm_headcount_turnover_pairing_assignment(
     largest_row = float(weight[rows].max()) if rows.size else 0.0
     largest_miss = 0.0
     reset = bool(count_carry_reset_per_group)
+    prefer = bool(national_preference)
     group_carry: dict[str, dict[str, Any]] = {}
+    national_carry: dict[str, dict[str, Any]] = {}
     for code in UK_FIRM_MID_BAND_STATUSES:
         mine = rows[status[rows] == code]
         if mine.size == 0:
             continue
         edges = uk_firm_pairing_edges(code)
         cut_miss = np.zeros(len(edges))
+        national = np.zeros(len(edges))
+        counts = {
+            name: np.zeros(len(edges), dtype=np.int64) for name in _NATIONAL_COUNTS
+        }
         staff_miss = np.zeros(len(edges) + 1)
         mine_group = np.array([group_of[int(d)] for d in division[mine]], dtype=object)
         carry: dict[str, Any] = {}
@@ -368,13 +485,25 @@ def uk_firm_headcount_turnover_pairing_assignment(
             new_cumulative = np.concatenate([[0.0], np.cumsum(weight[new])])
             forced = np.zeros(len(edges), dtype=bool)
             forced_wide = np.zeros(len(edges), dtype=bool)
-            cuts = _cuts(
-                new_cumulative,
-                old_cumulative[at_or_below],
-                cut_miss,
-                forced,
-                forced_wide,
-            )
+            if prefer:
+                cuts = _cuts_preferring_national(
+                    new_cumulative,
+                    old_cumulative[at_or_below],
+                    cut_miss,
+                    national,
+                    0.5 * row_weight,
+                    forced,
+                    forced_wide,
+                    counts,
+                )
+            else:
+                cuts = _cuts(
+                    new_cumulative,
+                    old_cumulative[at_or_below],
+                    cut_miss,
+                    forced,
+                    forced_wide,
+                )
             if reset:
                 forced_count += forced
                 forced_wide_count += forced_wide
@@ -445,6 +574,14 @@ def uk_firm_headcount_turnover_pairing_assignment(
         largest_miss = max(largest_miss, float(np.abs(change).max()))
         if reset:
             group_carry[str(code)] = carry
+        if prefer:
+            national_carry[str(code)] = {
+                str(int(edge)): {
+                    "national_miss": float(national[j]),
+                    **{name: int(counts[name][j]) for name in _NATIONAL_COUNTS},
+                }
+                for j, edge in enumerate(edges)
+            }
     if not reset and largest_miss > UK_FIRM_PAIRING_STOP_ROW_WEIGHTS * largest_row:
         raise UKFirmHeadcountTurnoverPairingStopError(
             f"a national band count moved by {largest_miss:.3f}, more than "
@@ -461,9 +598,14 @@ def uk_firm_headcount_turnover_pairing_assignment(
         "status": UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_STATUS,
         "role": UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_ROLE,
         "labels": list(
-            UK_FIRM_T10P2_LABELS if reset else UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS
+            UK_FIRM_T10P3_LABELS
+            if prefer
+            else UK_FIRM_T10P2_LABELS
+            if reset
+            else UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS
         ),
         "count_carry_reset_per_group": reset,
+        "national_preference": prefer,
         "strength": float(strength),
         "seed": int(seed),
         "salts": [UK_FIRM_PAIRING_TIE_SALT, UK_FIRM_PAIRING_SALT],
@@ -484,6 +626,8 @@ def uk_firm_headcount_turnover_pairing_assignment(
     }
     if reset:
         record["group_carry"] = group_carry
+    if prefer:
+        record["national_carry"] = national_carry
     return result, record
 
 

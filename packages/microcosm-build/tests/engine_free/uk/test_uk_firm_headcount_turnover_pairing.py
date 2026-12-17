@@ -300,7 +300,11 @@ def test_t10p_a_national_miss_above_two_row_weights_stops(monkeypatch) -> None:
         lambda cumulative, targets, miss, *flags: np.zeros(len(targets), int),
     )
     with pytest.raises(UKFirmHeadcountTurnoverPairingStopError):
-        _assign(_random(0).assign(employment=5), count_carry_reset_per_group=False)
+        _assign(
+            _random(0).assign(employment=5),
+            count_carry_reset_per_group=False,
+            national_preference=False,
+        )
 
 
 @pytest.mark.parametrize(
@@ -348,9 +352,13 @@ def _groups_by_hand() -> dict[int, str]:
     return out
 
 
-def _independent_carry(frame: pd.DataFrame, seed: int, strength: float) -> dict:
+def _independent_carry(
+    frame: pd.DataFrame, seed: int, strength: float, prefer: bool = False
+) -> dict:
     """F and M per status, group and edge, from the pre-registration's words
-    (section 4, definitions 1-7), written without the module's code."""
+    (section 4, definitions 1-7; with ``prefer``, T10p-3's definitions 11-12),
+    written without the module's code. With ``prefer``, also N and the counts
+    per status and edge, under the key ``"national"``."""
 
     from scipy.special import ndtri
 
@@ -373,12 +381,20 @@ def _independent_carry(frame: pd.DataFrame, seed: int, strength: float) -> dict:
             continue
         out[str(status)] = {}
         group = None
-        for division in sorted(set(f.loc[mine, "sic_code"].astype(int))):
-            rows = np.flatnonzero(mine & (f["sic_code"].astype(int) == division))
+        n = np.zeros(len(edges))
+        counts = {
+            key: np.zeros(len(edges), dtype=np.int64)
+            for key in ("both", "one", "differs", "up_forced", "up_free")
+        }
+        divisions = f["sic_code"].astype(int).to_numpy()
+        for division in sorted(set(divisions[mine])):
+            rows = np.flatnonzero(mine & (divisions == division))
             if group_of[division] != group:
                 group = group_of[division]
                 m = np.zeros(len(edges))
                 forced = np.zeros(len(edges), dtype=np.int64)
+                in_group = mine & np.array([group_of[d] == group for d in divisions])
+                big_w = f["firm_weight"].to_numpy(np.float64)[in_group].max()
             w = f["firm_weight"].to_numpy(np.float64)[rows]
             emp = f["employment"].to_numpy()[rows]
             turnover = f["firm_turnover"].to_numpy(np.float64)[rows]
@@ -400,7 +416,7 @@ def _independent_carry(frame: pd.DataFrame, seed: int, strength: float) -> dict:
                     cut, was_moved = last_cut, True
                 elif total - target <= tol:
                     cut = len(bounds) - 1
-                else:
+                elif not prefer:
                     j = int(np.flatnonzero(bounds <= target + tol)[-1])
                     if abs(bounds[j] - target) <= tol:
                         choice = j
@@ -410,14 +426,46 @@ def _independent_carry(frame: pd.DataFrame, seed: int, strength: float) -> dict:
                         choice = j + 1 if hi_miss < lo_miss else j
                     was_moved = choice < last_cut
                     cut = max(choice, last_cut)
+                else:
+                    # Definition 12, in its own words.
+                    low = int(np.flatnonzero(bounds <= target + tol)[-1])
+                    if abs(bounds[low] - target) <= tol:  # (i) exact: only one
+                        cut, was_moved = max(low, last_cut), low < last_cut
+                    else:
+                        high = low + 1
+                        assert high >= last_cut
+                        d_lo, d_hi = bounds[low] - target, bounds[high] - target
+                        room = max(abs(m[k]), big_w / 2) + tol
+                        if low < last_cut:  # (i) the cut is high
+                            cut = high
+                            was_moved = abs(m[k] + d_hi) > room
+                            counts["up_forced" if was_moved else "up_free"][k] += 1
+                        else:  # (ii), (iii)
+                            t10p2 = high if abs(m[k] + d_hi) < abs(m[k] + d_lo) else low
+                            other_d = d_lo if t10p2 == high else d_hi
+                            if abs(m[k] + other_d) <= room:
+                                counts["both"][k] += 1
+                                cut = (
+                                    high if abs(n[k] + d_hi) < abs(n[k] + d_lo) else low
+                                )
+                                counts["differs"][k] += int(cut != t10p2)
+                            else:
+                                counts["one"][k] += 1
+                                cut = t10p2
                 change = bounds[cut] - target
                 m[k] += change
+                n[k] += change
                 forced[k] += int(was_moved and change != 0.0)
                 last_cut, last_target = cut, target
             out[str(status)][group] = {
                 str(e): {"forced": int(a), "miss": float(b)}
                 for e, a, b in zip(edges, forced, m, strict=True)
             }
+        out[str(status)]["national"] = {
+            str(e): {"national_miss": float(n[j])}
+            | {key: int(value[j]) for key, value in counts.items()}
+            for j, e in enumerate(edges)
+        }
     return out
 
 
@@ -453,27 +501,57 @@ def _end_of_group_miss(frame, new) -> dict:
     return out
 
 
-def test_t10p2_is_the_default_and_labels_say_so() -> None:
+def test_t10p3_is_the_default_and_labels_say_so() -> None:
     _, record = _assign(_random(3))
     assert record["count_carry_reset_per_group"] is True
-    assert record["labels"] == list(t10p.UK_FIRM_T10P2_LABELS)
-    assert record["labels"][-2:] == [
+    assert record["national_preference"] is True
+    assert record["labels"] == list(t10p.UK_FIRM_T10P3_LABELS)
+    assert record["labels"][-3:] == [
         "post hoc: the failing L3 cells of T10p were seen before this rule was written",
         "one attempt",
+        "third design; written after T10p failed L3 and T10p-2 failed L2; "
+        "both failures were seen",
     ]
-    _, old = _assign(_random(3), count_carry_reset_per_group=False)
+    _, two = _assign(_random(3), national_preference=False)
+    assert two["labels"] == list(t10p.UK_FIRM_T10P2_LABELS)
+    assert "national_carry" not in two and "group_carry" in two
+    _, old = _assign(
+        _random(3), count_carry_reset_per_group=False, national_preference=False
+    )
     assert old["labels"] == list(t10p.UK_FIRM_HEADCOUNT_TURNOVER_PAIRING_LABELS)
     assert "group_carry" not in old
+    with pytest.raises(ValueError, match="national_preference needs"):
+        _assign(_random(3), count_carry_reset_per_group=False)
 
 
+@pytest.mark.parametrize("prefer", [False, True])
 @pytest.mark.parametrize("make", [_random, _lumpy])
 @pytest.mark.parametrize(("seed", "strength"), [(1, 0.955), (2, 1.0), (3, 0.5)])
-def test_an_independent_count_of_f_and_m_agrees(make, seed, strength) -> None:
+def test_an_independent_count_of_f_and_m_agrees(make, seed, strength, prefer) -> None:
     frame = make(seed)
-    new, record = _assign(frame, seed=seed, strength=strength)
-    mine = _independent_carry(frame, seed, strength)
+    new, record = _assign(
+        frame, seed=seed, strength=strength, national_preference=prefer
+    )
+    mine = _independent_carry(frame, seed, strength, prefer)
+    national = {status: groups.pop("national") for status, groups in mine.items()}
     theirs = record["group_carry"]
     assert set(mine) == set(theirs)
+    if prefer:
+        names = {
+            "both": "both_allowed",
+            "one": "one_allowed",
+            "differs": "national_choice_differs",
+            "up_forced": "moved_up_forced",
+            "up_free": "moved_up_not_forced",
+        }
+        for status, edges in national.items():
+            got = record["national_carry"][status]
+            for edge, v in edges.items():
+                assert got[edge]["national_miss"] == pytest.approx(
+                    v["national_miss"], abs=1e-9
+                )
+                for short, long in names.items():
+                    assert got[edge][long] == v[short], (status, edge, long)
     for status, groups in mine.items():
         assert set(groups) == set(theirs[status])
         for group, edges in groups.items():
@@ -504,10 +582,10 @@ def test_the_lumpy_tables_force_some_cuts() -> None:
 def test_the_bound_holds_on_many_made_up_tables() -> None:
     """B1 at the end of every group, and B2 for every ONS band."""
 
-    for seed in range(12):
+    for seed, prefer in ((s, p) for s in range(12) for p in (False, True)):
         for make in (_random, _lumpy):
             frame = make(seed)
-            new, record = _assign(frame, seed=seed)
+            new, record = _assign(frame, seed=seed, national_preference=prefer)
             for groups in record["group_carry"].values():
                 for g in groups.values():
                     w = g["largest_row_weight"]
@@ -568,7 +646,7 @@ def test_two_divisions_can_miss_l3_by_more_than_two_rows_without_a_stop() -> Non
         ],
         status=2,
     )
-    new, record = _assign(frame, strength=1.0)
+    new, record = _assign(frame, strength=1.0, national_preference=False)
     g = record["group_carry"]["2"]["10-33"]
     assert g["largest_row_weight"] == 0.8
     band = _ons_band_miss(frame, new, 10, 19)
@@ -589,7 +667,7 @@ def test_the_miss_can_grow_with_the_divisions_of_a_group_without_a_stop() -> Non
         frame = _from_z_order(
             list(zip(range(10, 10 + cells), order, strict=True)), status=1
         )
-        new, record = _assign(frame, strength=1.0)
+        new, record = _assign(frame, strength=1.0, national_preference=False)
         assert _ons_band_miss(frame, new, 10, 19) == pytest.approx(expected)
 
 
@@ -608,7 +686,12 @@ def test_the_reset_is_per_status_even_without_rows_in_a_groups_first_division() 
     for edge, value in ends[("2", "10-33")].items():
         assert got[edge]["miss"] == pytest.approx(value, abs=1e-12)
     # Without the reset, division 20 starts from division 3's miss.
-    _, before = _assign(frame, strength=1.0, count_carry_reset_per_group=False)
+    _, before = _assign(
+        frame,
+        strength=1.0,
+        count_carry_reset_per_group=False,
+        national_preference=False,
+    )
     assert "group_carry" not in before
 
 
@@ -689,8 +772,10 @@ def test_a_miss_above_the_bound_stops(monkeypatch) -> None:
         return np.zeros(len(targets), int)
 
     monkeypatch.setattr(t10p, "_cuts", broken)
-    with pytest.raises(UKFirmHeadcountTurnoverPairingStopError, match="its bound"):
-        _assign(_random(0))
+    monkeypatch.setattr(t10p, "_cuts_preferring_national", broken)
+    for prefer in (False, True):
+        with pytest.raises(UKFirmHeadcountTurnoverPairingStopError, match="its bound"):
+            _assign(_random(0), national_preference=prefer)
 
 
 def test_the_rounding_miss_still_runs_across_groups() -> None:
@@ -742,6 +827,205 @@ RECIPE = {
     "pay_by_size_dir": FIXTURES / "firm_pay_by_size_2015",
     "pay_by_size_post_hoc": True,
 }
+
+
+# T10p-3: definition 12 on hand-made cells (sealed pre-registration, section 4a).
+
+
+def _counts(edges: int) -> dict[str, np.ndarray]:
+    return {name: np.zeros(edges, dtype=np.int64) for name in t10p._NATIONAL_COUNTS}
+
+
+def _play(groups, prefer=True, national=None, edges=1):
+    """Cells through the cut rule, group by group. A group is (W, cells); a
+    cell is (row weights in z order, targets). Returns N, and per cell
+    (cuts, M, N, F, counts)."""
+
+    n = np.zeros(edges) if national is None else np.array(national, float)
+    trace = []
+    for big_w, cells in groups:
+        m = np.zeros(edges)
+        f = np.zeros(edges, dtype=np.int64)
+        for weights, targets in cells:
+            cumulative = np.concatenate([[0.0], np.cumsum(weights)])
+            forced = np.zeros(edges, dtype=bool)
+            wide = np.zeros(edges, dtype=bool)
+            counts = _counts(edges)
+            if prefer:
+                cuts = t10p._cuts_preferring_national(
+                    cumulative,
+                    np.array(targets, float),
+                    m,
+                    n,
+                    0.5 * big_w,
+                    forced,
+                    wide,
+                    counts,
+                )
+            else:
+                before = m.copy()
+                cuts = t10p._cuts(cumulative, np.array(targets, float), m, forced, wide)
+                n += m - before
+            f += forced
+            trace.append((cuts.tolist(), m.copy(), n.copy(), f.copy(), counts))
+    return n, trace
+
+
+_A = [
+    (1.0, [([1.0, 1.0], [0.6])]),
+    (1.0, [([0.75, 1.0], [0.45]), ([1.0, 1.0], [0.6])]),
+]
+
+
+def test_example_a_t10p3_can_end_worse_than_t10p2() -> None:
+    assert _play(_A, prefer=False)[0][0] == pytest.approx(0.10)
+    assert _play(_A)[0][0] == pytest.approx(0.35)
+
+
+def test_example_b_t10p3_can_end_better() -> None:
+    b = [_A[0], (1.0, [_A[1][1][0]])]
+    assert _play(b, prefer=False)[0][0] == pytest.approx(0.70)
+    assert _play(b)[0][0] == pytest.approx(-0.05)
+
+
+def test_example_c_n_grows_with_the_groups_under_both_rules() -> None:
+    c = [(1.0, [([1.0, 1.0], [0.6])])] * 20
+    assert _play(c, prefer=False)[0][0] == pytest.approx(8.0)
+    assert _play(c)[0][0] == pytest.approx(8.0)
+
+
+def test_example_g_the_gap_can_grow_with_the_groups() -> None:
+    x = (1.0, [([0.5, 1.0], [0.3]), ([1.0, 1.0], [0.55])])
+    y = (1.0, [([0.5, 1.0], [0.2]), ([1.0, 1.0], [0.45])])
+    for pairs in (1, 2, 5, 10):
+        assert _play([x, y] * pairs, prefer=False)[0][0] == pytest.approx(0.0)
+        assert _play([x, y] * pairs)[0][0] == pytest.approx(-0.5 * pairs)
+
+
+def test_example_d_a_float_level_exact_match_is_taken_without_a_stop() -> None:
+    d = [
+        (
+            1.0,
+            [
+                ([1.0, 1.0], [0.5]),
+                ([0.1, 0.2, 1.0], [0.30000000000000004 + 1e-12]),
+            ],
+        )
+    ]
+    _, trace = _play(d)
+    assert trace[1][0] == [2]
+    assert trace[1][3][0] == 0
+    assert abs(trace[1][1][0]) <= 1.0 * 0.5 + 1e-9
+
+
+def test_example_e_a_cut_at_the_previous_cut_is_not_forced_if_it_passes() -> None:
+    e = [(1.0, [([1.0, 0.6, 1.0], [1.35, 1.45])])]
+    n, trace = _play(e, national=[0.0, 0.4], edges=2)
+    cuts, m, n_after, f, counts = trace[0]
+    assert cuts == [2, 2]
+    assert m == pytest.approx([0.25, 0.15])
+    assert n_after == pytest.approx([0.25, 0.55])
+    assert f.tolist() == [0, 0]
+    assert counts["moved_up_not_forced"].tolist() == [0, 1]
+
+
+def test_example_f_both_ends_just_beyond_half_w_keep_a_choice() -> None:
+    rng = np.random.default_rng(1)
+    seen = 0
+    for _ in range(20_000):
+        a, w = rng.uniform(0, 10), rng.uniform(0.1, 3)
+        cumulative = np.array([0.0, a, a + w])
+        t = (cumulative[1] + cumulative[2]) / 2
+        if abs(cumulative[1] - t) > w / 2 and abs(cumulative[2] - t) > w / 2:
+            seen += 1
+            _, trace = _play([(w, [([a, w], [t])])])
+            assert trace[0][0] in ([1], [2])
+            assert abs(trace[0][1][0]) <= w / 2 + 1e-9 * (a + w)
+    assert seen > 0
+
+
+def test_fables_example_forces_the_second_cut_without_a_stop() -> None:
+    """Rows 1 and 1; targets 0.05 and 0.10; M -0.5 and +0.4 on entry."""
+
+    cumulative = np.array([0.0, 1.0, 2.0])
+    m = np.array([-0.5, 0.4])
+    n = m.copy()
+    forced = np.zeros(2, dtype=bool)
+    wide = np.zeros(2, dtype=bool)
+    counts = _counts(2)
+    cuts = t10p._cuts_preferring_national(
+        cumulative, np.array([0.05, 0.10]), m, n, 0.5, forced, wide, counts
+    )
+    assert cuts.tolist() == [1, 1]
+    assert forced.tolist() == [False, True]
+    assert m == pytest.approx([0.45, 1.3])
+    assert abs(m[1]) <= 1.0 * (0.5 + 1)
+    assert counts["moved_up_forced"].tolist() == [0, 1]
+
+
+def _one_group(frame: pd.DataFrame) -> pd.DataFrame:
+    keep = frame["sic_code"].astype(int).between(10, 33)
+    return frame[keep].reset_index(drop=True)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_status_first_group_gives_t10p2_cuts(seed) -> None:
+    """In each status's first group N equals M, so the choice is T10p-2's."""
+
+    frame = _one_group(_random(seed))
+    new3, _ = _assign(frame, seed=seed)
+    new2, _ = _assign(frame, seed=seed, national_preference=False)
+    assert np.array_equal(new3, new2)
+
+
+def test_near_equal_weights_leave_the_preference_mostly_idle() -> None:
+    frame = _random(7)
+    rng = np.random.default_rng(7)
+    frame["firm_weight"] = 10.0 * rng.uniform(0.99, 1.01, len(frame))
+    _, record = _assign(frame, seed=7)
+    both = one = 0
+    for edges in record["national_carry"].values():
+        for v in edges.values():
+            both += v["both_allowed"]
+            one += v["one_allowed"]
+    assert both + one > 0
+    assert both / (both + one) < 0.05
+
+
+@pytest.mark.parametrize("make", [_random, _lumpy])
+def test_n_is_the_national_band_count_miss_and_the_sum_of_group_ends(make) -> None:
+    frame = make(11)
+    new, record = _assign(frame, seed=11)
+    for status, edges in record["national_carry"].items():
+        bands = list(record["national_band_miss"][status].values())
+        groups = record["group_carry"][status]
+        weight = frame.loc[
+            _p(frame) & (frame["ons_legal_status"] == int(status)), "firm_weight"
+        ].sum()
+        for j, (edge, v) in enumerate(edges.items()):
+            assert v["national_miss"] == pytest.approx(
+                math.fsum(bands[: j + 1]), abs=1e-9 * weight
+            )
+            ends = math.fsum(g["edges"][edge]["miss"] for g in groups.values())
+            assert v["national_miss"] == pytest.approx(ends, abs=1e-9 * weight)
+
+
+def test_on_varied_weights_t10p3_cancels_more_of_the_national_miss_here() -> None:
+    """Shown on these made-up tables, not claimed in general (examples A, G)."""
+
+    total = {False: 0.0, True: 0.0}
+    for seed in range(6):
+        frame = _random(seed)
+        for prefer in (False, True):
+            new, record = _assign(frame, seed=seed, national_preference=prefer)
+            old = frame["employment"].to_numpy()
+            w = frame["firm_weight"].to_numpy()
+            p = _p(frame)
+            for edge in ONS_EDGES:
+                total[prefer] += abs(
+                    math.fsum(w[p & (new <= edge)]) - math.fsum(w[p & (old <= edge)])
+                )
+    assert total[True] < total[False]
 
 
 def _build(root: Path, name: str, **kwargs):

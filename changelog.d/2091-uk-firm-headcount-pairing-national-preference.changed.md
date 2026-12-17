@@ -1,0 +1,1 @@
+UK firm data (opt-in, tier 2 T10p-3): the headcount-to-turnover pairing keeps T10p-2's per-group count miss and its bound. Among the cuts that stay inside that bound, it now takes the one that brings the national band count miss nearer zero (sealed definition 12). New argument `national_preference` (default True). False gives T10p-2's rule. Result: pending.
