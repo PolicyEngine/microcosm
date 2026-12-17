@@ -503,9 +503,10 @@ def stand_ins(tool) -> dict[str, Callable]:
     ) -> tuple[np.ndarray, np.ndarray]:
         """Each SPM unit's SNAP eligibility, on a draw, or with
         ``benefit_month_share`` the share of 2024's months it would receive a
-        benefit: a whole number of twelfths from 1 to 12 for an eligible
-        unit, 0 for any other (the SNAP take-up step's engine pass,
-        microcosm#1712 part B)."""
+        benefit (the SNAP take-up step's engine pass, microcosm#1712 part
+        B): a whole number of twelfths from 1 to 12 for every unit, so each
+        state of any sample has SNAP-eligible weight, which the step's
+        check requires wherever FNS counts households."""
 
         batch_frame, digest = _handed(
             tool,
@@ -524,7 +525,7 @@ def stand_ins(tool) -> dict[str, Callable]:
         if not benefit_month_share:
             return ids, eligible
         months = 1.0 + np.floor(_draws(digest, "snap months", len(units)) * 12.0)
-        return ids, np.where(eligible, months / 12.0, 0.0)
+        return ids, months / 12.0
 
     def aca_source_input_batch(
         batch_frame,
