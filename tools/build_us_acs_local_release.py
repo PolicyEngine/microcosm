@@ -12173,7 +12173,7 @@ def do_package(
     artifact_frame = _load_calibrated_columns(calibrated_h5, _package_columns())
     # Historical staging can predate the donor/native work-experience gates.
     # Grade the actual final rows, even when its old summary is green.
-    _battery_gate(
+    work_experience_gate = _battery_gate(
         "us_local_work_experience_inputs",
         EvidenceContext(
             artifacts={
@@ -12232,28 +12232,31 @@ def do_package(
             }
         ),
     )
+    # Each package entry records its verdict as the battery returned it: the
+    # battery stops a release candidate on a failed one before here, and a
+    # rule that let one through would still be recorded as failed.
     gate_report = {
         **gate_report,
         "gates": {
             **gate_report.get("gates", {}),
             "work_experience_inputs": {
-                "passed": True,
-                "failures": [],
+                "passed": work_experience_gate.passed,
+                "failures": list(work_experience_gate.failures),
                 "columns": list(US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS),
                 "person_rows": work_experience_rows,
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
             "acs_local_hours_signal": {
-                "passed": True,
-                "failures": [],
+                "passed": package_hours_gate.passed,
+                "failures": list(package_hours_gate.failures),
                 "detail": dict(package_hours_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
             ACS_SELF_EMPLOYMENT_IDENTITY_GATE_NAME: {
-                "passed": True,
-                "failures": [],
+                "passed": self_employment_gate.passed,
+                "failures": list(self_employment_gate.failures),
                 "detail": dict(self_employment_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
@@ -12274,8 +12277,8 @@ def do_package(
                 "checked_at_stage": US_LOCAL_AREA_SPM_MEASUREMENT_STAGE,
             },
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: {
-                "passed": True,
-                "failures": [],
+                "passed": package_fill_gate.passed,
+                "failures": list(package_fill_gate.failures),
                 "detail": dict(package_fill_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
