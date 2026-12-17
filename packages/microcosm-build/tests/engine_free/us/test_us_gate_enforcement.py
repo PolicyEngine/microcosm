@@ -29,16 +29,16 @@ from microcosm.build.us_runtime.gate_enforcement import (
     stage_outcomes_path,
 )
 
-_PHASES = ["assembled", "transferred", "terminal"]
+_STAGES = ["xx.assembled", "xx.transferred", "xx.end"]
 _LADDER_REASON = "the run assigns no ladder"
 _ALLOW = "--allow-ladder-failures"
 
 
-def _entry(entry_id: str, phase: str, **overrides) -> dict:
+def _entry(entry_id: str, stage: str, **overrides) -> dict:
     return {
         "id": entry_id,
-        "gate": "exported_nonzero",
-        "phase": phase,
+        "check": "exported_nonzero",
+        "stage": stage,
         "criticality": "release_blocking",
         "parameters": {"label": entry_id},
         **overrides,
@@ -51,19 +51,19 @@ def _manifest(*, report_criticality: str = "diagnostic") -> GatesManifest:
             "version": 1,
             "country": "xx",
             "policy": "gate enforcement test battery",
-            "phases": _PHASES,
-            "gates": [
-                _entry("a_first", "assembled"),
-                _entry("a_second", "assembled"),
-                _entry("t_first", "transferred"),
-                _entry("t_second", "transferred"),
+            "stages": [{"name": stage} for stage in _STAGES],
+            "checks": [
+                _entry("a_first", "xx.assembled"),
+                _entry("a_second", "xx.assembled"),
+                _entry("t_first", "xx.transferred"),
+                _entry("t_second", "xx.transferred"),
                 _entry(
                     "z_ladder",
-                    "terminal",
+                    "xx.end",
                     applies_when={"condition": "ladder", "otherwise": _LADDER_REASON},
                     waivable=True,
                 ),
-                _entry("z_report", "terminal", criticality=report_criticality),
+                _entry("z_report", "xx.end", criticality=report_criticality),
             ],
         }
     )
@@ -149,7 +149,7 @@ def test_a_passing_run_records_every_phase_and_ships(tmp_path) -> None:
     _gate_all(battery)
     payload = battery.finish()
     assert payload["shippable"] is True
-    assert payload["phases_evaluated"] == _PHASES
+    assert payload["phases_evaluated"] == _STAGES
     assert payload["blocked_at_phase"] is None
     assert set(_statuses(payload).values()) == {"passed"}
     assert _report(battery) == payload
@@ -160,13 +160,13 @@ def test_a_block_records_the_earlier_phases_then_stops_its_own(tmp_path) -> None
     battery.gate(["a_first", "a_second"], _frame())
     with pytest.raises(GateBatteryBlockedError) as blocked:
         battery.gate(["t_first"], _frame(t_first=False))
-    assert blocked.value.phase == "transferred"
+    assert blocked.value.phase == "xx.transferred"
     assert blocked.value.blocking_gate_ids == ("t_first",)
     assert blocked.value.failures == ("[t_first] t_first failed",)
     assert blocked.value.report_path == battery.report_path
     report = _report(battery)
-    assert report["blocked_at_phase"] == "transferred"
-    assert report["phases_evaluated"] == ["assembled", "transferred"]
+    assert report["blocked_at_phase"] == "xx.transferred"
+    assert report["phases_evaluated"] == ["xx.assembled", "xx.transferred"]
     assert report["shippable"] is False
     statuses = _statuses(report)
     assert statuses["a_first"] == statuses["a_second"] == "passed"
@@ -210,7 +210,7 @@ def test_an_entry_whose_site_did_not_run_is_evidence_absent(
     if release_candidate:
         with pytest.raises(GateBatteryBlockedError) as blocked:
             battery.finish()
-        assert blocked.value.phase == "assembled"
+        assert blocked.value.phase == "xx.assembled"
         assert blocked.value.blocking_gate_ids == ("a_second",)
         assert "[a_second] no outcome" in str(blocked.value)
     else:
@@ -244,7 +244,7 @@ def test_a_dry_run_records_every_phase_and_never_blocks(tmp_path) -> None:
     battery = _battery(tmp_path, enforcing=False)
     _gate_all(battery, a_first=False)
     payload = battery.finish()
-    assert payload["phases_evaluated"] == _PHASES
+    assert payload["phases_evaluated"] == _STAGES
     assert payload["blocked_at_phase"] is None
     assert payload["gates"]["a_first"]["status"] == "failed"
     assert payload["shippable"] is False
@@ -259,9 +259,9 @@ def test_the_batched_path_blocks_when_its_phase_closes(tmp_path) -> None:
     ]
     assert battery.blocked_at_phase is None
     with pytest.raises(GateBatteryBlockedError) as blocked:
-        battery.close_phase("assembled")
+        battery.close_phase("xx.assembled")
     assert blocked.value.blocking_gate_ids == ("a_first",)
-    assert battery.blocked_at_phase == "assembled"
+    assert battery.blocked_at_phase == "xx.assembled"
     with pytest.raises(ValueError, match="not in the declared order"):
         _battery(tmp_path / "other").close_phase("exported")
 
@@ -438,10 +438,10 @@ def test_a_carried_outcome_keeps_its_status_when_a_later_process_stops_earlier(
         assert second.outcome(outcome.entry.id) is outcome
     with pytest.raises(GateBatteryBlockedError) as blocked:
         second.gate(["a_first"], _frame(a_first=False))
-    assert blocked.value.phase == "assembled"
+    assert blocked.value.phase == "xx.assembled"
     report = _report(second)
-    assert report["blocked_at_phase"] == "assembled"
-    assert report["phases_evaluated"] == ["assembled"]
+    assert report["blocked_at_phase"] == "xx.assembled"
+    assert report["phases_evaluated"] == ["xx.assembled"]
     assert report["shippable"] is False
     statuses = _statuses(report)
     assert statuses["a_first"] == "failed"
@@ -466,7 +466,7 @@ def test_a_carried_absent_outcome_still_blocks_a_release_candidate(tmp_path) -> 
     second.load_outcomes(path)
     second.gate(["a_second"], _frame())
     with pytest.raises(GateBatteryBlockedError) as blocked:
-        second.close_phase("assembled")
+        second.close_phase("xx.assembled")
     assert blocked.value.blocking_gate_ids == ("a_first",)
 
 
@@ -499,7 +499,7 @@ def _saved(tmp_path) -> tuple[dict, object]:
             "does not declare",
         ),
         (
-            lambda payload: payload["outcomes"][0].update(phase="terminal"),
+            lambda payload: payload["outcomes"][0].update(phase="xx.end"),
             "differs from its entry",
         ),
         (
@@ -548,7 +548,7 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
         release_candidate=False,
         waivers={"z_ladder": (_ALLOW,)},
     )
-    recorded.close_phase("assembled")
+    recorded.close_phase("xx.assembled")
     with pytest.raises(ValueError, match="already recorded"):
         recorded.load_outcomes(path)
     # Nor are the same outcomes loaded twice.
@@ -577,7 +577,7 @@ def test_a_process_whose_outcomes_are_missing_leaves_its_entries_absent(
     assert battery.missing_outcomes == ("the first step saved no gate outcomes",)
     with pytest.raises(GateBatteryBlockedError) as blocked:
         battery.gate(["t_first"], _frame(t_first=False))
-    assert blocked.value.phase == "transferred"
+    assert blocked.value.phase == "xx.transferred"
     report = _report(battery)
     for entry_id in ("a_first", "a_second", "t_second"):
         row = report["gates"][entry_id]

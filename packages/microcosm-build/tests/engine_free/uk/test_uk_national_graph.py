@@ -671,7 +671,11 @@ def test_national_gate_node_reads_its_part_from_the_posture():
     node = national.graph.node(NATIONAL_GATES_NODE)
     assert node.params["gate_part"] == UK_ROWWISE_NATIONAL_POSTURE.gate_part
     assert node.params["gate_part"] == "calibration"
-    assert "gate_scope" not in node.params
+    assert sorted(name for name in node.params if name.startswith("gate_")) == [
+        "gate_manifest",
+        "gate_part",
+        "gate_posture",
+    ]
 
 
 def test_national_run_config_refuses_an_empty_register():

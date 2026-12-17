@@ -38,7 +38,7 @@ def _local_report(
         blocking = entry_id in dc._UK_DENSE_RELEASE_BLOCKING_IDS
         gates[entry_id] = {
             "gate": entry_id.removeprefix("uk_local_"),
-            "phase": "terminal",
+            "phase": "local.end",
             "criticality": "release_blocking" if blocking else "diagnostic",
             "status": blocking_status if blocking else "failed",
             "failures": [] if blocking else ["diagnostic miss"],
@@ -58,8 +58,8 @@ def _local_report(
         "spec_fingerprint": dc._UK_DENSE_GATE_DIGESTS["spec_fingerprint"],
         "gates_manifest_sha256": dc._UK_DENSE_GATE_DIGESTS["gates_manifest_sha256"],
         "policy_sha256": dc._UK_DENSE_GATE_DIGESTS["policy_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "release_evidence": {},
         "evidence_sha256": {},
@@ -72,8 +72,8 @@ def _local_report(
         "release_candidate": release_candidate,
         "spec_fingerprint": attestation["spec_fingerprint"],
         "gates_manifest_sha256": attestation["gates_manifest_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "shippable": blocking_status == "passed" and release_candidate,
         "gates": gates,
@@ -82,7 +82,6 @@ def _local_report(
         "evidence_sha256": {},
         "attestation": attestation,
         "posture": "local_candidate",
-        "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
     return report

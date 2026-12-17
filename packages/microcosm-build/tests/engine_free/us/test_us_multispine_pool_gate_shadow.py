@@ -116,7 +116,11 @@ def test_the_stacked_path_finishes_its_shadow_beside_the_pool(
     payload = json.loads(comparison.read_text())
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
-    assert payload["phases_recorded"] == ["assembled", "transferred", "terminal"]
+    assert payload["phases_recorded"] == [
+        "pool.assembled",
+        "pool.transferred",
+        "pool.end",
+    ]
     assert json.loads(report.read_text())["shippable"] is False
 
 

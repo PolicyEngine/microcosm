@@ -179,7 +179,7 @@ changed since. Each refusal names the field, the stage, the resource or the
 artifact.
 
 The input-mass, export-surface and input-coverage gates compare the candidate
-with the reference: its totals within the relative tolerance gates.json
+with the reference: its totals within the relative tolerance `uk/checks.json`
 declares, no column losing more than its declared share of the reference's
 total (`maximum_relative_drop`), and each line's reviewed exclusions keyed
 `<release>@<build>`; its exported columns (a column only the candidate

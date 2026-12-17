@@ -1419,8 +1419,8 @@ def test_uk_national_role_blocks_on_a_failed_seam_gate(monkeypatch, tmp_path):
     gates = json.loads(
         (out / "build" / "microcosm_uk_2024_25.terminal_gates.json").read_text()
     )
-    assert gates["blocked_at_phase"] == "terminal"
-    assert gates["gates"]["uk_aggregate_admin"]["status"] == "failed"
+    assert gates["blocked_at_phase"] == "calibration.end"
+    assert gates["gates"]["uk_calibration_aggregate_admin"]["status"] == "failed"
     assert not (out / "artifacts" / "microcosm_uk_2024_25.h5").exists()
     assert not (out / "build_record.json").exists()
     assert (out / "build" / "calibration_diagnostics.json").is_file()

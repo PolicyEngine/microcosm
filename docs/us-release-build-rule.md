@@ -1356,7 +1356,7 @@ It differs from a full build in these ways:
   its reason. Every other check fails a sample build as it fails a full one.
   Each recorded check's verdict and failure lines go to the build record,
   not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The second evaluation of the checks from `us/gates.json` still
+  the build. The second evaluation of the checks from `us/checks.json` still
   evaluates every entry, and its files name `--sample-receipt` beside each
   entry a recorded check belongs to, as they name an `--allow-*` option.
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,

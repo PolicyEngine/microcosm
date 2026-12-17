@@ -217,7 +217,7 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <
 `tools/uk_cut_inputs.json` says where each input lives. Every expected digest
 is read at run time from the pins the build already checks:
 `uk/source_stages.json`, `uk/frs_release.json`, `uk/chronicle_feed.json`,
-`uk/gates.json` and the register of conditioned atomic-area supports in
+`uk/checks.json` and the register of conditioned atomic-area supports in
 `uk/spec/sources.yaml`. A file is installed only if it is byte-identical to
 what the build accepts, and nothing unverified is ever left at an input's
 path.
@@ -422,13 +422,13 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh`. It runs the base,
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
-   before the build. The base's checks are the ones `gates.json` declares
-   for it, which the gate battery decides: a check that blocks stops the
+   before the build. The base's checks are the ones `us/checks.json`
+   declares for its `base` part, which the gate battery decides: a check that blocks stops the
    base before it writes, and the battery's report is in
    `base-out/gate_battery/`. The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
    exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. Beside
-   each of its checks it runs the same check from `gates.json` and records
+   each of its checks it runs the same check from `us/checks.json` and records
    every difference in a comparison file (`gate_battery_shadow/`); that
    comparison never stops a run. A check whose stage the build doesn't run
    is recorded as not run, so it is observed: the CPS educational-attainment
@@ -522,13 +522,13 @@ dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_
 for key in ("differences", "shadow_errors"):
     if dry.get(key):
         problems.append(f"dry run shadow {key}: {dry[key]}")
-manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
+manifest = "packages/microcosm-build/src/microcosm/build/us/checks.json"
 shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
-phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
-before_solve = ("preflight", "assembled")
+stage = {check["id"]: check["stage"] for check in json.loads(shown.stdout)["checks"]}
+before_solve = ("national.preflight", "national.assembled")
 if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
     problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
-unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) in before_solve]
+unseen = [entry for entry in dry.get("not_observed") or () if stage.get(entry) in before_solve]
 if unseen:
     problems.append(f"dry run shadow, not observed before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")

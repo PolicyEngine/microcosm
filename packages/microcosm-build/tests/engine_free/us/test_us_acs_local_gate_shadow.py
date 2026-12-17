@@ -134,7 +134,7 @@ def test_separate_stage_processes_add_up_to_one_finished_run(
     payload = _comparison(args)
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
-    assert payload["phases_recorded"] == ["assembled", "terminal"]
+    assert payload["phases_recorded"] == ["local.assembled", "local.end"]
     for stage in STAGE_ENTRIES:
         assert (acs_directory(args) / f"{stage}.observations.json").is_file()
 
@@ -597,7 +597,7 @@ def test_a_stage_that_saved_nothing_is_never_named_unreached(
     assert payload["observations_missing"] == [
         "the finalize stage saved no observations"
     ]
-    assert payload["phases_recorded"] == ["assembled"]
+    assert payload["phases_recorded"] == ["local.assembled"]
     assert payload["blocked_at_phase"] is None
 
 

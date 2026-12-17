@@ -170,7 +170,11 @@ def test_main_finishes_the_shadow_a_build_armed(tmp_path, monkeypatch, release):
     payload = _comparison(release._national_gate_shadow_directory(args))
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is False
-    assert payload["phases_recorded"] == ["preflight", "assembled", "terminal"]
+    assert payload["phases_recorded"] == [
+        "national.preflight",
+        "national.assembled",
+        "national.end",
+    ]
     assert payload["release_id"] == "microcosm-us-test"
 
 

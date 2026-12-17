@@ -233,7 +233,7 @@ def test_an_unweighted_fit_stops_the_build_at_the_weights_audit(
                 _AUDIT, EvidenceContext(artifacts={"fit_weight_records": records})
             )
     report = _report(base, args)
-    assert report["blocked_at_phase"] == "transferred"
+    assert report["blocked_at_phase"] == "base.transferred"
     assert report["gates"][_AUDIT]["status"] == "failed"
 
 
@@ -257,7 +257,7 @@ def test_the_allow_flag_waives_a_location_failure_the_gate_measured(
                 base._battery_gates((_LOCATION, _LADDER), _LOCATION_ARTIFACTS)
             report = _report(base, args)
             assert report["gates"][_LADDER]["status"] == "failed"
-            assert report["blocked_at_phase"] == "terminal"
+            assert report["blocked_at_phase"] == "base.end"
             return
         location, ladder = base._battery_gates(
             (_LOCATION, _LADDER), _LOCATION_ARTIFACTS
@@ -391,9 +391,9 @@ def test_each_step_carries_its_outcomes_to_the_steps_after_it(
     stand_in_gates(monkeypatch, "base", base)
     completed: list[str] = []
     for stage, phase in (
-        ("pre_clone_enrichment", "assembled"),
-        ("qrf_finalization", "transferred"),
-        ("block_ladder_assignment", "terminal"),
+        ("pre_clone_enrichment", "base.assembled"),
+        ("qrf_finalization", "base.transferred"),
+        ("block_ladder_assignment", "base.end"),
     ):
         args = _args(tmp_path, stage=stage)
         entry_ids = _phase_entries(base, args, phase)
@@ -411,7 +411,11 @@ def test_each_step_carries_its_outcomes_to_the_steps_after_it(
         base._finish_gate_battery()
         save()
     report = _report(base, final)
-    assert report["phases_evaluated"] == ["assembled", "transferred", "terminal"]
+    assert report["phases_evaluated"] == [
+        "base.assembled",
+        "base.transferred",
+        "base.end",
+    ]
     assert report["shippable"] is True
 
 
@@ -420,7 +424,7 @@ def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
 ) -> None:
     stand_in_gates(monkeypatch, "base", base)
     first = _args(tmp_path, stage="pre_clone_enrichment")
-    assembled = _phase_entries(base, first, "assembled")
+    assembled = _phase_entries(base, first, "base.assembled")
     with base._armed_stage_gate_battery(first, ()) as save:
         for entry_id in assembled:
             base._battery_gate(entry_id, _evidence(_ENTRIES[entry_id]))
@@ -431,8 +435,8 @@ def test_a_step_that_blocks_records_the_earlier_steps_outcomes(
         with base._armed_stage_gate_battery(second, ("pre_clone_enrichment",)):
             base._battery_frame_gate("us_base_qbi_inputs", object())
     report = _report(base, second)
-    assert report["phases_evaluated"] == ["assembled", "transferred"]
-    assert report["blocked_at_phase"] == "transferred"
+    assert report["phases_evaluated"] == ["base.assembled", "base.transferred"]
+    assert report["blocked_at_phase"] == "base.transferred"
     assert {report["gates"][entry_id]["status"] for entry_id in assembled} == {"passed"}
     # The step that blocked saved nothing: it never completed.
     assert not base._stage_gate_outcomes_path(second, "qbi_inputs").exists()
