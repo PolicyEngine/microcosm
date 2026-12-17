@@ -232,6 +232,11 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # stored input, which frs_household_draws keys on each household's own id
     # so that the engine never hashes the wrapped ids or the ranks it holds.
     "household.warm_home_discount_random_draw",
+    # microcosm#1521: whether each household's council tax band is one the
+    # FRS gives it that its region uses (frs_spine.frs_council_tax_band_observed),
+    # which the release keeps so that the household land overlay can tell an
+    # observed band from a placeholder or a drawn one; it is no engine input.
+    "household.council_tax_band_observed",
     # microcosm#1095 (PolicyEngine/microcosm#1687): the UK totals of the
     # components of policyengine-uk's two share keys (2.178.0,
     # pe-uk#2901), which the release boundary writes at the file's weights

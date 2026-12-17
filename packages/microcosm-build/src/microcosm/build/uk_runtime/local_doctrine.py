@@ -96,7 +96,18 @@ UK_LOCAL_MAX_WEIGHT_RATIO = 10.0
 #: dilutes the HMRC top-income bands, which is where the national misses
 #: remain (microcosm#1123). ``grain_equal`` and ``uniform`` stay receipted
 #: overrides; the other row-metadata rules too.
-UK_LOCAL_TARGET_WEIGHT_RULE = "nation_grain_family_equal_sqrt_count"
+#:
+#: ``nation_nested_loss_family_sized_sqrt_count`` is that rule with the SPI's
+#: national rows in their loss families, one budget per family across the
+#: national and nation_region grains, and each family's share inside a grain
+#: sized by its row count. Through the size chain on the stored problem of
+#: the K=5 pooled dense build (microcosm#1765, December 2026) it took the
+#: national rows past 25% from 10 to 0 and the local rows past 25% from 27
+#: to 15; three draws of the earlier rule gave 10-11 and 27-29. It lowered
+#: the effective sample size by 2% and the selection's lone-person share
+#: from 28.96% to 28.73%, against a census 29.58%.
+#: ``nation_grain_family_equal_sqrt_count`` stays a receipted override.
+UK_LOCAL_TARGET_WEIGHT_RULE = "nation_nested_loss_family_sized_sqrt_count"
 
 #: The grain a local row's loss share is taken in, where it is not its own.
 #: Scotland's 18 BRMA rent rows weigh inside the local-authority grain, in
@@ -201,14 +212,18 @@ UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2022_23", "2023_24", "2024_25")
 #: (microcosm#1124): the row's target family, its geography and its value
 #: basis. They are computed in :mod:`microcosm.build.uk_runtime.target_weights`
 #: from one row-aligned carrier, and each is a declared function of that
-#: metadata, never a per-target vector. ``nation_grain_family_equal_sqrt_count``
-#: is the doctrine's rule; the others are receipted overrides, which a release
-#: candidate refuses like any rule but the default.
+#: metadata, never a per-target vector. The ``nation_nested_loss_family_*``
+#: rules also read the national row's contract target, for its loss family.
+#: ``nation_nested_loss_family_sized_sqrt_count`` is the doctrine's rule; the
+#: others are receipted overrides, which a release candidate refuses like any
+#: rule but the default.
 UK_LOCAL_ROW_METADATA_RULES = (
     "grain_family_equal",
     "grain_family_equal_sqrt_count",
     "nation_grain_family_equal",
     "nation_grain_family_equal_sqrt_count",
+    "nation_nested_loss_family_sqrt_count",
+    "nation_nested_loss_family_sized_sqrt_count",
 )
 #: The closed target-weighting vocabulary of the UK local solve.
 UK_LOCAL_TARGET_WEIGHT_RULES = ("uniform", "grain_equal", *UK_LOCAL_ROW_METADATA_RULES)
@@ -292,7 +307,7 @@ class UKLocalSolveDoctrine:
     default with the reviewed per-family floors (microcosm#1240), and
     the admissible target weightings are ``uniform``, ``grain_equal`` and the
     row-metadata rules of :data:`UK_LOCAL_ROW_METADATA_RULES`, of which
-    ``nation_grain_family_equal_sqrt_count`` is the reviewed default and the
+    ``nation_nested_loss_family_sized_sqrt_count`` is the reviewed default and the
     rest are receipted overrides. Any other
     weighting would be a new reviewed rule name here — never a per-target
     vector.

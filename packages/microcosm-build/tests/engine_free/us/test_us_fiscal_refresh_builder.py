@@ -54,6 +54,7 @@ from test_support.microcosm_build.published_target_surfaces import (
     published_national_target_surfaces,
 )
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _household_with_target_rows,
 )
 from test_support.microcosm_diagnostics.json_schema import (
@@ -217,6 +218,7 @@ def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> N
         "congressional_district_vintage_crosswalk",
         "target_materialization_cache_dir",
         "legacy_pe_flat_h5",
+        "soi_population",
     }
 
 
@@ -12186,6 +12188,45 @@ def test_legacy_pe_flat_h5_loads_entity_frame(
     )
 
 
+@pytest.mark.parametrize(
+    "draws, reason",
+    [([[0.1, 0.2]], "not one-dimensional"), ([0.1, 0.2], "expects 1 rows, found 2")],
+)
+def test_legacy_pe_flat_h5_reports_an_unreadable_aca_input(
+    tmp_path, draws, reason
+) -> None:
+    """A failed read must be distinguishable from an absent price response."""
+    scorer = _load_scorer_module()
+    h5_path = tmp_path / "legacy.h5"
+    one = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+    columns = {
+        "person_id": [1, 2],
+        **{f"person_{entity}_id": [1, 1] for entity in one},
+        **{f"{entity}_id": [1] for entity in one},
+        "household_weight": [100.0],
+    }
+    with h5py.File(h5_path, "w") as h5:
+        for name, values in columns.items():
+            h5[f"{name}/{scorer.release.PERIOD}"] = np.asarray(values)
+    entities = {"aca_take_up_draw": "tax_unit"}
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["absent_aca_price_response_inputs"] == sorted(
+        scorer.ACA_PRICE_RESPONSE_INPUTS
+    )
+    with h5py.File(h5_path, "a") as h5:
+        h5[f"aca_take_up_draw/{scorer.release.PERIOD}"] = np.asarray(draws)
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["unreadable_aca_price_response_inputs"] == ["aca_take_up_draw"]
+    assert "aca_take_up_draw" not in layout["absent_aca_price_response_inputs"]
+    [skipped] = layout["skipped_columns"]
+    assert skipped["column"] == "aca_take_up_draw"
+    assert reason in skipped["reason"]
+
+
 def test_legacy_pe_flat_h5_drops_zero_weight_households(
     tmp_path,
 ) -> None:
@@ -13761,6 +13802,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -14012,6 +14054,46 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "itemized_only": "true",
             },
         ),
+        # The returns with itemized deductions (microcosm#1731), a state row
+        # and a district row: the tax units that itemize with positive
+        # itemized deductions.
+        TargetSpec(
+            name="itemized_deductions_returns_06",
+            entity="household",
+            measure="itemized_deductions_returns_06",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+            },
+        ),
+        TargetSpec(
+            name="cd_0601_itemized_deductions_returns",
+            entity="household",
+            measure="cd_0601_itemized_deductions_returns",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+                "congressional_district_geoid": "0601",
+            },
+        ),
         TargetSpec(
             name="total_itemized_deductions_amount",
             entity="household",
@@ -14222,6 +14304,13 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     assert np.array_equal(
         household["total_itemized_deductions_amount"], np.asarray([2_000.0, 0.0])
     )
+    # Only the second tax unit of the first household itemizes.
+    assert np.array_equal(
+        household["itemized_deductions_returns_06"], np.asarray([1.0, 0.0])
+    )
+    assert np.array_equal(
+        household["cd_0601_itemized_deductions_returns"], np.asarray([1.0, 0.0])
+    )
     assert np.array_equal(household["charitable_amount"], np.asarray([20.0, 0.0]))
     assert np.array_equal(
         household["interest_paid_deduction_amount"],
@@ -14240,7 +14329,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
         household["home_mortgage_interest_amount"],
         household["interest_paid_deduction_amount"],
     )
-    assert len(registry) == 21
+    assert len(registry) == 23
     assert compilation["dropped_target_names"] == []
 
 
@@ -14275,6 +14364,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -14412,16 +14502,17 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
 def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch,
 ) -> None:
-    """SOI's income tax after credits binds Form 1040 line 22, not income_tax.
+    """A06500 and N06500 use Form 1040 line 22 for the selected population.
 
     Each tax unit contributes ``income_tax_before_credits`` less
     ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
-    dollars: unit 10's $3,000.40 counts as $3,000, and unit 20's credits
-    exceed its tax, so it adds no tax and no return. The engine's ``income_tax``,
-    which also subtracts the refundable credits and adds the net investment
-    income tax, moves nothing: on these units it would give 281,400 weighted
-    dollars and 3 weighted returns. The compiled rows go in as the registry
-    writes them.
+    dollars. Nonfiler 10's $3,000.40 counts as $3,000 only when scoring all
+    units. Filer 20 shares the household with unit 10, but its credits
+    exceed its tax, so it adds no tax and no return. Filer 30 alone gives
+    $270,000 and 3 weighted returns. Including unit 10 adds $6,000 and 2
+    returns for a total of $276,000 and 5 returns. The engine's ``income_tax``,
+    which also subtracts refundable credits and adds net investment income
+    tax, would give $281,400 and 3 returns in either population.
     """
 
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
@@ -14481,6 +14572,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -14540,7 +14632,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
                 **tax_unit_arrays,
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([60_000.0, 30_000.0, 400_000.0]),
-                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
+                "files_return_for_aca_ptc": np.asarray([False, True, True]),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
             }
@@ -14561,19 +14653,27 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, target_rows, registry, compilation = (
-        builder._materialize_target_frame_and_rows(frame, (amount, returns))
-    )
-
-    household = _household_with_target_rows(target_frame, target_rows)
-    assert np.array_equal(household[amount.measure], np.asarray([3_000.0, 90_000.0]))
-    assert np.array_equal(household[returns.measure], np.asarray([1.0, 1.0]))
-    assert len(registry) == 2
-    assert compilation["dropped_target_names"] == []
-
     household_weights = np.asarray([2.0, 3.0])
-    for spec, built_total in ((amount, 276_000.0), (returns, 5.0)):
-        assert np.dot(household_weights, household[spec.measure]) == built_total
+    for population, first_amount, first_count in (
+        ("filers", 0, 0),
+        ("all-tax-units", 3_000, 1),
+    ):
+        target_frame, target_rows, registry, compilation = (
+            builder._materialize_target_frame_and_rows(
+                frame, (amount, returns), soi_population=population
+            )
+        )
+        assert len(registry) == 2
+        assert compilation["dropped_target_names"] == []
+        household = _household_with_target_rows(target_frame, target_rows)
+        assert np.array_equal(household[amount.measure], [first_amount, 90_000])
+        assert np.array_equal(household[returns.measure], [first_count, 1])
+        assert np.dot(household_weights, household[amount.measure]) == (
+            2 * first_amount + 3 * 90_000
+        )
+        assert np.dot(household_weights, household[returns.measure]) == (
+            2 * first_count + 3
+        )
 
 
 @pytest.mark.parametrize("restatement", ["none", "agreeing", "disagreeing"])
