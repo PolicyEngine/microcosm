@@ -187,7 +187,7 @@ def compose_uk_full_certification_readiness(
     phase_names = []
     for name in ("preflight", "full_gates"):
         document = documents[name]
-        report, _ = decode_full_gate_report(document)
+        stage_reports, _ = decode_full_gate_report(document)
         _equal(document["selection_receipt"], selection, f"{name} target selection")
         _equal(document["scope"], scope, f"{name} declared scope")
         for dependency in ("selection", "surface"):
@@ -196,11 +196,12 @@ def compose_uk_full_certification_readiness(
                 keys[dependency],
                 f"{name} {dependency}",
             )
-        phase_names.append(report.phase)
-        for outcome in report.outcomes:
-            if outcome.entry.id in outcomes:
-                raise ValueError("UK certification has duplicate gate outcomes.")
-            outcomes[outcome.entry.id] = outcome.to_payload()
+        for report in stage_reports:
+            phase_names.append(report.phase)
+            for outcome in report.outcomes:
+                if outcome.entry.id in outcomes:
+                    raise ValueError("UK certification has duplicate gate outcomes.")
+                outcomes[outcome.entry.id] = outcome.to_payload()
     final = documents["full_gates"]
     _equal(
         final["artifacts"].get("preflight"), keys["preflight"], "calibrated preflight"
@@ -247,8 +248,8 @@ def compose_uk_full_certification_readiness(
     else:
         spine_gates = uk_spine_gate_manifest(load_country_spec("uk"))
         for name, phase in (
-            ("spine_assembled", "assembled"),
-            ("spine_transferred", "transferred"),
+            ("spine_assembled", "spine.assembled"),
+            ("spine_transferred", "spine.transferred"),
         ):
             if name not in documents:
                 raise ValueError(
@@ -401,12 +402,12 @@ class UKFullCertificationKernel(KernelBase):
         from microcosm.data import contract
 
         from .. import artifact_files, gate_battery, gates, trace
-        from . import full_gates, gate_scopes, graph_evidence, graph_terminal
+        from . import full_gates, graph_evidence, graph_terminal
 
         # The readiness also computes through the comparison files' records
-        # (artifact_files, trace's file digest), the phase reports it decodes
-        # (gate_battery, gates), the spine gate manifest and its scope
-        # (graph_evidence, gate_scopes) and its report's canonical encoding
+        # (artifact_files, trace's file digest), the stage reports it decodes
+        # and the spine part it selects (gate_battery, gates), the spine gate
+        # manifest (graph_evidence) and its report's canonical encoding
         # (microcosm#931).
         return source_hash(
             sys.modules[__name__],
@@ -418,7 +419,6 @@ class UKFullCertificationKernel(KernelBase):
             gate_battery,
             gates,
             graph_evidence,
-            gate_scopes,
             canonical_json,
         )
 

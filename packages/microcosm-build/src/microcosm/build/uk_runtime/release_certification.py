@@ -2,19 +2,21 @@
 
 The June national driver retired with microcosm#757 and took the only
 executor of the 16 declared national preflight/terminal gates with it.
-This module is their executable home (issue #757 item B5): a scoped
-``GateBatteryRun`` over ``UK_NATIONAL_GATE_SCOPE`` evaluated against the
-calibrated candidate, plus the **multi-part release certification** the
-2026-08-25 audit (issue comment 5413502559) specified — the spine build's
-battery report, the calibration seam's battery report, and the release-cut
-battery report must union to the full declared gate-entry set with no gap
-and no overlap beyond ``UK_SHARED_GATE_IDS``, with the phase and digest
-checks moving from per-report to per-certification. The certification
+This module is their executable home (issue #757 item B5): a
+``GateBatteryRun`` over the ``national`` part of ``uk/checks.json``
+evaluated against the calibrated candidate, plus the **multi-part release
+certification** the 2026-08-25 audit (issue comment 5413502559) specified —
+the spine build's battery report (the ``spine`` part), the calibration
+seam's battery report (the ``calibration`` part), and the release-cut
+battery report (the ``national`` part) must union to the declared entries
+outside the ``local`` and ``local_diagnostic`` parts with no gap and no
+entry in two parts, with the stage and digest checks moving from
+per-report to per-certification. The certification
 records each part's SHA-256 and the release manifest records the
 certification's, so a part cannot change after certifying without the
 release contract refusing it; nothing is signed. A candidate's
 shippability verdict comes only from the certification, never from a
-single scoped report.
+single part's report.
 
 The certification is the record every certified US and UK build ships,
 ``release_certification.json`` of kind ``microcosm_release_certification``
@@ -47,22 +49,17 @@ from typing import Any
 from microcosm.build.country_spec import GatesManifest, load_country_spec
 from microcosm.build.gate_battery import (
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
+    GATE_BATTERY_SCHEMA_VERSION,
     BlockingMode,
     EvidenceContext,
     GateBatteryRun,
+    part_manifest,
 )
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE,
-    UK_LOCAL_GATE_SCOPE,
-    UK_NATIONAL_GATE_SCOPE,
-    UK_SHARED_GATE_IDS,
-    UK_SPINE_GATE_SCOPE,
     finalize_uk_scoped_gate_report,
     uk_aggregate_admin_totals,
-    uk_scoped_gate_manifest,
 )
 from microcosm.build.uk_runtime.cgt_projection import (
     UK_CGT_PROJECTION_ENGINE_LABEL_PREFIX,
@@ -85,7 +82,6 @@ __all__ = [
     "rehydrate_uk_fit_weight_records",
     "run_uk_release_cut_battery",
     "uk_national_gate_manifest",
-    "uk_release_cut_scope_exclusions",
     "uk_reform_validation_record",
     "uk_release_parity_evidence",
 ]
@@ -113,33 +109,18 @@ UK_CERTIFICATION_CHECK_FILES: Mapping[str, str] = {
 #: folder holds it.
 UK_CERTIFICATION_COMPARISON_REPORT_FILE = "score_vs_reference.json"
 UK_RELEASE_CUT_POSTURE = "release_cut"
-UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(UK_LOCAL_GATE_SCOPE) | frozenset(
-    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE
-)
+#: The parts of ``uk/checks.json`` a national certification leaves out: the
+#: local-area candidate's entries, certified on the local-area build.
+_CERTIFICATION_EXCLUDED_PARTS = ("local", "local_diagnostic")
 
-#: Each certification part's declared scope, phases, and manifest policy
-#: suffix. The suffixes are load-bearing: they are what the producers bake
-#: into their scoped manifests, so the re-derived digests only match a part
-#: that really ran the committed spec under its declared scope.
-_PART_SCOPES: Mapping[str, Mapping[str, object]] = {
-    "spine": {
-        "scope": UK_SPINE_GATE_SCOPE,
-        "phases": ("assembled", "transferred"),
-        "policy_suffix": "spine_build_scope",
-        "posture": None,
-    },
-    "calibration_seam": {
-        "scope": UK_CALIBRATION_GATE_SCOPE,
-        "phases": ("terminal",),
-        "policy_suffix": "calibration_seam_scope",
-        "posture": "calibration_seam",
-    },
-    "release_cut": {
-        "scope": UK_NATIONAL_GATE_SCOPE,
-        "phases": ("preflight", "terminal"),
-        "policy_suffix": "release_cut_scope",
-        "posture": UK_RELEASE_CUT_POSTURE,
-    },
+#: Each certification part's part of ``uk/checks.json`` and posture. The
+#: part fixes the entries, stages and manifest policy, so the re-derived
+#: digests only match a report that really ran the committed check file's
+#: part.
+_CERTIFICATION_PARTS: Mapping[str, Mapping[str, object]] = {
+    "spine": {"part": "spine", "posture": None},
+    "calibration_seam": {"part": "calibration", "posture": "calibration_seam"},
+    "release_cut": {"part": "national", "posture": UK_RELEASE_CUT_POSTURE},
 }
 
 
@@ -163,43 +144,23 @@ def _uk_gates_spec() -> GatesManifest:
     return load_country_spec("uk").gates
 
 
+def _uk_part(part: str) -> GatesManifest:
+    return part_manifest(_uk_gates_spec(), part)
+
+
+#: The declared ids the national certification leaves out: the entries of
+#: the ``local`` and ``local_diagnostic`` parts.
+UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
+    entry.id for part in _CERTIFICATION_EXCLUDED_PARTS for entry in _uk_part(part).gates
+)
+
+
 @lru_cache(maxsize=1)
 def uk_national_gate_manifest() -> GatesManifest:
-    """The release-cut battery's scoped manifest (preflight + terminal)."""
+    """The release-cut battery's manifest: the ``national`` part
+    (``national.preflight`` and ``national.end``)."""
 
-    return uk_scoped_gate_manifest(
-        UK_NATIONAL_GATE_SCOPE,
-        phases=("preflight", "terminal"),
-        policy_suffix="release_cut_scope",
-    )
-
-
-def uk_release_cut_scope_exclusions() -> dict[str, str]:
-    """Why each declared gate outside the national scope is not run here."""
-
-    spec = _uk_gates_spec()
-    exclusions: dict[str, str] = {}
-    for entry in spec.gates:
-        if entry.id in UK_NATIONAL_GATE_SCOPE:
-            continue
-        if entry.id in UK_SPINE_GATE_SCOPE:
-            exclusions[entry.id] = (
-                "spine-construction gate; owned by the spine build's scoped battery."
-            )
-        elif entry.id in UK_CALIBRATION_GATE_SCOPE:
-            exclusions[entry.id] = (
-                "calibration-seam gate; owned by the seam's scoped battery."
-            )
-        elif entry.id in UK_CERTIFICATION_EXCLUDED_GATE_IDS:
-            exclusions[entry.id] = (
-                "local-candidate gate; certified on the local line, not the "
-                "national one (microcosm#146 shipped the local variant)."
-            )
-        else:  # pragma: no cover - closed-world classification is import-enforced
-            raise RuntimeError(
-                f"UK gate {entry.id!r} belongs to no declared battery scope."
-            )
-    return exclusions
+    return _uk_part("national")
 
 
 def rehydrate_uk_fit_weight_records(
@@ -392,8 +353,10 @@ def run_uk_release_cut_battery(
             local_ledger_unsupported, local_ledger_registries, "local"
         ),
     }
-    battery.run_phase("preflight", EvidenceContext(artifacts=preflight_artifacts))
-    battery.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+    battery.run_phase(
+        "national.preflight", EvidenceContext(artifacts=preflight_artifacts)
+    )
+    battery.enforce("national.preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
 
     admin_totals, admin_receipt = uk_aggregate_admin_totals(
         frame, uk_national_gate_manifest()
@@ -414,14 +377,13 @@ def run_uk_release_cut_battery(
     if spine_frame is not None:
         terminal_artifacts["spine_frame"] = spine_frame
     battery.run_phase(
-        "terminal", EvidenceContext(frame=frame, artifacts=terminal_artifacts)
+        "national.end", EvidenceContext(frame=frame, artifacts=terminal_artifacts)
     )
-    battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+    battery.enforce("national.end", mode=BlockingMode.BLOCKS_ARTIFACT)
     payload = battery.report_payload()
     finalize_uk_scoped_gate_report(
         payload,
         posture=UK_RELEASE_CUT_POSTURE,
-        scope_exclusions=uk_release_cut_scope_exclusions(),
         aggregate_admin_measurement=admin_receipt,
     )
     _write_json(report_path, payload)
@@ -512,12 +474,13 @@ def compose_uk_release_certification(
     reviewed_unresolvable_measures: Mapping[str, Any] | None = None,
     overrides: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Verify the three scoped parts, then write and return the record.
+    """Verify the three parts' reports, then write and return the record.
 
     Every check is a refusal: a certification only exists when the parts
-    union to the full declared entry set with no gap, no overlap beyond
-    ``UK_SHARED_GATE_IDS``, full phase coverage, the current attestation
-    schema, the committed spec's scoped digests, green release-blocking verdicts, a
+    union to the declared entries outside the ``local`` and
+    ``local_diagnostic`` parts with no gap, no entry in two parts, the
+    stages of the three parts covered, the current attestation schema, the
+    committed check file's part digests, green release-blocking verdicts, a
     closed identity join from the spine report through the sidecar, the
     build record, the diagnostics digest, and the candidate bytes, a
     head-to-head receipt that measured this candidate against the cut's own
@@ -571,16 +534,21 @@ def compose_uk_release_certification(
     declared = _uk_gates_spec()
     declared_ids = {entry.id for entry in declared.gates}
     declared_phases = tuple(declared.phases)
+    # The stages the three certified parts hold, in declared order; the
+    # local-area parts' stages are certified on the local-area build.
+    certified_stages = tuple(
+        stage
+        for spec in _CERTIFICATION_PARTS.values()
+        for stage in _uk_part(str(spec["part"])).phases
+    )
 
     part_summaries: dict[str, dict[str, Any]] = {}
     for part_name, (payload, raw_bytes) in parts_raw.items():
-        spec = _PART_SCOPES[part_name]
+        spec = _CERTIFICATION_PARTS[part_name]
         _verify_part(
             part_name,
             payload,
-            scope=frozenset(spec["scope"]),
-            phases=tuple(spec["phases"]),
-            policy_suffix=str(spec["policy_suffix"]),
+            part=str(spec["part"]),
             posture=spec["posture"],
         )
         part_summaries[part_name] = {
@@ -596,7 +564,7 @@ def compose_uk_release_certification(
     _verify_union(
         {name: (payload, raw) for name, (payload, raw) in parts_raw.items()},
         declared_ids=declared_ids,
-        declared_phases=declared_phases,
+        declared_phases=certified_stages,
         certification_excluded_ids=UK_CERTIFICATION_EXCLUDED_GATE_IDS,
     )
     _verify_identity_join(
@@ -694,7 +662,6 @@ def compose_uk_release_certification(
                     "spec_fingerprint": full_digests["spec_fingerprint"],
                     "declared_entry_count": len(declared_ids),
                     "declared_phases": list(declared_phases),
-                    "shared_gate_ids": sorted(UK_SHARED_GATE_IDS),
                     "certification_excluded_gate_ids": sorted(
                         UK_CERTIFICATION_EXCLUDED_GATE_IDS
                     ),
@@ -740,15 +707,16 @@ def _verify_part(
     part_name: str,
     payload: Mapping[str, Any],
     *,
-    scope: frozenset[str],
-    phases: tuple[str, ...],
-    policy_suffix: str,
+    part: str,
     posture: str | None,
 ) -> None:
-    if payload.get("schema_version") != 4:
+    manifest = _uk_part(part)
+    scope = frozenset(entry.id for entry in manifest.gates)
+    phases = tuple(manifest.phases)
+    if payload.get("schema_version") != GATE_BATTERY_SCHEMA_VERSION:
         raise UKReleaseCertificationError(
-            f"{part_name}: schema_version must be 4, got "
-            f"{payload.get('schema_version')!r}."
+            f"{part_name}: schema_version must be {GATE_BATTERY_SCHEMA_VERSION}, "
+            f"got {payload.get('schema_version')!r}."
         )
     if payload.get("country") != "uk":
         raise UKReleaseCertificationError(f"{part_name}: country must be 'uk'.")
@@ -771,7 +739,7 @@ def _verify_part(
         missing = sorted(set(scope) - set(gates or ()))
         extra = sorted(set(gates or ()) - set(scope))
         raise UKReleaseCertificationError(
-            f"{part_name}: entry ids must equal the declared scope; "
+            f"{part_name}: entry ids must equal the {part!r} part's; "
             f"missing {missing}, extra {extra}."
         )
     failing = sorted(
@@ -785,12 +753,12 @@ def _verify_part(
             f"{part_name}: release-blocking entries not passed: {failing}."
         )
     _verify_projection_source(part_name, gates)
-    expected = _scoped_digests(scope, phases=phases, policy_suffix=policy_suffix)
+    expected = _part_digests(part)
     for field in ("gates_manifest_sha256", "policy_sha256"):
         if payload.get(field) != expected[field]:
             raise UKReleaseCertificationError(
-                f"{part_name}: {field} does not match the committed spec's "
-                f"scoped manifest ({payload.get(field)!r} != "
+                f"{part_name}: {field} does not match the committed check "
+                f"file's {part!r} part ({payload.get(field)!r} != "
                 f"{expected[field]!r}); the part did not run the declared "
                 "gate spec."
             )
@@ -876,26 +844,16 @@ def _verify_union(
         raise UKReleaseCertificationError(
             f"certification parts evaluate undeclared gate ids: {undeclared}."
         )
-    overlap = sorted(
-        gate_id
-        for gate_id, owners in seen.items()
-        if len(owners) > 1 and gate_id not in UK_SHARED_GATE_IDS
-    )
+    # Every entry has one stage, so one part: no id may be certified twice.
+    overlap = sorted(gate_id for gate_id, owners in seen.items() if len(owners) > 1)
     if overlap:
         raise UKReleaseCertificationError(
-            f"certification overlap beyond the declared shared ids: {overlap}."
+            f"certification parts evaluate entries in more than one part: {overlap}."
         )
-    for shared in sorted(UK_SHARED_GATE_IDS):
-        if len(seen.get(shared, [])) < 2:
-            raise UKReleaseCertificationError(
-                f"declared shared gate id {shared!r} was evaluated by "
-                f"{seen.get(shared, [])}; a shared id must be measured on "
-                "both of its frames."
-            )
     if phases_covered != set(declared_phases):
         raise UKReleaseCertificationError(
-            f"certification phase coverage {sorted(phases_covered)} does not "
-            f"equal the declared phase order {list(declared_phases)}."
+            f"certification stage coverage {sorted(phases_covered)} does not "
+            f"equal the certified parts' stages {list(declared_phases)}."
         )
 
 
@@ -1202,16 +1160,10 @@ def _status_census(payload: Mapping[str, Any]) -> dict[str, int]:
 
 
 @lru_cache(maxsize=8)
-def _scoped_digests(
-    scope: frozenset[str],
-    *,
-    phases: tuple[str, ...],
-    policy_suffix: str,
-) -> dict[str, str]:
-    manifest = uk_scoped_gate_manifest(
-        scope, phases=phases, policy_suffix=policy_suffix
-    )
-    return _manifest_digests(manifest)
+def _part_digests(part: str) -> dict[str, str]:
+    """The digests a report of one part of ``uk/checks.json`` carries."""
+
+    return _manifest_digests(_uk_part(part))
 
 
 @lru_cache(maxsize=1)

@@ -960,11 +960,11 @@ def _income_standin(resources, rows, facts, problem):
         ),
         _slice("household", ["source_household_id"]),
     ]
-    resources["gates"]["gates"] += [
+    resources["checks"]["checks"] += [
         {
             "id": "toy_target_profile_coverage",
-            "gate": "target_profile_coverage",
-            "phase": "terminal",
+            "check": "target_profile_coverage",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {"required_families": ["income", "toy"]},
@@ -1013,7 +1013,7 @@ def _pin_calibration_facts(resources, facts, root):
     return path
 
 
-#: The packaged gate's required_evidence list (N/gates.json measurement_prefit).
+#: The packaged gate's required_evidence list (N/checks.json measurement_prefit).
 TOY_PREFIT_EVIDENCE = (
     "native_band_report",
     "omission_register",
@@ -1292,7 +1292,7 @@ def make_nz_toy_fixture(root):
     entitlement = r["entitlement_graph"]
     entitlement["scenario_nodes"] = []
     entitlement["gate_evidence"] = [
-        {"name": alias, "scenario": scenario, "phase": "terminal"}
+        {"name": alias, "scenario": scenario, "phase": "build.end"}
         for alias, scenario in TOY_SCENARIO_EVIDENCE.items()
     ]
     # As in the package, the shared bridge runs on its own FILTER branch.
@@ -1434,19 +1434,19 @@ def _evidence(spec):
             }
         ],
     )
-    r["gates"]["gates"] += [
+    r["checks"]["checks"] += [
         {
             "id": "toy_release_input_coverage",
-            "gate": "release_input_coverage",
-            "phase": "terminal",
+            "check": "release_input_coverage",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {"allow_engine_optional": False},
         },
         {
             "id": "toy_donor_support_bounds",
-            "gate": "support",
-            "phase": "terminal",
+            "check": "support",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {
@@ -1458,8 +1458,8 @@ def _evidence(spec):
         },
         {
             "id": "toy_calibration_weights_audit",
-            "gate": "weights_audit",
-            "phase": "terminal",
+            "check": "weights_audit",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {
@@ -1984,11 +1984,11 @@ def _cell_gates(resources):
         ],
     }
     resources["scenarios"]["gap_conventions"] = {"reporting_cells": grid}
-    resources["gates"]["gates"] += [
+    resources["checks"]["checks"] += [
         {
             "id": "toy_weight_ess",
-            "gate": "weight_ess",
-            "phase": "terminal",
+            "check": "weight_ess",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "parameters": {
                 "minimum_ess_fraction": 0.1,
@@ -1997,8 +1997,8 @@ def _cell_gates(resources):
         },
         {
             "id": "toy_cell_support",
-            "gate": "cell_support",
-            "phase": "terminal",
+            "check": "cell_support",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {

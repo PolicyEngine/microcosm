@@ -259,7 +259,7 @@ class UKInputMassReferenceDescriptor:
         }
 
     def spec_payload(self) -> dict[str, object]:
-        """The gates.json registry entry shape."""
+        """The checks.json registry entry shape."""
 
         return {
             "identity": self.identity,
@@ -297,7 +297,7 @@ class UKCurrentBuildReference:
                 )
 
     def spec_payload(self) -> dict[str, object]:
-        """The gates.json registry entry shape."""
+        """The checks.json registry entry shape."""
 
         return {"kind": "current_build", "scope_note": self.scope_note}
 
