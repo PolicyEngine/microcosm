@@ -95,6 +95,7 @@ from microcosm.build.calibration_epoch_telemetry import (
     calibration_epoch_stride,
     forwards_calibration_epoch,
 )
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import (
     GateResult,
@@ -322,11 +323,7 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
-from microcosm.build.us_runtime.battery_bindings import (
-    us_flag_overrides,
-    us_gate_registry,
-    us_gate_specs,
-)
+from microcosm.build.us_runtime.battery_bindings import us_flag_overrides
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
     POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
@@ -21213,9 +21210,11 @@ def _start_national_gate_shadow(args: argparse.Namespace, *, release_id: str) ->
         release_id=release_id,
         report_path=report,
         comparison_path=comparison,
-        registry=us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
         waivers=_national_gate_waivers(args),
-        overrides=us_flag_overrides(gates, us_gate_specs(US_NATIONAL_GATE_SCOPE), args),
+        overrides=us_flag_overrides(gates, args),
         hold_files=args.dry_run_gates_report is None,
     )
     arm_gate_shadow(shadow)

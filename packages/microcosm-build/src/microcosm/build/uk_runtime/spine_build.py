@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from microcosm.build.artifact_files import file_artifact
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import (
     GatesManifest,
     load_country_spec,
@@ -75,7 +76,6 @@ from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
 from microcosm.build.uk_runtime.age_tail import UKAgeTailStageTransform
 from microcosm.build.uk_runtime.aps_occupation import UKAPSOccupationStageTransform
 from microcosm.build.uk_runtime.atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
-from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
 from microcosm.build.uk_runtime.calibration_run import (
     UK_SPINE_GATE_SCOPE,
     uk_scoped_gate_manifest,
@@ -3405,7 +3405,7 @@ def _main(argv: list[str] | None = None) -> int:
                 report_path=spine_gate_path,
                 release_candidate=args.release_candidate,
                 synthetic_smoke=args.synthetic_fixture_dir is not None,
-                registry=UK_GATE_REGISTRY,
+                registry=check_bindings("uk"),
             )
             if spine_gate_manifest is not None
             else None

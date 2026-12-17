@@ -180,6 +180,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build import host_resources
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
@@ -331,11 +332,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_SELF_EMPLOYMENT_COMPONENT_INPUTS,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
-from microcosm.build.us_runtime.battery_bindings import (
-    us_flag_overrides,
-    us_gate_registry,
-    us_gate_specs,
-)
+from microcosm.build.us_runtime.battery_bindings import us_flag_overrides
 from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     refuse_unassigned_us_esi_premiums,
@@ -13290,9 +13287,11 @@ def _local_gate_shadow(
         release_id=US_LOCAL_RELEASE_ID,
         report_path=report_path,
         comparison_path=comparison_path,
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        registry=check_bindings(
+            "us", checks={entry.gate for entry in gates.gates}, tool=globals()
+        ),
         waivers=_local_gate_waivers(args) if waivers is None else waivers,
-        overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_GATE_SCOPE), args),
+        overrides=us_flag_overrides(gates, args),
     )
 
 

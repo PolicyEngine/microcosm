@@ -11,17 +11,15 @@
   "gates": [
     {
       "id": "uk_release_input_coverage_manifest_current",
-      "gate": "release_input_coverage",
+      "gate": "uk_release_input_coverage_manifest_current",
       "phase": "preflight",
       "criticality": "release_blocking",
-      "parameters": {
-        "check": "manifest_current"
-      },
+      "parameters": {},
       "notes": "Frameless preflight mirror of the US cheap preflight: the committed coverage manifest must agree with its sources (the effective-mass policy, the candidate and family tiers, the stage-family contracts and their source hashes, the restored inputs) and its declared columns must be live PolicyEngine-UK loader inputs, aborting before source stages. The required inputs come from the cut's reference build at gate time (microcosm#1095), so it no longer holds the manifest to the frozen enhanced-FRS surface."
     },
     {
       "id": "uk_release_family_build_stages",
-      "gate": "source_coverage",
+      "gate": "uk_source_coverage",
       "phase": "preflight",
       "criticality": "release_blocking",
       "parameters": {},
@@ -29,7 +27,7 @@
     },
     {
       "id": "uk_ledger_compile_parity_incumbent_2025",
-      "gate": "ledger_compile_parity",
+      "gate": "uk_ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
       "parameters": {
@@ -41,7 +39,7 @@
     },
     {
       "id": "uk_ledger_compile_parity_local_incumbent_2025",
-      "gate": "ledger_compile_parity",
+      "gate": "uk_ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
       "parameters": {
@@ -54,7 +52,7 @@
     },
     {
       "id": "uk_target_surface_local_default_2025",
-      "gate": "target_surface",
+      "gate": "uk_target_surface",
       "phase": "preflight",
       "criticality": "release_blocking",
       "parameters": {
@@ -68,13 +66,12 @@
     },
     {
       "id": "uk_stage_was_wealth_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_wealth",
-        "check": "support_clip",
         "columns": [
           "cash_isa",
           "consumer_debt",
@@ -134,26 +131,24 @@
     },
     {
       "id": "uk_stage_was_wealth_coherence",
-      "gate": "stage_health",
+      "gate": "uk_stage_wealth_coherence",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_wealth",
-        "check": "wealth_coherence",
         "maximum_owner_share_without_main_residence_excess": 0.005
       },
       "notes": "Stage-time coherence gate over the WAS wealth receipt (microcosm#1063). Zero rows may carry a main-residence mortgage off the mortgaged tenure or main_residence_value off an owner tenure: both columns are fitted and drawn inside their tenure stratum, so a non-zero count is a defect of the stage, not of a draw; mortgage_debt itself is the main-residence mortgage plus the mortgages on other property, held on any tenure. Every derived total must equal its components on every row (property_wealth, corporate_wealth, gross_financial_wealth, mortgage_debt, and net_financial_wealth as gross less consumer debt and the student loan balance); the stage derives them, so only a support clip of a total can open a gap, and the support gate allows none. The share split and the stocks-and-shares ISA must sum to corporate_wealth, and every debt secured on other property must sit on a held asset of its class, be non-negative, and with the other within the mortgages on other property (share_split_violation_rows, secured_debt_violation_rows; the WAS property draw of microcosm#1095), all written by the stage on the final totals. The weighted share of owner households without a main-residence value may exceed the donor's own share by at most the reviewed excess (the donor's share is zero on the pinned round-8 tab, where every owner reports a value). The receipt's donor comparisons (positive shares by tenure, the mortgaged share owing more than the main-residence value, the mortgage mass held off the mortgaged tenure on each side) and the rows the donor-range cap adjusted are recorded in the details and carry no threshold."
     },
     {
       "id": "uk_stage_was_lisa_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_lisa",
-        "check": "support_clip",
         "columns": [
           "lifetime_isa_balance"
         ],
@@ -168,27 +163,25 @@
     },
     {
       "id": "uk_stage_was_lisa_anchor",
-      "gate": "stage_health",
+      "gate": "uk_stage_was_lisa_anchor",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "was_lisa",
-        "check": "was_lisa_anchor",
         "maximum_relative_deviation": 0.01
       },
       "notes": "Stage-time check on the was_lisa ownership anchor (microcosm#1415): WAS round 8 implies about half the Lifetime ISA holders HMRC's 2024-25 subscriptions need, so the stage shifts its ownership logit on ages 18 to 47, the ages that can hold and pay into one in 2024-25, until the weighted holders at those ages the financial-wealth cap leaves equal Table 9.4's Lifetime ISA accounts subscribed to (one subscription a year, so payers). The receipt's realised post-cap holders must sit within maximum_relative_deviation of that target, and a positive shift must remove no holder (the same person-keyed uniforms decide ownership). A target above the largest shift's reach and unshifted holders above the target are named, not failed: the anchor only adds holders. A population fact check: the synthetic smoke records it without blocking."
     },
     {
       "id": "uk_stage_property_components",
-      "gate": "stage_health",
+      "gate": "uk_stage_property_components",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "property_components",
-        "check": "property_components",
         "maximum_rows_receipts_below_profit": 0,
         "maximum_rows_with_profit_above_band": 0,
         "maximum_band_error_in_boundary_weights": 1.0
@@ -197,13 +190,12 @@
     },
     {
       "id": "uk_stage_nts_bus_travel_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "nts_bus_travel",
-        "check": "support_clip",
         "columns": [
           "bus_in_london_trips",
           "local_bus_trips",
@@ -227,14 +219,13 @@
     },
     {
       "id": "uk_stage_nts_bus_travel_facts",
-      "gate": "stage_health",
+      "gate": "uk_stage_bus_travel_facts",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "nts_bus_travel",
-        "check": "bus_travel_facts",
         "trip_rates_period_value": 2024,
         "maximum_user_share_deviation": 0.05,
         "maximum_trip_rate_deviation": 0.15
@@ -243,25 +234,23 @@
     },
     {
       "id": "uk_stage_uc_deduction_attributes",
-      "gate": "stage_health",
+      "gate": "uk_stage_latent_attribute_realization",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
-        "stage": "uc_deduction_attributes",
-        "check": "latent_attribute_realization"
+        "stage": "uc_deduction_attributes"
       },
       "notes": "Stage-time realization check over region incidence, latent-rate bands, normalized deduction-type combinations, and the exact latent/type/incidence coherence identity. Tolerances are derived from each receipt cell's realized row count; missing evidence blocks."
     },
     {
       "id": "uk_stage_lcfs_consumption_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "support_clip",
         "donor_floor": 0.0,
         "columns": [
           "alcohol_and_tobacco_consumption",
@@ -327,14 +316,13 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_energy_rake",
-      "gate": "stage_health",
+      "gate": "uk_stage_energy_rake",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "energy_rake",
         "margins": [
           "income",
           "tenure",
@@ -356,42 +344,39 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_bus_pricing",
-      "gate": "stage_health",
+      "gate": "uk_stage_bus_pricing",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "bus_pricing",
         "maximum_relative_deviation": 1e-09
       },
       "notes": "Stage-time fact check on the lcfs bus_pricing receipt (microcosm#930): every area's receipts, boardings, concessionary journeys, trips per resident and population, and the boardings-per-trip and yield factors derived from them, are recomputed from the vendored rows the stage declares and must equal the receipt's; the unpriced regions must be the declared ones (Wales, which keeps the chain's raw draw by María's ruling of 2026-09-17) and the chain must have conditioned on the raw draw. The frame-implied boardings over the published ones are reported per area, not fenced: that ratio is the survey-versus-admin reading the bound receipts targets then act on. A population fact check: the synthetic smoke records it without blocking."
     },
     {
       "id": "uk_stage_lcfs_consumption_road_fuel_incidence",
-      "gate": "stage_health",
+      "gate": "uk_stage_road_fuel_incidence",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "road_fuel_incidence",
         "maximum_flagged_zero_share": 0.5
       },
       "notes": "Stage-time check on the lcfs road_fuel_incidence receipt (microcosm#1113): the redraw ran with the declared rule, seed, salt and trees; after it no household the fuel flag marks as buying petrol or diesel carries zero road fuel and no unflagged household carries any; the total model fitted the positive-only regime. The chain's zero share among flagged households is the two-week diary's artefact the step corrects (about a third at prior weights on the 2026-10-08 spine); above one half the chain itself would be at fault, so the gate fails there instead of redrawing it away. María's ruling of 2026-10-08 set every fuel-car household to a positive annual spend. A population fact check: the synthetic smoke records it without blocking."
     },
     {
       "id": "uk_stage_lcfs_consumption_road_fuel_level",
-      "gate": "stage_health",
+      "gate": "uk_stage_road_fuel_level",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "road_fuel_level",
         "maximum_relative_deviation": 1e-09,
         "maximum_other_fuels_share": 0.05
       },
@@ -399,28 +384,26 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_recomposed_totals",
-      "gate": "stage_health",
+      "gate": "uk_stage_recomposed_totals",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "recomposed_totals",
         "maximum_relative_deviation": 1e-09
       },
       "notes": "Stage-time check on the lcfs recomposed_totals receipt (microcosm#1113): housing_water_and_electricity_consumption and transport_consumption each keep their own chain draw less the chain's draws of the parts the stage re-levels (the drawn electricity and gas, or the drawn petrol, diesel and bus fares; floored at zero where the parts outgrow the total) and add the levelled parts back, so no household's total is below its electricity and gas, or its petrol, diesel and priced bus fares, and no remainder is negative. The declared parts must be the receipt's, the weighted remainder must equal the drawn total less the drawn parts plus the floored mass, and the weighted total the remainder plus the levelled parts, to the declared tolerance. The step floors the remainder and adds the parts, so on a receipt the declared step wrote these are identities: the check guards the declaration and the receipt, not the size of the totals. The committed support bounds do that, on the emitted frame, through the terminal uk_support gate. The ONS 04.5.3 and 04.5.4 liquid and solid fuel spend no frame column carries is recomputed from the vendored rows and must equal the receipt's; the housing remainder holds the diary's other fuels, which the stage's energy derivation leaves out of electricity and gas (microcosm#1164). A population fact check: the synthetic smoke records it without blocking. Since microcosm#1278 (María's ruling of 2026-10-23) the stage levels the divisions' relative over-draw before the hold, so a recomposed total's remainder is its draw less the drawn parts plus the floored mass, times its recorded levelling factor, which must lie in [0, 1]; the published heating-fuel spend (published_fuels, ONS 04.5.3 and 04.5.4) replaced the uncarried block when the stage began drawing those fuels."
     },
     {
       "id": "uk_stage_lcfs_consumption_excise_quantities",
-      "gate": "stage_health",
+      "gate": "uk_stage_excise_quantities",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "excise_quantities",
         "maximum_relative_deviation": 1e-09,
         "maximum_parent_residual_share": 0.01,
         "required_support_band": "30+"
@@ -429,14 +412,13 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_gambling_participation",
-      "gate": "stage_health",
+      "gate": "uk_stage_gambling_participation",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "gambling_participation",
         "maximum_relative_deviation": 1e-09,
         "maximum_stratum_shortfall": 0.01,
         "amount_scale_bounds": [
@@ -449,14 +431,13 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_basis",
-      "gate": "stage_health",
+      "gate": "uk_stage_consumption_basis",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "consumption_basis",
         "period_type": "calendar_year",
         "period_value": 2024
       },
@@ -464,13 +445,12 @@
     },
     {
       "id": "uk_stage_lcfs_consumption_decile_fit",
-      "gate": "stage_health",
+      "gate": "uk_stage_decile_fit",
       "phase": "transferred",
       "criticality": "diagnostic",
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
-        "check": "decile_fit",
         "deciles": [
           1,
           2,
@@ -489,13 +469,12 @@
     },
     {
       "id": "uk_stage_etb_vat_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "etb_vat",
-        "check": "support_clip",
         "columns": [
           "full_rate_vat_expenditure_rate"
         ],
@@ -510,13 +489,12 @@
     },
     {
       "id": "uk_stage_etb_services_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_support_clip",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "etb_services",
-        "check": "support_clip",
         "columns": [
           "bus_subsidy_spending",
           "dfe_education_spending",
@@ -538,27 +516,25 @@
     },
     {
       "id": "uk_stage_etb_services_support_pricing",
-      "gate": "stage_health",
+      "gate": "uk_stage_bus_support_pricing",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "etb_services",
-        "check": "bus_support_pricing",
         "maximum_relative_deviation": 1e-09
       },
       "notes": "Stage-time fact check on the ETB bus-support pricing receipt (microcosm#930; the #890 rake to the published net support retired on María's ruling of 2026-09-23): every declared support area's concessionary travel reimbursement, net support, boardings and concessionary boardings (DfT BUS05bi and BUS01 for London and England outside London, Scottish Transport Statistics for Scotland) and the per-boarding rates derived from them are recomputed from the vendored rows through the stage's own declaration and must equal the receipt's; the raw-draw regions (Wales, Northern Ireland) must be the declared ones and the pricing must be applied on the chain's raw draw. The priced support against the published net support is reported, not fenced: the calibration targets act on it. A population fact check: the synthetic smoke records it without blocking."
     },
     {
       "id": "uk_stage_frs_hmrc_spine_leaves_signal",
-      "gate": "stage_health",
+      "gate": "uk_stage_source_signal",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "frs_hmrc_spine_leaves",
-        "check": "source_signal",
         "minimum_signal_rows": 1,
         "structural_zero_columns": [
           "hmrc_spi_incapacity_benefit_income"
@@ -568,14 +544,13 @@
     },
     {
       "id": "uk_stage_frs_annual_income_spells",
-      "gate": "stage_health",
+      "gate": "uk_stage_frs_annual_income_spells",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "frs_annual_income_spells",
-        "check": "frs_annual_income_spells",
         "pay_concept_ratio_bounds": [
           0.95,
           1.1
@@ -590,13 +565,12 @@
     },
     {
       "id": "uk_stage_spi_support_channel_mass",
-      "gate": "stage_health",
+      "gate": "uk_stage_spi_support_channel",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_support_channel",
-        "check": "spi_support_channel",
         "spi_prior_mass_share": 0.5,
         "pension_age_spi_prior_mass_share": 0.2,
         "absolute_tolerance": 0.0,
@@ -607,13 +581,12 @@
     },
     {
       "id": "uk_stage_hmrc_spi_income_spine_identity",
-      "gate": "stage_health",
+      "gate": "uk_stage_spi_income_spine",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_spi_income_spine",
-        "check": "spi_income_spine",
         "spi_prior_mass_share": 0.5,
         "absolute_tolerance": 0.0,
         "minimum_identity_rows": 1,
@@ -623,27 +596,25 @@
     },
     {
       "id": "uk_stage_hmrc_spi_income_spine_hourly_pay",
-      "gate": "stage_health",
+      "gate": "uk_stage_spi_hourly_pay",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "hmrc_spi_income_spine",
-        "check": "spi_hourly_pay",
         "maximum_share_above_frs": 0.02
       },
       "notes": "Stage-time hourly-pay check over the employment pay floor receipt (uk-data#629): no eligible drawn SPI employee keeps pay below its floor (its twin's hours at the lower of the minimum wage for its age and the twin's own hourly pay), and the drawn employees' weighted share below the minimum wage for their age after the floor is at most the FRS employees' own share plus maximum_share_above_frs. A withheld share (one or two source households on a side) is not judged. A synthetic smoke build records a failure without blocking on it (population_fact_check)."
     },
     {
       "id": "uk_stage_spi_benefit_coherence",
-      "gate": "stage_health",
+      "gate": "uk_stage_spi_benefit_coherence",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_benefit_coherence",
-        "check": "spi_benefit_coherence",
         "zeroed_columns": [
           "jsa_income_reported",
           "esa_income_reported",
@@ -669,14 +640,13 @@
     },
     {
       "id": "uk_stage_uc_take_up",
-      "gate": "stage_health",
+      "gate": "uk_stage_uc_take_up",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "uc_take_up",
-        "check": "uc_take_up",
         "maximum_caseload_deviation": 0.055,
         "maximum_reachable_pool_deviation": 0.055
       },
@@ -684,14 +654,13 @@
     },
     {
       "id": "uk_stage_pension_credit_take_up",
-      "gate": "stage_health",
+      "gate": "uk_stage_pension_credit_take_up",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "pension_credit_take_up",
-        "check": "pension_credit_take_up",
         "maximum_take_up_deviation": 0.05,
         "minimum_entitled_units": 1
       },
@@ -699,14 +668,13 @@
     },
     {
       "id": "uk_stage_child_benefit_take_up",
-      "gate": "stage_health",
+      "gate": "uk_stage_child_benefit_take_up",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "child_benefit_take_up",
-        "check": "child_benefit_take_up",
         "maximum_claim_rate_deviation": 0.02,
         "maximum_age_claim_rate_deviation": 0.05,
         "maximum_age_claim_rate_standard_errors": 3,
@@ -719,26 +687,24 @@
     },
     {
       "id": "uk_stage_cgt_incidence_clone_mass",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_incidence_mass",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_incidence_clone",
-        "check": "cgt_incidence_mass",
         "maximum_relative_mass_imbalance": 0.0
       },
       "notes": "Stage-time conservation gate over the CGT incidence clone receipt."
     },
     {
       "id": "uk_stage_high_value_home_support_mass",
-      "gate": "stage_health",
+      "gate": "uk_stage_high_value_home_support",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "high_value_home_support",
-        "check": "high_value_home_support",
         "stratum_lower": 0.95,
         "copies": 6,
         "maximum_relative_mass_deviation": 1e-09
@@ -747,13 +713,12 @@
     },
     {
       "id": "uk_stage_cgt_support_split_mass",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_support_split",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_support_split",
-        "check": "cgt_support_split",
         "clone_split_factor": 2,
         "headroom": 1.25,
         "maximum_copy_weight": 60.0,
@@ -763,13 +728,12 @@
     },
     {
       "id": "uk_stage_spi_income_band_donors_support",
-      "gate": "stage_health",
+      "gate": "uk_stage_spi_income_band_donor_support",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_income_band_donors",
-        "check": "spi_income_band_donor_support",
         "minimum_donors_per_band": 120,
         "maximum_donor_weight": 250.0,
         "minimum_funding_factor": 0.5,
@@ -786,26 +750,24 @@
     },
     {
       "id": "uk_stage_hmrc_cgt_gains_spine_summary",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_imputation_summary",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_cgt_gains_spine",
-        "check": "cgt_imputation_summary",
         "minimum_band_rows": 1
       },
       "notes": "Stage-time CGT redraw summary gate wired through the existing UKCGTImputationSummary receipt rather than fabricating a terminal support verdict."
     },
     {
       "id": "uk_stage_cgt_residential_split_mass",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_residential_split",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_residential_split",
-        "check": "cgt_residential_split",
         "maximum_relative_mass_deviation": 1e-09,
         "maximum_solve_relative_error": 1e-06,
         "maximum_identity_relative_error": 1e-09,
@@ -815,26 +777,24 @@
     },
     {
       "id": "uk_stage_hmrc_cgt_asset_type_spine_summary",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_asset_type_summary",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_cgt_asset_type_spine",
-        "check": "cgt_asset_type_summary",
         "maximum_solve_relative_error": 1e-06
       },
       "notes": "Stage-time gate over the CGT asset-type receipt (microcosm#725, #1014): the residential arms the cgt_residential_split stage left carry the Table 8a 2024-25 totals on the individuals basis at design weights within the solve tolerance (microcosm#1063 carries the solved residential probability as weight, so nothing is drawn here and no walk bound applies), and every gain band row of the residential receipt is finite and sums to the receipt. Each Table 4.1 2024-25 BADR band is held to deterministic bounds only: its solve to the band's published claimant count and qualifying gains (the open top band to the published gains over the lifetime limit), its realised count within the band pool's largest weight, its realised qualifying gains within that weight times (2 max gain - min gain) of the band pool below the limit and exactly the limit times the realised count in the top band; every BADR invariant (claimants outside the non-residential liable pool, qualifying gains above the net gain or the limit or outside the band, residential overlap, sub-AEA claimants) must be zero and the main-type fits (one per claimant status since microcosm#1063) must have converged. Every liable gainer carries an asset type and the Table 7 composition receipt is finite; the calibration binds the residential totals and the Table 4.1 bands."
     },
     {
       "id": "uk_stage_cgt_incidence_anchor_composition",
-      "gate": "stage_health",
+      "gate": "uk_stage_cgt_incidence_anchor",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_incidence_anchor",
-        "check": "cgt_incidence_anchor",
         "maximum_relative_composition_error": 1e-06,
         "maximum_pair_relative_error": 0.0,
         "minimum_pair_count": 1
@@ -843,13 +803,12 @@
     },
     {
       "id": "uk_stage_salary_sacrifice_realization",
-      "gate": "stage_health",
+      "gate": "uk_stage_realization_target",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "salary_sacrifice",
-        "check": "realization_target",
         "target": 5400000.0,
         "maximum_abs_realization_deviation": 1.0,
         "allow_cap_bound": true
@@ -858,13 +817,12 @@
     },
     {
       "id": "uk_stage_student_loans_realization",
-      "gate": "stage_health",
+      "gate": "uk_stage_student_loan_plans",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "student_loans",
-        "check": "student_loan_plans",
         "stocks": {
           "PLAN_2": 8940000.0,
           "PLAN_5": 10000.0
@@ -875,26 +833,24 @@
     },
     {
       "id": "uk_stage_age_tail_targets",
-      "gate": "stage_health",
+      "gate": "uk_stage_age_tail_targets",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "age_tail",
-        "check": "age_tail_targets",
         "maximum_relative_deviation": 1.0
       },
       "notes": "Stage-time achieved-versus-target gate over the age-tail disaggregation receipt. At its post-frs_spine position, achieved_weighted measures raw FRS-grossed 80+ mass before clone or zero-weight support channels exist."
     },
     {
       "id": "uk_stage_frs_relationships_composition",
-      "gate": "stage_health",
+      "gate": "uk_stage_household_composition",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "frs_relationships",
-        "check": "household_composition",
         "max_grid_reciprocity_mismatches": 3,
         "require_partition_closure": true
       },
@@ -902,14 +858,13 @@
     },
     {
       "id": "uk_stage_area_home_values_ranking",
-      "gate": "stage_health",
+      "gate": "uk_stage_area_home_values",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "was_wealth",
-        "check": "area_home_values",
         "regions": [
           "E12000001",
           "E12000002",
@@ -932,13 +887,12 @@
     },
     {
       "id": "uk_atomic_area_mapping_integrity",
-      "gate": "stage_health",
+      "gate": "uk_stage_atomic_mapping_integrity",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "atomic_area_assign",
-        "check": "atomic_mapping_integrity",
         "validation_scope": "atomic_geography_mapping_integrity",
         "support_systems": [
           "uk_ew_output_area_2021",
@@ -950,13 +904,12 @@
     },
     {
       "id": "uk_spi_copy_area_mapping_integrity",
-      "gate": "stage_health",
+      "gate": "uk_stage_atomic_mapping_integrity",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_copy_areas",
-        "check": "atomic_mapping_integrity",
         "validation_scope": "atomic_geography_mapping_integrity",
         "support_systems": [
           "uk_ew_output_area_2021",
@@ -972,13 +925,12 @@
     },
     {
       "id": "uk_high_value_copy_area_mapping_integrity",
-      "gate": "stage_health",
+      "gate": "uk_stage_atomic_mapping_integrity",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "high_value_home_support",
-        "check": "atomic_mapping_integrity",
         "evidence_record": "copy_areas",
         "validation_scope": "atomic_geography_mapping_integrity",
         "support_systems": [
@@ -995,13 +947,12 @@
     },
     {
       "id": "uk_copy_area_agreement",
-      "gate": "stage_health",
+      "gate": "uk_stage_copy_area_agreement",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_residential_split",
-        "check": "copy_area_agreement",
         "columns_by_copy_layer": {
           "spi_support_channel": [
             "region",
@@ -1096,13 +1047,12 @@
     },
     {
       "id": "uk_council_tax_reduction_within_bill",
-      "gate": "stage_health",
+      "gate": "uk_stage_council_tax_reduction_within_bill",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "council_tax_localise",
-        "check": "council_tax_reduction_within_bill",
         "bill_column": "council_tax",
         "household_reduction_columns": [
           "council_tax_rebate"
@@ -1119,14 +1069,13 @@
     },
     {
       "id": "uk_stage_property_purchases_fit",
-      "gate": "stage_health",
+      "gate": "uk_stage_property_purchases",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "property_purchases",
-        "check": "property_purchases",
         "kinds": [
           "additional_residential",
           "non_residential"
@@ -1138,13 +1087,12 @@
     },
     {
       "id": "uk_stage_uc_legacy_closure_take_up_contract",
-      "gate": "stage_health",
+      "gate": "uk_stage_legacy_closure_take_up",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "uc_legacy_closure_take_up",
-        "check": "legacy_closure_take_up",
         "p_basis": "spine_design_weights_great_britain",
         "rate_sources": [
           "combination",
@@ -1155,14 +1103,13 @@
     },
     {
       "id": "uk_stage_frs_person_draws_apprentices",
-      "gate": "stage_health",
+      "gate": "uk_stage_apprentice_draw",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "frs_person_draws",
-        "check": "apprentice_draw",
         "rate_key": "apprentice_stock_19_to_24",
         "maximum_relative_realization_deviation": 0.05,
         "maximum_implied_relief": 370000000.0
@@ -1171,14 +1118,13 @@
     },
     {
       "id": "uk_stage_frs_take_up_signal",
-      "gate": "stage_health",
+      "gate": "uk_stage_take_up_signal",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "frs_take_up",
-        "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "under_two_usage_maximum_share_deviation": 0.1,
         "outputs": [
@@ -1194,14 +1140,13 @@
     },
     {
       "id": "uk_stage_frs_person_draws_take_up_signal",
-      "gate": "stage_health",
+      "gate": "uk_stage_take_up_signal",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "frs_person_draws",
-        "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "outputs": [
           "person.would_claim_marriage_allowance",
@@ -1212,14 +1157,13 @@
     },
     {
       "id": "uk_stage_frs_household_draws_take_up_signal",
-      "gate": "stage_health",
+      "gate": "uk_stage_take_up_signal",
       "phase": "assembled",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "frs_household_draws",
-        "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "outputs": [
           "household.main_residential_property_purchased_is_first_home",
@@ -1230,14 +1174,13 @@
     },
     {
       "id": "uk_stage_childcare_copy_take_up_signal",
-      "gate": "stage_health",
+      "gate": "uk_stage_take_up_signal",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "childcare_copy_take_up",
-        "check": "take_up_signal",
         "maximum_share_deviation": 0.05,
         "under_two_usage_maximum_share_deviation": 0.1,
         "outputs": [
@@ -1252,54 +1195,50 @@
     },
     {
       "id": "uk_stage_isa_subscriptions_invariants",
-      "gate": "stage_health",
+      "gate": "uk_stage_isa_subscriptions_invariants",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "isa_subscriptions",
-        "check": "isa_subscriptions_invariants",
         "maximum_household_sum_error_gbp": 0.01
       },
       "notes": "Stage-time rules of the isa_subscriptions receipt that hold for any population (microcosm#1415, review of microcosm#1421). It fails on any record the receipt counts against them (a non-finite value; cash, stocks and shares and Lifetime ISA payments over GBP 20,000; a Lifetime ISA payment over GBP 4,000; a subscriber under 18; a payment into a type the person does not hold; a both-type subscriber missing a part; a negative amount) and on person balances that miss the household was_wealth draws by more than maximum_household_sum_error_gbp. It is no population fact check, so the synthetic smoke build blocks on it as every licensed build does; the comparisons with HMRC's tables are uk_stage_isa_subscriptions."
     },
     {
       "id": "uk_stage_isa_subscriptions",
-      "gate": "stage_health",
+      "gate": "uk_stage_isa_subscriptions",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "isa_subscriptions",
-        "check": "isa_subscriptions",
         "maximum_relative_total_deviation": 1e-06
       },
       "notes": "Stage-time check of the isa_subscriptions receipt against HMRC's tables (microcosm#1415). It fails on the 2024-25 cash and stocks-and-shares totals off Table 9.4's 2024-25 amounts (María's ruling of 29 October 2026), the both-type split's stocks-and-shares residual or the Lifetime ISA total off its Table 9.4 amount by more than maximum_relative_total_deviation; a reported saturation is named, not failed. Cells short of eligible holders are named, never failed: the stage invents no holders, and the distance from HMRC's tables after calibration is measured, not gated (María's ruling of 28 October 2026). A population fact check: the synthetic smoke records it without blocking, since a synthetic population cannot reach HMRC's national totals; the rules any population must keep are uk_stage_isa_subscriptions_invariants."
     },
     {
       "id": "uk_stage_company_cars_invariants",
-      "gate": "stage_health",
+      "gate": "uk_stage_company_cars",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "company_cars",
-        "check": "company_cars",
         "maximum_pay_identity_error_gbp": 0.05
       },
       "notes": "Stage-time rules of the company_cars receipt that hold for any population (PolicyEngine/uk-autumn-budget-dashboard-2026#316). It fails on any record the receipt counts against them (a non-finite or negative value; a holder without a list price; an input written for someone without a car; an unknown fuel type; a car that emits CO2 without a figure, or an electric car with one; private fuel on an electric car; contributions above the list price; an electric range on a car outside 1 to 50 g/km; an SPI benefit above its EPB; a tape row's employee pension contribution above its carved pay, which salary_sacrifice would refuse) and on any tape row whose pay plus the car and fuel benefits the engine computes again on the stage's output misses the pay the row brought in (the tape's PAY + EPB + TAXTERM) by more than maximum_pay_identity_error_gbp, rounded up to the penny: the carve-out of the benefits from pay assumes how the engine prices a car, and the engine computes in single precision (María's ruling of 30 October 2026). It is no population fact check, so the synthetic smoke build blocks on it as every licensed build does; how far the calibrated file sits from HMRC's company car tables is not gated (María's ruling of 28 October 2026 on the ISA facts), and no build step measures it yet: comparing the calibrated file with Tables 1, 3A and 4 is a manual step."
     },
     {
       "id": "uk_stage_spi_employment_shell_fit",
-      "gate": "stage_health",
+      "gate": "uk_stage_occupation_redraw",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "spi_employment_shell",
-        "check": "occupation_redraw",
         "minimum_log_loss_gain": 0.2,
         "calibration_slope_bounds": [
           0.85,
@@ -1313,14 +1252,13 @@
     },
     {
       "id": "uk_stage_aps_occupation_fit",
-      "gate": "stage_health",
+      "gate": "uk_stage_sub_major_draw",
       "phase": "transferred",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
         "stage": "aps_occupation",
-        "check": "sub_major_draw",
         "minimum_log_loss_gain": 0.25,
         "calibration_slope_bounds": [
           0.85,
@@ -1335,7 +1273,7 @@
     },
     {
       "id": "uk_release_input_coverage",
-      "gate": "release_input_coverage",
+      "gate": "uk_release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1343,7 +1281,7 @@
     },
     {
       "id": "uk_degenerate_release_surface",
-      "gate": "degenerate_release_surface",
+      "gate": "uk_degenerate_release_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1353,7 +1291,7 @@
     },
     {
       "id": "uk_zero_weight_strata",
-      "gate": "zero_weight_strata",
+      "gate": "uk_zero_weight_strata",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1382,7 +1320,7 @@
     },
     {
       "id": "uk_weight_ess",
-      "gate": "weight_ess",
+      "gate": "uk_weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1392,7 +1330,7 @@
     },
     {
       "id": "uk_weight_ratio",
-      "gate": "weight_ratio",
+      "gate": "uk_weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1402,7 +1340,7 @@
     },
     {
       "id": "uk_weights_audit",
-      "gate": "weights_audit",
+      "gate": "uk_weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1411,7 +1349,7 @@
     },
     {
       "id": "uk_nonnegative_columns",
-      "gate": "nonnegative_columns",
+      "gate": "uk_nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1419,7 +1357,7 @@
     },
     {
       "id": "uk_uc_capital_coherence",
-      "gate": "column_implication",
+      "gate": "uk_column_implication",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1467,7 +1405,7 @@
     },
     {
       "id": "uk_support",
-      "gate": "support",
+      "gate": "uk_support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1486,7 +1424,7 @@
     },
     {
       "id": "uk_aggregate_admin",
-      "gate": "aggregate_admin",
+      "gate": "uk_aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1508,7 +1446,7 @@
     },
     {
       "id": "uk_export_surface",
-      "gate": "export_surface",
+      "gate": "uk_export_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1578,7 +1516,7 @@
     },
     {
       "id": "uk_take_up_signal",
-      "gate": "take_up_signal",
+      "gate": "uk_take_up_signal",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1589,7 +1527,7 @@
     },
     {
       "id": "uk_brma_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "parameters": {
@@ -1601,7 +1539,7 @@
     },
     {
       "id": "uk_local_authority_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "parameters": {
@@ -1613,7 +1551,7 @@
     },
     {
       "id": "uk_geography_ladder",
-      "gate": "spine_agreement",
+      "gate": "uk_spine_agreement",
       "phase": "transferred",
       "criticality": "release_blocking",
       "population_fact_check": true,
@@ -1622,7 +1560,7 @@
     },
     {
       "id": "uk_ons_household_type_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "assembled",
       "criticality": "release_blocking",
       "parameters": {
@@ -1634,7 +1572,7 @@
     },
     {
       "id": "uk_capital_gains_asset_type_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "parameters": {
@@ -1646,7 +1584,7 @@
     },
     {
       "id": "uk_council_tax_band_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
       "parameters": {
@@ -1695,7 +1633,7 @@
     },
     {
       "id": "uk_uc_deduction_combination_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1707,7 +1645,7 @@
     },
     {
       "id": "uk_student_loan_plan_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1719,7 +1657,7 @@
     },
     {
       "id": "uk_soc2020_major_group_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1731,7 +1669,7 @@
     },
     {
       "id": "uk_soc2020_sub_major_group_enum_domain",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1743,7 +1681,7 @@
     },
     {
       "id": "uk_council_tax_band_domain_terminal",
-      "gate": "enum_domain",
+      "gate": "uk_enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1792,7 +1730,7 @@
     },
     {
       "id": "uk_calibration_reference_coverage",
-      "gate": "calibration_reference_coverage",
+      "gate": "uk_calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1800,7 +1738,7 @@
     },
     {
       "id": "uk_target_surface",
-      "gate": "target_surface",
+      "gate": "uk_target_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1808,7 +1746,7 @@
     },
     {
       "id": "uk_target_fit",
-      "gate": "target_fit",
+      "gate": "uk_target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1819,7 +1757,7 @@
     },
     {
       "id": "uk_universal_credit_coverage",
-      "gate": "named_target_fit",
+      "gate": "uk_named_target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1833,7 +1771,7 @@
     },
     {
       "id": "uk_cgt_projection_entrants",
-      "gate": "cgt_projection_entrants",
+      "gate": "uk_cgt_projection_entrants",
       "phase": "terminal",
       "criticality": "release_blocking",
       "evidence_absent_blocks": true,
@@ -1869,7 +1807,7 @@
     },
     {
       "id": "uk_input_mass_parity",
-      "gate": "input_mass_parity",
+      "gate": "uk_input_mass_parity",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1889,7 +1827,7 @@
     },
     {
       "id": "uk_local_geography_ladder_post_calibration",
-      "gate": "spine_agreement",
+      "gate": "uk_spine_agreement",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {},
@@ -1897,7 +1835,7 @@
     },
     {
       "id": "uk_local_area_support",
-      "gate": "area_support",
+      "gate": "uk_area_support",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1915,7 +1853,7 @@
     },
     {
       "id": "uk_local_target_fit",
-      "gate": "target_fit",
+      "gate": "uk_target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1927,7 +1865,7 @@
     },
     {
       "id": "uk_local_per_family_fit",
-      "gate": "per_family_fit",
+      "gate": "uk_per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1940,7 +1878,7 @@
     },
     {
       "id": "uk_local_weight_ratio",
-      "gate": "weight_ratio",
+      "gate": "uk_weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1950,7 +1888,7 @@
     },
     {
       "id": "uk_local_weight_ess",
-      "gate": "weight_ess",
+      "gate": "uk_weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
       "parameters": {
@@ -1960,7 +1898,7 @@
     },
     {
       "id": "uk_high_value_homes_benchmarks",
-      "gate": "high_value_home_benchmarks",
+      "gate": "uk_high_value_home_benchmarks",
       "phase": "terminal",
       "criticality": "diagnostic",
       "parameters": {
@@ -1971,7 +1909,7 @@
     },
     {
       "id": "uk_high_value_homes_support",
-      "gate": "high_value_home_support",
+      "gate": "uk_high_value_home_support",
       "phase": "terminal",
       "criticality": "diagnostic",
       "parameters": {

@@ -871,8 +871,8 @@ class UKFullGateKernel(KernelBase):
         # test_uk_graph derives it from the gates each declares and the branch
         # of run each takes: this kernel's run, with the manifests,
         # enforcement and source registries it reads and the reports it
-        # encodes; the battery, the gate registry and the shared gates'
-        # evaluators; and what both phases' gates compute through, among it
+        # encodes; the battery, the check registry and the UK bindings it
+        # hands a UK run, and the shared gates' evaluators; and what both phases' gates compute through, among it
         # the release input coverage, the frame surface it reads, the cut's
         # reference surface it requires and the true-source counts it
         # withholds by (reference_surface, receipt_counts; microcosm#1095),
@@ -893,7 +893,7 @@ class UKFullGateKernel(KernelBase):
         import microcosm.graph.canonical as canonical_encoder
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, stage_evidence
+        from .. import check_registry, gate_battery, gates, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
@@ -923,6 +923,7 @@ class UKFullGateKernel(KernelBase):
                         sys.modules[__name__],
                         gate_battery,
                         gates,
+                        check_registry,
                         battery_bindings,
                         full_gates,
                         terminal_gates,
@@ -968,13 +969,14 @@ class UKFullGateKernel(KernelBase):
                 f"phase only, not {phase!r}."
             )
 
+        from ..check_registry import check_bindings
         from ..gate_battery import (
             EvidenceContext,
             evaluate_phase,
             gate_phase_report_payload,
         )
         from ..stage_evidence import encode_stage_evidence
-        from .battery_bindings import UK_GATE_REGISTRY, uk_area_support_below_floor
+        from .battery_bindings import uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
             uk_full_gate_manifest,
@@ -1188,7 +1190,10 @@ class UKFullGateKernel(KernelBase):
         else:
             raise ValueError(f"Unknown full gate phase {phase!r}.")
         report = evaluate_phase(
-            gates, phase=phase, context=evidence, registry=UK_GATE_REGISTRY
+            gates,
+            phase=phase,
+            context=evidence,
+            registry=check_bindings("uk"),
         )
         payload = {
             "schema_version": 1,
