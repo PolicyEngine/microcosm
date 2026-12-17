@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
+import json
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -105,6 +108,77 @@ class TestPassRule:
         assert gate.passed is passes
         if not passes:
             assert "outside +/-2%" in gate.failures[0]
+
+    @pytest.mark.parametrize(
+        "weights",
+        [
+            pytest.param([64.8, 8.3, 8.3, 8.3, 8.3], id="lower-98"),
+            pytest.param([69.2, 8.2, 8.2, 8.2, 8.2], id="upper-102"),
+        ],
+    )
+    def test_endpoint_counts_pass_in_every_row_order(self, weights) -> None:
+        # Both weight lists sum to exactly 98 and 102, but a running sum over
+        # one of their orders rounds just past the endpoint (review of #1892,
+        # round 2).
+        for order in sorted(set(itertools.permutations(weights))):
+            gate = us_infant_support_signal_gate(
+                _us_frame(list(order), infants=len(order)),
+                target_registry=[_age_target(100.0)],
+            )
+            assert gate.passed, (order, gate.failures)
+            assert gate.details["weighted_age_0_persons"] == math.fsum(weights)
+
+
+class TestExtremeWeights:
+    def test_a_finite_total_near_float_range_is_measured(self) -> None:
+        gate = us_infant_support_signal_gate(_us_frame([5e307] * 3, infants=3))
+
+        assert gate.passed, gate.failures
+        assert gate.details["age_0_effective_sample_size"] == pytest.approx(3.0)
+        assert gate.details["age_0_records_holding_half_weight"] == 2
+        json.dumps(gate.details, allow_nan=False)
+
+    @pytest.mark.parametrize(
+        ("weights", "ess"),
+        [
+            pytest.param([1e155], 1.0, id="squares-overflow"),
+            pytest.param([1e-170, 1e-170], 2.0, id="squares-underflow"),
+        ],
+    )
+    def test_the_ess_does_not_depend_on_the_weights_scale(self, weights, ess) -> None:
+        gate = us_infant_support_signal_gate(
+            _us_frame(weights, infants=len(weights)),
+            starting_frame=_us_frame(weights, infants=len(weights)),
+        )
+
+        assert gate.passed, gate.failures
+        assert gate.details["age_0_effective_sample_size"] == pytest.approx(ess)
+        assert gate.details["age_0_effective_sample_size_ratio"] == pytest.approx(1.0)
+        json.dumps(gate.details, allow_nan=False)
+
+    def test_a_total_past_float_range_fails_structurally(self) -> None:
+        gate = us_infant_support_signal_gate(_us_frame([1e308, 1e308], infants=2))
+
+        assert not gate.passed
+        assert "past float range" in gate.failures[0]
+        assert gate.details == {"structural_error": gate.failures[0]}
+
+    @pytest.mark.parametrize("value", [math.inf, math.nan])
+    def test_a_non_finite_target_value_never_reaches_the_gate(self, value) -> None:
+        # The gate divides by the target's value; TargetSpec refuses a
+        # non-finite one when it is built, so none can reach the gate.
+        with pytest.raises(ValueError, match="value must be finite"):
+            _age_target(value)
+
+    def test_a_ratio_past_float_range_is_undefined(self) -> None:
+        gate = us_infant_support_signal_gate(
+            _us_frame([1e300], infants=1), target_registry=[_age_target(1e-300)]
+        )
+
+        assert not gate.passed
+        assert gate.details["age_0_target"]["ratio"] is None
+        assert "ratio is undefined" in gate.failures[0]
+        json.dumps(gate.details, allow_nan=False)
 
     @pytest.mark.parametrize("infants", [0, 2], ids=["no-infants", "zero-weights"])
     @pytest.mark.parametrize("with_target", [False, True])

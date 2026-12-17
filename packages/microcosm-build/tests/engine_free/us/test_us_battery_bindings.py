@@ -19,6 +19,8 @@ import inspect
 import json
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord
@@ -54,6 +56,8 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_gate,
     shadow_value,
 )
+from microcosm.calibrate.registry import TargetRegistry, TargetSpec
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
@@ -567,6 +571,107 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes_both_verdicts(
     assert outcome.result.failures == ()
     assert tool["_legacy_district_ess_verdict"](entry).failures == ()
     # Differences include the shadow's own errors, such as a refused result.
+    assert shadow.differences() == ()
+
+
+def _infant_frame(household_weights: list[float], *, infants: int) -> Frame:
+    """One adult per household, and one infant in each of the first ``infants``."""
+
+    ids = np.arange(1, len(household_weights) + 1, dtype="int64")
+    person = pd.concat(
+        [
+            pd.DataFrame({"person_household_id": ids, "age": 35.0}),
+            pd.DataFrame({"person_household_id": ids[:infants], "age": 0.0}),
+        ],
+        ignore_index=True,
+    )
+    person["person_id"] = np.arange(1, len(person) + 1, dtype="int64")
+    for offset, entity in enumerate(("tax_unit", "spm_unit", "family"), start=1):
+        person[f"person_{entity}_id"] = person["person_household_id"] + offset * 100_000
+    person["person_marital_unit_id"] = person["person_id"] + 400_000
+    tables = {
+        "person": person,
+        "household": pd.DataFrame({"household_id": ids}),
+        "tax_unit": pd.DataFrame({"tax_unit_id": ids + 100_000}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": ids + 200_000}),
+        "family": pd.DataFrame({"family_id": ids + 300_000}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": person["person_id"].to_numpy() + 400_000}
+        ),
+    }
+    weights = Weights(
+        values=np.asarray(household_weights, dtype=np.float64),
+        kind=WeightKind.CALIBRATED,
+    )
+    return Frame(tables, US_SCHEMA, {"household": weights})
+
+
+def _age_0_target(value: float, period: int) -> TargetSpec:
+    name = f"census_pep.cy{period}.national_resident_population_age.age_0.population"
+    return TargetSpec(
+        name=name,
+        entity="household",
+        value=value,
+        measure=name,
+        period=period,
+        source="Census PEP, synthetic",
+        family="census_population",
+        metadata={
+            "materializer": "population_age",
+            "target_role": "population_age",
+            "geography_scope": "national",
+            "age_lower_bound": "0",
+            "age_upper_bound": "1",
+        },
+    )
+
+
+@pytest.mark.parametrize("period", [2023, 2024])
+def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> None:
+    # The binding maps the registry, the base frame and the period onto the
+    # gate. A mixed-year registry needs the period, and the starting ESS
+    # comes from the base frame, so the battery's verdict and details match a
+    # direct call only when every argument arrives (review of #1892, round 2).
+    tool = vars(load_us_gate_tool("us_national"))
+    shadow = _shadow(tmp_path, "us_national")
+    registry = TargetRegistry(
+        [_age_0_target(90.0, 2023), _age_0_target(100.0, 2024)], country="us"
+    )
+    export = _infant_frame([100.0], infants=1)
+    base = _infant_frame([50.0, 50.0], infants=2)
+
+    def direct() -> GateResult:
+        return tool["us_infant_support_signal_gate"](
+            export, target_registry=registry, starting_frame=base, period=period
+        )
+
+    with active_gate_shadow(shadow):
+        result = shadow_gate(
+            "us_national_infant_support",
+            direct,
+            EvidenceContext(
+                frame=export,
+                artifacts={
+                    "target_registry": registry,
+                    "base_frame": base,
+                    "period": period,
+                },
+            ),
+        )
+    expected = direct()
+    assert result.passed is (period == 2024)
+    assert (result.passed, result.failures) == (expected.passed, expected.failures)
+    assert result.details["age_0_target"]["value"] == (
+        90.0 if period == 2023 else 100.0
+    )
+    assert result.details["starting_age_0_effective_sample_size"] == 2.0
+    outcome = shadow.outcome("us_national_infant_support")
+    assert outcome is not None
+    assert outcome.status is (
+        GateStatus.PASSED if period == 2024 else GateStatus.FAILED
+    )
+    assert outcome.result.failures == expected.failures
+    assert outcome.result.details == expected.details
     assert shadow.differences() == ()
 
 

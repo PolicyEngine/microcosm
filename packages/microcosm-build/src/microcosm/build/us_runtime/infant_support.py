@@ -173,11 +173,16 @@ def _records_holding_half(weights: np.ndarray) -> int:
     cumulative = np.cumsum(descending)
     k = int(np.searchsorted(cumulative, total / 2.0, side="left")) + 1
 
-    # The cumulative sum can round either way at half. Sum the difference
-    # once so that an exact tie counts, even for fractional weights.
+    # The cumulative sum can round either way at half. Sum the prefix less
+    # the rest exactly, so that an exact tie counts, even for fractional
+    # weights; no partial sum exceeds the (finite) total.
     def holds_half(count: int) -> bool:
         return (
-            math.fsum([2 * w for w in descending[:count]] + [-w for w in weights]) >= 0
+            math.fsum(
+                [float(w) for w in descending[:count]]
+                + [-float(w) for w in descending[count:]]
+            )
+            >= 0
         )
 
     while k > 1 and holds_half(k - 1):
@@ -185,6 +190,20 @@ def _records_holding_half(weights: np.ndarray) -> int:
     while not holds_half(k):
         k += 1
     return k
+
+
+def _effective_sample_size(weights: np.ndarray) -> float:
+    """Kish ESS, rescaled when the squares overflow or underflow.
+
+    The ESS does not depend on the weights' scale, so dividing by the largest
+    weight gives the same figure without a non-finite or zero intermediate.
+    """
+
+    ess = effective_sample_size(weights)
+    peak = float(weights.max()) if weights.size else 0.0
+    if peak > 0.0 and not (math.isfinite(ess) and ess > 0.0):
+        ess = effective_sample_size(weights / peak)
+    return ess
 
 
 def _infant_mask(age: np.ndarray) -> np.ndarray:
@@ -236,8 +255,8 @@ def us_infant_support_measurement(
         (or its absence) with the count's tolerance, and the ESS figures.
 
     Raises:
-        ValueError: On misaligned arrays, missing ages, or negative or
-            non-finite weights.
+        ValueError: On misaligned arrays, missing ages, negative or
+            non-finite weights, or age-0 weights that sum past float range.
     """
 
     ages = _checked_age(age, "the export frame")
@@ -253,8 +272,15 @@ def us_infant_support_measurement(
     )
     infant = _infant_mask(ages)
     infant_weights = person_weights[infant]
-    ess = effective_sample_size(infant_weights)
-    weighted = float(infant_weights.sum())
+    ess = _effective_sample_size(infant_weights)
+    # An exact sum: a running sum's rounding could move a count that sits on
+    # a tolerance endpoint across it, depending on the person-row order.
+    try:
+        weighted = math.fsum(float(w) for w in infant_weights)
+    except OverflowError:
+        weighted = math.inf
+    if not math.isfinite(weighted):
+        raise ValueError("the export frame's age-0 weights sum past float range.")
 
     starting: dict[str, object]
     if starting_age is None or start_weights is None:
@@ -270,7 +296,7 @@ def us_infant_support_measurement(
                 f"{start_weights.shape} starting weights do not align with "
                 f"{start_ages.shape} starting ages."
             )
-        starting_ess = effective_sample_size(start_weights[_infant_mask(start_ages)])
+        starting_ess = _effective_sample_size(start_weights[_infant_mask(start_ages)])
         starting = {
             "starting_weights": "present",
             "starting_age_0_effective_sample_size": starting_ess,
@@ -286,8 +312,11 @@ def us_infant_support_measurement(
             "relative_tolerance": _AGE_0_TARGET_RELATIVE_TOLERANCE,
         }
     else:
+        # TargetSpec guarantees a finite value.
         value = float(age_0_target.value)
         ratio = weighted / value if value > 0.0 else None
+        if ratio is not None and not math.isfinite(ratio):
+            ratio = None
         target = {
             "status": "present",
             "name": str(age_0_target.name),
