@@ -517,8 +517,17 @@ T5-ph and use neither flag.
 T10p-3 (tier 2, opt-in, post hoc, Fable's last allowed design on this route)
 keeps T10p-2's per-group miss and bound. Among the cuts that stay inside that
 bound, it takes the one that brings the national band count miss nearer zero.
-Pre-registration: `tier2-T10p3-preregistration.md`. If a line misses at stage
-0, the headcount-only route is closed. Result: pending.
+Pre-registration: `tier2-T10p3-preregistration.md`. T10p-3 passes, labelled
+post hoc (third design, written after T10p failed L3 and T10p-2 failed L2). On
+three thinned builds every line holds: national size bands (L2) 0.9991 to
+0.9994, the worst industry-group cell (L3) at most 1.01 row weights, and the
+policyengine-uk check matches. Private firms with paybill above turnover fall
+from 29% to 12%, and at 250-999 staff from about 97% to 11-15%. It does not fix
+the 1,000+ firms: about 78% still have paybill above turnover, because turnover
+stops at the £50m top band. Its costs: London's share of private staff rises
+from 18-20% to 22-23%, other regions swing by seed, the 1,000+ rows halve,
+company profits fall by £7.7-8.3bn and the R&D credit roughly doubles. It stays
+opt-in, and later steps start from T5-ph.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
