@@ -609,6 +609,64 @@ def test_an_incomplete_folder_is_refused(
         _report(review, folder, feed)
 
 
+def _certified_layout(folder: Path, root: Path) -> tuple[Path, Path]:
+    """A certified build not yet published: its manifests in
+    ``releases/<release>/`` and its H5 in ``artifacts/``, as the national
+    build's certification leaves them before the publish command runs."""
+
+    release_dir = root / "releases" / _RELEASE
+    release_dir.parent.mkdir(parents=True)
+    folder.rename(release_dir)
+    artifacts = root / "artifacts"
+    artifacts.mkdir()
+    h5 = (release_dir / _H5).rename(artifacts / _H5)
+    return release_dir, h5
+
+
+def test_an_h5_in_the_artifact_root_is_read_where_h5_names_it(
+    review, folder, feed, tmp_path, capsys
+) -> None:
+    beside = _report(review, folder, feed)
+    release_dir, h5 = _certified_layout(folder, tmp_path / "release-out" / _BUILD)
+
+    with pytest.raises(review.LineageReviewError, match="which --h5 names"):
+        _report(review, release_dir, feed)
+
+    report = _report(review, release_dir, feed, h5=h5)
+    assert report["donor"]["h5"]["path"] == str(h5)
+    assert report["donor"]["h5"]["sha256"] == beside["donor"]["h5"]["sha256"]
+    assert report["limitations"] == beside["limitations"]
+
+    path, sha256 = feed
+    status = review.main(
+        [
+            "--release-dir",
+            str(release_dir),
+            "--h5",
+            str(h5),
+            "--feed",
+            str(path),
+            "--feed-sha256",
+            sha256,
+        ]
+    )
+    assert status == 0
+    assert "REVIEWED_DONOR_LINEAGES entry" not in capsys.readouterr().out
+
+
+def test_an_h5_named_by_h5_must_be_the_one_the_manifests_record(
+    review, folder, feed, tmp_path
+) -> None:
+    release_dir, h5 = _certified_layout(folder, tmp_path / "release-out" / _BUILD)
+    other = tmp_path / "base_populace_us_2024_puf_support.h5"
+    other.write_bytes(h5.read_bytes() + b"\0")
+
+    with pytest.raises(review.LineageReviewError, match="the manifests record"):
+        _report(review, release_dir, feed, h5=other)
+    with pytest.raises(review.LineageReviewError, match="is not a file"):
+        _report(review, release_dir, feed, h5=tmp_path / "nowhere.h5")
+
+
 def test_a_missing_person_column_is_named(review, tmp_path, feed) -> None:
     folder = _write_folder(
         tmp_path / "short", people=_people().drop(columns=["tip_income"])

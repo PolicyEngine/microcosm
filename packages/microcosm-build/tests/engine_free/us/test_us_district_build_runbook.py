@@ -48,6 +48,12 @@ _DEFAULT_RULINGS = {
     "MICROCOSM_LOCAL_MATERIALIZE_WORKERS": "3",
 }
 _RECORD_SEPARATOR = "\x1e"
+#: Where the inputs block puts the national donor, under the shell's root:
+#: certification leaves the manifests and the SNAP take-up report in the
+#: release's folder and the H5 in the artifact root, until publication.
+_NATIONAL_OUT = Path("national-build/release-out/BUILD_ID")
+_DONOR_DIR = _NATIONAL_OUT / "releases/microcosm-us-2024-national"
+_DONOR_H5 = _NATIONAL_OUT / "artifacts/microcosm_us_2024.h5"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("bash") is None, reason="the runbook's blocks run under bash"
@@ -89,7 +95,8 @@ class _Shell:
     ``uv run --no-sync python -c ...`` runs the code on this interpreter;
     every other ``uv run`` is recorded and not run, and exits 3 for the stage
     named in ``failing_stage``. ``/usr/bin/time -l`` is dropped: it would
-    start the real ``uv``, not the recorder.
+    start the real ``uv``, not the recorder. ``caffeinate`` drops its flags
+    and runs its command, as macOS's does while it holds the Mac awake.
     """
 
     def __init__(self, tmp_path: Path) -> None:
@@ -109,6 +116,7 @@ uv() {{
   printf '%s\\0' "$@" >> "{self.record}"; printf '\\036' >> "{self.record}"
   case " $* " in *" --stage $FAILING_STAGE "*) return 3;; esac
 }}
+caffeinate() {{ shift; "$@"; }}
 git() {{ printf '%s' "$GIT_STATUS"; }}
 """
 
@@ -192,6 +200,30 @@ def test_the_feed_digest_is_read_from_the_checkouts_pin(shell):
     assert (shell.root / "district-build").is_dir()
 
 
+def test_the_feed_command_builds_the_feed_the_inputs_name(shell):
+    # The national of 17 December read the feed from before microcosm#2036,
+    # so the district build builds its own, as the national's was built.
+    feed_tool = _load(
+        _REPOSITORY / "tools" / "build_us_chronicle_feed.py",
+        "runbook_build_us_chronicle_feed",
+    )
+    result = shell.run(_inputs(), _block("build_us_chronicle_feed.py"))
+    assert result.returncode == 0, result.stderr
+    (command,) = shell.recorded()
+    assert command[0] == "tools/build_us_chronicle_feed.py"
+    args = feed_tool._parse_args(command[1:])
+    assert args.chronicle_root == shell.root / "chronicle"
+    assert args.chronicle_command == "uv run --frozen --python 3.13 chronicle"
+    assert args.out == shell.root / "district-feed"
+    assert args.skip_artifact is True
+    # A rebuild into an existing folder needs --replace; the runbook never
+    # passes it, and the checkout's own scope file decides the rows.
+    assert args.replace is False
+    assert args.scope is None
+    printed = shell.run(_inputs(), extra='printf "%s" "$FEED"')
+    assert Path(printed.stdout) == args.out / "consumer_facts.jsonl"
+
+
 def test_the_donor_reviews_folder_is_outside_the_run_folder(shell):
     # Section 8 collects every JSON under $RUN. The donor review's JSON files
     # stay under the H5's access rules, so the inputs put them elsewhere.
@@ -262,14 +294,18 @@ def test_the_review_commands_parse_with_the_review_tool(shell):
     assert figures[0] == entry[0] == "tools/review_us_national_donor_lineage.py"
 
     args = review._parse_args(figures[1:])
-    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
-    assert Path(args.release_dir) == donor
-    assert Path(args.feed).name == "consumer_facts.jsonl"
+    assert Path(args.release_dir) == shell.root / _DONOR_DIR
+    # The certified build's H5 is not beside its manifests: both commands
+    # name it in the artifact root.
+    assert Path(args.h5) == shell.root / _DONOR_H5
+    assert Path(args.feed) == shell.root / "district-feed/consumer_facts.jsonl"
     review_folder = shell.root / "district-donor-review"
     assert Path(args.out) == review_folder / "donor_lineage_review.json"
     assert not args.holds
 
     args = review._parse_args(entry[1:])
+    assert Path(args.release_dir) == shell.root / _DONOR_DIR
+    assert Path(args.h5) == shell.root / _DONOR_H5
     assert set(args.holds) <= set(review.LIMITATIONS)
     assert len(args.holds) == 2
     assert Path(args.out) == review_folder / "donor_lineage_rulings.json"
@@ -284,10 +320,10 @@ def test_the_social_security_check_command_parses(shell, capsys):
     assert result.returncode == 0, result.stderr
     (command,) = shell.recorded()
     assert command[0] == "tools/check_us_donor_social_security.py"
-    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
     out = shell.root / "district-donor-review/donor_social_security_check.json"
+    # The label is the build ID, the name of the national's release-out folder.
     assert command[1:] == [
-        str(donor / "microcosm_us_2024.h5"),
+        str(shell.root / _DONOR_H5),
         "--label",
         "BUILD_ID",
         "--out",
@@ -317,9 +353,10 @@ def test_the_staging_command_parses_at_a_share_of_0_8(shell, staging_tool):
     run = shell.root / "district-build"
     assert args.out_h5 == run / "acs_multispine_staging.h5"
     assert args.summary == run / "acs_multispine_staging.summary.json"
-    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
-    assert args.base_h5 == donor / "microcosm_us_2024.h5"
-    assert args.donor_release_manifest == donor / "release_manifest.json"
+    assert args.base_h5 == shell.root / _DONOR_H5
+    assert (
+        args.donor_release_manifest == shell.root / _DONOR_DIR / "release_manifest.json"
+    )
     assert args.location_rule == "legacy"
     assert (args.seed, args.geography_seed, args.period) == (0, 0, 2024)
     # Nothing a diagnostic run would pass.
@@ -512,9 +549,12 @@ def test_the_release_stages_run_in_order_in_district_mode(shell, release_tool):
     assert re.fullmatch(r"[0-9a-f]{64}", materialize.feed_sha256)
     assert materialize.sample_fraction == 1.0
     assert package.out == run / "release"
-    # Only materialize reads the national's SNAP take-up report.
-    donor = shell.root / "releases/microcosm-us-2024-national/BUILD_ID"
-    assert materialize.donor_snap_take_up == donor / "us_snap_state_take_up.json"
+    # Only materialize reads the national's SNAP take-up report, which
+    # certification writes beside the manifests.
+    assert (
+        materialize.donor_snap_take_up
+        == shell.root / _DONOR_DIR / "us_snap_state_take_up.json"
+    )
     assert all(args.donor_snap_take_up is None for args in parsed[1:])
 
 
@@ -588,6 +628,28 @@ def test_a_stage_that_fails_stops_the_later_stages(shell, failing):
     )
 
 
+def test_the_long_commands_keep_the_mac_awake():
+    # R1 and every R2 stage run for hours; the Mac must not sleep under them.
+    timed = "caffeinate -ims /usr/bin/time -l uv run --no-sync python tools/"
+    assert timed + "build_us_acs_multispine_base.py" in _block(
+        "build_us_acs_multispine_base.py"
+    )
+    assert timed + "build_us_acs_local_release.py" in _block("r2() {")
+
+
+@pytest.mark.skipif(
+    shutil.which("caffeinate") is None, reason="caffeinate is macOS's own command"
+)
+def test_caffeinate_passes_on_the_commands_exit_status():
+    # The stages are chained with && and piped with pipefail: a stage that
+    # fails under caffeinate must still stop the later ones.
+    result = subprocess.run(
+        ["bash", "-c", "set -o pipefail; caffeinate -ims sh -c 'exit 3' | cat"],
+        check=False,
+    )
+    assert result.returncode == 3
+
+
 def test_materialize_and_the_later_stages_are_separate_commands():
     # The donor's lineage entry may come into the checkout between the two,
     # and calibrate refuses a checkout that moves while it runs.
@@ -608,13 +670,15 @@ def test_the_materialize_worker_setting_is_one_the_tool_reads():
     )
 
     assert LOCAL_MATERIALIZE_WORKERS_VARIABLE in _DEFAULT_RULINGS
+    # The runbook's own chunk of households.
+    assert "--hh-chunk 20000" in _block("r2() {")
     gib = 2**30
     plans = {
         setting: plan_local_materialize_workers(
             {LOCAL_MATERIALIZE_WORKERS_VARIABLE: setting},
             total_memory_bytes=128 * gib,
             usable_cores=16,
-            batch_size=5000,
+            batch_size=20000,
         )
         for setting in ("3", "auto", "serial")
     }

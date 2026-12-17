@@ -19,7 +19,9 @@ The district build differs from the County Files build in five ways:
 - Ten settings are María's calls (section 3). The commands refuse to start
   while one is not filled in.
 
-The commands were checked against `main` at `7b5d0f9f33` (16 December 2026).
+The commands were checked against `main` at `add0b7504f` (17 December 2026),
+and the donor's paths against the national that certification left on the
+build laptop on 17 December.
 `packages/microcosm-build/tests/engine_free/us/test_us_district_build_runbook.py`
 reads this file and parses each command with the tool's own parser, so a flag
 that a later commit removes fails that test.
@@ -39,7 +41,8 @@ that a later commit removes fails that test.
   change: the County Files runbook puts them between about 16 minutes and
   about 4.5 hours.
 - CPU and power: start every step from a Terminal, on mains power with the
-  lid open, and under `caffeinate -ims`. On 5 December qa stopped when the
+  lid open. R1's command and each R2 stage run under `caffeinate -ims`, so
+  the Mac does not sleep while they run. On 5 December qa stopped when the
   battery ran out and had to start again. `ps -o pri,%cpu -p <pid>` shows a
   PRI of about 31 and several hundred percent while R1 draws; a PRI of 4 is
   macOS's background band, so stop the step and start it again from a
@@ -50,7 +53,10 @@ that a later commit removes fails that test.
   `$RUN` and every log live. R2 records the commit, and package refuses a
   dirty tree (an untracked file counts) and a calibrated file another commit
   wrote. Run `uv sync --python 3.14 --all-packages --locked --extra us` there
-  (policyengine-us 2.180.7), then `uv run --no-sync` for every command.
+  (policyengine-us 2.180.7), then `uv run --no-sync` for every command, each
+  from the checkout's root. If the checkout moves to a later commit, run the
+  same `uv sync` line again, never a bare `uv sync`, which strips the
+  environment of the workspace packages and the US extra.
 - Shell: start from a shell with no `PYTHONPATH`, `PYTHONHOME`,
   `PYTHONSTARTUP` or `UV_PROJECT_ENVIRONMENT` set.
 
@@ -60,12 +66,14 @@ that a later commit removes fails that test.
 export RUN=/abs/path/district-build
 export DONOR_REVIEW=/abs/path/district-donor-review
 export ACS_INPUTS=/abs/path/acs-pums-archives
-export DONOR_DIR=/abs/path/releases/microcosm-us-2024-national/BUILD_ID
-export DONOR_H5="$DONOR_DIR/microcosm_us_2024.h5"
+export NATIONAL_OUT=/abs/path/national-build/release-out/BUILD_ID
+export DONOR_DIR="$NATIONAL_OUT/releases/microcosm-us-2024-national"
+export DONOR_H5="$NATIONAL_OUT/artifacts/microcosm_us_2024.h5"
 export DONOR_MANIFEST="$DONOR_DIR/release_manifest.json"
 export DONOR_SNAP_TAKE_UP="$DONOR_DIR/us_snap_state_take_up.json"
 export LADDER=/abs/path/us_puma_ladder_2020.npz
-export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
+export CHRONICLE=/abs/path/chronicle
+export FEED=/abs/path/district-feed/consumer_facts.jsonl
 export FEED_SHA256=$(uv run --no-sync python -c 'import json; print(json.load(open("packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json"))["facts_sha256"])')
 export PYTHONUNBUFFERED=1
 mkdir -p "$RUN/logs" "$DONOR_REVIEW"
@@ -73,11 +81,11 @@ mkdir -p "$RUN/logs" "$DONOR_REVIEW"
 
 | Input | Read by | SHA-256 | Bytes | Where it comes from |
 | --- | --- | --- | --- | --- |
-| National build H5, `microcosm_us_2024.h5` | R1, the lineage review | the one microdata artifact of `release_manifest.json` | | the national build's folder, `releases/microcosm-us-2024-national/<build>/` |
-| Its `release_manifest.json`, `build_manifest.json` and `calibration_diagnostics.json` | R1 (the release manifest), the lineage review (all three) | | | the same folder |
+| National build H5, `microcosm_us_2024.h5` | R1, the lineage review, the Social Security check | the one microdata artifact of `release_manifest.json` | | `$NATIONAL_OUT/artifacts/` |
+| Its `release_manifest.json`, `build_manifest.json` and `calibration_diagnostics.json` | R1 (the release manifest), the lineage review (all three) | | | `$NATIONAL_OUT/releases/microcosm-us-2024-national/` |
 | Its `us_snap_state_take_up.json`, the national's SNAP take-up report | R2 materialize | materialize records it | | the same folder, where certification writes it |
 | PUMA ladder, `us_puma_ladder_2020.npz` (119th Congress plan, 436 districts) | R1, R2 | `39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8` | 446,791 | `policyengine/populace-us-staging`, `inputs/us-puma-ladder/39a2ab2a/` |
-| Chronicle feed, `consumer_facts.jsonl` | R2 materialize, the lineage review | the checkout's pin (`$FEED_SHA256`) | | built offline, below |
+| Chronicle feed, `consumer_facts.jsonl` | R2 materialize, the lineage review | the checkout's pin (`$FEED_SHA256`) | | built offline in the checkout, below |
 | ACS PUMS 2024 1-year, `csv_hus.zip` | R1 | `8281008e53de98f0ef81e7a2ee5a8725991dda1ecfd2713ead73246425e515d0` | 251,500,587 | R1 fetches it into `$ACS_INPUTS/<sha256>/` |
 | ACS PUMS 2024 1-year, `csv_pus.zip` | R1 | `afdc6d90c6e2f0bab365ed32d95ba4c4d8ac651162f46ac7861295b2dc469894` | 602,847,146 | R1 fetches it into `$ACS_INPUTS/<sha256>/` |
 | SIPP 2023, `pu2023.csv` | R1: SSI disability criteria, voluntary filing | `5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2` | 3,726,010,471 | R1's cache, or `--sipp-donor` |
@@ -86,9 +94,21 @@ mkdir -p "$RUN/logs" "$DONOR_REVIEW"
 | SCF 2022 summary extract, `rscfp2022.dta` | R1: car loans | `ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a` | 34,487,960 | R1's cache, or `--scf-summary-extract` |
 | SCF 2022 full extract, `p22i6.dta` | R1: car loans | `61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a` | 236,952,250 | R1's cache, or `--scf-full-extract` |
 
-- The lines carry no comments, so the block pastes into zsh as it is.
-  `$RUN`, `$DONOR_REVIEW` and `$ACS_INPUTS` are folders outside the
-  checkout, and `$DONOR_DIR` is the national build's folder.
+- The lines carry no comments, so the block pastes into zsh as it is. Paste
+  it in the checkout's root, where `$FEED_SHA256` reads the pin, and again in
+  each new Terminal. `$RUN`, `$DONOR_REVIEW` and `$ACS_INPUTS` are folders
+  outside the checkout.
+- `$NATIONAL_OUT` is the national build's `release-out/<build ID>` folder in
+  its run folder. Certification leaves the build's manifests and its SNAP
+  take-up report in `releases/microcosm-us-2024-national/` there
+  (`$DONOR_DIR`, the `release_dir` of the national's `ROUTE_A_DONE.json`)
+  and the H5 in `artifacts/` (its `artifact_root`), until the publish
+  command uploads them into one build folder. For a published build
+  downloaded from the Hub, set `DONOR_DIR` to its build folder and
+  `DONOR_H5` to the H5 in it.
+- `$CHRONICLE` is a clean Chronicle checkout at
+  `00151520f356529d93725ccda1167d9fa2cb6454`, the one the national's feed
+  was built from.
 - `$DONOR_REVIEW` holds the JSON files of the donor's review (section 4).
   A small cell in one of them can reveal a single record's weight, so they
   stay under the same access rules as the H5. That is why they are outside
@@ -102,18 +122,6 @@ mkdir -p "$RUN/logs" "$DONOR_REVIEW"
   stage measured, and records the file's SHA-256 (microcosm#1712). In its
   first minutes it refuses a command without the file and a file without
   the record. A national built before `b225af4479` has no such record.
-- The feed is the pin of the build commit, which `$FEED_SHA256` reads from
-  the checkout. On `main` at `7b5d0f9f33` it is `0211cf41…7fc0`: 82,695
-  rows, 363,355,411 bytes (microcosm#2036). Before that PR it was
-  `6742db93…e5b5`: 64,347 rows, 276,426,680 bytes. Both are built from the
-  same Chronicle commit, `00151520f356529d93725ccda1167d9fa2cb6454`, with
-  `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
-  <a clean Chronicle checkout at 00151520> --out <dir> --skip-artifact`
-  ([the re-pin guide](us-chronicle-feed-repin.md)), run in the build
-  checkout, whose scope file decides the rows. A national built at a commit
-  without microcosm#2036 was calibrated on the earlier of the two, so its
-  feed file is not this one: build the feed again in the build checkout.
-  Materialize refuses a feed whose bytes are not the pin's.
 - R1 reads each donor file from its cache under `~/.cache/microcosm`,
   fetches a missing one on first use, and checks every digest before it
   fetches the ACS archives. The national build reads the same donor files
@@ -122,6 +130,27 @@ mkdir -p "$RUN/logs" "$DONOR_REVIEW"
   checkout but its git-ignored `inputs/` folder makes the tree dirty, and
   R2's clean-tree checks and package then refuse.
 - The district build reads no county facts file.
+
+**The feed.** It is the pin of the build commit, which `$FEED_SHA256` reads
+from the checkout. On `main` at `add0b7504f` it is `0211cf41…7fc0`: 82,695
+rows, 363,355,411 bytes (microcosm#2036). Before that PR it was
+`6742db93…e5b5`: 64,347 rows, 276,426,680 bytes. Both are built from the same
+Chronicle commit, and the build checkout's scope file decides the rows
+([the re-pin guide](us-chronicle-feed-repin.md)). A national built at a
+commit without microcosm#2036, as the national of 17 December was, read the
+earlier feed, so its feed file is not this one. Build the feed once, offline,
+in the build checkout and before section 4. The folder of `$FEED` must not
+exist yet. `--python 3.13` runs Chronicle as the national's feed was built:
+
+```bash
+uv run --no-sync python tools/build_us_chronicle_feed.py \
+  --chronicle-root "$CHRONICLE" --chronicle-command "uv run --frozen --python 3.13 chronicle" \
+  --out "$(dirname "$FEED")" --skip-artifact
+```
+
+It writes `$FEED`. The lineage review refuses, within a minute, a feed whose
+bytes are not the pin's, and so does materialize in its first minutes. Only
+materialize reads it, so keep it until materialize has ended.
 
 ## 3. Settings that are María's calls
 
@@ -150,7 +179,7 @@ settled() { if env | grep -q '=MARIA_TO_SET$'; then env | grep '=MARIA_TO_SET$';
 
 | | Setting | Variable and values | Measured | María, 16 December |
 | --- | --- | --- | --- | --- |
-| M1 | The build commit, and with it the feed and the district target set | No variable: the checkout. A commit of `main` at or after `7b5d0f9f33`, which these commands need: R2 takes `--donor-snap-take-up` from there on. It holds microcosm#2036, with which `state_cd` compiles 41,681 targets with the default families (26,489 before it). That PR scores the district rows with a recorded concept gap without training them, compiles ten more district measures, the AGI classes from $100,000 up, the returns with itemized deductions and 7,848 ACS district age bands, and takes each district's population row from the sum of its ACS 2024 age bands | The three target sets solved gave the same ESS within 2%. Training the district rows the rule allows took them from 29.8% to 91.2% within 10%. No solve has run on the 41,681 rows | microcosm#2036 merged on 16 December, as she expected. The commit is still to name |
+| M1 | The build commit, and with it the feed and the district target set | No variable: the checkout. A commit at or after `main`'s `7b5d0f9f33`, from which R2 takes `--donor-snap-take-up`, that holds this runbook and its review script (microcosm#2164) and, by the time calibrate starts, the donor's lineage entry (section 4). It holds microcosm#2036, with which `state_cd` compiles 41,681 targets with the default families (26,489 before it). That PR scores the district rows with a recorded concept gap without training them, compiles ten more district measures, the AGI classes from $100,000 up, the returns with itemized deductions and 7,848 ACS district age bands, and takes each district's population row from the sum of its ACS 2024 age bands | The three target sets solved gave the same ESS within 2%. Training the district rows the rule allows took them from 29.8% to 91.2% within 10%. No solve has run on the 41,681 rows | microcosm#2036 merged on 16 December, as she expected. The commit is still to name |
 | M2 | Families in the fit | `R2_FAMILIES`: `snap,medicaid,soi,age,aca` (the default) or `snap,medicaid,soi,age,aca,ssa`, which adds 51 SSI recipient counts and 51 payment totals. In `state_cd`, `age` brings the ACS district age bands with the state age groups. `R2_SSA_MULTIPLIER`: empty for none, or a number, and only with `ssa` in `R2_FAMILIES` | Not measurable on the 5 December files: they hold no `age`, `aca` or `ssa` row. Without `ssa` no row holds SSI in the fit (microcosm#1973). The County Files run `ssa` with no multiplier; the national build runs it at 4 | "The other defaults", read as the default families. `ssa` has no answer |
 | M3 | The `census_population` multiplier | `R2_POPULATION_MULTIPLIER`: empty for none, or 4 | At 4, from a share of 0.8: no district population more than 5% from its row (33 before), ESS +4.7%, loss +6.8%, trained district tax rows within 10% from 94.2% to 92.7%, CTC amount rows from 96.0% to 86.5%. Both solves ran on district rows at their 2020 shares; none has run on the ACS 2024 rows of microcosm#2036 | None: leave it empty |
 | M4 | The weight bound | `R2_BOUND_REFERENCE` and `R2_MAX_WEIGHT_RATIO`: `own` and `5` (the default: 5 times each row's own weight), or `district_mean` and `40` (40 times the district's mean weight) | At 40 times the district mean, with the 0.8 weights cut to the ceiling and no solve: ESS +10%, lowest district ESS over distinct households from 207 to 250, state rows within 10% down 0.2 points. At 20 times: ESS +47%, state rows down 2.6 points | The default: `own` and `5` |
@@ -203,13 +232,15 @@ It rules on nothing:
 
 ```bash
 uv run --no-sync python tools/review_us_national_donor_lineage.py \
-  --release-dir "$DONOR_DIR" --feed "$FEED" \
+  --release-dir "$DONOR_DIR" --h5 "$DONOR_H5" --feed "$FEED" \
   --out "$DONOR_REVIEW/donor_lineage_review.json"
 ```
 
 - It checks the H5's SHA-256 against the manifests and the feed's against
   the checkout's pin, and exits 2 with `Refused:` on a mismatch. On the
-  27 November national it took under a minute and 3 GB.
+  27 November national it took under a minute and 3 GB. `--h5` names the H5
+  in the artifact root; without it the review looks for the H5 beside the
+  manifests, where a published build keeps it.
 - It prints, for each limitation, the figures its test names: the weighted
   SSI recipients aged 65 and over against SSA's count; the weighted tax
   units with a net `miscellaneous_income` loss against SOI's Table 1.4 loss
@@ -224,7 +255,7 @@ check of its own as well (microcosm#2111). Run it on the same H5:
 
 ```bash
 uv run --no-sync python tools/check_us_donor_social_security.py "$DONOR_H5" \
-  --label "$(basename "$DONOR_DIR")" \
+  --label "$(basename "$NATIONAL_OUT")" \
   --out "$DONOR_REVIEW/donor_social_security_check.json"
 ```
 
@@ -248,7 +279,7 @@ writes the rulings beside the figures:
 
 ```bash
 uv run --no-sync python tools/review_us_national_donor_lineage.py \
-  --release-dir "$DONOR_DIR" --feed "$FEED" \
+  --release-dir "$DONOR_DIR" --h5 "$DONOR_H5" --feed "$FEED" \
   --holds miscellaneous_income_loss_side_donor_defect \
   --holds tips_return_count_carrier_deficit_inherited \
   --out "$DONOR_REVIEW/donor_lineage_rulings.json"
@@ -267,7 +298,7 @@ from it.
 ( set -o pipefail
   POPULACE_ACS_POOL_PEAK_LIMIT_BYTES=100000000000 \
   POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES=100000000000 \
-  /usr/bin/time -l uv run --no-sync python tools/build_us_acs_multispine_base.py \
+  caffeinate -ims /usr/bin/time -l uv run --no-sync python tools/build_us_acs_multispine_base.py \
     --base-h5 "$DONOR_H5" --donor-release-manifest "$DONOR_MANIFEST" \
     --out-h5 "$RUN/acs_multispine_staging.h5" \
     --summary "$RUN/acs_multispine_staging.summary.json" \
@@ -302,10 +333,10 @@ from it.
   built from other ACS archives with `--source-manifest`.
 - R1 writes nothing until it ends and can't resume. Its output goes to the
   screen and to `$RUN/logs/r1.log`, and the parentheses with `pipefail` keep
-  R1's own exit status. `/usr/bin/time -l` prints the wall time and the
-  `maximum resident set size` when R1 ends, the figures of the 5 December
-  times and peaks. Its `peak memory footprint` line is `uv`'s own, not the
-  build's.
+  R1's own exit status, which `caffeinate` passes on. `/usr/bin/time -l`
+  prints the wall time and the `maximum resident set size` when R1 ends, the
+  figures of the 5 December times and peaks. Its `peak memory footprint`
+  line is `uv`'s own, not the build's.
 - The command prints a deprecation warning: the staging tool stays for this
   release chain until microcosm#578 retires it.
 
@@ -405,7 +436,7 @@ uv run --no-sync python tools/check_us_acs_local_reviewed_fills.py \
 ```bash
 r2() {
   ( set -o pipefail
-    /usr/bin/time -l uv run --no-sync python tools/build_us_acs_local_release.py "$@" \
+    caffeinate -ims /usr/bin/time -l uv run --no-sync python tools/build_us_acs_local_release.py "$@" \
       --staging-h5 "$RUN/acs_multispine_staging.h5" \
       --staging-summary "$RUN/acs_multispine_staging.summary.json" \
       --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
@@ -535,7 +566,7 @@ exports; qa can be running. It prints to the screen and to
   floors, and the release's reviewed limitations state it
   (`district_effective_sample_size_gate`).
 
-### Step 6: the publisher's preflight (seconds; publishes nothing)
+### Step 6: the publisher's preflight (minutes; publishes nothing)
 
 ```bash
 uv run --no-sync microcosm-publish-release-build "$RUN/release/releases/microcosm-us-2024-local" \
@@ -545,6 +576,9 @@ uv run --no-sync microcosm-publish-release-build "$RUN/release/releases/microcos
 - It must print a valid result. This runs the local-area release contract,
   which R2 does not run itself. Do not publish: publication, and which build
   of the release becomes current (M10), are María's calls with Max.
+- Before the result it simulates 2,000 of the release's households in a
+  throwaway environment that `uv` builds with the release's own packages
+  from PyPI, so keep the network on.
 
 ### Solving again on the same materialize
 
@@ -556,6 +590,10 @@ that command from finalize on. M2 and M7 need a new materialize, and the
 share needs a new R1.
 
 ## 6. The rehearsal, before certification ends (files only)
+
+This section is for a national that is built and not yet certified. The
+national of 17 December is certified, so its build runs section 4 and
+steps 1 to 6 as written, with no rehearsal.
 
 Run steps 1 to 6 on the built but not yet certified national H5, without
 `--donor-release-manifest`. Use production settings: R1 is deterministic, so

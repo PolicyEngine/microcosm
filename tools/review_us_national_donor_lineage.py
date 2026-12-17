@@ -11,7 +11,10 @@ the microcosm#1178 erasure.
 
 This command reads one national build folder (its manifests, its calibration
 diagnostics and its H5) and prints, for each of the five, the figures the
-review in ``docs/us-county-files-final-build.md`` compares:
+review in ``docs/us-county-files-final-build.md`` compares. A certified build
+that is not yet published keeps its H5 in its artifact root, beside the
+folder of its manifests rather than in it; ``--h5`` names it there. Either
+way the H5's bytes must be the manifests' digest.
 
 - ``ssi_aged_band_collapse_inherited``: the weighted SSI recipients aged 65
   and over against SSA's count, from the manifests' ``ssi_take_up_delivery``
@@ -221,12 +224,14 @@ def _microdata_artifact(release: Mapping[str, Any]) -> dict[str, str] | None:
     }
 
 
-def read_build_folder(folder: Path) -> dict[str, Any]:
+def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
     """The build's identity, manifests and diagnostics, with the H5 verified.
 
-    Refuses a folder with no manifest, manifests that disagree on the build,
-    the release or the H5's digest, an H5 whose bytes are not that digest, and
-    a folder without its calibration diagnostics.
+    The H5 is the folder's file of the name the manifests record, or ``h5``
+    when given: a certified build that is not yet published keeps it in its
+    artifact root. Refuses a folder with no manifest, manifests that disagree
+    on the build, the release or the H5's digest, an H5 whose bytes are not
+    that digest, and a folder without its calibration diagnostics.
     """
 
     if not folder.is_dir():
@@ -251,9 +256,14 @@ def read_build_folder(folder: Path) -> dict[str, Any]:
     h5_sha256 = _one_value(
         "H5 sha256", [artifact["sha256"] if artifact else None, dataset.get("sha256")]
     )
-    h5_path = folder / str(h5_name)
+    h5_path = folder / str(h5_name) if h5 is None else Path(h5)
     if not h5_path.is_file():
-        raise LineageReviewError(f"{folder} has no {h5_name}.")
+        raise LineageReviewError(
+            f"{folder} has no {h5_name}; a build not yet published keeps it in "
+            "its artifact root, which --h5 names."
+            if h5 is None
+            else f"--h5 {h5_path} is not a file."
+        )
     found = _sha256_of(h5_path)
     if found != h5_sha256:
         raise LineageReviewError(
@@ -1126,6 +1136,7 @@ def _holds(values: Sequence[str] | None) -> list[str] | None:
 def build_report(
     release_dir: Path,
     *,
+    h5: Path | None = None,
     feed: Path | None = None,
     feed_sha256: str | None = None,
     soi_tax_year: int | None = None,
@@ -1134,7 +1145,7 @@ def build_report(
     """Read the build folder and return the review's report."""
 
     ruled = _holds(holds)
-    folder = read_build_folder(release_dir)
+    folder = read_build_folder(release_dir, h5)
     references = None
     if feed is not None:
         references = read_feed_references(
@@ -1196,7 +1207,17 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         required=True,
         help=(
             "The national build's folder: release_manifest.json or "
-            "build_manifest.json, calibration_diagnostics.json and the H5."
+            "build_manifest.json, calibration_diagnostics.json and, unless "
+            "--h5 names it elsewhere, the H5."
+        ),
+    )
+    parser.add_argument(
+        "--h5",
+        type=Path,
+        help=(
+            "The build's H5, when it is not in --release-dir: a certified build "
+            "not yet published keeps it in its artifact root. Its SHA-256 must "
+            "be the one the manifests record."
         ),
     )
     parser.add_argument(
@@ -1233,6 +1254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = build_report(
             args.release_dir,
+            h5=args.h5,
             feed=args.feed,
             feed_sha256=args.feed_sha256,
             soi_tax_year=args.soi_tax_year,
