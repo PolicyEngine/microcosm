@@ -391,6 +391,14 @@ def test_no_county_materialization_matches_pre_county_surface(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     monkeypatch.setattr(module, "log", lambda *_: None)
 
     def materialize(_frame, specs, **_kwargs):

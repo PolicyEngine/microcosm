@@ -8,7 +8,9 @@ policyengine-us on one batch of households with a stand-in here:
   ``_medicaid_eligibility_batch``, ``_snap_eligibility_batch``,
   ``_aca_source_input_batch`` and, in ``us_runtime.other_health_insurance``,
   ``modeled_premium_batch``. The local-area tool's SSI, Medicaid and ACA
-  take-up steps run the first, second and fourth too;
+  take-up steps run the first, second and fourth too, and its SNAP take-up
+  step the third, for each SPM unit's share of 2024's months with a benefit
+  (microcosm#1712 part B);
 - the local-area tool's county AGI pass on one batch, ``_soi_agi_batch``
   (``tools/build_us_acs_local_release.py``);
 - the engine pass on one household chunk of the local-area materialize stage,
@@ -109,6 +111,10 @@ from microcosm.build.us_runtime.input_run_pool import (
     OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
     SNAP_ELIGIBILITY_RUN,
 )
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_ASSET_BAND_LABELS,
+    SnapFillAssetPropensity,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import platform_independent_floats
 
@@ -129,6 +135,7 @@ __all__ = [
     "REFUSE_ON_HOUSEHOLD",
     "REGISTERED_AMOUNT",
     "REGISTERED_FLAG",
+    "SNAP_TARGETS",
     "SSI_MEDICAID_TARGETS",
     "STAND_IN_RUNS",
     "UNKNOWN_ID",
@@ -188,6 +195,7 @@ MATERIALIZE_RUNS = (
     DECEMBER_SSI_RUN,
     MEDICAID_ELIGIBILITY_RUN,
     ACA_SOURCE_INPUT_RUN,
+    SNAP_ELIGIBILITY_RUN,
     COUNTY_AGI_RUN,
     CHUNK_ENGINE_RUN,
 )
@@ -493,7 +501,11 @@ def stand_ins(tool) -> dict[str, Callable]:
         refuse_population_aggregates,
         benefit_month_share=False,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Each SPM unit's SNAP eligibility, on a draw."""
+        """Each SPM unit's SNAP eligibility, on a draw, or with
+        ``benefit_month_share`` the share of 2024's months it would receive a
+        benefit: a whole number of twelfths from 1 to 12 for an eligible
+        unit, 0 for any other (the SNAP take-up step's engine pass,
+        microcosm#1712 part B)."""
 
         batch_frame, digest = _handed(
             tool,
@@ -509,7 +521,10 @@ def stand_ins(tool) -> dict[str, Callable]:
         ids = _returned_ids(
             SNAP_ELIGIBILITY_RUN, units["spm_unit_id"].to_numpy(), batch
         )
-        return ids, eligible
+        if not benefit_month_share:
+            return ids, eligible
+        months = 1.0 + np.floor(_draws(digest, "snap months", len(units)) * 12.0)
+        return ids, np.where(eligible, months / 12.0, 0.0)
 
     def aca_source_input_batch(
         batch_frame,
@@ -920,6 +935,30 @@ ACA_TARGET_TABLES = {
     }
 }
 
+#: FNS state households for the SNAP take-up step, and the donor release's
+#: liquid-asset factors it divides its draws by (invented, as in the step's
+#: own tests).
+SNAP_TARGETS = {
+    "state_targets": pd.DataFrame(
+        {"state_fips": ["06", "36"], "target": [2_000.0, 2_000.0]}
+    ),
+    "fill_propensity": SnapFillAssetPropensity(
+        factors=tuple(
+            float(value)
+            for value in np.linspace(1.6, 0.4, len(SNAP_FILL_ASSET_BAND_LABELS))
+        ),
+        donor_households=(120,) * len(SNAP_FILL_ASSET_BAND_LABELS),
+        observed_receipt=(0.3,) * len(SNAP_FILL_ASSET_BAND_LABELS),
+        expected_receipt=(0.3,) * len(SNAP_FILL_ASSET_BAND_LABELS),
+        state_fips=(6, 36),
+    ),
+    "fill_propensity_source": {
+        "name": "us_snap_state_take_up.json",
+        "sha256": "0" * 64,
+        "entry": "fill_propensity",
+    },
+}
+
 
 def _strings(values) -> pd.arrays.StringArray:
     return pd.array(values, dtype=CANONICAL_STRING_DTYPE)
@@ -1063,6 +1102,12 @@ def staging_frame(*, households_per_stratum: int = 100) -> Frame:
             "HINS3": np.where(acs_person, np.where(age >= 65, 1.0, 2.0), np.nan),
             "SPORDER": np.where(acs_person, order, np.nan),
             "has_marketplace_health_coverage_at_interview": person_ids % 7 == 0,
+            # The liquid assets the SNAP take-up step bands households by.
+            "bank_account_assets": np.where(
+                adult, 1_000.0 * (person_household % 7), 0.0
+            ),
+            "stock_assets": np.where(adult & (person_household % 3 == 0), 4_000.0, 0.0),
+            "bond_assets": np.where(adult & (person_household % 5 == 0), 2_500.0, 0.0),
             "source_year": np.where(has_source_identity, 2024.0, np.nan),
             "source_household_id": np.where(
                 has_source_identity, person_household + 10_000, np.nan

@@ -202,6 +202,10 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
     monkeypatch.setattr(
         acs_multispine, "with_acs_local_snap_receipt_anchor", _must_not_run
     )
+    # microcosm#1712: so is the SNAP asset call; the default path keeps the
+    # shared transfer's liquid assets.
+    monkeypatch.setattr(acs_multispine, "require_acs_snap_asset_donor", _must_not_run)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_snap_asset_draws", _must_not_run)
     # microcosm#1023: the adult-nonrelative SPM split is local-lane opt-in;
     # the default (pool) path keeps the loader's one unit per household.
     monkeypatch.setattr(
@@ -395,6 +399,146 @@ def test__given_tax_scale_predictors__then_the_split_replaces_the_shared_call(
     assert fit_configuration["resolved_donor_channel"] == "puf_support"
     assert fit_configuration["tax_families_donor_channel"] is None
     json.dumps(result.provenance, allow_nan=False)
+
+
+# microcosm#1712: the shared calls draw as without the switch, then the three
+# liquid assets are drawn again in a call of their own that reads household
+# SNAP receipt, on the ACS-only frame, before the receipt anchor and pooling.
+# The donor is checked before the ACS spine is loaded.
+def test__given_snap_asset_predictors__then_the_asset_call_follows_the_shared_call(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    events: list[tuple[Any, ...]] = []
+    base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    raw_acs = object()
+    mapped_acs = object()
+    transferred_acs = object()
+    redrawn_acs = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    anchored_acs = object()
+    pooled = object()
+    source = AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip")
+    target_families = {"person": {"model_required_numeric": ("bank_account_assets",)}}
+    shared = AcsTransferResult(
+        frame=cast(Frame, transferred_acs), resolved_donor_channel="puf_support"
+    )
+    receipt = {
+        "issue": "microcosm#1712",
+        "resolved_donor_channel": "puf_support",
+        "fits": np.int64(2),
+    }
+
+    def fake_donor_check(actual_base):
+        events.append(("donor", actual_base))
+
+    def fake_load(actual_source, *, chunksize):
+        events.append(("load", actual_source))
+        return raw_acs, {"spine": "acs_2024_1yr"}
+
+    def fake_check(frame):
+        events.append(("check", frame))
+
+    def fake_map(actual_raw):
+        events.append(("map", actual_raw))
+        return SimpleNamespace(frame=mapped_acs, native_inputs={})
+
+    def fake_transfer(actual_recipient, actual_donor, **kwargs):
+        events.append(("transfer", actual_recipient, actual_donor))
+        return shared
+
+    def fake_assets(actual_shared, actual_donor, **kwargs):
+        events.append(("assets", actual_shared, actual_donor, kwargs))
+        return SimpleNamespace(
+            transfer=AcsTransferResult(
+                frame=cast(Frame, redrawn_acs), resolved_donor_channel="puf_support"
+            ),
+            receipt=receipt,
+        )
+
+    def fake_anchor(frame):
+        events.append(("anchor", frame))
+        return anchored_acs, {"issue": "microcosm#1022"}
+
+    def fake_pool(actual_base, actual_acs, *, acs_share):
+        events.append(("pool", actual_base, actual_acs, acs_share))
+        return pooled
+
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_snap_asset_donor", fake_donor_check
+    )
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", fake_load)
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_receipt_anchor_sources", fake_check
+    )
+    monkeypatch.setattr(acs_multispine, "map_acs_native_inputs", fake_map)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_snap_asset_draws", fake_assets)
+    monkeypatch.setattr(
+        acs_multispine, "with_acs_local_snap_receipt_anchor", fake_anchor
+    )
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", fake_pool)
+
+    result = acs_multispine.build_optional_acs_multispine(
+        cast(Frame, base),
+        source,
+        chunksize=25_000,
+        acs_share=0.4,
+        target_families=target_families,
+        donor_spine="asec_puf",
+        donor_channel="puf_support",
+        seed=19,
+        n_estimators=37,
+        native_receipt_anchors=True,
+        snap_asset_predictors=True,
+    )
+
+    assert events == [
+        ("donor", base),
+        ("load", source),
+        ("check", raw_acs),
+        ("map", raw_acs),
+        ("transfer", mapped_acs, base),
+        (
+            "assets",
+            shared,
+            base,
+            {
+                "seed": 19,
+                "target_families": target_families,
+                "donor_spine": "asec_puf",
+                "donor_channel": "puf_support",
+                "n_estimators": 37,
+                "max_targets_per_fit": 8,
+            },
+        ),
+        ("anchor", redrawn_acs),
+        ("pool", base, anchored_acs, 0.4),
+    ]
+    assert result.frame is pooled
+    assert result.provenance["acs_local_snap_asset_predictors"] == {
+        "issue": "microcosm#1712",
+        "resolved_donor_channel": "puf_support",
+        "fits": 2,
+    }
+    fit_configuration = result.provenance["fit_configuration"]
+    assert fit_configuration["resolved_donor_channel"] == "puf_support"
+    assert fit_configuration["snap_asset_donor_channel"] == "puf_support"
+    json.dumps(result.provenance, allow_nan=False)
+
+
+def test__given_snap_asset_predictors_without_receipt_anchors__then_nothing_loads(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(acs_multispine, "require_acs_snap_asset_donor", _must_not_run)
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", _must_not_run)
+
+    with pytest.raises(ValueError, match="pass native_receipt_anchors=True"):
+        acs_multispine.build_optional_acs_multispine(
+            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            snap_asset_predictors=True,
+        )
 
 
 def test__given_receipt_anchors__then_fs_overrides_the_transfer_before_pooling(
