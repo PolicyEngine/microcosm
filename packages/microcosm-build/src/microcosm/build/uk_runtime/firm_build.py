@@ -36,6 +36,8 @@ It holds no timestamp, hostname or absolute path, so two builds from the same in
 from __future__ import annotations
 
 import dataclasses
+import inspect
+import io
 import json
 import math
 from collections.abc import Mapping
@@ -188,6 +190,12 @@ from microcosm.build.uk_runtime.firm_rules import (
     UKFirmRules,
     data_years_for_vintage,
     rule_period_for_vintage,
+)
+from microcosm.build.uk_runtime.firm_split_large_records import (
+    UK_FIRM_SPLIT_FLAG,
+    UK_FIRM_SPLIT_RECORD_KEY,
+    check_uk_firm_split_arguments,
+    split_uk_firm_large_records,
 )
 from microcosm.build.uk_runtime.firm_sut_ratio import (
     read_uk_firm_sut_source,
@@ -369,6 +377,7 @@ def build_uk_firm_dataset(
     pay_by_size_post_hoc: bool = False,
     headcount_turnover_pairing: bool = False,
     profit_net_of_rd_credit: bool = False,
+    split_large_records: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -540,11 +549,27 @@ def build_uk_firm_dataset(
     not below 0, because HMRC's liability is before the credit and already
     includes the tax on it. The receipt's ``uk_firm_profit_net_of_rd_credit``
     records it; ``uk_firm_profit``'s bands describe the profit before it.
+    ``split_large_records`` (needs ``headcount_turnover_pairing`` and refuses
+    any argument outside ``UK_FIRM_SPLIT_ALLOWED_ARGUMENTS``; tier 2 step H1,
+    post hoc, ``firm_split_large_records.py``; opt-in) splits each in-frame
+    record with 250 or more ``firm_employees`` and weight w above 1.5 into
+    floor(w + 0.5) copies of weight w / floor(w + 0.5) on the exported table,
+    before it is checked and written, and adds ``split_parent_firm_id`` last.
+    No value and no weighted total changes. The split table is the one
+    checked, written and returned; every receipt record but ``output`` is
+    computed on the table before the split (the receipt's parquet reads get
+    that table read back from a parquet in memory), so it equals the flag-off
+    build's. ``config.split_large_records`` and
+    ``uk_firm_split_large_records`` record it.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
     ``receipt_path``.
     """
+
+    # Tier 2 step H1's flag stops, before anything is read: the arguments are
+    # the only locals here.
+    check_uk_firm_split_arguments(dict(locals()), _build_defaults())
 
     if config.firm_rules is not None and config.firm_rules is not rules:
         raise ValueError(
@@ -943,13 +968,24 @@ def build_uk_firm_dataset(
     table = to_policyengine_uk_firm_table(
         firms, threshold_k=float(result.config.vat_threshold)
     )
-    validate_uk_firm_table(table)
+    # Tier 2 step H1: ``table`` stays the table before the split, for every
+    # receipt record but ``output``; ``exported`` is checked, written and
+    # returned.
+    exported = table
+    split_record = None
+    if split_large_records:
+        exported, split_record = split_uk_firm_large_records(table)
+    validate_uk_firm_table(exported)
 
     output.mkdir(parents=True, exist_ok=True)
     table_path = output / UK_FIRM_TABLE_FILE
-    table.to_parquet(table_path, index=False, engine="pyarrow")
+    exported.to_parquet(table_path, index=False, engine="pyarrow")
     written = pd.read_parquet(table_path, engine="pyarrow")
     validate_uk_firm_table(written)
+    if split_large_records:
+        # The receipt's parquet reads see the table before the split, read
+        # back the same way (P8).
+        written = _parquet_round_trip(table)
 
     fallback = uk_firm_attribute_fallback_counts(firms, attribute_source)
     validation = result.validation
@@ -993,9 +1029,9 @@ def build_uk_firm_dataset(
         "output": {
             "file": UK_FIRM_TABLE_FILE,
             "sha256": _sha256(table_path),
-            "rows": len(table),
-            "columns": [str(column) for column in table.columns],
-            "weighted_firms": float(table["firm_weight"].sum()),
+            "rows": len(exported),
+            "columns": [str(column) for column in exported.columns],
+            "weighted_firms": float(exported["firm_weight"].sum()),
         },
         "validation": {
             **{
@@ -1382,6 +1418,9 @@ def build_uk_firm_dataset(
         receipt["uk_firm_tax_totals"] = uk_firm_tax_totals_record(
             written, tax_totals_source
         )
+    if split_record is not None:
+        receipt["config"][UK_FIRM_SPLIT_FLAG] = True
+        receipt[UK_FIRM_SPLIT_RECORD_KEY] = split_record
     receipt = _json_safe(receipt)
     receipt_path = output / UK_FIRM_RECEIPT_FILE
     receipt_path.write_text(
@@ -1389,12 +1428,33 @@ def build_uk_firm_dataset(
         encoding="utf-8",
     )
     return {
-        "table": table,
+        "table": exported,
         "receipt": receipt,
         "result": result,
         "table_path": table_path,
         "receipt_path": receipt_path,
     }
+
+
+def _build_defaults() -> dict[str, Any]:
+    """Each argument of ``build_uk_firm_dataset`` and its default."""
+
+    return {
+        name: parameter.default
+        for name, parameter in inspect.signature(
+            build_uk_firm_dataset
+        ).parameters.items()
+    }
+
+
+def _parquet_round_trip(table: pd.DataFrame) -> pd.DataFrame:
+    """``table`` written to parquet in memory and read back, as the build
+    writes and reads its table (tier 2 step H1, P8)."""
+
+    buffer = io.BytesIO()
+    table.to_parquet(buffer, index=False, engine="pyarrow")
+    buffer.seek(0)
+    return pd.read_parquet(buffer, engine="pyarrow")
 
 
 def _bpe_whole_economy_employees(source: Any) -> float:

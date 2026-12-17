@@ -307,6 +307,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--split-large-records",
+        action="store_true",
+        help=(
+            "split each in-frame record with 250+ firm_employees and weight w "
+            "above 1.5 into floor(w + 0.5) copies of weight about 1, with "
+            "split_parent_firm_id; no value or weighted total changes (tier 2 "
+            "step H1, post hoc; opt-in; needs --headcount-turnover-pairing and "
+            "refuses any argument outside the T10p-3 step recipe)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -453,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
         headcount_turnover_pairing=args.headcount_turnover_pairing,
         profit_net_of_rd_credit=args.profit_net_of_rd_credit,
+        split_large_records=args.split_large_records,
     )
     receipt = built["receipt"]
     print(
