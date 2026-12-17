@@ -51,8 +51,13 @@ def verdict(rows, standard_errors):
         else:
             errors[key] = float(value)
 
+    # The deciding pair's standard errors, keyed by the rest of the key.
+    pair_errors = {}
+    for full_key, se in standard_errors.items():
+        if isinstance(full_key, tuple) and full_key[:2] == PAIR:
+            pair_errors[full_key[2:]] = se
     for key in (*ROWS, ("gain",)):
-        se = standard_errors.get((*PAIR, *key))
+        se = pair_errors.get(key)
         if not _finite(se) or se <= 0:
             problems.append(f"Missing or invalid standard error for {' '.join(key)}.")
     if problems:
@@ -64,8 +69,8 @@ def verdict(rows, standard_errors):
         ) / 2
 
     try:
-        limits = {r: 2.75 * standard_errors[(*PAIR, *r)] for r in ROWS}
-        cutoff = 3.081 * standard_errors[(*PAIR, "gain")]
+        limits = {r: 2.75 * pair_errors[r] for r in ROWS}
+        cutoff = 3.081 * pair_errors[("gain",)]
         pairs = [(split(CONTROL, q), split(CANDIDATE, q)) for q in TYPES]
         gain = fsum((u - s) * (u + s) for u, s in pairs) / 4
         if not all(map(isfinite, (gain, cutoff, *limits.values()))):
