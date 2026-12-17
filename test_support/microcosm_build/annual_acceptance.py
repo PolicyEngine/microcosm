@@ -17,7 +17,9 @@ def _signed_uprating(columns, years, *, system):
     return totals, indices, mapping
 
 
-def acceptance_inputs(tmp_path: Path, monkeypatch, *, full_support=False) -> dict:
+def acceptance_inputs(
+    tmp_path: Path, monkeypatch, *, full_support=False, raking: str | None = None
+) -> dict:
     """Use the assembler fixture's gates and the builder fixture's population."""
     root = tmp_path / "package"
     candidate = tmp_path / "candidate"
@@ -56,6 +58,11 @@ def acceptance_inputs(tmp_path: Path, monkeypatch, *, full_support=False) -> dic
         runtime["versions"]["policyengine-core"] = local.BUILT_WITH_CORE["version"]
         runtime["versions"]["pandas"] = pd.__version__
         patch.setattr(annual, "_runtime_provenance", lambda: runtime)
+        solver = (
+            {"epochs": 2}
+            if raking is None
+            else {"aging_method": "raking", "raking_bounds": raking}
+        )
         annual.build_annual_static_aging(
             base_build_dir=base,
             base_artifact_root=root,
@@ -67,7 +74,7 @@ def acceptance_inputs(tmp_path: Path, monkeypatch, *, full_support=False) -> dic
             model_version=local.BUILT_WITH_MODEL["version"],
             years=[2026, 2027],
             end_year=2027,
-            epochs=2,
+            **solver,
         )
 
     return {

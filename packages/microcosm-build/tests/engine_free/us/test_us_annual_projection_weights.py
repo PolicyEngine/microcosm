@@ -9,6 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as aging
+from microcosm.calibrate import weight_shift
 from tools.us_annual_projection_weights import _weight_bounds, check_weights
 
 
@@ -201,11 +202,18 @@ def test_base_has_no_projection_bounds_or_sample_size_floor():
 
 
 @settings(deadline=None)
-@given(st.floats(0.01, 5), st.floats(0.01, 5))
-def test_unset_weight_limits_do_not_reject_permitted_shifts(first, second):
-    evidence, failures = _check([first, second])
+@given(st.floats(0.01, 5), st.floats(0.01, 5), st.booleans())
+def test_unset_weight_limits_do_not_reject_permitted_shifts(first, second, with_shift):
+    base, projected = np.ones(2), np.array([first, second])
+    shift = weight_shift(base, projected).to_dict() if with_shift else None
+    evidence, failures = _check(projected, base=base, shift=shift)
     assert not failures
     weights = evidence["household_weight"]
+    if with_shift:
+        assert (
+            weights["reported_effective_sample_size_ratio"]
+            == weights["effective_sample_size_ratio"]
+        )
     assert weights["min_effective_sample_size_ratio"]["status"] == "not_run"
     assert weights["max_weight_ratio_ceiling"]["status"] == "not_run"
     assert evidence["state_share_relative_change"]["status"] == "not_run"

@@ -4,6 +4,8 @@ import json
 import math
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as aging
 from test_support.microcosm_build.us_annual_local import (
@@ -90,6 +92,58 @@ def test_age_groups_sum_both_sexes_at_the_boundaries(projection, receipt):
             *args, evidence, None, max_age_group_relative_error=math.nextafter(worst, 0)
         )
     assert evidence["age_groups"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("group_limit", "failure"),
+    [(None, "demographic_fit .* achieved"), (0, "Age group under_18 achieved")],
+)
+def test_nan_relative_error_fails(projection, monkeypatch, group_limit, failure):
+    base, _, manifest, _ = projection
+    args = base, base, manifest, 2024, None, 0
+    monkeypatch.setattr(
+        "tools.us_annual_projection_demographics._relative_error", lambda *_: math.nan
+    )
+    with pytest.raises(ValueError, match=failure):
+        check_demographics(*args, {}, None, max_age_group_relative_error=group_limit)
+
+
+def test_nan_after_a_finite_error_records_no_maximum(projection, monkeypatch):
+    base, _, manifest, _ = projection
+    errors = iter([0.0])
+    monkeypatch.setattr(
+        "tools.us_annual_projection_demographics._relative_error",
+        lambda *_: next(errors, math.nan),
+    )
+    evidence = {}
+    with pytest.raises(ValueError, match="demographic_fit .* achieved"):
+        check_demographics(base, base, manifest, 2024, None, 0, evidence, None)
+    assert evidence["demographic_fit"][0]["relative_error"] == 0
+    assert evidence["max_relative_error"] is None
+
+
+@settings(deadline=None)
+@given(st.floats(0.25, 1.75), st.booleans(), st.booleans())
+def test_unset_demographic_options_do_not_reject_permitted_shifts(
+    projection, scale, skipped, zero_source
+):
+    base, _, manifest, path = projection
+    receipt = json.loads(path.read_text())
+    household = base["household"]
+    annual = base.copy()
+    annual["household"] = household.assign(
+        household_weight=household["household_weight"] * scale
+    )
+    # Each occupied cell contains one person, so the replay stays exact.
+    for row in receipt["demographic_fit"]:
+        row["achieved"] = row["base"] * scale
+    cells = [{"cell": "(17, False)", "margin": "demographic"}]
+    receipt["skipped_cells"] = cells if skipped else []
+    receipt["zero_source_cells"] = cells if zero_source else []
+    evidence = {}
+    check_demographics(base, annual, manifest, 2026, receipt, 1, evidence, None)
+    assert evidence["age_groups"]["status"] == "not_run"
+    assert evidence["no_skipped_cells"]["status"] == "not_run"
 
 
 @pytest.mark.parametrize("field", ["skipped_cells", "zero_source_cells"])

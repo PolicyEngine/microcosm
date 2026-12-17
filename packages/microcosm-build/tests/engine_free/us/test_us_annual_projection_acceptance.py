@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from microcosm.data.annual_projections import validate_annual_projection_extension
@@ -35,7 +35,7 @@ def sample(tmp_path_factory, request):
         return acceptance_inputs(
             tmp_path_factory.mktemp("county"),
             patch,
-            full_support=getattr(request, "param", False),
+            **getattr(request, "param", {}),
         )
 
 
@@ -121,12 +121,14 @@ def sidecars(inputs, tmp_path):
     return paths
 
 
-@pytest.mark.parametrize("sample", [True], indirect=True, ids=["all-cells"])
-def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, sidecars):
+@pytest.fixture
+def all_options(inputs, sidecars):
     inputs["argv"].extend(
         [
             "--require-household-measures",
             "--require-no-skipped-cells",
+            "--max-index-factor-relative-error",
+            "0",
             "--max-age-group-relative-error",
             "0.2",
             "--min-effective-sample-size-ratio",
@@ -137,7 +139,16 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, side
             "5",
         ]
     )
-    assert runner.main(inputs["argv"]) == 0
+    return inputs["argv"]
+
+
+@pytest.mark.parametrize(
+    "sample", [{"full_support": True}], indirect=True, ids=["all-cells"]
+)
+def test_report_passes_the_assembler_and_annual_validator(
+    inputs, tmp_path, sidecars, all_options
+):
+    assert runner.main(all_options) == 0
     manifest_path = inputs["candidate"] / "annual_manifest.json"
     manifest = read_json(manifest_path)
     report = read_json(inputs["report"])
@@ -166,6 +177,7 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, side
             "max_county_share_change": 0.1,
             "max_demographic_relative_error": 0.2,
             "max_total_relative_error": 1e-10,
+            "max_index_factor_relative_error": 0,
             "max_age_group_relative_error": 0.2,
             "min_effective_sample_size_ratio": 0.8,
             "max_state_share_relative_change": 0.1,
@@ -279,6 +291,47 @@ def _repin(inputs, *, receipt=False):
     write_json(path, manifest)
 
 
+_LADDER = {"full_support": True, "raking": "ladder"}
+
+
+@pytest.mark.parametrize(
+    ("sample", "margin"),
+    [(_LADDER, 1e-12), ({"full_support": True, "raking": "fixed"}, 0)],
+    indirect=["sample"],
+    scope="module",
+    ids=["ladder", "fixed"],
+)
+def test_raking_passes_with_all_options_and_records_bounds(inputs, all_options, margin):
+    assert runner.main(all_options) == 0
+    assert read_json(inputs["report"])["status"] == "passed"
+    settings = read_json(inputs["candidate"] / "annual_manifest.json")["settings"]
+    assert settings["aging_method"] == "raking"
+    evidence = read_json(inputs["evidence"])
+    for year in ("2026", "2027"):
+        checks = evidence["years"][year]["checks"]
+        weights = checks["input_aggregates"]["household_weight"]
+        assert weights["bounds_margin"] == margin
+        receipt = read_json(inputs["candidate"] / f"projection_{year}.json")
+        if margin:
+            assert receipt["bounds"]["bounds"] == "unbounded"
+            expected = receipt["bounds"]["box"]
+        else:
+            assert receipt["bounds"] is None
+            expected = [0, 5]
+        assert [weights["min_weight_ratio"], weights["max_weight_ratio"]] == expected
+
+
+@pytest.mark.parametrize("sample", [_LADDER], indirect=True, ids=["ladder"])
+def test_raking_rejects_repinned_bounds_below_observed_weights(inputs, capsys):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    receipt["bounds"]["box"][1] = 1.0
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    _refused(inputs, capsys, "input_aggregates", "household weight ratio exceeds 1.0")
+
+
+@settings(deadline=None)
 @given(st.binary(min_size=32, max_size=32), st.binary(min_size=32, max_size=32))
 def test_sidecar_bound_to_another_h5_is_always_refused(bound, other):
     assume(bound != other)
@@ -856,10 +909,40 @@ def test_check_again_after_runtime(inputs, capsys, monkeypatch):
     _refused(inputs, capsys, "source_identity", "changed during acceptance")
 
 
-@pytest.mark.parametrize("kind", ["total", "index"])
-@pytest.mark.parametrize("limit", [0.9, 1.1])
+def test_exact_index_factor_rejects_one_ulp_within_total_limit(inputs, capsys):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    column = "employment_income_before_lsr"
+    factor = receipt["factors"][column]
+    receipt["factors"][column] = math.nextafter(factor, math.inf)
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+
+    assert runner.main(inputs["argv"]) == 0
+    report = read_json(inputs["report"])
+    assert "max_index_factor_relative_error" not in report["tolerances"]
+    inputs["argv"].extend(["--max-index-factor-relative-error", "0"])
+    evidence = _refused(inputs, capsys, "input_aggregates", f"{column} index factor")
+    assert evidence["tolerances"]["max_index_factor_relative_error"] == 0
+    totals = evidence["years"]["2026"]["checks"]["input_aggregates"]["totals"]
+    error = totals[column]["series"]["factor_relative_error"]
+    assert error == math.ulp(factor) / factor
+    assert 0 < error < report["tolerances"]["max_total_relative_error"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "total_limit", "index_limit", "passes"),
+    [
+        ("total", 0.9, None, False),
+        ("total", 1.1, None, True),
+        ("index", 0.9, None, False),
+        ("index", 1.1, None, True),
+        ("index", 0.9, 1.0, True),
+        ("total", 0.9, 2.0, False),
+    ],
+)
 def test_wrong_factor_applied_to_every_row_is_checked_against_series(
-    inputs, capsys, kind, limit
+    inputs, capsys, kind, total_limit, index_limit, passes
 ):
     path = inputs["candidate"] / "projection_2026.json"
     receipt = read_json(path)
@@ -881,12 +964,14 @@ def test_wrong_factor_applied_to_every_row_is_checked_against_series(
         store.put("person", people, format="fixed")
     _repin(inputs)
     argv = inputs["argv"]
-    argv[argv.index("--max-total-relative-error") + 1] = str(limit)
-    if limit < 1:
-        evidence = _refused(inputs, capsys, "input_aggregates", reason)
-    else:
+    argv[argv.index("--max-total-relative-error") + 1] = str(total_limit)
+    if index_limit is not None:
+        argv.extend(["--max-index-factor-relative-error", str(index_limit)])
+    if passes:
         assert runner.main(argv) == 0
         evidence = read_json(inputs["evidence"])
+    else:
+        evidence = _refused(inputs, capsys, "input_aggregates", reason)
     totals = evidence["years"]["2026"]["checks"]["input_aggregates"]["totals"]
     result = totals[column]
     assert result["max_row_relative_error"] == result["net"]["relative_error"] == 0
