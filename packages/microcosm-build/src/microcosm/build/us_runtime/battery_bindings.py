@@ -1327,19 +1327,40 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The current build of the national line, on the shared rule
+            # (microcosm#2088): every value is pinned, so the declared values
+            # and the values the gate reads move together.
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
-            positional=(FRAME, "base_frame"),
+            positional=(FRAME, "export_input_mass_reference"),
             arguments={
-                "reference_frame": "export_input_mass_reference_frame",
-                "reference_name": "export_input_mass_reference_name",
                 "reviewed_exclusions": "export_input_mass_reviewed_exclusions",
             },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
+            pinned={
+                parameter: f"{_US}.input_mass_reference:{constant}"
+                for parameter, constant in (
+                    ("reference", "US_INPUT_MASS_REFERENCE_NAME"),
+                    (
+                        "reference_registry",
+                        "US_INPUT_MASS_REFERENCE_REGISTRY_DECLARATION",
+                    ),
+                    ("relative_tolerance", "US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE"),
+                    (
+                        "minimum_reference_total",
+                        "US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL",
+                    ),
+                    (
+                        "maximum_relative_drop",
+                        "US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP",
+                    ),
+                    (
+                        "reviewed_exclusions_resource",
+                        "US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+                    ),
+                    ("structural_columns", "US_INPUT_MASS_STRUCTURAL_COLUMNS"),
+                    ("comparison_terms", "US_INPUT_MASS_TERMS_DECLARATION"),
+                )
             },
         ),
         USGateSpec(

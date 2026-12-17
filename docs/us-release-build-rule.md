@@ -137,7 +137,13 @@ A US national build and its certification are two steps (microcosm#1585 item
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
     SHA-256. Its US part's `comparison_summary` keeps each build's weighted
-    loss and how many targets each fits more closely. The release manifest
+    loss and how many targets each fits more closely, and, under
+    `input_mass`, the build's export input-mass drift table from its own
+    `input_mass_parity.json`: each engine input column's class and drift, as
+    ratios, against the national line's current build when the build started
+    (microcosm#2088), with `reference_is_comparison_build` saying whether
+    that is the build certification compares with. No threshold applies to
+    it, and a build that kept no table is recorded as not evaluated. The release manifest
     declares the scorecard, and the release contract then requires the
     record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
@@ -289,16 +295,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
   no gate judges against it: a later build refuses any file under its
-  `--out` as an input-mass reference or as its `--incumbent-diagnostics`, the
-  release-gate preflight refuses it as its `--export-input-mass-reference-h5`,
+  `--out` as an input-mass reference or as its `--incumbent-diagnostics`,
   and the post-export probe refuses its directories as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
   selection source or warm start, since that build's own gates judge the
-  result, and the probe may score its H5. As the base, its H5 needs an
-  `--export-input-mass-reference-h5` beside it: without one, the export
-  input-mass gate judges the export against the base. Input gates still
-  stop the build where they fail.
+  result, and the probe may score its H5. The export input-mass check
+  compares the export with the national line's current build, which
+  `releases.json` names (microcosm#2088), never with the base, so a failed
+  build is never its reference. Input gates still stop the build where they
+  fail.
 - **A failed certification.** The gate failures a certification finds (the
   smoke, source coverage, a stale count-calibrated take-up column) are
   added, at either tier, to `certification_failures.json` beside the build
@@ -1459,15 +1465,13 @@ No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
-file under its `--out` as `--base-h5` (even beside
-`--export-input-mass-reference-h5`), `--selection-source-h5`,
+file under its `--out` as `--base-h5`, `--selection-source-h5`,
 `--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5`,
-`--export-input-mass-reference-h5` or `--incumbent-diagnostics`. The
-preflight (`tools/preflight_us_release_gates.py`) refuses its H5 as
-`--export-input-mass-reference-h5`, and the probe
-(`tools/probe_us_post_export.py`) refuses its directories and files as the
-reference. A sample build that stopped before writing its record is known by
+`--ssi-take-up-prior-weight-basis`, `--input-mass-reference-h5` or
+`--incumbent-diagnostics`. The export input-mass check's reference is the
+national line's current build, which no sample build is, and the probe
+(`tools/probe_us_post_export.py`) refuses a sample build's directories and
+files as the reference. A sample build that stopped before writing its record is known by
 the ID in its `build_incomplete.json`, which is read before any earlier
 build's record in the same `--out`. Its `--out` awaits no certification, so a
 later build may write into it.
