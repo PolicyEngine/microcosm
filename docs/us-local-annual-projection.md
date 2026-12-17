@@ -187,19 +187,38 @@ step.
    separate directory (`$MEASURES`). Reuse the base pair if it already
    exists for that exact H5. The projection builder and assembler leave
    these files separate.
-4. **Measure and review acceptance.** A person sets all four tolerances.
-   There are no defaults. Give each as a finite, nonnegative fraction. The
-   first two bound absolute changes in weighted household shares. The third
-   bounds relative errors against population targets. The fourth,
-   `--max-total-relative-error`, applies both to each weighted total and to
-   every row of every factored column. An error above the limit fails the
-   check even if other rows offset it. A zero target requires exactly zero.
+4. **Measure and review acceptance.** Set the limits before reviewing a
+   run. Keep the same limits if a year is rerun with raking. Four numeric
+   limits are required. All numeric limits are inclusive, finite and
+   nonnegative, with no defaults. Use fractions for shares and errors.
+   A zero target requires exactly zero.
+
+   The example enables every optional check. Omit an optional limit or
+   requirement to leave that check unrun. Its evidence says `not_run`.
+   Supplied sidecars are always checked, even when optional.
+
+   | County Files criterion | Option or existing check |
+   | --- | --- |
+   | All 164 age-by-sex cells and any enabled marital cells | Required `--max-demographic-relative-error` per cell |
+   | Under 18, 18–64, 65 and over, and total population | Optional `--max-age-group-relative-error` on each sum across both sexes |
+   | Household effective sample size relative to 2024 | Optional `--min-effective-sample-size-ratio` |
+   | No skipped or zero-source cells | Optional `--require-no-skipped-cells` requires two empty lists in each projection receipt |
+   | State household shares | Required `--max-state-share-change` bounds absolute change. Optional `--max-state-share-relative-change` divides absolute change by that state's 2024 share |
+   | County household shares | Required `--max-county-share-change` bounds absolute change on `county_fips_2023` when present, otherwise `county_fips` |
+   | National totals | Required `--max-total-relative-error` checks each sign against its 2024 weighted total times series growth |
+   | Rate or price indices | The same `--max-total-relative-error` checks the factor against the index ratio |
+   | Household weight bounds, including raking | The builder's bounds always apply. Optional `--max-weight-ratio-ceiling` also caps the recorded upper bound and actual ratios |
+   | Tables, columns, row counts, carried values and stored year | `schema`, `input_aggregates` and `year` |
+   | Published base and SSA/CBO files | `source_identity` checks the base build and H5 digest. `demographics` checks the candidate's input digests and applicable Chronicle and vintage pins |
+   | Load each year at the declared versions and bound the simulation to that year | `year` and `runtime` |
+   | Finite measures for every household and verified sidecars | `runtime` scores every household. Optional `--require-household-measures` requires a verified `--household-measures` pair per year |
 
    ```sh
    uv run --no-sync python tools/us_annual_projection_acceptance.py \
      --base-build-dir "$PKG/releases/microcosm-us-2024-local" \
      --base-artifact-root "$PKG" --candidate-dir "$CANDIDATE" \
      --chronicle-root "$CHRONICLE" \
+     --require-household-measures \
      --household-measures 2024 \
        "$MEASURES/microcosm_us_2024_acs_local.household_measures.csv.gz" \
        "$MEASURES/microcosm_us_2024_acs_local.household_measures.json" \
@@ -210,8 +229,13 @@ step.
        "$MEASURES/microcosm_us_2027_acs_local.household_measures.csv.gz" \
        "$MEASURES/microcosm_us_2027_acs_local.household_measures.json" \
      --max-state-share-change "$MAX_STATE_SHARE_CHANGE" \
+     --max-state-share-relative-change "$MAX_STATE_SHARE_RELATIVE_CHANGE" \
      --max-county-share-change "$MAX_COUNTY_SHARE_CHANGE" \
      --max-demographic-relative-error "$MAX_DEMOGRAPHIC_RELATIVE_ERROR" \
+     --max-age-group-relative-error "$MAX_AGE_GROUP_RELATIVE_ERROR" \
+     --min-effective-sample-size-ratio "$MIN_EFFECTIVE_SAMPLE_SIZE_RATIO" \
+     --require-no-skipped-cells \
+     --max-weight-ratio-ceiling "$MAX_WEIGHT_RATIO_CEILING" \
      --max-total-relative-error "$MAX_TOTAL_RELATIVE_ERROR" \
      --out-evidence "$ACCEPTANCE_EVIDENCE" --out-report "$ACCEPTANCE_REPORT"
    ```
@@ -243,12 +267,30 @@ step.
    A pass says nothing about the base's fit to SSA or CBO. That assessment
    belongs to base certification.
 
-   The evidence records the largest relative row error per column and the
-   minimum and maximum household weight ratios to 2024 for each year. Each
-   projected weight must stay within the cap in the candidate manifest's
-   `settings.max_weight_ratio`. For ladder raking the runner uses the
-   year's receipt instead, taking `bounds.upper` for a bounded solve or the
-   upper end of `bounds.box` for a retained unbounded solve.
+   When enabled, the age-group check records observed and target counts
+   and relative errors from `demographic_fit` alone. The relative state
+   check records the largest change and its state. The runner always
+   copies both cell lists from the projection receipt. A missing or null
+   list fails the empty-list requirement.
+
+   The runner records Kish's effective sample size, `(sum w)² / sum(w²)`,
+   for both household weight vectors and their projected-to-base ratio.
+   A recorded `weight_shift.effective_sample_size_ratio` must agree to
+   relative tolerance `1e-9` even without a minimum. Only projected years
+   have a receipt, an effective sample size floor and weight bounds.
+
+   Each projection records the observed weight ratio range and the bounds
+   in force. Fixed bounds use `settings.max_weight_ratio` and any
+   `settings.min_weight_ratio`. A bounded ladder solve uses the receipt's
+   `bounds.lower` and `bounds.upper`. Only a retained unbounded solve gets
+   the builder's margin, from `bounds.box[0] × (1 − 1e-12)` through
+   `bounds.box[1] × (1 + 1e-12)`. The optional ceiling has no margin.
+
+   The runner calculates growth as the projection year's level divided
+   by 2024's level in the receipt's `totals` or `indices`. It also applies
+   `--max-total-relative-error` to every factored row and weighted total
+   against the recorded factors. Offsetting row errors cannot hide a miss.
+   These checks rely on the series levels in the receipt.
 
    The runtime check constructs policyengine-us's `Microsimulation`
    directly in whole-household batches and checks the installed country
@@ -263,11 +305,13 @@ step.
    file supplies its own inputs. The evidence lists declared and extended
    years separately. No inputs extend beyond the calculation year.
 
-   `--household-measures YEAR CSV_GZ RECEIPT` is optional. Supply one pair
-   for every declared year, including 2024, or omit all pairs. The runner
-   checks the receipt's year, filenames and SHA-256 digests of the H5 and
-   CSV, then checks the sidecar's schema, identities and exact household
-   coverage. It joins by `household_id` and compares earnings, gross income,
+   Supply `--household-measures YEAR CSV_GZ RECEIPT` once per declared
+   year, including 2024. Without `--require-household-measures` the run
+   can also pass with all pairs omitted. The runner checks each receipt's
+   `engine.policyengine_us` and `engine.policyengine_core` against the
+   candidate's runtime versions. It checks the year, filenames and SHA-256
+   digests of the H5 and CSV, then the sidecar's schema, identities and
+   exact household coverage. It joins by `household_id` and compares earnings, gross income,
    net income and all five components with the multi-year calculation.
    The shipped measures use only the year's own file, so policy lookbacks
    can give different results.
@@ -277,16 +321,18 @@ step.
    Relative differences divide by the absolute multi-year value. Matching
    zeros give zero. A nonzero difference against zero gives an unbounded
    relative difference, written as `null`. **Differences have no pass/fail
-   limit.** Without sidecars the full simulation still runs and the comparison
-   status is `not_run`.
+   limit.** The full simulation still runs without sidecars. The report and
+   evidence summarize the comparison in `household_measures.status` as
+   `not_run` or `passed`. If a required pair is missing or a comparison
+   fails, the evidence says `failed` and the runner writes no report.
 
    Review `$ACCEPTANCE_EVIDENCE` for the measurements and any failures.
    A failure exits nonzero and leaves no passing report. A rerun at the
    same output paths clears the previous report. Only a complete pass
    writes the schema-1 `us_annual_projection_acceptance` report, including
    the tolerances and SHA-256 digests of the evidence and candidate
-   manifest. The validator allows the extra top-level `tolerances` and
-   `evidence_sha256` fields but does not grade them. The report's
+   manifest. Errors outside an individual check use `runner_error`.
+   The validator does not grade the extra summary fields. The report's
    `model` must contain exactly `version`, `commit` and
    `source_tree_sha256`. Keep the evidence separately for review. The
    assembler takes only the report.
