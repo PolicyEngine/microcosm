@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -128,10 +129,38 @@ class TestPassRule:
             assert gate.passed, (order, gate.failures)
             assert gate.details["weighted_age_0_persons"] == math.fsum(weights)
 
+    @pytest.mark.parametrize(
+        ("weights", "target", "passes"),
+        [
+            # Each sums, in exact binary arithmetic, to just inside, exactly on
+            # or just outside a 2% endpoint, while the rounded sum or ratio
+            # lands on the other side (review of #1892, round 3).
+            pytest.param([20.5, 0.08], 21.0, True, id="just-inside-98"),
+            pytest.param(
+                [4_900_000_000_000_024.0, 0.5],
+                5_000_000_000_000_025.0,
+                True,
+                id="exactly-98",
+            ),
+            pytest.param([3_687_909.9600000004], 3_615_598.0, False, id="past-102"),
+        ],
+    )
+    def test_endpoints_are_graded_in_exact_arithmetic(
+        self, weights, target, passes
+    ) -> None:
+        for order in itertools.permutations(weights):
+            gate = us_infant_support_signal_gate(
+                _us_frame(list(order), infants=len(order)),
+                target_registry=[_age_target(target)],
+            )
+            assert gate.passed is passes, (order, gate.failures)
+            assert gate.details["age_0_target"]["within_tolerance"] is passes
+
 
 class TestExtremeWeights:
     def test_a_finite_total_near_float_range_is_measured(self) -> None:
-        gate = us_infant_support_signal_gate(_us_frame([5e307] * 3, infants=3))
+        with np.errstate(over="raise"):
+            gate = us_infant_support_signal_gate(_us_frame([5e307] * 3, infants=3))
 
         assert gate.passed, gate.failures
         assert gate.details["age_0_effective_sample_size"] == pytest.approx(3.0)
@@ -143,18 +172,60 @@ class TestExtremeWeights:
         [
             pytest.param([1e155], 1.0, id="squares-overflow"),
             pytest.param([1e-170, 1e-170], 2.0, id="squares-underflow"),
+            # The squares are subnormal, not zero, so an ESS computed before
+            # rescaling is finite and wrong (review of #1892, round 3).
+            pytest.param([1.6e-162, 1.6e-162], 2.0, id="squares-partly-underflow"),
         ],
     )
     def test_the_ess_does_not_depend_on_the_weights_scale(self, weights, ess) -> None:
-        gate = us_infant_support_signal_gate(
-            _us_frame(weights, infants=len(weights)),
-            starting_frame=_us_frame(weights, infants=len(weights)),
-        )
+        with np.errstate(over="raise"):
+            gate = us_infant_support_signal_gate(
+                _us_frame(weights, infants=len(weights)),
+                starting_frame=_us_frame(weights, infants=len(weights)),
+            )
 
         assert gate.passed, gate.failures
         assert gate.details["age_0_effective_sample_size"] == pytest.approx(ess)
         assert gate.details["age_0_effective_sample_size_ratio"] == pytest.approx(1.0)
         json.dumps(gate.details, allow_nan=False)
+
+    def test_starting_ess_survives_partial_underflow(self) -> None:
+        details = us_infant_support_measurement(
+            [0.0, 0.0],
+            [1.6e-162, 1.6e-162],
+            starting_age=[0.0, 0.0],
+            starting_weights=[1.0, 1.0],
+        )
+
+        assert details["age_0_effective_sample_size"] == pytest.approx(2.0)
+        assert details["age_0_effective_sample_size_ratio"] == pytest.approx(1.0)
+
+    def test_a_total_just_past_float_range_fails_in_every_order(self) -> None:
+        # The exact total passes the largest float in every order, though a
+        # running sum over some orders stays finite (review of #1892, round 3).
+        largest = sys.float_info.max
+        ulp = math.ulp(largest)
+        weights = [largest - ulp, ulp, math.nextafter(ulp / 2, 0.0)]
+        for order in itertools.permutations(weights):
+            gate = us_infant_support_signal_gate(
+                _us_frame(list(order), infants=len(order))
+            )
+            assert not gate.passed, order
+            assert "past float range" in gate.failures[0]
+
+    def test_a_finite_total_near_float_range_counts_half_exactly(self) -> None:
+        # The total is just under the largest float, but the running sums of
+        # a cumulative estimate would overflow (review of #1892, round 3).
+        largest = sys.float_info.max
+        ulp = math.ulp(largest)
+        weights = [largest - 2 * ulp] + [5 * ulp / 8] * 3
+        with np.errstate(over="raise"):
+            gate = us_infant_support_signal_gate(
+                _us_frame(weights, infants=len(weights))
+            )
+
+        assert gate.passed, gate.failures
+        assert gate.details["age_0_records_holding_half_weight"] == 1
 
     def test_a_total_past_float_range_fails_structurally(self) -> None:
         gate = us_infant_support_signal_gate(_us_frame([1e308, 1e308], infants=2))

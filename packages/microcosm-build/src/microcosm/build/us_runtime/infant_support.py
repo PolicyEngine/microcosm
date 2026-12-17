@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from collections.abc import Iterable, Mapping
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -163,47 +165,47 @@ def us_age_0_population_target(
     return matches[0] if matches else None
 
 
+def _dyadic(weights: np.ndarray) -> tuple[list[int], int]:
+    """Each weight times one common power of two, as exact integers.
+
+    Every finite float is an integer over a power of two, so scaling all of
+    them by the largest such denominator makes every sum and comparison exact,
+    whatever the row order and however far the weights span float range.
+    """
+
+    ratios = [float(w).as_integer_ratio() for w in weights]
+    scale = max((denominator for _, denominator in ratios), default=1)
+    return [
+        numerator * (scale // denominator) for numerator, denominator in ratios
+    ], scale
+
+
 def _records_holding_half(weights: np.ndarray) -> int:
-    """The fewest records whose weights sum to at least half the total."""
+    """The fewest records whose weights sum to at least half the total, exactly."""
 
-    total = float(weights.sum())
-    if total <= 0.0:
+    numerators, _ = _dyadic(weights)
+    total = sum(numerators)
+    if total == 0:
         return 0
-    descending = np.sort(weights)[::-1]
-    cumulative = np.cumsum(descending)
-    k = int(np.searchsorted(cumulative, total / 2.0, side="left")) + 1
-
-    # The cumulative sum can round either way at half. Sum the prefix less
-    # the rest exactly, so that an exact tie counts, even for fractional
-    # weights; no partial sum exceeds the (finite) total.
-    def holds_half(count: int) -> bool:
-        return (
-            math.fsum(
-                [float(w) for w in descending[:count]]
-                + [-float(w) for w in descending[count:]]
-            )
-            >= 0
-        )
-
-    while k > 1 and holds_half(k - 1):
-        k -= 1
-    while not holds_half(k):
-        k += 1
-    return k
+    held = 0
+    for count, numerator in enumerate(sorted(numerators, reverse=True), start=1):
+        held += numerator
+        if 2 * held >= total:
+            return count
+    raise AssertionError("the whole total holds half of itself")
 
 
 def _effective_sample_size(weights: np.ndarray) -> float:
-    """Kish ESS, rescaled when the squares overflow or underflow.
+    """Kish ESS of the weights divided by the largest one.
 
-    The ESS does not depend on the weights' scale, so dividing by the largest
-    weight gives the same figure without a non-finite or zero intermediate.
+    The ESS does not depend on the weights' scale. Dividing by the largest
+    weight first keeps every square within float range: the largest is 1, and
+    a square that underflows belongs to a weight below 1e-154 of the largest,
+    whose share of either sum is below float precision.
     """
 
-    ess = effective_sample_size(weights)
     peak = float(weights.max()) if weights.size else 0.0
-    if peak > 0.0 and not (math.isfinite(ess) and ess > 0.0):
-        ess = effective_sample_size(weights / peak)
-    return ess
+    return effective_sample_size(weights / peak) if peak > 0.0 else 0.0
 
 
 def _infant_mask(age: np.ndarray) -> np.ndarray:
@@ -273,14 +275,14 @@ def us_infant_support_measurement(
     infant = _infant_mask(ages)
     infant_weights = person_weights[infant]
     ess = _effective_sample_size(infant_weights)
-    # An exact sum: a running sum's rounding could move a count that sits on
-    # a tolerance endpoint across it, depending on the person-row order.
-    try:
-        weighted = math.fsum(float(w) for w in infant_weights)
-    except OverflowError:
-        weighted = math.inf
-    if not math.isfinite(weighted):
+    # The exact sum grades the count: a rounded sum or ratio could move a
+    # count that sits on a tolerance endpoint across it. The float reported
+    # beside it is that exact sum, correctly rounded.
+    numerators, scale = _dyadic(infant_weights)
+    exact = Fraction(sum(numerators), scale)
+    if exact > sys.float_info.max:
         raise ValueError("the export frame's age-0 weights sum past float range.")
+    weighted = float(exact)
 
     starting: dict[str, object]
     if starting_age is None or start_weights is None:
@@ -317,6 +319,9 @@ def us_infant_support_measurement(
         ratio = weighted / value if value > 0.0 else None
         if ratio is not None and not math.isfinite(ratio):
             ratio = None
+        # The pass rule, in exact rationals: (1 - t) T <= S <= (1 + t) T.
+        tolerance = Fraction(str(_AGE_0_TARGET_RELATIVE_TOLERANCE))
+        exact_value = Fraction(value)
         target = {
             "status": "present",
             "name": str(age_0_target.name),
@@ -324,6 +329,8 @@ def us_infant_support_measurement(
             "ratio": ratio,
             "relative_error": None if ratio is None else ratio - 1.0,
             "relative_tolerance": _AGE_0_TARGET_RELATIVE_TOLERANCE,
+            "within_tolerance": value > 0.0
+            and (1 - tolerance) * exact_value <= exact <= (1 + tolerance) * exact_value,
         }
 
     return {
@@ -405,7 +412,7 @@ def _failures(summary: Mapping[str, Any]) -> list[str]:
                 f"the age-0 population target {target['name']} has value "
                 f"{target['value']!r}; its ratio is undefined."
             )
-        elif not 1.0 - tolerance <= ratio <= 1.0 + tolerance:
+        elif not target["within_tolerance"]:
             failures.append(
                 f"weighted age-0 persons {summary['weighted_age_0_persons']:,.0f} "
                 f"are {ratio:.4f} of the PEP age-0 target "
