@@ -113,7 +113,7 @@ def test_no_uk_output_still_withholds_at_ten() -> None:
             *(build / "uk_runtime").rglob("*.py"),
             *(build / "uk").glob("*.py"),
             *(build / "uk" / "spec").glob("*.yaml"),
-            build / "uk" / "gates.json",
+            build / "uk" / "checks.json",
             *(root / "tools").rglob("*.py"),
             *(paths_for("microcosm-data").package / "src").rglob("*.py"),
         )
@@ -212,7 +212,7 @@ _KEPT_TENS: dict[str, tuple[tuple[str, int], ...]] = {
 }
 #: The hand-written UK JSON files; the generated ones repeat what these say.
 _UK_HAND_WRITTEN_JSON = (
-    "gates.json",
+    "checks.json",
     "calibration_measure_exclusions.json",
     "target_reference_signed_exclusions.json",
     "local_small_cell_rule.json",

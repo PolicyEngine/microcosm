@@ -534,10 +534,10 @@ def test_the_energy_rake_gate_holds_a_connect_rule_to_its_shortfalls() -> None:
     gates = json.loads(
         (
             _TEST_PATHS.repository
-            / "packages/microcosm-build/src/microcosm/build/uk/gates.json"
+            / "packages/microcosm-build/src/microcosm/build/uk/checks.json"
         ).read_text("utf-8")
     )
-    parameters = {gate["id"]: gate["parameters"] for gate in gates["gates"]}[
+    parameters = {gate["id"]: gate["parameters"] for gate in gates["checks"]}[
         "uk_stage_lcfs_consumption_energy_rake"
     ]
     generous = {**parameters, "maximum_relative_deviation": 1.0}
@@ -996,10 +996,10 @@ def test_energy_is_checked_at_stage_time_by_the_energy_rake_gate() -> None:
     gates = json.loads(
         (
             _TEST_PATHS.repository
-            / "packages/microcosm-build/src/microcosm/build/uk/gates.json"
+            / "packages/microcosm-build/src/microcosm/build/uk/checks.json"
         ).read_text("utf-8")
     )
-    by_id = {gate["id"]: gate for gate in gates["gates"]}
+    by_id = {gate["id"]: gate for gate in gates["checks"]}
     assert [
         a["name"] for a in by_id["uk_aggregate_admin"]["parameters"]["anchors"]
     ] == ["nhs_spending_total"]
@@ -1442,10 +1442,10 @@ def test_the_energy_rake_gate_checks_the_declared_household_ceilings() -> None:
     gates = json.loads(
         (
             _TEST_PATHS.repository
-            / "packages/microcosm-build/src/microcosm/build/uk/gates.json"
+            / "packages/microcosm-build/src/microcosm/build/uk/checks.json"
         ).read_text("utf-8")
     )
-    by_id = {gate["id"]: gate for gate in gates["gates"]}
+    by_id = {gate["id"]: gate for gate in gates["checks"]}
     parameters = {
         **by_id["uk_stage_lcfs_consumption_energy_rake"]["parameters"],
         "maximum_relative_deviation": 1.0,
@@ -1592,10 +1592,10 @@ def test_the_energy_rake_gate_takes_only_the_declared_held_cells() -> None:
     gates = json.loads(
         (
             _TEST_PATHS.repository
-            / "packages/microcosm-build/src/microcosm/build/uk/gates.json"
+            / "packages/microcosm-build/src/microcosm/build/uk/checks.json"
         ).read_text("utf-8")
     )
-    by_id = {gate["id"]: gate for gate in gates["gates"]}
+    by_id = {gate["id"]: gate for gate in gates["checks"]}
     parameters = {
         **by_id["uk_stage_lcfs_consumption_energy_rake"]["parameters"],
         "maximum_relative_deviation": 1.0,

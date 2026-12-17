@@ -463,13 +463,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # them; no population treatment.
         "fsa_student_loan_targets.py",
         # The gate battery deciding a US tool's gates (#1585 item 11): holds
-        # one scope's battery run, stops the build where its rule blocks and
+        # one part's battery run, stops the build where its rule blocks and
         # carries outcomes between stage processes; no population treatment.
         # Remains subject to the all-runtime source-identity scan.
         "gate_enforcement.py",
-        # The four tool scopes of us/gates.json (#1585 item 11): manifests and
-        # their pinned digests only; no population treatment.
-        "gate_scopes.py",
         # The gate battery in shadow beside today's US gates (#1585 item 11):
         # compares verdicts and writes shadow files; no population treatment.
         # Remains subject to the all-runtime source-identity scan.
@@ -4216,8 +4213,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # sidecar that cps_carried.py splits public and private pensions from
         # (#1068).
         # 89 adds acs_bedrooms.py, which the pool calls before cloning.
-        assert len(runtime_graph) == 89, (
-            f"{tool.name} must reach the pinned 89-module runtime graph; "
+        # 88: gate_scopes.py went when each tool selected its part of
+        # us/checks.json (1.1 · 4).
+        assert len(runtime_graph) == 88, (
+            f"{tool.name} must reach the pinned 88-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

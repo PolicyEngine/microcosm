@@ -2,7 +2,7 @@
 
 ``tools/build_us_acs_local_release.py`` may run each ``--stage`` as its own
 process, so every stage saves what it observed beside the checkpoint and the
-scope's report and comparison are rebuilt from every stage saved so far.
+part's report and comparison are rebuilt from every stage saved so far.
 Only a finished package stage decides. These tests drive the stage seam with
 stand-in gates; no stage runs.
 """
@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.build.gates import GateResult
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     US_GATE_SHADOW_SWITCH,
     current_gate_shadow,
@@ -79,7 +79,7 @@ STAGE_ENTRIES = {
 
 @pytest.fixture
 def acs():
-    return load_us_gate_tool("us_local")
+    return load_us_gate_tool("local")
 
 
 def _args(tmp_path):
@@ -95,7 +95,7 @@ def _run_stage(acs, args, stage, *, legacy=None, report=None):
     given, to ``args.gate_report`` with the call ``do_finalize`` makes."""
 
     with acs._local_gate_shadow_stage(args, stage):
-        observe_entries("us_local", acs, STAGE_ENTRIES[stage], legacy=legacy)
+        observe_entries("local", acs, STAGE_ENTRIES[stage], legacy=legacy)
         if stage == "finalize":
             shadow_not_run(
                 "us_local_block_location",
@@ -106,7 +106,7 @@ def _run_stage(acs, args, stage, *, legacy=None, report=None):
 
 
 def _comparison(args):
-    _, comparison = shadow_file_paths(acs_directory(args), "us_local")
+    _, comparison = shadow_file_paths(acs_directory(args), "local")
     return json.loads(comparison.read_text())
 
 
@@ -117,14 +117,14 @@ def acs_directory(args):
 def test_the_stage_map_covers_the_scope() -> None:
     covered = {entry_id for ids in STAGE_ENTRIES.values() for entry_id in ids}
     covered.add("us_local_block_location")
-    assert covered == {entry.id for entry in us_scoped_gate_manifest("us_local").gates}
+    assert covered == {entry.id for entry in us_part_manifest("local").gates}
 
 
 def test_separate_stage_processes_add_up_to_one_finished_run(
     tmp_path, monkeypatch, acs
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     _run_stage(acs, args, "materialize")
     after_materialize = _comparison(args)
     assert after_materialize["run_completed"] is False
@@ -150,7 +150,7 @@ def test_the_esi_premium_waiver_is_recorded_on_its_two_entries(
         "us_local_esi_premiums_anchor": ["--allow-esi-premium-gaps"],
     }
     assert acs._local_gate_waivers(args) == waived
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in STAGE_ENTRIES:
         _run_stage(acs, args, stage)
     payload = _comparison(args)
@@ -169,7 +169,7 @@ def test_an_esi_entry_keeps_the_waiver_finalize_ran_with(
     # entries are evaluated at finalize, so the comparison the package stage
     # rebuilds records finalize's waiver on them, never the package stage's.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in STAGE_ENTRIES:
         args.allow_esi_premium_gaps = (
             package_waived if stage == "package" else finalize_waived
@@ -206,7 +206,7 @@ def test_a_finalize_checkpoint_without_a_waiver_record_marks_the_waiver_unknown(
     # finalize ran with, so the ESI entries record it as unknown, not as
     # none, and the comparison is still rebuilt.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa", "finalize"):
         _run_stage(acs, args, stage)
     (acs_directory(args) / "finalize.waivers.json").unlink()
@@ -252,7 +252,7 @@ def test_package_shows_a_finalize_waiver_only_on_the_gate_report_that_run_wrote(
     # checkpoint. Package a.json ships a report that enforced the ESI gates,
     # so its shadow must not show b's waiver: the record b left names b.json.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     a, b = tmp_path / "a.json", tmp_path / "b.json"
@@ -289,7 +289,7 @@ def test_a_finalize_run_that_wrote_no_gate_report_names_none(
     # that earlier report does not show the stopped run's waiver.
     args = _args(tmp_path)
     args.gate_report = tmp_path / "gate_summary.json"
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     args.allow_esi_premium_gaps = False
@@ -298,7 +298,7 @@ def test_a_finalize_run_that_wrote_no_gate_report_names_none(
     args.allow_esi_premium_gaps = True
     with pytest.raises(SystemExit, match="stopped"):
         with acs._local_gate_shadow_stage(args, "finalize"):
-            observe_entries("us_local", acs, STAGE_ENTRIES["finalize"])
+            observe_entries("local", acs, STAGE_ENTRIES["finalize"])
             raise SystemExit("finalize stopped before it wrote its gate report")
     assert _sha256(args.gate_report) == earlier
 
@@ -325,7 +325,7 @@ def test_package_matches_the_waiver_to_the_gate_report_bytes_it_read(
     # gates, so the shadow must match finalize's record to the bytes package
     # read, not to the file at the path when it rebuilds the comparison.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     a, b = tmp_path / "a.json", tmp_path / "b.json"
@@ -337,7 +337,7 @@ def test_package_matches_the_waiver_to_the_gate_report_bytes_it_read(
 
     args.gate_report, args.allow_esi_premium_gaps = a, False
     with acs._local_gate_shadow_stage(args, "package"):
-        observe_entries("us_local", acs, STAGE_ENTRIES["package"])
+        observe_entries("local", acs, STAGE_ENTRIES["package"])
         assert acs._load_gate_report(args) == {"run": "a", "enforced": True}
         a.write_bytes(b.read_bytes())
 
@@ -359,11 +359,11 @@ def test_finalize_names_the_gate_report_bytes_it_wrote(
     args = _args(tmp_path)
     args.gate_report = tmp_path / "gate_summary.json"
     args.allow_esi_premium_gaps = True
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     with acs._local_gate_shadow_stage(args, "finalize"):
-        observe_entries("us_local", acs, STAGE_ENTRIES["finalize"])
+        observe_entries("local", acs, STAGE_ENTRIES["finalize"])
         acs._write_gate_report(args, {"run": "finalize", "enforced": False})
         written = _sha256(args.gate_report)
         args.gate_report.write_text(json.dumps({"run": "replaced"}))
@@ -390,7 +390,7 @@ def test_a_finalize_waiver_record_without_a_gate_report_digest_is_unknown(
     # report package selects, so the shadow records its waiver as unknown.
     args = _args(tmp_path)
     args.gate_report = tmp_path / "gate_summary.json"
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     _run_stage(acs, args, "finalize", report={"run": "only"})
@@ -449,7 +449,7 @@ def test_an_unreadable_waiver_record_is_unknown_and_the_comparison_is_rebuilt(
     # still rebuilds the comparison from every stage's observations, with
     # its differences.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"local_hours_signal"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"local_hours_signal"})
     passing = GateResult(name="acs_local_hours_signal", passed=True)
     legacy = {
         entry_id: (lambda: passing)
@@ -465,7 +465,7 @@ def test_an_unreadable_waiver_record_is_unknown_and_the_comparison_is_rebuilt(
     payload = _comparison(args)
     assert payload["run_completed"] is True
     assert {row["id"] for row in payload["entries"]} == {
-        entry.id for entry in us_scoped_gate_manifest("us_local").gates
+        entry.id for entry in us_part_manifest("local").gates
     }
     differing = [row["id"] for row in payload["differences"]]
     assert differing and all(entry.startswith("us_local_hours") for entry in differing)
@@ -494,7 +494,7 @@ def test_a_waiver_record_the_shadow_cannot_open_is_unknown_and_named(
     # is False for a directory and for a path whose stat fails, here on a
     # symbolic link loop.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa", "finalize"):
         _run_stage(acs, args, stage)
     record = acs_directory(args) / "finalize.waivers.json"
@@ -519,7 +519,7 @@ def test_with_the_switch_off_a_stage_touches_no_shadow_file(
     tmp_path, monkeypatch, acs
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     _run_stage(acs, args, "materialize")
     saved = acs_directory(args) / "materialize.observations.json"
     before = saved.read_bytes()
@@ -535,12 +535,12 @@ def test_a_finalize_stop_is_recorded_and_its_rerun_starts_clean(
     tmp_path, monkeypatch, acs
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"take_up_signal"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"take_up_signal"})
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     with pytest.raises(SystemExit, match="hard gate failure"):
         with acs._local_gate_shadow_stage(args, "finalize"):
-            observe_entries("us_local", acs, STAGE_ENTRIES["finalize"])
+            observe_entries("local", acs, STAGE_ENTRIES["finalize"])
             raise SystemExit("finalize: hard gate failure(s): take-up")
     payload = _comparison(args)
     assert payload["stopped_by"]["type"] == "SystemExit"
@@ -557,13 +557,13 @@ def test_starting_a_stage_clears_the_scope_files_it_outdates(
     tmp_path, monkeypatch, acs
 ) -> None:
     # Starting a stage discards its own and every later stage's observations,
-    # so the scope's report and comparison built from them go at once: a
+    # so the part's report and comparison built from them go at once: a
     # stage killed before its end must not leave a finished run's verdict.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in STAGE_ENTRIES:
         _run_stage(acs, args, stage)
-    report, comparison = shadow_file_paths(acs_directory(args), "us_local")
+    report, comparison = shadow_file_paths(acs_directory(args), "local")
     assert report.is_file()
     assert json.loads(comparison.read_text())["run_completed"] is True
     # The qa stage declares no entry, and it still outdates the later ones.
@@ -585,13 +585,13 @@ def test_a_stage_that_saved_nothing_is_never_named_unreached(
     # check here. Finalize's entries ran, but its file is gone, as when its
     # save failed: the package stop must not name them unreached.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"stored_inputs"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"stored_inputs"})
     for stage in ("materialize", "calibrate", "qa", "finalize"):
         _run_stage(acs, args, stage)
     (acs_directory(args) / "finalize.observations.json").unlink()
     with pytest.raises(SystemExit, match="hard gate failure"):
         with acs._local_gate_shadow_stage(args, "package"):
-            observe_entries("us_local", acs, ("us_local_stored_inputs",))
+            observe_entries("local", acs, ("us_local_stored_inputs",))
             raise SystemExit("package: hard gate failure(s): stored inputs")
     payload = _comparison(args)
     assert payload["observations_missing"] == [
@@ -605,7 +605,7 @@ def test_a_difference_is_recorded_without_failing_the_package_stage(
     tmp_path, monkeypatch, acs, capsys
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"local_hours_signal"})
+    stand_in_gates(monkeypatch, "local", acs, failing={"local_hours_signal"})
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     passing = GateResult(name="acs_local_hours_signal", passed=True)
@@ -622,7 +622,7 @@ def test_a_difference_is_recorded_without_failing_the_package_stage(
     assert payload["verdict_difference"] is True
     differing = [row["id"] for row in payload["differences"]]
     assert differing and all(entry.startswith("us_local_hours") for entry in differing)
-    assert "scope 'us_local' disagrees with today's gates" in capsys.readouterr().err
+    assert "part 'local' disagrees with today's gates" in capsys.readouterr().err
 
 
 def test_a_package_stage_finishes_when_its_shadow_files_fail(
@@ -631,7 +631,7 @@ def test_a_package_stage_finishes_when_its_shadow_files_fail(
     # The shadow never stops a stage: here the package stage's observation
     # files can be neither cleared at its start, saved, nor read back.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs)
+    stand_in_gates(monkeypatch, "local", acs)
     for stage in ("materialize", "calibrate", "qa", "finalize"):
         _run_stage(acs, args, stage)
 

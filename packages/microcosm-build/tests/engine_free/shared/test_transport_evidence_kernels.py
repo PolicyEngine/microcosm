@@ -480,12 +480,12 @@ def _entry(parameters=None):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic evidence gates.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_release_input_coverage",
-                    "gate": GATE,
-                    "phase": "terminal",
+                    "check": GATE,
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "evidence_absent_blocks": True,
                     "parameters": {"allow_engine_optional": False}
@@ -501,7 +501,7 @@ def _entry(parameters=None):
 def _evaluate(artifacts, frame, *, registry=TRANSPORT_GATE_REGISTRY, parameters=None):
     report = evaluate_phase(
         _entry(parameters),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
         registry=registry,
     )
@@ -2574,12 +2574,12 @@ def _weights_entry(limit=0.02):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic weights audit.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_weights_audit",
-                    "gate": "weights_audit",
-                    "phase": "terminal",
+                    "check": "weights_audit",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"maximum_relative_mass_change": limit},
                 }
@@ -2594,7 +2594,7 @@ def _weights_outcome(
 ):
     report = evaluate_phase(
         _weights_entry(limit),
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -2914,8 +2914,8 @@ def nz_spec():
 
 def _with_structural(spec, rows):
     spec = copy.deepcopy(spec)
-    for entry in spec["resources"]["gates"]["gates"]:
-        if entry["gate"] == "support":
+    for entry in spec["resources"]["checks"]["checks"]:
+        if entry["check"] == "support":
             entry["parameters"] = {
                 "structural_columns": [
                     {"entity": e, "column": c, "reason": "Synthetic."} for e, c in rows
@@ -3528,12 +3528,12 @@ def _support_outcome(
             "country": "xx",
             "version": 1,
             "policy": "Synthetic support.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_support",
-                    "gate": "support",
-                    "phase": "terminal",
+                    "check": "support",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {
                         "structural_columns": [
@@ -3548,7 +3548,7 @@ def _support_outcome(
     )
     report = evaluate_phase(
         manifest,
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={

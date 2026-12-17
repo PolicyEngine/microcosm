@@ -1036,7 +1036,7 @@ def test_nz_super_proxy_is_selected_by_the_national_aggregate_gate(nz_super_ta_f
     (target,) = registry.specs
     parameters = next(
         gate["parameters"]
-        for gate in _document("gates.json")["gates"]
+        for gate in _document("checks.json")["checks"]
         if gate["id"] == "national_and_region_admin_aggregates"
     )
     assert "superannuation" in parameters["families"]

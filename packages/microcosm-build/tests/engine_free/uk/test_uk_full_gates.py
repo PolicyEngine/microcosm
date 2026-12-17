@@ -377,12 +377,12 @@ def test_the_local_structural_stop_is_the_ladder_gate_alone():
     (microcosm#931). The ladder gate is the one local check whose failure
     stops the export; the other five's failures are exported at full scale
     and recorded without enforcement below it."""
-    from microcosm.build.uk_runtime.gate_scopes import UK_LOCAL_GATE_SCOPE
+    from test_support.microcosm_build.uk_check_parts import uk_part_ids
 
-    assert "uk_local_brma_enum_domain" not in UK_LOCAL_GATE_SCOPE
+    assert "uk_local_brma_enum_domain" not in uk_part_ids("local")
     stops = [
         gate_id
-        for gate_id in UK_LOCAL_GATE_SCOPE
+        for gate_id in uk_part_ids("local")
         if runtime.classify_full_gate_outcomes(
             _phase_failure(gate_id), sample_fraction=0.1, release_candidate=False
         )["structural_failures"]

@@ -6,10 +6,6 @@ import dataclasses
 
 import pytest
 
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_LOCAL_GATE_SCOPE,
-)
 from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_CLONE_COUNT,
     UK_LOCAL_FRS_YEARS,
@@ -65,11 +61,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "nation_nested_loss_family_sqrt_count",
         "nation_nested_loss_family_sized_sqrt_count",
     )
-    assert posture.gate_scope == tuple(UK_LOCAL_GATE_SCOPE)
-    assert (posture.gate_posture, posture.gate_policy_suffix) == (
-        "local_candidate",
-        "local_candidate",
-    )
+    assert (posture.gate_part, posture.gate_posture) == ("local", "local_candidate")
     assert posture.pipeline == "uk-local-candidate"
     assert posture.build_id_prefix == "uk-local-candidate-"
     assert posture.staging_operation_id == "uk_rowwise_candidate"
@@ -113,10 +105,9 @@ def test_uk_national_posture_is_the_seam_doctrine_with_no_overrides() -> None:
         "family_equal",
         "uniform",
     )
-    assert posture.gate_scope == tuple(UK_CALIBRATION_GATE_SCOPE)
-    assert (posture.gate_posture, posture.gate_policy_suffix) == (
+    assert (posture.gate_part, posture.gate_posture) == (
+        "calibration",
         "calibration_seam",
-        "calibration_seam_scope",
     )
     assert posture.pipeline == "uk-frs-calibration"
     assert posture.build_id_prefix == "uk-frs-calibration-attempt-"
@@ -194,7 +185,7 @@ def test_uk_rowwise_role_map_is_closed() -> None:
             {"allowed_target_weight_rules": ("uniform", "family_equal")},
             "not among its allowed rules",
         ),
-        ({"gate_scope": ()}, "at least one gate"),
+        ({"gate_part": " "}, "gate_part must be non-empty"),
         ({"pipeline": " "}, "pipeline must be non-empty"),
         ({"dataset_filename_template": "microcosm_uk_local.h5"}, "{vintage}"),
         ({"frs_vintages": ()}, "frs_vintages must name one or more"),

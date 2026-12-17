@@ -94,9 +94,9 @@ def test_a_note_still_keys_the_gate_kernels_through_the_packaged_resources() -> 
     both fingerprints, and with them every gate kernel's key."""
 
     spec = load_country_spec("uk")
-    assert "gates.json" in spec.resource_hashes
-    assert "gates.json" not in UK_GATE_ONLY_RESOURCES | UK_POST_SOLVE_RESOURCES
-    excluding_the_gates = spec.fingerprint_excluding({"gates.json"})
+    assert "checks.json" in spec.resource_hashes
+    assert "checks.json" not in UK_GATE_ONLY_RESOURCES | UK_POST_SOLVE_RESOURCES
+    excluding_the_gates = spec.fingerprint_excluding({"checks.json"})
     assert excluding_the_gates != spec.fingerprint
     assert excluding_the_gates != spec.fingerprint_excluding(
         UK_GATE_ONLY_RESOURCES | UK_POST_SOLVE_RESOURCES

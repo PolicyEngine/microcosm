@@ -136,11 +136,11 @@ def _cell_support_fixture(tmp_path):
         ],
     }
     resources["scenarios"]["gap_conventions"] = {"reporting_cells": grid}
-    resources["gates"]["gates"].append(
+    resources["checks"]["checks"].append(
         {
             "id": "toy_cell_support",
-            "gate": "cell_support",
-            "phase": "terminal",
+            "check": "cell_support",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "evidence_absent_blocks": True,
             "parameters": {
@@ -341,8 +341,8 @@ def test_cell_support_collector_manifest_survives_a_raise_in_the_battery_checkpo
 def _with_cell_target(fixture, **overrides):
     """Return the fixture's spec with a tracked cell-target gate appended."""
     spec = copy.deepcopy(fixture.spec)
-    gates = spec["resources"]["gates"]["gates"]
-    contract = next(g for g in gates if g["gate"] == "cell_support")["parameters"]
+    gates = spec["resources"]["checks"]["checks"]
+    contract = next(g for g in gates if g["check"] == "cell_support")["parameters"]
     parameters = {
         "required_scenarios": list(contract["required_scenarios"]),
         "required_cells": list(contract["required_cells"]),
@@ -358,8 +358,8 @@ def _with_cell_target(fixture, **overrides):
     gates.append(
         {
             "id": "toy_cell_support_target",
-            "gate": "cell_support_target",
-            "phase": "terminal",
+            "check": "cell_support_target",
+            "stage": "build.end",
             "criticality": "diagnostic",
             "parameters": parameters,
         }
@@ -368,14 +368,14 @@ def _with_cell_target(fixture, **overrides):
 
 
 def _terminal_gate_declarations(graph):
-    return json.loads(graph.node("nz.gates.terminal").params["gates"])["gates"]
+    return json.loads(graph.node("nz.gates.terminal").params["gates"])["checks"]
 
 
 def test_cell_support_target_matching_the_contract_builds(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture)
     graph = fixture.reprepare(spec).graph()
-    assert _terminal_gate_declarations(graph) == spec["resources"]["gates"]["gates"]
+    assert _terminal_gate_declarations(graph) == spec["resources"]["checks"]["checks"]
 
 
 @pytest.mark.parametrize(
@@ -400,7 +400,7 @@ def test_cell_support_contract_target_drift_is_refused(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture)
     contract = next(
-        g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support"
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
     )
     contract["parameters"]["target_minimum_cell_ess"] = 1_000_000
     with pytest.raises(ValueError, match="the two must agree"):
@@ -416,14 +416,14 @@ def test_cell_support_target_lists_in_another_order_build(tmp_path):
         required_scenarios=list(reversed(contract["required_scenarios"])),
     )
     graph = fixture.reprepare(spec).graph()
-    assert _terminal_gate_declarations(graph) == spec["resources"]["gates"]["gates"]
+    assert _terminal_gate_declarations(graph) == spec["resources"]["checks"]["checks"]
 
 
 def test_cell_support_target_with_null_not_applicable_is_checked(tmp_path):
     # The gate parser treats "not_applicable": null as an active gate.
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture, minimum_cell_ess=1_000_000)
-    spec["resources"]["gates"]["gates"][-1]["not_applicable"] = None
+    spec["resources"]["checks"]["checks"][-1]["not_applicable"] = None
     with pytest.raises(ValueError, match="the two must agree"):
         fixture.reprepare(spec).graph()
 
@@ -441,7 +441,7 @@ def test_cell_support_target_with_null_not_applicable_is_checked(tmp_path):
 def test_cell_support_target_omitting_a_shared_value_is_refused(tmp_path, key):
     fixture = _cell_support_fixture(tmp_path)
     spec = _with_cell_target(fixture)
-    del spec["resources"]["gates"]["gates"][-1]["parameters"][key]
+    del spec["resources"]["checks"]["checks"][-1]["parameters"][key]
     with pytest.raises(ValueError, match="must both declare"):
         fixture.reprepare(spec).graph()
 
@@ -473,9 +473,9 @@ def test_cell_support_target_malformed_lists_are_refused_by_name(tmp_path, malfo
 def test_cell_support_contract_with_null_not_applicable_is_the_contract(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     spec = copy.deepcopy(fixture.spec)
-    next(g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support")[
-        "not_applicable"
-    ] = None
+    next(
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
+    )["not_applicable"] = None
     nodes = {node.id: node.kernel for node in fixture.reprepare(spec).graph().nodes}
     assert nodes == {node.id: node.kernel for node in fixture.graph().nodes}
     assert "nz.as.bands.cell_diagnostics" in nodes
@@ -483,7 +483,7 @@ def test_cell_support_contract_with_null_not_applicable_is_the_contract(tmp_path
 
 def _cell_support_contract(spec):
     return next(
-        g for g in spec["resources"]["gates"]["gates"] if g["gate"] == "cell_support"
+        g for g in spec["resources"]["checks"]["checks"] if g["check"] == "cell_support"
     )["parameters"]
 
 
@@ -1014,12 +1014,12 @@ def test_gate_evidence_wires_each_named_gap_to_its_phase_batteries_only(tmp_path
     graph = _with_gate_evidence(
         fixture,
         [
-            {"name": "scenario_v1", "scenario": "V1", "phase": "terminal"},
-            {"name": "scenario_s0", "scenario": "S0", "phase": "terminal"},
+            {"name": "scenario_v1", "scenario": "V1", "phase": "build.end"},
+            {"name": "scenario_s0", "scenario": "S0", "phase": "build.end"},
         ],
     ).graph()
     after = {node.id: node for node in graph.nodes}
-    terminal = _batteries(graph, "terminal")
+    terminal = _batteries(graph, "build.end")
     assert terminal
     assert set(after) == set(before)
     # Only the terminal batteries change, and each keeps its own edges first.
@@ -1049,7 +1049,7 @@ def test_gate_evidence_without_rows_reads_no_other_resource():
     spec = {"country": "xx", "resources": {}}
     assert _gate_evidence(spec, {}, {}) == []
     assert _gate_evidence(spec, {"gate_evidence": []}, {}) == []
-    row = {"name": "scenario_v1", "scenario": "V1", "phase": "terminal"}
+    row = {"name": "scenario_v1", "scenario": "V1", "phase": "build.end"}
     with pytest.raises(ValueError, match="missing resource transport_graph"):
         _gate_evidence(spec, {"gate_evidence": [row]}, {"V1": "nz.v.V1.gap"})
 
@@ -1057,28 +1057,28 @@ def test_gate_evidence_without_rows_reads_no_other_resource():
 @pytest.mark.parametrize(
     ("rows", "match"),
     [
-        ([{"name": "x", "scenario": "V9", "phase": "terminal"}], "doesn't run"),
+        ([{"name": "x", "scenario": "V9", "phase": "build.end"}], "doesn't run"),
         (
-            [{"name": "x", "scenario": "V1", "phase": "terminal"}] * 2,
+            [{"name": "x", "scenario": "V1", "phase": "build.end"}] * 2,
             "declared twice",
         ),
         (
             [
-                {"name": "x", "scenario": "V1", "phase": "terminal"},
-                {"name": "x", "scenario": "V2", "phase": "terminal"},
+                {"name": "x", "scenario": "V1", "phase": "build.end"},
+                {"name": "x", "scenario": "V2", "phase": "build.end"},
             ],
             "declared twice",
         ),
         ([{"name": "x", "scenario": "V1", "phase": "release"}], "phase 'release'"),
         (
-            [{"name": "graph_evidence", "scenario": "V1", "phase": "terminal"}],
+            [{"name": "graph_evidence", "scenario": "V1", "phase": "build.end"}],
             "the battery's reserved alias",
         ),
         ([{"name": "x", "scenario": "V1"}], "exactly a nonempty name"),
-        ([{"name": "", "scenario": "V1", "phase": "terminal"}], "nonempty name"),
-        ([{"name": "x", "scenario": 1, "phase": "terminal"}], "nonempty name"),
+        ([{"name": "", "scenario": "V1", "phase": "build.end"}], "nonempty name"),
+        ([{"name": "x", "scenario": 1, "phase": "build.end"}], "nonempty name"),
         (
-            [{"name": "x", "scenario": "V1", "phase": "terminal", "artifact": "gap"}],
+            [{"name": "x", "scenario": "V1", "phase": "build.end", "artifact": "gap"}],
             "exactly a nonempty name",
         ),
     ],
@@ -1094,10 +1094,10 @@ def test_gate_evidence_rows_refuse_by_name(tmp_path, rows, match):
 def test_gate_evidence_may_not_reuse_a_battery_alias(tmp_path):
     fixture = make_entitlement_fixture(tmp_path / "fixture")
     graph = fixture.graph()
-    (battery, *_) = sorted(_batteries(graph, "terminal"))
+    (battery, *_) = sorted(_batteries(graph, "build.end"))
     taken = graph.node(battery).artifact_inputs[0].name
     changed = _with_gate_evidence(
-        fixture, [{"name": taken, "scenario": "V1", "phase": "terminal"}]
+        fixture, [{"name": taken, "scenario": "V1", "phase": "build.end"}]
     )
     with pytest.raises(ValueError, match="new and distinct"):
         changed.graph()

@@ -84,9 +84,9 @@ def test_childcare_activation_preserves_existing_calibration_gates() -> None:
 
     gates = json.loads(
         importlib_resources.files("microcosm.build.uk")
-        .joinpath("gates.json")
+        .joinpath("checks.json")
         .read_text()
-    )["gates"]
+    )["checks"]
     by_id = {gate["id"]: gate for gate in gates}
 
     assert by_id["uk_target_fit"]["criticality"] == "release_blocking"

@@ -1,6 +1,6 @@
 """The national release runs the gate battery in shadow (microcosm#1585 item 11).
 
-``tools/build_us_fiscal_refresh_release.py`` arms the ``us_national`` scope
+``tools/build_us_fiscal_refresh_release.py`` arms the ``national`` part
 once the release id is known and finishes it in ``main``: after a finished
 build (a verdict difference then fails it), at a dry run's deliberate stop
 (which never fails it), or with today's exception. These tests drive those
@@ -25,7 +25,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_flag_overrides,
     us_gate_specs,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     US_GATE_SHADOW_SWITCH,
@@ -47,7 +47,7 @@ def _tool_shadows_on(monkeypatch) -> None:
 
 @pytest.fixture
 def release(monkeypatch):
-    module = load_us_gate_tool("us_national")
+    module = load_us_gate_tool("national")
     monkeypatch.setattr(module, "_ACTIVE_EMITTER", None, raising=False)
     monkeypatch.setattr(module, "_ACTIVE_PROGRESS", None, raising=False)
     yield module
@@ -73,7 +73,7 @@ def _args(tmp_path, **overrides):
 
 
 def _specs():
-    return {spec.check: spec for spec in us_gate_specs("us_national")}
+    return {spec.check: spec for spec in us_gate_specs("national")}
 
 
 def _target(release, reference):
@@ -127,7 +127,7 @@ def _stand_in_gates(monkeypatch, release, *, failing=()):
 
 def _observe_every_entry(release, *, legacy_override=None):
     specs = _specs()
-    for entry in us_scoped_gate_manifest("us_national").gates:
+    for entry in us_part_manifest("national").gates:
         spec = specs[entry.parameters["check"]]
         target, name = _target(release, spec.gate)
         evidence = EvidenceContext(
@@ -152,7 +152,7 @@ def _observe_every_entry(release, *, legacy_override=None):
 
 
 def _comparison(directory):
-    _, comparison = shadow_file_paths(directory, "us_national")
+    _, comparison = shadow_file_paths(directory, "national")
     return json.loads(comparison.read_text())
 
 
@@ -202,7 +202,7 @@ def test_a_verdict_difference_is_recorded_without_failing_a_finished_build(
     assert payload["run_completed"] is True
     assert payload["verdict_difference"] is True
     assert [row["id"] for row in payload["differences"]] == ["us_national_pregnancy"]
-    assert "scope 'us_national' disagrees with today's gates" in capsys.readouterr().err
+    assert "part 'national' disagrees with today's gates" in capsys.readouterr().err
 
 
 class _Recorder:
@@ -334,7 +334,7 @@ def test_a_run_refused_before_its_outputs_leaves_earlier_files_alone(
 ):
     args = _args(tmp_path)
     report, comparison = shadow_file_paths(
-        release._national_gate_shadow_directory(args), "us_national"
+        release._national_gate_shadow_directory(args), "national"
     )
     comparison.parent.mkdir(parents=True)
     comparison.write_text('{"the certified build": true}')
@@ -390,7 +390,7 @@ def test_with_the_switch_off_main_arms_no_shadow(tmp_path, monkeypatch, release)
 
 
 def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
-    gates = us_scoped_gate_manifest("us_national")
+    gates = us_part_manifest("national")
     args = _args(
         tmp_path,
         allow_input_mass_drift=True,
@@ -401,7 +401,7 @@ def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
     assert waivers["us_national_input_mass_reference"] == ["--allow-input-mass-drift"]
     assert waivers["us_national_esi_premiums_anchor"] == ["--allow-esi-premium-gaps"]
     assert "us_national_ecps_parity" not in waivers
-    overrides = us_flag_overrides(gates, us_gate_specs("us_national"), args)
+    overrides = us_flag_overrides(gates, us_gate_specs("national"), args)
     assert overrides == {
         entry_id: {"relative_tolerance": {"declared": 0.5, "runtime": 0.2}}
         for entry_id in (

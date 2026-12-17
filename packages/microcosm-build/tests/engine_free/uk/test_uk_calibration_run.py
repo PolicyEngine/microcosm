@@ -86,16 +86,16 @@ def test_strict_checkpoint_binds_the_recorded_output_digest(tmp_path):
         calibration_run.load_bound_spine_checkpoint(path, frame, input_sha256="b" * 64)
 
 
-def test_gate_scope_classifies_every_uk_gate():
-    all_ids = {entry.id for entry in load_country_spec("uk").gates.gates}
-    assert (
-        set(UK_CALIBRATION_GATE_SCOPE) | set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
-        == all_ids
-    )
-    assert set(UK_CALIBRATION_GATE_SCOPE).isdisjoint(
-        UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS
-    )
-    assert all(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS.values())
+def test_the_seam_battery_is_the_calibration_part():
+    """The seam evaluates the entries the check file declares at
+    ``calibration.end``, in declared order, and no other."""
+    declared = load_country_spec("uk").gates
+    manifest = calibration_run._calibration_gate_manifest()
+    assert manifest.phases == ("calibration.end",)
+    assert [entry.id for entry in manifest.gates] == [
+        entry.id for entry in declared.gates if entry.phase == "calibration.end"
+    ]
+    assert len(manifest.gates) == 8
 
 
 def test_import_hygiene_does_not_load_national_build_in_fresh_subprocess():

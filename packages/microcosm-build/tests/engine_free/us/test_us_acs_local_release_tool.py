@@ -6406,7 +6406,7 @@ def test_finalize_with_the_shadow_armed_grades_the_spm_unit_entry_on_its_receipt
     ]
     assert today["passed"] is passed
     _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
+        module._local_gate_shadow_directory(args), "local"
     )
     entries = {
         entry["id"]: entry
@@ -10288,12 +10288,12 @@ def test_the_gate_battery_grades_the_esi_premium_as_finalize_does(
         us_esi_premiums_anchor_gate,
         us_esi_premiums_signal_gate,
     )
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     module = _load_tool_module()
     frame = _with_acs_premium_scaled(esi_lane_frame, factor)
-    binding = us_gate_registry("us_local", tool=vars(module))["stage_health"]
-    entries = {entry.id: entry for entry in us_scoped_gate_manifest("us_local").gates}
+    binding = us_gate_registry("local", tool=vars(module))["stage_health"]
+    entries = {entry.id: entry for entry in us_part_manifest("local").gates}
     today = {
         "us_local_esi_premiums_signal": module.acs_local_esi_premium_signal_gate(frame),
         "us_local_esi_premiums_anchor": module.acs_local_esi_premium_anchor_gate(
@@ -10354,7 +10354,7 @@ def test_finalize_with_the_shadow_armed_records_the_esi_verdicts_it_enforces(
         assert gates[red]["enforced"] is True
         assert gates["input_coverage"]["passed"] is False
     _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
+        module._local_gate_shadow_directory(args), "local"
     )
     entries = {
         entry["id"]: entry
@@ -10576,7 +10576,7 @@ def test_package_with_the_shadow_armed_matches_the_waiver_to_the_report_it_read(
     )
     assert "run" not in shipped
     _, comparison_path = shadow_file_paths(
-        module._local_gate_shadow_directory(args), "us_local"
+        module._local_gate_shadow_directory(args), "local"
     )
     mismatch = [
         "unknown: the finalize stage's waiver record belongs to gate report "

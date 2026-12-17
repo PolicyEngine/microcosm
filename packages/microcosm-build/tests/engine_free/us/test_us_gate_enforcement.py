@@ -98,7 +98,7 @@ _REGISTRY = {
 def _battery(
     tmp_path,
     *,
-    scope: str = "xx_tool",
+    part: str = "xx_tool",
     release_candidate: bool = True,
     ladder: bool = True,
     waivers=None,
@@ -107,9 +107,9 @@ def _battery(
 ) -> USGateEnforcement:
     return USGateEnforcement(
         _manifest(report_criticality=report_criticality),
-        scope=scope,
+        part=part,
         release_id="xx-gate-enforcement-test",
-        report_path=gate_battery_report_path(tmp_path, scope),
+        report_path=gate_battery_report_path(tmp_path, part),
         registry=_REGISTRY,
         release_candidate=release_candidate,
         conditions={"ladder": ladder},
@@ -322,7 +322,7 @@ def test_the_run_states_each_condition_its_entries_use(tmp_path) -> None:
     with pytest.raises(ValueError):
         USGateEnforcement(
             _manifest(),
-            scope="xx_tool",
+            part="xx_tool",
             release_id="xx-gate-enforcement-test",
             report_path=tmp_path / "report.json",
             registry=_REGISTRY,
@@ -364,7 +364,7 @@ def test_clearing_removes_an_earlier_runs_report(tmp_path) -> None:
 
 
 def test_the_report_and_the_saved_outcomes_have_fixed_paths(tmp_path) -> None:
-    assert gate_battery_report_path(tmp_path, "us_base") == (
+    assert gate_battery_report_path(tmp_path, "base") == (
         tmp_path / "gate_battery" / "us_base.gate_battery_report.json"
     )
     assert stage_outcomes_path(tmp_path, "final_export") == (
@@ -484,7 +484,7 @@ def _saved(tmp_path) -> tuple[dict, object]:
     [
         (lambda payload: payload.update(kind="other"), "is not a"),
         (lambda payload: payload.update(schema_version=2), "is not a"),
-        (lambda payload: payload.update(scope="yy_tool"), "of scope 'yy_tool'"),
+        (lambda payload: payload.update(scope="yy_tool"), "of part 'yy_tool'"),
         (
             lambda payload: payload.update(gates_manifest_sha256="0" * 64),
             "another 'xx_tool' gate manifest",
@@ -595,7 +595,7 @@ def test_a_gate_site_finds_the_innermost_armed_run_of_its_scope(tmp_path) -> Non
         current_gate_enforcement("xx_tool")
     outer = _battery(tmp_path / "outer")
     inner = _battery(tmp_path / "inner")
-    other = _battery(tmp_path / "other", scope="yy_tool")
+    other = _battery(tmp_path / "other", part="yy_tool")
     with active_gate_enforcement(outer):
         with active_gate_enforcement(other), active_gate_enforcement(inner):
             assert current_gate_enforcement("xx_tool") is inner

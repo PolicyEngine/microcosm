@@ -23,6 +23,7 @@ from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_full_build_cli import *
 
 #: The dense line's own geography and lineage flags, retired with its area
@@ -1515,7 +1516,7 @@ def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
     from microcosm.build.uk_runtime.graph_national import replay_uk_dense_gate_battery
     from microcosm.data.contract import _check_uk_dense_gate_report
 
-    document = json.loads(gate_payload("terminal", release_candidate=True))
+    document = json.loads(gate_payload("end", release_candidate=True))
     path = tmp_path / f"{STEM}.local_gates.json"
     report = replay_uk_dense_gate_battery(
         document,
@@ -1524,7 +1525,7 @@ def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
         release_candidate=True,
     )
     assert json.loads(path.read_text()) == report
-    assert set(report["gates"]) == set(UK_LOCAL_GATE_SCOPE)
+    assert set(report["gates"]) == set(uk_part_ids("local"))
     assert report["posture"] == "local_candidate"
     assert report["shippable"] is True
     failures: list[str] = []
@@ -1535,7 +1536,7 @@ def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
     # A dev-posture document cannot be replayed as a release candidate.
     with pytest.raises(ValueError, match="another release posture"):
         replay_uk_dense_gate_battery(
-            json.loads(gate_payload("terminal")),
+            json.loads(gate_payload("end")),
             report_path=path,
             release_id="uk-local-candidate-f100-s0-test",
             release_candidate=True,
@@ -1554,7 +1555,7 @@ def test_the_dense_gate_replay_needs_no_key_and_an_unbound_one_never_ships(
     from microcosm.data.contract import _check_uk_dense_gate_report
 
     monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
-    document = json.loads(gate_payload("terminal", release_candidate=True))
+    document = json.loads(gate_payload("end", release_candidate=True))
     unbound = replay_uk_dense_gate_battery(
         document,
         report_path=tmp_path / "unbound.local_gates.json",
@@ -1610,7 +1611,7 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     path = tmp_path / f"{STEM}.local_gates.json"
     assert (
         replay_uk_dense_gate_battery(
-            json.loads(gate_payload("terminal")),
+            json.loads(gate_payload("end")),
             report_path=path,
             release_id="uk-local-candidate-f100-s0-test",
             release_candidate=False,
@@ -1797,10 +1798,10 @@ def _spine_weight_kinds_in_graph_order() -> tuple[str, str]:
     assert UK_GEOGRAPHIC_CLONES.weight_kinds == frozenset({WeightKind.DESIGN})
     ((_, operation),) = geographic_expand_operation_parameters()
     assert operation["weight_kind_out"] == WeightKind.DESIGN.value
-    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    gates = json.loads(files("microcosm.build.uk").joinpath("checks.json").read_text())
     (channel,) = (
         gate["parameters"]
-        for gate in gates["gates"]
+        for gate in gates["checks"]
         if gate["id"] == "uk_stage_spi_support_channel_mass"
     )
     return WeightKind.DESIGN.value, channel["household_weight_kind"]
@@ -2097,12 +2098,11 @@ def test_main_runs_the_logbook_envelope_around_a_dense_build(tmp_path, monkeypat
         item["verdict"] == "passed" for item in row.gate_verdicts.values()
     )
     for gate_id, item in row.gate_verdicts.items():
-        if gate_id in UK_LOCAL_GATE_SCOPE:
+        if gate_id in uk_part_ids("local"):
             assert item["receipt"].endswith(f".local_gates.json#/gates/{gate_id}")
         else:
             assert (
-                f"{cli.FULL_GATE_REPORT_FILENAME}#/report/outcomes/"
-                in (item["receipt"])
+                f"{cli.FULL_GATE_REPORT_FILENAME}#/stage_reports/" in (item["receipt"])
             )
     manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
     assert manifest["staging_delivery"]["enabled"] is False
@@ -3781,7 +3781,7 @@ def test_blocked_gates_partition_failures_by_criticality(tmp_path, monkeypatch, 
     )
     # The local battery report carries the graph's outcomes for its six
     # gates, blocked ones included, and is never shippable.
-    assert set(report["gates"]) == set(UK_LOCAL_GATE_SCOPE)
+    assert set(report["gates"]) == set(uk_part_ids("local"))
     for gate_id in ("uk_local_area_support", "uk_local_weight_ratio"):
         assert report["gates"][gate_id]["criticality"] == "release_blocking"
         assert report["gates"][gate_id]["status"] == "failed"
@@ -4149,7 +4149,7 @@ def test_a_block_the_staging_contract_refuses_closes_both_destinations_failed(
     rowwise_staging.close_run_blocked(
         refused_bundle,
         refused_emitter,
-        GateBlock.of("terminal", ["token"], gate_statuses={"token": "failed"}),
+        GateBlock.of("local.end", ["token"], gate_statuses={"token": "failed"}),
     )
     failure = refused_bundle.validate_local_bundle()["progress"]["failure"]
     assert (failure["error_code"], failure["failure_class"]) == (
@@ -4165,7 +4165,7 @@ def test_a_block_the_staging_contract_refuses_closes_both_destinations_failed(
         blocked_bundle,
         blocked_emitter,
         GateBlock.of(
-            "terminal",
+            "local.end",
             ["uk_local_target_fit"],
             gate_statuses={"uk_local_target_fit": "failed"},
         ),
@@ -4202,7 +4202,7 @@ def test_a_gate_block_closes_the_staging_run_as_blocked(tmp_path, monkeypatch):
     assert bundle["progress"]["status"] == "blocked"
     assert bundle["progress"]["failure"] is None
     assert bundle["progress"]["block"] == {
-        "phase": "terminal",
+        "phase": "local.end",
         "blocking_failure_count": 1,
         "blocking_gate_ids": ["uk_local_area_support"],
     }
@@ -4230,7 +4230,7 @@ def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkey
     assert status == 1
     bundle = _only_staging_run(staging_dir)
     assert bundle["progress"]["status"] == "blocked"
-    assert bundle["progress"]["block"]["phase"] == "preflight"
+    assert bundle["progress"]["block"]["phase"] == "national.preflight"
     assert bundle["progress"]["block"]["blocking_gate_ids"] == [gate]
     stages = [event["stage_id"] for event in bundle["events"]]
     assert "preflight_gates" in stages and "calibration" not in stages
@@ -4242,7 +4242,9 @@ def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkey
     receipt = row.gate_verdicts[gate]["receipt"]
     assert receipt.startswith(local_ref(report_path))
     index = int(receipt.rsplit("/", 1)[1])
-    outcome = json.loads(report_path.read_text())["report"]["outcomes"][index]
+    (stage_report,) = json.loads(report_path.read_text())["stage_reports"]
+    assert receipt.endswith(f"#/stage_reports/0/outcomes/{index}")
+    outcome = stage_report["outcomes"][index]
     assert outcome["id"] == gate and row.gate_verdicts[gate]["verdict"] == "failed"
 
 
@@ -5046,7 +5048,7 @@ def test_required_solve_reuse_reruns_only_the_calibrated_gates(tmp_path, monkeyp
         prepared(tmp_path, size_households=2), review_date="2026-10-16"
     )
     assert cli.execute_full_build(second, args) == 0
-    assert evaluated == ["terminal"]
+    assert evaluated == ["end"]
     assert (args.out / "build.json").is_file()
     assert (first.out / "build.json").read_bytes() == marker
     execution = json.loads((args.out / cli.MANIFEST_FILENAME).read_text())["execution"]
@@ -5480,7 +5482,7 @@ def test_a_blocked_run_confirms_its_final_commit_before_its_outcome(tmp_path):
         bundle,
         emitter,
         GateBlock.of(
-            "terminal",
+            "local.end",
             ["uk_local_target_fit"],
             gate_statuses={"uk_local_target_fit": "failed"},
         ),
@@ -5502,7 +5504,7 @@ def test_an_interrupt_during_a_refusal_checks_by_receipt_only(tmp_path, monkeypa
     monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
     terminated = BuildTerminatedError()
     terminated.__context__ = GateBatteryBlockedError(
-        "terminal",
+        "local.end",
         ["[uk_local_target_fit] missed"],
         tmp_path / "missing-report.json",
         blocking_gate_ids=["uk_local_target_fit"],

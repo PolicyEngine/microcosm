@@ -1580,8 +1580,9 @@ _GATE_BATTERY_KERNELS: dict[str, str] = {
 #: its bindings compute through (microcosm#931 ruling 6).
 _WHOLE_REGISTRY_KERNELS: dict[str, str] = {
     "uk.full.national-gates@1": (
-        "evaluates one phase, whose gates its node's gate_scope parameter "
-        "names, so no phase of its can be keyed on another's code; it hashes "
+        "evaluates one part of the check file, which its node's gate_part "
+        "parameter names, so no phase of its can be keyed on another's code; "
+        "it hashes "
         "every module the registry's bindings compute through "
         "(battery_bindings.UK_GATE_REGISTRY_MODULES)"
     ),
@@ -2285,8 +2286,10 @@ def _battery_phase_walk(
     """What one phase of a gate battery computes through (microcosm#931
     ruling 6): the kernel rule's walk from what the kernel runs, each ``if
     phase == ...`` taking the branch ``phase`` takes (``_phase_branch``), and
-    from the binding of each gate the manifest ``gates`` declares for
-    ``phase`` (``_registry_bindings``), the registry's stop aside. An entry
+    from the binding of each gate the manifest ``gates`` declares at a stage
+    whose step is ``phase`` (``spine.transferred`` and ``national.end`` are
+    the ``transferred`` and ``end`` steps; ``_registry_bindings``), the
+    registry's stop aside. An entry
     the manifest excuses as not applicable, or whose gate has no binding,
     evaluates nothing. The stage-health
     dispatcher is followed only into the branches of the checks the phase
@@ -2302,7 +2305,7 @@ def _battery_phase_walk(
     entries = [
         entry
         for entry in gates.gates
-        if entry.phase == phase and entry.not_applicable is None
+        if entry.phase.rpartition(".")[2] == phase and entry.not_applicable is None
     ]
     roots = {(cls.__module__, cls.__name__) for cls in _kernel_classes(kernel_class)}
     seeds = [
@@ -2418,10 +2421,11 @@ class _Battery(NamedTuple):
 
 @functools.cache
 def _gate_batteries() -> MappingProxyType:
-    """The UK gate batteries (``_GATE_BATTERY_KERNELS``): the spine gates,
-    whose one kernel runs both spine phases of the manifest it is bound to,
-    and the full build's preflight and calibrated gates, each running the one
-    phase it declares of the full build's manifest."""
+    """The UK gate batteries (``_GATE_BATTERY_KERNELS``), each by step: the
+    spine gates, whose one kernel runs both steps of the spine part it is
+    bound to, and the full build's preflight and calibrated gates, each
+    running every stage of the one step it declares of the full build's
+    manifest."""
     from microcosm.build.uk_runtime import gate_phase_codes
     from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
 
@@ -2432,7 +2436,9 @@ def _gate_batteries() -> MappingProxyType:
         {
             "spine": _Battery(
                 spine.gates,
-                MappingProxyType({phase: spine.ref for phase in spine.gates.phases}),
+                MappingProxyType(
+                    {stage.partition(".")[2]: spine.ref for stage in spine.gates.phases}
+                ),
                 gate_phase_codes.UK_SPINE_GATE_PHASE_CODE,
             ),
             "full": _Battery(
@@ -3335,7 +3341,7 @@ def test_the_battery_model_reads_the_declared_dispatch() -> None:
     }
     assert dict(batteries["full"].phases) == {
         "preflight": "uk.full-gates.preflight@1",
-        "terminal": "uk.full-gates@1",
+        "end": "uk.full-gates@1",
     }
 
 

@@ -665,7 +665,7 @@ def test_the_standing_evidence_owners_are_a_packaged_register() -> None:
         ("tools/build_us_fiscal_refresh_release.py", False),
         ("tools/certify_build.py", False),
         ("tools/ci_test_plan.py", False),
-        ("packages/microcosm-build/src/microcosm/build/us/gates.json", False),
+        ("packages/microcosm-build/src/microcosm/build/us/checks.json", False),
         ("packages/microcosm-build/src/microcosm/build/us/country_package.json", False),
         (
             "packages/microcosm-build/src/microcosm/build/us_runtime/US_PUMA_LADDER.md",
@@ -25761,10 +25761,10 @@ def test_a_sample_run_records_its_household_count_checks_instead_of_failing() ->
 
 
 def test_a_sample_run_records_the_checks_the_survey_found_size_dependent() -> None:
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+    from microcosm.build.us_runtime.gate_enforcement import us_part_manifest
 
     builder = _load_builder_module()
-    declared = {entry.id for entry in us_scoped_gate_manifest("us_national").gates}
+    declared = {entry.id for entry in us_part_manifest("national").gates}
     checks = builder.US_SAMPLE_INFORMATIONAL_CHECKS
 
     assert sorted(checks) == sorted(

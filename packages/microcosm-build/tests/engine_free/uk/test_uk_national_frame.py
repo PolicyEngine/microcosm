@@ -404,8 +404,8 @@ def test_the_declared_energy_price_period_is_the_one_the_lcfs_gate_holds() -> No
     (microcosm#1113); the declaration must name that year, not drift from it."""
 
     gates = json.loads(
-        files("microcosm.build.uk").joinpath("gates.json").read_text("utf-8")
-    )["gates"]
+        files("microcosm.build.uk").joinpath("checks.json").read_text("utf-8")
+    )["checks"]
     (entry,) = [
         gate for gate in gates if gate["id"] == "uk_stage_lcfs_consumption_basis"
     ]

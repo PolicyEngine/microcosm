@@ -50,6 +50,10 @@ from microcosm.build.uk_runtime.terminal_gates import (
 from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import engine_tables
+from test_support.microcosm_build.uk_check_parts import (
+    evaluate_uk_end_stages,
+    uk_part_ids,
+)
 from test_support.microcosm_build.uk_cut_reference import reference_surface
 from tools.generate_uk_local_target_references import SUPPORT_FLOOR_DEFERRED_AREA_IDS
 
@@ -378,9 +382,8 @@ def _run_battery(
     # the binding's declared-pin check compares spec to runtime constant and
     # needs no patching.
     with patch(VALIDATE_REFERENCE, return_value=None):
-        return evaluate_phase(
+        return evaluate_uk_end_stages(
             load_country_spec("uk").gates,
-            "terminal",
             EvidenceContext(frame=frame, artifacts=artifacts),
             registry=_fixture_coverage_registry(),
         )
@@ -1040,10 +1043,8 @@ class TestUKCompatibility:
             release_candidate=True,
             registry=UK_GATE_REGISTRY,
         )
-        run.run_phase("preflight", EvidenceContext())
-        run.run_phase("assembled", EvidenceContext())
-        run.run_phase("transferred", EvidenceContext())
-        run.run_phase("terminal", EvidenceContext())
+        for stage in uk_gates.phases:
+            run.run_phase(stage, EvidenceContext())
         report = run.report_payload()
 
         assert set(report["gates"]) == {entry.id for entry in uk_gates.gates}
@@ -1052,11 +1053,11 @@ class TestUKCompatibility:
         }
         assert report["shippable"] is False
         with pytest.raises(GateBatteryBlockedError):
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("national.end", mode=BlockingMode.BLOCKS_ARTIFACT)
 
     def test_missing_evidence_names_its_keys(self, uk_gates) -> None:
-        phase = evaluate_phase(
-            uk_gates, "terminal", EvidenceContext(), registry=UK_GATE_REGISTRY
+        phase = evaluate_uk_end_stages(
+            uk_gates, EvidenceContext(), registry=UK_GATE_REGISTRY
         )
         reasons = {o.entry.id: o.reason for o in phase.outcomes}
         assert reasons["uk_weights_audit"] == ("missing evidence: fit_weight_records")
@@ -1202,7 +1203,10 @@ class TestUniversalCreditCoverage:
         declared = {entry.id: entry for entry in uk_gates.gates}
         assert UC_COVERAGE_ID in declared
         entry = declared[UC_COVERAGE_ID]
-        assert (entry.phase, entry.criticality) == ("terminal", "release_blocking")
+        assert (entry.phase, entry.criticality) == (
+            "calibration.end",
+            "release_blocking",
+        )
         assert list(entry.parameters["targets"]) == [
             "dwp.uc.households",
             "obr.universal_credit",
@@ -1325,9 +1329,8 @@ class TestUnevidencedArms:
         frame = uk_national_frame(
             person=person, benunit=benunit, household=household, time_period="2023"
         )
-        battery = evaluate_phase(
+        battery = evaluate_uk_end_stages(
             load_country_spec("uk").gates,
-            "terminal",
             EvidenceContext(frame=frame, artifacts={"coverage_engine": object()}),
             registry=_fixture_coverage_registry(),
         )
@@ -1648,7 +1651,7 @@ class TestPreflightBindings:
         manifest = load_uk_release_input_coverage_manifest()
         phase = evaluate_phase(
             uk_gates,
-            "preflight",
+            "national.preflight",
             EvidenceContext(
                 artifacts={
                     "coverage_engine": None,
@@ -1968,7 +1971,7 @@ class TestPreflightBindings:
     ) -> None:
         phase = evaluate_phase(
             uk_gates,
-            "preflight",
+            "national.preflight",
             EvidenceContext(
                 artifacts={"coverage_engine": None, "build_stage_names": ()}
             ),
@@ -2075,7 +2078,7 @@ class TestParameterVocabulary:
     ) -> None:
         # The whole shipped spec arms against the shipped registry: a
         # parameter either routes into its gate or the battery refuses to
-        # start. Guards the vocabulary against drifting behind gates.json.
+        # start. Guards the vocabulary against drifting behind checks.json.
         validate_gate_parameters(uk_gates, UK_GATE_REGISTRY)
 
     def test_a_stray_preflight_parameter_is_refused_at_arm_time(self) -> None:
@@ -2088,12 +2091,12 @@ class TestParameterVocabulary:
                 "version": 1,
                 "country": "uk",
                 "policy": "test battery",
-                "phases": ["preflight"],
-                "gates": [
+                "stages": [{"name": "national.preflight"}],
+                "checks": [
                     {
                         "id": "uk_manifest_current",
-                        "gate": "release_input_coverage",
-                        "phase": "preflight",
+                        "check": "release_input_coverage",
+                        "stage": "national.preflight",
                         "criticality": "release_blocking",
                         "parameters": {
                             "check": "manifest_current",
@@ -2106,7 +2109,7 @@ class TestParameterVocabulary:
         with pytest.raises(ValueError, match=r"'uk_manifest_current'.*cheks"):
             evaluate_phase(
                 manifest,
-                "preflight",
+                "national.preflight",
                 EvidenceContext(artifacts={"coverage_engine": None}),
                 registry=UK_GATE_REGISTRY,
             )
@@ -2229,10 +2232,13 @@ def test_measured_local_quality_failure_blocks_release(
     gate_id, weights, relative_error, tmp_path
 ):
     """Use real program errors and weights, then exercise battery enforcement."""
-    from microcosm.build.uk_runtime.calibration_run import uk_scoped_gate_manifest
+    from dataclasses import replace
 
-    manifest = uk_scoped_gate_manifest(
-        frozenset({gate_id}), phases=("terminal",), policy_suffix="local_candidate"
+    from microcosm.build.gate_battery import part_manifest
+
+    local = part_manifest(load_country_spec("uk").gates, "local")
+    manifest = replace(
+        local, gates=tuple(entry for entry in local.gates if entry.id == gate_id)
     )
     person, benunit, household = _tables(n=len(weights), weights=weights)
     frame = uk_national_frame(
@@ -2258,7 +2264,7 @@ def test_measured_local_quality_failure_blocks_release(
         registry=UK_GATE_REGISTRY,
     )
     battery.run_phase(
-        "terminal",
+        "local.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -2268,7 +2274,7 @@ def test_measured_local_quality_failure_blocks_release(
         ),
     )
     with pytest.raises(GateBatteryBlockedError):
-        battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        battery.enforce("local.end", mode=BlockingMode.BLOCKS_ARTIFACT)
     report = battery.report_payload()
     assert report["shippable"] is False
     assert report["gates"][gate_id]["status"] == "failed"
@@ -2343,7 +2349,6 @@ class TestEnumDomainResolution:
 
         from microcosm.build.gate_battery import GateOutcome, GatePhaseReport
         from microcosm.build.uk_runtime.battery_bindings import _evaluate_enum_domain
-        from microcosm.build.uk_runtime.gate_scopes import UK_SPINE_GATE_SCOPE
 
         person, benunit, household = _tables()
         household["brma"] = ["LOTHIAN", "NOT_A_BRMA", "CARDIFF", "LOTHIAN"][
@@ -2367,8 +2372,8 @@ class TestEnumDomainResolution:
             for gate in load_country_spec("uk").gates.gates
             if gate.id == "uk_brma_enum_domain"
         )
-        assert entry.phase == "transferred"
-        assert entry.id in UK_SPINE_GATE_SCOPE
+        assert entry.phase == "spine.transferred"
+        assert entry.id in uk_part_ids("spine")
         result = _evaluate_enum_domain(
             EvidenceContext(frame=frame, artifacts={"rules_engine": Accessor()}),
             entry.parameters,
@@ -2529,20 +2534,15 @@ class TestCouncilTaxBandDomain:
         # The spine entry stops at the transferred boundary; the terminal one
         # checks the frame the release ships, after any later step that writes
         # the band (microcosm#1278 review). The release cut owns it.
-        from microcosm.build.uk_runtime.calibration_run import (
-            UK_NATIONAL_GATE_SCOPE,
-            UK_SPINE_GATE_SCOPE,
-        )
-
         entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
         spine = entries["uk_council_tax_band_domain"]
         terminal = entries["uk_council_tax_band_domain_terminal"]
-        assert (spine.gate, spine.phase) == ("enum_domain", "transferred")
-        assert (terminal.gate, terminal.phase) == ("enum_domain", "terminal")
+        assert (spine.gate, spine.phase) == ("enum_domain", "spine.transferred")
+        assert (terminal.gate, terminal.phase) == ("enum_domain", "national.end")
         assert terminal.criticality == "release_blocking"
         assert dict(terminal.parameters) == dict(spine.parameters)
-        assert spine.id in UK_SPINE_GATE_SCOPE
-        assert terminal.id in UK_NATIONAL_GATE_SCOPE
+        assert spine.id in uk_part_ids("spine")
+        assert terminal.id in uk_part_ids("national")
 
     def test_each_nation_holds_its_own_bands(self) -> None:
         from microcosm.build.uk_runtime.battery_bindings import _evaluate_enum_domain
@@ -2789,7 +2789,7 @@ class TestLocalTargetFitRegister:
     def test_a_missing_review_date_is_evidence_absent(self, uk_gates) -> None:
         phase = evaluate_phase(
             uk_gates,
-            "terminal",
+            "local.end",
             EvidenceContext(
                 artifacts={"local_target_diagnostics": self._diagnostics(-0.30)}
             ),
@@ -3193,8 +3193,9 @@ def test_the_stage_health_binding_reads_the_frame_for_its_four_frame_checks_only
     assert {
         entry.id: entry.phase
         for entry in entries
-        if entry.parameters["check"] in frame_checks and entry.phase != "transferred"
-    } == {"uk_atomic_area_mapping_integrity": "assembled"}
+        if entry.parameters["check"] in frame_checks
+        and entry.phase != "spine.transferred"
+    } == {"uk_atomic_area_mapping_integrity": "spine.assembled"}
 
 
 def test_the_copy_area_check_reads_the_phase_frame_and_the_new_keys_route() -> None:
@@ -3254,7 +3255,7 @@ def test_the_band_donor_check_recomputes_a_capped_seating_from_the_phase_frame(
     def outcome(frame):
         report = evaluate_phase(
             gates,
-            "transferred",
+            "spine.transferred",
             EvidenceContext(frame=frame, artifacts=artifacts),
             registry=UK_GATE_REGISTRY,
         )
@@ -3316,12 +3317,12 @@ def _council_tax_gates(parameters: dict[str, object]) -> GatesManifest:
             "version": 1,
             "country": "uk",
             "policy": "council-tax check binding test",
-            "phases": ["transferred"],
-            "gates": [
+            "stages": [{"name": "spine.transferred"}],
+            "checks": [
                 {
                     "id": "uk_council_tax_check_binding_test",
-                    "gate": "stage_health",
-                    "phase": "transferred",
+                    "check": "stage_health",
+                    "stage": "spine.transferred",
                     "criticality": "release_blocking",
                     "parameters": parameters,
                 }
@@ -3365,7 +3366,7 @@ def _council_tax_frame(*, second_reduction: float = 0.0):
 def _council_tax_outcome(parameters: dict[str, object], frame):
     report = evaluate_phase(
         _council_tax_gates(parameters),
-        "transferred",
+        "spine.transferred",
         EvidenceContext(
             frame=frame,
             artifacts={

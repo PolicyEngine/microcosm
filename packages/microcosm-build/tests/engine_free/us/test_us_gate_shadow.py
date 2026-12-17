@@ -128,7 +128,7 @@ def _shadow(tmp_path, gates, **kwargs) -> GateBatteryShadow:
     report, comparison = shadow_file_paths(tmp_path, "us_test")
     return GateBatteryShadow(
         gates,
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=comparison,
@@ -395,7 +395,7 @@ def test_a_difference_is_flagged_and_reported_without_failing_the_run(
     assert [row["id"] for row in payload["differences"]] == ["us_test_alpha"]
     assert shadow.report_path.is_file()
     warning = capsys.readouterr().err
-    assert "scope 'us_test' disagrees with today's gates" in warning
+    assert "part 'us_test' disagrees with today's gates" in warning
     assert str(shadow.comparison_path) in warning
     assert "the build's exit is unchanged" in warning
     assert "  - [us_test_alpha] " in warning
@@ -439,7 +439,7 @@ def test_shadow_files_it_cannot_clear_or_write_only_warn(tmp_path, capsys) -> No
     report, _ = shadow_file_paths(tmp_path, "us_test")
     shadow = GateBatteryShadow(
         _two_phase_gates(),
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=blocker / "us_test.gate_battery_shadow_comparison.json",
@@ -477,7 +477,7 @@ def test_a_difference_is_printed_when_the_comparison_cannot_be_written(
     comparison = blocker / "us_test.gate_battery_shadow_comparison.json"
     shadow = GateBatteryShadow(
         _two_phase_gates(),
-        scope="us_test",
+        part="us_test",
         release_id="us-test-build",
         report_path=report,
         comparison_path=comparison,
@@ -504,7 +504,7 @@ def test_a_difference_is_printed_when_the_comparison_cannot_be_written(
     assert not comparison.exists()
     err = capsys.readouterr().err
     assert f"could not write {comparison}" in err
-    warning = err[err.index("scope 'us_test' disagrees with today's gates") :]
+    warning = err[err.index("part 'us_test' disagrees with today's gates") :]
     assert f"its comparison could not be written to {comparison}" in warning
     assert "the build's exit is unchanged" in warning
     assert "  - [us_test_alpha] " in warning
@@ -1040,9 +1040,9 @@ def test_the_suite_runs_the_tools_without_their_shadows(monkeypatch) -> None:
 
 
 def test_waivers_and_overrides_must_name_scope_entries(tmp_path) -> None:
-    with pytest.raises(ValueError, match="outside scope"):
+    with pytest.raises(ValueError, match="outside part"):
         _shadow(tmp_path, _two_phase_gates(), waivers={"us_elsewhere": ["--allow-x"]})
-    with pytest.raises(ValueError, match="outside scope"):
+    with pytest.raises(ValueError, match="outside part"):
         _shadow(
             tmp_path,
             _two_phase_gates(),
@@ -1051,7 +1051,7 @@ def test_waivers_and_overrides_must_name_scope_entries(tmp_path) -> None:
 
 
 def test_shadow_file_names_follow_the_scope() -> None:
-    report, comparison = shadow_file_paths("/out/gate_battery_shadow", "us_national")
+    report, comparison = shadow_file_paths("/out/gate_battery_shadow", "national")
     assert report.name == "us_national.gate_battery_shadow_report.json"
     assert comparison.name == "us_national.gate_battery_shadow_comparison.json"
     with pytest.raises(ValueError):
