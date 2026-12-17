@@ -50,6 +50,7 @@ US_LOCAL_STAGE_ENTRIES: Mapping[str, tuple[str, ...]] = {
         "us_local_self_employment_identity_materialize",
         "us_local_ssi_medicaid_take_up_materialize",
         "us_local_aca_take_up_materialize",
+        "us_local_snap_take_up_materialize",
     ),
     "calibrate": (
         "us_local_hours_calibrate",

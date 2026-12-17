@@ -4492,11 +4492,11 @@ def _snap_stage_receipt(share: float = 0.8) -> dict:
 
 
 def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
-    monkeypatch, capsys
+    tmp_path, monkeypatch, capsys
 ) -> None:
-    """The gate is release-blocking: a failure stops materialize before the
-    engine pass. The share of ACS units taking up is logged; finalize
-    reports it without a band."""
+    """The gate is release-blocking: the gate battery stops materialize on a
+    failure before the engine pass. The share of ACS units taking up is
+    logged; finalize reports it without a band."""
 
     module = _load_tool_module()
     targets = {
@@ -4514,13 +4514,14 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    frame, recorded = module._with_local_snap_take_up(
-        "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path, release_candidate=True):
+        frame, recorded = module._with_local_snap_take_up(
+            "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert frame == "frame"
     (call,) = calls
     assert call["seed"] == 3
@@ -4543,13 +4544,17 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal",
             passed=False,
             failures=("state 06: invented miss.",),
         ),
     )
-    with pytest.raises(SystemExit, match="SNAP take-up gate failed: state 06"):
+    # A sample build stops on it too: the entry is release-blocking.
+    with (
+        armed_local_gate_battery(module, tmp_path),
+        pytest.raises(SystemExit, match=r"\[us_local_snap_take_up_materialize\]"),
+    ):
         module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )

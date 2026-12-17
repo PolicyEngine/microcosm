@@ -317,11 +317,13 @@ class _SnapStep:
         self.tmp_path = tmp_path
         self.summary = write_summary(tmp_path / "staging.summary.json", {RENT: 0})
         # The state gate on this frame's few units is not what is compared.
+        # The step evaluates it through the gate battery (microcosm#1585 item
+        # 11), so the battery's gate site passes here.
         monkeypatch.setattr(
             self.module,
-            "shadow_gate",
-            lambda name, _check, _context: SimpleNamespace(
-                name=name, passed=True, failures=()
+            "_battery_gate",
+            lambda entry_id, _context, **_options: SimpleNamespace(
+                name=entry_id, passed=True, failures=()
             ),
         )
         self.values: list[np.ndarray] = []

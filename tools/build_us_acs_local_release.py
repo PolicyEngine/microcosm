@@ -271,6 +271,7 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE,
     ACS_LOCAL_SNAP_TAKE_UP_COLUMN,
+    ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SNAP_TAKE_UP_ISSUE,
     ACS_LOCAL_SNAP_TAKE_UP_METHOD,
     acs_local_snap_take_up_assignment,
@@ -3742,6 +3743,7 @@ _BATTERY_GATE_FUNCTIONS = (
     acs_local_immigration_signal_gate,
     acs_local_income_transfer_signal_gate,
     acs_local_receipt_anchor_signal_gate,
+    acs_local_snap_take_up_signal_gate,
     acs_local_spm_unit_signal_gate,
     acs_local_ssi_disability_signal_gate,
     acs_local_ssi_medicaid_take_up_signal_gate,
@@ -5804,20 +5806,17 @@ def _with_local_snap_take_up(
     )
     if workers is not None:
         receipt["engine_prepass"]["engine_runs"] = engine.records
-    gate = shadow_gate(
+    # The gate battery stops the stage here when its rule blocks; the receipt
+    # records the verdict under the gate's own name.
+    gate = _battery_gate(
         "us_local_snap_take_up_materialize",
-        lambda: acs_local_snap_take_up_signal_gate(frame, receipt=receipt),
-        lambda: EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
+        EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
     )
     receipt["gate"] = {
-        "name": gate.name,
+        "name": ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
         "passed": gate.passed,
         "failures": list(gate.failures),
     }
-    if not gate.passed:
-        raise SystemExit(
-            "ACS local SNAP take-up gate failed: " + "; ".join(gate.failures)
-        )
     national = receipt["national"]
     moved = receipt["engine_free_draw"]
     log(
