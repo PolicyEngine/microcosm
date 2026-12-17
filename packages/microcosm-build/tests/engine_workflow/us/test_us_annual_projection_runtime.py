@@ -127,7 +127,9 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
 
     assert runner.main(files["argv"]) == 0
     evidence = read_json(files["evidence"])
-    assert read_json(files["report"])["status"] == "passed"
+    report = read_json(files["report"])
+    assert report["status"] == "passed"
+    assert report["household_measures"] == {"required": False, "status": "passed"}
     for year, earlier in [(2024, []), (2026, [2024]), (2027, [2024, 2026])]:
         result = evidence["years"][str(year)]["checks"]["runtime"]
         assert result["input_years"] == [*earlier, year]

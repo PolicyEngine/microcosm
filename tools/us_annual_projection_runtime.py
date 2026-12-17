@@ -172,7 +172,7 @@ def check_runtime(
 def _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence):
     """Validate coverage once, then compare each batch without retaining scores."""
     comparison = evidence["household_measures"] = {
-        "status": "not_run",
+        "status": "not_run" if sidecar_path is None else "failed",
         "differences_gated": False,
     }
     sidecar = None
@@ -182,7 +182,6 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
         comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
         sidecar = sidecar.set_index(measures.HOUSEHOLD_ID)
         comparison.update(
-            status="incomplete",
             relative_to="absolute multi-year engine value",
             measures={},
         )

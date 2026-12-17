@@ -104,7 +104,10 @@ def sidecars(inputs, tmp_path):
                 sidecar_path=sidecar,
                 table=table,
                 run_info=info,
-                engine={},
+                engine={
+                    key.replace("-", "_"): manifest["runtime"]["versions"][key]
+                    for key in ("policyengine-us", "policyengine-core")
+                },
                 timing={},
             ),
         )
@@ -115,12 +118,21 @@ def sidecars(inputs, tmp_path):
 
 
 def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, sidecars):
+    inputs["argv"].append("--require-household-measures")
     assert runner.main(inputs["argv"]) == 0
     manifest_path = inputs["candidate"] / "annual_manifest.json"
     manifest = read_json(manifest_path)
     report = read_json(inputs["report"])
     evidence = read_json(inputs["evidence"])
     assert report["status"] == "passed"
+    assert (
+        report["household_measures"]
+        == evidence["household_measures"]
+        == {
+            "required": True,
+            "status": "passed",
+        }
+    )
     assert report["projection_manifest_sha256"] == sha256(manifest_path)
     assert report["evidence_sha256"] == sha256(inputs["evidence"])
     assert (
@@ -152,6 +164,7 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, side
         sidecar, receipt = sidecars[int(year)]
         assert binding["sha256"] == sha256(sidecar)
         assert binding["receipt"]["sha256"] == sha256(receipt)
+        assert binding["engine"] == read_json(receipt)["engine"]
         comparison = checks["runtime"]["household_measures"]
         assert comparison["status"] == "recorded"
         assert comparison["differences_gated"] is False
@@ -228,16 +241,55 @@ def test_sidecar_bound_to_another_h5_is_always_refused(bound, other):
     assume(bound != other)
     h5 = Path("base.h5")
     sidecar, _ = measures.sidecar_paths(h5)
+    versions = {"policyengine-us": "1.0", "policyengine-core": "2.0"}
     receipt = {
+        "engine": {"policyengine_us": "1.0", "policyengine_core": "2.0"},
         "kind": measures.SIDECAR_KIND,
         "schema_version": measures.SIDECAR_SCHEMA_VERSION,
         "source_h5": {"name": h5.name, "sha256": bound.hex(), "time_period": 2024},
         "year": 2024,
         "sidecar": {"name": sidecar.name, "sha256": "c" * 64},
     }
-    runner._check_measures_receipt(receipt, 2024, h5, bound.hex(), sidecar)
+    runner._check_measures_receipt(receipt, 2024, h5, bound.hex(), sidecar, versions)
     with pytest.raises(ValueError, match="H5 SHA-256 mismatch"):
-        runner._check_measures_receipt(receipt, 2024, h5, other.hex(), sidecar)
+        runner._check_measures_receipt(
+            receipt, 2024, h5, other.hex(), sidecar, versions
+        )
+
+
+def test_sidecars_can_only_be_omitted_when_optional(inputs, capsys):
+    assert runner.main(inputs["argv"]) == 0
+    for key in ("evidence", "report"):
+        assert read_json(inputs[key])["household_measures"] == {
+            "required": False,
+            "status": "not_run",
+        }
+    assert inputs["runtime_years"] == [2024, 2026, 2027]
+    assert runner.main([*inputs["argv"], "--require-household-measures"]) == 1
+    assert not inputs["report"].exists()
+    failure = read_json(inputs["evidence"])
+    assert failure["household_measures"] == {"required": True, "status": "failed"}
+    assert failure["error"].startswith("runner_error:")
+    assert (
+        "Missing household measures for [2024, 2026, 2027]" in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("field", ["policyengine_us", "policyengine_core"])
+@pytest.mark.parametrize("version", [None, "unrelated"])
+def test_even_optional_sidecars_must_match_the_runtime(
+    inputs, sidecars, capsys, field, version
+):
+    _, path = sidecars[2026]
+    receipt = read_json(path)
+    if version is None:
+        del receipt["engine"][field]
+    else:
+        receipt["engine"][field] = version
+    write_json(path, receipt)
+    evidence = _refused(inputs, capsys, "source_identity", f"engine.{field}")
+    assert evidence["household_measures"]["status"] == "failed"
+    assert inputs["runtime_years"] == [2024]
 
 
 @pytest.mark.parametrize("damage", ["sidecar", "source", "year", "coverage"])
@@ -265,7 +317,8 @@ def test_invalid_measures_refuse_the_year(inputs, sidecars, capsys, damage):
         receipt["sidecar"]["sha256"] = sha256(sidecar)
         check, reason = "runtime", "appear more than once"
     write_json(path, receipt)
-    _refused(inputs, capsys, check, reason)
+    evidence = _refused(inputs, capsys, check, reason)
+    assert evidence["household_measures"]["status"] == "failed"
     if check == "source_identity":
         assert inputs["runtime_years"] == [2024]
 
@@ -286,7 +339,10 @@ def test_measures_require_one_pair_per_declared_year(inputs, sidecars, damage):
         )
     assert runner.main(argv) == 1
     assert not inputs["report"].exists()
-    assert "household measures" in read_json(inputs["evidence"])["error"]
+    evidence = read_json(inputs["evidence"])
+    assert "household measures" in evidence["error"]
+    assert evidence["error"].startswith("runner_error:")
+    assert evidence["household_measures"]["status"] == "failed"
     assert not inputs["runtime_years"]
 
 
@@ -545,7 +601,8 @@ def test_cannot_drop_base_from_year_map(inputs, capsys):
     del manifest["metadata"]["dataset_years"][LOCAL_DATASET_KEY]["2024"]
     write_json(path, manifest)
     assert runner.main(inputs["argv"]) != 0
-    assert "base year" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "base year" in error and "runner_error:" in error
     assert not inputs["report"].exists()
     assert read_json(inputs["evidence"])["status"] == "failed"
 
@@ -566,7 +623,8 @@ def test_each_missing_limit_stops_argument_parsing(inputs, flag, capsys):
     with pytest.raises(SystemExit) as error:
         runner.main(argv)
     assert error.value.code == 2
-    assert flag in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert flag in message and "runner_error:" in message
     assert not inputs["report"].exists()
 
 
@@ -588,9 +646,13 @@ def test_model_identity_excludes_any_extra_fields(extra):
     years=st.sets(st.integers(2025, 2036), min_size=1, max_size=6),
     check=st.sampled_from(ACCEPTANCE_CHECKS),
     status=st.sampled_from(["failed", "not_run", "passed", None]),
+    required=st.booleans(),
+    comparison=st.sampled_from(["passed", "failed", "not_run"]),
     data=st.data(),
 )
-def test_pass_requires_every_year_and_check(years, check, status, data):
+def test_pass_requires_every_year_and_check(
+    years, check, status, required, comparison, data
+):
     years = sorted({2024, *years})
     records = {
         str(year): {
@@ -608,12 +670,17 @@ def test_pass_requires_every_year_and_check(years, check, status, data):
     evidence = {
         "status": "passed",
         "years": records,
+        "household_measures": {"required": required, "status": comparison},
         "model": {},
         "runtime": {},
         "projection_manifest_sha256": "a" * 64,
         "tolerances": {},
     }
-    if status == "passed":
+    passes = status == "passed" and (
+        comparison == "passed" or (not required and comparison == "not_run")
+    )
+    assert runner._passed(evidence) is passes
+    if passes:
         report = runner._report(evidence, "b" * 64)
         assert report["status"] == "passed"
         assert set(report["years"]) == set(records)

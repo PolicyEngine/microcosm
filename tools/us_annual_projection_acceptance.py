@@ -52,11 +52,21 @@ def _tolerance(value: str) -> float:
     return number
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(f"runner_error: {message}")
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--base-build-dir", required=True, type=Path)
     parser.add_argument("--base-artifact-root", type=Path)
     parser.add_argument("--candidate-dir", required=True, type=Path)
+    parser.add_argument(
+        "--require-household-measures",
+        action="store_true",
+        help="require a verified household measures pair for every year, including 2024",
+    )
     parser.add_argument(
         "--household-measures",
         action="append",
@@ -184,7 +194,7 @@ def _base_build(args, reference, entry, evidence):
 
 
 def _check_measures_receipt(
-    receipt: dict, year: int, h5: Path, h5_sha256: str, sidecar: Path
+    receipt: dict, year: int, h5: Path, h5_sha256: str, sidecar: Path, versions: dict
 ) -> None:
     """Require the measures tool's receipt for the authenticated annual H5."""
     source = receipt["source_h5"]
@@ -199,6 +209,14 @@ def _check_measures_receipt(
         or receipt["sidecar"]["name"] != sidecar.name
     ):
         raise ValueError(f"Invalid household measures receipt for {year}")
+    for package in ("policyengine-us", "policyengine-core"):
+        field = package.replace("-", "_")
+        version = receipt["engine"].get(field)
+        if not isinstance(version, str) or not version or version != versions[package]:
+            raise ValueError(
+                f"Household measures engine.{field} {version!r} differs from "
+                f"candidate runtime {versions[package]!r}"
+            )
 
 
 def _measures_source(
@@ -207,6 +225,7 @@ def _measures_source(
     h5_sha256: str,
     sidecar: Path,
     receipt_path: Path,
+    versions: dict,
     evidence: dict,
 ) -> None:
     for path in (sidecar, receipt_path):
@@ -217,7 +236,11 @@ def _measures_source(
         "sha256": hashlib.sha256(contents).hexdigest(),
     }
     receipt = json.loads(contents, object_pairs_hook=candidate._unique_object)
-    _check_measures_receipt(receipt, year, h5, h5_sha256, sidecar)
+    _check_measures_receipt(receipt, year, h5, h5_sha256, sidecar, versions)
+    evidence["engine"] = {
+        name: receipt["engine"][name]
+        for name in ("policyengine_us", "policyengine_core")
+    }
     evidence.update(path=str(sidecar), sha256=sha256_of_file(sidecar))
     if evidence["sha256"] != receipt["sidecar"]["sha256"]:
         raise ValueError("Household measures sidecar SHA-256 mismatch")
@@ -238,7 +261,9 @@ def _sources(args, manifest, evidence):
         if year in sidecars or year not in entries:
             raise ValueError(f"Duplicate or undeclared household measures year {year}")
         sidecars[year] = (Path(sidecar), Path(receipt))
-    if sidecars and sidecars.keys() != entries.keys():
+    if (
+        args.require_household_measures or sidecars
+    ) and sidecars.keys() != entries.keys():
         raise ValueError(
             f"Missing household measures for {sorted(entries.keys() - sidecars.keys())}"
         )
@@ -279,6 +304,7 @@ def _sources(args, manifest, evidence):
                     path,
                     actual,
                     *sidecars[year],
+                    evidence["runtime"],
                     measurement["household_measures"],
                 )
             paths[year] = path
@@ -488,11 +514,24 @@ def _run(args, evidence):
                 source.update(
                     status="failed", error=f"{pin['path']} changed during acceptance"
                 )
+    if sidecars and all(
+        row["checks"]["source_identity"]["status"] == "passed"
+        and row["checks"]["runtime"].get("household_measures", {}).get("status")
+        == "recorded"
+        for row in evidence["years"].values()
+    ):
+        evidence["household_measures"]["status"] = "passed"
 
 
-def _passed(years: dict) -> bool:
+def _passed(evidence: dict) -> bool:
+    years = evidence["years"]
+    comparison = evidence["household_measures"]
     return (
-        "2024" in years
+        (
+            comparison["status"] == "passed"
+            or (comparison["status"] == "not_run" and not comparison["required"])
+        )
+        and "2024" in years
         and len(years) > 1
         and all(
             row["checks"].get(name, {}).get("status") == "passed"
@@ -503,7 +542,7 @@ def _passed(years: dict) -> bool:
 
 
 def _report(evidence: dict, digest: str) -> dict:
-    if not _passed(evidence["years"]) or evidence["status"] != "passed":
+    if not _passed(evidence) or evidence["status"] != "passed":
         raise ValueError("Acceptance requires every check of every year")
     return {
         "schema_version": 1,
@@ -512,6 +551,7 @@ def _report(evidence: dict, digest: str) -> dict:
         "projection_manifest_sha256": evidence["projection_manifest_sha256"],
         "model": evidence["model"],
         "runtime": evidence["runtime"],
+        "household_measures": evidence["household_measures"],
         "tolerances": evidence["tolerances"],
         "evidence_sha256": digest,
         "years": {
@@ -545,15 +585,21 @@ def main(argv: list[str] | None = None) -> int:
         "kind": _REPORT + "_evidence",
         "status": "failed",
         "years": {},
+        "household_measures": {
+            "required": args.require_household_measures,
+            "status": "failed"
+            if args.household_measures or args.require_household_measures
+            else "not_run",
+        },
         "tolerances": {name: getattr(args, name) for name in _TOLERANCES},
     }
     try:
         _run(args, evidence)
     except Exception as error:
-        evidence["error"] = f"source_identity: {type(error).__name__}: {error}"
+        evidence["error"] = f"runner_error: {type(error).__name__}: {error}"
         print(evidence["error"], file=sys.stderr)
     else:
-        if _passed(evidence["years"]):
+        if _passed(evidence):
             evidence["status"] = "passed"
     digest = _write(output, evidence)
     if evidence["status"] != "passed":
