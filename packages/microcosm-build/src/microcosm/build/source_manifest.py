@@ -40,7 +40,8 @@ FORBIDDEN_SOURCE_DEPENDENCIES = (
 
 ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
     {
-        # microcosm#1248: age a donor's dollar columns by a declared plan.
+        # microcosm#1248: age a donor's money columns by a declared plan (the
+        # US PUF and every UK imputation donor).
         "age_donor_columns",
         "aggregate_person_to_household",
         "aggregate_person_to_tax_unit",
@@ -263,7 +264,6 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "top_up_to_stock",
         "transfer_clone_mass_to_originals",
         "uprate",
-        "uprate_donor_columns",
         "uprate_to_regional_reference",
         "verify_certified_candidate",
         "verify_vendored_fact_resource",

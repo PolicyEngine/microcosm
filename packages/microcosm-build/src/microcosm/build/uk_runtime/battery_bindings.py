@@ -2628,7 +2628,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.cut_reference",
     "microcosm.build.uk_runtime.dfe_spring_term",
     "microcosm.build.uk_runtime.diagnostics",
-    "microcosm.build.uk_runtime.donor_uprating",
+    "microcosm.build.uk_runtime.donor_aging",
     "microcosm.build.uk_runtime.energy_pricing",
     "microcosm.build.uk_runtime.etb_services",
     "microcosm.build.uk_runtime.float_tolerance",

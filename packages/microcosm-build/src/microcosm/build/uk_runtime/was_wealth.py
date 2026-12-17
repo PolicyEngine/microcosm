@@ -25,6 +25,7 @@ from microcosm.build.uk_runtime.area_home_values import (
     load_committed_area_home_values_resources,
     support_clip_exemptions,
 )
+from microcosm.build.uk_runtime.donor_aging import age_uk_donor, declared_plan_name
 from microcosm.build.uk_runtime.frs_brma import _benunit_household_map
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
@@ -195,6 +196,9 @@ UK_WAS_DERIVED_TOTALS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 #: student_loan_balance`` (the liabilities are subtracted, so it is declared
 #: apart from the sums above).
 UK_WAS_NET_FINANCIAL_LIABILITIES = ("consumer_debt", "student_loan_balance")
+#: The donor aging helper holding property wealth less its four named parts,
+#: before the clip at zero (``uk/donor_aging.json``, plan ``was_wealth``).
+UK_WAS_PROPERTY_REMAINDER_HELPER = "property_remainder"
 #: Absolute tolerance, in pounds, of the donor identity checks.
 UK_WAS_IDENTITY_TOLERANCE_GBP = 1.0
 #: The share-like holdings outside ISAs, split as policyengine-uk reads them
@@ -474,6 +478,8 @@ class UKWASWealthResult:
     #: The area home values' evidence block, where the stage declares them
     #: (``area_home_values``, microcosm#931).
     area_home_values: Mapping[str, object] | None = None
+    #: The donor's aging to calendar 2024, where the stage declares it.
+    donor_aging: Mapping[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
@@ -482,6 +488,8 @@ class UKWASWealthResult:
             "tenure_coherence": dict(self.tenure_coherence),
             "identities": dict(self.identities),
         }
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
         if self.gate_outcomes:
             evidence[UK_GATE_OUTCOMES_EVIDENCE] = dict(self.gate_outcomes)
         if self.area_home_values is not None:
@@ -540,6 +548,10 @@ class UKWASWealthStageTransform:
                 )
             )
         )
+        # Every later step reads the donor at calendar-2024 levels: the chain
+        # and its sign gates, the clip ranges, the derived-total caps, and the
+        # regional property factor's draw mean.
+        donor, donor_aging = age_was_wealth_donor(donor, self.stage)
         _assert_chain_declaration(self.stage)
         # The area home values run inside the chain only where the stage
         # declares them, so a stage without them draws as before
@@ -654,6 +666,7 @@ class UKWASWealthStageTransform:
             area_home_values=(
                 None if localisation is None else localisation.evidence()
             ),
+            donor_aging=donor_aging,
         )
         return result
 
@@ -671,6 +684,36 @@ class UKWASWealthStageTransform:
         if self.last_result is None:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
         return {"evidence": self.last_result.evidence()}
+
+
+def age_was_wealth_donor(
+    donor: pd.DataFrame, stage: SourceStageSpec
+) -> tuple[pd.DataFrame, dict[str, Any] | None]:
+    """Age the cleaned donor by the stage's declared plan; return it and its receipt.
+
+    Every column of the cleaned donor but its weight must be declared. The
+    property total follows its parts, which take two indices: the helpers
+    are the four named parts and the total less them before the clip at zero,
+    so the parts sum to the total on every row.
+    """
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        return donor, None
+    named = UK_WAS_DERIVED_TOTALS["property_wealth"][:-1]
+    helpers: dict[str, np.ndarray] = {
+        column: donor[column].to_numpy(dtype=float) for column in named
+    }
+    helpers[UK_WAS_PROPERTY_REMAINDER_HELPER] = (
+        donor["property_wealth"] - donor[list(named)].sum(axis=1)
+    ).to_numpy(dtype=float)
+    return age_uk_donor(
+        donor,
+        plan=plan,
+        weights=donor["weight"].to_numpy(dtype=float),
+        columns=[column for column in donor.columns if column != "weight"],
+        helpers=helpers,
+    )
 
 
 def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
