@@ -68,6 +68,23 @@
       "release": "microcosm-us-2024-national",
       "variant": "compact",
       "year": 2024
+    },
+    {
+      "build_folder_filename": "microcosm_us_2024_acs_local.h5",
+      "country": "us",
+      "engine_class": "USSingleYearDataset",
+      "engine_module": "policyengine_us.data",
+      "engine_package": "policyengine-us",
+      "filename": "populace_us_2024_acs_local.h5",
+      "hf_repo": "policyengine/populace-us",
+      "key": [
+        "us",
+        2024,
+        "local"
+      ],
+      "release": "microcosm-us-2024-local",
+      "variant": "local",
+      "year": 2024
     }
   ],
   "schema_name": "microcosm.release-contract.registry",

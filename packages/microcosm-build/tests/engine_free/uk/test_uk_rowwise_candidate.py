@@ -100,6 +100,10 @@ def test_graph_driver_dry_run_prints_the_operation_inventory(
         "7",
         "--dry-run",
         "--no-staging",
+        # The staging stand-in has no WAS stage, so it lacks the area home
+        # values' keyed point: the dense line plans it only without the
+        # household land leaf (microcosm#1521).
+        "--allow-no-household-land",
     ]
     assert cli.main(argv) == 0
     plan = json.loads(capsys.readouterr().out)

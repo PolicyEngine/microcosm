@@ -980,8 +980,21 @@ _REVIEWED_POST_SOLVE_READERS = {
     "packages/microcosm-build/src/microcosm/build/uk_runtime/solve_scope.py": (
         "declares the post-solve set"
     ),
+    "packages/microcosm-build/src/microcosm/build/uk_runtime/household_land_leaf.py": (
+        "the household land leaf, which runs after the solve and before the "
+        "export (microcosm#1521)"
+    ),
     "tools/build_uk_stock_cells.py": "writes the resources, after no solve",
 }
+
+#: Modules that only a post-solve step may import: no solve module reaches
+#: one through any chain of first-party imports.
+_POST_SOLVE_LEAVES = frozenset(
+    {
+        "microcosm.build.uk_runtime.household_land_leaf",
+        "microcosm.build.uk_runtime.household_land_overlay",
+    }
+)
 
 
 def test_the_post_solve_set_is_the_stock_cells_land_side():
@@ -1043,3 +1056,75 @@ def test_only_reviewed_modules_name_a_post_solve_resource():
     }
     assert not solve & found
     assert not set(_SOLVE_GENERATORS) & found
+
+
+def _source_of(name: str) -> Path | None:
+    """A first-party module's source file, a package's ``__init__.py``, or
+    None for a name that is no first-party module."""
+    parts = name.split(".")
+    if len(parts) < 2 or parts[0] != "microcosm":
+        return None
+    shard, rest = parts[1], parts[2:]
+    base = _REPOSITORY / "packages" / f"microcosm-{shard}" / "src" / "microcosm"
+    base = base / shard
+    module = base.joinpath(*rest).with_suffix(".py") if rest else None
+    if module is not None and module.is_file():
+        return module
+    package = base.joinpath(*rest, "__init__.py")
+    return package if package.is_file() else None
+
+
+def _first_party_imports(name: str) -> set[str]:
+    """Every first-party module ``name`` imports, at any depth of its code
+    (an import inside a function included)."""
+    path = _source_of(name)
+    package = name.split(".")
+    if path.name != "__init__.py":
+        package = package[:-1]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                stem = package[: len(package) - (node.level - 1)]
+                module = ".".join([*stem, *([node.module] if node.module else [])])
+            else:
+                module = node.module or ""
+            found.add(module)
+            found |= {f"{module}.{alias.name}" for alias in node.names}
+    return {module for module in found if _source_of(module) is not None}
+
+
+def _import_closure(roots) -> set[str]:
+    """The first-party modules importing ``roots`` loads: each import, its
+    imports, and the packages above each."""
+    seen: set[str] = set()
+    pending = list(roots)
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        parts = name.split(".")
+        pending.extend(
+            parent
+            for parent in (".".join(parts[:i]) for i in range(2, len(parts)))
+            if _source_of(parent) is not None
+        )
+        pending.extend(_first_party_imports(name) - seen)
+    return seen
+
+
+def test_no_solve_module_reaches_a_post_solve_leaf():
+    """The household land leaf and the overlay it calls (microcosm#1521) are
+    outside every import chain of the solve's modules, so no solve kernel can
+    read the land model; the leaf itself reaches the overlay (the control)."""
+    roots = (*UK_TARGET_COMPILE_MODULE_NAMES, *_SOLVE_MODULES)
+    assert all(_source_of(name) is not None for name in roots)
+    solve = _import_closure(roots)
+    assert "microcosm.build.uk_runtime.graph_terminal" in solve
+    assert not solve & _POST_SOLVE_LEAVES, sorted(solve & _POST_SOLVE_LEAVES)
+    assert _POST_SOLVE_LEAVES <= _import_closure(
+        ("microcosm.build.uk_runtime.household_land_leaf",)
+    )
