@@ -1,12 +1,12 @@
-"""Belgium's atomic geography support and assignment, both inactive.
+"""Belgium's atomic geography support and assignment.
 
 ``be/transport_atomic_geography_support.json`` has one row per NIS 2025 commune
 that the 565 ``atomic_geography_support`` pre-calibration rows name, and
 ``be/geography_assignment.json`` draws one commune per household nationally by
 Statbel population, then derives the four layers geography.yaml lists. The
-package and transport spec loaders read and hash both files, but Belgium
-declares no transport graph, so no executable graph consumes them yet. Every
-number-shaping choice is METHOD-CARD-BE row BE-MC12, adopted by Max under d1902
+package and transport spec loaders read and hash both files, and Belgium's
+family-benefit graph selects them. Every number-shaping choice is in
+METHOD-CARD-BE row BE-MC12, adopted by Max under d1902
 (2026-11-28) with NGI's 2025 language file as the language-region source.
 
 The documents, their source strings and the NIS-code hierarchy are literals
@@ -1969,32 +1969,19 @@ def test_cli_writes_the_committed_bytes_and_needs_sources(tmp_path, monkeypatch)
 # --- activation -------------------------------------------------------------
 
 
-def _gaps(spec_dir: Path) -> list[str]:
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(load_transport_spec(spec_dir))
-    message = str(error.value).removeprefix("Transport spec is not activated: ")
-    return message.removesuffix(".").split("; ")
-
-
-def test_geography_files_add_no_activation_gap(tmp_path):
-    without = tmp_path / "be"
-    shutil.copytree(_BE, without)
-    for name in _FILES:
-        (without / name).unlink()
-    package = json.loads((without / "country_package.json").read_text())
-    package["resources"] = [
-        row for row in package["resources"] if row["path"] not in _FILES
-    ]
-    (without / "country_package.json").write_text(json.dumps(package, indent=2) + "\n")
-    assert sorted(_gaps(_BE)) == sorted(_gaps(without))
+@pytest.mark.parametrize("filename", _FILES)
+def test_activation_requires_each_selected_geography_input(filename):
     spec = load_transport_spec(_BE)
-    for name in _FILES:
-        assert (
-            _resource_param(
-                spec, {"resource": Path(name).stem, "path": [], "encoding": "sha256"}
-            )
-            == hashlib.sha256((_BE / name).read_bytes()).hexdigest()
-        )
+    resource = Path(filename).stem
+    assert (
+        _resource_param(spec, {"resource": resource, "path": [], "encoding": "sha256"})
+        == hashlib.sha256((_BE / filename).read_bytes()).hexdigest()
+    )
+
+    del spec["resources"][resource]
+    with pytest.raises(ValueError) as missing:
+        validate_transport_activation(spec)
+    assert str(missing.value) == f"Transport spec is missing resource {filename}."
 
 
 # --- local inputs -----------------------------------------------------------

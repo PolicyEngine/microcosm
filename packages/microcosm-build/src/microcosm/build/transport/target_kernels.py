@@ -581,6 +581,19 @@ _MATRIX_MODULES = (
 )
 
 
+def _prepared_column_inventory(bindings: Mapping[str, object]) -> set[tuple[str, str]]:
+    """Return every (entity, column) prepared by calibration_bindings."""
+    inventory = {
+        (row["entity"], row["name"])
+        for row in (*bindings.get("columns", ()), *bindings.get("roster_counts", ()))
+    }
+    for row in bindings.get("census_family_counts", ()):
+        entity = row["entity"]
+        for column in row["outputs"].values():
+            inventory.add((entity, column))
+    return inventory
+
+
 class CalibrationPrepareKernel(KernelBase):
     """Prepare declared columns and attest their reference-profile identity."""
 
@@ -597,6 +610,7 @@ class CalibrationPrepareKernel(KernelBase):
 
         return source_hash(
             type(self),
+            _prepared_column_inventory,
             _columns,
             graph_inputs,
             artifact_types,
@@ -680,10 +694,7 @@ class CalibrationPrepareKernel(KernelBase):
         tables = prepare_calibration_columns(
             context.tables, bindings, intervals=intervals
         )
-        inventory = {
-            (row["entity"], row["name"])
-            for row in (*bindings["columns"], *bindings.get("roster_counts", ()))
-        }
+        inventory = _prepared_column_inventory(bindings)
         if {(item.entity, item.column) for item in context.node.outputs} != inventory:
             raise ValueError(
                 f"{self.ref} must own the exact prepared-column inventory."
@@ -812,10 +823,7 @@ def _preparation_binding(
     ):
         raise ValueError("Invalid calibration preparation artifact.")
     bindings = evidence.get("bindings", {})
-    inventory = {
-        (row["entity"], row["name"])
-        for row in (*bindings.get("columns", ()), *bindings.get("roster_counts", ()))
-    }
+    inventory = _prepared_column_inventory(bindings)
     rows = evidence.get("columns", ())
     if (
         sha256_text(canonical_json(bindings)) != evidence.get("bindings_sha256")
@@ -968,6 +976,7 @@ class TargetsProblemKernel(KernelBase):
     def implementation_hash(self) -> str:
         return source_hash(
             type(self),
+            _prepared_column_inventory,
             graph_inputs,
             artifact_types,
             registry_module,

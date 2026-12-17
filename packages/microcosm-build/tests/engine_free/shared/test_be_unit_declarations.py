@@ -1,12 +1,11 @@
-"""Belgium's declared family benefit unit (W3-R1), still inactive.
+"""Belgium's declared family benefit unit (W3-R1).
 
 ``build/be/unit_declarations.json`` is a ``microcosm.multi_unit_rule.v1``
-document for ``transport.create@2``. Belgium has no transport graph, so
-nothing builds units from it yet. These tests pin what the declaration says,
-that the bindings' ``entity_names`` matches its schema as the registry
-requires, that a ``transport.create@2`` node can select it, that no income
-default still ties the unit to another pull request, and what it does to a
-few households. A property over generated valid frames pins who is a
+document that ``transport.create@2`` selects in Belgium's family-benefit graph.
+These tests pin its schema, the bindings' matching ``entity_names``, the
+CREATE node's selection, and the unit construction on a few households.
+They also check the closure's income comments. A property over generated
+valid frames pins who is a
 dependent child and which unit each dependent child joins. Max adopted the
 values under d1902 (METHOD-CARD-BE row BE-MC7, 2026-11-28).
 """
@@ -131,42 +130,45 @@ def test_the_engine_name_carries_no_input_and_no_binding() -> None:
         assert all(view["logical_entity"] != ENGINE for view in views)
 
 
-def test_a_create_2_node_can_select_the_declaration() -> None:
+def test_create_2_selects_the_declaration() -> None:
     spec = load_transport_spec(_BE)
+    [create] = [
+        node
+        for node in spec["resources"]["transport_graph"]["nodes"]
+        if node.get("structural") == "create"
+    ]
+    assert create["kernel"] == CREATE_V2_REF
+    selection = create["params"]["unit_rule"]
+    assert selection["resource"] == "unit_declarations"
+    assert selection["encoding"] == "json"
+    assert selection.get("path", []) == []
+    legacy = copy.deepcopy(spec)
+    legacy_create = next(
+        node
+        for node in legacy["resources"]["transport_graph"]["nodes"]
+        if node["id"] == create["id"]
+    )
+    legacy_create["kernel"] = CREATE_V1_REF
     with pytest.raises(ValueError, match="not activated") as before:
-        validate_transport_activation(spec)
-    # No create@2 node yet, so activation still asks for the create@1 resource.
+        validate_transport_activation(legacy)
     assert "benefit_unit_rule.json" in str(before.value)
-    stub = copy.deepcopy(spec)
-    stub["resources"]["transport_graph"] = {
-        "schema_version": 1,
-        "country": "be",
-        "nodes": [
-            {
-                "id": "be.create",
-                "kernel": CREATE_V2_REF,
-                "structural": "create",
-                "params": {
-                    "unit_rule": {"resource": "unit_declarations", "encoding": "json"}
-                },
-            }
-        ],
-    }
-    with pytest.raises(ValueError, match="not activated") as after:
-        validate_transport_activation(stub)
-    assert "benefit_unit_rule.json" not in str(after.value)
-    assert "unit declarations" not in str(after.value)
+    assert validate_transport_activation(spec) is None
     # Activation reads the node's own declaration, not the file's presence: a
     # create@2 node with no unit_rule is refused on that gap.
-    broken = copy.deepcopy(stub)
-    del broken["resources"]["transport_graph"]["nodes"][0]["params"]["unit_rule"]
+    broken = copy.deepcopy(spec)
+    broken_create = next(
+        node
+        for node in broken["resources"]["transport_graph"]["nodes"]
+        if node["id"] == create["id"]
+    )
+    del broken_create["params"]["unit_rule"]
     with pytest.raises(ValueError, match="not activated") as refused:
         validate_transport_activation(broken)
     assert "benefit_unit_rule.json" not in str(refused.value)
     assert "unit declarations:" in str(refused.value)
     # A selected declaration that is present but fails the parser is refused
     # on the declaration itself, so activation parses what the node selects.
-    unparsed = copy.deepcopy(stub)
+    unparsed = copy.deepcopy(spec)
     unparsed["resources"]["unit_declarations"]["format"] = "microcosm.unit_rule.v0"
     with pytest.raises(ValueError, match="not activated") as invalid:
         validate_transport_activation(unparsed)

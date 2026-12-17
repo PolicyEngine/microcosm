@@ -79,14 +79,9 @@ from microcosm.build.source_manifest import (
 )
 from microcosm.build.uk_runtime.atomic_area_conditioning import (
     IDENTITY_COLUMN,
+    UK_SPINE_ATOMIC_AREA_SEED,
     UK_SPINE_LADDER_COLUMNS,
-    UK_SPINE_LAYERS,
-    uk_draw_frame,
-    uk_draw_inputs,
-    uk_draw_levels,
-    uk_draw_systems,
 )
-from microcosm.build.uk_runtime.atomic_area_support import ASSIGNMENT_COLUMNS
 from microcosm.build.uk_runtime.council_tax_band_d import (
     SCOTLAND_BAND_D_RESOURCE,
     UK_BAND_D_ENGLAND_WALES_RESOURCE,
@@ -129,7 +124,6 @@ from microcosm.build.uk_runtime.spine_council_tax import (
     UKCouncilTaxLocaliseResult,
     UKCouncilTaxLocaliseStageTransform,
     UKSpineCouncilTax,
-    _draw_weights,
     council_tax_localise_operation_parameters,
     localise_uk_council_tax,
     localise_uk_spine_council_tax,
@@ -685,9 +679,13 @@ def test_the_transform_needs_a_run_and_draws_with_the_area_draws_definition() ->
     assert UKCouncilTaxLocaliseStageTransform.output_columns() == (
         COUNCIL_TAX_FRS_BILL_COLUMN,
     )
-    # A level reads no stream, and the transform builds G2's definition at
-    # seed 0, the area draw's own.
-    assert validate_assignment_spec(transform.definition)["stream"][3] == 0
+    # The transform builds G2's definition at the area draw's own seed, whose
+    # stream the coarser-cell guard's rerun of the draw reads.
+    assert (
+        validate_assignment_spec(transform.definition)["stream"][3]
+        == UK_SPINE_ATOMIC_AREA_SEED
+        == 0
+    )
     assert transform.definition == _definition()
 
 
@@ -1923,6 +1921,36 @@ def test_the_draw_cell_guard_refuses_an_input_changed_after_the_draw() -> None:
     )
 
 
+def test_the_coarser_cell_guard_refuses_a_decile_lost_after_the_draw() -> None:
+    """A household the draw placed at L0 whose decile reads unobserved after
+    the draw is recomputed at L2. Its drawn area lies in that coarser cell,
+    which the draw-cell guard passes; the draw rerun at L2 gives another area
+    for some of them, and the stage refuses those by the coarser-cell guard."""
+
+    household = _frame(1).table("household")
+    levels = _local(1).references.levels
+    cell_guard = "is not an area of that cell with mass in the weight it samples by"
+    coarser_guard = "the area draw, rerun at that level, does not give a household"
+    sources = _sources(household)
+    refused = []
+    for source in sorted(set(sources[_frs_gb(household)].tolist())):
+        one = _frs(household) & (sources == source)
+        if set(levels[one]) != {"L0"}:
+            continue
+        frame = _edit_household(
+            "imd_decile", _set_at("imd_decile", lambda h, one=one: one, 0)
+        )
+        try:
+            _localise(frame)
+        except ValueError as error:
+            message = str(error)
+            _assert_names_no_household(message, frame.table("household"))
+            assert cell_guard not in message, source
+            assert coarser_guard in message, source
+            refused.append(source)
+    assert refused
+
+
 def test_the_frame_function_refuses_a_written_kept_bill_or_another_period() -> None:
     frame = _frame(1)
     household = frame.table("household").copy()
@@ -2013,47 +2041,36 @@ def _ulps(got: np.ndarray, want: np.ndarray) -> np.ndarray:
 
 def _placed_elsewhere(clones: int) -> tuple[pd.DataFrame, np.ndarray]:
     """The toy frame's households with each Great Britain row that can move
-    placed at an area of its own draw cell under another local authority, as
-    the high-value placement places a copy, and which rows moved. The draw
-    inputs stay the row's, so its level and cell do (microcosm#931)."""
+    placed again as the high-value placement places a copy: under an invented
+    geography key of its own, at the area the area draw gives that key from
+    the row's own draw inputs, where that area lies under another local
+    authority; and which rows moved. The draw inputs stay the row's, so its
+    level and cell do, and the move is a draw, so the localisation's guards
+    hold it as they hold the row where it was (microcosm#931, microcosm#1815).
+    """
 
     household = _frame(clones).table("household")
-    spec = validate_assignment_spec(_definition())
-    supports = _supports()
-    inputs = uk_draw_inputs(household)
-    at_level = uk_draw_frame(inputs, uk_draw_levels(inputs, spec, supports))
-    systems = uk_draw_systems(inputs, spec)
-    rules = {system["id"]: system for system in spec["systems"]}
     great_britain = _local(clones).references.great_britain
     authorities = household["local_authority_code"].to_numpy(dtype=object)
     placed = household.copy()
     moved = np.zeros(len(household), dtype=bool)
     for row in np.flatnonzero(great_britain).tolist():
-        system = rules[systems[row]]
-        support = supports[system["id"]]
-        cell = np.ones(len(support.arrays["area"]), dtype=bool)
-        for constraint in system["constraints"]:
-            value = at_level[constraint["input"]].iloc[row]
-            if not pd.isna(value):
-                cell &= (
-                    np.asarray(support.arrays[constraint["support"]], dtype=object)
-                    == value
+        for attempt in range(12):
+            key = f"invented-placed-again-{row}-{attempt}"
+            drawn = draw_uk_spine_areas(
+                household.iloc[[row]].assign(**{IDENTITY_COLUMN: key}),
+                definition=_definition(),
+                supports=_supports(),
+            ).columns
+            if drawn["local_authority_code"].iloc[0] == authorities[row]:
+                continue
+            placed.iloc[row, placed.columns.get_loc(IDENTITY_COLUMN)] = key
+            for column in drawn.columns:
+                placed.iloc[row, placed.columns.get_loc(column)] = str(
+                    drawn[column].iloc[0]
                 )
-        weight = _draw_weights(at_level, np.array([row]), system)[0]
-        cell &= np.asarray(support.arrays[weight], dtype=np.int64) > 0
-        authority = np.asarray(support.arrays["local_authority_code"], dtype=object)
-        others = np.flatnonzero(cell & (authority != authorities[row]))
-        if not len(others):
-            continue
-        position = int(others[row % len(others)])
-        placed.iloc[row, placed.columns.get_loc(ASSIGNMENT_COLUMNS[0])] = str(
-            support.arrays["area"][position]
-        )
-        for column, output in UK_SPINE_LAYERS:
-            placed.iloc[row, placed.columns.get_loc(output)] = str(
-                support.arrays[column][position]
-            )
-        moved[row] = True
+            moved[row] = True
+            break
     return placed, moved
 
 

@@ -418,7 +418,9 @@ def test_release_promotion_plan_builders_and_probe_are_wired() -> None:
     fiscal_builder = (ROOT / "tools/build_us_fiscal_refresh_release.py").read_text()
     cache_driver = (ROOT / "experiments/build_j_recert/buildj_base.sh").read_text()
     assert support_builder.count("with_us_workers_compensation(") == 4
-    assert "us_workers_compensation_signal_gate(" in support_builder
+    # The base's gate battery runs the gate (microcosm#1585 item 11), in the
+    # single-process and the checkpointed pipelines.
+    assert support_builder.count('"us_base_workers_compensation"') == 2
     assert "us_workers_compensation_signal_gate(" in fiscal_builder
     assert f'"{_OUTPUT}"' in cache_driver
 

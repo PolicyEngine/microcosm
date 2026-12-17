@@ -598,6 +598,7 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                     "_HOUSEHOLD_HEAD_SHARE_BAND",
                     "_SEPARATED_SHARE_BAND",
                     "_SURVIVING_SPOUSE_SHARE_BAND",
+                    "_UNMARRIED_PARTNER_SHARE_BAND",
                 ),
             ),
             "spm_independence_role_signal": (
@@ -994,6 +995,13 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         ("_BORROWER_HOUSEHOLD_SHARE_BAND",),
     ),
     (
+        "cps_educational_attainment_signal",
+        "cps_educational_attainment_signal",
+        "us_cps_educational_attainment_signal_gate",
+        "educational_attainment",
+        ("_LESS_THAN_HIGH_SCHOOL_SHARE_BAND", "_BACHELORS_OR_HIGHER_SHARE_BAND"),
+    ),
+    (
         "sipp_vehicles_signal",
         "sipp_vehicles_signal",
         "us_sipp_vehicles_signal_gate",
@@ -1301,19 +1309,58 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The export frame at the release weights, the calibrated target
+            # surface (for the PEP age-0 target) and the base frame, whose
+            # weights give the starting ESS (microcosm#1888).
+            check="infant_support_signal",
+            legacy_name="infant_support_signal",
+            gate="tool:us_infant_support_signal_gate",
+            positional=(FRAME,),
+            arguments={
+                "target_registry": "target_registry",
+                "starting_frame": "base_frame",
+                "period": "period",
+            },
+            pinned=_pins(
+                "infant_support",
+                "_AGE_0_TARGET_RELATIVE_TOLERANCE",
+            ),
+        ),
+        USGateSpec(
+            # The current build of the national line, on the shared rule
+            # (microcosm#2088): every value is pinned, so the declared values
+            # and the values the gate reads move together.
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
-            positional=(FRAME, "base_frame"),
+            positional=(FRAME, "export_input_mass_reference"),
             arguments={
-                "reference_frame": "export_input_mass_reference_frame",
-                "reference_name": "export_input_mass_reference_name",
                 "reviewed_exclusions": "export_input_mass_reviewed_exclusions",
             },
-            parameters=frozenset({"relative_tolerance", "minimum_reference_total"}),
-            flags={
-                "relative_tolerance": "input_mass_relative_tolerance",
-                "minimum_reference_total": "input_mass_minimum_reference_total",
+            pinned={
+                parameter: f"{_US}.input_mass_reference:{constant}"
+                for parameter, constant in (
+                    ("reference", "US_INPUT_MASS_REFERENCE_NAME"),
+                    (
+                        "reference_registry",
+                        "US_INPUT_MASS_REFERENCE_REGISTRY_DECLARATION",
+                    ),
+                    ("relative_tolerance", "US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE"),
+                    (
+                        "minimum_reference_total",
+                        "US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL",
+                    ),
+                    (
+                        "maximum_relative_drop",
+                        "US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP",
+                    ),
+                    (
+                        "reviewed_exclusions_resource",
+                        "US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+                    ),
+                    ("structural_columns", "US_INPUT_MASS_STRUCTURAL_COLUMNS"),
+                    ("comparison_terms", "US_INPUT_MASS_TERMS_DECLARATION"),
+                )
             },
         ),
         USGateSpec(
@@ -1378,6 +1425,34 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 ),
                 # The receipt's Medicaid re-grade runs at the gate's default.
                 **_pins("medicaid_take_up", "US_MEDICAID_ENROLLMENT_TOLERANCE"),
+            },
+        ),
+        # microcosm#1720: report-only, so the entry is diagnostic and the
+        # tool never stops on its verdict.
+        USGateSpec(
+            check="aca_take_up_signal",
+            legacy_name="acs_local_aca_take_up_signal",
+            gate="tool:acs_local_aca_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "aca_receipt"},
+            pinned=_pins(
+                "acs_local_aca_take_up",
+                "_RESIDUAL_RELATIVE_TOLERANCE",
+                "_SATURATED_RELATIVE_TOLERANCE",
+                "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
+            ),
+        ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            pinned={
+                **_pins("acs_local_snap_take_up", "_RESIDUAL_RELATIVE_TOLERANCE"),
+                # The receipt's state re-grade runs at the national tolerance.
+                **_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
             },
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
@@ -1478,6 +1553,51 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             positional=(FRAME,),
             arguments={"receipt": "receipt_anchors_receipt"},
             pinned=_pins("acs_local_receipt_anchors", "ACS_SNAP_HOUSEHOLD_SHARE_BAND"),
+        ),
+        # The lane's ESI premium gates grade the pooled frame by row kind
+        # (allow_transferred_rows=True), so they bind the lane's own callables,
+        # not the shared ESI checks, which keep the default and refuse an ACS
+        # row. Each pins the national entry's constants and the band the ACS
+        # rows are compared against.
+        USGateSpec(
+            check="esi_premiums_signal",
+            legacy_name="esi_premiums_signal",
+            gate="tool:acs_local_esi_premium_signal_gate",
+            positional=(FRAME,),
+            pinned=_pins(
+                "esi_premiums",
+                "_POSITIVE_SHARE_BAND",
+                "_RAW_MEAN_BAND",
+                "_TRANSFERRED_TO_SOURCE_BAND",
+            ),
+        ),
+        USGateSpec(
+            check="esi_premiums_anchor",
+            legacy_name="esi_premiums_anchor",
+            gate="tool:acs_local_esi_premium_anchor_gate",
+            positional=(FRAME,),
+            arguments={"time_period": "time_period"},
+            pinned=_pins(
+                "esi_premiums",
+                "ANCHOR_RELATIVE_TOLERANCE",
+                "_EMPLOYED_SHARE_BAND",
+                "_RAW_MEAN_BAND",
+                "_TRANSFERRED_PER_MASS_BAND",
+            ),
+        ),
+        # microcosm#1023: the split's two thresholds, which the gate reads
+        # clause by clause. The relationship codes are the ACS's own.
+        USGateSpec(
+            check="spm_unit_signal",
+            legacy_name="acs_local_spm_unit_signal",
+            gate="tool:acs_local_spm_unit_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "spm_units_receipt"},
+            pinned=_pins(
+                "acs_local_spm_units",
+                "ACS_ADULT_NONRELATIVE_MIN_AGE",
+                "_GENERATION_GAP_YEARS",
+            ),
         ),
         USGateSpec(
             check="reviewed_fill_consumers",

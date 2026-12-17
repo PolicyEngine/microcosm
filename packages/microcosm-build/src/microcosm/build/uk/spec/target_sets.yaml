@@ -32,8 +32,7 @@ products:
   - id: levels
     description: 'The full (local-line) build''s solve surface: the compiled targets of the levels the
       build requests, all of them by default, in compile order, with a receipt that lists every target
-      (uk.full.target_selection@1). The node first applies the build''s family filter (--households-only)
-      and, with no area BRMAs, drops the brma rows.'
+      (uk.full.target_selection@1). The node first applies the build''s family filter (--households-only).'
     compiled:
     - id: country
       families: '*'
@@ -64,9 +63,8 @@ products:
       levels:
       - brma
       rationale: The Broad Rental Market Area cells. Kept when the build requests this level; a build
-        requests every level unless --target-geographies names a subset. With no area BRMAs (--brma-localisation
-        none) the node drops these rows before it selects, because they would bind on the spine's regional
-        BRMA draw (microcosm#1305).
+        requests every level unless --target-geographies names a subset. The spine gives every clone its
+        BRMA (stage area_brma, microcosm#931), so the node drops no brma row before it selects.
 - id: calibration_line
   tool: packages/microcosm-build/src/microcosm/build/uk_runtime/full_targets.py
   option: line (uk_runtime.ledger_targets.uk_registry_on_calibration_line)

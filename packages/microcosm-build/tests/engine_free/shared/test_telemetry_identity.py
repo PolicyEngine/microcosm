@@ -59,3 +59,39 @@ def test_the_modal_request_is_read_through_host_resources(monkeypatch) -> None:
     monkeypatch.setattr(host_resources, "modal_resources", lambda: REQUEST)
     monkeypatch.delenv("MICROCOSM_MODAL_RESOURCES", raising=False)
     assert telemetry_identity.runtime_identity()["modal_resources"] == REQUEST
+
+
+PLAN = {"schema_version": 1, "cores": 6, "memory_budget": {"setting": "0.75"}}
+
+
+def test_the_identity_carries_the_run_s_resource_plan() -> None:
+    """Tracker task 1.8 · 4: a run's first event says what it was allowed to
+    use; a run without a plan sends the identity it always has."""
+    identity = telemetry_identity.runtime_identity(resource_plan=PLAN)
+    assert identity.get("resource_plan") == PLAN
+    assert "resource_plan" not in telemetry_identity.runtime_identity()
+
+
+def test_the_adapter_sends_the_resource_plan_in_the_first_event(
+    monkeypatch,
+) -> None:
+    from microcosm.build import telemetry_emitter
+    from test_support.microcosm_build.telemetry import ADAPTER_START
+
+    sent: list[dict] = []
+
+    def start_emitter(*, required, telemetry, **options):
+        sent.append(dict(telemetry.identity))
+        return None
+
+    monkeypatch.setattr(
+        telemetry_emitter.LocalTelemetryEmitter, "start", classmethod(ADAPTER_START)
+    )
+    monkeypatch.setattr(telemetry_emitter, "_start_emitter", start_emitter)
+    telemetry_emitter.LocalTelemetryEmitter.start(
+        run_id="plan-run", country_code="US", pipeline="us_test", resource_plan=PLAN
+    )
+    telemetry_emitter.LocalTelemetryEmitter.start(
+        run_id="no-plan-run", country_code="US", pipeline="us_test"
+    )
+    assert [identity.get("resource_plan") for identity in sent] == [PLAN, None]

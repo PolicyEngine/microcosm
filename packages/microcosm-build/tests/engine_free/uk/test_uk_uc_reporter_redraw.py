@@ -494,11 +494,13 @@ def test_geographic_clones_fit_each_benefit_unit_once_at_its_whole_weight() -> N
     pd.testing.assert_frame_equal(cloned.record["fit_table"], alone.record["fit_table"])
 
 
-def test_clones_that_differ_on_a_predictor_train_as_variants_at_their_share() -> None:
+def test_clones_that_differ_on_a_predictor_leave_the_one_clone_fit_as_it_is() -> None:
     """A landlord's clones whose property income was drawn apart (on their own
-    person ids, as property_components draws it) reach the forest as two rows
-    at half the unit's weight each; clones that agree still fold, and the
-    unit's weight is kept whole (microcosm#931)."""
+    person ids, as property_components draws it) do not reach the forest:
+    it trains on geographic clone 0's units alone, at the clone count times
+    their weight, so the fit is the one-clone fit bit for bit, whatever
+    clone 1 holds (microcosm#1815). The receipt still counts the unit whose
+    clones differ, which is what the fit leaves out."""
 
     alone = _StubQRFFactory()
     redraw_spi_reported_uc(_frame(), engine=_StubEngine(), qrf_factory=alone)
@@ -517,19 +519,20 @@ def test_clones_that_differ_on_a_predictor_train_as_variants_at_their_share() ->
         time_period="2024",
     )
     cloned = _StubQRFFactory()
-    redraw_spi_reported_uc(differing, engine=_StubEngine(), qrf_factory=cloned)
+    result = redraw_spi_reported_uc(differing, engine=_StubEngine(), qrf_factory=cloned)
 
-    weights = np.asarray(cloned.record["fit_weights"])
-    table = cloned.record["fit_table"].reset_index(drop=True)
-    assert len(weights) == len(alone.record["fit_weights"]) + 1
-    assert np.isclose(weights.sum(), np.asarray(alone.record["fit_weights"]).sum())
-    # Unit 101 trains as its two variants, 200 and 700 of investment income,
-    # at half its weight of 2 each; the other units fold to one row each.
-    unit = table["universal_credit_reported_amount"] == 100.0
-    assert sorted(
-        zip(table.loc[unit, "benunit_investment_income"], weights[unit], strict=True)
-    ) == [(200.0, 1.0), (700.0, 1.0)]
-    assert sorted(weights[~unit].tolist()) == [3.0, 4.0, 5.0]
+    assert (
+        np.asarray(cloned.record["fit_weights"]).tobytes()
+        == np.asarray(alone.record["fit_weights"]).tobytes()
+    )
+    pd.testing.assert_frame_equal(
+        cloned.record["fit_table"].reset_index(drop=True),
+        alone.record["fit_table"].reset_index(drop=True),
+    )
+    # Unit 101's clones differ: one record of the four, under the floor.
+    fold = result.evidence()[GEOGRAPHIC_FOLD_EVIDENCE]
+    assert fold["clone_count"] == 2
+    assert fold["varied_records"] == "<3"
 
 
 def test_the_forests_fold_receipt_is_absent_at_one_clone_and_rounded_at_three() -> None:

@@ -13,8 +13,8 @@
       "release_cut": "release_cut_gates.json",
       "spine": "spine_gates.json"
     },
+    "reform_validation_file": "reform_validation.json",
     "required_fields": [
-      "attestation",
       "candidate",
       "country",
       "diagnostics_sha256",
@@ -24,6 +24,7 @@
       "parent_spine",
       "parts",
       "reference",
+      "reform_validation",
       "release_id",
       "schema_version",
       "score_receipt",
@@ -31,15 +32,15 @@
       "since_baseline",
       "spec"
     ],
-    "schema_version": 2,
-    "score_receipt_file": "score_vs_reference.json",
-    "signing_key_env": "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+    "schema_version": 4,
+    "score_receipt_file": "score_vs_reference.json"
   },
   "dataset_role": "national_default",
   "publishes_to_build_folder": true,
   "release_directory_files": [
     "build_manifest.json",
     "calibration_diagnostics.json",
+    "reform_validation.json",
     "release_certification.json",
     "release_cut_gates.json",
     "release_manifest.json",

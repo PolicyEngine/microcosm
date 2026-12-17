@@ -71,8 +71,21 @@ def uk_spine_transferred_only_code_hash() -> str:
     (``stochastic_assignment``); the band donor check's copy-id fields,
     through which it reads a capped seating's seats from the frame
     (``copy_id_table``; microcosm#931); the copy area check's agreement of
-    each copy with its parent (``copy_agreement``; microcosm#931); and the
-    council-tax check's reductions held within each household's bill
+    each copy with its parent (``copy_agreement``; microcosm#931), with its
+    two holds on the copies placed again (microcosm#1815): their council tax
+    carried to their own authority (``spine_council_tax`` at
+    ``council_tax_band_d``'s Band D) and each England and Wales owner's home
+    read off its (MSOA, band) cell, else its constituency, as the area home
+    values read it (``area_home_values``, the value block's loader
+    ``stock_cells`` with the knots check, digest and pooling ladder it
+    computes through, ``weighted_quantiles``, ``derived_resource`` and
+    ``stock_cell_declarations`` through ``cell_pooling``, microcosm#1521; the
+    constituency reader ``property_localisation`` and the owner tenures of
+    ``tenure_constants``); the float tolerance its exact
+    identities are held to (``float_tolerance``) and the band donor stage's
+    seating names and columns it reads (``support_channel_names``,
+    microcosm#1815);
+    and the council-tax check's reductions held within each household's bill
     (``bounded_amounts``; microcosm#931). Its enum gate also checks the CGT
     asset type domain (``cgt_asset_type``), and its geography ladder gate
     (``uk_geography_ladder``, microcosm#931) computes through the ladder's
@@ -98,8 +111,8 @@ def uk_spine_transferred_only_code_hash() -> str:
     local-authority stage before ``area_brma`` binds (``local_authority``;
     microcosm#931). So an edit to any of the nine re-keys every spine node
     from the first stage that hashes it onwards, the assembled gate
-    included. No stage before that gate hashes the other fifteen, so an edit
-    to one of those re-keys the stages that hash it, those after them and the
+    included. No stage before that gate hashes the other twenty-seven, so an
+    edit to one of those re-keys the stages that hash it, those after them and the
     transferred gate, never the assembled gate. Hashed once per process, as
     the assembled phase's own code is.
     """
@@ -107,21 +120,27 @@ def uk_spine_transferred_only_code_hash() -> str:
 
     from .. import (
         bounded_amounts,
+        cell_pooling,
         chronicle_epoch,
         copy_agreement,
+        derived_resource,
         stochastic_assignment,
+        weighted_quantiles,
     )
     from .. import ledger_targets as shared_ledger_targets
     from . import (
+        area_home_values,
         bus_fare_pricing,
         bus_support_pricing,
         bus_use_incidence,
         cgt_asset_type,
         chronicle_feed,
         copy_id_table,
+        council_tax_band_d,
         donor_uprating,
         energy_pricing,
         etb_services,
+        float_tolerance,
         frs_annual_income,
         gambling_participation,
         geography_ladder,
@@ -129,7 +148,13 @@ def uk_spine_transferred_only_code_hash() -> str:
         ledger_fact_vendoring,
         local_authority_input,
         nts_bus_travel,
+        property_localisation,
+        spine_council_tax,
+        stock_cell_declarations,
+        stock_cells,
+        support_channel_names,
         take_up_contract,
+        tenure_constants,
         terminal_gates,
     )
 
@@ -158,6 +183,18 @@ def uk_spine_transferred_only_code_hash() -> str:
         local_authority_input,
         terminal_gates,
         frame_materialize,
+        spine_council_tax,
+        council_tax_band_d,
+        property_localisation,
+        tenure_constants,
+        float_tolerance,
+        support_channel_names,
+        area_home_values,
+        stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
+        weighted_quantiles,
+        derived_resource,
     )
 
 
@@ -192,7 +229,7 @@ def uk_terminal_only_code_hash() -> str:
     or the dense solve itself does for most of them. Nine never re-solve, on
     any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs
     and schema, ``calibrate.hierarchy_labels``, the target loss attribution,
-    ``input_mass``, ``cgt_projection``, ``source_runtime`` and
+    ``input_mass_policy``, ``cgt_projection``, ``source_runtime`` and
     ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
     line, whose problem kernel hashes it. ``calibration_run`` and
     ``release_certification`` re-solve only on a bound spine, whose kernel
@@ -237,8 +274,13 @@ def uk_terminal_only_code_hash() -> str:
       review core's strict reader and review windows
       (``microcosm.build.declared_registers``; microcosm#1759), and the
       fit-weight records it rehydrates (``release_certification``);
-    - the terminal gates' evaluators: the input-mass parity
-      (``input_mass``), the CGT projection fence's conditioning facts
+    - the terminal gates' evaluators: the input-mass parity on the shared
+      rule (``input_mass_policy``, with its receipts' date and staleness
+      rules in ``microcosm.build.reviewed_exclusions``, which the target
+      kernels hash too, so an edit there re-solves; microcosm#2088; the
+      structural skip it applies, ``input_mass``, is in the kernel's hash,
+      since both phases' gates compute through it), the CGT projection
+      fence's conditioning facts
       (``hmrc_capital_gains``, read through the vendored-fact reader, the
       chronicle feed and its schema epochs), the take-up signal
       (``frs_take_up``, ``take_up_contract``, ``dfe_spring_term``), the
@@ -260,7 +302,13 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.diagnostics.schema as diagnostics_schema
     from microcosm.frame import table_copies as frame_table_copies
 
-    from .. import chronicle_epoch, declared_registers, input_mass, source_lineage
+    from .. import (
+        chronicle_epoch,
+        declared_registers,
+        input_mass_policy,
+        reviewed_exclusions,
+        source_lineage,
+    )
     from . import (
         calibration_run,
         cgt_projection,
@@ -315,7 +363,8 @@ def uk_terminal_only_code_hash() -> str:
         source_lineage,
         household_lineage,
         cut_reference,
-        input_mass,
+        input_mass_policy,
+        reviewed_exclusions,
         calibration_run,
         etb_services,
         etb_vat,

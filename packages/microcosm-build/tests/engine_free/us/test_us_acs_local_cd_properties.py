@@ -5,10 +5,11 @@ Invariants, each for every input Hypothesis draws:
 1. Sparse and dense compile agree on every target: the kernel compiles the
    identical constraint row from a CSR row (callable measure) as from the
    same values stored as a dense float32 household column.
-2. District targets add up to their state target: after ``state_cd``
-   reconciliation every district block sums to its bound state parent within
-   ``RECONCILIATION_RTOL``, each state concept is bound once, and a rebase
-   only rescales a block (district shares are kept).
+2. District targets add up to their state target: after the district tier
+   of the compile's one call (``target_nesting.district_soi_surface`` runs it
+   alone, microcosm#1760) every district block sums to its bound state parent
+   within ``RECONCILIATION_RTOL``, each state concept is bound once, and a
+   rebase only rescales a block (district shares are kept).
 3. Held-out targets never reach the calibrator, and the hash holdout is
    deterministic, order-free and nested in its fraction.
 4. ESS over distinct households never exceeds row ESS; a pro-rata block sums
@@ -27,6 +28,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.build.holdout import hash_holdout_uniform, hash_holdout_unit
+from microcosm.build.us_runtime import target_nesting
 from microcosm.calibrate import TargetSpec
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target import Target, TargetSet
@@ -186,8 +188,7 @@ def _soi_spec(name, measure, value, *, level, record_set, state, district=None):
 @st.composite
 def _state_cd_inputs(draw):
     states = [f"{10 + index:02d}" for index in range(draw(st.integers(1, 4)))]
-    # return_count is always present in both files: it is the level bridge
-    # of every concept Historic Table 2 lacks here (_BRIDGES).
+    # return_count is always present in both files.
     measures = ["return_count"] + draw(
         st.lists(
             st.sampled_from(sorted(set(_MEASURES) - {"return_count"})),
@@ -196,7 +197,16 @@ def _state_cd_inputs(draw):
             unique=True,
         )
     )
-    positive = st.floats(1.0, 1e10, allow_nan=False, allow_infinity=False)
+    # One concept has one parent source: Historic Table 2 has a measure in
+    # every state or in none.
+    in_table_2 = {
+        measure: measure == "return_count" or draw(st.booleans())
+        for measure in measures
+    }
+    # The operator refuses a block whose total is below 1e-9 of its control
+    # (the refusal has its own test). Eight orders of magnitude keep every
+    # block of this test above that limit, with the bound turned off.
+    positive = st.floats(1.0, 1e8, allow_nan=False, allow_infinity=False)
     specs, crosswalk, layout = [], [], {}
     for state in states:
         n_districts = draw(st.integers(1, 5))
@@ -215,7 +225,7 @@ def _state_cd_inputs(draw):
         # file has no sub-state rows for it, whatever the current plan says.
         layout[state] = (districts, len(source) == 1)
         for measure in measures:
-            if measure == "return_count" or draw(st.booleans()):
+            if in_table_2[measure]:
                 specs.append(
                     _soi_spec(
                         f"ht2.{state}.{measure}",
@@ -256,18 +266,14 @@ def _state_cd_inputs(draw):
     return [specs[i] for i in order], pd.DataFrame(crosswalk), layout
 
 
-_BRIDGES = {measure: "return_count" for measure in _MEASURES}
-
-
 @_SETTINGS
 @given(_state_cd_inputs())
 def test_district_targets_add_up_to_one_state_vintage(inputs) -> None:
     specs, crosswalk, layout = inputs
-    surface = _CD.state_cd_soi_surface(
+    surface = target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
-        level_bridges=_BRIDGES,
         # Random values make random vintage ratios; the band has its own test.
         factor_band=math.inf,
     )
@@ -293,25 +299,18 @@ def test_district_targets_add_up_to_one_state_vintage(inputs) -> None:
     ]
     by_parent: dict[str, list] = {}
     for spec in districts:
-        by_parent.setdefault(spec.metadata["state_cd_parent_target_name"], []).append(
-            spec
-        )
+        by_parent.setdefault(spec.metadata["cross_grain_parent"], []).append(spec)
         state = spec.metadata["state_fips"]
         measure = spec.metadata["source_measure_id"]
         ht2 = f"ht2.{state}.{measure}"
         expected_parent = ht2 if ht2 in original else f"cdfile.{state}_total.{measure}"
-        assert spec.metadata["state_cd_parent_target_name"] == expected_parent
+        assert spec.metadata["cross_grain_parent"] == expected_parent
         assert expected_parent in kept
         if expected_parent != ht2:
-            # A district-file-only state level is lifted onto the Historic
-            # Table 2 basis by its bridge sibling's two levels in that state.
-            bridge = (
-                original[f"ht2.{state}.return_count"].value
-                / original[f"cdfile.{state}_total.return_count"].value
-            )
-            assert kept[expected_parent].value == pytest.approx(
-                original[expected_parent].value * bridge, rel=1e-12
-            )
+            # A concept that Historic Table 2 lacks keeps the district file's
+            # own state row as its parent, at its own value: no sibling ratio
+            # lifts it since the feed re-pin (microcosm#1760).
+            assert kept[expected_parent].value == original[expected_parent].value
     # A rebase rescales a block and keeps each district's share of it.
     for children in by_parent.values():
         ratios = [spec.value / original[spec.name].value for spec in children]
@@ -365,27 +364,47 @@ def test_an_incomplete_or_unabsorbable_district_block_is_refused() -> None:
         )
 
     predicate = _TOOL.soi_surface_predicate("state")
-    with pytest.raises(ValueError, match="expected the current plan"):
-        _CD.state_cd_soi_surface(
+    with pytest.raises(
+        ValueError,
+        match=r"leg 'state:10': missing \['congressional_district:1002'\]",
+    ):
+        target_nesting.district_soi_surface(
             [parent, district(1, 5.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
         )
-    with pytest.raises(ValueError, match="sum to zero"):
-        _CD.state_cd_soi_surface(
+    with pytest.raises(ValueError, match="vanishing lower-leg total"):
+        target_nesting.district_soi_surface(
             [parent, district(1, 0.0), district(2, 0.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
         )
-    with pytest.raises(ValueError, match="opposite in sign"):
-        _CD.state_cd_soi_surface(
+    # The limit is relative to the control: a block of positive rows below
+    # 1e-9 of its state parent is refused too, also with the bound turned off.
+    large_parent = _soi_spec(
+        "ht2.10.adjusted_gross_income",
+        "adjusted_gross_income",
+        2000000001.0,
+        level="state",
+        record_set=_HT2,
+        state="10",
+    )
+    with pytest.raises(ValueError, match=r"vanishing lower-leg total 2\.0"):
+        target_nesting.district_soi_surface(
+            [large_parent, district(1, 1.0), district(2, 1.0)],
+            state_surface_predicate=predicate,
+            crosswalk=crosswalk,
+            factor_band=math.inf,
+        )
+    with pytest.raises(ValueError, match="opposite-signed lower and control"):
+        target_nesting.district_soi_surface(
             [parent, district(1, -5.0), district(2, -1.0)],
             state_surface_predicate=predicate,
             crosswalk=crosswalk,
         )
-    # The builder re-checks its own output: a block that failed to add up
-    # (here reported so by a stubbed reconciliation) is refused, not bound.
-    surface = _CD.state_cd_soi_surface(
+    # The call re-checks its own output: a block that failed to add up (here
+    # reported so by a stubbed closure report) is refused, not bound.
+    surface = target_nesting.district_soi_surface(
         [parent, district(1, 5.0), district(2, 15.0)],
         state_surface_predicate=predicate,
         crosswalk=crosswalk,
@@ -393,19 +412,16 @@ def test_an_incomplete_or_unabsorbable_district_block_is_refused() -> None:
     assert [
         block["ok"] for block in _CD.state_parent_reconciliation(surface.specs)
     ] == [True]
-    real = _CD.state_parent_reconciliation
-    try:
-        _CD.state_parent_reconciliation = lambda specs: [
-            {**block, "ok": False} for block in real(specs)
-        ]
-        with pytest.raises(ValueError, match="do not add up"):
-            _CD.state_cd_soi_surface(
-                [parent, district(1, 5.0), district(2, 15.0)],
-                state_surface_predicate=predicate,
-                crosswalk=crosswalk,
-            )
-    finally:
-        _CD.state_parent_reconciliation = real
+    with pytest.raises(ValueError, match="do not add up"):
+        target_nesting.district_soi_surface(
+            [parent, district(1, 5.0), district(2, 15.0)],
+            state_surface_predicate=predicate,
+            crosswalk=crosswalk,
+            closure_report=lambda specs: [
+                {**block, "ok": False}
+                for block in _CD.state_parent_reconciliation(specs)
+            ],
+        )
 
 
 @st.composite
@@ -440,7 +456,7 @@ def _records(draw):
                             ]
                         )
                     ),
-                    "state_cd_parent_target_name": "parent",
+                    "cross_grain_parent": "parent",
                 }
             )
         records.append(record)
@@ -572,7 +588,7 @@ def test_a_pro_rata_block_sums_to_its_state_parent(parent_value, populations) ->
             {
                 "name": f"cd_{index}",
                 "value": 0.0,
-                "state_cd_parent_target_name": "parent",
+                "cross_grain_parent": "parent",
                 "cd_population": population,
                 "state_population": state_population,
             }
@@ -650,11 +666,10 @@ def test_blocks_off_their_concepts_median_ratio_are_dropped_and_recorded(
 
     specs, crosswalk, jitters, median = inputs
     band = _CD.STATE_CD_FACTOR_BAND
-    surface = _CD.state_cd_soi_surface(
+    surface = target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
-        level_bridges=_BRIDGES,
     )
     factors = np.asarray([median * jitter for jitter in jitters])
     typical = float(np.median(factors))
@@ -663,11 +678,7 @@ def test_blocks_off_their_concepts_median_ratio_are_dropped_and_recorded(
         for spec in surface.specs
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     }
-    recorded = {
-        row["state_fips"]
-        for row in surface.receipt["factor_band"]["out_of_band"]
-        if row["basis"] == "rebase"
-    }
+    recorded = {row["state_fips"] for row in surface.receipt["bridge"]["unbound"]}
     for index, factor in enumerate(factors):
         state = f"{10 + index:02d}"
         relative = factor / typical
@@ -687,8 +698,9 @@ def _bridge_world(ratios: dict[str, float], at_large: dict[str, float]):
     """States whose Historic Table 2 return count is ``ratio`` x the file's.
 
     Every state carries ``return_count`` in both files and ``charitable_amount``
-    only in the district file (bridged by ``return_count``). States in
-    ``ratios`` have two districts; states in ``at_large`` one source district.
+    only in the district file: its own state row is the parent of its
+    districts. States in ``ratios`` have two districts; states in ``at_large``
+    one source district.
     """
 
     specs, crosswalk = [], []
@@ -745,11 +757,10 @@ def _bridge_world(ratios: dict[str, float], at_large: dict[str, float]):
 
 def _bridge_surface(ratios, at_large=None):
     specs, crosswalk = _bridge_world(ratios, at_large or {})
-    return _CD.state_cd_soi_surface(
+    return target_nesting.district_soi_surface(
         specs,
         state_surface_predicate=_TOOL.soi_surface_predicate("state"),
         crosswalk=crosswalk,
-        level_bridges={"charitable_amount": "return_count"},
     )
 
 
@@ -763,90 +774,103 @@ def _bound(surface, state, measure, level):
     ]
 
 
-def test_a_bridge_through_an_out_of_band_sibling_drops_its_state_and_districts() -> (
-    None
-):
-    """Either band verdict on the sibling distrusts the bridge in that state."""
+def test_a_concept_historic_table_2_lacks_keeps_the_district_file_state_row() -> None:
+    """Historic Table 2 lacks ``charitable_amount`` in every state, so the
+    district file's own state row is the parent of its districts. Since the
+    feed re-pin no sibling ratio lifts it (microcosm#1760), so a state that is
+    off the band in another concept keeps its charitable rows."""
 
-    # 1. State 14's two levels disagree 2x: both verdicts fail there.
     surface = _bridge_surface({"10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 2.0})
-    verdicts = {
-        (row["state_fips"], row["measure"], row["verdict"])
-        for row in surface.receipt["factor_band"]["out_of_band"]
-    }
-    assert verdicts == {
-        ("14", "return_count", "rebase_factor"),
-        ("14", "charitable_amount", "sibling_vintage_ratio"),
-        ("14", "charitable_amount", "sibling_rebase_factor"),
-    }
-    assert not _bound(surface, "14", "charitable_amount", "state")
-    assert not _bound(surface, "14", "charitable_amount", "congressional_district")
+    assert [
+        (row["state_fips"], row["concept"])
+        for row in surface.receipt["bridge"]["unbound"]
+    ] == [("14", "return_count")]
     assert not _bound(surface, "14", "return_count", "congressional_district")
-    assert _bound(surface, "14", "return_count", "state")  # Historic Table 2 stays
-    for state in ("10", "11", "12", "13"):
-        assert (
-            len(_bound(surface, state, "charitable_amount", "congressional_district"))
-            == 2
-        )
-    assert surface.receipt["dropped"]["level_bridge_out_of_band:charitable_amount"] == 3
-
-    # 2. The two verdicts can split: at-large states pull the vintage median
-    # to 1.2, so state 14's ratio of 1.3 passes it, but among the states with
-    # district blocks the median is 1.0 and its block fails. The bridge is
-    # distrusted by the sibling's rebase verdict alone.
-    surface = _bridge_surface(
-        {"10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 1.3},
-        {f"{20 + index}": 1.2 for index in range(8)},
-    )
-    verdicts = {
-        (row["state_fips"], row["measure"], row["verdict"])
-        for row in surface.receipt["factor_band"]["out_of_band"]
+    for state in ("10", "11", "12", "13", "14"):
+        (parent,) = _bound(surface, state, "charitable_amount", "state")
+        districts = [
+            spec
+            for spec in surface.specs
+            if spec.metadata["state_fips"] == state
+            and spec.metadata["source_measure_id"] == "charitable_amount"
+            and spec.metadata["ledger_geography_level"] == "congressional_district"
+        ]
+        assert len(districts) == 2
+        assert {spec.metadata[_CD.PARENT_KEY] for spec in districts} == {parent}
+        assert math.fsum(spec.value for spec in districts) == pytest.approx(10.0)
+    counts = surface.receipt["counts"]
+    assert counts["cd_file_state"] == 5
+    assert counts["congressional_district_by_parent_basis"] == {
+        "historic_table_2": 8,
+        "cd_file_state_total": 10,
     }
-    assert verdicts == {
-        ("14", "return_count", "rebase_factor"),
-        ("14", "charitable_amount", "sibling_rebase_factor"),
-    }
-    assert not _bound(surface, "14", "charitable_amount", "state")
-    assert not _bound(surface, "14", "charitable_amount", "congressional_district")
-    # At-large states keep their bridged state rows; they have no districts.
-    assert _bound(surface, "20", "charitable_amount", "state")
 
 
-def test_a_sign_conflict_or_a_self_contradicting_district_file_is_refused() -> None:
-    """Defects inside the data are refused, not dropped as level gaps."""
+def test_a_sign_conflict_is_refused() -> None:
+    """A defect inside the data is refused, not dropped as a level gap."""
 
     specs, crosswalk = _bridge_world({"10": 1.0, "11": 1.0, "12": -1.0}, {})
-    with pytest.raises(ValueError, match="has factor"):
-        _CD.state_cd_soi_surface(
+    with pytest.raises(ValueError, match="opposite-signed"):
+        target_nesting.district_soi_surface(
             specs,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,
-            level_bridges={"charitable_amount": "return_count"},
         )
+
+
+def test_a_concept_with_two_parent_sources_is_refused() -> None:
+    """Historic Table 2 holds a concept in every state or in none."""
+
     specs, crosswalk = _bridge_world({"10": 1.0, "11": 1.0, "12": 1.0}, {})
-    broken = [
-        dataclasses.replace(spec, value=spec.value * (1 + 1e-4))
-        if spec.name == "cdfile.1101.return_count"
-        else spec
-        for spec in specs
+    mixed = [
+        *specs,
+        _soi_spec(
+            "ht2.10.charitable_amount",
+            "charitable_amount",
+            500.0,
+            level="state",
+            record_set=_HT2,
+            state="10",
+        ),
     ]
-    with pytest.raises(ValueError, match="differs from the sum of its district"):
-        _CD.state_cd_soi_surface(
-            broken,
+    with pytest.raises(ValueError, match="one concept has one parent source"):
+        target_nesting.district_soi_surface(
+            mixed,
             state_surface_predicate=_TOOL.soi_surface_predicate("state"),
             crosswalk=crosswalk,
-            level_bridges={"charitable_amount": "return_count"},
         )
-    # Inside the tolerance (float noise) it is accepted.
-    nudged = [
-        dataclasses.replace(spec, value=spec.value * (1 + 1e-9))
-        if spec.name == "cdfile.1101.return_count"
-        else spec
-        for spec in specs
+
+
+def test_an_incomplete_block_is_refused() -> None:
+    """A block under the district file's own state row holds its members."""
+
+    ratios = {"10": 1.0, "11": 1.0, "12": 1.0, "13": 1.0, "14": 2.0}
+    specs, crosswalk = _bridge_world(ratios, {})
+
+    def surface(candidates):
+        return target_nesting.district_soi_surface(
+            candidates,
+            state_surface_predicate=_TOOL.soi_surface_predicate("state"),
+            crosswalk=crosswalk,
+        )
+
+    incomplete = [
+        spec for spec in specs if spec.name != "cdfile.1402.charitable_amount"
     ]
-    _CD.state_cd_soi_surface(
-        nudged,
-        state_surface_predicate=_TOOL.soi_surface_predicate("state"),
-        crosswalk=crosswalk,
-        level_bridges={"charitable_amount": "return_count"},
-    )
+    with pytest.raises(
+        ValueError,
+        match=r"leg 'state:14': missing \['congressional_district:1402'\]",
+    ):
+        surface(incomplete)
+
+
+def test_a_district_row_that_appears_twice_is_refused() -> None:
+    specs, crosswalk = _bridge_world({"10": 1.0, "11": 1.0, "12": 1.0}, {})
+    twin = next(spec for spec in specs if spec.name == "cdfile.1001.return_count")
+    twice = [*specs, dataclasses.replace(twin, name="cdfile.1001.return_count.copy")]
+    with pytest.raises(ValueError, match=r"repeated \['congressional_district:1001'\]"):
+        target_nesting.district_soi_surface(
+            twice,
+            state_surface_predicate=_TOOL.soi_surface_predicate("state"),
+            crosswalk=crosswalk,
+        )

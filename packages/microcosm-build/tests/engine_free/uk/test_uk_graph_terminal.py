@@ -95,6 +95,21 @@ def test_local_export_drops_the_national_boundarys_reviewed_columns():
         assert not set(columns) & set(descriptor["tables"][entity]["columns"])
 
 
+def test_local_export_distinguishes_observed_and_drawn_bands() -> None:
+    """Only the FRS household observed its band, even if the SPI draw matches."""
+    from microcosm.build.uk_runtime.graph_terminal import _tables
+
+    frame = _frame()
+    household = frame.table("household")
+    household["household_support_channel"] = ["frs", "spi"]
+    household["council_tax_band"] = ["D", "D"]
+    household["council_tax_band_observed"] = [True, True]
+    exported = _tables(frame)["household"]
+    assert exported["council_tax_band_observed"].tolist() == [True, False]
+    assert exported["council_tax_band"].tolist() == ["D", "D"]
+    assert household["council_tax_band_observed"].tolist() == [True, True]
+
+
 def test_export_writes_area_codes_under_consumer_names_and_refuses_ladder_names(
     tmp_path,
 ):
@@ -394,7 +409,7 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
     import json
     from types import SimpleNamespace
 
-    from microcosm.build.gate_battery import _gates_manifest_payload
+    from microcosm.build.gate_battery import _gates_binding_payload
     from microcosm.build.uk_runtime import full_gates
     from microcosm.build.uk_runtime.gate_phase_codes import (
         uk_preflight_only_code_hash,
@@ -424,7 +439,7 @@ def test_full_preflight_persists_real_source_failures_without_matrix_diagnostics
             "engine_identity": "fixture",
             "phase": "preflight",
             "gate_manifest": canonical_json(
-                _gates_manifest_payload(full_gates.uk_full_gate_manifest())
+                _gates_binding_payload(full_gates.uk_full_gate_manifest())
             ).decode(),
             "spine_stage_names": ("frs_spine",),
             "review_date": "2026-09-10",
@@ -949,7 +964,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from microcosm.build.gate_battery import _gates_manifest_payload
+    from microcosm.build.gate_battery import _gates_binding_payload
     from microcosm.build.uk_runtime import full_gates, geography_ladder
     from microcosm.build.uk_runtime.gate_phase_codes import uk_terminal_only_code_hash
     from microcosm.build.uk_runtime.graph_targets import registry_payload
@@ -1219,7 +1234,7 @@ def _run_final_gate_kernel(monkeypatch, *, brma_row: bool = False, solved=None):
             "release_candidate": False,
             "spine_stage_names": ("frs_spine",),
             "gate_manifest": canonical_json(
-                _gates_manifest_payload(full_gates.uk_full_gate_manifest())
+                _gates_binding_payload(full_gates.uk_full_gate_manifest())
             ).decode(),
             "terminal_code": uk_terminal_only_code_hash(),
         },

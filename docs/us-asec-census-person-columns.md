@@ -104,12 +104,13 @@ the column.
 | `NOW_VACARE` | yes | same → `has_va_health_coverage_at_interview` |
 | `NOW_OTHMT` | yes | same → `has_other_means_tested_health_coverage_at_interview` |
 | `NOW_IHSFLG` | yes | same → `has_indian_health_service_coverage_at_interview` |
+| `NOW_MRKS` | yes | `cps_carried.reported_subsidized_marketplace_coverage_at_interview` → `reported_has_subsidized_marketplace_health_coverage_at_interview` (#74; fresh pooled bases restore 2022–2023 vintages; the 2026-08-17 pre-#720 `asec_raw_stage` checkpoint pin keeps null 2022–2023 cells as unanchored until regenerated) |
 | `A_EXPRRP` | yes | `asec_pool._with_relationship_recode` (the Census recode replaces the derived fallback); `frame.units.MICROUNIT_REQUIRED_COLUMNS` → microunit `_prepare_household_people` (tax-unit head choice); `acs_transfer._person_head_feature`; `us_late_producer_registry._transfer_input_inventory` |
 | `PTOTVAL` | yes | `frame.units._is_microunit_optional_column` → microunit `_precompute_tax_unit_inputs` |
 | `A_ENRLW` | yes | `frame.units._is_microunit_optional_column` → microunit `_is_full_time_student` |
 | `A_FTPT` | yes | same; `eligibility_inputs.derive_us_eligibility_inputs_from_manifest` (`is_full_time_college_student`) |
-| `NOW_CAID`, `NOW_COV`, `NOW_DIR`, `NOW_MCARE`, `NOW_MRKS`, `NOW_MRKUN`, `NOW_PCHIP`, `NOW_PRIV`, `NOW_PUB` | no | No build reader. Restoring them would only widen the exported person table. A test fails if code starts reading one. |
-| `A_FAMTYP`, `A_FAMREL`, `PECOHAB` | no | Read only as optional cross-checks by the SPM role derivation (`spm_role_source._OPTIONAL_RAW_CHECKS`). That derivation reads this same member itself and derives the role from it, so restoring these columns would make the check compare the member with itself. #38's partner derivation should restore them together with its reader. |
+| `NOW_CAID`, `NOW_COV`, `NOW_DIR`, `NOW_MCARE`, `NOW_MRKUN`, `NOW_PCHIP`, `NOW_PRIV`, `NOW_PUB` | no | No build reader. Restoring them would only widen the exported person table. A test fails if code starts reading one. |
+| `A_FAMTYP`, `A_FAMREL`, `PECOHAB` | no | Read only as optional cross-checks by the SPM role derivation (`spm_role_source._OPTIONAL_RAW_CHECKS`). That derivation reads this same member itself and derives the role from it, so restoring these columns would make the check compare the member with itself. #38's partner flag reads `PERRP` alone (see below), so it needs none of them. |
 | `LKWEEKS` | no | Already restored for 2022, the only vintage without it, by `weeks_unemployed.fill_asec_2022_weeks_unemployed_source` from the same pinned `pppub23.csv`. The 2023 and 2024 inputs carry it. On the real run it equals the 8/23 file on all 146,133 rows. |
 
 `CENSUS_TAX_ID` was never appended: the extractor derives it, and the Census
@@ -198,12 +199,11 @@ the Census recode.
   (`build_us_spm_role_enrichment.py`,
   `build_us_acs_donor_receipt_qualification.py`). ACS-spine rows come from ACS
   PUMS, not these H5 files.
-- Unchanged: the #744 gate, poverty and SPM outcomes (neither a target nor a
-  gate), and the reviewed `is_unmarried_partner_of_household_head` exclusion.
-  That exclusion describes the inputs and remains true of them. With the
-  Census recode restored, `A_EXPRRP == 13` now appears in every vintage, but
-  it still conflates partners and roommates, so the exclusion's conclusion
-  stands.
+- Unchanged: the #744 gate and poverty and SPM outcomes (neither a target nor
+  a gate). With the Census recode restored, `A_EXPRRP == 13` appears in every
+  vintage, but it still conflates partners and roommates, so nothing reads it
+  as partner status. #38 retired the old `is_unmarried_partner_of_household_head`
+  exclusion by restoring `PERRP` instead (below).
 
 ## Columns added for the ESI premium stage (#454)
 
@@ -244,3 +244,56 @@ that does not hold.
 The older note that the 2024 and 2025 inputs "carry all 18" `NOW_*` recodes
 counts the coverage-type recodes reviewed for #720. `NOW_OWNGRP`,
 `NOW_HIPAID`, `NOW_GRPFTYP` and `NOW_GRPFTYP2` were never among them.
+
+## Column added for the unmarried-partner flag (#38)
+
+Added 2026-12-01. The `relationship_inputs` stage sets
+`is_unmarried_partner_of_household_head` from `PERRP`, the expanded
+relationship to the reference person, as the retired derivation did
+(archived commit `42ed5d45c56df80d754fbe24cce21cfeb8d05cbe`,
+`datasets/cps/cps.py` lines 1214-1221). No pinned input carries `PERRP`, the
+2025 file included, so the restoration appends it for every pooled vintage.
+
+| column | restored | reader |
+|---|---|---|
+| `PERRP` | yes | `relationship_inputs.derive_us_relationship_inputs_from_manifest` → `is_unmarried_partner_of_household_head` is `PERRP` in {43, 44, 46, 47} |
+
+The Census API codebooks for survey years 2023 to 2026
+(`api.census.gov/data/<year>/cps/asec/mar/variables/PERRP.json`) are
+identical: codes 40 to 59. Code 40 or 41 is the reference person (with or
+without relatives), 42 and 45 an opposite-sex or same-sex spouse, and 43, 44,
+46 and 47 an opposite-sex or same-sex unmarried partner (with or without
+relatives). The rest are children, other relatives, housemates, roomers and
+other nonrelatives. The restored domain is 40 to 59.
+
+Observed directly in the pinned Census person members (rows; weighted share uses
+`MARSUPWT`; production joins the restored column onto the ASEC H5 by exact
+`PERIDNUM` join):
+
+| income year | member | persons | partners 43 / 44 / 46 / 47 | partner rows | weighted share | reference persons (40-41) |
+|---|---|---:|---|---:|---:|---:|
+| 2022 | `pppub23.csv` | 146,133 | 1,058 / 2,628 / 19 / 184 | 3,889 | 2.80% | 56,839 |
+| 2023 | `pppub24.csv` | 144,265 | 1,096 / 2,597 / 11 / 189 | 3,893 | 2.86% | 56,251 |
+| 2024 | `pppub25.csv` | 142,125 | 1,095 / 2,464 / 13 / 179 | 3,751 | 2.75% | 55,762 |
+| 2025 | `pppub26.csv` | 134,729 | 906 / 2,307 / 12 / 136 | 3,361 | 2.64% | 53,344 |
+
+In every member `PERRP` has no missing values, codes 40 and 41 fall on
+exactly the `P_SEQ == 1` rows, and no household has more than one partner.
+The stage refuses a frame where any of that does not hold, and it refuses a
+frame without `PERRP` rather than reading the absence as "no partner". Its
+gate keeps the weighted partner share between 1% and 5%.
+
+`A_EXPRRP` is not a substitute. Its code 13 holds partners and housemates
+without relatives (`PERRP` 44, 47 and 55), and its code 12 holds partners with
+relatives together with other nonrelatives with relatives (`PERRP` 43, 46, 54,
+56 and 58).
+
+ACS rows in the national multispine pool never reach this stage. They map
+PUMS `RELSHIPP` 22 and 24 (opposite-sex and same-sex unmarried partner) to the
+flag natively, as they map `RELSHIPP` 20 to `is_household_head`.
+
+A frame built before this change lacks `PERRP`, with three distinct outcomes:
+
+- **Raw stage and `--base-h5` inputs fail closed.** The schema-v4 raw loader rejects the old `asec_raw_stage` pin (which the US spec has pinned since 2026-08-17) and any pre-#38 raw checkpoint lacking `PERRP`. Any `--base-h5` base exported before #38 is likewise refused: the PUF support-base builder reruns `relationship_inputs` on it and fails, and the national release refuses it either in the stage (generic base) or in `us_relationship_inputs_signal_gate` (stacked-pool base, including the release's default published national build).
+- **Resumed multispine pool checkpoints recompute stale stages.** When `build_us_multispine_pool` resumes from an `assembled`, `transferred` or `simulated` checkpoint that already carries `is_household_head` without `is_unmarried_partner_of_household_head`, it ignores the stale checkpoint and recomputes those stages rather than reusing it (pre-operator `assembled` checkpoints remain valid).
+- **ACS local simulations withhold the missing input at `False`.** The ACS local lane loads its donor base without rerunning `relationship_inputs`. When that base lacks `is_unmarried_partner_of_household_head`, staging leaves the flag off both spines (`withheld_native_inputs` in `us_source_coverage.json` and `reviewed_limitations`) so ACS local simulations use `False` for the missing `is_unmarried_partner_of_household_head` input when calculating `spm_unit_head_spouse_earned_cap`. A fresh base built from the pinned inputs and Census members, as Route A builds for each commit, carries the flag.

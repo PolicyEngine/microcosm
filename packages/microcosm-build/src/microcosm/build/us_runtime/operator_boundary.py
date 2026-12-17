@@ -148,6 +148,11 @@ _ACS_NATIVE_INPUT_CONTRACTS: Mapping[
     "age": ("person", ("AGEP",), "identity"),
     "is_female": ("person", ("SEX",), "SEX == 2"),
     "is_household_head": ("person", ("RELSHIPP",), "RELSHIPP == 20"),
+    "is_unmarried_partner_of_household_head": (
+        "person",
+        ("RELSHIPP",),
+        "RELSHIPP in {22, 24}",
+    ),
     "employment_income_before_lsr": (
         "person",
         ("WAGP", "ADJINC"),
@@ -179,6 +184,11 @@ _ACS_NATIVE_INPUT_CONTRACTS: Mapping[
         "INTP * ADJINC / 1_000_000",
     ),
     "tenure_type": ("household", ("TEN",), "ACS TEN enum recode"),
+    "bedrooms": (
+        "household",
+        ("BDSP",),
+        "ACS BDSP bedroom count; GQ blank stays missing",
+    ),
     "spm_unit_tenure_type": (
         "spm_unit",
         ("TEN",),
@@ -244,6 +254,7 @@ _TAKE_UP_OPERATOR_OUTPUTS: Mapping[str, frozenset[str]] = {
             "takes_up_eitc",
             "takes_up_dc_ptc",
             "takes_up_aca_if_eligible",
+            "takes_up_unsubsidized_aca_marketplace",
             "takes_up_ca_premium_subsidy_if_eligible",
             "takes_up_co_premium_assistance_if_eligible",
             "takes_up_nm_premium_assistance_if_eligible",

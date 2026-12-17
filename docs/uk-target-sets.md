@@ -61,14 +61,12 @@ default), in compile order, with the shared `select_by_levels`. Its receipt
 lists every target, kept or not (schema
 `microcosm.calibrate.target-selection.v1`, read by `uk_runtime/full_gates.py`).
 
-Two filters run before the selection and stay in the node:
-
-- `--households-only` keeps only the `census_households/constituency` family;
-- with no area BRMAs (`--brma-localisation none`), the node drops the `brma`
-  rows, because they would bind on the spine's regional BRMA draw
-  (microcosm#1305).
-
-The receipt records the registry after these filters.
+One filter runs before the selection and stays in the node:
+`--households-only` keeps only the `census_households/constituency` family.
+The receipt records the registry after this filter. Until microcosm#931 the
+node also dropped the `brma` rows of a build with no area BRMAs
+(`--brma-localisation none`). That flag is retired: the spine gives every
+clone its BRMA (stage `area_brma`), so the node has no such filter.
 
 ### `calibration_line`: what each line binds
 
@@ -172,7 +170,7 @@ the nesting work of microcosm#1760.
 solve fingerprint. The spine gates also hash that fingerprint. So the first UK build
 after this change computes these again:
 
-- the spine from `frs_brma` on;
+- the spine from `area_brma` on;
 - the target nodes and every node after them;
 - the national graph.
 
@@ -192,10 +190,16 @@ hash of its bytes (`uk_runtime.solve_scope.UK_CONTENT_KEYED_RESOURCES`):
   of its normative projection (`ResolvedCountrySpec.content_hashes`). It is
   the split that gives the bundle's `spec_sha256`, for one file.
 - A reworded rationale, a new layout of the file or another order of the
-  fields of an object changes no solve key. The order of the products, the
-  modes and the clauses is content: they are lists. This matters for a local
+  fields of an object changes no key of a node that keys on the solve
+  fingerprint: the full (local) line. The order of the products, the modes
+  and the clauses is content: they are lists. This matters for a local
   release, whose second build must reuse the first build's solve
   (microcosm#1301).
+- The national line does not key on the solve fingerprint. Its targets, its
+  problem and its gates key on the bytes of every UK resource
+  (`load_country_spec("uk").fingerprint` in `uk_runtime/graph_national.py`).
+  So any edit of the file, a reworded rationale too, makes a national build
+  compute those nodes and the solve again, with the same outputs.
 - A changed clause, level, test, exclusion or rule changes the key of every
   node that keys on the solve fingerprint. No reader has to add a hash of its
   own.
@@ -205,5 +209,6 @@ hash of its bytes (`uk_runtime.solve_scope.UK_CONTENT_KEYED_RESOURCES`):
   Each can join `UK_CONTENT_KEYED_RESOURCES` after a review of what its
   surfaces hold.
 
-`test_uk_solve_scope.py` edits the packaged file both ways and compares every
-solve kernel's key.
+`test_uk_solve_scope.py` edits the packaged file both ways and compares the
+key of every kernel that keys on the solve fingerprint. The national kernels
+are not in its scope.

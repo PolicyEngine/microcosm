@@ -7,6 +7,14 @@ choices in ``us/local_target_construction.json``. The equivalence tests hold
 the shared code to these copies. Only names changed: the district and county
 versions of ``assign_target_roles`` and ``pro_rata_baseline`` carry a ``cd_``
 or ``county_`` prefix, and ``cd_surface.`` is dropped from the county code.
+The parent key is ``cross_grain_parent`` at both levels: microcosm#1760 gave
+the district and county rows the keys of the shared cross-grain operator
+before #1728 moved this code, so the replaced code read that key.
+
+The county pass's cap of one held family per state came later
+(microcosm#1982). ``county_cap_held_units`` is not a copy: it was written for
+the tests, and applies the cap to the roles and the receipt of
+``county_assign_target_roles``.
 """
 
 # ruff: noqa
@@ -56,7 +64,7 @@ def cd_holdout_unit_key(record: Mapping) -> str | None:
         return None
     if record.get("geography_level") != GEOGRAPHY_CD:
         return None
-    if not record.get("state_cd_parent_target_name"):
+    if not record.get("cross_grain_parent"):
         return None
     return (
         f"{record['state_fips']}|"
@@ -238,7 +246,7 @@ def cd_pro_rata_baseline(records: Sequence[Mapping], rows: Sequence[int]) -> np.
     values = []
     for index in rows:
         record = records[index]
-        parent = by_name.get(record.get("state_cd_parent_target_name"))
+        parent = by_name.get(record.get("cross_grain_parent"))
         if parent is None:
             raise ValueError(
                 f"{record['name']} has no bound state parent for the baseline."
@@ -342,7 +350,7 @@ def county_assign_target_roles(
         if record.get("geography_level") != "county":
             continue
         unit = None
-        if record.get("state_county_parent_target_name"):
+        if record.get("cross_grain_parent"):
             family = (
                 soi_concept_family(str(record.get("source_measure_id")))
                 if record.get("family") == "irs_soi"
@@ -371,12 +379,63 @@ def county_assign_target_roles(
         ),
     }
 
+COUNTY_MAX_HELD_FAMILIES_PER_STATE = 1
+
+def county_cap_held_units(
+    records,
+    receipt,
+    *,
+    salt=COUNTY_HOLDOUT_SALT,
+    max_held=COUNTY_MAX_HELD_FAMILIES_PER_STATE,
+):
+    """Keep at most ``max_held`` held county families in each state.
+
+    Runs after :func:`county_assign_target_roles` on its records and receipt.
+    In a state with more held families, the families with the lowest hash
+    draws stay held and the others train. A receipt with no eligible unit is
+    returned as it is.
+    """
+    from microcosm.build.holdout import hash_holdout_uniform
+
+    if not receipt["eligible_units"]:
+        return receipt
+    by_state = defaultdict(list)
+    for unit in receipt["held_unit_keys"]:
+        by_state[unit.split("|", 1)[0]].append(unit)
+    returned = set()
+    for units in by_state.values():
+        ranked = sorted(
+            units, key=lambda unit: (hash_holdout_uniform(unit, salt=salt), unit)
+        )
+        returned.update(ranked[max_held:])
+    moved = 0
+    for record in records:
+        if (
+            record.get("geography_level") == "county"
+            and record.get("holdout_unit") in returned
+        ):
+            record["role"] = ROLE_TRAIN
+            moved += 1
+    held = [unit for unit in receipt["held_unit_keys"] if unit not in returned]
+    return {
+        **receipt,
+        "held_units": len(held),
+        "held_unit_keys": held,
+        "held_targets": receipt["held_targets"] - moved,
+        "held_unit_cap": {
+            "per": "state_fips",
+            "max_held_units": max_held,
+            "returned_unit_keys": sorted(returned),
+            "returned_targets": moved,
+        },
+    }
+
 def county_pro_rata_baseline(records, rows):
     by_name = {record["name"]: record for record in records}
     values = []
     for index in rows:
         record = records[index]
-        parent = by_name.get(record.get("state_county_parent_target_name"))
+        parent = by_name.get(record.get("cross_grain_parent"))
         county, state = (
             float(record.get("county_population", 0)),
             float(record.get("state_population", 0)),

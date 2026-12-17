@@ -125,6 +125,23 @@ def _column_result(
     return KernelResult(columns=columns)
 
 
+_WEIGHT_INITIALIZATIONS = frozenset({"donor", "uniform_source_household"})
+
+
+def validate_weight_initialization(ref: str, value: object) -> str:
+    """Validate CREATE's optional ``weight_initialization`` parameter."""
+    if not isinstance(value, str) or not value:
+        raise TypeError(
+            f"{ref} parameter 'weight_initialization' must be a non-empty string."
+        )
+    if value not in _WEIGHT_INITIALIZATIONS:
+        raise ValueError(
+            f"{ref} parameter 'weight_initialization' must be 'donor' or "
+            f"'uniform_source_household', got {value!r}."
+        )
+    return value
+
+
 class TransportCreateKernel(KernelBase):
     """``transport.create@1``: verified support records at destination mass."""
 
@@ -152,7 +169,14 @@ class TransportCreateKernel(KernelBase):
             "seed_stream",
         }
     )
-    _optional = frozenset({"facts_sha256", "chronicle_feed_pin", "donor_profile"})
+    _optional = frozenset(
+        {
+            "facts_sha256",
+            "chronicle_feed_pin",
+            "donor_profile",
+            "weight_initialization",
+        }
+    )
 
     def implementation_hash(self) -> str:
         return source_hash(
@@ -184,6 +208,13 @@ class TransportCreateKernel(KernelBase):
             parse_donor_profile(string_param(context, self.ref, "donor_profile"))
             if "donor_profile" in context.params
             else None
+        )
+        weight_init = (
+            validate_weight_initialization(
+                self.ref, context.params["weight_initialization"]
+            )
+            if "weight_initialization" in context.params
+            else "donor"
         )
         donor_source = string_param(context, self.ref, "donor_source")
         facts_source = string_param(context, self.ref, "facts_source")
@@ -264,13 +295,31 @@ class TransportCreateKernel(KernelBase):
         )
         household["donor_support_stratum"] = pd.array(donor.support_strata, dtype=text)
         household_ids = household["household_id"]
-        donor_weights = pd.Series(donor.weights, index=household_ids)
+        if weight_init == "uniform_source_household":
+            if "source_household_id" not in household:
+                raise ValueError(
+                    "Uniform source-household weight initialization requires a "
+                    "source_household_id column."
+                )
+            source_ids = household["source_household_id"]
+            if source_ids.isna().any():
+                raise ValueError(
+                    "Uniform source-household weight initialization requires non-null "
+                    "source_household_id values."
+                )
+            counts = source_ids.map(source_ids.value_counts()).to_numpy(
+                dtype=np.float64
+            )
+            base_weights = np.reciprocal(counts)
+        else:
+            base_weights = donor.weights
+        donor_weights = pd.Series(base_weights, index=household_ids)
         person_weights = person["person_household_id"].map(donor_weights)
         donor_mass = fsum(person_weights.to_numpy(dtype=np.float64))
         if not np.isfinite(donor_mass) or donor_mass <= 0:
             raise ValueError("Donor person mass must be finite and positive.")
         scale = mass / donor_mass
-        weights = Weights(donor.weights * scale, WeightKind.DESIGN)
+        weights = Weights(base_weights * scale, WeightKind.DESIGN)
         strata = pd.Series(
             person["person_household_id"]
             .map(pd.Series(donor.support_strata, index=household_ids))
@@ -320,6 +369,11 @@ class TransportCreateKernel(KernelBase):
                 "donor_mass": donor_mass,
                 "destination_mass": mass,
                 "design_scale": scale,
+                **(
+                    {"weight_initialization": weight_init}
+                    if "weight_initialization" in context.params
+                    else {}
+                ),
                 "n_persons": len(person),
                 "n_households": len(household),
                 "n_units": sum(

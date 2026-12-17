@@ -48,9 +48,7 @@ from microcosm.build.uk_runtime.weighted_integrity import coerce_reviewed_exclus
 from test_support.git_repositories import NO_BACKGROUND_MAINTENANCE
 from test_support.microcosm_build.uk_full_build_cli import (
     SELECTION,
-    SIGNING_KEY_ENV,
     STEM,
-    TEST_SIGNING_KEY,
 )
 from test_support.paths import paths_for
 
@@ -569,13 +567,11 @@ def write_run(
 
 @pytest.fixture(autouse=True)
 def _synthetic_environment(monkeypatch):
-    """Sign with the test key, wire the local target-fit register, keep the
-    real registers' windows out of the national review invariant (its own
-    tests below exercise it) and verify on build 2's gate clock. The signed
-    reports carry the live dense digests, so --verify checks them against the
-    contract's committed pin."""
+    """Wire the local target-fit register, keep the real registers' windows
+    out of the national review invariant (its own tests below exercise it)
+    and verify on build 2's gate clock. The reports carry the live dense
+    digests, so --verify checks them against the contract's committed pin."""
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     monkeypatch.setattr(
         TOOL, "register_wiring", lambda gates=None: dict.fromkeys(SPECS)
     )
@@ -1393,6 +1389,20 @@ def test_the_review_registers_load_from_the_package():
         },
         "microcosm-uk-2024-25-national@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e": {
             "self_employment_gross_receipts"
+        },
+        # microcosm#1765: the pooled local line's reported tax credits, and
+        # the lineage ids whose skip in input mass (microcosm#931) this
+        # reference predates.
+        "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+            "benunit_build_id",
+            "benunit_source_id",
+            "child_tax_credit_reported",
+            "household_build_id",
+            "household_source_id",
+            "person_build_id",
+            "person_source_id",
+            "source_household_id",
+            "working_tax_credit_reported",
         },
     }
 

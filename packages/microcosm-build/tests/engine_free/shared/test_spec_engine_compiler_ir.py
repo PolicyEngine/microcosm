@@ -14,20 +14,20 @@ from microcosm.build.spec_engine.compiler_ir import (
     CompilerIRError,
     compile_spec,
 )
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import (
     ResolvedSpec,
     ResourceKind,
     freeze_json,
 )
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = 'e71040b6eed8b9d5b49f75bed113dc80480318282064b448aa43ff3d511ebf6e'
+US_SCHEDULE_SHA256 = 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
 
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
@@ -67,7 +67,7 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
     assert len(graph.ownership_matrix) == 18
-    assert graph.compiled_output_count == 229
+    assert graph.compiled_output_count == 230
     assert graph.schedule_sha256 == US_SCHEDULE_SHA256
     assert sha256_json(graph.schedule_wire()) == US_SCHEDULE_SHA256
 
@@ -106,10 +106,10 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
     resolved_us: ResolvedSpec,
 ) -> None:
     seed_map = compiled_us.seed_stream_map
-    assert seed_map.protocol_id == "legacy-v1"
-    assert len(seed_map.sites) == 54
+    assert seed_map.protocol_id == "legacy-v1.1"
+    assert len(seed_map.sites) == 53
     assert len(seed_map.owners) == 54
-    assert sum(len(site.owners) for site in seed_map.sites) == 113
+    assert sum(len(site.owners) for site in seed_map.sites) == 112
     assert {site.id for site in seed_map.sites} == {
         site.id for site in resolved_us.seed_protocol.sites
     }
@@ -140,10 +140,10 @@ def test_us_node_slices_are_transitive_and_content_attested(
 def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -> None:
     inventory = compiled_us.typed_inventory
     assert len(inventory["entities"]) == 8
-    assert len(inventory["columns"]) == 180
+    assert len(inventory["columns"]) == 183
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
-    assert len(inventory["references"]) == 344
+    assert len(inventory["references"]) == 352
     assert "engine_abi_lock" in compiled_us.generated_authorities
     assert "records" in compiled_us.vintage_authorities
     assert set(compiled_us.surfaces) == {
@@ -245,5 +245,5 @@ def test_bundle_without_imputation_compiles_empty_graph(
     assert compiled.producer_graph.nodes == ()
     assert compiled.stage_dag.nodes == ()
     assert compiled.nodes == ()
-    assert len(compiled.seed_stream_map.sites) == 54
+    assert len(compiled.seed_stream_map.sites) == 53
     assert compiled.seed_stream_map.owners == ()

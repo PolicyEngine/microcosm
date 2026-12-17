@@ -435,7 +435,7 @@ read the setting only when started as commands, not when imported.
 
 The release tool's step runs on import too, as it always has, so other commands
 that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
-`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`certify_build.py` (on a US build), `score_us_fiscal_targets.py` and
 `score_us_release_head_to_head.py` import it before numpy loads. Code that
 imports it later, such as the release-gate preflight
 (`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
@@ -563,12 +563,19 @@ lists, which do not include these two.
 - `--memory-budget`: the memory a build may plan to use, a share of total memory
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
-  Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
-  task 2.6 · 2's planner will read it for every stage.
+  The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
+  2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
+  2.6 · 5) the target compilation pool and the input runs' pools, each when
+  it starts. The ACS local-area release's materialize pool and its SSI and
+  Medicaid take-up runs are sized within it by their own formulas
+  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export pool's formula plans for (N − 1 workers at most, and at least
-  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
-  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  pooled-stage planner, the local-area materialize pool's formula and the
+  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
+  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
+  `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
+  N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
   already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
   and a `MICROCOSM_THREADS` above N is refused. N binds only below the
@@ -605,6 +612,41 @@ budget is 96 GiB of 128 GiB). A value of that variable that is not the
 runner's request stops the command rather than letting it size itself from the
 host.
 
+### The resource plan each run records
+
+Each run records the plan it ran under, as run metadata that no output and no
+output comparison depends on (tracker task 1.8 · 4,
+`microcosm.build.resource_plan`): the machine's memory and usable cores and
+where each reading came from, the memory budget and the core limit with their
+sources (the option, its variable or the default), the value of
+`MICROCOSM_THREADS` and of every thread variable it fills, the QRF's fit jobs
+and prediction workers, the command's batch or chunk option, and, for a run
+that scores the written H5, the post-export workers the planner chose, with
+their caps and where the planned peaks came from. The run's first
+telemetry event carries it (`details.identity.resource_plan`), and:
+
+- the national release's build run records its plan in `build_record.json`
+  (schema 4 added it; certification refuses a record of another schema and
+  names the code that built it), and certification writes it, with its own plan, into both
+  manifests as `resource_plan` (`build` and `certification`);
+- the local-area release keeps each invocation's plan, with the stages it
+  finished, in `resource_plans.json` in its checkpoint directory, so stages
+  run on separate machines each keep theirs. A stage finished again moves to
+  the later entry, and an invocation that finishes nothing (refused by its
+  own checks, say) leaves no entry. The package stage writes every plan, its
+  own included, into both manifests, and the file takes the stage once it
+  returns;
+- the base and the ACS staging commands write `resource_plan.json` beside
+  their summary, because the base's resume check hashes the summary: one
+  entry per invocation, with the steps it finished. A resumed base run lists
+  the steps it added to the checkpoint run context; a base run that starts
+  with nothing finished (a new checkpoint directory, or no checkpoint
+  directory) starts a new build, so once it finishes a step the file
+  describes that build alone, whose outputs replace the earlier build's in
+  `--out` when it finishes; and a base child stage leaves the file to its
+  parent;
+- the post-export probe's report holds its plan.
+
 ## Resources and cost
 
 The heavy and light classes are sized from the #974 measured peaks
@@ -639,9 +681,13 @@ higher: about $3.63 an hour for the heavy class. The base and acs-staging
 classes set CPU limits equal to their requests; the others are request-only
 for CPU,
 and every class is request-only for memory, so a stage that used more cores
-or more memory than its request would be billed for them. The engine pass in
-materialize is single-threaded (CPU seconds roughly equal wall seconds), so
-extra cores would not speed it up. The table leaves out volume storage and
+or more memory than its request would be billed for them. In the measured
+runs the engine pass in materialize ran its household chunks one at a time in
+one process (CPU seconds roughly equal wall seconds). It now runs them in a
+pool of worker processes (`MICROCOSM_LOCAL_MATERIALIZE_WORKERS`; "Chunks in
+the worker pool" in `docs/us-acs-local-soi-target-surface.md`), 3 workers on
+the heavy class by default, so the materialize row's figures predate it. The
+table leaves out volume storage and
 image builds. The base class is sized in "Route A's base stage" below;
 the acs-staging class is sized in "ACS multispine staging".
 
@@ -1632,8 +1678,8 @@ LINEAGE=./modal-runs/$R/compare-lineage.json
     --reference docs/us-modal-stage-route-a-base-local-reference.json \
     --run-context "$CONTEXT" > "$LINEAGE"
   mkdir -p "$RUN/base-out"
-  # -R: the base writes its gate-shadow files in base-out/gate_battery_shadow/,
-  # and the receipt lists them with the rest of base-out.
+  # -R: the base writes its gate battery report in base-out/gate_battery/,
+  # and the receipt lists it with the rest of base-out.
   cp -pR ./modal-runs/$R/state/base-out/* "$RUN/base-out/"
   # The copies, in place, against the receipt (COMPLETED only, nothing extra).
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \
@@ -2039,6 +2085,12 @@ contents.
 
 ## What this does not cover yet
 
+- **The donor's SNAP take-up file.** `us-acs-local-release`'s materialize
+  requires `--donor-snap-take-up`, the donor release's
+  `us_snap_state_take_up.json`, whose liquid-asset factors the ACS rows'
+  SNAP take-up reads (microcosm#1712). The plan neither stages that file
+  nor passes the flag, so materialize, and `all`, stop on Modal at that
+  check. They run locally.
 - **The graph-native line (#893).** The DAG executor lives on #893's branch,
   not on main. Registering it means one more `ToolSpec` with its CLI, inputs
   and state layout. The executor runs nodes one after another, and the 1/15
@@ -2079,7 +2131,7 @@ contents.
   (`preflight-base`, `preflight-release`) and certification on Modal.** They
   may run there under d3307 (see "The historical base plan"); publishing,
   the publisher's preflight included, stays outside it. No registered tool
-  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
   yet. Four pieces of work come first:
   - register the stages;
   - measure the build's wall time since the build/certify split;

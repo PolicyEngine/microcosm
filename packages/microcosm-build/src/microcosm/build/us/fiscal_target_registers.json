@@ -12,7 +12,10 @@
       "description": [
         "Facts the US compile drops, keyed by exact source_record_id, each with its reason.",
         "all_vintage_support_exclusions widens an entry to every vintage of its cell, and",
-        "exclusion_vintage_bypasses lists the reviewed exceptions to the vintage scope check."
+        "exclusion_vintage_bypasses lists the reviewed exceptions to the vintage scope check.",
+        "The 19 Historic Table 2 entries moved from their tax year 2022 cells to the tax year",
+        "2023 cells when the feed moved to tax year 2023 (microcosm#1760): each reason is about",
+        "the support of the base data, which does not depend on the tax year."
       ],
       "key": "source_record_id",
       "value": "reason",
@@ -42,27 +45,27 @@
           "reason": "Tennessee has no modeled 2024 state individual income tax support in PolicyEngine-US; this STC residual collection row cannot be estimated from the current state_income_tax variable."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.vt.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero Vermont taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated. MEASURED on the Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no selection, frame identity b54feb926c6e5396…, release populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry aggregates exactly 0.0 initial and final for both rows, household weights strictly positive (min 19.58), taxable_interest_income nonnegative with 201,242 positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool itself, not a sparse-selection artifact, which is the ia/nd class. A legacy Build P sparse-only register carried a redundant VT pair; this standing entry is now the sole surface-wide exclusion."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.vt.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.vt.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero Vermont taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated. MEASURED on the Build P2 dense frame (base-P2 fca79b42, FULL 337,704-household pool, no selection, frame identity b54feb926c6e5396…, release populace-us-2024-buildp-dense-cae8640-20260728T050443Z): registry aggregates exactly 0.0 initial and final for both rows, household weights strictly positive (min 19.58), taxable_interest_income nonnegative with 201,242 positive person records (122,852 unique carrier households) pool-wide — the cell is unexpressible from the pool itself, not a sparse-selection artifact, which is the ia/nd class. A legacy Build P sparse-only register carried a redundant VT pair; this standing entry is now the sole surface-wide exclusion."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ia.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero Iowa taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ia.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ia.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero Iowa taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.nd.under_1.taxable_interest_amount",
           "reason": "Current national CPS+PUF support has zero North Dakota taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.nd.under_1.taxable_interest_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.nd.under_1.taxable_interest_returns",
           "reason": "Current national CPS+PUF support has zero North Dakota taxable-interest support in the under-$1 AGI slice; this narrow offset-income cell needs richer state/tail support before it can be calibrated."
         },
         {
@@ -158,55 +161,55 @@
           "reason": "Current 2024 base microdata have zero positive TANF benefit support in West Virginia under PolicyEngine-US state TANF formulas."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.state_agi.ak.under_1.return_count",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.state_agi.ak.under_1.return_count",
           "reason": "Current 2024 base microdata have zero Alaska return-count support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_before_credits_returns",
           "reason": "Current 2024 base microdata have zero positive income-tax-before-credits support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_before_credits_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_before_credits_amount",
           "reason": "Current 2024 base microdata have zero income-tax-before-credits amount support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_liability_returns",
           "reason": "Current 2024 base microdata have zero positive income-tax-liability support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.under_1.income_tax_liability_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.under_1.income_tax_liability_amount",
           "reason": "Current 2024 base microdata have zero income-tax-liability amount support in the SOI under-$1 AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1_to_10k.taxable_income_returns",
           "reason": "Current 2024 base microdata have zero positive taxable-income support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1_to_10k.taxable_income_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1_to_10k.taxable_income_amount",
           "reason": "Current 2024 base microdata have zero taxable-income amount support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_claims",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.actc_claims",
           "reason": "Current-law PolicyEngine-US refundable CTC support is zero in this high-income SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.actc_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.actc_amount",
           "reason": "Current-law PolicyEngine-US refundable CTC amount support is zero in this high-income SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.medical_dental_expense_returns",
           "reason": "Current 2024 base microdata have zero positive medical-expense deduction support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.500k_to_1m.medical_dental_expense_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.500k_to_1m.medical_dental_expense_amount",
           "reason": "Current 2024 base microdata have zero medical-expense deduction amount support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_returns",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1m_plus.medical_dental_expense_returns",
           "reason": "Current 2024 base microdata have zero positive medical-expense deduction support in this SOI AGI bin."
         },
         {
-          "source_record_id": "irs_soi.ty2022.historic_table_2.us.1m_plus.medical_dental_expense_amount",
+          "source_record_id": "irs_soi.ty2023.historic_table_2.us.1m_plus.medical_dental_expense_amount",
           "reason": "Current 2024 base microdata have zero medical-expense deduction amount support in this SOI AGI bin."
         }
       ]
@@ -335,6 +338,98 @@
         }
       ]
     },
+    "deferred_district_measures": {
+      "description": [
+        "Measures of an IRS SOI congressional-district file whose district facts",
+        "compile to no target yet, at every vintage and in every mode: their district",
+        "rows have no state parent on the local surface, or the measure binds no",
+        "variable under its id. Each entry gives its reason and where it is decided.",
+        "The district measures that were new at the feed re-pin to Chronicle 13294b93",
+        "(PolicyEngine/chronicle#451) and have a state parent compile and nest since",
+        "microcosm#1731; scored_only_district_measures says which of them never train."
+      ],
+      "key": "measure_id",
+      "value": "reason",
+      "entries": [
+        {
+          "measure_id": "mortgage_interest_paid_amount",
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
+        },
+        {
+          "measure_id": "mortgage_interest_paid_returns",
+          "reason": "IRS column A19300/N19300 is home mortgage interest paid to financial institutions: one part of the home mortgage interest deduction, not the whole interest deduction. Chronicle named it interest_paid_deduction_* in the district file before PolicyEngine/chronicle#451, and the compile bound it to interest_deduction, the variable of Table 2.1's national interest paid deduction. Under its own id it binds no variable: which one it binds (deductible_mortgage_interest is the closest) is a decision of its own (microcosm#1731)."
+        },
+        {
+          "measure_id": "premium_tax_credit_amount",
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
+        },
+        {
+          "measure_id": "premium_tax_credit_returns",
+          "reason": "Its district rows have no state parent on the local surface: since microcosm#1720 the local compile drops the state premium tax credit rows, which the CMS 2024 ACA rows supersede. The local aca family (microcosm#1994) binds only the CMS 2024 APTC recipients by state: people, not the returns or the amount of the credit, and no declared relation makes them the parent of a district row. The congressional-district file read the wrong IRS column for this measure before PolicyEngine/chronicle#451 (microcosm#1038; source_column_exclusions still drops a fact from that column), and reads the right one now."
+        }
+      ]
+    },
+    "scored_only_district_measures": {
+      "description": [
+        "Measures of an IRS SOI congressional-district file whose district rows compile",
+        "and nest in their state rows, but never train (ruled by María on 10 December",
+        "2026, microcosm#1731): a district row trains unless an open issue or pull request",
+        "says that the row and the household measure count different things. A state_cd",
+        "run of the ACS local release gives each district row of a listed measure the",
+        "scored_only role before the hold-out draw, so the row never reaches the solve and",
+        "is never drawn, and it scores the rows after every solve against the pro-rata",
+        "baseline, beside the held-out blocks. The measure's state rows train in every",
+        "mode. No other mode reads the register: local full and national full bind the",
+        "same district rows and train them. Each entry gives its reason and the issues, pull",
+        "requests or documents that hold the question; it leaves when they are settled."
+      ],
+      "key": "measure_id",
+      "value": [
+        "reason",
+        "references"
+      ],
+      "entries": [
+        {
+          "measure_id": "net_capital_gains_returns",
+          "reason": "IRS column N01000 counts the returns with a net capital gain or loss at Form 1040 line 7, distributions reported without Schedule D included. The state row is a share of the Table 1.4 control of the returns whose Schedule D nets to a gain, which the household measure (tax units with a positive capital_gains_gross) counts: the factor of the pair is 0.4203 on the pinned feed (docs/us-soi-capital-gains-concepts.md, docs/us-target-nesting.md). A district row assumes that its share of its state's line-7 returns is its share of the gain returns. The solve of 5 December 2026 met no state row of the measure within 10%.",
+          "references": [
+            "microcosm#2136",
+            "docs/us-soi-capital-gains-concepts.md"
+          ]
+        },
+        {
+          "measure_id": "wages_salaries_amount",
+          "reason": "IRS column A00200 is the salaries and wages of Form 1040 line 1z, from W-2 box 1, which leaves out traditional 401(k) and 403(b) elective deferrals. The row binds the gross employment_income; the wage the engine taxes is irs_employment_income, employment_income less pre_tax_contributions (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
+          ]
+        },
+        {
+          "measure_id": "wages_salaries_returns",
+          "reason": "IRS column N00200 counts the returns with salaries and wages at Form 1040 line 1z, net of elective deferrals. The row counts tax units with a positive gross employment_income (microcosm#1191).",
+          "references": [
+            "microcosm#1191"
+          ]
+        }
+      ]
+    },
+    "partial_year_record_sets": {
+      "description": [
+        "IRS SOI record set families whose facts are running counts through",
+        "one week of a filing season, matched by the prefix of the family",
+        "at every week and vintage. They are a part of a year, so they",
+        "compile to no target at any level (fix 3 of the quantities bound",
+        "twice, ruled by María on 4 December 2026, microcosm#1760)."
+      ],
+      "key": "record_set_family_prefix",
+      "value": "reason",
+      "entries": [
+        {
+          "record_set_family_prefix": "filing_season_week",
+          "reason": "Filing Season Statistics Table 1 counts the returns that the IRS processed through one week of a filing season: on the pinned feed, week 47 of the 2025 season, for tax year 2024. Table 2.5 of tax year 2023 holds the national level of the earned income credit, aged to the build year, and its cells by AGI and qualifying children add up to it (microcosm#1760)."
+        }
+      ]
+    },
     "soi_amount_measure_variables": {
       "description": [
         "The model variable each IRS SOI amount measure (source_measure_id) maps to.",
@@ -385,7 +480,15 @@
         },
         {
           "measure_id": "income_tax_liability_amount",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\" (A06500 in Historic Table 2 and the",
+            "district file): tax before credits less the nonrefundable credits, before",
+            "any refundable credit and without the Schedule 2 Part II taxes. No single",
+            "locked-engine variable carries it, so the release tool computes it from two",
+            "(soi_difference_concepts). The engine's income_tax differs: it nets",
+            "refundable credits and adds the net investment income tax (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_amount",
@@ -413,7 +516,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_amount",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_amount",
@@ -422,6 +525,16 @@
         {
           "measure_id": "qualified_business_income_deduction_amount",
           "variable": "qualified_business_income_deduction"
+        },
+        {
+          "measure_id": "qbi_amount",
+          "variable": "qualified_business_income_deduction",
+          "note": [
+            "Historic Table 2's id for IRS column A04475/N04475, which the",
+            "congressional-district file names qualified_business_income_deduction_*.",
+            "Both map to one variable, so a district row and its Historic Table 2 state",
+            "parent materialize the same quantity (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "qualified_dividends_amount",
@@ -433,11 +546,11 @@
         },
         {
           "measure_id": "rental_royalty_income_amount",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "schedule_c_income_amount",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_amount",
@@ -496,10 +609,10 @@
             "signed model variable, loss legs the negative-part magnitude",
             "(see _signed_component), matching SOI's returns-with-net-income vs",
             "returns-with-net-loss split. estate_income and miscellaneous_income are",
-            "export columns with reviewed exclusions in",
-            "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS",
-            "(tools/build_us_fiscal_refresh_release.py), so the export-mass gate does",
-            "not check their drift. The estate rows pin estate_income to SOI. The",
+            "export columns. The export input-mass check compares each with the",
+            "national line's current build (microcosm#2088), unless a receipt in",
+            "us/input_mass_reviewed_exclusions.json, keyed to that build, excludes",
+            "it. The estate rows pin estate_income to SOI. The",
             "other-income rows compile to no target at any vintage",
             "(US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#393), so no",
             "SOI line pins miscellaneous_income today. Both move federal income tax.",
@@ -640,7 +753,11 @@
         },
         {
           "measure_id": "income_tax_liability_returns",
-          "variable": "income_tax"
+          "variable": "income_tax_after_nonrefundable_credits",
+          "note": [
+            "N06500, returns with income tax after credits: the same concept as the",
+            "A06500 amount row (microcosm#1539)."
+          ]
         },
         {
           "measure_id": "interest_paid_deduction_returns",
@@ -664,7 +781,7 @@
         },
         {
           "measure_id": "partnership_scorp_income_returns",
-          "variable": "partnership_and_s_corp_income"
+          "variable": "partnership_and_s_corp_net_income_less_loss"
         },
         {
           "measure_id": "premium_tax_credit_returns",
@@ -673,6 +790,16 @@
         {
           "measure_id": "qualified_business_income_deduction_returns",
           "variable": "qualified_business_income_deduction"
+        },
+        {
+          "measure_id": "qbi_claims",
+          "variable": "qualified_business_income_deduction",
+          "note": [
+            "Historic Table 2's id for IRS column A04475/N04475, which the",
+            "congressional-district file names qualified_business_income_deduction_*.",
+            "Both map to one variable, so a district row and its Historic Table 2 state",
+            "parent materialize the same quantity (microcosm#1760)."
+          ]
         },
         {
           "measure_id": "qualified_dividends_returns",
@@ -684,7 +811,7 @@
         },
         {
           "measure_id": "rental_royalty_income_returns",
-          "variable": "rent_and_royalty_net_income"
+          "variable": "rent_and_royalty_net_income_less_loss"
         },
         {
           "measure_id": "return_count",
@@ -692,7 +819,7 @@
         },
         {
           "measure_id": "schedule_c_income_returns",
-          "variable": "business_net_profits"
+          "variable": "business_net_income_less_loss"
         },
         {
           "measure_id": "tax_exempt_interest_returns",
@@ -791,6 +918,27 @@
             "equality with the old gross indicator is a data property (independently",
             "imputed columns), verified on O-1 post-itemizer-mask."
           ]
+        },
+        {
+          "measure_id": "itemized_deductions_returns",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: IRS column N04470, the returns with itemized deductions, in",
+            "Historic Table 2 (state and US rows) and in the congressional-district file.",
+            "The variable is itemizer-only, so the row counts the tax units that itemize",
+            "with positive itemized deductions. The state rows pair with the Table 2.1",
+            "count (itemized_return_count) in the national-to-state pass."
+          ]
+        },
+        {
+          "measure_id": "itemized_return_count",
+          "variable": "itemized_taxable_income_deductions",
+          "note": [
+            "microcosm#1731: the number of returns of Publication 1304 Table 2.1, all of",
+            "them with itemized deductions. The universe and the variable each imply the",
+            "itemizer mask, so the row measures the quantity of itemized_deductions_returns",
+            "and is the national control of its state rows."
+          ]
         }
       ]
     },
@@ -807,12 +955,20 @@
           "variable": "adjusted_gross_income"
         },
         {
+          "soi_variable": "business_net_income_less_loss",
+          "variable": "total_self_employment_income",
+          "note": [
+            "Schedule 1 line 3 includes SSTB businesses. The signed HT2 and",
+            "district rows and both Table 1.4 legs use that total (microcosm#1228)."
+          ]
+        },
+        {
           "soi_variable": "business_net_profits",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "business_net_losses",
-          "variable": "self_employment_income"
+          "variable": "total_self_employment_income"
         },
         {
           "soi_variable": "capital_gains_distributions",
@@ -887,10 +1043,6 @@
           "variable": "tax_exempt_interest_income"
         },
         {
-          "soi_variable": "income_tax",
-          "variable": "income_tax"
-        },
-        {
           "soi_variable": "income_tax_before_credits",
           "variable": "income_tax_before_credits"
         },
@@ -921,6 +1073,14 @@
         {
           "soi_variable": "partnership_and_s_corp_losses",
           "variable": "tax_unit_partnership_s_corp_income"
+        },
+        {
+          "soi_variable": "partnership_and_s_corp_net_income_less_loss",
+          "variable": "tax_unit_partnership_s_corp_income",
+          "note": [
+            "HT2 and the district file report the signed Schedule E line 32",
+            "total across both entities (microcosm#1228)."
+          ]
         },
         {
           "soi_variable": "partnership_income",
@@ -965,6 +1125,14 @@
         {
           "soi_variable": "rent_and_royalty_net_losses",
           "variable": "rent_and_royalty_net_income"
+        },
+        {
+          "soi_variable": "rent_and_royalty_net_income_less_loss",
+          "variable": "rental_income",
+          "note": [
+            "HT2 and the district file report Schedule E line 26 alone.",
+            "Only the Table 1.4 legs include farm rent on line 40 (microcosm#1228)."
+          ]
         },
         {
           "soi_variable": "refundable_ctc",
@@ -1049,6 +1217,74 @@
           "base_variables": [
             "rental_income",
             "farm_rent_income"
+          ]
+        }
+      ]
+    },
+    "soi_difference_concepts": {
+      "description": [
+        "SOI concepts that no single locked PolicyEngine-US variable carries (microcosm#1539).",
+        "Each maps to a minuend and a subtrahend, and a tax unit's value follows Form 1040's",
+        "rule for a line that subtracts one amount from another: the minuend less the",
+        "subtrahend, floored at zero, rounded to whole dollars",
+        "(fiscal_targets.soi_difference_concept_values). The release tool",
+        "(tools/build_us_fiscal_refresh_release.py) materializes that value. A concept here",
+        "is never also a soi_variables key."
+      ],
+      "key": "soi_variable",
+      "value": [
+        "minuend",
+        "subtrahend"
+      ],
+      "entries": [
+        {
+          "soi_variable": "income_tax_after_nonrefundable_credits",
+          "minuend": "income_tax_before_credits",
+          "subtrahend": "income_tax_non_refundable_credits",
+          "note": [
+            "SOI's \"income tax after credits\", A06500 and N06500 in Historic Table 2 and the",
+            "district file. SOI's guides place it at Form 1040 line 22 for TY2021 through",
+            "TY2023, line 13 for TY2018 and line 56 for TY2017: income tax before credits",
+            "(A05800, line 18) less total tax credits (A07100, line 21), which leave out the",
+            "earned income credit and the refundable education credit, floored at zero. In the",
+            "TY2023 Historic Table 2 file, A05800 - A07100 falls short of A06500 by $1.48M of",
+            "$2,115.09B nationally, by at most $0.40M in any AGI class and by at most $0.31M",
+            "in any state or other area (TY2022: $1.75M of $2,105.35B, $0.38M and $0.33M),",
+            "as line 22's zero floor makes it. In 9 of the TY2023 file's 594 cells it exceeds",
+            "A06500 by more than the file's rounding, by at most $0.21M, which the floor",
+            "cannot produce (TY2022: no cell). So the concept comes before every refundable",
+            "credit and leaves out the Schedule 2 Part II taxes (line 23). The evidence is",
+            "experiments/1539-soi-income-tax-after-credits-receipts.md.",
+            "In policyengine-us 2.180.7 line 18 is income_tax_before_credits and line 21's",
+            "credits are income_tax_non_refundable_credits, read before the engine caps them",
+            "at the tax. The register reads the uncapped credits on purpose.",
+            "income_tax_capped_non_refundable_credits equals min(income_tax_before_credits,",
+            "income_tax_non_refundable_credits) only in exact arithmetic: the engine computes",
+            "it as credits - (credits - min(tax, credits)) in float32, so where the credits",
+            "exceed twice the tax, tax before credits less the capped credits can miss zero by",
+            "up to half a float32 step of the credits, and when it lands above zero it counts",
+            "a unit that owes nothing as a return with tax. max(tax - credits, 0) is positive",
+            "exactly when the engine's tax exceeds its credits. The engine also limits most",
+            "credits one by one to the tax that earlier credits leave (the *_credit_limit",
+            "variables), in float32, so credits that use up the tax can still leave a residue",
+            "of a few float32 steps of the tax. Rounding to whole dollars, which Form 1040's",
+            "instructions allow, clears any residue under $0.50, which is at least three",
+            "float32 steps wherever tax before credits is under $2.09M.",
+            "income_tax_before_refundable_credits adds the net investment income tax, the",
+            "recapture of investment credit, unreported payroll tax and the qualified",
+            "retirement penalty to tax before credits less the capped credits, and income_tax",
+            "then subtracts the refundable credits. The engine scenario test",
+            "test_us_soi_income_tax_concept pins those identities and the cap. Two gaps",
+            "between the engine and SOI's columns run in opposite directions. The engine has",
+            "no variable for the excess advance premium tax credit repayment (A05780, $7.57B",
+            "in TY2023, 0.36% of A06500), which SOI's income tax before credits includes with",
+            "the AMT (Schedule 2 line 3), so the engine's line 22 misses up to that amount.",
+            "And its nonrefundable credits leave out the general business credit, the",
+            "prior-year minimum tax credit, the adoption credit and the mortgage interest",
+            "credit, which A07100 includes. A07100 less the seven credits the TY2023 file",
+            "itemizes (A07300, A07180, A07230, A07240, A07225, A07262, A07265) leaves $12.90B,",
+            "0.61% of A06500 and an upper bound on those four, so the engine's line 22 can",
+            "exceed SOI's by up to that amount where its other credits match SOI's."
           ]
         }
       ]
@@ -1354,23 +1590,55 @@
           "family": "usda_snap",
           "metadata": {
             "target_role": "snap_households",
-            "fact_aggregation": "time_mean"
+            "fact_aggregation": "time_mean",
+            "indicator_months": "mean"
           },
           "note": [
-            "FNS reports fiscal-year average monthly caseloads. We proxy the",
-            "household caseload as an indicator sum over SPM units with positive",
-            "annual snap. The take-up assignment seeds takers to reproduce the FNS",
-            "participation rate, so the taker set is the model counterpart of the",
-            "average monthly caseload rather than an annual-ever count. Validated",
-            "on populace-us-2024-buildi-sparse-rmloss100: 21.89M weighted taker",
-            "units vs the 22.20M FY2024 FNS national average (-1.4%) with no",
-            "calibration pressure on counts.",
+            "FNS reports fiscal-year average monthly caseloads. We count each",
+            "SPM unit by the share of the year's months with positive snap",
+            "(indicator_months: mean, microcosm#1713), so a unit receiving for",
+            "three months counts as a quarter of a household, as in the FNS",
+            "average month. The take-up stage weighs units the same way. An",
+            "annual indicator over-counted part-year recipients: in",
+            "populace-us-2024-spm-20260915, 23.58M units had a positive annual",
+            "benefit against 22.50M in the average month.",
             "",
-            "average_monthly_persons is deliberately NOT mapped: the real SNAP",
-            "assistance unit is often a subset of the SPM unit (FY2024 FNS persons",
-            "per household is 1.88 vs 2.82 members per simulated taker unit), and",
-            "PolicyEngine-US does not model sub-unit participation, so a person",
-            "indicator overcounts by ~50% and would fight the household target."
+            "average_monthly_persons counts the members of these same units",
+            "(the entry below), so the two targets share one unit definition."
+          ]
+        },
+        {
+          "source": "usda_snap",
+          "measure_id": "average_monthly_persons",
+          "base_variables": "is_snap_excluded_member",
+          "family": "usda_snap",
+          "metadata": {
+            "target_role": "snap_persons",
+            "fact_aggregation": "time_mean",
+            "measure_mode": "less_than_indicator_sum",
+            "indicator_less_than": "1.0",
+            "indicator_map_to": "person",
+            "indicator_filter_variable": "snap",
+            "indicator_months": "mean"
+          },
+          "note": [
+            "FNS average monthly persons (microcosm#1843). In each month the",
+            "count is the people in SPM units with positive snap that month who",
+            "are not excluded from the SNAP unit (is_snap_excluded_member false:",
+            "ineligible students, ineligible immigrants, people failing the work",
+            "requirements), and the target averages the twelve months",
+            "(indicator_months: mean, microcosm#1713), as the household target",
+            "does. That is the sum of snap_unit_size over the units the household",
+            "target counts. snap is projected to person grain (indicator_map_to),",
+            "the pattern of the CMS APTC rows.",
+            "",
+            "PolicyEngine-US does not split an SPM unit into several SNAP",
+            "households, so where FNS counts adults sharing a home as separate",
+            "households the target is met by weight on small SPM units instead.",
+            "Before this target, the 27 November 2026 build had 2.53 SNAP-unit",
+            "members per recipient unit in January 2026 against 1.88 FNS persons",
+            "per household in FY2024; most of that gap is households with",
+            "children, which SNAP cannot split."
           ]
         },
         {
@@ -1482,7 +1750,12 @@
         "Reviewed against consumer_facts_us_c5e5bf8.jsonl (Chronicle c5e5bf8, sha256",
         "b8543739...): these are the 26,893 facts both rules detect. Each data year",
         "was confirmed from the file itself (title cell or content match), not from",
-        "Chronicle labels. \"Newest\" claims were checked on irs.gov on 2026-09-25."
+        "Chronicle labels. \"Newest\" claims were checked on irs.gov on 2026-09-25.",
+        "Empty since the feed re-pin to Chronicle 13294b93 (microcosm#1760): every",
+        "package there stamps its own tax year (PolicyEngine/chronicle#117), and no fact",
+        "of the feed is detected as restamped. The five entries reviewed against",
+        "c5e5bf8 (soi-w2-statistics-2020, soi-congressional-district-2022, soi-state-2022",
+        "and the two IRA tables of 2022) went with it; git history keeps them."
       ],
       "key": "package_id",
       "value": [
@@ -1492,58 +1765,7 @@
         "source_sha256",
         "reason"
       ],
-      "entries": [
-        {
-          "package_id": "soi-w2-statistics-2020",
-          "data_year": 2020,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "20in04w2all.xlsx",
-          "source_sha256": "1178d77618cc1d2f873506909eeec660f36e3599854f31337f9dcaec6cfc442f",
-          "reason": "IRS SOI Form W-2 statistics Table 4.B, titled 'Tax Year 2020'. The ty2023 tips return_count, taxpayer_count and amount share their source cells, bytes and values with the ty2020 twins; the ty2023 401(k) and designated Roth 401(k) amounts are cells D22 and D41 of the same table. As of 2026-09-25 TY2020 is the newest W-2 table on irs.gov."
-        },
-        {
-          "package_id": "soi-congressional-district-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22incd.csv",
-          "source_sha256": "137522878af78d624cfddc0e17cd36ae76a21b7bed166c7bb96ad3243a18a668",
-          "reason": "IRS SOI congressional district data for tax year 2022 (the newest CD release as of 2026-09-25). The single-district states match the TY2022 county file (for example WY N1 280,740), and the US taxable interest is 92.7% of TY2022 Table 1.4 against 39.4% of TY2023 (PolicyEngine/chronicle#117)."
-        },
-        {
-          "package_id": "soi-state-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in54us.xlsx",
-          "source_sha256": "5e58050449c07c2e941f280c60d597784047f02ee1fa93dc1aed64fc1ea493f6",
-          "reason": "IRS SOI Historic Table 2 US totals, titled 'Tax Year 2022'."
-        },
-        {
-          "package_id": "soi-ira-roth-contributions-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in06ira.xlsx",
-          "source_sha256": "c1fb0894cb09d2486be4510b7e6ce0b8597787725b928ab8813f577d9fb13183",
-          "reason": "IRS SOI IRA Table 6 (Roth contributions), titled 'Tax Year 2022'."
-        },
-        {
-          "package_id": "soi-ira-traditional-contributions-2022",
-          "data_year": 2022,
-          "stamped_periods": [
-            2023
-          ],
-          "source_file": "22in05ira.xlsx",
-          "source_sha256": "31ce9dd2fe631b336170af339bd7e9de86901cd20dbfd4cb8fb1c9a1d55cd90f",
-          "reason": "IRS SOI IRA Table 5 (traditional contributions), titled 'Tax Year 2022'."
-        }
-      ]
+      "entries": []
     },
     "later_period_observation_exemptions": {
       "description": [

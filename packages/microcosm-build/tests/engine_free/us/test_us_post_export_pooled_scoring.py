@@ -46,7 +46,10 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.termination import BuildTerminatedError
+from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFileError
 from microcosm.build.us_runtime.post_export_requests import (
     RECORDS_REQUESTS_ONLY,
     ParameterChangesReform,
@@ -292,6 +295,12 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
     worker engine is built as the serial scorer builds it: one batch at a
     time, released before the next, with the SPM selection, a reform's
     system alone, and its keys in ascending period order."""
+    from microcosm.build.us_runtime import take_up_contract
+
+    # Keep the fake engine's worker environment independent of installed engines.
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+    )
     plan, fit = _release_plan(builder)
     serial, serial_execution = _certify_outputs(
         builder,
@@ -349,9 +358,9 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
             "max_units_per_worker": None,
             "max_attempts": 2,
             "max_units_ahead": None,
+            "planned_worker_peak_bytes": None,
             "worker_environment_variables": [],
             "units": {"reform": reform_units},
-            "resources": None,
             "merged_baseline_fallback": None,
         }
         assert report["units_completed"] == reform_units
@@ -379,6 +388,112 @@ def test_pooled_scoring_writes_the_serial_scorers_bytes_at_any_worker_count(
         if event["event"] == "calculate":
             periods[(event["pid"], event["engine"])].append(event["period"])
     assert periods and all(found == sorted(found) for found in periods.values())
+
+
+def test_a_pool_held_for_free_memory_writes_the_serial_scorers_bytes(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+    capsys,
+) -> None:
+    """Tracker task 2.6 · 3: with the machine's free memory below one
+    worker's planned peak, the pool holds new units while one runs, so the
+    reform units run one at a time. Every output and the manifests' block
+    are still the serial scorer's bytes; the execution record (run metadata)
+    holds the hold's figures, and a line is printed when the hold starts and
+    when it ends."""
+    from microcosm.build import worker_pool as worker_pool_module
+
+    plan, fit = _release_plan(builder)
+    serial, _ = _certify_outputs(
+        builder,
+        _serial_scorer(builder, plan, tmp_path / "serial"),
+        plan,
+        fit,
+        tmp_path / "serial" / "release",
+    )
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * GIB)
+    capsys.readouterr()
+    held, execution = _certify_outputs(
+        builder,
+        _pooled_scorer(
+            builder,
+            plan,
+            tmp_path / "held",
+            3,
+            planned_worker_peak_bytes=8 * GIB,
+        ),
+        plan,
+        fit,
+        tmp_path / "held" / "release",
+    )
+    printed = capsys.readouterr().out
+
+    assert canonical_result_bytes(held) == canonical_result_bytes(serial)
+    reform_units = _reform_unit_count(plan)
+    assert execution.get("planned_worker_peak_bytes") == 8 * GIB
+    report = execution["report"]
+    assert report["units_completed"] == reform_units
+    assert report["max_live_workers"] == 1
+    assert {
+        name: report.get(name)
+        for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+    } == {
+        "holds": 1,
+        "units_sent_while_held": reform_units,
+        "lowest_free_memory_bytes": 1 * GIB,
+    }
+    assert report.get("held_seconds", 0) > 0
+    held_lines = [line for line in printed.splitlines() if "free memory" in line]
+    assert len(held_lines) == 2, printed
+    assert "1.00 GiB free" in held_lines[0]
+    assert "8.00 GiB" in held_lines[0]
+    assert "run ended" in held_lines[1]
+
+
+def test_the_execution_record_adds_up_every_pools_holds(builder) -> None:
+    """A scorer that replaced its pool reports both pools' holds: their
+    counts and times added, and the lowest free memory either read."""
+    from microcosm.build.worker_pool import WorkerPoolReport
+
+    def report(holds, seconds, lowest, sent):
+        return WorkerPoolReport(
+            worker_starts=1,
+            units_completed=1,
+            failed_attempts=(),
+            max_live_workers=1,
+            peak_worker_memory_bytes=None,
+            workers_stopped_over_cap=0,
+            holds=holds,
+            held_seconds=seconds,
+            lowest_free_memory_bytes=lowest,
+            units_sent_while_held=sent,
+        )
+
+    record = builder._worker_pool_reports_record(
+        [
+            report(1, 2.5, 3 * GIB, 2),
+            report(2, 1.0, 2 * GIB, 1),
+            report(0, 0.0, None, 0),
+        ]
+    )
+    assert {
+        name: record.get(name)
+        for name in (
+            "holds",
+            "held_seconds",
+            "lowest_free_memory_bytes",
+            "units_sent_while_held",
+        )
+    } == {
+        "holds": 3,
+        "held_seconds": 3.5,
+        "lowest_free_memory_bytes": 2 * GIB,
+        "units_sent_while_held": 3,
+    }
+    unheld = builder._worker_pool_reports_record([report(0, 0.0, None, 0)])
+    assert unheld.get("lowest_free_memory_bytes", "absent") is None
 
 
 def _fixture_consumer(asks):
@@ -612,7 +727,7 @@ def test_a_changed_batch_file_stops_pooled_scoring(
     try:
         path, _ = scorer._batches().files[1]
         Path(path).write_bytes(Path(path).read_bytes() + b"changed")
-        with pytest.raises(builder.PostExportBatchFileError, match="has SHA-256"):
+        with pytest.raises(HouseholdBatchFileError, match="has SHA-256"):
             scorer.open_consumer(
                 "reform_coverage_smoke", plan.baseline_plan("reform_coverage_smoke")
             )
@@ -632,11 +747,11 @@ def test_a_worker_batch_file_failure_is_raised_as_the_tools_own_error(builder) -
     from microcosm.build.us_runtime.post_export_pool import PostExportUnitFailure
 
     try:
-        raise builder.PostExportBatchFileError("batch 2 changed")
-    except builder.PostExportBatchFileError as error:
+        raise HouseholdBatchFileError("batch 2 changed")
+    except HouseholdBatchFileError as error:
         failure = builder._post_export_unit_failure("scoring", error)
     assert failure.batch_file_error
-    with pytest.raises(builder.PostExportBatchFileError, match="batch 2 changed"):
+    with pytest.raises(HouseholdBatchFileError, match="batch 2 changed"):
         builder._raise_post_export_worker_failure(failure)
     other = PostExportUnitFailure.from_exception("scoring", KeyError("snap"))
     with pytest.raises(KeyError) as raised:
@@ -727,6 +842,47 @@ def test_the_pool_starts_no_more_workers_than_reform_units(
     assert execution["certifying_process_footprint_bytes_at_pool_start"] > 0
 
 
+def test_pooled_reform_units_report_the_pools_workers(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model reads a worker's peak
+    only from a run whose scoring progress says the pool's workers ran. Each
+    reform unit's progress names them; the baseline passes, which run in the
+    certifying process, name none."""
+    reports: list[tuple[str, dict[str, object]]] = []
+
+    class RecordingEmitter:
+        def progress(self, stage_id, **details) -> None:
+            reports.append((stage_id, details))
+
+    monkeypatch.setattr(builder, "_ACTIVE_EMITTER", RecordingEmitter())
+
+    def asks(total):
+        return [
+            (FIXTURE_REFORM, [("income_tax", 2024)]),
+            (OTHER_REFORM, [("income_tax", 2024)]),
+        ]
+
+    consumer = _fixture_consumer(asks)
+    plan = _fixture_plan(builder, consumer)
+    scorer = _pooled_scorer(builder, plan, tmp_path, 8)
+    try:
+        scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+        consumer(scoring.simulate)
+        scorer.finish_consumer(scoring)
+    finally:
+        scorer.close()
+    scoring_reports = [
+        details for stage_id, details in reports if stage_id == "post_export_scoring"
+    ]
+    with_workers = [details for details in scoring_reports if "workers" in details]
+    assert len(with_workers) == 2, scoring_reports
+    assert {details["workers"] for details in with_workers} == {2}
+
+
 def test_a_consumer_without_reforms_starts_no_pool(
     builder,
     pooled_reforms,
@@ -805,55 +961,94 @@ def test_the_plan_records_each_consumers_requests_and_passes(builder) -> None:
 
 # ---------------------------------------------------------------------------
 # Pooled scoring is certification's default (1.4 · 6's settings, approved by
-# Anthony on 27 November)
+# Anthony on 27 November), planned by the pooled-stage planner (tracker task
+# 2.6 · 2)
 # ---------------------------------------------------------------------------
 
 GIB = 2**30
 WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 
 
+def _unmeasured_cost_model():
+    """A per-stage cost model in which no run has measured post-export
+    scoring, so the planner uses its interim figures (tracker decision
+    1.4 · 6) whatever the packaged model holds after a refresh."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "No run in this test measured it.",
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
 def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> None:
-    resources = {"total_memory_bytes": 32 * GIB, "usable_cores": 10}
-    pooling = builder._post_export_pooling_from_environment({}, **resources)
-    assert pooling.chosen_by == "formula"
+    resources = {
+        "total_memory_bytes": 32 * GIB,
+        "usable_cores": 10,
+        "cost_model": _unmeasured_cost_model(),
+    }
+    plan = builder._post_export_worker_plan_from_environment({}, **resources)
+    assert plan.planned_peak_bytes == 22 * GIB
+    pooling = builder._post_export_pooling(plan)
+    assert pooling.chosen_by == "planner"
     settings = pooling.settings
     assert (settings.workers, settings.max_units_per_worker) == (2, 2)
     assert settings.memory_cap_bytes == 9 * GIB
     assert settings.worker_environment is None
-    assert pooling.resources["planned_peak_bytes"] == 22 * GIB
     assert "2 pool workers" in capsys.readouterr().out
-    named = builder._post_export_pooling_from_environment(
-        {WORKERS_VARIABLE: "6"}, **resources
+    named = builder._post_export_pooling(
+        builder._post_export_worker_plan_from_environment(
+            {WORKERS_VARIABLE: "6"}, **resources
+        )
     )
     assert (named.settings.workers, named.chosen_by) == (6, f"{WORKERS_VARIABLE}=6")
-    assert (
-        builder._post_export_pooling_from_environment(
-            {WORKERS_VARIABLE: "serial"}, **resources
-        )
-        is None
+    # A serial plan is still a plan, which the resource plan records; it
+    # starts no pool.
+    serial = builder._post_export_worker_plan_from_environment(
+        {WORKERS_VARIABLE: "serial"}, **resources
     )
+    assert serial.serial
+    assert builder._post_export_pooling(serial) is None
     assert "in this process" in capsys.readouterr().out
     for environment, machine in (
         ({WORKERS_VARIABLE: "lots"}, resources),
-        ({}, {"total_memory_bytes": 8 * GIB, "usable_cores": 10}),
+        ({}, {**resources, "total_memory_bytes": 8 * GIB}),
     ):
         with pytest.raises(SystemExit, match=WORKERS_VARIABLE):
-            builder._post_export_pooling_from_environment(environment, **machine)
+            builder._post_export_worker_plan_from_environment(environment, **machine)
 
 
-def test_the_execution_record_holds_the_plan_it_ran(
+def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     builder,
     pooled_reforms,
     tmp_path,
 ) -> None:
+    """The worker plan is the run's resource plan's (tracker task 1.8 · 4,
+    Anthony, 2 December: "Move it"); the execution record keeps what the
+    pool did."""
     plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
     pooling = builder._PostExportPooling(
         WorkerPoolSettings(workers=2),
-        chosen_by="formula",
+        chosen_by="planner",
         microsimulation_cls=FakeMicrosimulation,
         dataset_from_frame=identity_dataset,
         reform_builder=build_fake_reform,
-        resources={"usable_cores": 3},
     )
     scorer = builder._PooledPostExportScorer(
         _written_h5(tmp_path),
@@ -864,10 +1059,8 @@ def test_the_execution_record_holds_the_plan_it_ran(
     )
     scorer.close()
     record = scorer.execution_record()
-    assert (record["chosen_by"], record["resources"]) == (
-        "formula",
-        {"usable_cores": 3},
-    )
+    assert record["chosen_by"] == "planner"
+    assert "resources" not in record
 
 
 def test_certification_plans_each_worker_for_the_build_s_batch_size(
@@ -890,12 +1083,17 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
     )
     for payload in ({"post_export_scoring_plan": failed}, {}):
         assert builder._recorded_maximum_batch_size(record(payload)) is None
-    pooling = builder._post_export_pooling_from_environment(
-        {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
+    plan = builder._post_export_worker_plan_from_environment(
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        maximum_batch_size=2000,
+        cost_model=_unmeasured_cost_model(),
     )
+    pooling = builder._post_export_pooling(plan)
     assert pooling.settings.workers == 15
     assert pooling.settings.memory_cap_bytes == 6 * GIB
-    assert pooling.resources["worker_peak_bytes"] == 6 * GIB
+    assert plan.record()["worker_peak_bytes"] == 6 * GIB
     assert "6.00 GiB per worker" in capsys.readouterr().out
 
 
@@ -911,29 +1109,38 @@ def test_certification_chooses_its_workers_before_it_places_the_build(
 
     source = inspect.getsource(builder._certify_main_with_close_out)
     chosen = source.index(
-        "post_export_pooling = _post_export_pooling_from_environment("
+        "post_export_workers = _post_export_worker_plan_from_environment("
     )
     assert chosen < source.index("_place_build_for_certification(")
+    tree = ast.parse(textwrap.dedent(source))
+
+    def assigned(name: str) -> str:
+        (assignment,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+        ]
+        return ast.unparse(assignment.value)
+
     # Each worker's figure follows the batch size the build recorded.
-    (assignment,) = [
-        node
-        for node in ast.walk(ast.parse(textwrap.dedent(source)))
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
-    ]
-    assert ast.unparse(assignment.value) == (
-        "_post_export_pooling_from_environment("
+    assert assigned("post_export_workers") == (
+        "_post_export_worker_plan_from_environment("
         "maximum_batch_size=_recorded_maximum_batch_size(record))"
+    )
+    assert assigned("post_export_pooling") == (
+        "_post_export_pooling(post_export_workers)"
     )
     calls = [
         node
-        for node in ast.walk(ast.parse(source))
+        for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and getattr(node.func, "id", None) == "_certify_us_build"
     ]
     assert [ast.unparse(call) for call in calls] == [
         "_certify_us_build(record, certification=certification, "
-        "telemetry=telemetry, post_export_pooling=post_export_pooling)"
+        "telemetry=telemetry, post_export_pooling=post_export_pooling, "
+        "resource_plan=resource_plans)"
     ]
 
 
@@ -948,43 +1155,55 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
     source = inspect.getsource(probe_tool.main)
     tree = ast.parse(source)
-    (assignment,) = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["post_export_pooling"]
-    ]
-    assert ast.unparse(assignment.value) == (
-        "post_export_pooling_for(stages, maximum_batch_size=args.batch_size)"
+
+    def assignment(name: str) -> ast.Assign:
+        (node,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+        ]
+        return node
+
+    workers, pooling, report = (
+        assignment(name)
+        for name in ("post_export_workers", "post_export_pooling", "report")
     )
-    (report,) = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and [ast.unparse(target) for target in node.targets] == ["report"]
-    ]
-    assert assignment.lineno < report.lineno
+    assert ast.unparse(workers.value) == (
+        "post_export_worker_plan_for(stages, maximum_batch_size=args.batch_size)"
+    )
+    assert ast.unparse(pooling.value) == "post_export_pool_for(post_export_workers)"
+    assert workers.lineno < pooling.lineno < report.lineno
     # Only a run with an engine stage reads the setting, so a probe of the
     # frame-based stages alone runs on any machine; one that does plans each
     # worker for the largest batch it asked for.
     calls = []
 
     class Recording:
-        def _post_export_pooling_from_environment(self, **options):
+        def _post_export_worker_plan_from_environment(self, **options):
             calls.append(options)
+            return "plan"
+
+        def _post_export_pooling(self, plan):
+            calls.append(plan)
             return "pooling"
 
     assert (
-        probe_tool.post_export_pooling_for(
+        probe_tool.post_export_worker_plan_for(
             ("stored_inputs", "qrf_tail_concentration"), Recording()
         )
         is None
     )
+    assert probe_tool.post_export_pool_for(None, Recording()) is None
     assert calls == []
-    assert probe_tool.post_export_pooling_for(
-        ("demographics",), Recording(), maximum_batch_size=2_000
-    ) == ("pooling")
-    assert calls == [{"maximum_batch_size": 2_000}]
+    assert (
+        probe_tool.post_export_worker_plan_for(
+            ("demographics",), Recording(), maximum_batch_size=2_000
+        )
+        == "plan"
+    )
+    assert probe_tool.post_export_pool_for("plan", Recording()) == "pooling"
+    assert calls == [{"maximum_batch_size": 2_000}, "plan"]
     (call,) = [
         node
         for node in ast.walk(ast.parse(source))
@@ -993,6 +1212,47 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     ]
     keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
     assert keywords["post_export_pooling"] == "post_export_pooling"
+    # The report records the probe's resource plan (tracker task 1.8 · 4).
+    assert keywords.get("resource_plan") == (
+        "probe_resource_plan(post_export_workers, batch_size=args.batch_size)"
+    )
+
+
+def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(builder) -> None:
+    from test_support.microcosm_build.us_export_subsample import _load_tool
+
+    probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
+    workers = builder._post_export_worker_plan_from_environment(
+        {WORKERS_VARIABLE: "serial"},
+        total_memory_bytes=32 * GIB,
+        usable_cores=6,
+        maximum_batch_size=2_000,
+    )
+    plan = probe_tool.probe_resource_plan(workers, batch_size=2_000)
+    assert plan.get("batch_size") == {"option": "--batch-size", "value": 2_000}
+    assert plan["machine"]["total_memory_bytes"] == 32 * GIB
+    assert plan["post_export_workers"] == workers.record()
+    # A probe of the frame-based stages alone chooses no workers.
+    frames_only = probe_tool.probe_resource_plan(None, batch_size=None)
+    assert "post_export_workers" not in frames_only
+    assert frames_only["batch_size"] == {"option": "--batch-size", "value": None}
+
+
+def test_a_frame_only_probe_records_a_budget_it_cannot_read(monkeypatch) -> None:
+    """A probe of the frame-based stages alone never read the budget before
+    tracker task 1.8 · 4, so a budget it cannot read is recorded in its plan
+    and stops nothing (review round 1)."""
+    from test_support.microcosm_build.us_export_subsample import _load_tool
+
+    probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
+    monkeypatch.setenv("MICROCOSM_MEMORY_BUDGET", "1000000GiB")
+    try:
+        plan = probe_tool.probe_resource_plan(None, batch_size=7)
+    except SystemExit as error:
+        pytest.fail(f"the frame-only probe stopped on its budget: {error}")
+    assert "memory budget" in plan.get("error", "")
+    assert plan["batch_size"] == {"option": "--batch-size", "value": 7}
+    assert "post_export_workers" not in plan
 
 
 # ---------------------------------------------------------------------------
@@ -1818,6 +2078,27 @@ def _use_probes(monkeypatch, *, passing: bool):
     return probes
 
 
+class _SmokeStageError(RuntimeError):
+    """The error a test's smoke stage raises in place of its result.
+
+    No smoke result stops certification (microcosm#2088), so a test that
+    needs certification stopped at the smoke's place raises this from it, as
+    an engine error there would."""
+
+
+def _stop_certification_at_the_smoke(builder, monkeypatch) -> None:
+    """Make the smoke stage raise :class:`_SmokeStageError` once it has
+    scored. Install it after the plan's dry run, which runs the check on a
+    recording seam."""
+    checked_gate = builder.us_reform_coverage_smoke_gate
+
+    def stopping_gate(**arguments):
+        checked_gate(**arguments)
+        raise _SmokeStageError("the smoke stage stopped")
+
+    monkeypatch.setattr(builder, "us_reform_coverage_smoke_gate", stopping_gate)
+
+
 def _record_for_certification(builder, plan, fit, tmp_path: Path, **settings):
     """What ``_certify_us_build`` reads of a build record, for the fixture plan.
 
@@ -1885,6 +2166,11 @@ def _certify_with(builder, monkeypatch, make_scorer, record, certification, open
         return opened[-1]
 
     monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
+    # The comparison with the national release reads the Hub; these tests
+    # end before it is scored (microcosm#1889).
+    monkeypatch.setattr(
+        builder, "_prepare_certification_comparison", lambda record, certification: None
+    )
     builder._certify_us_build(record, certification=certification, telemetry=None)
 
 
@@ -1911,37 +2197,33 @@ def _engine_events(log: Path) -> list[dict]:
 
 
 @pytest.mark.parametrize(
-    ("evidence_release", "refusal"),
-    [
-        (False, "Release gates failed: Reform coverage smoke failed"),
-        (True, "Evidence release refused"),
-    ],
-    ids=["certified", "evidence_unowned"],
+    "evidence_release", [False, True], ids=["certified", "evidence"]
 )
-def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
+def test_an_error_that_stops_certification_stops_the_pools_workers(
     builder,
     pooled_reforms,
     tmp_path,
     monkeypatch,
     evidence_release,
-    refusal,
 ) -> None:
     """The reform-coverage check's reform units are the first units the pool
     runs, after the baseline passes, which run in the certifying process
-    before the pool starts. When the check fails and that
-    stops certification (the certified tier, or a failure no evidence owner
-    matches), certification closes the scorer before its refusal leaves
-    ``_certify_us_build``: the reform-validation unit a worker had already
-    started is killed at once, not left to run until the process exits, and
-    the scorer's batch files and the batch parent it made are removed."""
-    probes = _use_probes(monkeypatch, passing=False)
+    before the pool starts. When the check's stage raises as its last result
+    comes back, which stops certification at either tier, certification
+    closes the scorer before the error leaves ``_certify_us_build``: the
+    reform-validation unit a worker had already started is killed at once,
+    not left to run until the process exits, and the scorer's batch files and
+    the batch parent it made are removed. A probe below its floor stops
+    nothing (microcosm#2088), so here the stage raises."""
+    probes = _use_probes(monkeypatch, passing=True)
     probe_ids = [probe.id for probe in probes]
     plan, fit = _release_plan(builder)
     log = tmp_path / "engine-log"
     log.mkdir()
     monkeypatch.setenv(ENGINE_LOG, str(log))
     # Every reform other than the check's waits for a file nobody writes, so
-    # reform validation's first unit is still running when the check fails.
+    # reform validation's first unit is still running when the check's stage
+    # raises.
     monkeypatch.setenv(
         WAIT_FOR_OTHER_REFORMS,
         json.dumps({"file": str(tmp_path / "never-written"), "except": probe_ids}),
@@ -1952,8 +2234,8 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
     def gate_once_reform_validation_started(**arguments):
         # The pool hands reform validation's first unit to the worker as the
         # check's last result comes back; wait until the worker has built
-        # that unit's first engine before the check's result is returned.
-        result = checked_gate(**arguments)
+        # that unit's first engine before the check's stage raises.
+        checked_gate(**arguments)
         deadline = time.monotonic() + 60
         while not any(
             event["event"] == "construct" and event["reform"] not in (None, *probe_ids)
@@ -1962,7 +2244,7 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
             assert time.monotonic() < deadline, "reform validation never started"
             time.sleep(0.05)
         decided.append(time.monotonic())
-        return result
+        raise _SmokeStageError("the smoke stage stopped")
 
     # After the plan's dry run, which runs the check on a recording seam.
     monkeypatch.setattr(
@@ -1971,7 +2253,7 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
     children_before = _child_processes()
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match=refusal):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2019,7 +2301,8 @@ def test_a_failed_check_that_stops_certification_stops_the_pools_workers(
         execution = scorer.execution_record()
         assert execution["report"]["units_completed"] == len(probes)
         release_dir = tmp_path / "release"
-        assert (release_dir / "reform_coverage_smoke.json").exists()
+        # The stage raised before it wrote its file.
+        assert not (release_dir / "reform_coverage_smoke.json").exists()
         assert not (release_dir / "reform_validation.json").exists()
     finally:
         _close_opened(builder, opened)
@@ -2117,9 +2400,10 @@ def test_an_error_closing_the_scorer_does_not_replace_the_one_that_stopped_it(
 ) -> None:
     """If closing the scorer after an error raises an ``Exception`` too,
     certification prints that second error, even one that cannot be turned
-    into text, and raises the first, the check's refusal."""
-    _use_probes(monkeypatch, passing=False)
+    into text, and raises the first, the stage's error."""
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise close_error_type(*close_error_arguments)
@@ -2133,7 +2417,7 @@ def test_an_error_closing_the_scorer_does_not_replace_the_one_that_stopped_it(
 
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match="Release gates failed"):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2167,8 +2451,9 @@ def test_a_warning_that_cannot_be_written_does_not_replace_the_error(
     """If closing the scorer after an error raises, and the warning about it
     cannot be written either (standard error's reader has gone), the error
     that stopped certification is still the one raised."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise OSError("the batch directory is gone")
@@ -2184,7 +2469,7 @@ def test_a_warning_that_cannot_be_written_does_not_replace_the_error(
     try:
         with monkeypatch.context() as broken:
             broken.setattr(sys, "stderr", _BrokenStream())
-            with pytest.raises(RuntimeError, match="Release gates failed"):
+            with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
                 _certify_with(
                     builder,
                     monkeypatch,
@@ -2208,8 +2493,9 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
     first SIGTERM) is raised in place of that error, which it carries as its
     context: certification then ends as an interrupted run. The batch files
     the interrupted close left are removed before the interrupt is raised."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def interrupted_close():
         raise BuildTerminatedError()
@@ -2232,8 +2518,7 @@ def test_an_interrupt_while_closing_the_scorer_is_raised(
                 _certification(builder, tmp_path, evidence_release=False),
                 opened,
             )
-        assert isinstance(raised.value.__context__, RuntimeError)
-        assert "Release gates failed" in str(raised.value.__context__)
+        assert isinstance(raised.value.__context__, _SmokeStageError)
         [scorer] = opened
         assert not scorer.batch_directory.exists()
         assert not (
@@ -2334,26 +2619,29 @@ def test_a_stage_error_kills_the_units_still_running(
 
 
 @pytest.mark.parametrize(
-    ("evidence_release", "settings", "owners"),
+    ("evidence_release", "settings"),
     [
-        (False, {"allow_reform_coverage_smoke_failures": True}, ()),
-        (True, {}, (("Reform coverage smoke failed", "PolicyEngine/microcosm#368"),)),
+        (False, {}),
+        (True, {}),
+        (False, {"allow_reform_coverage_smoke_failures": True}),
     ],
-    ids=["allowed", "evidence_owned"],
+    ids=["certified", "evidence_with_no_owner", "allow_option"],
 )
-def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
+def test_no_smoke_result_stops_certification(
     builder,
     pooled_reforms,
     tmp_path,
     monkeypatch,
     evidence_release,
     settings,
-    owners,
 ) -> None:
-    """A failed check that certification goes on past (the allow option, or an
-    evidence-tier failure with an owner) cancels nothing: every later stage
-    is scored in the pool and writes its file."""
-    _use_probes(monkeypatch, passing=False)
+    """The reform-coverage smoke is a diagnostic at either tier
+    (microcosm#2088). With every probe below its floor and no owner for any,
+    certification goes on and cancels nothing: every later stage is scored in
+    the pool and writes its file, the smoke's file lists each probe below its
+    floor with ``enforced`` false, and the build's register of certification
+    failures gains nothing. The old allow option changes nothing."""
+    probes = _use_probes(monkeypatch, passing=False)
     plan, fit = _release_plan(builder)
 
     def finished(**arguments):
@@ -2370,12 +2658,7 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
                     builder, plan, tmp_path / "scoring", 1, batch_parent=batch_parent
                 ),
                 _record_for_certification(builder, plan, fit, tmp_path, **settings),
-                _certification(
-                    builder,
-                    tmp_path,
-                    evidence_release=evidence_release,
-                    owners=owners,
-                ),
+                _certification(builder, tmp_path, evidence_release=evidence_release),
                 opened,
             )
         release_dir = tmp_path / "release"
@@ -2384,13 +2667,16 @@ def test_a_failed_check_that_does_not_stop_certification_cancels_nothing(
             "reform_coverage_smoke.json",
             "reform_validation.json",
             "us_medicare_irmaa_holdout.json",
+            "us_snap_caseload_composition_holdout.json",
             "us_ssi_social_security_holdout.json",
         }
         smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
         assert smoke["reform_coverage_smoke"]["passed"] is False
-        assert smoke["enforced"] is not settings.get(
-            "allow_reform_coverage_smoke_failures", False
-        )
+        assert smoke["enforced"] is False
+        assert len(smoke["reform_coverage_smoke"]["failures"]) == len(probes)
+        assert not (
+            tmp_path / "build" / builder.US_CERTIFICATION_FAILURES_FILENAME
+        ).exists()
         # One worker ran every unit once: none was killed and run again.
         [scorer] = opened
         report = scorer.execution_record()["report"]
@@ -2420,8 +2706,9 @@ def test_batch_files_a_failed_close_left_are_removed_at_once(
     removes the batch files and the batch folder before raising the error
     that stopped it, and leaves no worker running; it does not leave them
     for the exit handler."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def unfinishable_reform():
         raise OSError("the open reform could not be finished")
@@ -2452,7 +2739,7 @@ def test_batch_files_a_failed_close_left_are_removed_at_once(
     children_before = _child_processes()
     opened: list = []
     try:
-        with pytest.raises(RuntimeError, match="Release gates failed"):
+        with pytest.raises(_SmokeStageError, match="the smoke stage stopped"):
             _certify_with(
                 builder,
                 monkeypatch,
@@ -2493,8 +2780,9 @@ def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
     ``Exception`` as well, certification prints it and still raises what it
     would have raised: the error that stopped it after an ordinary close
     error, the interrupt after an interrupted close."""
-    _use_probes(monkeypatch, passing=False)
+    _use_probes(monkeypatch, passing=True)
     plan, fit = _release_plan(builder)
+    _stop_certification_at_the_smoke(builder, monkeypatch)
 
     def failing_close():
         raise close_error_type()
@@ -2527,7 +2815,7 @@ def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
         stopping_error = (
             raised.value if raised_type is RuntimeError else raised.value.__context__
         )
-        assert "Release gates failed" in str(stopping_error)
+        assert isinstance(stopping_error, _SmokeStageError)
         assert "OSError: the batch folder cannot be removed" in capsys.readouterr().err
     finally:
         for scorer, real_removal in zip(opened, real_removals, strict=True):

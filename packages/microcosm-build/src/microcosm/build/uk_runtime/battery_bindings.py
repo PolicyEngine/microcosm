@@ -99,6 +99,8 @@ from microcosm.build.uk_runtime.source_runtime import UK_NONNEGATIVE_OUTPUTS_BY_
 from microcosm.build.uk_runtime.stage_health import (
     ATOMIC_AREA_SUPPORTS_ARTIFACT,
     SPINE_GEOGRAPHY_ARTIFACT,
+    frs_year_receipts,
+    frs_years_gate_result,
     uk_stage_health_gate,
 )
 from microcosm.build.uk_runtime.terminal_gates import (
@@ -111,6 +113,7 @@ from microcosm.build.uk_runtime.terminal_gates import (
     uk_default_target_fit_reviewed_exclusions,
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
+    uk_named_target_fit_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -319,17 +322,35 @@ def _evaluate_stage_health(
     receipt = evidence_by_stage.get(stage)
     if not isinstance(receipt, Mapping):
         raise ValueError(f"stage_evidence has no receipt object for {stage!r}.")
-    binding = parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK
-    return uk_stage_health_gate(
-        evidence=receipt,
-        stage=stage,
-        check=str(parameters["check"]),
-        parameters=parameters,
-        frame=context.frame if _stage_health_requires_frame(parameters) else None,
-        geography=context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None,
-        supports=(
-            context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT) if binding else None
-        ),
+    check = str(parameters["check"])
+    binding = check == _STAGE_HEALTH_BINDING_CHECK
+
+    def health(evidence: Mapping[str, object]) -> GateResult:
+        return uk_stage_health_gate(
+            evidence=evidence,
+            stage=stage,
+            check=check,
+            parameters=parameters,
+            frame=context.frame if _stage_health_requires_frame(parameters) else None,
+            geography=(
+                context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None
+            ),
+            supports=(
+                context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT)
+                if binding
+                else None
+            ),
+        )
+
+    # A stage the build ran once per pooled FRS year keeps each year's
+    # receipt (microcosm#1765), and the check holds each one on its own. No
+    # check that reads the frame is declared on such a stage, since the frame
+    # holds every year's rows.
+    by_year = frs_year_receipts(receipt)
+    if by_year is None:
+        return health(receipt)
+    return frs_years_gate_result(
+        stage, check, {vintage: health(year) for vintage, year in by_year.items()}
     )
 
 
@@ -1806,6 +1827,20 @@ def _evaluate_target_fit(
     return _with_out_of_line(result, context, out_of_line)
 
 
+def _evaluate_named_target_fit(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    """The named targets' rows in the calibration's own relative errors, the
+    figures the target-fit gate reads; no exclusion register applies."""
+
+    parity = context.artifacts["parity_evidence"]
+    return uk_named_target_fit_gate(
+        parity.target_relative_errors,
+        targets=parameters["targets"],
+        max_abs_relative_error=parameters["max_abs_relative_error"],
+    )
+
+
 def _target_fit_required_artifacts(
     parameters: Mapping[str, Any],
 ) -> frozenset[str]:
@@ -2320,18 +2355,26 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 # below the minimum wage may exceed the FRS rows' by this much.
                 "maximum_share_above_frs",
                 # The spine geography checks (microcosm#931): the area home
-                # values' knots level, beside the ranking check's keys above;
-                # the mapping-integrity check's accepted outcomes, validation
+                # values' knots level and, since microcosm#1521, the level of
+                # the cells they read first, beside the ranking check's keys
+                # above; the mapping-integrity check's accepted outcomes, validation
                 # scope and support systems, and the receipt key that holds a
                 # stage's area record where it is not the receipt's top (the
                 # high-value copies' copy_areas); and each copy layer's
                 # columns the copy area check holds to the copy's parent.
                 "knots_level",
+                "cells_level",
                 "accepted_outcomes",
                 "validation_scope",
                 "support_systems",
                 "evidence_record",
                 "columns_by_copy_layer",
+                # The copy area check's two holds on the copies placed again
+                # (microcosm#1815): the council tax columns of a layer's copies
+                # that are their parents' carried to their own authority, and
+                # the knots every England and Wales owner's home is read off.
+                "rescaled_by_copy_layer",
+                "home_values",
                 # The council_tax_reduction_within_bill check (microcosm#931):
                 # the bill, the household and person reduction columns it
                 # holds within the bill, and the regions whose households it
@@ -2502,6 +2545,13 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         artifact_selector=_target_fit_required_artifacts,
         needs_frame=False,
     ),
+    "named_target_fit": UKGateBinding(
+        name="named_target_fit",
+        evaluator=_evaluate_named_target_fit,
+        parameter_keys=frozenset({"targets", "max_abs_relative_error"}),
+        artifact_keys=frozenset({"parity_evidence"}),
+        needs_frame=False,
+    ),
     "input_mass_parity": UKGateBinding(
         name="input_mass_parity",
         evaluator=_evaluate_input_mass_parity,
@@ -2549,24 +2599,31 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.atomic_geography",
     "microcosm.build.atomic_support_conditioning",
     "microcosm.build.bounded_amounts",
+    "microcosm.build.cell_pooling",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
     "microcosm.build.declared_registers",
+    "microcosm.build.derived_resource",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
     "microcosm.build.input_mass",
+    "microcosm.build.input_mass_policy",
     "microcosm.build.ledger_targets",
+    "microcosm.build.reviewed_exclusions",
     "microcosm.build.source_lineage",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.uk_runtime.area_home_values",
     "microcosm.build.uk_runtime.atomic_area_conditioning",
     "microcosm.build.uk_runtime.atomic_area_support",
     "microcosm.build.uk_runtime.battery_bindings",
+    "microcosm.build.uk_runtime.brma_area_layer",
     "microcosm.build.uk_runtime.bus_fare_pricing",
     "microcosm.build.uk_runtime.bus_support_pricing",
     "microcosm.build.uk_runtime.bus_use_incidence",
     "microcosm.build.uk_runtime.cgt_projection",
     "microcosm.build.uk_runtime.chronicle_feed",
     "microcosm.build.uk_runtime.copy_id_table",
+    "microcosm.build.uk_runtime.council_tax_band_d",
     "microcosm.build.uk_runtime.council_tax_constants",
     "microcosm.build.uk_runtime.cut_reference",
     "microcosm.build.uk_runtime.dfe_spring_term",
@@ -2574,6 +2631,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.donor_uprating",
     "microcosm.build.uk_runtime.energy_pricing",
     "microcosm.build.uk_runtime.etb_services",
+    "microcosm.build.uk_runtime.float_tolerance",
     "microcosm.build.uk_runtime.frs_annual_income",
     "microcosm.build.uk_runtime.frs_area_draw_columns",
     "microcosm.build.uk_runtime.frs_take_up",
@@ -2590,17 +2648,26 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.local_targets",
     "microcosm.build.uk_runtime.national_frame",
     "microcosm.build.uk_runtime.nts_bus_travel",
+    "microcosm.build.uk_runtime.property_localisation",
     "microcosm.build.uk_runtime.receipt_counts",
     "microcosm.build.uk_runtime.reference_surface",
     "microcosm.build.uk_runtime.release_identity",
     "microcosm.build.uk_runtime.release_input_coverage",
+    "microcosm.build.uk_runtime.rfdr_area_layer",
     "microcosm.build.uk_runtime.rowwise_geography",
     "microcosm.build.uk_runtime.source_runtime",
+    "microcosm.build.uk_runtime.spine_council_tax",
+    "microcosm.build.uk_runtime.spine_geography",
     "microcosm.build.uk_runtime.stage_health",
+    "microcosm.build.uk_runtime.stock_cell_declarations",
+    "microcosm.build.uk_runtime.stock_cells",
+    "microcosm.build.uk_runtime.support_channel_names",
     "microcosm.build.uk_runtime.take_up_contract",
+    "microcosm.build.uk_runtime.tenure_constants",
     "microcosm.build.uk_runtime.terminal_gates",
     "microcosm.build.uk_runtime.uc_capital_coherence",
     "microcosm.build.uk_runtime.weighted_integrity",
+    "microcosm.build.weighted_quantiles",
     "microcosm.calibrate.geography_constants",
     "microcosm.calibrate.hierarchy",
     "microcosm.calibrate.registry",

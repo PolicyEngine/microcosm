@@ -24,6 +24,8 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.us_runtime import (
     FINANCIAL_ASSET_BLEND_AUDIT_KEY,
     FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY,
+    SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
+    SCF_FINANCIAL_ASSET_PREDICTORS,
     SCF_FINANCIAL_ASSET_TARGET_COMPONENTS,
     SCF_NET_WORTH_TARGET_COMPONENTS,
     SCF_WEALTH_PREDICTORS,
@@ -46,9 +48,17 @@ from microcosm.build.us_runtime import (
     with_us_scf_wealth_inputs,
 )
 from microcosm.build.us_runtime.scf_wealth import (
+    _FINANCIAL_ASSET_BLEND_AUDIT_SCHEMA_VERSION,
+    SCF_2022_INCOME_LAG_FACTOR,
+    SCF_MASKED_BUSINESS_LOSS,
+    _decode_scf_business_farm_rental_income,
     _household_head_mask,
+    _household_head_predictor_table,
     _recipient_cps_race,
     _replace_sentinels,
+)
+from microcosm.build.us_runtime.sipp_financial_assets import (
+    recipient_household_snap_reported,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
@@ -85,6 +95,10 @@ def _raw_scf_summary() -> pd.DataFrame:
             "wageinc": rng.gamma(2.0, 20_000.0, n),
             "intdivinc": rng.gamma(1.0, 1_000.0, n),
             "ssretinc": rng.gamma(1.0, 8_000.0, n),
+            # Signed: business, farm and rental losses are source signal.
+            "bussefarminc": np.where(
+                rng.random(n) < 0.15, rng.normal(5_000.0, 20_000.0, n), 0.0
+            ),
         }
     )
 
@@ -115,6 +129,12 @@ def _donor_table() -> pd.DataFrame:
     net_worth[indebted] = -rng.gamma(2.0, 20_000.0, indebted.sum())
     frame["net_worth"] = net_worth
     frame[_DONOR_WEIGHT_COLUMN] = rng.uniform(500.0, 2_000.0, n)
+    # The financial-asset QRF's income predictor, from its own stream so
+    # every column above keeps its values.
+    income_rng = np.random.default_rng(11)
+    frame["business_farm_rental_income"] = np.where(
+        income_rng.random(n) < 0.15, income_rng.normal(5_000.0, 20_000.0, n), 0.0
+    )
     return frame
 
 
@@ -135,6 +155,7 @@ def _sipp_donor_table() -> pd.DataFrame:
     frame["count_under_18"] = rng.integers(0, 4, n).astype(float)
     frame["count_under_6"] = rng.integers(0, 2, n).astype(float)
     frame["household_size"] = rng.integers(1, 6, n).astype(float)
+    frame["snap_reported"] = (np.arange(n) % 4 == 0).astype(float)
     frame["employment_income"] = rng.gamma(1.5, 10_000.0, n)
     frame["social_security"] = rng.gamma(0.8, 4_000.0, n)
     frame["retirement_income"] = rng.gamma(0.8, 5_000.0, n)
@@ -176,6 +197,9 @@ def _person_rows(n_households: int = 60) -> pd.DataFrame:
             {
                 "person_id": person_id,
                 "person_household_id": household,
+                "person_spm_unit_id": household + 2_000,
+                # Every fourth household reported SNAP (annual SPM-unit amount).
+                "SPM_SNAPSUB": 1_500.0 if household % 4 == 0 else 0.0,
                 "PH_SEQ": household,
                 "A_LINENO": 1,
                 "age": float(rng.integers(30, 85)),
@@ -195,6 +219,8 @@ def _person_rows(n_households: int = 60) -> pd.DataFrame:
             {
                 "person_id": person_id,
                 "person_household_id": household,
+                "person_spm_unit_id": household + 2_000,
+                "SPM_SNAPSUB": 1_500.0 if household % 4 == 0 else 0.0,
                 "PH_SEQ": household,
                 "A_LINENO": 2,
                 "age": float(rng.integers(1, 60)),

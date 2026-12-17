@@ -69,17 +69,19 @@ def test_stage_orders_after_every_universal_credit_report_writer() -> None:
     # Y1's limited capability status (microcosm#1095), the housing costs
     # element claim (microcosm#1710), the Universal Credit redraw
     # (microcosm#1334), the Move to UC claim draw (microcosm#1095), the Pension
-    # Credit take-up redraw (microcosm#1069 c7) and the Child Benefit redraw
-    # (microcosm#1063 c8) sit between the coherence stage and the deduction
-    # attributes; none writes a UC report.
+    # Credit take-up redraw (microcosm#1069 c7), the TV licence draw
+    # (microcosm#2040) and the Child Benefit redraw (microcosm#1063 c8) sit
+    # between the coherence stage and the deduction attributes; none writes a
+    # UC report.
     assert [
-        stage.stage for stage in stages[coherence_index + 1 : coherence_index + 8]
+        stage.stage for stage in stages[coherence_index + 1 : coherence_index + 9]
     ] == [
         "uc_limited_capability",
         "uc_housing_costs_claim",
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "uc_deduction_attributes",
     ]

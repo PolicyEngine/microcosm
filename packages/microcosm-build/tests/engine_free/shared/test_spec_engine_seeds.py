@@ -10,6 +10,7 @@ import pytest
 
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     SeedProtocol,
     source_inventory_sha256,
@@ -47,7 +48,6 @@ EXPECTED_LEGACY_V1_SITES = {
     "energy_subsidy_training_cap",
     "exact_k_pcg64_selection",
     "housing_inputs_training_cap",
-    "immigration_arrival_year_draw",
     "immigration_ead_students_assignment",
     "immigration_ead_workers_assignment",
     "legacy_congressional_district_assignment",
@@ -261,10 +261,15 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
-    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES
-    assert set(AUDITED_SOURCE_BY_SITE) == {site.id for site in LEGACY_V1_PROTOCOL.sites}
+    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES | {
+        "immigration_arrival_year_draw"
+    }
+    assert set(AUDITED_SOURCE_BY_SITE) == {
+        site.id
+        for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL)
+        for site in protocol.sites
+    }
     root = _TEST_PATHS.repository
-    kernel_by_id = {kernel.id: kernel for kernel in LEGACY_V1_PROTOCOL.kernels}
     stochastic_anchors = (
         "default_rng",
         "SeedSequence",
@@ -282,7 +287,13 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         module = (
             relative.split("/src/", maxsplit=1)[1].removesuffix(".py").replace("/", ".")
         )
-        site = LEGACY_V1_PROTOCOL.site(site_id)
+        protocol = (
+            LEGACY_V1_PROTOCOL
+            if site_id in EXPECTED_LEGACY_V1_SITES
+            else LEGACY_V1_1_PROTOCOL
+        )
+        kernel_by_id = {kernel.id: kernel for kernel in protocol.kernels}
+        site = protocol.site(site_id)
         source_modules = kernel_by_id[site.kernel].source_modules
         assert module in source_modules, site_id
         if "stable_identity_uniforms" in source:
@@ -492,12 +503,39 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
+    from microcosm.build.spec_engine.seeds import F0_SEED_PROTOCOLS
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 53
+    assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_PROTOCOL.sites
+    } == {"immigration_arrival_year_draw"}
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    # Any byte edit to a module the protocol attests moves this digest: last,
+    # microcosm#2040's gate probability in microcosm.fit.qrf and the SNAP
+    # state stage's supplied anchor, draw keys and rates for units outside
+    # the domain (microcosm#1712 part B).
+    assert (
+        LEGACY_V1_PROTOCOL.implementation_sha256
+        == "94a87db009eda8879c3eb0045079894716c4346711210ad3fad4831921deb970"
+    )
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )

@@ -73,6 +73,7 @@ from .national_frame import (
     uk_household_weight_kind,
     uk_identifier_range_failures,
     uk_isa_income_contract,
+    uk_release_band_observation,
     uk_release_identifier_tables,
     uk_savings_income_projection,
     uk_time_period,
@@ -108,6 +109,7 @@ def _ladder_tables(frame: Frame) -> dict[str, pd.DataFrame]:
     # the single-year artifact carries the ladder columns plus the
     # identity-keyed assignment columns, never the aliases.
     renamed["household"] = without_uk_native_alias_columns(renamed["household"])
+    renamed["household"] = uk_release_band_observation(renamed["household"])
     # The reviewed export exclusions leave at the same boundary (microcosm#1063 c9).
     for entity, columns in UK_RELEASE_EXPORT_DROPPED_COLUMNS.items():
         dropped = [c for c in columns if c in renamed[entity]]
@@ -361,12 +363,14 @@ class UKExportPrepareKernel(KernelBase):
         from .. import gates
         from . import (
             atomic_area_support,
+            frs_area_draw_columns,
             geographic_clones,
             graph_population,
             hmrc_uprating,
             local_authority_input,
             rowwise_dataset,
             rowwise_geography,
+            spi_support,
         )
 
         # The descriptor also computes through the ladder gate's results and
@@ -383,6 +387,9 @@ class UKExportPrepareKernel(KernelBase):
         return source_hash(
             sys.modules[__name__],
             national_frame,
+            # The band observation flag and the SPI channel that draws a band.
+            frs_area_draw_columns,
+            spi_support,
             geography_ladder,
             weight_year,
             gates,
@@ -865,7 +872,9 @@ class UKFullGateKernel(KernelBase):
         # of run each takes: this kernel's run, with the manifests,
         # enforcement and source registries it reads and the reports it
         # encodes; the battery, the gate registry and the shared gates'
-        # evaluators; and what both phases' gates compute through, among it
+        # evaluators, with the structural columns the shared input-mass check
+        # skips on both sides (input_mass; microcosm#931, microcosm#2088);
+        # and what both phases' gates compute through, among it
         # the release input coverage, the frame surface it reads, the cut's
         # reference surface it requires and the true-source counts it
         # withholds by (reference_surface, receipt_counts; microcosm#1095),
@@ -886,10 +895,11 @@ class UKFullGateKernel(KernelBase):
         import microcosm.graph.canonical as canonical_encoder
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, stage_evidence
+        from .. import gate_battery, gates, input_mass, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
+            frs_area_draw_columns,
             full_gates,
             gate_scopes,
             geography_ladder,
@@ -904,6 +914,7 @@ class UKFullGateKernel(KernelBase):
             reference_surface,
             release_identity,
             release_input_coverage,
+            spi_support,
             terminal_gates,
         )
 
@@ -914,6 +925,7 @@ class UKFullGateKernel(KernelBase):
                         sys.modules[__name__],
                         gate_battery,
                         gates,
+                        input_mass,
                         battery_bindings,
                         full_gates,
                         terminal_gates,
@@ -925,6 +937,8 @@ class UKFullGateKernel(KernelBase):
                         reference_surface,
                         receipt_counts,
                         national_frame,
+                        frs_area_draw_columns,
+                        spi_support,
                         uk_engine_adapter,
                         frame_materialize,
                         release_identity,
@@ -983,10 +997,10 @@ class UKFullGateKernel(KernelBase):
         require_current_phase_code(context.params, phase, battery="full")
         selection = json.loads(context.artifacts["selection"].payload)["receipt"]
         gates = uk_full_gate_manifest(selection)
-        from ..gate_battery import _gates_manifest_payload, _json_safe
+        from ..gate_battery import _gates_binding_payload, _json_safe
 
         if (
-            canonical_json(_gates_manifest_payload(uk_full_gate_manifest())).decode()
+            canonical_json(_gates_binding_payload(uk_full_gate_manifest())).decode()
             != context.params["gate_manifest"]
         ):
             raise ValueError("UK full gate manifest differs from its declared binding.")
@@ -1254,7 +1268,7 @@ def append_uk_full_gate_nodes(
 
     from microcosm.calibrate.artifacts import PROBLEM_TYPE, RESULT_TYPE, SOLUTION_TYPE
 
-    from ..gate_battery import _gates_manifest_payload
+    from ..gate_battery import _gates_binding_payload
     from ..stage_evidence import STAGE_EVIDENCE_TYPE
     from .full_gates import uk_full_gate_manifest
     from .gate_phase_codes import UK_FULL_GATE_PHASE_CODE
@@ -1272,7 +1286,7 @@ def append_uk_full_gate_nodes(
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
         "gate_manifest": canonical_json(
-            _gates_manifest_payload(uk_full_gate_manifest())
+            _gates_binding_payload(uk_full_gate_manifest())
         ).decode(),
     }
     # The calibrated gates' own clock; absent or equal to the solve clock, the
@@ -1465,6 +1479,7 @@ class UKFullHoldoutKernel(KernelBase):
         import microcosm.calibrate.monetary_binding as monetary_binding
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.solve as calibrate_solve
+        import microcosm.calibrate.stored_rows as calibrate_stored_rows
         import microcosm.calibrate.target as calibrate_target
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
@@ -1476,6 +1491,7 @@ class UKFullHoldoutKernel(KernelBase):
             declared_registers,
             gate_battery,
             holdout,
+            reviewed_exclusions,
             stage_evidence,
         )
         from . import (
@@ -1492,6 +1508,7 @@ class UKFullHoldoutKernel(KernelBase):
             local_rowwise,
             local_target_census,
             local_targets,
+            loss_families,
             national_doctrine,
             off_surface_cells,
             scotland_brma_la_overlap,
@@ -1514,8 +1531,10 @@ class UKFullHoldoutKernel(KernelBase):
         # graph_population), the folds and rowwise solves it runs (holdout,
         # local_target_census, size_checkpoint, solve_progress,
         # weighted_integrity, the engine adapter's contracts, and
-        # microcosm.calibrate's solver, matrix, gates, exact-K, initialisation,
-        # targets, registry, hierarchy, monetary checks and UK-wide geography),
+        # microcosm.calibrate's solver, matrix, the compiler the solver calls
+        # for target rows stored before calibration, gates, exact-K,
+        # initialisation, targets, registry, hierarchy, monetary checks and
+        # UK-wide geography),
         # the problem it decodes (calibrate's artifacts), and its report's
         # encoding (gate_battery's _json_safe, stage_evidence and the
         # canonical encoder) (microcosm#931). The preflight report only
@@ -1532,8 +1551,10 @@ class UKFullHoldoutKernel(KernelBase):
                         national_doctrine,
                         target_weights,
                         # The shared rules that compute the weights the
-                        # holdout re-applies (microcosm#1729).
+                        # holdout re-applies (microcosm#1729), and the UK
+                        # loss families they read.
                         calibrate_target_loss_rules,
+                        loss_families,
                         full_problem,
                         ledger_targets,
                         local_targets,
@@ -1558,6 +1579,7 @@ class UKFullHoldoutKernel(KernelBase):
                         uk_engine_adapter,
                         calibrate_solve,
                         calibrate_matrix,
+                        calibrate_stored_rows,
                         calibrate_gates,
                         calibrate_exact_k,
                         calibrate_initialization,
@@ -1575,10 +1597,13 @@ class UKFullHoldoutKernel(KernelBase):
                         # each row's level comes from the declared level rule
                         # (calibrate.target_sets through the UK adapter), and
                         # the support floor's window from the review core
-                        # (microcosm#1759).
+                        # (microcosm#1759), and weighted_integrity's
+                        # exclusion clock from the shared reviewed
+                        # exclusions (microcosm#2088).
                         calibrate_target_sets,
                         target_sets,
                         declared_registers,
+                        reviewed_exclusions,
                         dependencies=self.capabilities.dependencies,
                     ),
                     # The holdout repeats the solve: it keys on the solve

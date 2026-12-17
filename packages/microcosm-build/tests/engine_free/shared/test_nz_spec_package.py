@@ -1271,17 +1271,17 @@ class TestReferenceSets:
         document = _load(REFERENCE_FILES[reference_set])
         assert document["country"] == "nz"
         assert document["reference_set"] == reference_set
-        expected_operations = (
-            [
+        expected_operations = {
+            "calibration": [
                 "identity",
                 "rolled_forward_by_ratio",
                 "allocated_residual_by_ratio",
                 "linear_combination",
                 "sum",
-            ]
-            if reference_set == "calibration"
-            else ["identity"]
-        )
+            ],
+            "precal": ["identity", "sum"],
+            "holdout": ["identity"],
+        }[reference_set]
         assert document["allowed_value_operations"] == expected_operations
         rows = document["target_references"]
         assert rows
@@ -1492,7 +1492,7 @@ class TestReferenceSets:
             for leak in leaks
         )
 
-    def test_a_reference_in_two_upstream_sets_names_one_fact(self) -> None:
+    def test_a_reference_in_two_upstream_sets_names_the_same_facts(self) -> None:
         calibration = {row["name"]: row for row in _rows("calibration")}
         shared = [row for row in _rows("precal") if row["name"] in calibration]
         assert len(shared) == 14
@@ -1503,6 +1503,8 @@ class TestReferenceSets:
         }
         fact_fields = (
             "ledger_selector",
+            "value_operation",
+            "expected_member_count",
             "entity",
             "measure",
             "filter",
@@ -4578,3 +4580,40 @@ class TestReportingClassifiers:
             "reported amounts determine actual structural-zero diagnostics"
             in (support["notes"])
         )
+
+    def test_exported_nonzero_exemptions_match_v0_closure_defaults_and_donor_chp_scope(
+        self,
+    ) -> None:
+        from microcosm.build.gates import exported_nonzero_gate
+
+        gates = _load("gates.json")["gates"]
+        entry = next(row for row in gates if row["id"] == "exported_nonzero")
+        exemptions = entry["parameters"]["exemptions"]
+        assert isinstance(exemptions, dict) and exemptions
+
+        closure = _load("axiom_input_closure.json")["entries"]
+        zero_defaults = {
+            row["input"]
+            for row in closure
+            if row["class"] == "defaulted" and row["value"] in (False, 0, 0.0)
+        }
+        donor_unobserved_chp = "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing"
+        assert set(exemptions) == zero_defaults | {donor_unobserved_chp}
+        for column, reason in exemptions.items():
+            assert isinstance(reason, str) and len(reason.strip()) >= 20, column
+
+        # Substantive housing, income, weight, and geography layers remain strictly non-exempt.
+        for substantive in (
+            "accommodation_supplement_weekly_rent_paid",
+            "accommodation_supplement_weekly_mortgage_and_property_costs_paid",
+            "accommodation_supplement_rent_paid_to_kainga_ora",
+            "employment_income",
+            "household_weight",
+        ):
+            assert substantive not in exemptions
+
+        shares = {col: 0.0 for col in exemptions}
+        shares["accommodation_supplement_weekly_rent_paid"] = 0.25
+        result = exported_nonzero_gate(shares, exemptions=exemptions)
+        assert result.passed
+        assert result.details["unused_exemptions"] == []

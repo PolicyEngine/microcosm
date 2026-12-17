@@ -6,8 +6,9 @@ StatsWales' export, over the real local authority roster with invented
 amounts. The published layout (sheet, columns, row selectors, the declared
 exclusion) is restated here rather than read from the tool, so a slip in the
 tool's declaration fails here too. The last test rebuilds the committed
-resource with ``--check`` when the real registrations are mounted, and is
-skipped otherwise.
+resource with ``--check`` from the registrations' own files, which are
+committed as fixtures (microcosm#1815): both are published under the Open
+Government Licence, and the tool refuses bytes other than the ones it pins.
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -29,13 +29,19 @@ from microcosm.build.uk_runtime.council_tax_band_d import (
 )
 from tools import build_uk_council_tax_band_d as tool
 
-#: The real inputs, when mounted: each registration's file and its
-#: ``manifest.yaml`` at the pinned Chronicle commit.
-MOUNTED_INPUTS = {
-    "--england-ods": "CHRONICLE_UK_BAND_D_ENGLAND_ODS",
-    "--england-manifest": "CHRONICLE_UK_BAND_D_ENGLAND_MANIFEST",
-    "--wales-csv": "CHRONICLE_UK_BAND_D_WALES_CSV",
-    "--wales-manifest": "CHRONICLE_UK_BAND_D_WALES_MANIFEST",
+#: The real inputs: each registration's file and its ``manifest.yaml`` as the
+#: pinned Chronicle commit holds them, committed beside the tests (the
+#: folder's README gives their source and licence).
+REGISTRATIONS = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "uk" / "council_tax_band_d"
+)
+REGISTERED_INPUTS = {
+    "--england-ods": REGISTRATIONS / "mhclg" / "Table_8_24-25.ods",
+    "--england-manifest": REGISTRATIONS / "mhclg" / "manifest.yaml",
+    "--wales-csv": REGISTRATIONS
+    / "welshgov"
+    / "statswales_band_d_council_tax_composition_by_billing_authority.csv",
+    "--wales-manifest": REGISTRATIONS / "welshgov" / "manifest.yaml",
 }
 
 ENGLAND_SHEET = "Table_8"
@@ -619,17 +625,18 @@ def test_the_command_refuses_inputs_that_are_not_the_registrations(
     assert not (tmp_path / "out.json").exists()
 
 
-def test_check_passes_on_the_committed_resource_when_the_registrations_are_mounted() -> (
-    None
-):
-    paths = {
-        flag: os.environ.get(variable) for flag, variable in MOUNTED_INPUTS.items()
-    }
-    if not all(value and Path(value).is_file() for value in paths.values()):
-        pytest.skip(
-            "the Band D registrations are not mounted (set "
-            f"{', '.join(MOUNTED_INPUTS.values())})"
-        )
-    argv = [item for flag, value in paths.items() for item in (flag, str(value))]
+def test_check_rebuilds_the_committed_resource_from_the_registrations() -> None:
+    """The 318 committed values are the ones the two published files give:
+    the tool reads the registrations' own bytes, which it holds to its pins,
+    and ``--check`` refuses a committed resource that differs from the
+    rebuild in any byte."""
+
+    for name, source in tool.SOURCES.items():
+        path = REGISTRATIONS / source["chronicle_source_id"] / source["filename"]
+        assert path.stat().st_size == source["size_bytes"], name
+        assert _sha256(path) == source["sha256"], name
+    argv = [
+        item for flag, path in REGISTERED_INPUTS.items() for item in (flag, str(path))
+    ]
 
     assert tool.main([*argv, "--built-on", "2026-11-13", "--check"]) == 0

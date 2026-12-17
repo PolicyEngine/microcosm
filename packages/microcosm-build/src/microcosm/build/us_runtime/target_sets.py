@@ -43,7 +43,6 @@ __all__ = [
     "CONGRESSIONAL_DISTRICT_PREDICATE",
     "LOCAL_PRODUCT",
     "NATIONAL_PRODUCT",
-    "STATE_CD_RULE",
     "US_TARGET_SETS_RESOURCE",
     "require_declared_us_target_levels",
     "us_target_level",
@@ -59,9 +58,6 @@ LOCAL_PRODUCT = "local"
 #: congressional-district classifier
 #: (``microcosm.data.us_critical_targets.is_congressional_district_target``).
 CONGRESSIONAL_DISTRICT_PREDICATE = "congressional_district"
-#: The rule of the local ``state_cd`` mode
-#: (``tools/us_acs_local_cd_surface.py`` ``state_cd_soi_surface``).
-STATE_CD_RULE = "state_cd_district_shares"
 
 
 def us_target_sets_path() -> Path:

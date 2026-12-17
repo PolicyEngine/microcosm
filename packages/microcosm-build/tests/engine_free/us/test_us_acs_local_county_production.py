@@ -23,6 +23,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from test_support.microcosm_build import us_county_tier as tier
 from test_support.paths import paths_for
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -307,14 +308,21 @@ def test_acs_county_inventory_refusals(case) -> None:
 
 
 def test_a_puerto_rico_soi_row_reaching_the_rung_is_refused() -> None:
-    county = _county()
     rows = _soi_rows({"01001": (10, 100), "72001": (5, 50)})
     with pytest.raises(ValueError, match="Puerto Rico"):
-        county.state_county_soi_surface(
+        tier.soi_surface(
             [_state_spec(), _state_spec("adjusted_gross_income")],
             rows,
             {1001: 10.0},
         )
+
+
+def _acs_surface(county, facts, populations):
+    """The compile's households rows, after the tool's check of the ladder."""
+
+    return tier.households_surface(
+        facts, populations, require_boundaries=county.require_county_boundaries
+    )
 
 
 def test_median_income_is_a_diagnostic_and_a_missing_county_is_listed() -> None:
@@ -353,19 +361,21 @@ def test_validation_design_refuses_a_zero_state_denominator_and_bad_brackets() -
         county.county_validation_design(rows, {1001: 1.0})
 
 
-@pytest.mark.parametrize("cached_parts", range(8))
+@pytest.mark.parametrize("cached_parts", range(4))
 @pytest.mark.parametrize("facts_attribute", ["absent", "none"])
 def test_attach_surface_refuses_unprepared_facts_without_reopening(
     monkeypatch, tmp_path, cached_parts, facts_attribute
 ) -> None:
-    """P3-4: no combination of cached derived surfaces may reopen the file."""
+    """P3-4: no combination of cached derived parts may reopen the file.
+
+    The compile reads the county facts (microcosm#1760), so a surface that
+    carries none is refused, whatever else it holds.
+    """
     county = _county()
     surface = SimpleNamespace()
     if facts_attribute == "none":
         surface.county_facts = None
-    for bit, name in enumerate(
-        ("county_surface", "acs_households", "county_validation_design")
-    ):
+    for bit, name in enumerate(("county_receipts", "county_validation_design")):
         if cached_parts & (1 << bit):
             setattr(surface, name, SimpleNamespace())
 
@@ -374,11 +384,11 @@ def test_attach_surface_refuses_unprepared_facts_without_reopening(
 
     monkeypatch.setattr(county, "_load_county_facts", unexpected_load)
     args = SimpleNamespace(soi_mode="state_county", checkpoint_dir=tmp_path / "run")
-    with pytest.raises(SystemExit, match="prepare_run did not load the county facts"):
+    with pytest.raises(SystemExit, match="The compile read no county facts"):
         county.attach_surface(surface, None, None, None, args)
     report = json.loads((args.checkpoint_dir / county.SURFACE_FILENAME).read_text())
     assert report["status"] == "refused"
-    assert "prepare_run did not load the county facts" in report["error"]
+    assert "The compile read no county facts" in report["error"]
 
 
 @pytest.mark.parametrize("bracket_index", range(16))
@@ -433,9 +443,7 @@ def _acs_layouts(draw):
 def test_acs_household_children_sum_to_their_new_state_parent(layout) -> None:
     county = _county()
     populations, values = layout
-    surface = county.acs_household_surface(
-        _acs_rows(list(values), values=values), populations
-    )
+    surface = _acs_surface(county, _acs_rows(list(values), values=values), populations)
     parents = {
         spec.metadata["state_fips"]: spec
         for spec in surface.specs
@@ -450,7 +458,7 @@ def test_acs_household_children_sum_to_their_new_state_parent(layout) -> None:
         children = [
             spec
             for spec in surface.specs
-            if spec.metadata.get("state_county_parent_target_name") == parent.name
+            if spec.metadata.get("cross_grain_parent") == parent.name
         ]
         assert {child.metadata["county_fips"] for child in children} == {
             code for code in values if code[:2] == state
@@ -466,7 +474,7 @@ def test_acs_household_specs_share_one_label_per_geography_with_other_targets() 
 
     county = _county()
     populations = {1001: 80.0, 1003: 120.0}
-    acs = county.acs_household_surface(_acs_rows(["01001", "01003"]), populations)
+    acs = _acs_surface(county, _acs_rows(["01001", "01003"]), populations)
     for spec in acs.specs:
         geography = spec.hierarchy.geography
         if spec.metadata["geography_level"] == "state":
@@ -484,7 +492,7 @@ def test_connecticut_planning_regions_are_county_equivalents() -> None:
     county = _county()
     regions = [f"091{index}0" for index in range(1, 10)]
     populations = {int(code): 100.0 + index for index, code in enumerate(regions)}
-    surface = county.acs_household_surface(_acs_rows(regions), populations)
+    surface = _acs_surface(county, _acs_rows(regions), populations)
     (parent,) = [
         spec for spec in surface.specs if spec.metadata["geography_level"] == "state"
     ]
@@ -558,9 +566,7 @@ def test_acs_household_rows_partition_each_state_row(draws) -> None:
         for code, spine, kind in draws
     )
     populations = {code: 10.0 for code in (1001, 1003, 6001, 6003, 6005)}
-    specs = county.acs_household_surface(
-        _acs_rows(_codes(populations)), populations
-    ).specs
+    specs = _acs_surface(county, _acs_rows(_codes(populations)), populations).specs
     rows = county.acs_household_rows(households, specs)
     universe = county.household_universe(households)
     for index, spec in enumerate(specs):
@@ -569,7 +575,7 @@ def test_acs_household_rows_partition_each_state_row(draws) -> None:
         children = [
             child
             for child, other in enumerate(specs)
-            if other.metadata.get("state_county_parent_target_name") == spec.name
+            if other.metadata.get("cross_grain_parent") == spec.name
         ]
         parent = rows[[index]].toarray()[0]
         np.testing.assert_array_equal(rows[children].toarray().sum(axis=0), parent)
@@ -606,25 +612,30 @@ def _hawaii_soi(without=(15005,)):
 
 def test_kalawao_shares_a_declared_soi_cell_with_maui() -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     maui = [spec for spec in surface.specs if spec.metadata["county_fips"] == "15009"]
     assert len(maui) == 2
+    parents = {parent.name: parent.value for parent in _hawaii_parents()}
     for spec in maui:
-        assert spec.metadata["state_county_cell_members"] == "15005,15009"
-        assert "fewer than 20 returns" in spec.metadata["state_county_cell_basis"]
+        assert spec.metadata["cross_grain_members"] == "15005,15009"
         published = sum(
             population for code, population in _HAWAII.items() if code != 15005
         )
-        assert float(spec.metadata["state_county_share"]) == pytest.approx(
-            160.0 / published
-        )
-        assert float(spec.metadata["county_population"]) == 80.0 + 160.0
+        parent_value = parents[spec.metadata["cross_grain_parent"]]
+        assert spec.value / parent_value == pytest.approx(160.0 / published)
+    # The tool gives the hold-out record of the cell both counties' people.
+    records = [county.target_record(spec) for spec in maui]
+    county.attach_county_populations(
+        records, {"county": _HAWAII}, SimpleNamespace(soi_mode=county.SOI_MODE)
+    )
+    assert [record["county_population"] for record in records] == [80.0 + 160.0] * 2
     assert not [
         spec for spec in surface.specs if spec.metadata["county_fips"] == "15005"
     ]
     (merge,) = surface.receipt["combined_cells"]
     assert merge["members"] == ["15005", "15009"]
     assert merge["absent_from_soi"] == "15005"
+    assert "fewer than 20 returns" in merge["basis"]
     assert set(merge["concepts"]) == {
         "return_count|2022",
         "adjusted_gross_income|2022",
@@ -633,18 +644,15 @@ def test_kalawao_shares_a_declared_soi_cell_with_maui() -> None:
 
 
 def test_an_undeclared_absent_county_is_still_refused() -> None:
-    county = _county()
-    with pytest.raises(ValueError, match="missing=\\['15007'\\]"):
-        county.state_county_soi_surface(
+    with pytest.raises(ValueError, match="missing \\['county:15007'\\]"):
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(without=(15005, 15007)), _HAWAII
         )
-    with pytest.raises(ValueError, match="missing=\\['15005'\\]"):
-        county.state_county_soi_surface(
-            _hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells={}
-        )
+    with pytest.raises(ValueError, match="missing \\['county:15005'\\]"):
+        tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells={})
     # A host that is itself absent cannot carry the absent county.
     with pytest.raises(ValueError, match="missing"):
-        county.state_county_soi_surface(
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(without=(15005, 15009)), _HAWAII
         )
 
@@ -659,20 +667,18 @@ def test_an_undeclared_absent_county_is_still_refused() -> None:
 )
 def test_declared_combined_cells_must_be_well_formed(cells, match) -> None:
     with pytest.raises(ValueError, match=match):
-        _county().state_county_soi_surface(
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells=cells
         )
 
 
 def test_a_present_declared_county_keeps_its_own_soi_row() -> None:
-    surface = _county().state_county_soi_surface(
-        _hawaii_parents(), _hawaii_soi(without=()), _HAWAII
-    )
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(without=()), _HAWAII)
     assert surface.receipt["combined_cells"] == []
     assert {spec.metadata["county_fips"] for spec in surface.specs} == set(
         _codes(_HAWAII)
     )
-    assert "state_county_cell_members" not in surface.specs[0].metadata
+    assert "cross_grain_members" not in surface.specs[0].metadata
 
 
 @_SETTINGS
@@ -682,7 +688,7 @@ def test_a_present_declared_county_keeps_its_own_soi_row() -> None:
 )
 def test_combined_cells_partition_the_parent_row_exactly(codes, values) -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     households = _households({"county_fips": code, "state_fips": 15} for code in codes)
     parents = _hawaii_parents()
     data = np.asarray(values[: len(codes)], dtype=np.float32)
@@ -694,7 +700,7 @@ def test_combined_cells_partition_the_parent_row_exactly(codes, values) -> None:
         rows = [
             row
             for row, spec in enumerate(surface.specs)
-            if spec.metadata["state_county_parent_target_name"] == parent.name
+            if spec.metadata["cross_grain_parent"] == parent.name
         ]
         dense = children[rows].toarray()
         np.testing.assert_array_equal(
@@ -716,13 +722,13 @@ def test_combined_cells_partition_the_parent_row_exactly(codes, values) -> None:
     assert math.fsum(
         spec.value
         for spec in surface.specs
-        if spec.metadata["state_county_parent_target_name"] == parents[0].name
+        if spec.metadata["cross_grain_parent"] == parents[0].name
     ) == pytest.approx(parents[0].value)
 
 
 def test_split_rows_refuse_overlapping_member_sets() -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     specs = list(surface.specs)
     tampered = [
         spec
@@ -732,7 +738,7 @@ def test_split_rows_refuse_overlapping_member_sets() -> None:
                 **{field: getattr(spec, field) for field in spec.__dataclass_fields__},
                 "metadata": {
                     **spec.metadata,
-                    "state_county_cell_members": "15001,15005",
+                    "cross_grain_members": "15001,15005",
                 },
             }
         )
@@ -749,7 +755,6 @@ def test_split_rows_refuse_overlapping_member_sets() -> None:
 
 
 def test_any_all_return_soi_concept_with_a_broad_parent_gets_county_rows() -> None:
-    county = _county()
     parents = [
         _state_spec(),
         _state_spec("adjusted_gross_income", 1000.0),
@@ -764,7 +769,7 @@ def test_any_all_return_soi_concept_with_a_broad_parent_gets_county_rows() -> No
         row = _fact(code, "wages_and_salaries_amount", value)
         row["observed_measure"]["unit"] = "usd"
         facts.append(row)
-    surface = county.state_county_soi_surface(parents, facts, {1001: 1.0, 1003: 1.0})
+    surface = tier.soi_surface(parents, facts, {1001: 1.0, 1003: 1.0})
     wages = {
         spec.metadata["county_fips"]: spec.value
         for spec in surface.specs
@@ -1094,6 +1099,214 @@ def test_recorded_moves_reapply_to_a_fresh_frame_and_refuse_a_changed_plan(
         county.apply_support_moves(stale, moves)
 
 
+# --- SOI support (microcosm#1661) -----------------------------------------------
+
+
+def _soi_support_fixture():
+    """01001 (eight households, AGI on the ACS ones) beside 01003, whose four
+    households all store an AGI of 0, in one PUMA."""
+    cells = [(100001, 1001)] * 8 + [(100001, 1003)] * 4
+    households = _support_households(cells)
+    agi = np.where(
+        (households["county_fips"] == "01001")
+        & (households["household_spine"] == "acs_2024_1yr"),
+        25_000.0,
+        0.0,
+    )
+    populations = {1001: 80.0, 1003: 40.0}
+    overlaps = _county().puma_overlaps([100001, 100001], [1001, 1003], [80.0, 40.0])
+    return households, agi, populations, overlaps
+
+
+def test_soi_support_moves_households_with_agi_into_a_county_without_it() -> None:
+    county = _county()
+    households, agi, populations, overlaps = _soi_support_fixture()
+    assert county.counties_without_agi(households, agi, populations) == [1003]
+
+    moves, receipt = county.plan_minimum_support(
+        households, populations, overlaps, per_county=1, household_agi=agi
+    )
+
+    soi = receipt["soi_support"]
+    assert soi["needed"] == ["01003"]
+    assert soi["counties"]["01003"]["status"] == "moved"
+    assert soi["still_without_agi"] == []
+    assert len(moves) == 1
+    (move,) = moves
+    assert move["reason"] == "soi_support"
+    assert (move["from_county"], move["to_county"]) == ("01001", "01003")
+    position = households.index[households["household_id"] == move["household_id"]]
+    assert agi[position[0]] > 0
+    # The recorded moves replay as the first pass's do.
+    applied = county.apply_support_moves(households, moves)
+    assert county.counties_without_agi(applied, agi, populations) == []
+    assert receipt["moved_counties"] == ["01003"]
+
+
+def test_soi_support_keeps_each_donor_county_an_agi_household() -> None:
+    county = _county()
+    households, agi, populations, overlaps = _soi_support_fixture()
+    # 01001 keeps one household with an AGI: moving it would leave 01001
+    # without one, so nothing moves and 01003 is named.
+    only = households.index[
+        (households["county_fips"] == "01001")
+        & (households["household_spine"] == "acs_2024_1yr")
+    ][0]
+    agi = np.where(np.arange(len(agi)) == only, agi, 0.0)
+
+    moves, receipt = county.plan_minimum_support(
+        households, populations, overlaps, per_county=1, household_agi=agi
+    )
+
+    assert moves == []
+    soi = receipt["soi_support"]
+    assert soi["counties"]["01003"]["status"] == "insufficient_eligible_donors"
+    assert soi["still_without_agi"] == ["01003"]
+
+
+def _first_pass_fixture(county):
+    """01001's twelve eligible households in the one PUMA it shares with the
+    unsupported 01003, and their order in 01003's rank."""
+    households = _support_households([(100001, 1001)] * 12)
+    populations = {1001: 90.0, 1003: 10.0}
+    overlaps = county.puma_overlaps([100001, 100001], [1001, 1003], [90.0, 10.0])
+    ranked = sorted(
+        households["household_id"].tolist(),
+        key=lambda household_id: county.support_rank(
+            county.COUNTY_MIN_SUPPORT_KEY, 1003, household_id
+        ),
+    )
+    return households, populations, overlaps, ranked
+
+
+def _agi_on(households, household_ids):
+    return np.where(households["household_id"].isin(household_ids), 1_000.0, 0.0)
+
+
+def test_first_pass_keeps_the_rank_when_a_pick_has_agi() -> None:
+    county = _county()
+    households, populations, overlaps, ranked = _first_pass_fixture(county)
+    agi = _agi_on(households, [ranked[0], ranked[5]])
+
+    without, plain = county.plan_minimum_support(
+        households, populations, overlaps, per_county=3
+    )
+    moves, receipt = county.plan_minimum_support(
+        households, populations, overlaps, per_county=3, household_agi=agi
+    )
+
+    # The AGI changes nothing when one of the rank's picks has one.
+    assert [move["household_id"] for move in without] == ranked[:3]
+    assert moves == without
+    assert "soi_support" not in plain
+    first = receipt["soi_support"]["first_pass"]
+    assert first["swapped_counties"] == []
+    assert (first["movers"], first["movers_with_positive_agi"]) == (3, 1)
+    assert first["mover_share_with_positive_agi"] == pytest.approx(1 / 3, abs=1e-6)
+    assert first["puma_share_with_positive_agi"] == pytest.approx(2 / 12, abs=1e-6)
+    assert receipt["soi_support"]["needed"] == []
+
+
+def test_first_pass_swaps_its_last_pick_for_one_with_agi() -> None:
+    county = _county()
+    households, populations, overlaps, ranked = _first_pass_fixture(county)
+    agi = _agi_on(households, [ranked[5], ranked[8]])
+
+    moves, receipt = county.plan_minimum_support(
+        households, populations, overlaps, per_county=3, household_agi=agi
+    )
+
+    # None of the rank's three picks has an AGI: the first two stay, and the
+    # third gives way to the next household in rank order that has one.
+    assert [move["household_id"] for move in moves] == [
+        ranked[0],
+        ranked[1],
+        ranked[5],
+    ]
+    assert [move.get("reason") for move in moves] == [None, None, "positive_agi"]
+    soi = receipt["soi_support"]
+    first = soi["first_pass"]
+    assert first["swapped_counties"] == ["01003"]
+    assert (first["movers"], first["movers_with_positive_agi"]) == (3, 1)
+    assert first["puma_share_with_positive_agi"] == pytest.approx(2 / 12, abs=1e-6)
+    # The county has its AGI support, so the second pass has nothing to do.
+    assert soi["needed"] == [] and soi["still_without_agi"] == []
+    assert receipt["moved_counties"] == ["01003"]
+
+
+def test_first_pass_keeps_its_picks_when_no_household_with_agi_can_move() -> None:
+    county = _county()
+    households, populations, overlaps, ranked = _first_pass_fixture(county)
+    # 01001's only household with an AGI: moving it would leave 01001 without
+    # one, so neither pass can move it.
+    agi = _agi_on(households, [ranked[5]])
+
+    without, _ = county.plan_minimum_support(
+        households, populations, overlaps, per_county=3
+    )
+    moves, receipt = county.plan_minimum_support(
+        households, populations, overlaps, per_county=3, household_agi=agi
+    )
+
+    assert moves == without
+    soi = receipt["soi_support"]
+    assert soi["first_pass"]["swapped_counties"] == []
+    assert soi["first_pass"]["movers_with_positive_agi"] == 0
+    assert soi["needed"] == ["01003"]
+    assert soi["counties"]["01003"]["status"] == "insufficient_eligible_donors"
+    assert soi["still_without_agi"] == ["01003"]
+
+
+def test_check_support_refuses_a_county_without_agi_before_the_engine_pass(
+    monkeypatch, tmp_path
+) -> None:
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    county = _county()
+    households, agi, populations, overlaps = _soi_support_fixture()
+    agi = np.zeros(len(households))
+    ids = households["household_id"].to_numpy()
+    tables = {
+        "household": households,
+        "person": pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids,
+                **{f"person_{group}_id": ids for group in US_SCHEMA.group_entities},
+            }
+        ),
+    }
+    for group in US_SCHEMA.group_entities:
+        tables.setdefault(group, pd.DataFrame({f"{group}_id": ids}))
+    frame = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(ids)), WeightKind.DESIGN)},
+    )
+    monkeypatch.setattr(
+        county, "county_puma_overlaps", lambda _path, _column="county_fips": overlaps
+    )
+    args = SimpleNamespace(
+        county_column="county_fips",
+        county_min_support=1,
+        ladder=tmp_path / "ladder.npz",
+        checkpoint_dir=tmp_path,
+        allow_partial_geography=False,
+        sample_fraction=1.0,
+    )
+
+    with pytest.raises(SystemExit, match="none with a nonzero AGI"):
+        county.check_support(frame, {"county": populations}, args, household_agi=agi)
+    report = json.loads((tmp_path / county.SUPPORT_FILENAME).read_text())
+    assert report["minimum_support"]["soi_support"]["still_without_agi"] == [
+        "01001",
+        "01003",
+    ]
+    # Without the AGI the same frame passes this check (R2 then refuses the
+    # empty AGI rows after its engine pass).
+    county.check_support(frame, {"county": populations}, args)
+
+
 def test_check_support_applies_minimum_support_before_refusing(
     monkeypatch, tmp_path
 ) -> None:
@@ -1347,7 +1560,7 @@ def test_combined_soi_cell_errors_count_toward_both_member_counties() -> None:
             "name": "county_15009__returns",
             "geography_level": "county",
             "county_fips": "15009",
-            "state_county_cell_members": "15005,15009",
+            "cross_grain_members": "15005,15009",
             "value": 10.0,
             "role": "holdout",
         }
@@ -1499,9 +1712,7 @@ def test_packaged_csv_must_be_the_flattening_of_the_bound_report(tmp_path) -> No
 def test_acs_household_rows_have_their_own_state_budgets_in_the_loss() -> None:
     county = _county()
     populations = {1001: 80.0, 1003: 120.0, 6001: 50.0}
-    specs = county.acs_household_surface(
-        _acs_rows(_codes(populations)), populations
-    ).specs
+    specs = _acs_surface(county, _acs_rows(_codes(populations)), populations).specs
     mapping = county.loss_row_mapping(specs)
     assert mapping.mapping_id == "us_acs_local_county.v2"
     keys = [mapping.concept_budget_key(spec) for spec in specs]

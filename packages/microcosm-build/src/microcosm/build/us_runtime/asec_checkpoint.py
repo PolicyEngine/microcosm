@@ -27,6 +27,7 @@ from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtype
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
+from microcosm.build.us_runtime.relationship_inputs import _VALID_PERRP_CODES
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 __all__ = [
@@ -60,7 +61,11 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 3 added the PAW_TYP restoration that gates TANF enrollment; older
 # artifacts lack the gate column and must fail loudly rather than let
 # PAW_VAL-only conflation back in (microcosm#591).
-ASEC_RAW_STAGE_SCHEMA_VERSION = 3
+# Version 4 added PERRP for the Census unmarried-partner flag (microcosm#38).
+# Version 5 added PEN_VAL1, PEN_VAL2, PEN_SC1, and PEN_SC2 for the
+# public/private pension split (microcosm#1068) so mixed public+private
+# pension rows never fall back to guessing on stale checkpoints.
+ASEC_RAW_STAGE_SCHEMA_VERSION = 5
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -75,9 +80,22 @@ _RAW_STAGE_BINDING_KEYS = frozenset(
         "stage",
     }
 )
-_RAW_SOURCE_MAPPING_COLUMNS = frozenset({"ED_VAL", "LKWEEKS", "PAW_TYP"})
+_RAW_SOURCE_MAPPING_COLUMNS = frozenset(
+    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+)
 _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
-    {"ED_VAL", "LKWEEKS", "PAW_TYP", "PERIDNUM", "source_year"}
+    {
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_SC1",
+        "PEN_SC2",
+        "PEN_VAL1",
+        "PEN_VAL2",
+        "PERIDNUM",
+        "PERRP",
+        "source_year",
+    }
 )
 _RAW_SOURCE_MAPPING_KEYS = frozenset(
     {
@@ -457,6 +475,53 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             f"ASEC raw-stage checkpoint {path} PAW_TYP must be complete integers "
             "in {0, 1, 2, 3}."
         )
+    perrp = pd.to_numeric(person["PERRP"], errors="coerce").to_numpy(dtype=np.float64)
+    valid_perrp = np.isfinite(perrp) & np.isin(
+        perrp, tuple(float(code) for code in sorted(_VALID_PERRP_CODES))
+    )
+    if not valid_perrp.all():
+        raise ValueError(
+            f"ASEC raw-stage checkpoint {path} PERRP must be complete integers "
+            f"in {min(_VALID_PERRP_CODES)}..{max(_VALID_PERRP_CODES)}."
+        )
+
+    pen_vals: dict[str, np.ndarray] = {}
+    for pen_col in ("PEN_VAL1", "PEN_VAL2"):
+        pen_val = pd.to_numeric(person[pen_col], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not np.isfinite(pen_val).all() or not (pen_val >= 0.0).all():
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} {pen_col} must be complete "
+                "non-negative finite values."
+            )
+        pen_vals[pen_col] = pen_val
+
+    valid_pen_codes = tuple(float(code) for code in range(9))
+    for sc_col in ("PEN_SC1", "PEN_SC2"):
+        pen_sc = pd.to_numeric(person[sc_col], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not (np.isfinite(pen_sc) & np.isin(pen_sc, valid_pen_codes)).all():
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} {sc_col} must be complete "
+                "integers in {0, ..., 8}."
+            )
+
+    if "PNSN_VAL" in person.columns:
+        pnsn_val = pd.to_numeric(person["PNSN_VAL"], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not np.isfinite(pnsn_val).all() or not np.allclose(
+            pen_vals["PEN_VAL1"] + pen_vals["PEN_VAL2"],
+            pnsn_val,
+            rtol=0.0,
+            atol=1e-6,
+        ):
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} PEN_VAL1 + PEN_VAL2 must "
+                "equal PNSN_VAL."
+            )
 
 
 def _validate_asec_frame(

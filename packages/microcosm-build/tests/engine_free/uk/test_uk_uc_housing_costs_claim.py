@@ -306,3 +306,19 @@ def test_at_two_clones_each_clone_takes_its_units_one_clone_flag() -> None:
     assert result.frame.weights_for("household").total == pytest.approx(
         1000.0 * len(_UNITS)
     )
+
+
+@pytest.mark.parametrize("clones", (2, 15))
+def test_the_receipt_is_the_one_clone_receipt_at_any_clone_count(clones: int) -> None:
+    """Every count of benefit units is of distinct source households among
+    geographic clone 0's units, and every support band is of distinct
+    sources, so the receipt does not grow with the clone count
+    (microcosm#1815)."""
+
+    once = assign_uc_housing_costs_claim(_frame(), engine_answers=_answers()).receipt
+    many = assign_uc_housing_costs_claim(
+        _frame(clones=clones), engine_answers=_answers(list(_UNITS) * clones)
+    ).receipt
+    assert once["counted_among"] == "clone_0"
+    assert once["linked_claims"] != 0
+    assert many == once

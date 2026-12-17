@@ -175,7 +175,10 @@ The operator also refuses:
 
 - a partially bound declared bridge (unless the missing members are reviewed
   exclusions);
-- a target covered by two bridges;
+- a target that two bridges name as their lower side (it would take two
+  controls). A target may be the higher side of several bridges and the
+  lower side of one: a chain of tiers, or two child sets under one parent
+  (microcosm#1760). No UK declaration has either;
 - incompatible controls over the same legs (beyond summation-order rounding);
 - an empty or unparented leg;
 - a vanishing lower total under a nonzero control;

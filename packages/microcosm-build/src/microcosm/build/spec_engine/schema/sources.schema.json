@@ -808,6 +808,9 @@
       "rate_derivation": {
        "type": "string"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "rate_key": {
        "type": "string"
       },
@@ -951,11 +954,17 @@
       "preserve_true_anchors": {
        "type": "boolean"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "targets": {
        "type": "array",
        "items": {
         "type": "string"
        }
+      },
+      "targets_asset": {
+       "type": "string"
       },
       "variable": {
        "type": "string"
@@ -970,6 +979,141 @@
       "kind",
       "targets",
       "variable",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "anchor_column": {
+       "type": "string"
+      },
+      "base_draw": {
+       "type": "string"
+      },
+      "eligibility": {
+       "type": "string"
+      },
+      "fpl_band_output": {
+       "type": "string"
+      },
+      "fpl_bands_asset": {
+       "type": "string"
+      },
+      "fpl_column": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "prepare_aca_fpl_fill_draws"
+      },
+      "output": {
+       "type": "string"
+      },
+      "propensity_output": {
+       "type": "string"
+      },
+      "state_column": {
+       "type": "string"
+      },
+      "targets": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "base_draw",
+      "eligibility",
+      "fpl_band_output",
+      "fpl_bands_asset",
+      "fpl_column",
+      "kind",
+      "output",
+      "propensity_output",
+      "state_column",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "base_draw": {
+       "type": "string"
+      },
+      "fill_draw": {
+       "type": "string"
+      },
+      "fpg": {
+       "type": "string"
+      },
+      "fpl_band_column": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "derive_aca_price_response_inputs"
+      },
+      "magi": {
+       "type": "string"
+      },
+      "min_cell_rows": {
+       "type": "integer"
+      },
+      "off_domain_base_rate": {
+       "type": "number"
+      },
+      "off_domain_lt_100_base_rate": {
+       "type": "number"
+      },
+      "on_domain": {
+       "type": "string"
+      },
+      "ptc": {
+       "type": "string"
+      },
+      "slcsp": {
+       "type": "string"
+      },
+      "state_column": {
+       "type": "string"
+      },
+      "subsidized_anchor": {
+       "type": "string"
+      },
+      "takes_up_subsidized": {
+       "type": "string"
+      },
+      "takes_up_unsubsidized": {
+       "type": "string"
+      },
+      "unsubsidized_anchor": {
+       "type": "string"
+      },
+      "unsubsidized_weight": {
+       "type": "string"
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "base_draw",
+      "fill_draw",
+      "fpg",
+      "fpl_band_column",
+      "kind",
+      "magi",
+      "on_domain",
+      "ptc",
+      "slcsp",
+      "state_column",
+      "takes_up_subsidized",
+      "takes_up_unsubsidized",
       "weight"
      ]
     },
@@ -2194,6 +2338,91 @@
       "kind": {
        "const": "derive_ons_household_composition"
       },
+      "parent_child_conflicts": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "codes": {
+         "type": "array",
+         "minItems": 2,
+         "maxItems": 2,
+         "items": {
+          "type": "integer"
+         }
+        },
+        "minimum_age_gap": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "settles_against": {
+         "type": "array",
+         "minItems": 1,
+         "uniqueItems": true,
+         "items": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "rule": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "codes",
+        "minimum_age_gap",
+        "settles_against",
+        "rule"
+       ]
+      },
+      "grid_reverse_codes": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "type": "integer",
+          "minimum": 1
+         },
+         "reverse": {
+          "type": "integer",
+          "minimum": 1
+         }
+        },
+        "required": [
+         "code",
+         "reverse"
+        ]
+       }
+      },
+      "truncated_reverse_rule": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "vintages": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "from_person": {
+         "type": "integer",
+         "minimum": 2
+        },
+        "doubly_cut_pairs": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "vintages",
+        "from_person",
+        "doubly_cut_pairs"
+       ]
+      },
+      "blank_cells": {
+       "type": "string"
+      },
       "source_columns": {
        "type": "object",
        "additionalProperties": false,
@@ -2452,6 +2681,10 @@
       "family_role_values",
       "household_type_values",
       "reciprocity_mismatch_tolerance",
+      "grid_reverse_codes",
+      "truncated_reverse_rule",
+      "blank_cells",
+      "parent_child_conflicts",
       "documentation"
      ]
     },
@@ -2941,6 +3174,9 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "allocation_flag": {
+       "type": "string"
+      },
       "head_carry_output": {
        "type": "string"
       },
@@ -2953,45 +3189,20 @@
       "n_estimators": {
        "type": "number"
       },
-      "per_target_initial_cap": {
-       "type": "number"
-      },
       "predictors": {
        "type": "array",
        "items": {
         "type": "string"
        }
       },
-      "sample_fill_salt": {
-       "type": "string"
-      },
       "seed_from_build_config": {
        "type": "boolean"
-      },
-      "shared_sample_targets": {
-       "type": "array",
-       "items": {
-        "type": "string"
-       }
       },
       "target": {
        "type": "string"
       },
-      "target_allocation_flags": {
-       "type": "object",
-       "additionalProperties": false,
-       "properties": {
-        "real_estate_taxes": {
-         "type": "string"
-        },
-        "rent": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "real_estate_taxes",
-        "rent"
-       ]
+      "tenure_filter": {
+       "type": "string"
       },
       "training_seed_name": {
        "type": "string"
@@ -3001,17 +3212,15 @@
       }
      },
      "required": [
+      "allocation_flag",
       "head_carry_output",
       "kind",
       "max_train_samples",
       "n_estimators",
-      "per_target_initial_cap",
       "predictors",
-      "sample_fill_salt",
       "seed_from_build_config",
-      "shared_sample_targets",
       "target",
-      "target_allocation_flags",
+      "tenure_filter",
       "training_seed_name",
       "weight"
      ]
@@ -3129,6 +3338,9 @@
         "retirement_income": {
          "type": "string"
         },
+        "snap_reported": {
+         "type": "string"
+        },
         "social_security": {
          "type": "string"
         }
@@ -3146,6 +3358,7 @@
         "non_ssi_income",
         "rental_income",
         "retirement_income",
+        "snap_reported",
         "social_security"
        ]
       },
@@ -4021,6 +4234,9 @@
       "target": {
        "type": "string"
       },
+      "tenure_filter": {
+       "const": "RENTER"
+      },
       "weight": {
        "type": "string"
       }
@@ -4035,6 +4251,7 @@
       "take_up_assignment",
       "take_up_output",
       "target",
+      "tenure_filter",
       "weight"
      ]
     },
@@ -10321,6 +10538,32 @@
       "secured_debt_within": {
        "type": "string"
       },
+      "buy_to_let_split": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "fraction",
+        "of",
+        "output",
+        "undrawn_fraction"
+       ],
+       "properties": {
+        "fraction": {
+         "type": "string"
+        },
+        "of": {
+         "type": "string"
+        },
+        "output": {
+         "type": "string"
+        },
+        "undrawn_fraction": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1
+        }
+       }
+      },
       "derived_totals": {
        "type": "object",
        "minProperties": 1,
@@ -10434,6 +10677,53 @@
       },
       "declared_factor": {
        "type": "number"
+      },
+      "reason": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "declaration",
+      "pins",
+      "entities",
+      "row_year",
+      "to_year",
+      "instant",
+      "single_year"
+     ],
+     "properties": {
+      "kind": {
+       "const": "age_records_to_anchor"
+      },
+      "declaration": {
+       "type": "string"
+      },
+      "pins": {
+       "type": "string"
+      },
+      "entities": {
+       "type": "object",
+       "minProperties": 1,
+       "additionalProperties": {
+        "type": "string"
+       }
+      },
+      "row_year": {
+       "type": "string"
+      },
+      "to_year": {
+       "type": "string"
+      },
+      "instant": {
+       "type": "string"
+      },
+      "single_year": {
+       "type": "string"
       },
       "reason": {
        "type": "string"
@@ -11036,6 +11326,7 @@
       "brma",
       "rfdr",
       "council_tax",
+      "home_value",
       "rewrites"
      ],
      "properties": {
@@ -11257,6 +11548,74 @@
         }
        }
       },
+      "home_value": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "cells",
+        "cells_level",
+        "msoa_column",
+        "band_column",
+        "band_observed_column",
+        "constituency_column",
+        "knots",
+        "knots_level",
+        "regional_reference",
+        "slice_point_column",
+        "factor_denominator",
+        "rewritten_columns",
+        "rule",
+        "kept"
+       ],
+       "properties": {
+        "cells": {
+         "type": "string"
+        },
+        "cells_level": {
+         "type": "string"
+        },
+        "msoa_column": {
+         "type": "string"
+        },
+        "band_column": {
+         "type": "string"
+        },
+        "band_observed_column": {
+         "type": "string"
+        },
+        "constituency_column": {
+         "type": "string"
+        },
+        "knots": {
+         "type": "string"
+        },
+        "knots_level": {
+         "type": "string"
+        },
+        "regional_reference": {
+         "type": "string"
+        },
+        "slice_point_column": {
+         "type": "string"
+        },
+        "factor_denominator": {
+         "type": "string"
+        },
+        "rewritten_columns": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "string"
+         }
+        },
+        "rule": {
+         "type": "string"
+        },
+        "kept": {
+         "type": "string"
+        }
+       }
+      },
       "rewrites": {
        "type": "array",
        "minItems": 1,
@@ -11363,14 +11722,22 @@
       "rows",
       "rank",
       "stream",
+      "cells",
+      "cells_level",
+      "msoa_column",
+      "band_column",
+      "band_observed_column",
+      "decile_column",
       "knots",
       "knots_level",
       "constituency_column",
+      "fallback",
       "regional_reference",
       "value",
       "factor",
       "region_map",
       "rank_basis_column",
+      "slice_point_column",
       "kept",
       "method"
      ],
@@ -11402,6 +11769,24 @@
         ]
        }
       },
+      "cells": {
+       "type": "string"
+      },
+      "cells_level": {
+       "type": "string"
+      },
+      "msoa_column": {
+       "type": "string"
+      },
+      "band_column": {
+       "type": "string"
+      },
+      "band_observed_column": {
+       "type": "string"
+      },
+      "decile_column": {
+       "type": "string"
+      },
       "knots": {
        "type": "string"
       },
@@ -11409,6 +11794,9 @@
        "type": "string"
       },
       "constituency_column": {
+       "type": "string"
+      },
+      "fallback": {
        "type": "string"
       },
       "regional_reference": {
@@ -11428,6 +11816,9 @@
        }
       },
       "rank_basis_column": {
+       "type": "string"
+      },
+      "slice_point_column": {
        "type": "string"
       },
       "kept": {
@@ -12155,6 +12546,10 @@
       "candidate_order",
       "draw",
       "propensity",
+      "region_share_resource",
+      "region_share_period",
+      "region_share",
+      "sex_age_share",
       "tape_preparation",
       "tape_preparation_seed",
       "seed",
@@ -12223,6 +12618,18 @@
        "type": "string"
       },
       "propensity": {
+       "type": "string"
+      },
+      "region_share_resource": {
+       "type": "string"
+      },
+      "region_share_period": {
+       "type": "integer"
+      },
+      "region_share": {
+       "type": "string"
+      },
+      "sex_age_share": {
        "type": "string"
       },
       "tape_preparation": {
@@ -12631,6 +13038,66 @@
        "type": "string"
       },
       "annual_income": {
+       "type": "string"
+      },
+      "receipt": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "leaves",
+      "unit",
+      "share",
+      "maximum_copy_share",
+      "minimum_carrying_copies",
+      "tries",
+      "salt",
+      "rows",
+      "fallback",
+      "reason",
+      "receipt"
+     ],
+     "properties": {
+      "kind": {
+       "const": "redraw_dominant_spi_identity_draws"
+      },
+      "leaves": {
+       "type": "string"
+      },
+      "unit": {
+       "type": "string"
+      },
+      "share": {
+       "type": "string"
+      },
+      "maximum_copy_share": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "exclusiveMaximum": 1
+      },
+      "minimum_carrying_copies": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "tries": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "salt": {
+       "type": "string"
+      },
+      "rows": {
+       "type": "string"
+      },
+      "fallback": {
+       "type": "string"
+      },
+      "reason": {
        "type": "string"
       },
       "receipt": {
@@ -15978,12 +16445,11 @@
       "codes",
       "rule",
       "seed",
-      "salt",
       "n_estimators"
      ],
      "properties": {
       "kind": {
-       "const": "impute_prepayment_meter"
+       "const": "impute_lcfs_flag"
       },
       "output": {
        "type": "string"
@@ -16013,6 +16479,117 @@
         "in_sample",
         "cross_fitted"
        ]
+      },
+      "extra_predictors": {
+       "type": "object",
+       "additionalProperties": false,
+       "minProperties": 1,
+       "properties": {
+        "oldest_person_age_band": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "number"
+         }
+        }
+       }
+      },
+      "exclude_donors": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "rule",
+        "minimum_oldest_person_age",
+        "person_codes"
+       ],
+       "properties": {
+        "rule": {
+         "enum": [
+          "oldest_person_age_and_person_code_positive"
+         ]
+        },
+        "minimum_oldest_person_age": {
+         "type": "number",
+         "exclusiveMinimum": 0
+        },
+        "person_codes": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "probability_output": {
+       "type": "string"
+      }
+     },
+     "if": {
+      "required": [
+       "probability_output"
+      ]
+     },
+     "then": {
+      "not": {
+       "required": [
+        "salt"
+       ]
+      }
+     },
+     "else": {
+      "required": [
+       "salt"
+      ]
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kind",
+      "rule",
+      "probability",
+      "free_licence",
+      "required_rate_key",
+      "evasion_rate_key",
+      "owns_tv",
+      "evades",
+      "seed",
+      "salt"
+     ],
+     "properties": {
+      "kind": {
+       "const": "level_tv_licence_holding"
+      },
+      "rule": {
+       "enum": [
+        "bbc_licence_holding"
+       ]
+      },
+      "probability": {
+       "type": "string"
+      },
+      "free_licence": {
+       "type": "string"
+      },
+      "required_rate_key": {
+       "type": "string"
+      },
+      "evasion_rate_key": {
+       "type": "string"
+      },
+      "owns_tv": {
+       "type": "string"
+      },
+      "evades": {
+       "type": "string"
+      },
+      "seed": {
+       "type": "integer"
+      },
+      "salt": {
+       "type": "string"
       }
      }
     },

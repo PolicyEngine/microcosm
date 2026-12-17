@@ -32,7 +32,14 @@ from microcosm.graph import KernelContext, Node
 from microcosm.graph.canonical import canonical_json
 
 #: The scenarios, in capture order.
-SCENARIOS = ("toy", "toy_v2", "toy_profile_columns", "composed", "nz_toy")
+SCENARIOS = (
+    "toy",
+    "toy_v2",
+    "toy_profile_columns",
+    "composed",
+    "nz_toy",
+    "toy_profile_columns_v2",
+)
 
 
 def add_profile_columns(tables: dict[str, pd.DataFrame]) -> None:
@@ -232,7 +239,11 @@ def _toy(root: Path, name: str) -> dict:
         write_population_sources,
     )
 
-    edit = add_profile_columns if name == "toy_profile_columns" else None
+    edit = (
+        add_profile_columns
+        if name in {"toy_profile_columns", "toy_profile_columns_v2"}
+        else None
+    )
     sources = write_population_sources(
         root / name,
         edit_tables=edit,
@@ -240,7 +251,7 @@ def _toy(root: Path, name: str) -> dict:
     )
     params = create_params(sources)
     kernel = "transport.create@1"
-    if name == "toy_v2":
+    if name in {"toy_v2", "toy_profile_columns_v2"}:
         declaration = MultiUnitRule.from_benefit_unit(UNIT_RULE).to_dict()
         kernel = "transport.create@2"
         params = {
@@ -289,6 +300,7 @@ _BUILDERS: Mapping[str, Callable[[Path, str], dict]] = {
     "toy": _toy,
     "toy_v2": _toy,
     "toy_profile_columns": _toy,
+    "toy_profile_columns_v2": _toy,
     "composed": _composed,
     "nz_toy": _composed,
 }

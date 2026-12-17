@@ -34,6 +34,8 @@ import numpy as np
 
 __all__ = [
     "UK_LOCAL_CLONE_COUNT",
+    "UK_LOCAL_FRS_YEARS",
+    "UK_NATIONAL_FRS_YEARS",
     "UK_LOCAL_DATASET_HOUSEHOLDS",
     "UK_LOCAL_L0_SEARCH_FLOOR",
     "UK_LOCAL_MAX_WEIGHT_RATIO",
@@ -94,7 +96,18 @@ UK_LOCAL_MAX_WEIGHT_RATIO = 10.0
 #: dilutes the HMRC top-income bands, which is where the national misses
 #: remain (microcosm#1123). ``grain_equal`` and ``uniform`` stay receipted
 #: overrides; the other row-metadata rules too.
-UK_LOCAL_TARGET_WEIGHT_RULE = "nation_grain_family_equal_sqrt_count"
+#:
+#: ``nation_nested_loss_family_sized_sqrt_count`` is that rule with the SPI's
+#: national rows in their loss families, one budget per family across the
+#: national and nation_region grains, and each family's share inside a grain
+#: sized by its row count. Through the size chain on the stored problem of
+#: the K=5 pooled dense build (microcosm#1765, December 2026) it took the
+#: national rows past 25% from 10 to 0 and the local rows past 25% from 27
+#: to 15; three draws of the earlier rule gave 10-11 and 27-29. It lowered
+#: the effective sample size by 2% and the selection's lone-person share
+#: from 28.96% to 28.73%, against a census 29.58%.
+#: ``nation_grain_family_equal_sqrt_count`` stays a receipted override.
+UK_LOCAL_TARGET_WEIGHT_RULE = "nation_nested_loss_family_sized_sqrt_count"
 
 #: The grain a local row's loss share is taken in, where it is not its own.
 #: Scotland's 18 BRMA rent rows weigh inside the local-authority grain, in
@@ -128,7 +141,11 @@ def uk_weight_grains(grain_labels: Sequence[str]) -> list[str]:
 #: so the bus journeys' share fell from 1/20 to 1/21 of that grain's quarter
 #: (1.25 % to about 1.19 %). 1.15 % admits twenty-one families and refuses a
 #: twenty-second, so the next family bound at that grain comes back for a
-#: ruling.
+#: ruling. María's ruling of 2026-12-07 (microcosm#1765) makes the floors
+#: report-only: the solve's receipt records each floored family's share and
+#: whether it meets its floor, nothing is refused, and the fit gate judges
+#: the family's rows. A family's pull shows in how well its rows fit, not in
+#: its share of the loss.
 UK_LOCAL_FAMILY_LOSS_SHARE_FLOORS: Mapping[str, float] = MappingProxyType(
     {
         "domestic_energy": 0.025,
@@ -166,20 +183,47 @@ UK_LOCAL_SOLVE_EPOCHS = 2000
 #: support gain on the K=25 pool came from the size settings below, not from
 #: K. The K=15 / 150,000-household release build (microcosm#1301) re-measures
 #: it.
-UK_LOCAL_CLONE_COUNT = 15
+#:
+#: microcosm#1765 (plan decision 5; María's ruling of 8 December 2026): 5.
+#: The local line now pools three FRS years (:data:`UK_LOCAL_FRS_YEARS`),
+#: whose end-user files hold 58,087 households against 16,288 in 2024-25
+#: alone. K = round(15 x 16,288 / 58,087) = 4, the plan's default, kept the
+#: candidate count near the one K=15 gave on one year (232,348 against
+#: 244,320). But a group that grew over the three years, such as Universal
+#: Credit claimants, has fewer source households in the older years, so at
+#: K = 4 it had fewer candidate copies than at K=15 on one year (measured on
+#: the spine of the first pooled local build, B3). K = 5 gives such groups
+#: about as many copies as K=15 on one year, and every household about a
+#: fifth more candidates (290,435 against 244,320). Each source household
+#: takes fewer clones, but there are 3.6 times as many of them. The first
+#: pooled local build at K = 5 measures support and ESS.
+UK_LOCAL_CLONE_COUNT = 5
+
+#: The FRS vintages each release line pools (microcosm#1765, decision 7: the
+#: recipes name their years, so a new pin moves a release only through a
+#: reviewed edit here). The national line reads the anchor alone, at one
+#: clone. The local line pools 2022-23, 2023-24 and 2024-25 at
+#: :data:`UK_LOCAL_CLONE_COUNT`. The spine's release-candidate guard and the
+#: dense build's binding hold a release to exactly these years at its K.
+UK_NATIONAL_FRS_YEARS: tuple[str, ...] = ("2024_25",)
+UK_LOCAL_FRS_YEARS: tuple[str, ...] = ("2022_23", "2023_24", "2024_25")
 
 #: Target-weighting rules that read more row metadata than the grain
 #: (microcosm#1124): the row's target family, its geography and its value
 #: basis. They are computed in :mod:`microcosm.build.uk_runtime.target_weights`
 #: from one row-aligned carrier, and each is a declared function of that
-#: metadata, never a per-target vector. ``nation_grain_family_equal_sqrt_count``
-#: is the doctrine's rule; the others are receipted overrides, which a release
-#: candidate refuses like any rule but the default.
+#: metadata, never a per-target vector. The ``nation_nested_loss_family_*``
+#: rules also read the national row's contract target, for its loss family.
+#: ``nation_nested_loss_family_sized_sqrt_count`` is the doctrine's rule; the
+#: others are receipted overrides, which a release candidate refuses like any
+#: rule but the default.
 UK_LOCAL_ROW_METADATA_RULES = (
     "grain_family_equal",
     "grain_family_equal_sqrt_count",
     "nation_grain_family_equal",
     "nation_grain_family_equal_sqrt_count",
+    "nation_nested_loss_family_sqrt_count",
+    "nation_nested_loss_family_sized_sqrt_count",
 )
 #: The closed target-weighting vocabulary of the UK local solve.
 UK_LOCAL_TARGET_WEIGHT_RULES = ("uniform", "grain_equal", *UK_LOCAL_ROW_METADATA_RULES)
@@ -263,7 +307,7 @@ class UKLocalSolveDoctrine:
     default with the reviewed per-family floors (microcosm#1240), and
     the admissible target weightings are ``uniform``, ``grain_equal`` and the
     row-metadata rules of :data:`UK_LOCAL_ROW_METADATA_RULES`, of which
-    ``nation_grain_family_equal_sqrt_count`` is the reviewed default and the
+    ``nation_nested_loss_family_sized_sqrt_count`` is the reviewed default and the
     rest are receipted overrides. Any other
     weighting would be a new reviewed rule name here — never a per-target
     vector.

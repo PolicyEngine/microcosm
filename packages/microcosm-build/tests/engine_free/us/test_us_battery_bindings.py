@@ -1,12 +1,15 @@
 """US gate scopes and bindings over today's gates (microcosm#1585 item 11).
 
-PR 2 of 4. ``us/gates.json`` declares every US gate the four build tools
-evaluate in shadow; these tests hold the spec to today's code. Each scope is
-a closed-world share of the spec with pinned digests; every declared
-threshold equals the constant or keyword default today's gate uses; every
-declared entry is wired at a site in its tool, calling the gate its binding
-calls; and a fault injected into any gate fails it identically in today's
-code and in the battery, in the entry's own phase.
+``us/gates.json`` declares every US gate the four build tools evaluate; the
+battery decides the base builder's (PR 3b) and runs beside the other three
+tools' own gates in shadow (PR 2). These tests hold the spec to today's
+code. Each scope is a closed-world share of the spec with pinned digests;
+every declared threshold equals the constant or keyword default today's gate
+uses; every declared entry is wired at a site in its tool, a shadow site
+calling the gate its binding calls; and a fault injected into a shadowed gate
+fails it identically in today's code and in the battery, in the entry's own
+phase. The base builder's own fault injection, where the battery blocks, is
+in ``test_us_puf_support_base_gate_battery.py``.
 """
 
 from __future__ import annotations
@@ -16,11 +19,18 @@ import inspect
 import json
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord
 from microcosm.build.country_spec import load_gates_manifest
-from microcosm.build.gate_battery import DEFAULT_REGISTRY, EvidenceContext, GateStatus
+from microcosm.build.gate_battery import (
+    DEFAULT_REGISTRY,
+    EvidenceContext,
+    GateBatteryBlockedError,
+    GateStatus,
+)
 from microcosm.build.gates import UNWEIGHTED_KIND, GateResult
 from microcosm.build.us_runtime.battery_bindings import (
     FRAME,
@@ -30,6 +40,7 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_gate_registry,
     us_gate_specs,
 )
+from microcosm.build.us_runtime.gate_enforcement import USGateEnforcement
 from microcosm.build.us_runtime.gate_scopes import (
     US_GATE_SCOPES,
     check_us_gate_scopes,
@@ -45,6 +56,8 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_gate,
     shadow_value,
 )
+from microcosm.calibrate.registry import TargetRegistry, TargetSpec
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
@@ -52,6 +65,8 @@ from test_support.microcosm_build.us_gate_shadow import (
 
 #: The scopes PR 2 has declared so far, each wired in its tool.
 WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
+#: The scopes their tools still run in shadow; the battery decides us_base's.
+SHADOW_SCOPES = ("us_pool", "us_national", "us_local")
 
 #: Each scope's pinned digests. They move only when the scope's entries,
 #: parameters, phases or the manifest's policy line do. The policy line's
@@ -59,54 +74,73 @@ WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
 #: (review of #1635, round 3).
 SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_base": {
-        # Moved by the child-support channel floor (0.002 to 0.001, #1676).
+        # Moved by the child-support channel floor (0.002 to 0.001, #1676),
+        # by the relationship gate's unmarried-partner share band (#38), and
+        # by the two location entries' run conditions, waivability and notes
+        # (#1585 item 11, PR 3b).
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "778bd71d98c1161bcfcccb42f256652c9817e7a5518942edd00e6189352c6722"
+            "84e5b8f5f770e941c376aec211453106746c20804e1c75f49d78b949547e019a"
         ),
         "policy_sha256": (
-            "a88df010ae2f7a88e47717e468e6002c095ee3ffc13b003c5df90f4ee9ff1eee"
+            "c9163157cfdc2d466ef8b324b8431311191f7c71a2405936372e03e915b10351"
         ),
         "spec_fingerprint": (
-            "9522d6e80e372d467e1f7ff23a010f2f30f17ad9d8222a1767ed5e9b51c0b57f"
+            "8a3bd358f18fe0943843e693def335206ff316e3a8d81c7465c0faf815c8c2d0"
         ),
     },
     "us_pool": {
+        # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "f5e76c30e9f958690777777f2f40dd48bfc4cb804fac62f1c81518006fc3006e"
+            "3e2f3a6fa5ec5e03a228ef4fa25dfd66a69c626b6dd2c52e20ea75672e18ccbb"
         ),
         "policy_sha256": (
             "98ff80d5bbe6f7a11f3ee3f63cae5f953fc6607559de22e2f552fe3e1f06d872"
         ),
         "spec_fingerprint": (
-            "395968f4f14021d59ca902ecb2a3561da78c617231d12dd4966ae83ef1226215"
+            "716d939ae74405570918b28d53d3f3d46ca63cdb750c6a9cb7e752e44aece903"
         ),
     },
     "us_national": {
         # Moved by the SSI take-up and release-gate entries that pin the
         # thresholds they compare against (review of #1635, round 2), and by
-        # the QRF tail gate's notes, which now say it grades base weights, and
-        # by the child-support channel floor (0.002 to 0.001, #1676).
+        # the QRF tail gate's notes, which now say it grades base weights, by
+        # the child-support channel floor (0.002 to 0.001, #1676), by the
+        # relationship gate's unmarried-partner share band (#38), by the CPS
+        # educational-attainment signal gate's entry (#1356), and by the
+        # infant-support entry (#1888), which grades only the age-0 count.
+        # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the export input-mass entry, which now compares with the
+        # national line's current build on the shared rule (microcosm#2088),
+        # then by its values, structural columns and summed term (María's
+        # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "8fabd65c1ce270b2b0e2a6e591a07907dada5cb786355ba94cbf18d9f697e01d"
+            "1dec6518638f378f10b6dd77fdefca283122de94761684840383b53dfbe31d93"
         ),
         "policy_sha256": (
-            "bee124e504211d4fe2db398eaeb17e48fc7c6582e8c4ea86bfeba48ffed4d911"
+            "b35ba63fe5b4b7134e6481bfbd5e3469491846fce007637924f962df2b53794c"
         ),
         "spec_fingerprint": (
-            "a3f1a2f9fcecd3dbf8fdc07fcac418ca534619ccbafba3a3b3e38912614d6350"
+            "8bb1b25ccf51104c94461ae505d04b0f24c55dceb5cd60ca4d7214d4973ab78d"
         ),
     },
     "us_local": {
         # Moved by the entries that pin the thresholds they compare against
-        # (review of #1635, rounds 1 and 2).
+        # (review of #1635, rounds 1 and 2), then by the lane's two ESI
+        # premium entries (microcosm#454, d2283 PR 0), then by the ACA
+        # take-up stage's diagnostic entry (microcosm#1720).
+        # Moved by the policy text's rewrite (review of #2023), by the ACS
+        # SPM-unit entry (microcosm#1023), by the SNAP take-up stage's
+        # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
+        # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "e436bc1fc2ce141270e49684e43e2546881ba93969f42e0ae7092857d509ed0f"
+            "82b80fddd2eaca3030d060c899f1c9ddf15e05c59cf474d91fa56075c5bcd521"
         ),
         "policy_sha256": (
-            "8c0a58ddee2fd707ba2e45d285c197b689c11723281e7f925965ff33d65ace21"
+            "e3786f36944a87ca2275c7efb01457f5e6310001a9df3d14dc190da8d70976ea"
         ),
         "spec_fingerprint": (
-            "6b329c7dd72713c127dcd917e62aaa875e6b87f2b072c76db3724e8dace0bc08"
+            "a51dbf90992c63db660671735575f6dc5e0148f298e93078a090a7b022849fd6"
         ),
     },
 }
@@ -310,7 +344,7 @@ def _fault_cases(scope: str):
 
 @pytest.mark.parametrize(
     ("scope", "entry_id"),
-    [case for scope in WIRED_SCOPES for case in _fault_cases(scope)],
+    [case for scope in SHADOW_SCOPES for case in _fault_cases(scope)],
 )
 @pytest.mark.parametrize("fault", ["fails", "crashes"])
 def test_an_injected_fault_fails_both_verdicts_alike(
@@ -390,7 +424,7 @@ def test_an_injected_fault_fails_both_verdicts_alike(
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_base", "us_pool"])
+@pytest.mark.parametrize("scope", ["us_pool"])
 def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> None:
     shadow = _shadow(tmp_path, scope)
     tool = vars(load_us_gate_tool(scope))
@@ -408,17 +442,21 @@ def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> 
     assert shadow.differences() == ()
 
 
-@pytest.mark.parametrize("scope", ["us_base", "us_pool"])
+@pytest.mark.parametrize("scope", ["us_pool"])
 def test_the_audit_site_calls_the_shared_bindings_own_gate(scope) -> None:
     # The one binding not looked up in the tool: PR 1's shared weights_audit
     # holds the gate function itself, so the tool must call that same object.
+    # The base builder's audit site calls no gate: its battery does.
     tool = load_us_gate_tool(scope)
     assert tool.weights_audit_gate is DEFAULT_REGISTRY["weights_audit"].gate
 
 
-def test_a_declared_threshold_off_todays_constant_is_a_difference(tmp_path) -> None:
-    # The pin is live: a spec edit that today's constant does not follow is
-    # caught at the next evaluation, as a verdict difference.
+def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
+    tmp_path,
+) -> None:
+    # The pin is live: a spec edit that today's constant does not follow
+    # fails the gate closed at its next evaluation, and the base builder's
+    # battery, which decides, blocks there.
     scoped = us_scoped_gate_manifest("us_base")
     altered = replace(
         scoped,
@@ -432,24 +470,22 @@ def test_a_declared_threshold_off_todays_constant_is_a_difference(tmp_path) -> N
             for entry in scoped.gates
         ),
     )
-    report, comparison = shadow_file_paths(tmp_path, "us_base")
-    shadow = GateBatteryShadow(
+    battery = USGateEnforcement(
         altered,
         scope="us_base",
         release_id="us-base-altered",
-        report_path=report,
-        comparison_path=comparison,
+        report_path=tmp_path / "us_base.gate_battery_report.json",
         registry=_registry("us_base"),
+        release_candidate=True,
+        conditions={"block_ladder_artifact": True, "location_rule_block_v1": False},
     )
-    passing = GateResult(name="pregnancy_signal", passed=True)
-    with active_gate_shadow(shadow):
-        shadow_gate(
-            "us_base_pregnancy",
-            lambda: passing,
-            EvidenceContext(frame=object()),
-        )
-    (difference,) = shadow.differences()
-    assert "differs from today's" in difference
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        battery.gate(["us_base_pregnancy"], EvidenceContext(frame=object()))
+    assert blocked.value.blocking_gate_ids == ("us_base_pregnancy",)
+    outcome = battery.outcome("us_base_pregnancy")
+    assert outcome.status is GateStatus.FAILED
+    assert "evaluation_error" in outcome.result.details
+    assert "differs from today's" in outcome.result.failures[0]
 
 
 def test_a_blocking_district_collapse_fails_both_verdicts_on_one_line(
@@ -539,6 +575,107 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes_both_verdicts(
     assert outcome.result.failures == ()
     assert tool["_legacy_district_ess_verdict"](entry).failures == ()
     # Differences include the shadow's own errors, such as a refused result.
+    assert shadow.differences() == ()
+
+
+def _infant_frame(household_weights: list[float], *, infants: int) -> Frame:
+    """One adult per household, and one infant in each of the first ``infants``."""
+
+    ids = np.arange(1, len(household_weights) + 1, dtype="int64")
+    person = pd.concat(
+        [
+            pd.DataFrame({"person_household_id": ids, "age": 35.0}),
+            pd.DataFrame({"person_household_id": ids[:infants], "age": 0.0}),
+        ],
+        ignore_index=True,
+    )
+    person["person_id"] = np.arange(1, len(person) + 1, dtype="int64")
+    for offset, entity in enumerate(("tax_unit", "spm_unit", "family"), start=1):
+        person[f"person_{entity}_id"] = person["person_household_id"] + offset * 100_000
+    person["person_marital_unit_id"] = person["person_id"] + 400_000
+    tables = {
+        "person": person,
+        "household": pd.DataFrame({"household_id": ids}),
+        "tax_unit": pd.DataFrame({"tax_unit_id": ids + 100_000}),
+        "spm_unit": pd.DataFrame({"spm_unit_id": ids + 200_000}),
+        "family": pd.DataFrame({"family_id": ids + 300_000}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": person["person_id"].to_numpy() + 400_000}
+        ),
+    }
+    weights = Weights(
+        values=np.asarray(household_weights, dtype=np.float64),
+        kind=WeightKind.CALIBRATED,
+    )
+    return Frame(tables, US_SCHEMA, {"household": weights})
+
+
+def _age_0_target(value: float, period: int) -> TargetSpec:
+    name = f"census_pep.cy{period}.national_resident_population_age.age_0.population"
+    return TargetSpec(
+        name=name,
+        entity="household",
+        value=value,
+        measure=name,
+        period=period,
+        source="Census PEP, synthetic",
+        family="census_population",
+        metadata={
+            "materializer": "population_age",
+            "target_role": "population_age",
+            "geography_scope": "national",
+            "age_lower_bound": "0",
+            "age_upper_bound": "1",
+        },
+    )
+
+
+@pytest.mark.parametrize("period", [2023, 2024])
+def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> None:
+    # The binding maps the registry, the base frame and the period onto the
+    # gate. A mixed-year registry needs the period, and the starting ESS
+    # comes from the base frame, so the battery's verdict and details match a
+    # direct call only when every argument arrives (review of #1892, round 2).
+    tool = vars(load_us_gate_tool("us_national"))
+    shadow = _shadow(tmp_path, "us_national")
+    registry = TargetRegistry(
+        [_age_0_target(90.0, 2023), _age_0_target(100.0, 2024)], country="us"
+    )
+    export = _infant_frame([100.0], infants=1)
+    base = _infant_frame([50.0, 50.0], infants=2)
+
+    def direct() -> GateResult:
+        return tool["us_infant_support_signal_gate"](
+            export, target_registry=registry, starting_frame=base, period=period
+        )
+
+    with active_gate_shadow(shadow):
+        result = shadow_gate(
+            "us_national_infant_support",
+            direct,
+            EvidenceContext(
+                frame=export,
+                artifacts={
+                    "target_registry": registry,
+                    "base_frame": base,
+                    "period": period,
+                },
+            ),
+        )
+    expected = direct()
+    assert result.passed is (period == 2024)
+    assert (result.passed, result.failures) == (expected.passed, expected.failures)
+    assert result.details["age_0_target"]["value"] == (
+        90.0 if period == 2023 else 100.0
+    )
+    assert result.details["starting_age_0_effective_sample_size"] == 2.0
+    outcome = shadow.outcome("us_national_infant_support")
+    assert outcome is not None
+    assert outcome.status is (
+        GateStatus.PASSED if period == 2024 else GateStatus.FAILED
+    )
+    assert outcome.result.failures == expected.failures
+    assert outcome.result.details == expected.details
     assert shadow.differences() == ()
 
 

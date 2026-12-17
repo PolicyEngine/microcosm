@@ -308,7 +308,8 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     from microcosm.build.us_runtime.congressional_district_vintage import (
         CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
-        load_default_congressional_district_vintage_crosswalk,
+        load_congressional_district_vintage_crosswalk,
+        packaged_congressional_district_vintage_crosswalk_path,
     )
 
     payload = _json_package_resource(
@@ -341,7 +342,11 @@ def _congressional_district_vintage_crosswalk_provenance() -> dict[str, Any]:
 
     # This validates the supported assignment input's columns, district rosters,
     # weights, and population-conservation contract in addition to its byte pin.
-    load_default_congressional_district_vintage_crosswalk()
+    # The location draw reads the 117th crosswalk, whatever the compile's
+    # default plan.
+    load_congressional_district_vintage_crosswalk(
+        packaged_congressional_district_vintage_crosswalk_path("117th_congress")
+    )
     return {**payload, "byte_size": len(raw)}
 
 
@@ -420,16 +425,16 @@ def canonical_input_pins() -> dict[str, dict[str, int | str]]:
 
 
 def build_bundle() -> dict[str, Any]:
-    """Build settings selecting the compiler-owned legacy-v1 protocol."""
+    """Build settings selecting the compiler-owned legacy-v1.1 protocol."""
 
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
     from microcosm.build.us_runtime.multispine_pool import POOL_TIME_PERIOD
 
     return {
         "country": "us",
         "dataset_run": {"target_period": POOL_TIME_PERIOD},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
 
 
@@ -1136,9 +1141,11 @@ def build_catalogs() -> dict[str, Any]:
     }
     missing_graph_contracts = graph_physical_keys - seen
     # 133 since policyengine-us removed the PUF QRF's two tax-unit
-    # first/second_home_mortgage_interest outputs (policyengine-us#9605); 134
-    # with microcosm#776's years_since_us_entry.
-    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
+    # first/second_home_mortgage_interest outputs (policyengine-us#9605);
+    # 134 since PUF QRF splits taxable pensions into private and public
+    # leaves (microcosm#1068).
+    # The years_since_us_entry output (microcosm#776) adds one more key.
+    if len(graph_physical_keys) != 135 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1216,10 +1223,14 @@ def build_catalogs() -> dict[str, Any]:
     if not deferred <= {key.split(".", 1)[1] for key in seen}:
         raise ValueError("Deferred pool inputs are absent from the generated catalog.")
     # 179 on policyengine-us 2.145.3: four take-up inputs joined and the two
-    # tax-unit mortgage interest legs left (policyengine-us#9605); 180 with
-    # microcosm#776's years_since_us_entry.
-    if len(seen) != 180:
-        raise ValueError(f"Closed US catalog must contain 180 keys, got {len(seen)}.")
+    # tax-unit mortgage interest legs left (policyengine-us#9605); 181 adds
+    # taxable_public_pension_income and tax_exempt_public_pension_income
+    # (microcosm#1068); 182 adds takes_up_unsubsidized_aca_marketplace on
+    # policyengine-us 2.180.7 (the two new state formula-owned flags are
+    # model_simulated and never enter the pool input surface).
+    # microcosm#776 adds years_since_us_entry to the catalog.
+    if len(seen) != 183:
+        raise ValueError(f"Closed US catalog must contain 183 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

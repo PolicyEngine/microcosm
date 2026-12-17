@@ -33,7 +33,14 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import assign_us_unit_structure
 
 __all__ = [
@@ -55,6 +62,7 @@ _HOUSEHOLD_REQUIRED = (
     "NP",
     "ADJHSG",
     "TEN",
+    "BDSP",
     "RNTP",
     "GRNTP",
     "TAXAMT",
@@ -68,11 +76,19 @@ _HOUSEHOLD_STATE_COLUMNS = ("ST", "STATE")
 # availability, never as the owned count (microcosm#1022,
 # acs_local_vehicles_head_start). Neither is a transfer predictor. Like the optional person columns below, an absent column
 # stays absent and a Census blank stays missing.
-_HOUSEHOLD_OPTIONAL: tuple[str, ...] = ("FS", "VEH")
+# FBDSP is retained only as raw allocation evidence for a later bedrooms
+# donor classifier; it does not change the native BDSP mapping.
+_HOUSEHOLD_OPTIONAL: tuple[str, ...] = ("FS", "VEH", "FBDSP")
 _HOUSEHOLD_FRAME_COLUMNS = (
+    # Bedroom training uses the archive weight, before group-quarters
+    # substitutions or any pooling and sampling adjustments.
+    "WGTP",
     "NP",
     "ADJHSG",
     "TEN",
+    # 2024 PUMS data dictionary: 0..99 bedrooms (top-coded), blank for GQ.
+    # https://www2.census.gov/programs-surveys/acs/tech_docs/pums/data_dict/PUMS_Data_Dictionary_2024.pdf
+    "BDSP",
     "RNTP",
     "GRNTP",
     "TAXAMT",
@@ -106,7 +122,15 @@ _PERSON_REQUIRED = (
 # all other income (OIP), the local income pass's child-support predictor
 # (microcosm#1022, acs_local_income), and the public assistance income the
 # local lane's receipt-anchor receipt records (microcosm#1022,
-# acs_local_receipt_anchors). The employment status (ESR) the immigration
+# acs_local_receipt_anchors), and the employer-coverage and direct-purchase
+# items (HINS1, HINS2) the local lane writes has_esi and the two
+# direct-purchase flags from, with the subsidized Marketplace coverage recode
+# (HIMRKS) and its allocation flag (FHIMRKSP) that split direct purchase
+# (microcosm#1720, acs_local_coverage_anchors), and race (RAC1P) and Hispanic
+# origin (HISP), which the local overtime and car-loan stages give the donor's
+# ORG and SCF models as PRDTRACE and PRDTHSP (microcosm#1720,
+# acs_local_cps_predictors).
+# The employment status (ESR) the immigration
 # stage reads and the weeks worked (WKWN) the local lane maps natively are
 # required above, for the work-experience inputs. Older or minimal source
 # fixtures remain loadable; an absent column stays absent and a Census blank
@@ -124,6 +148,10 @@ _PERSON_OPTIONAL: tuple[str, ...] = (
     "CIT",
     "YOEP",
     "POBP",
+    "HINS1",
+    "HINS2",
+    "HIMRKS",
+    "FHIMRKSP",
     "HINS3",
     "HINS4",
     "HINS5",
@@ -134,13 +162,21 @@ _PERSON_OPTIONAL: tuple[str, ...] = (
     "MIL",
     "OIP",
     "PAP",
+    "RAC1P",
+    "HISP",
 )
-# ACS source columns whose Census name is already a different CPS ASEC field in
-# the pooled person table. ACS ``MIL`` is military service (veteran status);
-# CPS ``MIL`` is military health coverage, which the ASEC immigration stage
-# reads. Loading the ACS field under its own name would put two meanings in
-# one pooled column, so it is renamed at the read boundary.
-ACS_SOURCE_COLUMN_RENAMES: dict[str, str] = {"MIL": "ACS_MIL"}
+# ACS source columns renamed at the read boundary. ACS ``MIL`` is military
+# service (veteran status); CPS ``MIL`` is military health coverage, which the
+# ASEC immigration stage reads. Loading the ACS field under its own name would
+# put two meanings in one pooled column. ACS ``HIMRKS`` (Subsidized
+# Marketplace Coverage) and its allocation flag ``FHIMRKSP`` have no CPS
+# namesake, but they stay on the staged ACS person rows as raw source items
+# for later stages (microcosm#1720), so they carry the same ``ACS_`` prefix.
+ACS_SOURCE_COLUMN_RENAMES: dict[str, str] = {
+    "MIL": "ACS_MIL",
+    "HIMRKS": "ACS_HIMRKS",
+    "FHIMRKSP": "ACS_FHIMRKSP",
+}
 
 # Temporary aliases consumed only by microunit's dependent gross-income test.
 # ACS combined sources stay combined: INTP is placed on one gross-income
@@ -311,11 +347,19 @@ def build_acs_pums_unit_frame(
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
 ) -> tuple[Frame, dict[str, Any]]:
-    """Construct the ACS 2024 1-year US entity frame."""
+    """Construct the ACS 2024 1-year US entity frame.
+
+    The ACS carries no SPM unit id, so each household is one SPM unit (the
+    frame's documented fallback), adult roommates included. The pool lane
+    keeps that partition; the ACS local lane splits adult nonrelatives into
+    their own units afterwards
+    (:func:`~microcosm.build.us_runtime.acs_local_spm_units.
+    split_acs_adult_nonrelative_spm_units`, microcosm#1023).
+    """
 
     tables, metadata = load_acs_pums_tables(source, chunksize=chunksize)
-    household = tables["household"].copy()
-    person = tables["person"].copy()
+    household = copy_for_pandas_writes(tables["household"])
+    person = copy_for_pandas_writes(tables["person"])
 
     serial_to_id = pd.Series(
         np.arange(1, len(household) + 1, dtype=np.int64),
@@ -672,11 +716,14 @@ def _household_weights(household: pd.DataFrame, person: pd.DataFrame) -> Weights
     return Weights(raw, WeightKind.DESIGN)
 
 
+@fragmentation_warnings_silenced()
 def _attach_household_source_columns(
     frame: Frame,
     source_household: pd.DataFrame,
 ) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     aliases = [
         alias
         for alias in _MICROUNIT_INCOME_ALIASES.values()
@@ -705,14 +752,7 @@ def _attach_household_source_columns(
     for column in _HOUSEHOLD_OPTIONAL:
         if column in source:
             household[column] = source[column].to_numpy()
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def _required_integer(frame: pd.DataFrame, column: str) -> np.ndarray:

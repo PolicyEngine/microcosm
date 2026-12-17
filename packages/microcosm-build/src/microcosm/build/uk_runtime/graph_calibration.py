@@ -59,6 +59,7 @@ from .local_doctrine import (
     UK_LOCAL_SOLVE_EPOCHS,
     UK_LOCAL_TARGET_WEIGHT_RULES,
 )
+from .national_doctrine import UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
 
 SIZE_SEARCH_TYPE = ArtifactType("microcosm.uk.size-search", 1)
 SIZE_DRAW_TYPE = ArtifactType("microcosm.uk.size-draw", 1)
@@ -122,7 +123,14 @@ class UKGraphCalibrationConfig:
                 )
             if self.dataset_households is None:
                 raise ValueError(f"A {stage} L2 penalty requires a dataset size.")
-        admitted = (*UK_LOCAL_TARGET_WEIGHT_RULES, "family_equal", "loss_family_equal")
+        admitted = (
+            *UK_LOCAL_TARGET_WEIGHT_RULES,
+            *(
+                rule
+                for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+                if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+            ),
+        )
         if self.target_weight_rule not in admitted:
             raise ValueError(
                 f"Unknown target_weight_rule {self.target_weight_rule!r}; admitted: "
@@ -271,7 +279,13 @@ def _size_solve_modules() -> tuple[object, ...]:
     import microcosm.calibrate.geography_constants as geography_constants
     import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
 
-    from . import local_doctrine, local_targets, national_doctrine, target_weights
+    from . import (
+        local_doctrine,
+        local_targets,
+        loss_families,
+        national_doctrine,
+        target_weights,
+    )
 
     return (
         target_weights,
@@ -280,8 +294,9 @@ def _size_solve_modules() -> tuple[object, ...]:
         national_doctrine,
         geography_constants,
         # target_weights and national_doctrine compute every weight with the
-        # shared rules (microcosm#1729).
+        # shared rules (microcosm#1729), on the loss families the UK declares.
         calibrate_target_loss_rules,
+        loss_families,
     )
 
 
@@ -290,7 +305,9 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
 
     Every solve kernel computes through the frame it rebuilds on
     national_frame's schema, the targets' hierarchy and monetary checks in
-    microcosm.calibrate and the canonical encoding of its artifacts. The size
+    microcosm.calibrate, the compiler ``calibrate`` calls for target rows
+    stored before calibration (microcosm.calibrate.stored_rows) and the
+    canonical encoding of its artifacts. The size
     search and refit add what :func:`_size_solve_modules` names, which the
     dense solve and the other kernels sharing this hash do not compute
     through (microcosm#931). test_uk_graph derives each kernel's set.
@@ -298,6 +315,7 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
 
     import microcosm.calibrate.hierarchy as calibrate_hierarchy
     import microcosm.calibrate.monetary_binding as monetary_binding
+    import microcosm.calibrate.stored_rows as calibrate_stored_rows
     from microcosm.frame import table_copies as frame_table_copies
 
     from . import national_frame
@@ -320,6 +338,7 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
                     national_frame,
                     calibrate_hierarchy,
                     monetary_binding,
+                    calibrate_stored_rows,
                     canonical_json,
                     *modules,
                     dependencies=kernel.capabilities.dependencies,

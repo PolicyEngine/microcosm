@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import importlib.util
 import json
 from datetime import date, timedelta
@@ -50,13 +49,14 @@ def _good_candidate(tmp_path: Path) -> Path:
         "parameters": {
             "release_candidate": True,
             "epochs": 2000,
-            "n_clones": 15,
+            "n_clones": 5,
             "skip_holdout": False,
             "doctrine": {
                 "max_weight_ratio": 10.0,
-                "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+                "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
                 "solve_epochs": 2000,
-                "clone_count": 15,
+                "clone_count": 5,
+                "frs_vintages": ["2022_23", "2023_24", "2024_25"],
             },
         },
         "releasable": True,
@@ -133,17 +133,9 @@ def _good_candidate(tmp_path: Path) -> Path:
     }
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     (candidate / "microcosm_uk_2024_25_local.local_gates.json").write_text(
-        json.dumps(_signed_report())
+        json.dumps(_gate_report())
     )
     return candidate
-
-
-KEY = base64.b64encode(b"\x06" * 32).decode()
-
-
-@pytest.fixture(autouse=True)
-def _trusted_key(monkeypatch) -> None:
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", KEY)
 
 
 @pytest.fixture(autouse=True)
@@ -152,20 +144,16 @@ def _registered_supports(monkeypatch) -> None:
     patch_support_register(monkeypatch)
 
 
-def _signed_report(area_support_details: dict | None = None) -> dict:
-    """A complete schema-4 local report signed the way the battery signs.
+def _gate_report(area_support_details: dict | None = None) -> dict:
+    """A complete schema-4 local report as the battery writes it.
 
     ``area_support_details`` joins the area-support gate's details before the
-    report is signed, so a planted figure stays under a valid signature.
+    outcome digest is computed, so a planted figure stays under a valid digest.
     """
 
-    import hashlib
-    import hmac
-
-    from microcosm.build.gate_battery import _canonical_json_bytes, _canonical_sha256
+    from microcosm.build.gate_battery import _canonical_sha256
     from microcosm.data import contract as dc
 
-    key_bytes = base64.b64decode(KEY)
     gates = {}
     for entry_id in sorted(dc._UK_DENSE_GATE_ENTRY_IDS):
         blocking = entry_id in dc._UK_DENSE_RELEASE_BLOCKING_IDS
@@ -196,9 +184,6 @@ def _signed_report(area_support_details: dict | None = None) -> dict:
         "release_evidence": {},
         "evidence_sha256": {},
         "gate_outcomes_sha256": _canonical_sha256(gates),
-        "signature_algorithm": "hmac-sha256",
-        "signing_key_sha256": hashlib.sha256(key_bytes).hexdigest(),
-        "signature": None,
     }
     report = {
         "schema_version": dc._UK_GATE_BATTERY_SCHEMA_VERSION,
@@ -220,9 +205,6 @@ def _signed_report(area_support_details: dict | None = None) -> dict:
         "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
-    attestation["signature"] = hmac.new(
-        key_bytes, _canonical_json_bytes(report), hashlib.sha256
-    ).hexdigest()
     return report
 
 
@@ -232,6 +214,24 @@ def test_good_candidate_dir_passes(tmp_path: Path) -> None:
         module.check_candidate_dir(_good_candidate(tmp_path), today=date(2026, 9, 4))
         == []
     )
+
+
+def test_a_candidate_with_an_unsigned_report_passes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The local report carries no signature, and nothing asks for a key."""
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    path = candidate / "microcosm_uk_2024_25_local.local_gates.json"
+    report = json.loads(path.read_text())
+    for field in ("signature_algorithm", "signing_key_sha256", "signature"):
+        report["attestation"].pop(field, None)
+    report["attestation"]["schema_version"] = 7
+    path.write_text(json.dumps(report))
+
+    assert module.check_candidate_dir(candidate, today=date(2026, 9, 4)) == []
 
 
 def _in_force_today(candidate: Path) -> None:
@@ -336,6 +336,16 @@ def test_preflight_refuses_a_national_role_manifest(tmp_path: Path, role) -> Non
             "blocks",
         ),
         (
+            lambda m, r: m["parameters"]["doctrine"].pop("frs_vintages"),
+            "doctrine.frs_vintages = None",
+        ),
+        (
+            lambda m, r: m["parameters"]["doctrine"].__setitem__(
+                "frs_vintages", ["2024_25"]
+            ),
+            "doctrine.frs_vintages = ['2024_25']",
+        ),
+        (
             lambda m, r: m["parameters"]["doctrine"].__setitem__(
                 "max_weight_ratio", 100.0
             ),
@@ -368,7 +378,10 @@ def test_preflight_refuses_a_national_role_manifest(tmp_path: Path, role) -> Non
             ),
             "release-blocking gate",
         ),
-        (lambda m, r: r["attestation"].__setitem__("signature", "0" * 64), "signature"),
+        (
+            lambda m, r: r["attestation"].__setitem__("gate_outcomes_sha256", "0" * 64),
+            "gate_outcomes_sha256",
+        ),
     ],
 )
 def test_each_missing_flag_is_named(tmp_path: Path, mutate, needle: str) -> None:
@@ -461,7 +474,7 @@ def test_the_holdout_record_must_match_the_request(
 
 def _per_clone(
     exact: bool = True,
-    blocks: int = 15,
+    blocks: int = 5,
     *,
     mode: str = "block_weights_scaled_to_pool",
     represented_blocks: int | None = None,
@@ -482,12 +495,12 @@ def _per_clone(
         (_per_clone(), True),
         (_per_clone(exact=False), False),
         # One block per clone, so the count must be the run's K.
-        (_per_clone(blocks=5), False),
+        (_per_clone(blocks=6), False),
         ({"blocks": 15}, False),
         # A representation of another kind, or of another block count, is not
         # this resolution's, however exact it says it is.
         (_per_clone(mode="single_block"), False),
-        (_per_clone(represented_blocks=5), False),
+        (_per_clone(represented_blocks=6), False),
     ],
 )
 def test_one_engine_block_per_clone_passes_only_when_recorded_exact(
@@ -669,7 +682,7 @@ def _assignment(manifest: dict) -> dict:
         ),
         (
             lambda m: _assignment(m).__setitem__("geographic_clone_count", 7),
-            "geography.assignment.geographic_clone_count is not K = 15.",
+            "geography.assignment.geographic_clone_count is not K = 5.",
         ),
         (
             lambda m: m.pop("geography"),
@@ -683,7 +696,7 @@ def test_preflight_requires_a_release_geography_binding(
     """A release candidate's areas are its spine's (microcosm#931): the
     manifest's geography binding must be the identity-keyed atomic law, under
     a definition its digest names, on the conditioned supports the register
-    lists, at the doctrine's 15 clones. The pre-flight refuses the legacy law,
+    lists, at the doctrine's 5 clones. The pre-flight refuses the legacy law,
     another identity or digest, a pin that is not the register's or a system
     it does not list, another K and a manifest with no binding, naming the
     field and never its value."""
@@ -700,18 +713,18 @@ def test_preflight_requires_a_release_geography_binding(
 def test_preflight_holds_the_binding_and_the_run_to_one_clone_count(
     tmp_path: Path,
 ) -> None:
-    """geography.assignment.geographic_clone_count == parameters.n_clones == 15
+    """geography.assignment.geographic_clone_count == parameters.n_clones == 5
     (microcosm#931): a run at another K fails on both, and a binding whose K
     is not the run's fails on the binding."""
     candidate = _good_candidate(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(path.read_text())
-    assert _assignment(manifest)["geographic_clone_count"] == 15
+    assert _assignment(manifest)["geographic_clone_count"] == 5
     manifest["parameters"]["n_clones"] = 7
     _assignment(manifest)["geographic_clone_count"] = 7
     path.write_text(json.dumps(manifest))
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    assert "geography.assignment.geographic_clone_count is not K = 15." in failures
+    assert "geography.assignment.geographic_clone_count is not K = 5." in failures
     assert any("n_clones=7" in line for line in failures), failures
 
 
@@ -753,7 +766,7 @@ def test_preflight_reads_the_committed_support_register(
     )
 
 
-def test_env_check_names_the_missing_key_and_pins(tmp_path: Path) -> None:
+def test_env_check_names_the_mismatched_pins(tmp_path: Path) -> None:
     module = _load()
     pins = tmp_path / "pins.txt"
     spine = tmp_path / "spine.h5"
@@ -772,30 +785,52 @@ def test_env_check_names_the_missing_key_and_pins(tmp_path: Path) -> None:
     pins.write_text(
         f"spine={sha(spine)} ladder={sha(ladder)} facts={sha(ledger / 'consumer_facts.jsonl')} manifest={sha(ledger / 'manifest.json')}\n"
     )
-    good_env = {module.UK_GATE_SIGNING_KEY_ENV: base64.b64encode(b"\x07" * 32).decode()}
+    assert (
+        module.check_env(
+            pins_path=pins, spine_h5=spine, ladder_npz=ladder, ledger_dir=ledger
+        )
+        == []
+    )
+    pins.write_text("spine=deadbeef ladder=x facts=y manifest=z\n")
+    failures = module.check_env(
+        pins_path=pins, spine_h5=spine, ladder_npz=ladder, ledger_dir=ledger
+    )
+    assert any("digest mismatch" in f for f in failures)
+
+
+def test_env_check_needs_no_signing_key(tmp_path: Path, monkeypatch) -> None:
+    """The local report is tied to the build by SHA-256, so no key is read."""
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    module = _load()
+    spine = tmp_path / "spine.h5"
+    spine.write_bytes(b"s")
+    ladder = tmp_path / "ladder.npz"
+    ladder.write_bytes(b"l")
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "consumer_facts.jsonl").write_text("{}\n")
+    (ledger / "manifest.json").write_text("{}")
+    import hashlib
+
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    pins = tmp_path / "pins.txt"
+    pins.write_text(
+        f"spine={sha(spine)} ladder={sha(ladder)} "
+        f"facts={sha(ledger / 'consumer_facts.jsonl')} "
+        f"manifest={sha(ledger / 'manifest.json')}\n"
+    )
     assert (
         module.check_env(
             pins_path=pins,
             spine_h5=spine,
             ladder_npz=ladder,
             ledger_dir=ledger,
-            environ=good_env,
         )
         == []
     )
-    failures = module.check_env(
-        pins_path=pins, spine_h5=spine, ladder_npz=ladder, ledger_dir=ledger, environ={}
-    )
-    assert any(module.UK_GATE_SIGNING_KEY_ENV in f for f in failures)
-    pins.write_text("spine=deadbeef ladder=x facts=y manifest=z\n")
-    failures = module.check_env(
-        pins_path=pins,
-        spine_h5=spine,
-        ladder_npz=ladder,
-        ledger_dir=ledger,
-        environ=good_env,
-    )
-    assert any("digest mismatch" in f for f in failures)
 
 
 def test_preflight_does_not_infer_tenure_success_from_ladder_uprating(tmp_path):
@@ -829,9 +864,9 @@ def test_graph_built_manifest_passes_the_candidate_preflight(
 ) -> None:
     """The graph driver's projected manifest is the schema the pre-flight reads.
 
-    The build signs its own local battery report under the posture's
+    The build writes its own local battery report under the posture's
     ``*.local_gates.json`` name, bound to its Logbook attempt; nothing is
-    signed by hand.
+    written by hand.
     """
 
     pytest.importorskip("tables")

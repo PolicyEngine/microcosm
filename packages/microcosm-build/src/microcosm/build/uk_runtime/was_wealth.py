@@ -39,7 +39,10 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+from microcosm.build.uk_runtime.property_localisation import (
+    RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
+)
 from microcosm.build.uk_runtime.qrf_gates import (
     UK_DEFAULT_GATE_CALIBRATION,
     UK_GATE_OUTCOMES_EVIDENCE,
@@ -229,18 +232,38 @@ UK_WAS_PROPERTY_SECURED_DEBT: Mapping[str, str] = MappingProxyType(
     }
 )
 UK_WAS_SECURED_DEBT_WITHIN = UK_WAS_OTHER_MORTGAGE_COLUMN
+#: The buy-to-let part of other residential property (microcosm#1521): WAS
+#: buy-to-let property (DVBltValR8_sum) inside
+#: ``other_residential_property_value``, which also holds the houses other
+#: than the main residence (DVHseValR8_sum), second homes among them. The
+#: chain draws the buy-to-let fraction of the total last, from the donors
+#: holding other residential property, so no earlier draw moves; the part is
+#: written on the final total, so it is never above it, and the regional
+#: property uprating scales the two together.
+UK_WAS_BUY_TO_LET_COLUMN = "buy_to_let_property_value"
+UK_WAS_BUY_TO_LET_FRACTION_COLUMN = "buy_to_let_property_fraction"
+UK_WAS_BUY_TO_LET_OF_COLUMN = "other_residential_property_value"
+#: The fraction a household takes where the chain drew none but the final
+#: total is positive (a support clip that lifted a zero total, which a donor
+#: with any household holding no other residential property rules out): none
+#: of it is buy-to-let, so the part never holds property the chain did not
+#: draw as let. The receipt counts such rows.
+UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION = 0.0
 #: The draws appended after consumer debt, each from the donors (and for the
 #: recipients) holding the column it names, in chain order.
 UK_WAS_HOLDER_STRATA: Mapping[str, str] = MappingProxyType(
     {
         UK_WAS_DIRECT_SHARE_FRACTION_COLUMN: "corporate_wealth_excl_isa",
         **UK_WAS_PROPERTY_SECURED_DEBT,
+        UK_WAS_BUY_TO_LET_FRACTION_COLUMN: UK_WAS_BUY_TO_LET_OF_COLUMN,
     }
 )
-#: The appended outputs: the share split and the secured debts.
+#: The appended outputs: the share split, the secured debts and the
+#: buy-to-let part.
 UK_WAS_APPENDED_OUTPUT_COLUMNS = (
     *UK_WAS_SHARE_SPLIT_COLUMNS,
     *UK_WAS_PROPERTY_SECURED_DEBT,
+    UK_WAS_BUY_TO_LET_COLUMN,
 )
 UK_WAS_WEALTH_OUTPUT_COLUMNS = (
     "owned_land",
@@ -265,8 +288,8 @@ UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS = tuple(
     for column in UK_WAS_WEALTH_OUTPUT_COLUMNS
     if column != "student_loan_balance"
 )
-#: Every column the stage emits: the chain's outputs, then the appended split
-#: and debts (all household columns, all nonnegative).
+#: Every column the stage emits: the chain's outputs, then the appended split,
+#: debts and buy-to-let part (all household columns, all nonnegative).
 UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS = (
     *UK_WAS_WEALTH_OUTPUT_COLUMNS,
     *UK_WAS_APPENDED_OUTPUT_COLUMNS,
@@ -279,16 +302,24 @@ UK_WAS_WEALTH_NONNEGATIVE_OUTPUT_COLUMNS = tuple(
 
 
 def _with_rank_basis(columns: tuple[str, ...]) -> tuple[str, ...]:
-    """``columns`` with the kept draw after the main residence it draws."""
+    """``columns`` with the kept draw, then the kept slice point, after the
+    main residence they belong to."""
 
     after = columns.index("main_residence_value") + 1
-    return (*columns[:after], RANK_BASIS_COLUMN, *columns[after:])
+    return (
+        *columns[:after],
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+        *columns[after:],
+    )
 
 
 #: Every column a stage that declares the area home values emits, and the
 #: nonnegative ones: the chain's, with the segment-2 draw the step keeps after
 #: the main residence it is the draw of, which the regional property uprating
-#: divides by and the release boundary drops (``area_home_values``,
+#: divides by, and the point each owner read its constituency's knots at,
+#: which a moved high-value support copy reads its home at again
+#: (microcosm#1815). The release boundary drops both (``area_home_values``,
 #: microcosm#931). The packaged stage declares them.
 UK_WAS_WEALTH_LOCALISED_OUTPUT_COLUMNS = _with_rank_basis(
     UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS
@@ -406,6 +437,7 @@ _RAW_TO_CLEAN = {
     # Houses other than the main residence and buy-to-let property together
     # are the engine's other residential property; the buy-to-let value sat
     # in the undrawn other-property remainder (uk-data#501, microcosm#1095).
+    # The stage also writes the buy-to-let part on its own (microcosm#1521).
     "DVHseValR8_sum": "other_houses_value",
     "DVBltValR8_sum": "buy_to_let_property_value",
     "DVBlDValR8_sum": "non_residential_property_value",
@@ -556,10 +588,20 @@ class UKWASWealthStageTransform:
         household_draws, appended_rows = write_share_split_and_secured_debt(
             clip_result.clipped
         )
+        # The chain drew the buy-to-let fraction for the holders of its own
+        # draw of the total, before the cap and the clip (microcosm#1521).
+        household_draws, buy_to_let_rows = write_buy_to_let_split(
+            household_draws,
+            drawn=pd.to_numeric(
+                imputation.draws[UK_WAS_BUY_TO_LET_OF_COLUMN], errors="coerce"
+            ).to_numpy()
+            > 0.0,
+        )
         identities = {
             **wealth_identity_violations(household_draws),
             **capped_rows,
             **appended_rows,
+            **buy_to_let_rows,
         }
         household_draws["num_vehicles"] = (
             np.rint(household_draws["num_vehicles"]).clip(lower=0).astype("int64")
@@ -695,6 +737,13 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
         cleaned[UK_WAS_DIRECT_SHARES_COLUMN]
         / cleaned["corporate_wealth_excl_isa"].where(holders, 1.0)
     ).where(holders, 0.0)
+    # The buy-to-let fraction of other residential property, which the chain
+    # draws last for its holders (microcosm#1521).
+    residential = cleaned[UK_WAS_BUY_TO_LET_OF_COLUMN] > 0.0
+    cleaned[UK_WAS_BUY_TO_LET_FRACTION_COLUMN] = (
+        cleaned[UK_WAS_BUY_TO_LET_COLUMN]
+        / cleaned[UK_WAS_BUY_TO_LET_OF_COLUMN].where(residential, 1.0)
+    ).where(residential, 0.0)
     cleaned["other_residential_property_secured_debt"] = (
         cleaned["other_houses_secured_debt"] + cleaned["buy_to_let_secured_debt"]
     )
@@ -706,6 +755,10 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
             "uk_shares",
             "emp_shares_options",
             "unit_investment_trusts",
+            # The two parts of other residential property, so that the
+            # buy-to-let fraction lies in [0, 1] (microcosm#1521).
+            "other_houses_value",
+            UK_WAS_BUY_TO_LET_COLUMN,
             "other_houses_secured_debt",
             "buy_to_let_secured_debt",
             "non_residential_property_secured_debt",
@@ -774,6 +827,7 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
             *UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS,
             "student_loan_balance",
             UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,
+            UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
             *UK_WAS_APPENDED_OUTPUT_COLUMNS,
         ]
     ]
@@ -959,10 +1013,12 @@ class UKWASWealthImputationResult:
 #: stratum); 7 the mortgages on other property; 8 consumer debt; then, each
 #: from the holders of its column (``UK_WAS_HOLDER_STRATA``), 9 the directly
 #: held fraction of the non-ISA share-like total, 10 the debt secured on other
-#: residential property and 11 on non-residential property. Totals are
+#: residential property, 11 on non-residential property and 12 the buy-to-let
+#: fraction of other residential property (microcosm#1521). Totals are
 #: derived between segments from the components drawn so far. The appended
-#: segments come last, so the first eight draw as they did before them.
-UK_WAS_CHAIN_SEGMENTS = 11
+#: segments come last, so the first eight draw as they did before them, and
+#: the twelfth leaves the first eleven as they were.
+UK_WAS_CHAIN_SEGMENTS = 12
 
 
 def was_wealth_segment_seeds(
@@ -1024,7 +1080,7 @@ def impute_was_wealth(
     ``main_residence_localiser``, where given, is called with segment 2's
     draw of ``main_residence_value`` in recipient row order, after segment 2
     and before segment 3 (the area home values, microcosm#931): segments 3 to
-    11 condition on the values it returns, the draw is kept as
+    12 condition on the values it returns, the draw is kept as
     ``main_residence_value_rank_basis`` and the result carries what it
     returned. Segments 1 and 2 draw bit for bit as without it. Without one,
     the chain is as before.
@@ -1174,6 +1230,7 @@ def impute_was_wealth(
                 "in recipient row order."
             )
         raw[RANK_BASIS_COLUMN] = drawn
+        raw[SLICE_POINT_COLUMN] = np.asarray(localisation.slice_point, dtype=float)
         raw["main_residence_value"] = np.asarray(localisation.value, dtype=float)
     if segments == 2:
         return _partial_result(raw, fit_records, segment_seeds, outcomes, localisation)
@@ -1301,6 +1358,17 @@ def impute_was_wealth(
         (non_residential,),
         holders=UK_WAS_HOLDER_STRATA[non_residential],
     )
+    if segments == 11:
+        return _partial_result(raw, fit_records, segment_seeds, outcomes, localisation)
+    # The buy-to-let fraction of other residential property (microcosm#1521),
+    # last so that no earlier draw moves: from the holders of other
+    # residential property, conditioned on everything the chain drew.
+    recipient_encoded[non_residential] = raw[non_residential]
+    run_segment(
+        (*debt_predictors, residential, non_residential),
+        (UK_WAS_BUY_TO_LET_FRACTION_COLUMN,),
+        holders=UK_WAS_HOLDER_STRATA[UK_WAS_BUY_TO_LET_FRACTION_COLUMN],
+    )
     return UKWASWealthImputationResult(
         draws=raw.loc[
             :,
@@ -1308,7 +1376,11 @@ def impute_was_wealth(
                 *UK_WAS_WEALTH_OUTPUT_COLUMNS,
                 *UK_WAS_DRAWN_ONLY_COLUMNS,
                 *UK_WAS_APPENDED_DRAWN_COLUMNS,
-                *((RANK_BASIS_COLUMN,) if localisation is not None else ()),
+                *(
+                    (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN)
+                    if localisation is not None
+                    else ()
+                ),
             ),
         ],
         fit_weight_records=tuple(fit_records),
@@ -1353,6 +1425,7 @@ def _partial_result(
             *UK_WAS_DRAWN_ONLY_COLUMNS,
             *UK_WAS_APPENDED_DRAWN_COLUMNS,
             RANK_BASIS_COLUMN,
+            SLICE_POINT_COLUMN,
         )
         if column in raw
     ]
@@ -1548,6 +1621,13 @@ def wealth_identity_violations(table: pd.DataFrame) -> dict[str, int]:
                 > tolerance
             )
         violations["secured_debt_violation_rows"] = int(off.sum())
+    if {UK_WAS_BUY_TO_LET_COLUMN, UK_WAS_BUY_TO_LET_OF_COLUMN} <= set(table.columns):
+        # The buy-to-let part lies in [0, other residential property], exactly:
+        # it is written as a fraction of it (microcosm#1521).
+        part = table[UK_WAS_BUY_TO_LET_COLUMN]
+        violations["buy_to_let_violation_rows"] = int(
+            ((part < 0.0) | (part > table[UK_WAS_BUY_TO_LET_OF_COLUMN])).sum()
+        )
     return violations
 
 
@@ -1598,6 +1678,44 @@ def write_share_split_and_secured_debt(
         "secured_debt_zeroed_without_asset_rows": zeroed,
         f"secured_debt_scaled_to_{UK_WAS_SECURED_DEBT_WITHIN}_rows": int(above.sum()),
     }
+
+
+def write_buy_to_let_split(
+    draws: pd.DataFrame,
+    *,
+    drawn: np.ndarray,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Write the buy-to-let part of other residential property on the final draws.
+
+    The part is the drawn buy-to-let fraction, clipped to [0, 1], of the final
+    ``other_residential_property_value`` floored at zero, so it is never below
+    zero or above the total (microcosm#1521). ``drawn`` marks, in row order,
+    the households the chain drew the fraction for: those holding other
+    residential property in its own draw, before the donor-range cap and the
+    support clip. A household outside them whose final total is positive takes
+    ``UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION``. Run after the cap and the clip,
+    which may move the total. Returns the draws with the part and the rows the
+    undrawn rule touched.
+    """
+
+    held = np.asarray(drawn, dtype=bool)
+    if held.shape != (len(draws),):
+        raise ValueError(
+            "The buy-to-let draw marks name every household once, in row order."
+        )
+    out = draws.copy()
+    held_rows = pd.Series(held, index=out.index)
+    total = pd.to_numeric(out[UK_WAS_BUY_TO_LET_OF_COLUMN], errors="coerce").clip(
+        lower=0.0
+    )
+    fraction = (
+        pd.to_numeric(out[UK_WAS_BUY_TO_LET_FRACTION_COLUMN], errors="coerce")
+        .where(held_rows, UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION)
+        .clip(0.0, 1.0)
+    )
+    undrawn = (total > 0.0) & ~held_rows
+    out[UK_WAS_BUY_TO_LET_COLUMN] = fraction * total
+    return out, {"buy_to_let_undrawn_fraction_rows": int(undrawn.sum())}
 
 
 def encode_qrf_predictor_pair(
@@ -1984,6 +2102,7 @@ def _assert_chain_declaration(stage: SourceStageSpec) -> None:
         },
         "share_split": dict(operation.parameters.get("share_split", {})),
         "secured_debt_within": operation.parameters.get("secured_debt_within"),
+        "buy_to_let_split": dict(operation.parameters.get("buy_to_let_split", {})),
     }
     runtime_appended = {
         "holder_strata": dict(UK_WAS_HOLDER_STRATA),
@@ -1993,6 +2112,12 @@ def _assert_chain_declaration(stage: SourceStageSpec) -> None:
             "undrawn_fraction": UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
         },
         "secured_debt_within": UK_WAS_SECURED_DEBT_WITHIN,
+        "buy_to_let_split": {
+            "fraction": UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+            "of": UK_WAS_BUY_TO_LET_OF_COLUMN,
+            "output": UK_WAS_BUY_TO_LET_COLUMN,
+            "undrawn_fraction": UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
+        },
     }
     if appended != runtime_appended:
         raise ValueError(

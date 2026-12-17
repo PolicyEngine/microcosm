@@ -1,7 +1,6 @@
 """The canonical CLI restores declared files and preserves failure/scope semantics."""
 
 # ruff: noqa: F403, F405
-import base64
 import gc
 import os
 import shutil
@@ -18,6 +17,10 @@ from microcosm.build.uk_runtime.geographic_expand import (
     GEOGRAPHIC_EXPAND_STAGE_NAME,
     UK_GEOGRAPHIC_CLONES,
     geographic_expand_operation_parameters,
+)
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_TARGET_WEIGHT_RULES
+from microcosm.build.uk_runtime.national_doctrine import (
+    UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
 )
 from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_full_build_cli import *
@@ -72,6 +75,21 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
         assert str(refused.value) == (
             f"--release-role national refuses the dense role's arguments: {flag}"
         )
+
+
+def test_the_household_land_leave_is_dense_only(tmp_path):
+    """Only the dense line composes the household land leaf, so only its
+    requests take the leave to build without it (microcosm#1521): the dense
+    role accepts --allow-no-household-land, and the national role refuses it
+    by name."""
+    cli.validate_cli_args(arguments(tmp_path, "--allow-no-household-land"))
+    national = cli.parse_args(_national_argv(tmp_path, "--allow-no-household-land"))
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(national)
+    assert str(refused.value) == (
+        "--release-role national refuses the dense role's arguments: "
+        "--allow-no-household-land"
+    )
 
 
 def test_the_constituency_vintage_flag_is_gone(tmp_path, capsys):
@@ -163,7 +181,6 @@ def test_a_release_candidate_takes_its_clone_count_and_areas_from_the_spine(
     count at validation, on either route: the spine's geography binding and K
     are its, read at preparation (microcosm#931); its other release refusals
     are unchanged."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     release = _route_arguments(route, tmp_path, "--release-candidate")
     assert release.n_clones is None
     cli.validate_cli_args(release)
@@ -179,7 +196,7 @@ def test_a_release_candidate_takes_its_clone_count_and_areas_from_the_spine(
 def test_a_seven_clone_spine_writes_its_clone_count(tmp_path, monkeypatch):
     """The run's K is its spine's (microcosm#931): on a stand-in spine of seven
     clones, with no --n-clones asserted, the manifest records seven, in its
-    parameters and beside its geography binding, not the doctrine's 15."""
+    parameters and beside its geography binding, not the doctrine's 4."""
     pytest.importorskip("tables")
     arguments(tmp_path)  # writes the stand-ins the prepared build pins
     status, out = run_dense_main(
@@ -259,11 +276,11 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
         posture.epochs,
         posture.learning_rate,
     )
-    assert (posture.clone_count, args.epochs, args.learning_rate) == (15, 2000, 0.15)
+    assert (posture.clone_count, args.epochs, args.learning_rate) == (5, 2000, 0.15)
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert args.sample_seed == 578
     # Staging run files are committed at the run's start, result files and
     # end, so there is no upload interval.
@@ -275,16 +292,23 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     assert explicit._explicit_arguments == frozenset({"epochs", "n_clones"})
 
 
+#: The national role's rules that the dense role does not admit.
+_NATIONAL_ONLY_RULES = tuple(
+    rule
+    for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+    if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+)
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
         (["--reference-h5", "reference.h5"], "--reference-h5"),
-        (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
-        (
-            ["--target-weight-rule", "loss_family_equal"],
-            "--target-weight-rule loss_family_equal",
+        *(
+            (["--target-weight-rule", rule], f"--target-weight-rule {rule}")
+            for rule in _NATIONAL_ONLY_RULES
         ),
     ],
 )
@@ -441,7 +465,6 @@ def test_national_role_is_validated_then_built_through_the_graph(tmp_path, monke
     attempt id, the Hub pre-flight, the Logbook and the staging telemetry
     live in the driver's national envelope.
     """
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     national = cli.parse_args(argv)
     assert national._posture is cli.uk_rowwise_posture("national")
@@ -1501,15 +1524,12 @@ def test_the_kept_pool_is_the_version_the_declared_size_search_reads(tmp_path):
     assert set(kept) <= set(numerical.versions.values())
 
 
-def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
-    tmp_path, monkeypatch
-):
-    """The six local outcomes of the graph's terminal document become a signed
-    battery report bound to the attempt, which the dense contract verifies."""
+def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
+    """The six local outcomes of the graph's terminal document become a
+    battery report bound to the attempt, which the dense contract accepts."""
     from microcosm.build.uk_runtime.graph_national import replay_uk_dense_gate_battery
     from microcosm.data.contract import _check_uk_dense_gate_report
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     document = json.loads(gate_payload("terminal", release_candidate=True))
     path = tmp_path / f"{STEM}.local_gates.json"
     report = replay_uk_dense_gate_battery(
@@ -1521,7 +1541,7 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
     assert json.loads(path.read_text()) == report
     assert set(report["gates"]) == set(UK_LOCAL_GATE_SCOPE)
     assert report["posture"] == "local_candidate"
-    assert report["shippable"] is True and "signing_error" not in report["attestation"]
+    assert report["shippable"] is True
     failures: list[str] = []
     _check_uk_dense_gate_report(
         report, failures=failures, attempt_id="uk-local-candidate-f100-s0-test"
@@ -1537,17 +1557,19 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
         )
 
 
-def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
+def test_the_dense_gate_replay_needs_no_key_and_an_unbound_one_never_ships(
     tmp_path, monkeypatch
 ):
+    """The local report carries no signature; only the attempt binding decides
+    whether a release candidate's report may ship."""
     from microcosm.build.uk_runtime.graph_national import (
         UK_DENSE_UNBOUND_RELEASE_ID,
         replay_uk_dense_gate_battery,
     )
     from microcosm.data.contract import _check_uk_dense_gate_report
 
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
     document = json.loads(gate_payload("terminal", release_candidate=True))
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     unbound = replay_uk_dense_gate_battery(
         document,
         report_path=tmp_path / "unbound.local_gates.json",
@@ -1555,23 +1577,38 @@ def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
         release_candidate=True,
     )
     assert unbound["release_id"] == UK_DENSE_UNBOUND_RELEASE_ID
-    assert unbound["attestation"]["signature"] is None
-    assert "No Logbook attempt" in unbound["attestation"]["signing_error"]
     assert unbound["shippable"] is False
-    monkeypatch.delenv(SIGNING_KEY_ENV)
-    keyless = replay_uk_dense_gate_battery(
+    bound = replay_uk_dense_gate_battery(
         document,
-        report_path=tmp_path / "keyless.local_gates.json",
+        report_path=tmp_path / "bound.local_gates.json",
         release_id="uk-local-candidate-f100-s0-test",
         release_candidate=True,
     )
-    assert keyless["attestation"]["signature"] is None
-    assert SIGNING_KEY_ENV in keyless["attestation"]["signing_error"]
-    assert keyless["shippable"] is False and keyless["posture"] == "local_candidate"
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
+    signature_fields = {"signature", "signing_key_sha256", "signing_error"}
+    assert not signature_fields & set(bound["attestation"])
+    assert bound["shippable"] is True and bound["posture"] == "local_candidate"
     failures: list[str] = []
-    _check_uk_dense_gate_report(keyless, failures=failures)
-    assert any("signing error" in line for line in failures)
+    _check_uk_dense_gate_report(bound, failures=failures)
+    assert failures == []
+
+
+def test_the_build_records_whether_it_wrote_the_local_report():
+    assert cli._local_gate_report_state(None) == "not_written"
+    assert cli._local_gate_report_state({"attestation": {}}) == "written"
+
+
+def test_a_release_candidate_needs_no_signing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
+    try:
+        cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
+    except ValueError as error:
+        pytest.fail(f"a release candidate asked for a signing key: {error}")
+
+
+def test_the_national_role_checks_no_signing_key():
+    from microcosm.build.uk_runtime import national_role
+
+    assert not hasattr(national_role, "require_signing_key")
 
 
 def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
@@ -1598,18 +1635,8 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     assert not path.exists()
 
 
-def test_a_release_candidate_needs_the_signing_key_and_local_targets(
-    tmp_path, monkeypatch
-):
-    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
-    release = arguments(tmp_path, "--release-candidate")
-    with pytest.raises(ValueError, match="needs the UK gate signing key"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, base64.b64encode(b"\x05" * 16).decode())
-    with pytest.raises(ValueError, match="exactly 32 bytes"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
-    cli.validate_cli_args(release)
+def test_a_release_candidate_needs_local_targets(tmp_path):
+    cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
     with pytest.raises(ValueError, match="--target-geographies without"):
         cli.validate_cli_args(
             arguments(
@@ -1671,16 +1698,23 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
         == cli.UK_ROWWISE_DENSE_POSTURE.doctrine_bounds()
     )
     assert (manifest["parameters"]["n_clones"], manifest["parameters"]["epochs"]) == (
-        15,
+        5,
         2000,
     )
+    # The doctrine block names the local line's pooled FRS years
+    # (microcosm#1765).
+    assert manifest["parameters"]["doctrine"]["frs_vintages"] == [
+        "2022_23",
+        "2023_24",
+        "2024_25",
+    ]
     # The pool's clone count, sampling and areas are the spine's
     # (microcosm#931): the manifest reads them from the request's spine
     # binding, and its ladder gate from the export descriptor.
     spine = build.bindings["spine"]
     assert manifest["sampling"] == spine["sampling"]
     assert manifest["identity"]["sampling"] == spine["sampling"]
-    assert manifest["geography"]["assignment"] == synthetic_geography_binding(15)
+    assert manifest["geography"]["assignment"] == synthetic_geography_binding(5)
     assert manifest["geography"]["ladder_gate"]["phase"] == "post_calibration"
     assert manifest["geography"]["ladder_gate"]["passed"] is True
     assert manifest["gate"] == manifest["geography"]["ladder_gate"]
@@ -1821,7 +1855,6 @@ def test_release_candidate_holdout_is_opt_in(tmp_path, monkeypatch):
     records that it was not requested; --rotated-holdout runs it."""
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     release = arguments(tmp_path, "--release-candidate")
     cli.validate_cli_args(release)
     assert release.skip_holdout is True
@@ -2073,7 +2106,7 @@ def test_main_runs_the_logbook_envelope_around_a_dense_build(tmp_path, monkeypat
     assert row.disposition == "iterating"
     assert row.artifact_location.endswith(f"{STEM}.h5")
     assert "published" in row.phases_reached
-    # The six local gates resolve in the signed local report; every other
+    # The six local gates resolve in the local report; every other
     # gate in the graph's full document, by its outcome position.
     assert row.gate_verdicts and all(
         item["verdict"] == "passed" for item in row.gate_verdicts.values()
@@ -3899,7 +3932,6 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
     one: the seam's terminal-disposition contract, kept by the driver (the
     failure sidecar names the interrupt, the row says ``discarded``, the
     interrupt propagates)."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     monkeypatch.setattr(cli, "preflight_staged_dataset", lambda args: None)
     monkeypatch.setattr(
@@ -3914,10 +3946,16 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
     monkeypatch.setattr(cli, "execute_national_build", interrupted)
     with pytest.raises(KeyboardInterrupt):
         cli.main(argv)
+    # The failure files are in the build folder's build/, beside the files
+    # the build would have written there.
     out = tmp_path / "out"
-    failure = json.loads((out / "failure.json").read_text())
+    files = out / "build"
+    assert (files / "failure.json").is_file()
+    assert not (out / "failure.json").exists()
+    failure = json.loads((files / "failure.json").read_text())
     assert failure["error_type"] == "KeyboardInterrupt"
-    rows = load_spool_rows(out / "logbook-spool")
+    assert (files / "logbook-spool").is_dir()
+    rows = load_spool_rows(files / "logbook-spool")
     assert [row.disposition for row in rows] == ["discarded"]
     assert rows[0].pipeline == "uk-frs-calibration"
 
@@ -3967,7 +4005,6 @@ def test_dense_validation_result_matches_emitted_run_status(
 def test_build_lifecycle_handles_returned_errors_and_exceptions(
     tmp_path, monkeypatch, fake_telemetry_emitters, role, outcome
 ):
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     args = (
         arguments(tmp_path)
         if role == "dense"
@@ -4294,7 +4331,6 @@ def test_a_sigterm_during_the_national_build_records_a_discarded_row(
     tmp_path, monkeypatch
 ):
     """The national line routes a SIGTERM through its interrupt arm too."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     monkeypatch.setattr(cli, "preflight_staged_dataset", lambda args: None)
     monkeypatch.setattr(
@@ -4311,11 +4347,13 @@ def test_a_sigterm_during_the_national_build_records_a_discarded_row(
     with pytest.raises(SystemExit) as raised:
         cli.main(argv)
     assert raised.value.code == 143
-    out = tmp_path / "out"
-    assert json.loads((out / "failure.json").read_text())["error_type"] == (
+    files = tmp_path / "out" / "build"
+    assert (files / "failure.json").is_file()
+    assert json.loads((files / "failure.json").read_text())["error_type"] == (
         "BuildTerminatedError"
     )
-    rows = load_spool_rows(out / "logbook-spool")
+    assert (files / "logbook-spool").is_dir()
+    rows = load_spool_rows(files / "logbook-spool")
     assert [row.disposition for row in rows] == ["discarded"]
 
 
@@ -4447,13 +4485,14 @@ def test_sized_dense_builds_take_the_doctrine_size_defaults(tmp_path):
     assert cli.cli_size_l2(explicit, "refit") is None
 
 
-def test_the_doctrine_is_k15_2000_epochs_nation_grain():
+def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     from microcosm.build.uk_runtime import local_doctrine as doctrine
 
-    assert doctrine.UK_LOCAL_CLONE_COUNT == 15
+    assert doctrine.UK_LOCAL_CLONE_COUNT == 5
+    assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
-        "nation_grain_family_equal_sqrt_count"
+        "nation_nested_loss_family_sized_sqrt_count"
     )
     assert doctrine.UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
 

@@ -23,7 +23,9 @@ level ``l``, ``n`` rows in a (level, family) cell):
     Every target weighs one.
 ``level_equal``
     Each level takes one equal share of the loss, rows inside a level equal
-    shares of it: ``w = 1 / (L * n_l)``. The vector sums to one.
+    shares of it: ``w = 1 / (L * n_l)``. The vector sums to one. With the
+    parameter ``size_power`` ``p``, a level's share is in proportion to
+    ``n_l ** p`` instead of equal: ``w = n_l ** p / (n_l * sum_k n_k ** p)``.
 ``level_family_equal``
     Each level takes one equal share, each family inside a level one equal
     share of it, rows inside a family equal shares:
@@ -31,12 +33,30 @@ level ``l``, ``n`` rows in a (level, family) cell):
     ``count_power`` (for example ``0.5``), the count rows of a cell share the
     cell's count budget in proportion to ``max(|value|, 1) ** count_power``;
     amount rows keep equal shares, and every level, family and cell budget is
-    unchanged.
+    unchanged. With the parameter ``size_power`` ``p``, the families inside a
+    level share the level's budget in proportion to ``n ** p`` (their rows
+    in the level) instead of equally; every level budget is unchanged.
 ``sqrt_value_concept_budget``
     Value weight ``max(|value|, 1) ** value_power`` over its basis mean; each
     budget group rescaled to sum to its largest member's weight; each basis
     rescaled to an equal share of the total; normalized to mean one. It reads
     no level: a caller folds geography into the budget groups.
+
+``size_power`` lies between the equal shares of ``p = 0`` (the parameter
+left out) and the row-count shares of ``p = 1``: a family of many rows takes
+more of the loss than a family of one row, but far less than its row count.
+
+Two helpers say what a row is before a rule reads it:
+
+:func:`loss_families`
+    Each row's loss family: its family, or the loss family a declaration
+    lists its contract target under. A country splits a family that bundles
+    several topics, or gathers rows of several families into one topic, by
+    declaration, never by a per-target weight.
+:func:`nested_budget_levels`
+    One budget level for each family inside each declared nest of levels
+    whose rows are sub-aggregates of one another (a country, its nations and
+    its regions), so a family is not weighted once for each level of a nest.
 
 Any rule may carry ``family_multipliers``: each named family's weights are
 multiplied, in sorted family order, and the result is renormalized to mean
@@ -65,12 +85,15 @@ __all__ = [
     "AMOUNT_BASIS",
     "COUNT_BASIS",
     "TARGET_WEIGHT_RULES",
+    "LossFamilyDeclaration",
     "SingleCapEquivalent",
     "TargetLossRows",
     "TargetWeightRule",
     "apply_family_multipliers",
     "budget_group_weights",
     "budget_groups",
+    "loss_families",
+    "nested_budget_levels",
     "row_cap_census",
     "single_cap_equivalent",
     "target_loss_caps",
@@ -206,6 +229,126 @@ def apply_family_multipliers(
 
 
 # ---------------------------------------------------------------------------
+# What a row is, before a rule reads it
+# ---------------------------------------------------------------------------
+
+#: A country's loss-family declaration: for each family it splits or
+#: gathers, each loss family with the contract targets listed under it.
+LossFamilyDeclaration = Mapping[str, Mapping[str, Sequence[str]]]
+
+
+def loss_families(
+    families: Sequence[str],
+    contract_target_ids: Sequence[str | None],
+    declaration: LossFamilyDeclaration,
+) -> list[str]:
+    """Each row's loss family: its family, or the one ``declaration`` lists.
+
+    A row of a family the declaration names takes the loss family its
+    contract target is listed under. A row of a declared family whose
+    contract target is not listed is refused, so a new target in the family
+    is weighted only after review. A loss family may gather the targets of
+    several declared families. A loss family named like a family the
+    declaration does not name, and that a row carries, is refused, so two
+    families never merge through a clash of names.
+    """
+
+    if len(families) != len(contract_target_ids):
+        raise ValueError(
+            f"{len(families)} families against {len(contract_target_ids)} "
+            "contract targets: the two must align row for row."
+        )
+    listed: dict[tuple[str, str], str] = {}
+    for family, splits in declaration.items():
+        for loss_family, targets in splits.items():
+            if not loss_family:
+                raise ValueError(f"{family!r} declares a loss family with no name.")
+            for target in targets:
+                if (family, target) in listed:
+                    raise ValueError(
+                        f"{target!r} is listed under two loss families of {family!r}."
+                    )
+                listed[(family, target)] = loss_family
+    declared = {name for splits in declaration.values() for name in splits}
+    clash = sorted(declared & ({str(f) for f in families} - set(declaration)))
+    if clash:
+        raise ValueError(
+            f"loss families {clash} carry the name of a family the declaration "
+            "does not split; declare that family too, or rename the loss family."
+        )
+    labels: list[str] = []
+    unlisted: dict[str, set[str]] = {}
+    for family, target in zip(families, contract_target_ids, strict=True):
+        family = str(family)
+        if family not in declaration:
+            labels.append(family)
+            continue
+        loss_family = listed.get((family, str(target or "")))
+        if loss_family is None:
+            unlisted.setdefault(family, set()).add(str(target or "<none>"))
+            continue
+        labels.append(loss_family)
+    if unlisted:
+        named = "; ".join(
+            f"{family}: {sorted(targets)}"
+            for family, targets in sorted(unlisted.items())
+        )
+        raise ValueError(
+            "the loss-family declaration splits these families by contract "
+            f"target, but rows name contract targets it does not list ({named}); "
+            "list them after review."
+        )
+    return labels
+
+
+def nested_budget_levels(
+    levels: Sequence[str],
+    families: Sequence[str],
+    nests: Sequence[Sequence[str]],
+) -> list[str]:
+    """Each row's budget level, with one level per family inside each nest.
+
+    ``nests`` lists groups of levels whose rows are sub-aggregates of one
+    another (for example a country, its nations and its regions). The rows
+    of a family in one nest move to the level of the nest that holds most of
+    them; a tie goes to the level listed first. A level outside every nest
+    keeps its rows. A level may sit in one nest only.
+    """
+
+    if len(levels) != len(families):
+        raise ValueError(
+            f"{len(levels)} levels against {len(families)} families: the two "
+            "must align row for row."
+        )
+    nest_of: dict[str, int] = {}
+    for index, nest in enumerate(nests):
+        if not len(nest):
+            raise ValueError("a nest of levels needs at least one level.")
+        for level in nest:
+            if str(level) in nest_of:
+                raise ValueError(f"level {level!r} sits in more than one nest.")
+            nest_of[str(level)] = index
+    counts: dict[tuple[int, str], Counter] = {}
+    for level, family in zip(levels, families, strict=True):
+        nest = nest_of.get(str(level))
+        if nest is not None:
+            counts.setdefault((nest, str(family)), Counter())[str(level)] += 1
+    chosen: dict[tuple[int, str], str] = {}
+    for (nest, family), counter in counts.items():
+        order = [str(level) for level in nests[nest]]
+        chosen[(nest, family)] = max(
+            order, key=lambda level: (counter.get(level, 0), -order.index(level))
+        )
+    budget_levels: list[str] = []
+    for level, family in zip(levels, families, strict=True):
+        nest = nest_of.get(str(level))
+        budget_levels.append(
+            str(level) if nest is None else chosen[(nest, str(family))]
+        )
+    return budget_levels
+
+
+# ---------------------------------------------------------------------------
 # The rules
 # ---------------------------------------------------------------------------
 
@@ -214,20 +357,38 @@ def _uniform(rows: TargetLossRows) -> np.ndarray:
     return np.ones(len(rows), dtype=np.float64)
 
 
-def _level_equal(rows: TargetLossRows) -> np.ndarray:
+def _size_shares(counts: Mapping[str, int], size_power: float) -> dict[str, float]:
+    """Each group's share in proportion to its row count ** ``size_power``."""
+
+    raw = {key: float(count) ** size_power for key, count in counts.items()}
+    total = sum(raw.values())
+    return {key: value / total for key, value in raw.items()}
+
+
+def _level_equal(
+    rows: TargetLossRows, *, size_power: float | None = None
+) -> np.ndarray:
     labels = [str(level) for level in rows.require("levels", rule="level_equal")]
     if any(not label for label in labels):
         raise ValueError("level_equal: every target must name its level.")
     counts = Counter(labels)
-    level_count = len(counts)
+    if size_power is None:
+        level_count = len(counts)
+        return np.asarray(
+            [1.0 / (level_count * counts[label]) for label in labels],
+            dtype=np.float64,
+        )
+    shares = _size_shares(counts, size_power)
     return np.asarray(
-        [1.0 / (level_count * counts[label]) for label in labels],
-        dtype=np.float64,
+        [shares[label] / counts[label] for label in labels], dtype=np.float64
     )
 
 
 def _level_family_equal(
-    rows: TargetLossRows, *, count_power: float | None = None
+    rows: TargetLossRows,
+    *,
+    count_power: float | None = None,
+    size_power: float | None = None,
 ) -> np.ndarray:
     rule = "level_family_equal"
     levels = np.asarray(list(rows.require("levels", rule=rule)), dtype=object)
@@ -252,8 +413,15 @@ def _level_family_equal(
         in_level = levels == level
         family_order = list(dict.fromkeys(families[in_level].tolist()))
         budget = 1.0 / (len(level_order) * len(family_order))
+        shares = (
+            None
+            if size_power is None
+            else _size_shares(Counter(families[in_level].tolist()), size_power)
+        )
         for family in family_order:
             cell = np.flatnonzero(in_level & (families == family))
+            if shares is not None:
+                budget = shares[family] / len(level_order)
             if bases is None:
                 weights[cell] = budget / cell.size
                 continue
@@ -300,9 +468,10 @@ class _RuleSpec:
 TARGET_WEIGHT_RULES: Mapping[str, _RuleSpec] = MappingProxyType(
     {
         "uniform": _RuleSpec(_uniform, MappingProxyType({})),
-        "level_equal": _RuleSpec(_level_equal, MappingProxyType({})),
+        "level_equal": _RuleSpec(_level_equal, MappingProxyType({"size_power": True})),
         "level_family_equal": _RuleSpec(
-            _level_family_equal, MappingProxyType({"count_power": True})
+            _level_family_equal,
+            MappingProxyType({"count_power": True, "size_power": True}),
         ),
         "sqrt_value_concept_budget": _RuleSpec(
             _sqrt_value_concept_budget, MappingProxyType({"value_power": False})
@@ -317,8 +486,9 @@ _FAMILY_MULTIPLIERS = "family_multipliers"
 class TargetWeightRule:
     """A named weight rule with its parameters: what a country declares.
 
-    ``parameters`` holds the rule's own parameters (``count_power`` for
-    ``level_family_equal``, ``value_power`` for ``sqrt_value_concept_budget``)
+    ``parameters`` holds the rule's own parameters (``size_power`` for
+    ``level_equal``; ``count_power`` and ``size_power`` for
+    ``level_family_equal``; ``value_power`` for ``sqrt_value_concept_budget``)
     and, for any rule, ``family_multipliers`` (family -> positive finite
     multiplier). An unknown rule or parameter is refused when the declaration
     is made, not when it is used.

@@ -139,6 +139,11 @@ class FitThenPredictQRF(FitPredictChainDouble, RegimeGatedQRF):
 # Lifetimes of fitted targets
 # ---------------------------------------------------------------------------
 
+#: The arrays of a fitted quantile forest's leaf store that are tracked, by
+#: kind: each leaf's training rows, stored one leaf after another without
+#: padding, and where each leaf's rows start.
+STORED_LEAF_ARRAYS = {"leaf rows": "y_train_indices", "leaf offsets": "leaf_offsets"}
+
 
 @dataclass
 class TargetFitLifetimes:
@@ -172,12 +177,13 @@ class TargetFitLifetimes:
                 for tree in getattr(regressor, "estimators_", None) or ()
             )
             # The quantile leaf store is not weakly referenceable, but the
-            # numpy array that owns its per-leaf training-row positions (the
-            # large, zero-padded allocation) is.
-            leaves = getattr(
-                getattr(regressor, "forest_", None), "y_train_leaves", None
-            )
-            parts.append((f"{sign} leaf array", getattr(leaves, "base", None)))
+            # numpy arrays behind its leaves' training rows (one entry per
+            # stored row, its largest allocation) and each leaf's offset into
+            # them are.
+            store = getattr(regressor, "forest_", None)
+            for kind, attribute in STORED_LEAF_ARRAYS.items():
+                stored = getattr(store, attribute, None)
+                parts.append((f"{sign} {kind}", getattr(stored, "base", None)))
         for kind, part in parts:
             if part is not None:
                 self._references.append((target, kind, weakref.ref(part)))
@@ -207,9 +213,9 @@ def tracked_target_fits(
 
     Wraps ``RegimeGatedQRF._fit_target``: on entry it requires every object an
     earlier call built (the target model; its sign classifier with its bins,
-    trees and their node arrays; its forests with their regressors, trees and
-    arrays of per-leaf training-row positions) to be dead, then records weak
-    references to the new ones.
+    trees and their node arrays; its forests with their regressors, trees,
+    and the arrays of their leaves' training rows and offsets) to be dead,
+    then records weak references to the new ones.
 
     The garbage collector is off inside the block, so an object counts as
     freed only when nothing references it any more, which is when its memory
@@ -218,9 +224,10 @@ def tracked_target_fits(
     Two parts cannot be weakly referenced and are not checked directly:
     scikit-learn's compiled ``Tree`` node storage (each tree's ``tree_``) and
     quantile-forest's ``QuantileForest`` leaf store (each regressor's
-    ``forest_``; only the array behind ``y_train_leaves``, each leaf's
-    training-row positions, is checked, not the training values in
-    ``y_train``). Each belongs to a tracked object and is freed with
+    ``forest_``; only the arrays behind ``y_train_indices``, each leaf's
+    training rows, and ``leaf_offsets``, where each leaf's rows start, are
+    checked, not the training values in ``y_train``). Each belongs to a
+    tracked object and is freed with
     it, unless something references it directly, which this check cannot
     see.
 

@@ -42,6 +42,15 @@
    "minLength": 1,
    "pattern": "^\\S(.*\\S)?$"
   },
+  "scalar": {
+   "description": "One JSON scalar. A list or an object with no member has no place in the canonical projection, so a test that compares with one would change a selection and no hash.",
+   "type": [
+    "string",
+    "number",
+    "boolean",
+    "null"
+   ]
+  },
   "names_or_any": {
    "oneOf": [
     {
@@ -185,6 +194,7 @@
     "left_out_levels": {
      "type": "array",
      "minItems": 1,
+     "x-canonical-order": "set",
      "description": "The levels of the clause's families that the clause leaves out on purpose, each with its reason. A selection refuses a target of those families at a level that no clause keeps or leaves out. Only with a list of levels. Each level is named once.",
      "items": {
       "$ref": "#/$defs/left_out_level"
@@ -200,6 +210,7 @@
     "exclude": {
      "type": "array",
      "uniqueItems": true,
+     "x-canonical-order": "set",
      "description": "Names of country predicates; a target that any of them accepts is dropped.",
      "items": {
       "$ref": "#/$defs/name"
@@ -254,7 +265,9 @@
       "equals"
      ],
      "properties": {
-      "equals": {}
+      "equals": {
+       "$ref": "#/$defs/scalar"
+      }
      }
     },
     {
@@ -264,7 +277,9 @@
       "not_equals"
      ],
      "properties": {
-      "not_equals": {}
+      "not_equals": {
+       "$ref": "#/$defs/scalar"
+      }
      }
     },
     {

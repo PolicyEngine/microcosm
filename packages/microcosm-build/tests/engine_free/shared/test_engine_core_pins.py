@@ -26,8 +26,8 @@ from test_support.paths import REPOSITORY_ROOT
 #: What every US install path resolves: the engine the next certified US
 #: build is built with.
 US_ENGINE = {
-    "policyengine-core": "3.36.1",
-    "policyengine-us": "2.145.3",
+    "policyengine-core": "3.43.0",
+    "policyengine-us": "2.180.7",
     "spm-calculator": "1.1.0",
 }
 #: What every UK install path resolves: the locked policyengine-uk on the UK
