@@ -171,6 +171,7 @@ CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
             "acs_local_aca_returns_relative_tolerance",
         }
     ),
+    "snap_take_up_signal": frozenset({"residual_relative_tolerance"}),
 }
 
 #: The arguments each tool's parser needs to report its defaults.

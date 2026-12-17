@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.us_runtime import acs_local_snap_take_up as snap_stage
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_DRAW_KEY,
     ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
@@ -16,7 +17,6 @@ from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_TAKE_UP_METHOD,
     _acs_draw_keys,
     acs_local_snap_take_up_assignment,
-    acs_local_snap_take_up_signal_gate,
     with_acs_local_snap_take_up,
     with_recorded_acs_local_snap_take_up,
 )
@@ -29,6 +29,15 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     us_snap_unit_fill_propensity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The gate at the threshold its entry of us/gates.json declares, its only
+#: source.
+acs_local_snap_take_up_signal_gate = with_declared_thresholds(
+    snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"
+)
 
 SNAP = "takes_up_snap_if_eligible"
 #: The stub engine's month shares ride the frame, so every view carries them.

@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import acs_local_snap_take_up as snap_stage
 from microcosm.build.us_runtime import acs_local_take_up as take_up_stage
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
-    acs_local_snap_take_up_signal_gate,
     with_acs_local_snap_take_up,
 )
 from microcosm.build.us_runtime.acs_local_take_up import (
@@ -54,6 +54,9 @@ with_acs_local_take_up_inputs = with_declared_thresholds(
 )
 acs_local_take_up_signal_gate = with_declared_thresholds(
     take_up_stage.acs_local_take_up_signal_gate, "us_local_take_up"
+)
+acs_local_snap_take_up_signal_gate = with_declared_thresholds(
+    snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"
 )
 
 SNAP = US_SNAP_TAKE_UP_OUTPUT_COLUMN
