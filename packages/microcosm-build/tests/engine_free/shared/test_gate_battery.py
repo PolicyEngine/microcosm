@@ -14,9 +14,9 @@ import json
 import pytest
 
 from microcosm.build import FitWeightRecord, GateResult, load_country_spec
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import GateSelectionSpec, GatesManifest
 from microcosm.build.gate_battery import (
-    DEFAULT_REGISTRY,
     BlockingMode,
     EvaluatorBinding,
     EvidenceContext,
@@ -36,7 +36,10 @@ from microcosm.build.gate_battery import (
     validate_gate_parameters,
 )
 from microcosm.build.trace import compute_composition_fingerprint
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
+from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
+
+#: The runner's bindings for the made-up country ``xx``.
+_XX_BINDINGS = xx_check_bindings()
 
 
 def _manifest(gates: list[dict], phases: list[str] | None = None) -> GatesManifest:
@@ -95,7 +98,7 @@ class TestOutcomeTaxonomy:
             "support": _binding("support"),
             "exported_nonzero": _binding("exported_nonzero"),
             "nonconstant_columns": _binding("nonconstant_columns", passes=False),
-            **{name: DEFAULT_REGISTRY[name] for name in ("weights_audit",)},
+            "weights_audit": _XX_BINDINGS["weights_audit"],
         }
         run = GateBatteryRun(
             manifest,
@@ -300,9 +303,12 @@ class TestParameterVocabulary:
                 release_id="xx-test-build",
                 report_path=tmp_path / "terminal_gates.json",
                 release_candidate=True,
+                registry=_XX_BINDINGS,
             )
         with pytest.raises(ValueError, match=r"'t'.*relative_tolerence"):
-            evaluate_phase(manifest, "terminal", EvidenceContext())
+            evaluate_phase(
+                manifest, "terminal", EvidenceContext(), registry=_XX_BINDINGS
+            )
 
     def test_an_unbound_gate_keeps_its_named_gap_whatever_it_declares(self):
         manifest = _manifest(
@@ -315,7 +321,9 @@ class TestParameterVocabulary:
             ],
             ["terminal"],
         )
-        report = evaluate_phase(manifest, "terminal", EvidenceContext())
+        report = evaluate_phase(
+            manifest, "terminal", EvidenceContext(), registry=_XX_BINDINGS
+        )
         (outcome,) = report.outcomes
         assert outcome.status is GateStatus.EVIDENCE_ABSENT
 
@@ -361,7 +369,23 @@ class TestParameterVocabulary:
             ["terminal"],
         )
         with pytest.raises(ValueError, match=r"'t'.*relative_tolerence"):
-            validate_gate_parameters(manifest, DEFAULT_REGISTRY)
+            validate_gate_parameters(manifest, _XX_BINDINGS)
+
+
+class TestRegistryIsRequired:
+    def test_the_runner_and_the_phase_evaluator_take_no_default(self, tmp_path):
+        # Each country's bindings come from the check registry; a runner
+        # with none would resolve every entry as unbound.
+        manifest = _manifest([_entry("t", gate="weights_audit")], ["terminal"])
+        with pytest.raises(TypeError, match="registry"):
+            GateBatteryRun(
+                manifest,
+                release_id="xx-test-build",
+                report_path=tmp_path / "terminal_gates.json",
+                release_candidate=False,
+            )
+        with pytest.raises(TypeError, match="registry"):
+            evaluate_phase(manifest, "terminal", EvidenceContext())
 
 
 class TestEvidenceAbsence:
@@ -373,6 +397,7 @@ class TestEvidenceAbsence:
                 release_id="xx-test-build",
                 report_path=tmp_path / f"report_{release_candidate}.json",
                 release_candidate=release_candidate,
+                registry=_XX_BINDINGS,
             )
             run.run_phase("terminal", EvidenceContext())
             assert run.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT) is blocked
@@ -394,6 +419,7 @@ class TestEvidenceAbsence:
             release_id="xx-test-build",
             report_path=tmp_path / "strict_absent.json",
             release_candidate=False,
+            registry=_XX_BINDINGS,
         )
         run.run_phase("terminal", EvidenceContext())
         assert run.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT) is True
@@ -408,6 +434,7 @@ class TestEvidenceAbsence:
             release_id="xx-test-build",
             report_path=tmp_path / "lenient_absent.json",
             release_candidate=False,
+            registry=_XX_BINDINGS,
         )
         baseline.run_phase("terminal", EvidenceContext())
         assert baseline.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT) is False
@@ -448,6 +475,7 @@ class TestDefaultRegistry:
             release_id="xx-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
+            registry=_XX_BINDINGS,
         )
         context = EvidenceContext(
             artifacts={
@@ -478,6 +506,7 @@ class TestDefaultRegistry:
             release_id="xx-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
+            registry=_XX_BINDINGS,
         )
         context = EvidenceContext(
             artifacts={
@@ -509,7 +538,7 @@ class TestDefaultRegistry:
                 "reference_input_mass_totals": {"employment_income": 100.0},
             }
         )
-        report = evaluate_phase(manifest, "terminal", context)
+        report = evaluate_phase(manifest, "terminal", context, registry=_XX_BINDINGS)
         (outcome,) = report.outcomes
         assert outcome.status is GateStatus.FAILED  # 5% drift > 1% tolerance
 
@@ -593,6 +622,7 @@ class TestAttestation:
                 release_id="xx-test-build",
                 report_path=tmp_path / "terminal_gates.json",
                 release_candidate=True,
+                registry=_XX_BINDINGS,
             ).report_payload()
 
         assert (
@@ -660,7 +690,7 @@ class TestBelgianCompatibility:
             release_id="be-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
-            registry=TRANSPORT_GATE_REGISTRY,
+            registry=check_bindings("be"),
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
@@ -696,7 +726,7 @@ class TestDerivedManifestProvenance:
             release_id="be-canonical-build",
             report_path=tmp_path / "canonical.json",
             release_candidate=False,
-            registry=TRANSPORT_GATE_REGISTRY,
+            registry=check_bindings("be"),
         ).report_payload()
         substitute = GatesManifest.from_mapping(
             {
@@ -725,6 +755,7 @@ class TestDerivedManifestProvenance:
                 release_candidate=True,
                 spec_fingerprint=spec.fingerprint,
                 gates_manifest_sha256=spec.resource_hashes["gates.json"],
+                registry=_XX_BINDINGS,
             )
 
         run = GateBatteryRun(
@@ -732,6 +763,7 @@ class TestDerivedManifestProvenance:
             release_id="be-substitute-build",
             report_path=tmp_path / "substitute.json",
             release_candidate=True,
+            registry=_XX_BINDINGS,
         )
         run.run_phase("terminal", EvidenceContext())
         report = json.loads(run.report_path.read_text())
@@ -775,6 +807,7 @@ class TestFrozenGateParameters:
             release_id="xx-frozen-policy",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
+            registry=_XX_BINDINGS,
         )
         context = EvidenceContext(
             artifacts={
@@ -895,6 +928,7 @@ def test_evidence_absent_blocks_a_synthetic_smoke_even_on_a_population_fact_chec
         report_path=tmp_path / "smoke-absent.json",
         release_candidate=False,
         synthetic_smoke=True,
+        registry=_XX_BINDINGS,
     )
     battery.run_phase("terminal", EvidenceContext())
     with pytest.raises(GateBatteryBlockedError):
@@ -913,6 +947,7 @@ def test_evidence_absent_blocks_a_synthetic_smoke_even_on_a_population_fact_chec
         report_path=tmp_path / "smoke-absent-lenient.json",
         release_candidate=False,
         synthetic_smoke=True,
+        registry=_XX_BINDINGS,
     )
     lenient.run_phase("terminal", EvidenceContext())
     assert lenient.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
@@ -1123,7 +1158,7 @@ class TestStageLevelEvaluation:
             ["terminal"],
         )
         (absent,) = evaluate_entries(
-            manifest, ["t_absent"], EvidenceContext(), registry=DEFAULT_REGISTRY
+            manifest, ["t_absent"], EvidenceContext(), registry=_XX_BINDINGS
         )
         assert absent.status is GateStatus.EVIDENCE_ABSENT
         report = assemble_phase_report(
@@ -1173,7 +1208,7 @@ class TestStageLevelEvaluation:
         )
         registry = {
             **self._registry(),
-            "weights_audit": DEFAULT_REGISTRY["weights_audit"],
+            "weights_audit": _XX_BINDINGS["weights_audit"],
         }
         reached = evaluate_entries(
             manifest, ["a_absent", "a_fail"], EvidenceContext(), registry=registry
@@ -1319,7 +1354,7 @@ class TestStageLevelEvaluation:
                 ["t_gate"],
                 EvidenceContext(),
                 registry={
-                    **DEFAULT_REGISTRY,
+                    **_XX_BINDINGS,
                     "support": FunctionBinding(name="support", gate=counting),
                 },
             )
@@ -1710,7 +1745,7 @@ class TestRecordWithoutEnforce:
             registry={
                 "support": _binding("support", passes=False),
                 "exported_nonzero": _binding("exported_nonzero"),
-                "weights_audit": DEFAULT_REGISTRY["weights_audit"],
+                "weights_audit": _XX_BINDINGS["weights_audit"],
             },
         )
         run.run_phase("preflight", EvidenceContext())
@@ -1785,7 +1820,7 @@ class TestSharedScopesAndBindings:
                 policy_suffix="terminal_scope",
             )
 
-    def test_the_binding_re_mints_only_its_declared_legacy_name(self):
+    def test_the_binding_re_mints_only_its_declared_legacy_names(self):
         manifest = _manifest([_entry("t", gate="support")], ["terminal"])
 
         def minting(name):
@@ -1793,20 +1828,25 @@ class TestSharedScopesAndBindings:
 
         def binding(minted):
             # Frameless here; like UKGateBinding, the binding needs a frame
-            # unless it says otherwise.
+            # unless it says otherwise. A renamed check accepts its old
+            # declared name and the name its gate mints.
             return EvaluatorBinding(
                 name="support",
                 evaluator=minting(minted),
-                legacy_name="xx_support",
+                legacy_names=frozenset({"xx_support", "xx_old_support"}),
                 needs_frame=False,
             )
 
-        reminted, impostor = binding("xx_support"), binding("parity")
-        (passed,) = evaluate_phase(
-            manifest, "terminal", EvidenceContext(), registry={"support": reminted}
-        ).outcomes
-        assert passed.status is GateStatus.PASSED
-        assert passed.result.name == "support"
+        for minted in ("xx_support", "xx_old_support"):
+            (passed,) = evaluate_phase(
+                manifest,
+                "terminal",
+                EvidenceContext(),
+                registry={"support": binding(minted)},
+            ).outcomes
+            assert passed.status is GateStatus.PASSED
+            assert passed.result.name == "support"
+        impostor = binding("parity")
         (failed,) = evaluate_phase(
             manifest, "terminal", EvidenceContext(), registry={"support": impostor}
         ).outcomes

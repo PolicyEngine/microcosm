@@ -449,7 +449,7 @@ def test_an_unreadable_waiver_record_is_unknown_and_the_comparison_is_rebuilt(
     # still rebuilds the comparison from every stage's observations, with
     # its differences.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"local_hours_signal"})
+    stand_in_gates(monkeypatch, "us_local", acs, failing={"us_local_hours_signal"})
     passing = GateResult(name="acs_local_hours_signal", passed=True)
     legacy = {
         entry_id: (lambda: passing)
@@ -535,7 +535,7 @@ def test_a_finalize_stop_is_recorded_and_its_rerun_starts_clean(
     tmp_path, monkeypatch, acs
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"take_up_signal"})
+    stand_in_gates(monkeypatch, "us_local", acs, failing={"us_local_take_up_signal"})
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     with pytest.raises(SystemExit, match="hard gate failure"):
@@ -585,7 +585,7 @@ def test_a_stage_that_saved_nothing_is_never_named_unreached(
     # check here. Finalize's entries ran, but its file is gone, as when its
     # save failed: the package stop must not name them unreached.
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"stored_inputs"})
+    stand_in_gates(monkeypatch, "us_local", acs, failing={"us_local_stored_inputs"})
     for stage in ("materialize", "calibrate", "qa", "finalize"):
         _run_stage(acs, args, stage)
     (acs_directory(args) / "finalize.observations.json").unlink()
@@ -605,7 +605,7 @@ def test_a_difference_is_recorded_without_failing_the_package_stage(
     tmp_path, monkeypatch, acs, capsys
 ) -> None:
     args = _args(tmp_path)
-    stand_in_gates(monkeypatch, "us_local", acs, failing={"local_hours_signal"})
+    stand_in_gates(monkeypatch, "us_local", acs, failing={"us_local_hours_signal"})
     for stage in ("materialize", "calibrate", "qa"):
         _run_stage(acs, args, stage)
     passing = GateResult(name="acs_local_hours_signal", passed=True)

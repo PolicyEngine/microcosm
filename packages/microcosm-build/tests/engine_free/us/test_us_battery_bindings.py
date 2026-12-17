@@ -22,21 +22,20 @@ from dataclasses import replace
 import pytest
 
 from microcosm.build import FitWeightRecord
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_gates_manifest
 from microcosm.build.gate_battery import (
-    DEFAULT_REGISTRY,
     EvidenceContext,
     GateBatteryBlockedError,
     GateStatus,
 )
 from microcosm.build.gates import UNWEIGHTED_KIND, GateResult
+from microcosm.build.us_runtime import battery_bindings
 from microcosm.build.us_runtime.battery_bindings import (
     FRAME,
-    USCheckBinding,
+    US_CHECK_SPECS,
     declared_value,
     resolve_reference,
-    us_gate_registry,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.gate_enforcement import USGateEnforcement
 from microcosm.build.us_runtime.gate_scopes import (
@@ -75,26 +74,28 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # by the two location entries' run conditions, waivability and notes
         # (#1585 item 11, PR 3b).
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "84e5b8f5f770e941c376aec211453106746c20804e1c75f49d78b949547e019a"
+            "e4c14fd6f0178ebf87bfa60094b7b6624121b39aee54c8fc8c33fb8e55382574"
         ),
         "policy_sha256": (
-            "c9163157cfdc2d466ef8b324b8431311191f7c71a2405936372e03e915b10351"
+            "3dcabc48fb18c6748baaff06f8ed0d0ad5f734ac2bbe2f52dfa9a087d293fa43"
         ),
         "spec_fingerprint": (
-            "8a3bd358f18fe0943843e693def335206ff316e3a8d81c7465c0faf815c8c2d0"
+            "44b0564b94e0337dc1d8715c80862904d86f4526c1a77c25ddd21ec534fb0619"
         ),
     },
     "us_pool": {
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "3e2f3a6fa5ec5e03a228ef4fa25dfd66a69c626b6dd2c52e20ea75672e18ccbb"
+            "576b672ee28aa398ed134b3ecb592c7b1e40da5d4dcd4c6d32f83d93cedf904d"
         ),
         "policy_sha256": (
-            "98ff80d5bbe6f7a11f3ee3f63cae5f953fc6607559de22e2f552fe3e1f06d872"
+            "ea98281eda7389200b092b3f2f2a8741873ff61030371c84e420367bc1017bc0"
         ),
         "spec_fingerprint": (
-            "716d939ae74405570918b28d53d3f3d46ca63cdb750c6a9cb7e752e44aece903"
+            "5e5ef249667d330bfc7a8c21cd40985b8f93f4fcae808c716678b9695af9197d"
         ),
     },
     "us_national": {
@@ -105,14 +106,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the relationship gate's unmarried-partner share band (#38), and by
         # the CPS educational-attainment signal gate's entry (#1356).
         # Moved by the policy text's rewrite (review of #2023).
+        # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "ccce1a45adccd3a434fca45f084859e583056272a3211a93e357c0a46028a4d9"
+            "87ff68a8279740b5ed54c8c689c361e291e5118a46a024e88095a02736f7e404"
         ),
         "policy_sha256": (
-            "d4fcc85226bf7d21fe17ef908f1af9d7510a312a0a687ed616c3a69f86052b06"
+            "a4913d1e7811dd71650962d59915e328898fd3801d39c601273773755cd4bff2"
         ),
         "spec_fingerprint": (
-            "ba6620ee534f93019d0c4214c2d6b64da383ce6d0195227918dd1e719417a1a7"
+            "6322359daedca279972f48ed400921441d6633de14d4921f029a0ddcceb41309"
         ),
     },
     "us_local": {
@@ -122,14 +124,15 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # take-up stage's diagnostic entry (microcosm#1720).
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by the ACS SPM-unit entry (microcosm#1023).
+        # Moved by each entry naming its own check, with no check parameter.
         "gates_manifest_sha256": (
-            "5fdf2457a0e8926ac78ef5258ada6d75f156786761ad9860d873a942ba3320d6"
+            "fe475b7b018e8a85d7f1293cdf9113c402441d7bfff0e672099153d208f80b88"
         ),
         "policy_sha256": (
-            "fe368f5ee39cbe2753fb50fd4518ff95281573a032c492b64edafacc8892bf48"
+            "501486858a9bbc93b9cfdd02f56329ac9aa490f4281081cb01fcf2432d309f91"
         ),
         "spec_fingerprint": (
-            "d8e6312f6c10c224f9e01722662a1346fcfdb36c920c0bf94b9f43aa30d03db4"
+            "9704f095115b23246fa5a56b3af08ad31e670af3b3ced1b6e4a196d9b73f9caa"
         ),
     },
 }
@@ -150,22 +153,30 @@ MINIMAL_ARGV = {
 }
 
 
+#: The check that calls the shared fit weight audit
+#: (:func:`microcosm.build.gates.weights_audit_gate`) over the fits' weight
+#: records; every other US check calls a gate written before the battery.
+SHARED_AUDIT_CHECK = "us_weights_audit"
+
+
 def _entries(scope: str):
     return us_scoped_gate_manifest(scope).gates
 
 
 def _registry(scope: str):
-    return us_gate_registry(scope, tool=vars(load_us_gate_tool(scope)))
+    """The scope's bindings, made as its tool makes them."""
 
-
-def _check_binding(scope: str) -> USCheckBinding:
-    binding = _registry(scope)["stage_health"]
-    assert isinstance(binding, USCheckBinding)
-    return binding
+    return check_bindings(
+        "us",
+        checks={entry.gate for entry in _entries(scope)},
+        tool=vars(load_us_gate_tool(scope)),
+    )
 
 
 def _check_entries(scope: str):
-    return [entry for entry in _entries(scope) if entry.gate == "stage_health"]
+    """The scope's entries whose check calls a gate written before the battery."""
+
+    return [entry for entry in _entries(scope) if entry.gate != SHARED_AUDIT_CHECK]
 
 
 def _same(left: object, right: object) -> bool:
@@ -228,19 +239,19 @@ def test_each_scope_has_its_own_pinned_digests(scope) -> None:
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
 def test_every_pinned_threshold_equals_todays_constant(scope) -> None:
-    binding = _check_binding(scope)
+    registry = _registry(scope)
     for entry in _check_entries(scope):
-        check = entry.parameters["check"]
-        today = binding.pinned_values(check)
+        today = registry[entry.gate].pinned_values()
         declared = {key: entry.parameters[key] for key in today}
         assert _same(declared, today), (entry.id, declared, today)
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
 def test_every_routed_threshold_equals_todays_default(scope) -> None:
-    binding = _check_binding(scope)
+    registry = _registry(scope)
     for entry in _check_entries(scope):
-        spec = binding.checks[entry.parameters["check"]]
+        binding = registry[entry.gate]
+        spec = binding.spec
         if not spec.parameters:
             continue
         gate = resolve_reference(spec.gate, tool=binding.tool)
@@ -259,16 +270,39 @@ def test_every_routed_threshold_equals_todays_default(scope) -> None:
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
 def test_entries_declare_exactly_their_gates_thresholds(scope) -> None:
-    binding = _check_binding(scope)
-    used = set()
+    registry = _registry(scope)
     for entry in _check_entries(scope):
-        check = entry.parameters["check"]
-        assert check in binding.checks, entry.id
-        used.add(check)
-        declared = set(entry.parameters) - {"check"}
-        assert declared == binding.checks[check].parameter_keys, entry.id
-    # No spec is dead weight in its scope.
-    assert used == set(binding.checks)
+        assert entry.gate in US_CHECK_SPECS, entry.id
+        assert registry[entry.gate].name == entry.gate, entry.id
+        assert set(entry.parameters) == registry[entry.gate].parameter_keys, entry.id
+    # No spec is dead weight in its scope: the checks declared with the
+    # scope's tool are exactly the checks its entries name.
+    declared = getattr(battery_bindings, f"_{scope}_specs")()
+    assert {spec.check for spec in declared} == {
+        entry.gate for entry in _entries(scope)
+    }
+
+
+def test_every_us_check_is_named_by_an_entry() -> None:
+    # No spec is dead weight: each check some entry names, and every entry
+    # names a check with a spec.
+    named = {entry.gate for entry in load_gates_manifest("us").gates}
+    assert named == set(US_CHECK_SPECS)
+    assert all(name == spec.check for name, spec in US_CHECK_SPECS.items())
+
+
+def test_one_check_name_has_one_spec(monkeypatch) -> None:
+    # A check two tools run is one spec, declared with each tool's checks;
+    # a second, different spec under the same name is refused.
+    same = US_CHECK_SPECS["us_pregnancy_signal"]
+    monkeypatch.setattr(battery_bindings, "_us_local_specs", lambda: (same,))
+    assert battery_bindings._check_specs()["us_pregnancy_signal"] is same
+    different = replace(same, legacy_name="us_other_signal")
+    monkeypatch.setattr(battery_bindings, "_us_local_specs", lambda: (different,))
+    with pytest.raises(
+        ValueError, match="'us_pregnancy_signal' is declared with two different specs"
+    ):
+        battery_bindings._check_specs()
 
 
 # ---------------------------------------------------------------------------
@@ -278,23 +312,37 @@ def test_entries_declare_exactly_their_gates_thresholds(scope) -> None:
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)
 def test_every_entry_is_wired_at_a_site_calling_its_gate(scope) -> None:
-    binding = _check_binding(scope)
     declared = {entry.id: entry for entry in _entries(scope)}
     sites = shadow_wiring(scope)
     unknown = sorted({entry_id for entry_id, _, _ in sites} - set(declared))
     assert not unknown, unknown
     assert {entry_id for entry_id, _, _ in sites} == set(declared)
-    tool = binding.tool
+    tool = vars(load_us_gate_tool(scope))
     for entry_id, reference, where in sites:
         entry = declared[entry_id]
-        if reference is None or entry.gate != "stage_health":
+        if reference is None or entry.gate == SHARED_AUDIT_CHECK:
             continue
-        spec = binding.checks[entry.parameters["check"]]
+        spec = US_CHECK_SPECS[entry.gate]
         name = reference.removeprefix("tool:")
         if reference.startswith("tool:") and name not in tool:
             # The site imports the gate inside its function, so the binding
             # names the gate's own module instead.
             assert spec.gate.endswith(f":{name}"), (entry_id, where, spec.gate)
+            continue
+        if spec.gate != reference:
+            # The check calls the function on its own module, and the site
+            # calls the same function object under the name its own module
+            # imported it as.
+            assert not spec.gate.startswith("tool:"), (entry_id, where, spec.gate)
+            assert spec.gate.endswith(f":{name.rpartition(':')[2]}"), (
+                entry_id,
+                where,
+                reference,
+                spec.gate,
+            )
+            assert resolve_reference(reference, tool=tool) is resolve_reference(
+                spec.gate, tool=None
+            ), (entry_id, where, reference, spec.gate)
             continue
         assert spec.gate == reference, (entry_id, where, reference, spec.gate)
 
@@ -342,9 +390,7 @@ def test_an_injected_fault_fails_both_verdicts_alike(
     tool = vars(load_us_gate_tool(scope))
     shadow = _shadow(tmp_path, scope)
     entry = next(entry for entry in shadow.gates.gates if entry.id == entry_id)
-    spec = {spec.check: spec for spec in us_gate_specs(scope)}[
-        entry.parameters["check"]
-    ]
+    spec = US_CHECK_SPECS[entry.gate]
     namespace, _, gate_name = spec.gate.partition(":")
     target = tool if namespace == "tool" else vars(importlib.import_module(namespace))
     lines = (f"{entry_id}: injected failure.",)
@@ -433,11 +479,13 @@ def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, scope) -> 
 
 @pytest.mark.parametrize("scope", ["us_pool"])
 def test_the_audit_site_calls_the_shared_bindings_own_gate(scope) -> None:
-    # The one binding not looked up in the tool: PR 1's shared weights_audit
-    # holds the gate function itself, so the tool must call that same object.
-    # The base builder's audit site calls no gate: its battery does.
+    # The us_weights_audit check calls the shared fit weight audit on its
+    # own module, never a tool global, so the tool must call that same
+    # object. The base builder's audit site calls no gate: its battery does.
     tool = load_us_gate_tool(scope)
-    assert tool.weights_audit_gate is DEFAULT_REGISTRY["weights_audit"].gate
+    reference = US_CHECK_SPECS[SHARED_AUDIT_CHECK].gate
+    assert reference == "microcosm.build.gates:weights_audit_gate"
+    assert tool.weights_audit_gate is resolve_reference(reference, tool=None)
 
 
 def test_a_declared_threshold_off_todays_constant_fails_closed_and_blocks(
@@ -568,11 +616,7 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes_both_verdicts(
 
 
 def test_only_a_mapping_gate_takes_a_failure_line_maker() -> None:
-    (spec,) = [
-        spec
-        for spec in us_gate_specs("us_local")
-        if spec.check == "district_ess_collapse"
-    ]
+    spec = US_CHECK_SPECS["us_district_ess_collapse"]
     assert spec.failure_lines in spec.references
     with pytest.raises(ValueError, match="failure_lines reads a mapping"):
         replace(spec, returns="failures")

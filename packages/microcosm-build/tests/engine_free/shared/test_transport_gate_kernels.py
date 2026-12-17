@@ -49,7 +49,6 @@ from hypothesis import strategies as st
 
 from microcosm.build.country_spec import GateSelectionSpec
 from microcosm.build.gate_battery import (
-    DEFAULT_REGISTRY,
     FunctionBinding,
     GateOutcome,
     GatePhaseReport,
@@ -94,6 +93,7 @@ from test_support.microcosm_build.transport_graph import (
     with_config,
     write_toy_sources,
 )
+from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
 
 GATE = "toy.gates.terminal"
 _KEY = "c" * 64
@@ -323,7 +323,7 @@ def test_kernel_is_a_gate_and_binds_its_registry_into_its_hash() -> None:
         kernel.implementation_hash()
         == GateBatteryKernel(TOY_BINDINGS).implementation_hash()
     )
-    assert GateBatteryKernel(DEFAULT_REGISTRY).implementation_hash() != (
+    assert GateBatteryKernel(xx_check_bindings()).implementation_hash() != (
         kernel.implementation_hash()
     )
     widened = replace(
@@ -358,7 +358,7 @@ def test_binding_fields_defaults_and_reached_modules_enter_the_hash() -> None:
         _other_support_gate.__kwdefaults__ = defaults
 
     # A gate's helpers in other first-party modules are bound too.
-    reached = set(GateBatteryKernel(DEFAULT_REGISTRY)._identity[1])
+    reached = set(GateBatteryKernel(xx_check_bindings())._identity[1])
     assert {"microcosm.build.gates", "microcosm.build.ledger_targets"} <= reached
 
 

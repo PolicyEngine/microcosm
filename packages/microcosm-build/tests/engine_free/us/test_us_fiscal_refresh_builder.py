@@ -9481,15 +9481,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "gate": {"passed": True},
         },
     )
-    monkeypatch.setattr(
-        builder,
-        "us_hours_worked_signal_gate",
-        lambda frame: builder.GateResult(
-            name="hours_worked_signal",
-            passed=True,
-            details={"checked": True},
-        ),
-    )
+    from microcosm.build.us_runtime import hours_worked as hours_worked_module
+
+    # The tool calls its own copy; the runner's ``us_hours_worked_signal``
+    # binding calls the function on its own module.
+    for owner in (builder, hours_worked_module):
+        monkeypatch.setattr(
+            owner,
+            "us_hours_worked_signal_gate",
+            lambda frame: builder.GateResult(
+                name="hours_worked_signal",
+                passed=True,
+                details={"checked": True},
+            ),
+        )
     monkeypatch.setattr(
         builder,
         "us_snap_take_up_signal_gate",

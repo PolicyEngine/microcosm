@@ -193,17 +193,34 @@ def gate_namespace(tool: ModuleType, reference: str) -> tuple[dict, str]:
     return vars(importlib.import_module(namespace)), name
 
 
+def scope_check_specs(scope: str) -> dict:
+    """The spec of each check the scope's entries name, by check name.
+
+    ``us_weights_audit`` is left out: it calls the shared fit weight audit
+    over the fits' real records, which no stand-in replaces.
+    """
+
+    from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
+    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+
+    names = {entry.gate for entry in us_scoped_gate_manifest(scope).gates}
+    return {
+        name: US_CHECK_SPECS[name]
+        for name in sorted(names)
+        if name in US_CHECK_SPECS and name != "us_weights_audit"
+    }
+
+
 def stand_in_gates(monkeypatch, scope: str, tool: ModuleType, *, failing=()) -> None:
-    """Replace every gate the scope's bindings call with a stand-in verdict.
+    """Replace every gate the scope's checks call with a stand-in verdict.
 
     A check in ``failing`` fails with one line; a refusal-style check
     raises its refusal instead.
     """
 
     from microcosm.build.gates import GateResult
-    from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 
-    for spec in us_gate_specs(scope):
+    for spec in scope_check_specs(scope).values():
         target, name = gate_namespace(tool, spec.gate)
         failed = spec.check in failing
         result = (
@@ -246,15 +263,15 @@ def observe_entries(scope: str, tool: ModuleType, entry_ids, *, legacy=None) -> 
     """
 
     from microcosm.build.gate_battery import EvidenceContext
-    from microcosm.build.us_runtime.battery_bindings import FRAME, us_gate_specs
+    from microcosm.build.us_runtime.battery_bindings import FRAME
     from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
     from microcosm.build.us_runtime.gate_shadow import shadow_value
 
-    specs = {spec.check: spec for spec in us_gate_specs(scope)}
+    specs = scope_check_specs(scope)
     entries = {entry.id: entry for entry in us_scoped_gate_manifest(scope).gates}
     verdicts = _verdicts()
     for entry_id in entry_ids:
-        spec = specs[entries[entry_id].parameters["check"]]
+        spec = specs[entries[entry_id].gate]
         target, name = gate_namespace(tool, spec.gate)
         evidence = EvidenceContext(
             frame=object() if spec.needs_frame else None,

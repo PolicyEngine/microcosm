@@ -23,7 +23,6 @@ from microcosm.build.gate_battery import EvidenceContext, GateStatus
 from microcosm.build.us_runtime.battery_bindings import (
     FRAME,
     us_flag_overrides,
-    us_gate_specs,
 )
 from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.gate_shadow import (
@@ -37,6 +36,7 @@ from microcosm.build.us_runtime.gate_shadow import (
 from test_support.microcosm_build.us_gate_shadow import (
     arm_us_tool_gate_shadows,
     load_us_gate_tool,
+    scope_check_specs,
 )
 
 
@@ -73,7 +73,7 @@ def _args(tmp_path, **overrides):
 
 
 def _specs():
-    return {spec.check: spec for spec in us_gate_specs("us_national")}
+    return scope_check_specs("us_national")
 
 
 def _target(release, reference):
@@ -128,7 +128,7 @@ def _stand_in_gates(monkeypatch, release, *, failing=()):
 def _observe_every_entry(release, *, legacy_override=None):
     specs = _specs()
     for entry in us_scoped_gate_manifest("us_national").gates:
-        spec = specs[entry.parameters["check"]]
+        spec = specs[entry.gate]
         target, name = _target(release, spec.gate)
         evidence = EvidenceContext(
             frame=object() if spec.needs_frame else None,
@@ -185,7 +185,7 @@ def test_a_verdict_difference_is_recorded_without_failing_a_finished_build(
     tmp_path, monkeypatch, release, capsys
 ):
     args = _args(tmp_path)
-    _stand_in_gates(monkeypatch, release, failing={"pregnancy_signal"})
+    _stand_in_gates(monkeypatch, release, failing={"us_pregnancy_signal"})
     passing = GateResult(name="pregnancy_signal", passed=True)
 
     def build(argv):
@@ -241,7 +241,7 @@ def test_a_finished_builds_staging_run_keeps_the_outcome_it_recorded(
     # and each records one outcome.
     args = _args(tmp_path)
     _stand_in_gates(
-        monkeypatch, release, failing={"pregnancy_signal"} if difference else ()
+        monkeypatch, release, failing={"us_pregnancy_signal"} if difference else ()
     )
     passing = GateResult(name="pregnancy_signal", passed=True)
     emitter = _Recorder()
@@ -401,7 +401,7 @@ def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
     assert waivers["us_national_input_mass_reference"] == ["--allow-input-mass-drift"]
     assert waivers["us_national_esi_premiums_anchor"] == ["--allow-esi-premium-gaps"]
     assert "us_national_ecps_parity" not in waivers
-    overrides = us_flag_overrides(gates, us_gate_specs("us_national"), args)
+    overrides = us_flag_overrides(gates, args)
     assert overrides == {
         entry_id: {"relative_tolerance": {"declared": 0.5, "runtime": 0.2}}
         for entry_id in (

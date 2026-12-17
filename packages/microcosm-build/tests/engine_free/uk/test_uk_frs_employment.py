@@ -344,7 +344,7 @@ def test_gates_check_the_occupation_domain_and_export_the_column() -> None:
     gates = json.loads((UK_PACKAGE / "gates.json").read_text(encoding="utf-8"))
     by_id = {gate["id"]: gate for gate in gates["gates"]}
     enum = by_id["uk_soc2020_major_group_enum_domain"]
-    assert (enum["gate"], enum["phase"]) == ("enum_domain", "terminal")
+    assert (enum["gate"], enum["phase"]) == ("uk_enum_domain", "terminal")
     assert enum["parameters"]["columns"] == ["soc2020_major_group"]
     # The column leaves with the release; the current national build exports
     # it, so since microcosm#1095 it is part of the reference surface rather
