@@ -82,7 +82,7 @@ from datetime import UTC, datetime
 from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -235,6 +235,7 @@ from microcosm.build.us_runtime import (
     us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
+    us_infant_support_signal_gate,
     us_medicaid_source_person_table,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
@@ -451,10 +452,12 @@ from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
 )
 from microcosm.build.us_runtime.input_mass import (
+    us_input_mass_on_summed_terms,
     us_input_mass_parity_gate,
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_on_reference_terms,
+    us_nonzero_shares_on_summed_terms,
 )
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
@@ -719,6 +722,9 @@ from microcosm.data.us_critical_targets import (
     US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR,
     US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
     is_congressional_district_target,
+)
+from microcosm.data.us_critical_targets import (
+    US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS as SHARED_US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS,
 )
 from microcosm.data.us_critical_targets import (
     US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT as SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
@@ -1007,12 +1013,31 @@ US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = TargetFitRequirement(
     accepted_name_suffixes=(
         SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.name_suffixes
     ),
+    rejected_names=(
+        SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT.excluded_names
+    ),
     max_abs_relative_error=US_SOI_TABLE_1_4_NATIONAL_DOLLAR_MAX_ABS_RELATIVE_ERROR,
     notes=(
         "microcosm#462: the Build M live default shipped non_sch_d_capital_gains "
         "at $74.6B against its $10.2B SOI target with no blocking tolerance on "
         "the dollar row."
     ),
+)
+#: The Table 1.4 dollar rows that the shared module holds to an interim bound
+#: of their own. The blanket above rejects these names, so each row has one
+#: bound, and the gate fails a rejected row that no requirement holds.
+US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = tuple(
+    TargetFitRequirement(
+        requirement_id=shared.requirement_id,
+        label=shared.label,
+        accepted_names=shared.names,
+        max_abs_relative_error=shared.max_abs_relative_error,
+        notes=(
+            "Interim bound of the shared register; the row goes back to the "
+            "Table 1.4 blanket when its tracked frame fix lands."
+        ),
+    )
+    for shared in SHARED_US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
 )
 
 DIRECT_ACTIVE_ALIASES = (
@@ -1630,20 +1655,21 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--skip-reform-coverage-smoke",
         action="store_true",
         help=(
-            "Do not run the reform-coverage smoke gate (microcosm#368): the "
-            "pinned bound-reform probes (SSI $10k/$20k asset limits) that must "
-            "score nonzero on the written release. Skipping loses the "
-            "end-to-end $0-reform backstop; release builds should leave it on. "
-            "Both manifests' gate_evidence block records the smoke as skipped."
+            "Do not run the reform-coverage smoke (microcosm#368): the pinned "
+            "bound-reform probes scored on the written release. The smoke is a "
+            "diagnostic (microcosm#2088): it records each probe's effect and "
+            "never stops a build. Release builds should leave it on. Both "
+            "manifests' gate_evidence block records the smoke as skipped."
         ),
     )
     parser.add_argument(
         "--allow-reform-coverage-smoke-failures",
         action="store_true",
         help=(
-            "Diagnostic escape hatch (microcosm#368): record the reform-coverage "
-            "smoke gate result without failing the build when a bound reform "
-            "probe scores ~$0. Release builds must leave this unset."
+            "No effect (microcosm#2088): the reform-coverage smoke is a "
+            "diagnostic, so a probe below its floor never fails a build or its "
+            "certification. Kept, with the build-record setting of the same "
+            "name, so the commands and build records that carry it still work."
         ),
     )
     parser.add_argument(
@@ -3488,6 +3514,13 @@ US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
         "us_national_qrf_tail_concentration",
         "The reviewed register is written for full builds and names columns "
         "a sample leaves unchecked.",
+    ),
+    "us_national_infant_support": _size_dependent(
+        "us_national_infant_support",
+        "Graded only when the surface carries the PEP age-0 target: a 2% "
+        "tolerance on the weighted age-0 count, which a sample fits with "
+        "about a twentieth of the full file's age-0 records, as with the "
+        "release gates' target-fit checks.",
     ),
 }
 
@@ -13452,6 +13485,18 @@ def _ecps_parity_gate(
 #                          (rational arm: ht2-all -4.3% but Table 4.3
 #                          -58.1% and Table 2.1 -63.6%), not a reference
 #                          defect. No exclusion, by adjudication.
+# microcosm#2088 addition (same doctrine, measured on the 5% household sample
+# of the build at d005d5cfe, 15 December 2026; reference = c2065b64, the
+# release of 1 July 2026, the live default when Build H chose it; +/-50%):
+#   non_qualified_dividend_income ref $101.264B band [$50.632B, $151.896B]
+#                          SOI Table 1.4 ordinary less qualified dividends
+#                          ~$200.96B@2024 -> ABOVE the upper edge; cannot
+#                          pass truthfully -> excluded.
+# microcosm#2088 summed columns: the gate compares
+# long_term_capital_gains_before_response as long-term plus short-term gains
+# on both sides (US_INPUT_MASS_SUMMED_COLUMNS, us_runtime/input_mass.py),
+# because the targets bind only that sum. The short_term_capital_gains entry
+# stays, so the short-term column is not also graded alone.
 US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
     "rental_income": (
         "Identified by the ACTIVE registry: irs_soi ht2 "
@@ -13549,7 +13594,11 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "term gain/loss legs land as Ledger targets — a new target pins the "
         "dimension but does not itself validate the incumbent parity reference, "
         "so the entry is re-decided on that build's receipts, the farm-entry "
-        "pattern."
+        "pattern. The gate grades the pinned sum instead: "
+        "US_INPUT_MASS_SUMMED_COLUMNS compares "
+        "long_term_capital_gains_before_response as long-term plus short-term "
+        "gains on both sides (PolicyEngine/microcosm#2088), so this entry only "
+        "keeps the short-term column from being graded alone."
     ),
     "estate_income": (
         "Identified by SOI Table 1.4 estate/trust net income (income leg "
@@ -13588,6 +13637,23 @@ US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
         "($37.874B) sits far above the true SOI level, so a correctly "
         "calibrated column cannot pass this parity check "
         "(PolicyEngine/microcosm#299 Build H)."
+    ),
+    "non_qualified_dividend_income": (
+        "Identified by SOI Pub 1304 Table 1.4 TY2023 (23in14ar.xls): ordinary "
+        "dividends ($548.20B@2024) and qualified dividends ($347.24B@2024) are "
+        "compiled national targets, so the solve pins non-qualified dividends "
+        "near their difference, ~$200.96B@2024. The reference (c2065b64, the "
+        "release of 1 July 2026) carries $101.264B on this column, near the TY2022 "
+        "difference that the 27 November build fit (Historic Table 2 TY2022: "
+        "$457.4B less $346.6B, ~$110.8B@2024; that build exported +19.1% "
+        "here). The +/-50% band's upper edge ($151.896B) sits BELOW the "
+        "TY2023 SOI level, so a correctly calibrated column cannot pass this "
+        "parity check (the rental_income class). The "
+        "5% sample of the build at d005d5cfe exports $186.946B (+84.6%), with "
+        "ordinary dividends at -3.4% and qualified dividends at 0.0% of "
+        "target. Ruling of 15 December 2026 (PolicyEngine/microcosm#2088). As "
+        "for estate_income, the band math holds only for this reference: "
+        "re-adjudicate the entry when the reference changes."
     ),
 }
 
@@ -15306,15 +15372,27 @@ def _release_gate_target_fit_failures(
     # rows the exact-name register never listed (the +634.8%
     # capital-gain-distributions defect) cannot certify. No incumbent-
     # improvement escape: a national dollar row beyond broad fit never ships.
+    # A row with an interim bound of the shared register is held to that
+    # bound instead of the blanket's. As in the shared register, an interim
+    # bound applies only where the surface has its row.
+    national_rows = tuple(
+        diagnostic
+        for diagnostic in (getattr(result, "diagnostics", ()) or ())
+        if not _target_is_congressional_district(
+            diagnostic_targets.get(str(getattr(diagnostic, "name", "")))
+        )
+    )
+    national_names = {str(getattr(row, "name", "")) for row in national_rows}
     soi_table_1_4_gate = target_fit_gate(
-        tuple(
-            diagnostic
-            for diagnostic in (getattr(result, "diagnostics", ()) or ())
-            if not _target_is_congressional_district(
-                diagnostic_targets.get(str(getattr(diagnostic, "name", "")))
-            )
+        national_rows,
+        (
+            US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
+            *(
+                requirement
+                for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+                if national_names.intersection(requirement.accepted_names)
+            ),
         ),
-        (US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,),
         name="soi_table_1_4_national_dollar_fit",
     )
     return {
@@ -16764,6 +16842,7 @@ def _build_manifests(
     pregnancy_gate: GateResult | None = None,
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
+    infant_support_gate: GateResult | None = None,
     timing: Mapping[str, object] | None = None,
     warm_start_calibration: Mapping[str, object] | None = None,
     selection_source: Mapping[str, object] | None = None,
@@ -17171,6 +17250,17 @@ def _build_manifests(
                 if snap_discretionary_exemption_gate is not None
                 else {}
             ),
+            **(
+                {
+                    "infant_support_signal": {
+                        "passed": infant_support_gate.passed,
+                        "failures": list(infant_support_gate.failures),
+                        "details": dict(infant_support_gate.details),
+                    }
+                }
+                if infant_support_gate is not None
+                else {}
+            ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
         },
     }
@@ -17345,6 +17435,16 @@ def _build_manifests(
                     }
                 }
                 if snap_discretionary_exemption_gate is not None
+                else {}
+            ),
+            **(
+                {
+                    "infant_support_signal": {
+                        "passed": infant_support_gate.passed,
+                        "details": dict(infant_support_gate.details),
+                    }
+                }
+                if infant_support_gate is not None
                 else {}
             ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
@@ -19126,11 +19226,17 @@ def _release_dry_run_checks(
             reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
         )
         input_variables = _engine_input_variables()
-        candidate_totals = us_input_mass_totals(base_frame, columns=input_variables)
+        # The preview reads each summed column as its sum on both sides, as the
+        # gate does (US_INPUT_MASS_SUMMED_COLUMNS, microcosm#2088).
+        candidate_totals = us_input_mass_on_summed_terms(
+            us_input_mass_totals(base_frame, columns=input_variables)
+        )
         reference_totals = (
             candidate_totals
             if reference_frame is None
-            else us_input_mass_totals(reference_frame, columns=input_variables)
+            else us_input_mass_on_summed_terms(
+                us_input_mass_totals(reference_frame, columns=input_variables)
+            )
         )
         check = export_input_mass_check(
             gate_failures=gate.failures,
@@ -19144,8 +19250,8 @@ def _release_dry_run_checks(
                 ),
             ),
             reference_totals=reference_totals,
-            candidate_nonzero_shares=us_nonzero_shares(
-                base_frame, columns=input_variables
+            candidate_nonzero_shares=us_nonzero_shares_on_summed_terms(
+                us_nonzero_shares(base_frame, columns=input_variables)
             ),
             reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
             relative_tolerance=args.input_mass_relative_tolerance,
@@ -19602,11 +19708,13 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: Schema 5 added what certification needs to compile the build's target
 #: registry again for its comparison with a build of the national release:
 #: the target options ``age_targets`` and ``allow_unaged_dollar_targets``
-#: among the settings, and the feed's path (``ledger_facts_path``). A record
+#: among the settings, and the feed's path (``ledger_facts_path``).
 #: Schema 6 added the ``cps_educational_attainment`` setting and, under it,
-#: the attainment stage's receipt among the files (microcosm#297). A record
-#: of another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 6
+#: the attainment stage's receipt among the files (microcosm#297). Schema 7
+#: added the infant-support gate's verdict (``infant_support_gate``,
+#: microcosm#1888). A record of another schema is certified with the code
+#: that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 7
 #: The options of the build that its post-export checks and its comparison
 #: with a build of the national release read. Certification takes them from
 #: the record, never from its own command line, so a build is certified
@@ -19639,6 +19747,7 @@ US_BUILD_RECORD_GATES = (
     "pregnancy_gate",
     "reported_coverage_vintage_gate",
     "snap_discretionary_exemption_gate",
+    "infant_support_gate",
 )
 
 
@@ -24976,6 +25085,43 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"ESI premium signal failed on the export frame: {failure}"
             for failure in esi_premiums_export_gate.failures
         )
+    # microcosm#1888: the age-0 persons at the release weights. When the
+    # calibrated surface carries the national PEP age-0 target, their count
+    # against it; their Kish ESS is recorded, not graded, and the base frame's
+    # weights are the starting ESS the details record.
+    try:
+        infant_support_gate = shadow_gate(
+            "us_national_infant_support",
+            lambda: us_infant_support_signal_gate(
+                export_frame,
+                target_registry=registry,
+                starting_frame=base_frame,
+                period=PERIOD,
+            ),
+            lambda: EvidenceContext(
+                frame=export_frame,
+                artifacts={
+                    "target_registry": registry,
+                    "base_frame": base_frame,
+                    "period": PERIOD,
+                },
+            ),
+        )
+    except Exception as error:
+        if not early_terminal_gate_failures:
+            raise
+        infant_support_gate = None
+        early_terminal_gate_failures.append(
+            "Infant-support signal evaluation crashed in degraded mode; recorded "
+            f"instead of masking earlier failures: {error}"
+        )
+    if infant_support_gate is not None and sample_checks.fails(
+        "us_national_infant_support", infant_support_gate
+    ):
+        early_terminal_gate_failures.extend(
+            f"Infant support signal failed on the export frame: {failure}"
+            for failure in infant_support_gate.failures
+        )
     if congressional_district_vintage_crosswalk_metadata is not None:
         compilation = {
             **compilation,
@@ -25873,6 +26019,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "snap_discretionary_exemption_gate": (
                     snap_discretionary_exemption_gate
                 ),
+                "infant_support_gate": infant_support_gate,
             },
             warm_start_calibration=warm_start_calibration,
             selection_source=selection_source_payload,
@@ -26127,12 +26274,20 @@ def _comparison_worker_options(
 
 
 def _head_to_head_command(
-    record: _USBuildRecord, comparison: _PreparedComparison, *, out_prefix: Path
+    record: _USBuildRecord,
+    comparison: _PreparedComparison,
+    *,
+    out_prefix: Path,
+    post_export_pooling: _PostExportPooling | None = None,
 ) -> list[str]:
     """The scoring tool's command for the comparison, run in a process of its
-    own: one process, writing ``<out_prefix>.json`` and ``.md``."""
+    own, writing ``<out_prefix>.json`` and ``.md``: one process without
+    ``post_export_pooling``, else spawned workers on its settings
+    (:func:`_comparison_worker_options`), which write their household slice
+    files in the post-export batch directory. Certification clears that
+    directory of a killed attempt's files before it places the build."""
 
-    return [
+    command = [
         sys.executable,
         str(Path(__file__).resolve().parent / "score_us_release_head_to_head.py"),
         "--incumbent",
@@ -26154,19 +26309,21 @@ def _head_to_head_command(
         "--out-prefix",
         str(out_prefix),
     ]
-
-
-def _head_to_head_scorer() -> ModuleType:
-    """``tools/score_us_release_head_to_head.py``, imported when certification
-    scores its comparison: it imports this module by name, so it is read
-    only here."""
-
-    tools_dir = str(Path(__file__).resolve().parent)
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    import score_us_release_head_to_head
-
-    return score_us_release_head_to_head
+    if post_export_pooling is None:
+        return command
+    options = _comparison_worker_options(post_export_pooling)
+    command += ["--workers", str(options["workers"])]
+    if options["worker_max_slices"] is not None:
+        command += ["--worker-max-slices", str(options["worker_max_slices"])]
+    if options["worker_memory_cap_bytes"] is not None:
+        command += [
+            "--worker-memory-cap-bytes",
+            str(options["worker_memory_cap_bytes"]),
+        ]
+    return command + [
+        "--slice-batch-parent",
+        str(record.release_root / US_POST_EXPORT_BATCH_DIRECTORY),
+    ]
 
 
 def _refuse_other_scored_inputs(
@@ -26192,25 +26349,27 @@ def _score_against_comparison_build(
 ) -> dict[str, object]:
     """Score the build and the comparison build on the build's registry.
 
-    Runs ``tools/score_us_release_head_to_head.py``'s scoring, the build as
-    its candidate and the comparison build as its incumbent, and keeps the
-    scorecard under the build's ``--out``
-    (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). With
-    ``post_export_pooling`` it scores here, on the shared worker pool with
-    the post-export checks' settings: each worker reads one household slice
-    at a time from a file in the post-export batch directory and scores the
-    targets of at most one JCT tax-expenditure reform at a time, as a
-    post-export reform unit does. Measured on the national release's
+    Runs ``tools/score_us_release_head_to_head.py``'s own command, the build
+    as its candidate and the comparison build as its incumbent, and keeps
+    the scorecard under the build's ``--out``
+    (:data:`US_CERTIFICATION_COMPARISON_DIRECTORY`). The command runs in a
+    process of its own with or without ``post_export_pooling``, so the
+    tool's 20 GiB check reads that process's own peak: in this process it
+    would read certification's lifetime peak, which the post-export checks'
+    baseline passes raise before the comparison starts. With
+    ``post_export_pooling`` the command takes the post-export checks'
+    settings (:func:`_head_to_head_command`): each worker reads one household
+    slice at a time from a file in the post-export batch directory and
+    scores the targets of at most one JCT tax-expenditure reform at a time,
+    as a post-export reform unit does. Measured on the national release's
     current build, a comparison worker's peak was 2.87 to 3.68 GiB, under
     the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
-    Without it, the tool's own command scores in a separate process, under
-    the tool's 20 GiB check of that process's own peak. A rerun reuses a
-    kept scorecard that scored the same two H5s, feed, crosswalk, target
-    options and filing units at this commit. The scorecard is copied
-    into the release directory, which the release manifest declares, and
-    the returned record names the build compared with, the scorecard's
-    digest and its losses; the certification record's ``comparison`` names
-    the first two.
+    A rerun reuses a kept scorecard that scored the same two H5s, feed,
+    crosswalk, target options and filing units at this commit. The
+    scorecard is copied into the release directory, which the release
+    manifest declares, and the returned record names the build compared
+    with, the scorecard's digest and its losses; the certification
+    record's ``comparison`` names the first two.
     """
 
     if telemetry is not None:
@@ -26240,9 +26399,12 @@ def _score_against_comparison_build(
     payload = reusable_scorecard(scorecard, expected=expected)
     if payload is not None:
         print(f"Reusing the comparison scored earlier, {scorecard}.", flush=True)
-    elif post_export_pooling is None:
+    else:
         command = _head_to_head_command(
-            record, comparison, out_prefix=kept / US_CERTIFICATION_COMPARISON_STEM
+            record,
+            comparison,
+            out_prefix=kept / US_CERTIFICATION_COMPARISON_STEM,
+            post_export_pooling=post_export_pooling,
         )
         completed = subprocess.run(command, check=False)
         if completed.returncode != 0:
@@ -26253,23 +26415,6 @@ def _score_against_comparison_build(
             )
         payload = json.loads(scorecard.read_text(encoding="utf-8"))
         _refuse_other_scored_inputs(payload, expected)
-    else:
-        scorer = _head_to_head_scorer()
-        payload = scorer.score_head_to_head(
-            incumbent=comparison.dataset,
-            candidate=record.artifact_root / record.dataset_filename,
-            ledger_facts=comparison.ledger_facts,
-            age_targets=comparison.age_targets,
-            allow_unaged_dollar_targets=comparison.allow_unaged_dollar_targets,
-            congressional_district_vintage_crosswalk=comparison.crosswalk,
-            maximum_microsim_batch_size=comparison.maximum_microsim_batch_size,
-            # Certification clears this directory of a killed attempt's
-            # files before it places the build.
-            slice_batch_parent=record.release_root / US_POST_EXPORT_BATCH_DIRECTORY,
-            **_comparison_worker_options(post_export_pooling),
-        )
-        _refuse_other_scored_inputs(payload, expected)
-        scorer.write_scorecard(payload, kept / US_CERTIFICATION_COMPARISON_STEM)
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)
     return {
@@ -26373,6 +26518,7 @@ def _certify_us_build(
     pregnancy_gate = gates["pregnancy_gate"]
     reported_coverage_vintage_gate = gates["reported_coverage_vintage_gate"]
     snap_discretionary_exemption_gate = gates["snap_discretionary_exemption_gate"]
+    infant_support_gate = gates["infant_support_gate"]
     # Read only by the gate summary, which the build recorded.
     incumbent_diagnostics = None
     enforced_input_mass_reference_gate = None
@@ -26424,18 +26570,22 @@ def _certify_us_build(
     # they had started included, instead of running until the process exits,
     # and its batch files are removed; then raise the error (tracker task
     # 1.4 · 8). The reform-coverage smoke's units are the first reform units
-    # the pool runs, so its refusal stops the reform-validation units that
-    # had already started.
+    # the pool runs, so an error while it scores stops the reform-validation
+    # units that had already started.
     try:
-        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. The column
-        # gate above proves the required keys exist and carry signal; this is the
-        # end-to-end backstop: each pinned probe (first: SSI asset limits at
-        # $10k/$20k) mechanically binds through named input leaves and must move
-        # its budget measure. A ~$0 score on a bound reform means those leaves are
-        # absent or degenerate — the release aborts before any manifest or
-        # contract file certifies the artifact. Runs on both dense and sparse
-        # default paths (both reach this line). Until the asset stage is restored
-        # (Deliverable 2) the SSI probe fails by design; that is the gate working.
+        # microcosm#368: reform-coverage smoke on the WRITTEN release H5. Each
+        # pinned probe binds through named input leaves and should move its
+        # budget measure by at least its floor. It is a diagnostic, at either
+        # tier (microcosm#2088, 16 Dec 2026): a probe below its floor is listed
+        # in reform_coverage_smoke.json and certification goes on. A narrow
+        # rule that binds on few households moves too much from build to build
+        # to stop a release on its size. The structural failure the smoke was
+        # made for, an input leaf that is absent or all zero, stops the build
+        # before certification: the input coverage gate requires every probe's
+        # binding inputs on the base and on the export, and the stored-input
+        # gate checks the written H5. An error while the smoke scores still
+        # stops certification, as any error here does. Runs on both dense and
+        # sparse default paths (both reach this line).
         if not args.skip_reform_coverage_smoke:
             if telemetry is not None:
                 telemetry.stage(
@@ -26459,7 +26609,7 @@ def _certify_us_build(
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "enforced": not args.allow_reform_coverage_smoke_failures,
+                        "enforced": False,
                         "reform_coverage_smoke": {
                             "passed": reform_coverage_smoke_gate.passed,
                             "failures": list(reform_coverage_smoke_gate.failures),
@@ -26480,34 +26630,15 @@ def _certify_us_build(
                 telemetry.attach_artifact(
                     "reform_coverage_smoke", reform_coverage_smoke_path
                 )
-            if (
-                not reform_coverage_smoke_gate.passed
-                and not args.allow_reform_coverage_smoke_failures
-            ):
-                if telemetry is not None:
-                    telemetry.stage(
-                        "reform_coverage_smoke",
-                        status="failed",
-                        message="Reform-coverage smoke gate failed.",
-                        failures=list(reform_coverage_smoke_gate.failures),
-                    )
-                smoke_failures = [
-                    f"Reform coverage smoke failed: {failure}"
-                    for failure in reform_coverage_smoke_gate.failures
-                ]
-                # At either tier, so the build is no reference unless a
-                # certification ships it (review of #1681).
-                _record_certification_failures(record, certification, smoke_failures)
-                if not args.evidence_release:
-                    raise RuntimeError(
-                        "Release gates failed: " + "; ".join(smoke_failures)
-                    )
-                # Evidence tier: the smoke verdict joins the recorded terminal
-                # set (owner-checked immediately, so an unowned failure aborts
-                # before further export work).
-                terminal_gate_failures.extend(smoke_failures)
-                _evidence_known_failures(
-                    terminal_gate_failures, evidence_failure_owner_patterns
+            if not reform_coverage_smoke_gate.passed:
+                # A diagnostic (see above): nothing joins the build's
+                # certification failures or the terminal set.
+                print(
+                    "Reform-coverage smoke: "
+                    f"{len(reform_coverage_smoke_gate.failures)} probe(s) below "
+                    "their floor, recorded as diagnostics in "
+                    "reform_coverage_smoke.json; certification goes on.",
+                    flush=True,
                 )
         if not args.skip_reform_validation:
             if telemetry is not None:
@@ -26855,6 +26986,7 @@ def _certify_us_build(
         pregnancy_gate=pregnancy_gate,
         reported_coverage_vintage_gate=reported_coverage_vintage_gate,
         snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
+        infant_support_gate=infant_support_gate,
         release_gate_failures=inputs["release_gate_failures"],
         timing=timing,
         warm_start_calibration=warm_start_calibration,

@@ -148,11 +148,11 @@ build 2 below.
 
 `--release-role dense` is required (microcosm#823): the role supplies the
 solve defaults (seed 42, 2,000 epochs, learning rate 0.15,
-`nation_grain_family_equal_sqrt_count`), names the outputs `microcosm_uk_2024_25_local.h5` and
+`nation_nested_loss_family_sized_sqrt_count`), names the outputs `microcosm_uk_2024_25_local.h5` and
 `microcosm_uk_2024_25_local.local_gates.json`, records itself in the
 manifest, and refuses the national role's flags. The clone count K is the
 bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
-the doctrine (bound 10, `nation_grain_family_equal_sqrt_count`, 2000
+the doctrine (bound 10, `nation_nested_loss_family_sized_sqrt_count`, 2000
 epochs) and builds only on an unsampled spine of the local recipe (three FRS
 years at 5 clones), built as a release candidate, whose geography binding is
 a release's (microcosm#931, microcosm#1765).

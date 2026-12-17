@@ -3208,6 +3208,10 @@ class TargetFitRequirement:
         accepted_name_prefixes: Row-name prefixes (``str.startswith``).
         accepted_name_substrings: Row-name substrings (case-sensitive).
         accepted_name_suffixes: Row-name suffixes (``str.endswith``).
+        rejected_names: Exact row names that never match, whatever the
+            accepted selectors say. Each moves a row to another requirement
+            with a bound of its own: :func:`target_fit_gate` fails a rejected
+            row of the surface that no requirement of the gate holds.
         min_matches: Minimum rows the surface must contain for the requirement
             (default 1). A pattern that matches nothing is vacuous — a renamed
             table or a dropped feed family must fail loudly, not gate nothing.
@@ -3221,6 +3225,7 @@ class TargetFitRequirement:
     accepted_name_prefixes: tuple[str, ...] = ()
     accepted_name_substrings: tuple[str, ...] = ()
     accepted_name_suffixes: tuple[str, ...] = ()
+    rejected_names: tuple[str, ...] = ()
     min_matches: int = 1
     notes: str = ""
 
@@ -3258,6 +3263,8 @@ class TargetFitRequirement:
 def _matches_target_fit_requirement(
     name: str, requirement: TargetFitRequirement
 ) -> bool:
+    if name in requirement.rejected_names:
+        return False
     if requirement.accepted_names and name not in requirement.accepted_names:
         return False
     if requirement.accepted_name_prefixes and not any(
@@ -3362,6 +3369,15 @@ def target_fit_gate(
                 f"for {requirement.label} — a fit requirement that matches "
                 "nothing gates nothing."
             )
+    # A rejection moves a row to another bound; it never takes the row out of
+    # the gate.
+    for requirement in requirements:
+        for row_name in sorted(set(requirement.rejected_names) - matched_names):
+            if row_name in rows:
+                failures.append(
+                    f"{row_name}: {requirement.requirement_id} rejects the row "
+                    "and no other fit requirement of the gate holds it."
+                )
 
     # Row-level auditability, computed once per matched row: the relative
     # error is recomputed from target and final_estimate (the same convention

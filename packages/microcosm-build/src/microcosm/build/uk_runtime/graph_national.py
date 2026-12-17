@@ -89,6 +89,7 @@ from . import (
     full_measure,
     full_targets,
     ledger_targets,
+    loss_families,
     measure_simulation,
     national_calibration,
     national_doctrine,
@@ -509,9 +510,10 @@ class _NationalKernel(KernelBase):
             national_calibration,
             national_doctrine,
             # national_doctrine computes the problem's loss weights with the
-            # shared rules (microcosm#1729): an edit to a shared rule must
-            # re-key the national problem.
+            # shared rules (microcosm#1729), on the loss families the UK
+            # declares: an edit to either must re-key the national problem.
             calibrate_target_loss_rules,
+            loss_families,
             # The national problem writes each row's level, which the
             # declared UK level rule gives (uk/spec/target_sets.yaml through the
             # shared target sets, microcosm#1759).
@@ -946,7 +948,7 @@ def encode_uk_national_problem(
         floor_receipt = applied.receipt
     families = [spec.family for spec in registry.specs]
     rule = str(doctrine["target_weight_rule"])
-    # loss_family_equal places a split family's rows by contract target
+    # The loss-family rules place a split family's rows by contract target
     # (microcosm#1710); the register family stays every row's family below.
     target_loss_weights = uk_national_target_loss_weights(
         families,
