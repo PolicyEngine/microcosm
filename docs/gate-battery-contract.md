@@ -466,11 +466,13 @@ not. The block-location check applies on `block_v1` staging
 summary records), and the two ESI premium entries are declared
 `waivable`, which `--allow-esi-premium-gaps` waives. Materialize,
 calibrate, finalize and package each arm their own battery, whether they
-run as separate processes or in one. Each first loads the outcomes the
+run as separate processes or in one. Each first discards the outcomes an
+earlier run saved for it and every later stage, then loads the outcomes the
 earlier stages saved in `<checkpoint dir>/gate_battery/<stage>.outcomes.json`,
 which its run holds as its own (`carry_outcomes`), and notes any that are
 missing or unreadable, whose entries are then `evidence_absent`. Each but
-package saves its own before it returns.
+package saves its own before it returns, so a rerun stage that stops leaves
+none of an earlier run's for a later stage to take.
 Finalize evaluates its entries without stopping, writes its gate summary,
 then blocks on them together (`USGateEnforcement.enforce_stage`). Package
 records the last phases and writes the report,

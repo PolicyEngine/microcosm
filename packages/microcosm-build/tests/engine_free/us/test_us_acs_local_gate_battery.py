@@ -227,6 +227,44 @@ def test_a_stage_saves_its_outcomes_only_when_it_returns(
         current_gate_enforcement("us_local")
 
 
+def test_a_rerun_stage_that_stops_leaves_no_earlier_runs_outcomes(
+    tmp_path, monkeypatch, acs
+) -> None:
+    # A stage first discards what an earlier run saved for it and every later
+    # stage: run 2's finalize, stopped, leaves none of run 1's for package to
+    # take as this run's (review of #2041).
+    stand_in_gates(monkeypatch, "us_local", acs)
+    args = _args(tmp_path)
+    for stage in ("materialize", "calibrate", "finalize"):
+        _run_stage(acs, args, stage)
+
+    def finalize(args):
+        raise SystemExit("finalize: stopped")
+
+    with pytest.raises(SystemExit, match="finalize: stopped"):
+        acs._local_gate_stage("finalize")(finalize)(args)
+    assert not acs._local_stage_outcomes_path(args, "finalize").exists()
+    for stage in ("materialize", "calibrate"):
+        assert acs._local_stage_outcomes_path(args, stage).exists(), stage
+    with acs._local_stage_gate_battery(args, "package"):
+        missing = acs._gate_battery().missing_outcomes
+        assert missing == (
+            "the finalize stage saved no gate outcomes; run --stage finalize "
+            "again with this tool",
+        )
+    # A rerun from calibrate drops calibrate's too, and keeps materialize's.
+    _run_stage(acs, args, "finalize")
+
+    def calibrate(args):
+        raise SystemExit("calibrate: stopped")
+
+    with pytest.raises(SystemExit, match="calibrate: stopped"):
+        acs._local_gate_stage("calibrate")(calibrate)(args)
+    assert acs._local_stage_outcomes_path(args, "materialize").exists()
+    for stage in ("calibrate", "finalize"):
+        assert not acs._local_stage_outcomes_path(args, stage).exists(), stage
+
+
 @pytest.mark.parametrize("location", ["legacy", "block_v1"])
 def test_a_passing_build_writes_a_shippable_report(
     tmp_path, monkeypatch, acs, location

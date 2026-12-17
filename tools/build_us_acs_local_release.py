@@ -3757,12 +3757,17 @@ def _local_stage_gate_battery(args, stage: str) -> Iterator[Callable[[], None]]:
     candidate. A stage saves before it returns, so a later stage, in this
     process or another, finds its outcomes; a stage that stops saves none.
     An earlier run's report goes first, so the report beside the checkpoint
-    is always the latest run's.
+    is always the latest run's, and so do the outcomes an earlier run saved
+    for this stage and every later one: a rerun stage that stops leaves none
+    for a later stage to take as this run's.
     """
 
     battery = _local_gate_battery(args, stage)
     battery.clear_report()
-    for completed in _LOCAL_GATE_STAGES[: _LOCAL_GATE_STAGES.index(stage)]:
+    index = _LOCAL_GATE_STAGES.index(stage)
+    for stale in _LOCAL_GATE_STAGES[index:]:
+        _local_stage_outcomes_path(args, stale).unlink(missing_ok=True)
+    for completed in _LOCAL_GATE_STAGES[:index]:
         path = _local_stage_outcomes_path(args, completed)
         if not path.is_file():
             battery.note_missing_outcomes(
