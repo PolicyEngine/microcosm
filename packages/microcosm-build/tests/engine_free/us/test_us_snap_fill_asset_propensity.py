@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -15,6 +16,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SnapFillAssetPropensity,
     measure_snap_fill_asset_propensity,
     snap_bbce_no_asset_test_state_fips,
+    snap_fill_asset_propensity_from_record,
     us_snap_unit_fill_propensity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
@@ -183,6 +185,62 @@ def test_record_lists_each_band_with_its_factor() -> None:
     )
     assert record["bands"][0]["factor"] == 1.5
     assert record["bands"][-1]["upper"] is None
+
+
+def test_a_record_rebuilds_the_propensity_it_describes() -> None:
+    """microcosm#1712 part B: the ACS local lane reads the donor's factors
+    back from the record its us_snap_state_take_up.json holds."""
+
+    propensity = _propensity((1.5, 1.2, 0.8, 0.5, 0.3, 0.2))
+    record = json.loads(json.dumps(propensity.record()))
+    rebuilt = snap_fill_asset_propensity_from_record(record)
+    assert rebuilt.record() == propensity.record()
+    values = np.array([0.0, 249.99, 250.0, 3_000.0, 49_999.0, 1e7])
+    np.testing.assert_array_equal(
+        rebuilt.factor_for(values), propensity.factor_for(values)
+    )
+
+
+def _edited(edit) -> dict:
+    record = json.loads(
+        json.dumps(_propensity((1.5, 1.2, 0.8, 0.5, 0.3, 0.2)).record())
+    )
+    edit(record)
+    return record
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda r: r.pop("bands"), "incomplete or malformed"),
+        (lambda r: r.update(bands=[]), "no list of bands"),
+        (lambda r: r["bands"][2].pop("factor"), "band is incomplete"),
+        (lambda r: r["bands"][2].update(factor=0.0), "positive and finite"),
+        (lambda r: r["bands"][2].update(donor_households=50.5), "integers"),
+        (lambda r: r["bands"][2].update(lower=1_500.0), "starting where"),
+        (lambda r: r["bands"][0].update(lower=-1.0), "run from 0"),
+        # Edges that touch but go down would misband every value above them.
+        (
+            lambda r: (
+                r["bands"][1].update(upper=100.0),
+                r["bands"][2].update(lower=100.0),
+            ),
+            "rising",
+        ),
+        (lambda r: r["bands"][1].update(upper=[1_000.0]), "upper edge"),
+        (lambda r: r["bands"][-1].update(upper=1e9), "one open top band"),
+        (lambda r: r["bands"][1].update(upper=None), "one open top band"),
+        (lambda r: r.update(min_households="30"), "wrong type"),
+    ],
+)
+def test_a_malformed_record_is_refused(edit, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        snap_fill_asset_propensity_from_record(_edited(edit))
+
+
+def test_a_missing_record_is_refused() -> None:
+    with pytest.raises(ValueError, match="not a mapping"):
+        snap_fill_asset_propensity_from_record(None)
 
 
 def _frame(person: pd.DataFrame) -> Frame:

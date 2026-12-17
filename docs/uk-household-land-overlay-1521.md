@@ -29,6 +29,7 @@ columns for each household.
 | Column | Holds |
 |---|---|
 | `main_residence_land_value` | Central: the cell's land per home, capped at `land_cap_share` × home value |
+| `main_residence_land_value_before_cap` | The central land before the cap: the cell's land per home, or the region's share × home value on a fallback row (0 where no land is given) |
 | `main_residence_land_value_at_share` | The cell's land share × home value |
 | `main_residence_land_value_at_rank` | Land share at the household's value decile × home value |
 | `main_residence_land_source` | `cell`, `region_band_not_observed`, `region_cell_missing`, `region_cell_without_owner_homes`, `not_owner`, `no_home_value` or `outside_england_wales` |
