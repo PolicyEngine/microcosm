@@ -690,6 +690,17 @@ def test_cannot_drop_base_from_year_map(inputs, capsys):
     assert read_json(inputs["evidence"])["status"] == "failed"
 
 
+def test_output_failure_has_a_runner_label_and_leaves_no_pass(inputs, capsys):
+    # A file where the output directory belongs makes the write fail after
+    # measurement, outside the per-year checks.
+    path = inputs["candidate"] / "annual_manifest.json" / "evidence.json"
+    with pytest.raises(SystemExit) as error:
+        runner.main([*inputs["argv"], "--out-evidence", str(path)])
+    assert error.value.code == 2
+    assert "runner_error:" in capsys.readouterr().err
+    assert not inputs["report"].exists()
+
+
 @pytest.mark.parametrize(
     "flag",
     [

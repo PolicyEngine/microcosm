@@ -592,14 +592,18 @@ def _report(evidence: dict, digest: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    report, output = args.out_report, args.out_evidence
-    if report.resolve() == output.resolve():
-        parser.error("report and evidence need distinct paths")
     try:
-        _check_output(report, _REPORT)
-        _check_output(output, _REPORT + "_evidence")
+        return _accept(args)
     except (ValueError, OSError) as error:
         parser.error(str(error))
+
+
+def _accept(args: argparse.Namespace) -> int:
+    report, output = args.out_report, args.out_evidence
+    if report.resolve() == output.resolve():
+        raise ValueError("report and evidence need distinct paths")
+    _check_output(report, _REPORT)
+    _check_output(output, _REPORT + "_evidence")
     # Invalidate a previous pass at this output path even on a failed rerun.
     report.unlink(missing_ok=True)
     evidence = {
