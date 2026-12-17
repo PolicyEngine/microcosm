@@ -1,6 +1,9 @@
 """The resource plan a build command runs under, recorded as run metadata.
 
-Tracker tasks 1.8 · 4 and 3.2 · 1. Each run of a build command records what
+Tracker tasks 1.8 · 4 and 3.2 · 1. Each run of a build command that records
+one (the national release's build and certification, the local-area release,
+the base and the ACS staging command; the household build and the
+calibration are to record one too, with their household recipe) records what
 it was allowed to use and the counts it set, once per run, so a planner
 (tracker task 2.6) can size workers from measured costs
 (:mod:`microcosm.build.stage_cost_model`) and the plan they ran under:
@@ -16,8 +19,8 @@ it was allowed to use and the counts it set, once per run, so a planner
   libraries read them, ``None`` when unset;
 - ``qrf``: the QRF fit jobs and prediction workers, as the QRF would start
   with them, and how each was found
-  (:mod:`microcosm.build.qrf_thread_controls`, which every build that fits
-  or predicts with the QRF reads too);
+  (:mod:`microcosm.build.qrf_thread_controls`, which the primary-QRF
+  worker's binding reads too);
 - ``batch_size``: the command's batch or chunk option and its value;
 - ``post_export_workers``: the pooled-stage planner's plan for post-export
   scoring (:mod:`microcosm.build.pool_planner`, tracker task 2.6 · 2), when
@@ -28,10 +31,10 @@ it was allowed to use and the counts it set, once per run, so a planner
 - ``household_limit``: the cap a smoke run put on the households it read,
   with the option that set it (:class:`HouseholdLimit`); a run without one
   records none;
-- ``household_recipe``: for a build that makes its households from survey
-  years and copies of each household, how many of each
+- ``household_recipe``: when the command passes one, the survey years and
+  the copies of each household its households were made from
   (:class:`HouseholdRecipe`), which key its figures in the cost model; a
-  build that makes none records none.
+  command that passes none records none.
 
 Building a plan loads no country's build module, so any build can call it.
 
@@ -80,7 +83,8 @@ __all__ = [
 RESOURCE_PLAN_SCHEMA_VERSION: Final = 1
 INVOCATION_PLANS_SCHEMA_VERSION: Final = 1
 
-#: The one thread count of the build commands.
+#: The one thread count of the build commands that fill
+#: :data:`THREAD_VARIABLES` from it.
 THREAD_SETTING: Final = "MICROCOSM_THREADS"
 #: The variables the build commands fill from the thread count
 #: (``FILLED_VARIABLES`` in ``tools/us_build_thread_environment.py``, which a
@@ -197,10 +201,10 @@ class HouseholdRecipe:
     """What a build's households were made from: the survey years read and
     the copies made of each household.
 
-    The per-stage cost model (tracker task 3.2 · 1) keys such a build's
-    figures by both: steps before the copies are made cost by the survey
-    years, and later ones by years times copies, so 15 copies of one year and
-    5 copies of three years are different builds.
+    The per-stage cost model (tracker task 3.2 · 1) keys the figures of a
+    build that records one by both: steps before the copies are made cost by
+    the survey years, and later ones by years times copies, so 15 copies of
+    one year and 5 copies of three years are different builds.
 
     Attributes:
         survey_years: How many survey years were read, 1 or more.
@@ -284,8 +288,9 @@ def resource_plan(
             full-size run records none.
         household_limit: The cap a smoke run put on the households it read;
             a run without one records none.
-        household_recipe: The survey years and household copies a build's
-            households were made from; a build that makes none records none.
+        household_recipe: The survey years and household copies the build's
+            households were made from; a command that passes none records
+            none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {

@@ -5,10 +5,10 @@ The model is package data, :data:`MODEL_FILENAME` beside this module. It holds
 one entry per telemetry stage that recent builds ran: its pipeline, its run
 kind (``release``, ``certification``, ``build``, ``spine`` ...), its stage ID,
 the sample fraction the run built at (1.0 for a full-size run), for a build
-that made its households from survey years and copies of each household how
-many of each (its resource plan's ``household_recipe``; ``None`` for a build
-that records none), and, for a pooled stage, the batch band of its batches
-(up to :data:`SMALL_BATCH_HOUSEHOLDS` households, or more). Each entry keeps the
+whose resource plan records a ``household_recipe`` the survey years it read
+and the copies it made of each household (``None`` for a build whose plan
+records none), and, for a pooled stage, the batch band of its batches (up to
+:data:`SMALL_BATCH_HOUSEHOLDS` households, or more). Each entry keeps the
 readings of the :data:`RUNS_KEPT` newest runs that measured the stage, newest
 first, and each figure the planner reads is the largest over them, with the
 run it came from:
@@ -230,7 +230,7 @@ class StageKey:
     def sort_key(self) -> tuple[str, str, str, float, int, int, str]:
         """The entries' order in the model: by pipeline, run kind and stage,
         a full-size run's before a sample's, then by survey years and
-        household copies (a build's that records neither first), then the
+        household copies (an entry with neither first), then the
         small batch band."""
         return (
             self.pipeline,
