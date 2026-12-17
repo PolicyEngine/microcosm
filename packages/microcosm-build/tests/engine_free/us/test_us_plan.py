@@ -394,13 +394,14 @@ class TestUsSources:
             },
             "rate_derivation": (
                 "(band_target - basis_reporter_candidate_floor) / "
-                "(basis_candidate_capacity - basis_reporter_candidate_floor) "
-                "over uncapped_ssi > 0 candidates, so anchored-plus-drawn "
-                "mass expects the target; basis = this frame's weights, or "
-                "a prior attempt's delivered-weight us_ssi_take_up.json "
-                "diagnostics (microcosm#507/#508); zero once the reporter "
-                "floor meets the target; min(basis_reporter_candidate_floor "
-                "/ capacity, 1) once capacity cannot subsample the target"
+                "(basis_candidate_capacity - basis_reporter_candidate_floor) over "
+                "uncapped_ssi > 0 candidates. After child_disability, the under-18 "
+                "basis is the assignment pass, including retries, and requires "
+                "reporter floor <= target < capacity. Adult bands use this frame or a "
+                "prior attempt's delivered-weight us_ssi_take_up.json diagnostics "
+                "(microcosm#507/#508). The prior is zero when the floor meets the "
+                "target. Adult bands otherwise use the reporter share if capacity "
+                "cannot exceed the target."
             ),
             "rate_target_role": "ssa_ssi_age_band_recipients",
             "target_source": SSI_TAKE_UP_SSA_SOURCE_URL,

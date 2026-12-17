@@ -6,8 +6,10 @@ attribute applies to all children, including those first eligible under reform.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections import defaultdict
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from importlib.resources import files
 from typing import Any
 
@@ -79,10 +81,11 @@ def us_child_disability_stage_spec() -> SourceStageSpec:
 
 @dataclass(frozen=True)
 class ChildSSISolution:
-    """Exact required masses and the realized weighted counts at the boundary."""
+    """Requested probe capacity and prior, and the realized first crossing."""
 
     rate: float
     cutoff: float
+    cutoff_source_id: str
     capacity: float
     reporter_floor: float
     teen_nonreporters: float
@@ -94,10 +97,24 @@ class ChildSSISolution:
     boundary_weight: float
     nonreporter_prior: float
 
+    def diagnostics(self) -> dict[str, float]:
+        """Keep the source identifier local to the qualification decision."""
+
+        result = asdict(self)
+        del result["cutoff_source_id"]
+        return result
+
+
+def _mass(weights: np.ndarray) -> Fraction:
+    """Sum binary weights exactly, rounding only when reporting a total."""
+
+    return sum((Fraction(float(w)) for w in weights), Fraction())
+
 
 def solve_child_ssi_cutoff(
     *,
     age: np.ndarray,
+    source_id: np.ndarray,
     severity: np.ndarray,
     financial_eligible: np.ndarray,
     weights: np.ndarray,
@@ -108,19 +125,20 @@ def solve_child_ssi_cutoff(
     """Solve on aligned arrays with a seeded fractional tie-break in severity.
 
     At ages 15–17 the probe already reflects existing medical criteria.
-    Repeated copies of a source child share a score and enter together. The
-    first crossing of the required mass thus overshoots by at most the
-    boundary source person's combined financially eligible weight.
+    Rank by decreasing severity, then increasing source ID for exact ties.
+    Copies of a source child enter together, so the overshoot is less than
+    the boundary source person's combined financially eligible weight.
     """
 
     age = np.asarray(age, dtype=float)
+    source_id = np.asarray(source_id)
     severity = np.asarray(severity, dtype=float)
     weights = np.asarray(weights, dtype=float)
     financial_eligible = np.asarray(financial_eligible)
     reporter = np.asarray(reporter)
     if age.ndim != 1 or any(
         column.shape != age.shape
-        for column in (severity, weights, financial_eligible, reporter)
+        for column in (source_id, severity, weights, financial_eligible, reporter)
     ):
         raise ValueError("Child SSI requires aligned one-dimensional arrays.")
     if financial_eligible.dtype != bool or reporter.dtype != bool:
@@ -135,50 +153,70 @@ def solve_child_ssi_cutoff(
         raise ValueError("Child SSI needs a positive finite target and rate in (0, 1).")
 
     eligible = (age < 18) & financial_eligible
-    floor = float(weights[eligible & reporter].sum())
-    teens = float(weights[eligible & ~reporter & (age >= 15)].sum())
+    floor = _mass(weights[eligible & reporter])
+    teens = _mass(weights[eligible & ~reporter & (age >= 15)])
     pool = eligible & ~reporter & (age < 15) & (weights > 0)
-    available = float(weights[pool].sum())
+    scores: dict[str, float] = {}
+    masses: defaultdict[str, Fraction] = defaultdict(Fraction)
+    for i in np.flatnonzero(age < 15):
+        key = source_id[i]
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Child SSI requires nonblank string source IDs.")
+        if scores.setdefault(key, severity[i]) != severity[i]:
+            raise ValueError("Child SSI copies disagree on source severity.")
+        if pool[i]:
+            masses[key] += Fraction(float(weights[i]))
+
+    # Treat the requested T/r as one float (707/.707 gives 1000). From
+    # here through the crossing, all additions and subtractions are exact.
+    available = sum(masses.values(), Fraction())
     capacity = float(target / rate)
-    required = capacity - floor - teens
+    required = Fraction(capacity) - floor - teens
     if floor > target:
-        raise ValueError(f"Child SSI reporter floor {floor} exceeds target {target}.")
+        raise ValueError(
+            f"Child SSI reporter floor {float(floor)} exceeds target {target}."
+        )
     if required <= 0 or required > available:
         raise ValueError(
-            f"Child SSI at rate {rate} requires {required} eligible 0–14 "
-            f"nonreporters, outside (0, {available}] after reporter floor "
-            f"{floor} and 15–17 nonreporter capacity {teens}."
+            f"Child SSI at rate {rate} requires {float(required)} eligible 0–14 "
+            f"nonreporters, outside (0, {float(available)}] after reporter floor "
+            f"{float(floor)} and 15–17 nonreporter capacity {float(teens)}."
         )
 
-    # Exclude the last cumulative sum from the search. The final record
-    # covers exact pool exhaustion even if the two summation orders differ.
-    order = np.argsort(-severity[pool], kind="stable")
-    cumulative = np.cumsum(weights[pool][order])
-    index = np.searchsorted(cumulative[:-1], required)
-    cutoff = float(severity[pool][order[index]])
-    qualified = pool & (severity >= cutoff)
-    selected = float(weights[qualified].sum())
+    selected = Fraction()
+    without_difficulties = Fraction()
+    for boundary in sorted(masses, key=lambda key: (-scores[key], key)):
+        selected += masses[boundary]
+        if scores[boundary] < 1:
+            without_difficulties += masses[boundary]
+        if selected >= required:
+            break
     return ChildSSISolution(
         rate=rate,
-        cutoff=cutoff,
+        cutoff=float(scores[boundary]),
+        cutoff_source_id=boundary,
         capacity=capacity,
-        reporter_floor=floor,
-        teen_nonreporters=teens,
-        required_child_nonreporters=required,
-        available_child_nonreporters=available,
-        eligible_child_nonreporters=selected,
-        eligible_child_nonreporters_without_difficulties=float(
-            weights[qualified & (severity < 1)].sum()
-        ),
-        eligible_under_18=floor + teens + selected,
-        boundary_weight=float(weights[pool & (severity == cutoff)].sum()),
-        nonreporter_prior=_band_prior(target, capacity, floor),
+        reporter_floor=float(floor),
+        teen_nonreporters=float(teens),
+        required_child_nonreporters=float(required),
+        available_child_nonreporters=float(available),
+        eligible_child_nonreporters=float(selected),
+        eligible_child_nonreporters_without_difficulties=float(without_difficulties),
+        eligible_under_18=float(floor + teens + selected),
+        boundary_weight=float(masses[boundary]),
+        nonreporter_prior=_band_prior(target, capacity, float(floor)),
     )
 
 
-def _capacity_check(capacity: float, target: float) -> dict[str, object]:
-    """Report an investigation flag only. Zero capacity has no finite rate."""
+def _capacity_check(
+    age: np.ndarray, weights: np.ndarray, uncapped_ssi: np.ndarray, target: float
+) -> dict[str, object]:
+    """Use the corresponding December pass for each independent check."""
 
+    amounts = np.asarray(uncapped_ssi, dtype=float)
+    if amounts.shape != age.shape or not np.isfinite(amounts).all():
+        raise ValueError("Child SSI requires aligned finite December amounts.")
+    capacity = float(_mass(weights[(age < 18) & (amounts > 0)]))
     implied = target / capacity if capacity > 0 else None
     return {
         "capacity": capacity,
@@ -194,11 +232,7 @@ def us_child_ssi_delivery(
 
     age = frame.table("person")["age"].to_numpy(dtype=float)
     weights = np.asarray(frame.resolve_weights("person").values, dtype=float)
-    amounts = np.asarray(uncapped_ssi, dtype=float)
-    if amounts.shape != age.shape or not np.isfinite(amounts).all():
-        raise ValueError("Child SSI delivery requires aligned finite December amounts.")
-    capacity = float(weights[(age < 18) & (amounts > 0)].sum())
-    return _capacity_check(capacity, target)
+    return _capacity_check(age, weights, uncapped_ssi, target)
 
 
 def with_us_child_disability(
@@ -207,6 +241,7 @@ def with_us_child_disability(
     seed: int,
     sipp_donor: pd.DataFrame,
     probe_uncapped_ssi: np.ndarray,
+    fixed_uncapped_ssi: Callable[[np.ndarray], np.ndarray],
     target: float,
     reporter_source_ids: Collection[str],
     prior_basis: SSITakeUpPriorBasis | None = None,
@@ -219,6 +254,10 @@ def with_us_child_disability(
     recorded. The take-up draw then measures the under-18 band on its own
     December pass (``under_18_current_frame``), leaving any delivered-weight
     retry in force for adults.
+
+    The builder reruns December SSI for the fixed two-difficulty check.
+    Changing which siblings qualify can change parental deeming, even for
+    children who qualify under both sets of medical criteria.
     """
 
     if frame.schema != US_SCHEMA:
@@ -236,12 +275,14 @@ def with_us_child_disability(
         raise ValueError("Child SSI requires aligned finite baseline probe amounts.")
     eligible = amounts > 0
     ids = _decoded_strings(person["person_source_id"])
+    source_id = ids.to_numpy()
     reporter = ids.isin(reporter_source_ids).to_numpy(dtype=bool)
     severity = child_ssi_medical_severity_scores(frame, sipp_donor, seed=seed)
 
     def solve(rate: float) -> ChildSSISolution:
         return solve_child_ssi_cutoff(
             age=age,
+            source_id=source_id,
             severity=severity,
             financial_eligible=eligible,
             weights=weights,
@@ -253,9 +294,9 @@ def with_us_child_disability(
     reference = solve(exception["reference_rate"])
     sensitivity = solve(exception["sensitivity_rate"])
     child = age < 15
-    fixed = (
-        (age < 18) & eligible & (~child | reporter | (severity >= _FIXED_DIFFICULTIES))
-    )
+    fixed = person[_CRITERIA].to_numpy(dtype=bool, copy=True)
+    fixed[child] = (reporter | (severity >= _FIXED_DIFFICULTIES))[child]
+    fixed_amounts = fixed_uncapped_ssi(fixed)
     diagnostics = {
         "target": target,
         "research_rate_exception": dict(exception),
@@ -265,13 +306,16 @@ def with_us_child_disability(
         "replaced_under_18_basis": (
             None if prior_basis is None else asdict(prior_basis.band("under_18"))
         ),
-        "reference": asdict(reference),
-        "sensitivity": asdict(sensitivity),
+        "reference": reference.diagnostics(),
+        "sensitivity": sensitivity.diagnostics(),
         "fixed_cutoff": {
             "minimum_difficulties": _FIXED_DIFFICULTIES,
-            **_capacity_check(float(weights[fixed].sum()), target),
+            **_capacity_check(age, weights, fixed_amounts, target),
         },
     }
     criteria = person[_CRITERIA].copy()
-    criteria.loc[child] = (reporter | (severity >= reference.cutoff))[child]
+    qualified = severity > reference.cutoff
+    tied = child & (severity == reference.cutoff)
+    qualified[tied] = source_id[tied] <= reference.cutoff_source_id
+    criteria.loc[child] = (reporter | qualified)[child]
     return frame.with_columns("person", **{_CRITERIA: criteria}), diagnostics

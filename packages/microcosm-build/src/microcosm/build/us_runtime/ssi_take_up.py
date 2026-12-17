@@ -394,14 +394,14 @@ _ASSIGN_PARAMETERS: dict[str, object] = {
         "65_plus": "age >= 65",
     },
     "rate_derivation": (
-        "(band_target - basis_reporter_candidate_floor) / "
-        "(basis_candidate_capacity - basis_reporter_candidate_floor) over "
-        "uncapped_ssi > 0 candidates, so anchored-plus-drawn mass expects "
-        "the target; basis = this frame's weights, or a prior attempt's "
-        "delivered-weight us_ssi_take_up.json diagnostics "
-        "(microcosm#507/#508); zero once the reporter floor meets the "
-        "target; min(basis_reporter_candidate_floor / capacity, 1) once "
-        "capacity cannot subsample the target"
+        "(band_target - basis_reporter_candidate_floor) / (basis_candidate_capacity - "
+        "basis_reporter_candidate_floor) over uncapped_ssi > 0 candidates. After "
+        "child_disability, the under-18 basis is the assignment pass, including "
+        "retries, and requires reporter floor <= target < capacity. Adult bands use "
+        "this frame or a prior attempt's delivered-weight us_ssi_take_up.json "
+        "diagnostics (microcosm#507/#508). The prior is zero when the floor meets the "
+        "target. Adult bands otherwise use the reporter share if capacity cannot "
+        "exceed the target."
     ),
     "rate_target_role": "ssa_ssi_age_band_recipients",
     "target_source": SSI_TAKE_UP_SSA_SOURCE_URL,
@@ -998,8 +998,8 @@ def ssi_take_up_prior_basis_from_artifact(
             # would only take the reporter-rate fallback and miss again.
             # Fail at load (before the expensive solve) so the capacity
             # defect gets investigated instead of iterated (sol review
-            # finding 5). National assignment replaces the artifact's
-            # under-18 band with the child_disability solve.
+            # finding 5). National assignment remeasures the under-18
+            # band on the assignment pass, including on retry.
             raise ValueError(
                 "US SSI take-up prior basis artifact delivered candidate "
                 f"capacity {capacity!r} at or below the {target!r} target "
@@ -1228,8 +1228,9 @@ def with_us_ssi_take_up(
     earlier attempt would carry another child capacity, and SSI's parental
     deeming makes each child's financial eligibility depend on which
     siblings qualify, so only this frame's measurement keeps the band's
-    expected count at its target. A band whose capacity is not above its
-    target is refused rather than given the reporter-share fallback.
+    expected count at its target. This requires capacity above the target
+    and a reporter floor at or below it. An equal floor leaves a zero
+    nonreporter prior.
     """
 
     us_ssi_take_up_stage_spec()
@@ -1241,24 +1242,34 @@ def with_us_ssi_take_up(
         reporter_source_ids=reporter_source_ids,
     )
     resolved_basis = (
-        _current_frame_prior_basis(source) if prior_basis is None else prior_basis
+        _current_frame_prior_basis(source)
+        if prior_basis is None or under_18_current_frame
+        else prior_basis
     )
     if under_18_current_frame:
-        child = _current_frame_prior_basis(source).band("under_18")
-        if child.candidate_capacity <= normalized_targets["under_18"]:
+        child = resolved_basis.band("under_18")
+        target = normalized_targets["under_18"]
+        if child.reporter_candidate_floor > target:
+            raise ValueError(
+                "US SSI under-18 reporter floor "
+                f"{child.reporter_candidate_floor!r} exceeds the {target!r} "
+                "target after child_disability "
+                f"(candidate capacity {child.candidate_capacity!r})."
+            )
+        if child.candidate_capacity <= target:
             raise ValueError(
                 "US SSI under-18 candidate capacity "
                 f"{child.candidate_capacity!r} is not above the "
-                f"{normalized_targets['under_18']!r} target after "
-                "child_disability."
+                f"{target!r} target after child_disability."
             )
-        resolved_basis = replace(
-            resolved_basis,
-            bands=tuple(
-                child if band.key == "under_18" else band
-                for band in resolved_basis.bands
-            ),
-        )
+        if prior_basis is not None:
+            resolved_basis = replace(
+                prior_basis,
+                bands=tuple(
+                    child if band.key == "under_18" else band
+                    for band in prior_basis.bands
+                ),
+            )
     selected, bands, priors = _assign_sources(
         source, targets=normalized_targets, prior_basis=resolved_basis
     )

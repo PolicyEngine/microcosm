@@ -72,11 +72,25 @@ def _battery_distributions(donor: pd.DataFrame) -> dict[tuple[int, bool], np.nda
     missing = sorted(set(SIPP_CHILD_DISABILITY_SOURCE_COLUMNS) - set(donor))
     if missing:
         raise ValueError(f"SIPP child disability missing column(s): {missing}.")
-    ages = pd.Series(_ages(donor["TAGE"]), index=donor.index)
-    donor = donor.loc[ages < 15]
-    age = ages.loc[ages < 15]
+    if not donor["THHLDSTATUS"].isin(range(1, 7)).all():
+        raise ValueError("SIPP child disability requires THHLDSTATUS from 1 to 6.")
     if not donor["MONTHCODE"].isin([12]).all():
         raise ValueError("SIPP child disability requires December rows.")
+
+    # Only current household members need an age to identify the child sample.
+    # Movers and inactive people can lack demographics. Neither they nor
+    # infants supply any answers, even to the hearing and vision questions.
+    resident = donor["THHLDSTATUS"].isin([1, 2])
+    age = pd.Series(np.nan, index=donor.index)
+    age.loc[resident] = _ages(donor.loc[resident, "TAGE"])
+    excluded = donor.loc[~resident | age.eq(0)]
+    for item in _ITEM_AGES:
+        if excluded[item].notna().any():
+            raise ValueError(f"SIPP {item} must be blank out of universe.")
+
+    child = age.between(1, 14)
+    donor = donor.loc[child]
+    age = age.loc[child]
     if not donor["ESEX"].isin([1, 2]).all():
         raise ValueError("SIPP child disability sex (ESEX) must be 1 or 2.")
     weight = pd.to_numeric(donor["WPFINWGT"], errors="coerce")
@@ -85,14 +99,9 @@ def _battery_distributions(donor: pd.DataFrame) -> dict[tuple[int, bool], np.nda
             "SIPP child disability weights must be finite and nonnegative."
         )
 
-    # Movers outside the household universe supply no observations. A blank
-    # is valid only when the question was outside the child's universe.
-    if donor["THHLDSTATUS"].isna().any():
-        raise ValueError("SIPP child disability requires THHLDSTATUS.")
-    resident = donor["THHLDSTATUS"].isin([1, 2])
     count = np.zeros(len(donor), dtype=np.int64)
     for item, (first, last) in _ITEM_AGES.items():
-        asked = resident & age.between(first, last)
+        asked = age.between(first, last)
         values = donor[item]
         if (asked & ~values.isin([1, 2])).any() or (~asked & values.notna()).any():
             raise ValueError(
@@ -100,12 +109,11 @@ def _battery_distributions(donor: pd.DataFrame) -> dict[tuple[int, bool], np.nda
             )
         count += values.eq(1).to_numpy(dtype=bool, na_value=False)
 
-    usable = resident & age.ge(1) & weight.gt(0)
     cells = pd.DataFrame(
         {"age": age, "female": donor["ESEX"].eq(2), "count": count, "weight": weight}
     )
     distributions = {}
-    for key, cell in cells.loc[usable].groupby(["age", "female"]):
+    for key, cell in cells.loc[weight.gt(0)].groupby(["age", "female"]):
         # Canonical summation order keeps draws stable under donor permutation.
         cell = cell.sort_values(["count", "weight"])
         mass = np.bincount(cell["count"], weights=cell["weight"])

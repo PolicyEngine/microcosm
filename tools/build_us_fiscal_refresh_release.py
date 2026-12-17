@@ -6565,12 +6565,16 @@ def _ssi_person_uncapped_amount(
 
 
 def _child_ssi_probe_amounts(
-    frame: Frame, *, maximum_microsim_batch_size: int | None
+    frame: Frame,
+    criteria: np.ndarray | None = None,
+    *,
+    maximum_microsim_batch_size: int | None,
 ) -> np.ndarray:
-    """Probe baseline finances with children qualified, preserving whole families.
+    """Measure December SSI under the probe or fixed medical criteria.
 
-    The first subset includes teen siblings. Only the remaining teen households
-    need a separate pass with unchanged criteria for the rest of the SSA band.
+    The default probe qualifies everyone under 15. The fixed check supplies
+    its own person-level criteria. Both include whole households, leaving
+    households with only teens and adults on their original criteria.
     Frame.select preserves person order, as does the batched SSI calculation.
     """
     person = frame.table("person")
@@ -6578,17 +6582,17 @@ def _child_ssi_probe_amounts(
     household = person["person_household_id"]
     child_hh = household.isin(household[age < 15]).to_numpy()
     teen_hh = household.isin(household[(age >= 15) & (age < 18)]).to_numpy()
+    if criteria is None:
+        existing = person["meets_ssi_disability_criteria"].to_numpy(dtype=bool)
+        criteria = existing | (age < 15)
     amounts = np.zeros(len(person), dtype=np.float64)
-    for mask, qualify in ((child_hh, True), (teen_hh & ~child_hh, False)):
+    for mask, has_child in ((child_hh, True), (teen_hh & ~child_hh, False)):
         if not mask.any():
             continue
         subset = frame.select(mask)
-        if qualify:
-            criteria = subset.table("person")["meets_ssi_disability_criteria"]
+        if has_child:
             subset = subset.with_columns(
-                "person",
-                meets_ssi_disability_criteria=criteria.to_numpy(dtype=bool)
-                | (age[mask] < 15),
+                "person", meets_ssi_disability_criteria=criteria[mask]
             )
         amounts[mask] = _ssi_person_uncapped_amount(
             subset,
@@ -23594,6 +23598,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         sipp_donor=build_sipp_2023_child_disability_donor(sipp_december_person_rows),
         probe_uncapped_ssi=_child_ssi_probe_amounts(
             base_frame, maximum_microsim_batch_size=args.maximum_microsim_batch_size
+        ),
+        fixed_uncapped_ssi=partial(
+            _child_ssi_probe_amounts,
+            base_frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         ),
         target=ssi_band_targets["under_18"],
         reporter_source_ids=ssi_reporter_source_ids,

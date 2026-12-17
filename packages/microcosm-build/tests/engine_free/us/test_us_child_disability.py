@@ -62,7 +62,7 @@ def _donor() -> pd.DataFrame:
             {
                 "SSUID": age,
                 "MONTHCODE": 12,
-                "THHLDSTATUS": 1,
+                "THHLDSTATUS": 2 if age == 8 else 1,
                 "TAGE": age,
                 "ESEX": 1,
                 "WPFINWGT": 1.0,
@@ -72,8 +72,8 @@ def _donor() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _frame(*, infant_weight: float = 1.0) -> Frame:
-    # Two copies per source, one unit of total weight. Many currently
+def _frame(*, weights_by_age: dict[int, float] | None = None) -> Frame:
+    # Two copies per source, one unit of total weight by default. Many currently
     # ineligible 14-year-olds let us check both sides of the draw threshold.
     ages = np.repeat([*range(18), 40, 50, 65, 70, *([14] * 64)], 2)
     ids = np.arange(len(ages))
@@ -93,7 +93,9 @@ def _frame(*, infant_weight: float = 1.0) -> Frame:
     for group in US_SCHEMA.group_entities:
         person[f"person_{group}_id"] = ids
         tables[group] = pd.DataFrame({f"{group}_id": ids})
-    weights = np.where(ages == 0, infant_weight, 1.0) * np.where(ids % 2, 0.25, 0.75)
+    overrides = weights_by_age or {}
+    weights = np.array([overrides.get(age, 1.0) for age in ages], dtype=float)
+    weights *= np.where(ids % 2, 0.25, 0.75)
     return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
 
 
@@ -103,14 +105,16 @@ def _probe(frame):
     return np.where(age.isin([13, 14, 17]), 0.0, 100.0)
 
 
-def _qualify(frame, *, seed=_SEED, prior_basis=None):
+def _qualify(frame, *, seed=_SEED, prior_basis=None, probe=_probe):
+    amounts = probe(frame)
     return with_us_child_disability(
         frame,
         sipp_donor=_donor(),
         seed=seed,
         target=_TARGETS["under_18"],
         reporter_source_ids=us_ssi_take_up_reporter_source_ids(frame),
-        probe_uncapped_ssi=_probe(frame),
+        probe_uncapped_ssi=amounts,
+        fixed_uncapped_ssi=lambda criteria: np.where(criteria, amounts, 0.0),
         prior_basis=prior_basis,
     )
 
@@ -133,6 +137,12 @@ def _assign(frame, *, prior_basis=None, amounts=None):
 
 def test_source_handler_uses_the_same_baseline_inputs_as_the_builder():
     frame = _frame()
+    fixed = []
+
+    def recalculate(criteria):
+        fixed.append(criteria.copy())
+        return np.where(criteria, _probe(frame), 0.0)
+
     result = run_source_stage(
         us_child_disability_stage_spec(),
         tables={"sipp_person": _donor()},
@@ -142,6 +152,7 @@ def test_source_handler_uses_the_same_baseline_inputs_as_the_builder():
                 "frame": frame,
                 "target": _TARGETS["under_18"],
                 "probe_uncapped_ssi": _probe(frame),
+                "fixed_uncapped_ssi": recalculate,
                 "reporter_source_ids": us_ssi_take_up_reporter_source_ids(frame),
             },
         ),
@@ -149,6 +160,12 @@ def test_source_handler_uses_the_same_baseline_inputs_as_the_builder():
     )
     expected, _ = _qualify(frame)
     pd.testing.assert_frame_equal(result, expected.table("person"))
+    # The fixed pass pins ages 3 and 13 as reporters and preserves all
+    # existing teen and adult criteria, including false values.
+    (criteria,) = fixed
+    np.testing.assert_array_equal(
+        criteria, result.age.isin([0, 1, 3, 6, 7, 13, 14, 15, 16, 40, 50])
+    )
 
 
 def test_identity_includes_teen_reporters_and_only_eligible_nonreporters():
@@ -168,6 +185,7 @@ def test_identity_includes_teen_reporters_and_only_eligible_nonreporters():
 def _solve(*, weights=(2.0, 3.0, 1.0, 1.0), target=3.0):
     return solve_child_ssi_cutoff(
         age=np.array([4, 0, 15, 17]),
+        source_id=np.array(["A", "B", "C", "D"]),
         severity=np.array([1.3, 2.1, 0, 0]),
         financial_eligible=np.ones(4, dtype=bool),
         weights=np.array(weights),
@@ -185,6 +203,118 @@ def test_weighted_cutoff_crosses_within_one_record_and_allows_exact_exhaustion()
     assert solution.eligible_under_18 - solution.capacity < solution.boundary_weight
     assert _solve(target=3.5).cutoff == 1.3
     assert _solve(target=2.5).cutoff == 2.1
+
+
+def _solve_children(ids, scores, weights, *, target, rate):
+    return solve_child_ssi_cutoff(
+        age=np.full(len(ids), 10),
+        source_id=np.array(ids),
+        severity=np.array(scores),
+        financial_eligible=np.ones(len(ids), dtype=bool),
+        weights=np.array(weights),
+        reporter=np.zeros(len(ids), dtype=bool),
+        target=target,
+        rate=rate,
+    )
+
+
+@pytest.mark.parametrize("include_d", [True, False], ids=["crossing", "exhaustion"])
+def test_exact_crossing_is_independent_of_copy_order(include_d):
+    # The binary weights through C sum exactly to 1,000. Adding them one
+    # row at a time in the first order rounds that total down by one ulp.
+    size = 5 if include_d else 4
+
+    def solve(copies):
+        return _solve_children(
+            ["A", "B", "C", "C", "D"][:size],
+            [4.1, 3.1, 2.1, 2.1, 1.1][:size],
+            [252.2, 259.9, *copies, 500.0][:size],
+            target=707,
+            rate=0.707,
+        )
+
+    solution = solve([200.3, 287.6])
+    assert solution == solve([287.6, 200.3])
+    assert solution.cutoff == 2.1
+    assert solution.cutoff_source_id == "C"
+    assert solution.boundary_weight == 200.3 + 287.6
+    assert solution.available_child_nonreporters == (1500 if include_d else 1000)
+    assert solution.required_child_nonreporters == 1000
+    assert solution.eligible_child_nonreporters == solution.eligible_under_18 == 1000
+
+
+def test_crossing_does_not_round_an_incomplete_prefix_up_to_the_target():
+    # A+B rounds to 1 in float64 but is still one binary step below it
+    # at the scale of B. Only C completes the requested unit of mass.
+    solution = _solve_children(
+        ["A", "B", "C"],
+        [3, 2, 0],
+        [0.75, np.nextafter(0.25, 0), 2.0**-55],
+        target=0.5,
+        rate=0.5,
+    )
+    assert solution.cutoff_source_id == "C"
+    assert solution.eligible_child_nonreporters_without_difficulties == 2.0**-55
+
+
+def test_exact_weights_cover_reporters_teens_and_the_entire_boundary_source():
+    # Each source has four copies with exactly 1,000 eligible weight.
+    # Rounding either offset too soon can make the last source insufficient.
+    solution = solve_child_ssi_cutoff(
+        age=np.repeat([8, 17, 10], 4),
+        source_id=np.repeat(["reporter", "teen", "child"], 4),
+        severity=np.repeat([1.1, 0.0, 0.3], 4),
+        financial_eligible=np.ones(12, dtype=bool),
+        weights=np.tile([252.2, 259.9, 200.3, 287.6], 3),
+        reporter=np.repeat([True, False, False], 4),
+        target=1500,
+        rate=0.5,
+    )
+    assert solution.reporter_floor == solution.teen_nonreporters == 1000
+    assert solution.required_child_nonreporters == solution.boundary_weight == 1000
+    assert solution.eligible_child_nonreporters_without_difficulties == 1000
+    assert solution.eligible_under_18 == 3000
+
+
+def test_distinct_tied_sources_enter_separately_and_copies_enter_together():
+    solution = _solve_children(
+        ["C", "A", "B", "A"], [2.25] * 4, [1, 0.25, 1, 0.75], target=0.5, rate=0.5
+    )
+    assert solution.cutoff_source_id == "A"
+    assert solution.required_child_nonreporters == 1
+    assert solution.eligible_child_nonreporters == solution.boundary_weight == 1
+    assert "cutoff_source_id" not in solution.diagnostics()
+    with pytest.raises(ValueError, match="copies disagree"):
+        _solve_children(["A", "A"], [2, 3], [1, 1], target=0.5, rate=0.5)
+
+
+def test_reference_flags_use_source_id_for_exact_score_ties(monkeypatch):
+    frame = _frame(weights_by_age={0: 2})
+    person = frame.table("person")
+    scores = child_ssi_medical_severity_scores(frame, _donor(), seed=_SEED)
+    # Five units have higher scores. Only one of these three sources is
+    # needed to cross the residual. The youngest has the last ID.
+    scores[person.age.isin([2, 5, 8])] = 1.25
+    ids = person.person_source_id.replace({"id-2": "Z", "id-5": "B", "id-8": "A"})
+    monkeypatch.setattr(
+        "microcosm.build.us_runtime.child_disability.child_ssi_medical_severity_scores",
+        lambda frame, donor, *, seed: scores,
+    )
+    result, diagnostics = _qualify(frame.with_columns("person", person_source_id=ids))
+    assert diagnostics["reference"]["cutoff"] == 1.25
+    tied = result.table("person").query("age in [2, 5, 8]")
+    np.testing.assert_array_equal(tied[_CRITERIA], tied.age.eq(8))
+
+
+def test_zero_weight_children_keep_the_attribute_on_both_sides_of_the_cutoff():
+    frame, diagnostics = _qualify(_frame(weights_by_age={0: 0, 4: 0}))
+    solution = diagnostics["reference"]
+    assert solution["available_child_nonreporters"] == 10
+    assert solution["eligible_child_nonreporters"] == 6
+    assert 1 <= solution["cutoff"] < 2
+    person = frame.table("person")
+    assert person.loc[person.age.eq(0), _CRITERIA].all()
+    assert not person.loc[person.age.eq(4), _CRITERIA].any()
 
 
 def test_infeasible_capacity_and_excess_reporters_are_refused():
@@ -209,6 +339,7 @@ def test_infeasible_sensitivity_is_never_silently_skipped():
             target=9,
             reporter_source_ids=us_ssi_take_up_reporter_source_ids(frame),
             probe_uncapped_ssi=_probe(frame),
+            fixed_uncapped_ssi=lambda criteria: np.where(criteria, _probe(frame), 0),
         )
 
 
@@ -239,6 +370,53 @@ def test_battery_universes_infant_transport_and_shared_december_reader(tmp_path)
     assert scores[0] != scores[2]
     assert (scores[30:44] == 0).all()
     assert "age-1" in _qualify(_frame())[1]["age_zero_assumption"]
+
+
+def test_only_household_members_of_battery_age_supply_donor_cells():
+    frame = _frame()
+    donor = _donor()
+    # The sole age-eight donor is a new member (status 2). Partial-year
+    # members and movers can have an age, while inactive rows can lack it.
+    other = pd.DataFrame(
+        {
+            "MONTHCODE": 12,
+            "THHLDSTATUS": [3, 4, 5, 6, 1, 2],
+            "TAGE": [8, 8, np.nan, np.nan, 0, 15],
+            "ESEX": [1, 1, np.nan, np.nan, np.nan, np.nan],
+            "WPFINWGT": [100, 100, np.nan, np.nan, np.nan, np.nan],
+            "EHEARING": [np.nan, np.nan, np.nan, np.nan, np.nan, 1],
+        }
+    )
+    combined = pd.concat([donor, other], ignore_index=True)
+    expected = child_ssi_medical_severity_scores(frame, donor, seed=_SEED)
+    scores = child_ssi_medical_severity_scores(frame, combined, seed=_SEED)
+    np.testing.assert_array_equal(scores, expected)
+    age_eight = frame.table("person")["age"].eq(8).to_numpy()
+    assert (np.floor(scores[age_eight]) == 1).all()
+
+    for status in (3, 4, 5, 6):
+        invalid = combined.copy()
+        invalid.loc[invalid.THHLDSTATUS == status, "EHEARING"] = 2
+        with pytest.raises(ValueError, match="EHEARING"):
+            child_ssi_medical_severity_scores(frame, invalid, seed=_SEED)
+
+
+def test_invalid_household_status_is_refused_before_demographic_exclusions():
+    donor = _donor()
+    for status, age in ((9, 8), (np.nan, np.nan)):
+        invalid = pd.DataFrame(
+            {
+                "MONTHCODE": [12],
+                "THHLDSTATUS": [status],
+                "TAGE": [age],
+                "ESEX": [1],
+                "WPFINWGT": [1.0],
+            }
+        )
+        with pytest.raises(ValueError, match="THHLDSTATUS"):
+            child_ssi_medical_severity_scores(
+                _frame(), pd.concat([donor, invalid], ignore_index=True), seed=_SEED
+            )
 
 
 def test_missing_battery_and_out_of_universe_answers_are_refused():
@@ -346,8 +524,61 @@ def test_naive_rate_would_overshoot_review_example_by_39027():
     assert floor + rate * (capacity - floor) - target == pytest.approx(39_027, abs=1)
 
 
+@pytest.fixture(params=[False, True], ids=["initial", "retry"])
+def child_assignment_basis(request):
+    if not request.param:
+        return None
+    frame, _ = _qualify(_frame())
+    _, artifact = _assign(frame)
+    artifact["measurement_phase"] = "release_final"
+    return ssi_take_up_prior_basis_from_artifact(
+        artifact, targets=_TARGETS, source_sha256="a" * 64
+    )
+
+
+def _qualify_before_teen_gains_eligibility(teen_weight, basis):
+    # Only the age-3 reporter is eligible on the probe. The age-15
+    # reporter gains eligibility on assignment when fewer siblings qualify.
+    def probe(frame):
+        return np.where(frame.table("person").age.eq(15), 0.0, _probe(frame))
+
+    frame, diagnostics = _qualify(
+        _frame(weights_by_age={3: 5, 15: teen_weight}), prior_basis=basis, probe=probe
+    )
+    assert diagnostics["reference"]["reporter_floor"] == 5
+    assert diagnostics["reference"]["eligible_under_18"] == 9
+    return frame
+
+
+def test_refreshed_child_reporter_floor_above_target_refused(child_assignment_basis):
+    frame = _qualify_before_teen_gains_eligibility(2, child_assignment_basis)
+    # The four nonreporters still qualify, so C = 11 but F = 7 exceeds T = 6.
+    with pytest.raises(ValueError, match=r"reporter floor 7\.0 exceeds") as exc:
+        _assign(frame, prior_basis=child_assignment_basis)
+    assert "candidate capacity 11.0" in str(exc.value)
+
+
+def test_refreshed_child_reporter_floor_at_target_draws_zero(child_assignment_basis):
+    frame = _qualify_before_teen_gains_eligibility(1, child_assignment_basis)
+    _, diagnostics = _assign(frame, prior_basis=child_assignment_basis)
+    band = diagnostics["age_bands"][0]
+    assert band["candidate_capacity"] == 10
+    assert band["reporter_candidate_floor"] == 6
+    assert band["assignment_prior"] == 0
+    assert band["selected_recipient_weight"] == 6
+
+
+def test_refreshed_child_capacity_at_target_refused(child_assignment_basis):
+    frame, _ = _qualify(_frame(), prior_basis=child_assignment_basis)
+    # Two reporters (3 and 15) and four nonreporters with unit weights.
+    age = frame.table("person").age
+    amounts = np.where(age.ge(18) | age.isin([0, 1, 3, 6, 7, 15]), 100, 0)
+    with pytest.raises(ValueError, match=r"candidate capacity 6\.0 is not above"):
+        _assign(frame, prior_basis=child_assignment_basis, amounts=amounts)
+
+
 def test_stale_child_artifact_replaced_without_changing_adult_retry_or_chain_guard():
-    frame = _frame(infant_weight=4.0)
+    frame = _frame(weights_by_age={0: 4.0})
     baseline, diagnostics = _qualify(frame)
     _, legacy = _assign(baseline)
     legacy.update(schema_version=3, measurement_phase="release_final")
@@ -428,6 +659,61 @@ def test_sensitivity_solved_and_recorded_without_overwriting_reference_flags():
     assert not person.loc[extra, _CRITERIA].any()
 
 
+def test_fixed_cutoff_recomputes_sibling_deeming_outside_the_band():
+    # Eight age-six children have two difficulties and four age-eight
+    # children have one. Rows 0 and 8 share a household.
+    age = np.repeat([6, 8], [8, 4])
+    ids = np.arange(len(age))
+    household = ids.copy()
+    household[8] = 0
+    person = pd.DataFrame(
+        {
+            "person_id": ids,
+            "person_source_id": ids.astype(str),
+            "age": age,
+            "is_female": False,
+            _CRITERIA: False,
+        }
+    )
+    tables = {"person": person}
+    for group in US_SCHEMA.group_entities:
+        person[f"person_{group}_id"] = household
+        tables[group] = pd.DataFrame({f"{group}_id": np.unique(household)})
+    frame = Frame(
+        tables, US_SCHEMA, {"household": Weights(np.ones(11), WeightKind.DESIGN)}
+    )
+
+    def december(criteria):
+        siblings = household == 0
+        qualified = criteria[siblings].sum()
+        pool = 1500 - 500 * (2 - qualified)
+        payment = np.where(criteria, 900.0, 0.0)
+        if qualified:
+            payment[siblings & criteria] -= pool / qualified
+        return payment
+
+    probe = december(np.ones(len(age), dtype=bool))
+    assert (probe > 0).all()
+    assert 6 / ((age == 6) & (probe > 0)).sum() == 0.75
+    _, diagnostics = with_us_child_disability(
+        frame,
+        seed=_SEED,
+        sipp_donor=_donor(),
+        target=6,
+        reporter_source_ids=(),
+        probe_uncapped_ssi=probe,
+        fixed_uncapped_ssi=december,
+    )
+    # Removing the sibling raises the remaining child's share from 750
+    # to 1,000. Filtering the probe would have counted that child.
+    assert diagnostics["fixed_cutoff"] == {
+        "minimum_difficulties": 2,
+        "capacity": 7,
+        "implied_rate": 6 / 7,
+        "outside_57_77": True,
+    }
+
+
 def test_independent_two_difficulty_check_and_delivered_capacity():
     frame, diagnostics = _qualify(_frame())
     # Four eligible nonreporters with 2+ difficulties plus F=2 and A=1.
@@ -444,7 +730,7 @@ def test_independent_two_difficulty_check_and_delivered_capacity():
         "implied_rate": 6 / 9,
         "outside_57_77": False,
     }
-    delivered = _frame(infant_weight=4).with_columns(
+    delivered = _frame(weights_by_age={0: 4}).with_columns(
         "person", **{_CRITERIA: person[_CRITERIA]}
     )
     result = us_child_ssi_delivery(delivered, uncapped_ssi=amounts, target=6)

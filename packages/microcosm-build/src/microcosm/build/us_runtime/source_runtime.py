@@ -389,14 +389,20 @@ def derive_us_child_disability_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext,
 ) -> pd.DataFrame:
-    """Apply the national builder's December probe to the SIPP donor table."""
+    """Use the builder's December probe and fixed-criteria recalculation."""
 
     if operation.kind != "derive_child_disability" or operation.parameters:
         raise SourceRuntimeError("Unexpected child disability operation or parameters.")
     if frame is None:
         raise SourceRuntimeError("Child disability needs a December SIPP table.")
     extra = context.config.extra
-    required = {"frame", "probe_uncapped_ssi", "target", "reporter_source_ids"}
+    required = {
+        "frame",
+        "probe_uncapped_ssi",
+        "fixed_uncapped_ssi",
+        "target",
+        "reporter_source_ids",
+    }
     missing = sorted(required.difference(extra))
     if missing:
         raise SourceRuntimeError(f"Child disability missing builder inputs: {missing}")
@@ -405,6 +411,7 @@ def derive_us_child_disability_from_manifest(
         sipp_donor=frame,
         seed=context.config.seed,
         probe_uncapped_ssi=extra["probe_uncapped_ssi"],
+        fixed_uncapped_ssi=extra["fixed_uncapped_ssi"],
         target=extra["target"],
         reporter_source_ids=extra["reporter_source_ids"],
         prior_basis=extra.get("prior_basis"),

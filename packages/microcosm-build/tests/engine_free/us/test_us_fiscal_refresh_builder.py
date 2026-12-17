@@ -1400,14 +1400,14 @@ def test_child_ssi_probe_uses_complete_households_and_preserves_teen_criteria(
     monkeypatch,
 ) -> None:
     builder = _load_builder_module()
-    # Interleave a teen and parent, younger children with a teen sibling,
-    # and a household with no children.
-    criteria = [True, False, False, True, False, False, True]
+    # Household 1 has young children and both true and false criteria
+    # among teens and parents. Household 2 has a teen and no younger child.
+    criteria = [True, True, False, True, False, False, True, True, False]
     person = pd.DataFrame(
         {
-            "person_id": [86, 55, 31, 99, 43, 42, 60],
-            "person_household_id": [2, 1, 1, 3, 1, 1, 2],
-            "age": [17, 40, 14, 18, 15, 0, 49],
+            "person_id": [86, 55, 31, 99, 43, 42, 60, 17, 77],
+            "person_household_id": [2, 1, 1, 3, 1, 1, 2, 1, 1],
+            "age": [17, 40, 14, 18, 15, 0, 49, 16, 41],
             "meets_ssi_disability_criteria": criteria,
         }
     )
@@ -1434,9 +1434,21 @@ def test_child_ssi_probe_uses_complete_households_and_preserves_teen_criteria(
     result = builder._child_ssi_probe_amounts(frame, maximum_microsim_batch_size=3)
 
     assert len(calls) == 2
-    assert {55: False, 31: True, 43: False, 42: True} in calls
+    mixed = {55: True, 31: True, 43: False, 42: True, 17: True, 77: False}
+    assert mixed in calls
     assert {86: True, 60: True} in calls
-    np.testing.assert_array_equal(result[[0, 2, 3, 4, 5]], [86, 31, 0, -43, 42])
+    np.testing.assert_array_equal(result, [86, 55, 31, 0, -43, 42, 60, 17, -77])
+
+    calls.clear()
+    fixed = np.array(criteria)
+    fixed[5] = True  # Only the infant meets the fixed cutoff.
+    result = builder._child_ssi_probe_amounts(
+        frame, fixed, maximum_microsim_batch_size=3
+    )
+    assert len(calls) == 2
+    assert (mixed | {31: False}) in calls
+    assert {86: True, 60: True} in calls
+    np.testing.assert_array_equal(result, [86, 55, -31, 0, -43, 42, 60, 17, -77])
     np.testing.assert_array_equal(
         frame.table("person")["meets_ssi_disability_criteria"], criteria
     )
@@ -9955,12 +9967,18 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     }
     child_delivery = {"capacity": 1_200.0, "implied_rate": 0.65}
     probe_amounts = np.arange(4, dtype=float)
+    fixed_criteria = np.array([True, False, True, False])
+    fixed_amounts = np.where(fixed_criteria, probe_amounts, 0.0)
 
-    def fake_child_probe(frame, *, maximum_microsim_batch_size):
+    def fake_child_probe(frame, criteria=None, *, maximum_microsim_batch_size):
         assert captured["ssi_disability_gate_called"]
         assert (
             maximum_microsim_batch_size == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
         )
+        if criteria is not None:
+            assert frame is captured["child_probe_frame"]
+            assert criteria is fixed_criteria
+            return fixed_amounts
         captured["child_probe_frame"] = frame
         return probe_amounts
 
@@ -9970,14 +9988,18 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         sipp_donor,
         probe_uncapped_ssi,
+        fixed_uncapped_ssi,
         target,
         reporter_source_ids,
         prior_basis,
     ):
         assert frame is captured["child_probe_frame"]
-        assert seed == 0
+        # The stage takes the build seed: 0 by default, --seed when given.
+        args = sys.argv
+        assert seed == (int(args[args.index("--seed") + 1]) if "--seed" in args else 0)
         assert isinstance(sipp_donor, pd.DataFrame)
         assert probe_uncapped_ssi is probe_amounts
+        assert fixed_uncapped_ssi(fixed_criteria) is fixed_amounts
         assert target == fake_band_targets["under_18"]
         assert reporter_source_ids == frozenset({"asec-reporter"})
         assert prior_basis is None
