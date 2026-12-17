@@ -863,14 +863,16 @@ def _steps_entry(
     run_kind: str = "release",
     sample_fraction: float = 1.0,
     band: str | None = None,
+    recipe: dict[str, int] | None = None,
 ) -> dict[str, object]:
+    """An entry of ``stage``, a US build's unless ``recipe`` names a UK
+    build's survey years and household copies."""
     return {
         "pipeline": pipeline,
         "run_kind": run_kind,
         "stage": stage,
         "sample_fraction": sample_fraction,
-        "survey_years": None,
-        "household_copies": None,
+        **(recipe or {"survey_years": None, "household_copies": None}),
         "batch_band": band,
         "pooled": band is not None,
         "unmeasured": None if readings else "No run has measured it.",
@@ -1006,6 +1008,59 @@ def test_a_dry_run_prints_each_step_above_28_gib_largest_first(
     for line in listed:
         assert not any(left_out in line for left_out in ("dry", "sample", "qa-run"))
     assert lines[-1] == "Steps above 28 GiB: 3; within: 2; unmeasured: 1."
+
+
+def test_builds_of_other_survey_years_or_copies_are_steps_of_their_own(
+    tmp_path, capsys
+) -> None:
+    """A UK step's entries of different survey years or household copies are
+    different builds (tracker task 3.2 · 1), so each is a step of its own:
+    one above 28 GiB and one within, not one step at the larger. Only a
+    pooled step's batch bands count as one step."""
+    tool = _load_tool()
+    day = "2026-12-0{}T00:00:00Z".format
+    entries = [
+        _steps_entry(
+            "calibrating",
+            [_reading(run_id, day(5), tree=tree)],
+            pipeline="uk-frs-calibration",
+            run_kind="calibration",
+            recipe=recipe,
+        )
+        for run_id, tree, recipe in (
+            ("one-year", 20, {"survey_years": 1, "household_copies": 1}),
+            ("three-years", 30, RECIPE),
+        )
+    ]
+    model = tmp_path / "stage_cost_model.json"
+    model.write_text(
+        json.dumps(
+            {
+                "kind": "microcosm_stage_cost_model",
+                "schema_version": SCHEMA_VERSION,
+                "runs_kept": RUNS_KEPT,
+                "entries": entries,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    code = tool.main(
+        [
+            "--model",
+            str(model),
+            "--run-file",
+            str(_skipped_run_file(tmp_path)),
+            "--dry-run",
+        ]
+    )
+    assert code == 0
+    lines = _one_worker_lines(capsys.readouterr().out)
+    [listed] = lines[1:-1]
+    assert "survey years 3 household copies 5" in listed
+    assert "30.00 GiB footprint" in listed
+    assert lines[-1] == "Steps above 28 GiB: 1; within: 1; unmeasured: 0."
 
 
 def test_the_comparison_reads_the_model_after_the_refresh(tmp_path, capsys) -> None:
