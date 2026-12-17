@@ -423,7 +423,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # changes.
             # microcosm#2133's export input-mass receipt register joins the
             # package's declared resources, which moves it again.
-            "spec_sha256": 'a107d577122a2732684b7d31f4f47c6f085975b8b79ac0a1496a5dcf198d4ded',
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            "spec_sha256": "47ff96e54a561188a75ec6d3bf26fdd8b3d0c14231efb399f61d9b0c6504cb90",
         },
     }
 

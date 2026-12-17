@@ -511,7 +511,7 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     # the domain (microcosm#1712 part B).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "70893e2d8ef6941ae9c9dc2eb4a4e00e042965687e3014939b9d52d9a67c7a28"
+        == "687854423fb0ddb0377488b49201ac5f11199d58f36528343571ea5dd4d35127"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
