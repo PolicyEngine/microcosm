@@ -209,26 +209,32 @@ PINNED_REGISTERS = {
 #: net business income (ruling R6), and its version stamps the metadata of
 #: every aged row. The two aged compiles move; the two unaged ones keep their
 #: bytes. All four keep their counts.
+#: Measured again for the re-pin to Chronicle b3e7b412 (microcosm#2147; 34,736
+#: and 34,866 before): tax-exempt interest takes the level of its Table 1.4
+#: rows, so its 2 Historic Table 2 US rows stop binding beside the 2 Table 1.4
+#: rows, and its 102 state rows and 858 district rows move by the pair's
+#: factor; the age 0 population row joins. One target more under each flag
+#: set.
 PINNED_COMPILES = {
     "unaged": (
-        34_736,
-        "e12119017d20",
-        "56bcc3d2a8d88b033b5b30bf4e57ad43ca3a9ba62df808a58e5d5abd02208188",
+        34_737,
+        "6e8028c39fbc",
+        "d82c5a79b33ce40d2cd1ac1671a073f23eee4d6ffd875ccae7cdd21064a6ddd3",
     ),
     "aged": (
-        34_736,
-        "ee1ec3e683ca",
-        "fd8a70990d6874b296d977ff35074d613b2a4ed08c2dfa97066dcb188f0ccdce",
+        34_737,
+        "53b06a6265a0",
+        "6e32c5b0942089e6b7fd73229254464ad5f55012b188b61805bb1481f8002a38",
     ),
     "unaged_student_loans": (
-        34_866,
-        "f0e6f1afad7b",
-        "674eb0794f814ab18e3593b4f140b15ed696cd1272052f3725e518cf8f532f36",
+        34_867,
+        "d90cbd748b4a",
+        "db3c8da1c83b8556bb8c89966bc42876f00c5337f4c196e1cf502d36b305c614",
     ),
     "aged_student_loans": (
-        34_866,
-        "92ae1b3b253d",
-        "55488b0f4fc1fbb80a0884f1c263271423929a1f0842f55534d9da110a8dec68",
+        34_867,
+        "8d620b4dcf81",
+        "deed8dacd8e88f0c2d2e04cc851c45ef7e78da0bcf24b994e19837e349e0b19b",
     ),
 }
 COMPILE_FLAGS = {
