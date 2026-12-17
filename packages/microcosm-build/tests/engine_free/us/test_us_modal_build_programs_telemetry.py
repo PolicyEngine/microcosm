@@ -906,6 +906,7 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         "_require_donor_spm_independence_role",
         "_require_immigration_donor",
         "_require_income_donor",
+        "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_dense_donor_coverage",

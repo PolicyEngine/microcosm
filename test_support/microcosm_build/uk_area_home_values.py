@@ -15,10 +15,16 @@ from microcosm.build.uk_runtime.area_home_values import (
     UKAreaHomeValuesResources,
     load_area_home_values_resources,
 )
+from microcosm.build.uk_runtime.stock_cell_declarations import POOLING
 
 #: An MSOA no toy household is placed in: a block needs one cell, and a test
 #: that gives no cells of its own reads every owner off its constituency.
 TOY_UNUSED_MSOA = "E02999999"
+
+#: The pooling level of every toy cell's means and knots: its own (MSOA,
+#: band) cell. The value block records a level by its index in the declared
+#: pooling ladder, as the committed block does.
+TOY_CELL_POOLING_LEVEL = POOLING.levels.index("msoa_band")
 
 
 def toy_knots_payload(
@@ -90,8 +96,8 @@ def toy_cells_payload(
                 int(count),
                 float(owner_share.get((msoa, band), 0.5)),
                 mean,
-                "cell",
-                "cell",
+                TOY_CELL_POOLING_LEVEL,
+                TOY_CELL_POOLING_LEVEL,
                 mean,
             ]
         )

@@ -147,6 +147,12 @@ from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
     acs_local_receipt_anchor_signal_gate,
 )
+from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
+    ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE,
+    ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY,
+    acs_local_snap_asset_predictor_signal_gate,
+    require_acs_snap_asset_donor,
+)
 from microcosm.build.us_runtime.acs_local_spm_units import (
     ACS_LOCAL_SPM_UNIT_ISSUE,
     acs_local_spm_unit_signal_gate,
@@ -785,6 +791,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     _require_donor_spm_independence_role(base)
     _require_immigration_donor(base, period=args.period)
     _require_income_donor(base)
+    _require_snap_asset_donor(base)
     _require_ssi_disability_donor(base)
     _require_donor_work_experience(base)
     transfer_plan = declared_acs_transfer_target_families()
@@ -888,6 +895,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # every donor row and read RETP and INTP on that donor's scale; every
         # other family fits as before, on --donor-channel.
         tax_scale_predictors=True,
+        # microcosm#1712: bank, bond and stock assets drawn again in a call of
+        # their own that reads household SNAP receipt (donor receives_snap,
+        # ACS FS), on --donor-channel; every other draw is unchanged.
+        snap_asset_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -946,6 +957,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#2022: the shared transfer's aligned predictors kept every
     # reporter and sign and left no temporary column on the frame.
     tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
+    # microcosm#1712: the three liquid assets were drawn again with household
+    # SNAP receipt, on the shared call's rows, and no temporary column is left.
+    snap_assets = _require_local_snap_asset_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -1102,6 +1116,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(work_disability)
     summary.update(income)
     summary.update(tax_scale)
+    summary.update(snap_assets)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
@@ -1477,6 +1492,58 @@ def _require_local_tax_scale_predictors(
     return {
         ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
         f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_snap_asset_donor(base: Frame) -> None:
+    """Refuse, before any fetch or fit, a donor without readable SNAP receipt."""
+
+    try:
+        require_acs_snap_asset_donor(base)
+    except ValueError as exc:
+        raise SystemExit(
+            "Dense ASEC-by-PUF donor cannot give the ACS local asset call its "
+            f"SNAP receipt predictor ({ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE}): {exc}"
+        ) from exc
+
+
+def _require_local_snap_asset_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the asset call's SNAP receipt predictor; return the summary entries.
+
+    ``build_optional_acs_multispine(snap_asset_predictors=True)`` records the
+    asset call's receipt in its provenance. The gate refuses a structural
+    break (an asset not drawn again on every ACS person, other donor rows
+    than the shared call's, a predictor constant on either side, other
+    extensions than the reviewed ones, a temporary column left on the
+    frame); the liquid-asset shares are recorded, never graded. R2 requires
+    neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no SNAP asset predictor receipt "
+            f"({ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE}); the ACS rows' liquid "
+            "assets were drawn without household SNAP receipt."
+        )
+    gate = acs_local_snap_asset_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SNAP asset predictor gate failed: "
+            + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),

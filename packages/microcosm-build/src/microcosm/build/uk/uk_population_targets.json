@@ -1081,6 +1081,22 @@
       "hmrc.pris.expenses.scotland": "No incumbent target: uk-data binds no PRIS row, and its registry used PRIS only for the x1.9 scaling of the SPI net amounts, retired in microcosm#1106. PRIS 2026's Scottish landlords' expenses (Table 11) join as a measured diagnostic for the Scottish Budget 2027-28 property rate costing.",
       "hmrc.spi_scotland_property.taxpayers": "No incumbent target: uk-data binds no Scottish property income row. The Scottish Government's published 2023-24 outturn shares (4.5% of Scottish taxpayers have property income; it is 1.2% of their total income) applied to SPI 2023-24 Table 3.11's Scottish taxpayers and total income bind Scotland's share of the UK property rows, which the solve otherwise left free (microcosm#1868).",
       "hmrc.spi_scotland_property.amount": "No incumbent target: uk-data binds no Scottish property income row. The Scottish Government's published 2023-24 outturn shares (4.5% of Scottish taxpayers have property income; it is 1.2% of their total income) applied to SPI 2023-24 Table 3.11's Scottish taxpayers and total income bind Scotland's share of the UK property rows, which the solve otherwise left free (microcosm#1868).",
+      "hmrc.spi_scotland_property.taxpayers_under_20000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_20000_to_30000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_30000_to_40000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_40000_to_50000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_50000_to_70000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_70000_to_100000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_100000_to_150000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.taxpayers_150000_and_over": "No incumbent target: uk-data binds no Scottish property income row. Scotland's taxpayers with property income by total income band: the published total of hmrc.spi_scotland_property.taxpayers split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_under_20000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_20000_to_30000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_30000_to_40000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_40000_to_50000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_50000_to_70000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_70000_to_100000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_100000_to_150000": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
+      "hmrc.spi_scotland_property.amount_150000_and_over": "No incumbent target: uk-data binds no Scottish property income row. Scotland's property income by total income band: the published total of hmrc.spi_scotland_property.amount split by the SPI 2023-24 Public Use Tape's shares (hmrc_spi_scotland_property_band_shares.json), so the solve can no longer meet Scotland's total with the wrong landlords (microcosm#1999).",
       "hmrc.scottish_income_tax.nsnd_outturn": "No incumbent target: uk-data binds no Scottish outturn row. HMRC's Scottish income tax outturn 2024-25 (Table 1, NSND revenue) joins as a measured diagnostic for the Scottish Budget 2027-28 income tax costing.",
       "hmrc.scottish_income_tax.nsnd_taxpayers": "No incumbent target: uk-data binds no Scottish outturn row. HMRC's Scottish income tax outturn 2024-25 (Table 2, NSND taxpayers) joins as a measured diagnostic beside the revenue row.",
       "ons.paye_rti.employees_aged_0_to_17": "No incumbent target: uk-data binds no PAYE RTI row. ONS and HMRC's payrolled employees by age (PolicyEngine/chronicle#420 item 4) join as a measured diagnostic (B1 of the November event-data plan's PR3); this row stays held out.",
@@ -1191,6 +1207,22 @@
       "hmrc.pris.expenses.scotland",
       "hmrc.spi_scotland_property.taxpayers",
       "hmrc.spi_scotland_property.amount",
+      "hmrc.spi_scotland_property.taxpayers_under_20000",
+      "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+      "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+      "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+      "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+      "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+      "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+      "hmrc.spi_scotland_property.taxpayers_150000_and_over",
+      "hmrc.spi_scotland_property.amount_under_20000",
+      "hmrc.spi_scotland_property.amount_20000_to_30000",
+      "hmrc.spi_scotland_property.amount_30000_to_40000",
+      "hmrc.spi_scotland_property.amount_40000_to_50000",
+      "hmrc.spi_scotland_property.amount_50000_to_70000",
+      "hmrc.spi_scotland_property.amount_70000_to_100000",
+      "hmrc.spi_scotland_property.amount_100000_to_150000",
+      "hmrc.spi_scotland_property.amount_150000_and_over",
       "hmrc.scottish_income_tax.nsnd_outturn",
       "hmrc.scottish_income_tax.nsnd_taxpayers",
       "hmrc.spi.private_pension_income.amount_by_total_income_band",
@@ -4943,7 +4975,7 @@
           "value_variable": "person_count",
           "from_entity": "person",
           "map_to": "household",
-          "notes": "Scottish taxpayers with property income: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows form their own register family, so loss_family_equal gives them one family's share and their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
+          "notes": "Scottish taxpayers with property income: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows and the band rows that split them by total income (microcosm#1999) form their own register family, so their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868); the loss weights count them with the SPI's property income source (UK_LOSS_FAMILIES in uk_runtime/loss_families.py). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
         },
         "axiom": {
           "metric_name": "hmrc/spi_scotland_property/taxpayers",
@@ -5015,7 +5047,7 @@
           "value_variable": "property_income",
           "from_entity": "person",
           "map_to": "household",
-          "notes": "Property income of Scottish taxpayers: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows form their own register family, so loss_family_equal gives them one family's share and their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
+          "notes": "Property income of Scottish taxpayers: The Scottish Government's Scottish Income Tax 2027 to 2028: technical factsheet (3 December 2026, https://www.gov.scot/publications/scottish-income-tax-2027-to-2028-technical-factsheet) gives the latest outturn for 2023-24: 'around 4.5% of all taxpayers in Scotland have property income' and 'property income accounted for approximately 1.2% of total taxpayer income in Scotland'. Each row applies its published share, as a fixed weight, to SPI 2023-24 Table 3.11's Scotland row over all ranges of total income (2,980,000 taxpayers and GBP 112,000m of total income), the published cells the hmrc.spi_region rows bind band by band, and is uprated to 2025 with HMRC's own all-ranges growth in Income Tax Liabilities Table 2.5, as the area totals are. The shares are rounded: 4.5% stands for 4.45% to 4.55% (about 1% either way) and 1.2% for 1.15% to 1.25% (about 4%). The factsheet does not say whether property income is net of expenses; the Scottish Fiscal Commission's net figure for all Scottish taxpayers (GBP 1,664m in 2027-28, Scotland's Economic and Fiscal Forecasts, December 2026, paragraph A.5, from the SPI 2023-24 Public Use Tape) is about 1.2% of their projected income, so the share is read on property_income, the SPI's net concept. Nothing else binds Scotland's share of the UK property rows: without these rows the solve met the UK Table 3.7 property rows and Scotland's Table 3.11 rows by scaling Scottish landlord households 1.84 times their design mass, against 1.19 times elsewhere (build b891aa69), so Scotland held about 1.6 times the Commission's total. The two rows and the band rows that split them by total income (microcosm#1999) form their own register family, so their pull is not diluted among the 360 Table 3.11 rows (microcosm#1868); the loss weights count them with the SPI's property income source (UK_LOSS_FAMILIES in uk_runtime/loss_families.py). HMRC's PRIS Scottish receipts and expenses stay measured diagnostics."
         },
         "axiom": {
           "metric_name": "hmrc/spi_scotland_property/amount",
@@ -5033,6 +5065,1518 @@
       "label": "Property income of Scottish taxpayers",
       "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
       "selector_note": "The factsheet's 1.2% of Scottish taxpayers' total income (2023-24 outturn) applied to SPI 2023-24 Table 3.11's Scottish total income over all ranges, uprated to 2025 by HMRC's all-ranges total income growth (Income Tax Liabilities Table 2.5). microcosm#1868."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_under_20000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.005430412100267824,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the under £20,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 20000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_under_20000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 20000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (under £20,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are. The lowest band also holds the few taxpayers below the personal allowance, as SPI Table 3.7's lowest range does (its note 8)."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_under_20000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income under £20,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (under £20,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are. The lowest band also holds the few taxpayers below the personal allowance, as SPI Table 3.7's lowest range does (its note 8)."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.007529449711148291,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £20,000 to £30,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 20000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 30000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_20000_to_30000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 20000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 30000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£20,000 to £30,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_20000_to_30000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £20,000 to £30,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£20,000 to £30,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.007379263893256736,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £30,000 to £40,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 30000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 40000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_30000_to_40000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 30000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 40000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£30,000 to £40,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_30000_to_40000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £30,000 to £40,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£30,000 to £40,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.007338781787218289,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £40,000 to £50,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 40000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 50000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_40000_to_50000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 40000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 50000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£40,000 to £50,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_40000_to_50000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £40,000 to £50,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£40,000 to £50,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0084984655281282,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £50,000 to £70,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 50000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 70000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_50000_to_70000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 50000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 70000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£50,000 to £70,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_50000_to_70000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £50,000 to £70,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£50,000 to £70,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.004272653880926691,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £70,000 to £100,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 70000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 100000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_70000_to_100000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 70000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 100000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£70,000 to £100,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_70000_to_100000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £70,000 to £100,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£70,000 to £100,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.002459181905353004,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £100,000 to £150,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 100000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 150000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_100000_to_150000",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 100000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 150000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£100,000 to £150,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_100000_to_150000",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £100,000 to £150,000",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£100,000 to £150,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.taxpayers_150000_and_over",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0020917911937009676,
+          "label": "factsheet 4.5% x Table 3.11 Scotland taxpayers, all ranges, times the £150,000 and over band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_count",
+          "source_measure_id": "total_income_count",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.person.count",
+        "filters": [
+          {
+            "concept": "uk.income.property.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 150000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_150000_and_over",
+          "filters": [
+            {
+              "variable": "property_income",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 150000
+            }
+          ],
+          "value_variable": "person_count",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£150,000 and over; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/taxpayers_150000_and_over",
+          "status": "pending",
+          "value_rule": "uk.person.count"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Scottish taxpayers with property income, total income £150,000 and over",
+      "uprating_index": "hmrc.itl_2026.taxpayer_count_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's taxpayers with property income by total income (£150,000 and over; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.taxpayers: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_under_20000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0008415029757184241,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the under £20,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 20000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_under_20000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 20000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (under £20,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are. The lowest band also holds the few taxpayers below the personal allowance, as SPI Table 3.7's lowest range does (its note 8)."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_under_20000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income under £20,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (under £20,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are. The lowest band also holds the few taxpayers below the personal allowance, as SPI Table 3.7's lowest range does (its note 8)."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_20000_to_30000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0015553550845791434,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £20,000 to £30,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 20000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 30000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_20000_to_30000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 20000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 30000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£20,000 to £30,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_20000_to_30000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £20,000 to £30,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£20,000 to £30,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_30000_to_40000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0016153106199010457,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £30,000 to £40,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 30000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 40000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_30000_to_40000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 30000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 40000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£30,000 to £40,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_30000_to_40000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £30,000 to £40,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£30,000 to £40,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_40000_to_50000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0018052028472548317,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £40,000 to £50,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 40000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 50000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_40000_to_50000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 40000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 50000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£40,000 to £50,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_40000_to_50000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £40,000 to £50,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£40,000 to £50,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_50000_to_70000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.002321562382035705,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £50,000 to £70,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 50000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 70000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_50000_to_70000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 50000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 70000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£50,000 to £70,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_50000_to_70000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £50,000 to £70,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£50,000 to £70,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_70000_to_100000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0014705108225427335,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £70,000 to £100,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 70000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 100000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_70000_to_100000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 70000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 100000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£70,000 to £100,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_70000_to_100000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £70,000 to £100,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£70,000 to £100,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_100000_to_150000",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.000898314182723223,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £100,000 to £150,000 band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 100000
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": "<",
+            "value": 150000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_100000_to_150000",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 100000
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": "<",
+              "value": 150000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£100,000 to £150,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_100000_to_150000",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £100,000 to £150,000",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£100,000 to £150,000; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+    },
+    {
+      "target_id": "hmrc.spi_scotland_property.amount_150000_and_over",
+      "family": "hmrc_spi_scotland_property",
+      "geography_levels": [
+        "country"
+      ],
+      "value_operation": "linear_combination",
+      "value_operands": [
+        {
+          "weight": 0.0014922410852448952,
+          "label": "factsheet 1.2% x Table 3.11 Scotland total income, all ranges, times the £150,000 and over band's share",
+          "source_concept": "hmrc.spi_table_3_11_total_income_amount",
+          "source_measure_id": "total_income_amount",
+          "layout_groupby_value_id": "scotland_all_all_ranges",
+          "dimension_values": {
+            "sex": "all"
+          },
+          "expected_member_count": 1
+        }
+      ],
+      "measurement": {
+        "entity": "person",
+        "map_to": "household",
+        "concept": "uk.income.property.amount",
+        "filters": [
+          {
+            "concept": "uk.tax.income_tax.amount",
+            "operator": ">",
+            "value": 0
+          },
+          {
+            "concept": "uk.geography.country",
+            "equals": "SCOTLAND"
+          },
+          {
+            "concept": "uk.income.total.amount",
+            "operator": ">=",
+            "value": 150000
+          }
+        ]
+      },
+      "bindings": {
+        "policyengine": {
+          "metric_name": "hmrc/spi_scotland_property/amount_150000_and_over",
+          "filters": [
+            {
+              "variable": "income_tax_before_winter_fuel_payment_charge_annual",
+              "operator": ">",
+              "value": 0
+            },
+            {
+              "variable": "country",
+              "equals": "SCOTLAND"
+            },
+            {
+              "variable": "total_income_after_loss_relief_annual",
+              "operator": ">=",
+              "value": 150000
+            }
+          ],
+          "value_variable": "property_income",
+          "from_entity": "person",
+          "map_to": "household",
+          "notes": "One of the 8 bands that split Scotland's property income by total income (£150,000 and over; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
+        },
+        "axiom": {
+          "metric_name": "hmrc/spi_scotland_property/amount_150000_and_over",
+          "status": "pending",
+          "value_rule": "uk.income.property.amount"
+        }
+      },
+      "ledger_selector": {
+        "source_name": "hmrc",
+        "source_table": "SPI collated Tables 3.1 to 3.11, tax year 2023-24: Table 3.11 income and tax by sex, region and country",
+        "entity_name": "person",
+        "geography_id": "S92000003"
+      },
+      "category_id": "hmrc.survey_of_personal_incomes",
+      "label": "Property income of Scottish taxpayers, total income £150,000 and over",
+      "uprating_index": "hmrc.itl_2026.total_income_growth_all_bands",
+      "selector_note": "One of the 8 bands that split Scotland's property income by total income (£150,000 and over; microcosm#1999). The total row's published cell (hmrc.spi_scotland_property.amount: the Scottish Government's 2023-24 outturn share of SPI 2023-24 Table 3.11's Scottish row over all ranges) is multiplied by the band's share, so the band rows add to the total row and the total stays as published. The share is hmrc_spi_scotland_property_band_shares.json's, which tools/build_uk_scottish_property_band_shares.py tabulates from the SPI 2023-24 Public Use Tape (UK Data Service SN 9638): Scottish taxpayers (SCOT_TXP) with net income from property above zero, by Table 3.7's ranges of total income, each range set to the published UK Table 3.7 cell (above GBP 300,000 the tape's composite records count several times the published landlords), ranges merged until each band's effective sample size is at least 100, and the split moved to the calibration year by HMRC's Income Tax Liabilities Table 2.5 growth for each range, the UK growth that the UK Table 3.7 property rows and Scotland's Table 3.11 rows are uprated by. Sliced on the year's total income (total_income_after_loss_relief_annual) by the band's edges, half-open as the SPI bands are."
     },
     {
       "target_id": "hmrc.scottish_income_tax.nsnd_outturn",
@@ -17011,7 +18555,7 @@
         "policyengine": {
           "metric_name": "ons/household_land_value",
           "value_variable": "household_land_value",
-          "notes": "National balance sheet land series for the households sector (ONS E44N, households alone: NPISH land, like financial corporations' and government's, counts only in the total-economy row, ons.land.land_value); uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3)."
+          "notes": "National balance sheet land series for the households sector (ONS E44N, households alone: NPISH land, like financial corporations' and government's, counts only in the total-economy row, ons.land.land_value); uk-data carries the last estimate flat to later years (populace-side declaration, uk-data targets/sources/_land.py:54-59 at 12a1e028afeef08d8b2d74ee03fd9de3a78b2dd3). Held as a measured diagnostic (calibration_measure_exclusions.json, María's ruling of 2026-12-15, microcosm#1521 workstream 2): E44N includes farmland and business land that household_land_value does not hold, and, bound, the row would move the weights with every change to the land model, so no ons_land row binds weights."
         },
         "axiom": {
           "metric_name": "ons/household_land_value",
