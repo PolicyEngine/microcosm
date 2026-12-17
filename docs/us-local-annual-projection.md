@@ -193,9 +193,12 @@ step.
    nonnegative, with no defaults. Use fractions for shares and errors.
    A zero target requires exactly zero.
 
-   The example enables every optional check. Omit an optional limit or
-   requirement to leave that check unrun. Its evidence says `not_run`.
-   Supplied sidecars are always checked, even when optional.
+   The example enables every optional check. Receipt replays run regardless
+   of the options set. The runner checks demographic cells, geography
+   shares and any reported effective sample size (ESS) ratio against the
+   stored data. It also checks any supplied household measures sidecars.
+   Omitted optional checks show `not_run` in the evidence. Omitting the
+   index factor limit keeps the required total limit in force for factors.
 
    | County Files criterion | Option or existing check |
    | --- | --- |
@@ -203,15 +206,15 @@ step.
    | Under 18, 18–64, 65 and over, and total population | Optional `--max-age-group-relative-error` on each sum across both sexes |
    | Household effective sample size relative to 2024 | Optional `--min-effective-sample-size-ratio` |
    | No skipped or zero-source cells | Optional `--require-no-skipped-cells` requires two empty lists in each projection receipt |
-   | State household shares | Required `--max-state-share-change` bounds absolute change. Optional `--max-state-share-relative-change` divides absolute change by that state's 2024 share |
+   | State household shares | `--max-state-share-change` is required even when the criteria set no absolute limit. Pass `1` to make it non-binding. Optional `--max-state-share-relative-change` divides absolute change by that state's 2024 share |
    | County household shares | Required `--max-county-share-change` bounds absolute change on `county_fips_2023` when present, otherwise `county_fips` |
    | National totals | Required `--max-total-relative-error` checks each sign against its 2024 weighted total times series growth |
-   | Rate or price indices | The same `--max-total-relative-error` checks the factor against the index ratio |
+   | Rate or price indices | Use `--max-index-factor-relative-error 0` for María's “factor = index ratio” criterion. Zero requires each stored factor to equal the ratio of the receipt's index levels exactly as a float, which the builder meets because it divides the same stored levels. A positive value allows that relative error. Omit it to use `--max-total-relative-error` |
    | Household weight bounds, including raking | The builder's bounds always apply. Optional `--max-weight-ratio-ceiling` also caps the recorded upper bound and actual ratios |
    | Tables, columns, row counts, carried values and stored year | `schema`, `input_aggregates` and `year` |
    | Published base and SSA/CBO files | `source_identity` checks the base build and H5 digest. `demographics` checks the candidate's input digests and applicable Chronicle and vintage pins |
    | Load each year at the declared versions and bound the simulation to that year | `year` and `runtime` |
-   | Finite measures for every household and verified sidecars | `runtime` scores every household. Optional `--require-household-measures` requires a verified `--household-measures` pair per year |
+   | Finite measures for every household and verified sidecars | `runtime` scores every household. Optional `--require-household-measures` requires a `--household-measures` pair per year. `household_measures.status: passed` means the runner verified the sidecars and recorded the differences. No tolerance applies to those differences |
 
    ```sh
    uv run --no-sync python tools/us_annual_projection_acceptance.py \
@@ -237,6 +240,7 @@ step.
      --require-no-skipped-cells \
      --max-weight-ratio-ceiling "$MAX_WEIGHT_RATIO_CEILING" \
      --max-total-relative-error "$MAX_TOTAL_RELATIVE_ERROR" \
+     --max-index-factor-relative-error "$MAX_INDEX_FACTOR_RELATIVE_ERROR" \
      --out-evidence "$ACCEPTANCE_EVIDENCE" --out-report "$ACCEPTANCE_REPORT"
    ```
 
@@ -275,9 +279,15 @@ step.
 
    The runner records Kish's effective sample size, `(sum w)² / sum(w²)`,
    for both household weight vectors and their projected-to-base ratio.
-   A recorded `weight_shift.effective_sample_size_ratio` must agree to
-   relative tolerance `1e-9` even without a minimum. Only projected years
-   have a receipt, an effective sample size floor and weight bounds.
+   It reuses the calibration library's `_effective_sample_size`, which the
+   builder's `weight_shift` also calls, so ESS agreement provides no
+   independent check of the formula. A reported
+   `weight_shift.effective_sample_size_ratio` must agree to relative
+   tolerance `1e-9` even without a minimum, and a `null` ratio fails. The
+   builder leaves the ratio null only when it can't compute an ESS, and the
+   runner's own calculation then fails first. Any minimum applies to the
+   measured ratio. Only projected years have a receipt, an ESS floor and
+   weight bounds.
 
    Each projection records the observed weight ratio range and the bounds
    in force. Fixed bounds use `settings.max_weight_ratio` and any
