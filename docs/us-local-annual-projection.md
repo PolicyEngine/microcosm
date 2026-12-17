@@ -199,7 +199,7 @@ step.
 
    | County Files criterion | Option or existing check |
    | --- | --- |
-   | All 164 age-by-sex cells and any enabled marital cells | Required `--max-demographic-relative-error` per cell |
+   | All age-by-sex cells (164 on the full series) and any enabled marital cells | Required `--max-demographic-relative-error` per cell |
    | Under 18, 18–64, 65 and over, and total population | Optional `--max-age-group-relative-error` on each sum across both sexes |
    | Household effective sample size relative to 2024 | Optional `--min-effective-sample-size-ratio` |
    | No skipped or zero-source cells | Optional `--require-no-skipped-cells` requires two empty lists in each projection receipt |
@@ -311,8 +311,9 @@ step.
    `engine.policyengine_us` and `engine.policyengine_core` against the
    candidate's runtime versions. It checks the year, filenames and SHA-256
    digests of the H5 and CSV, then the sidecar's schema, identities and
-   exact household coverage. It joins by `household_id` and compares earnings, gross income,
-   net income and all five components with the multi-year calculation.
+   exact household coverage. It joins by `household_id` and compares
+   earnings, gross income, net income and all five components with the
+   multi-year calculation.
    The shipped measures use only the year's own file, so policy lookbacks
    can give different results.
 
@@ -327,8 +328,9 @@ step.
    fails, the evidence says `failed` and the runner writes no report.
 
    Review `$ACCEPTANCE_EVIDENCE` for the measurements and any failures.
-   A failure exits nonzero and leaves no passing report. A rerun at the
-   same output paths clears the previous report. Only a complete pass
+   After validating arguments and output paths, the runner clears any
+   previous report at that path. A failed check exits nonzero and leaves
+   no passing report. Only a complete pass
    writes the schema-1 `us_annual_projection_acceptance` report, including
    the tolerances and SHA-256 digests of the evidence and candidate
    manifest. Errors outside an individual check use `runner_error`.
