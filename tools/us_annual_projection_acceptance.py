@@ -39,10 +39,15 @@ _REQUIRED_LIMITS = {
     "max_county_share_change": "largest absolute change in any county's household share",
     "max_demographic_relative_error": "largest relative error in a population cell",
     "max_total_relative_error": (
-        "largest relative error in any factored row, weighted total or index factor"
+        "largest relative error in any factored row or weighted total, "
+        "also used for index factors unless overridden"
     ),
 }
 _OPTIONAL_LIMITS = {
+    "max_index_factor_relative_error": (
+        "largest relative error of an index factor against its index ratio "
+        "(0 requires exact equality)"
+    ),
     "max_age_group_relative_error": (
         "largest relative error for under 18, ages 18 to 64, 65 and over or all ages"
     ),

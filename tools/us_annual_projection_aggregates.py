@@ -181,6 +181,8 @@ def check_aggregates(
     failures = []
     check_weights(before, after, settings, receipt, tolerances, evidence, failures)
 
+    limit = tolerances["max_total_relative_error"]
+    index_limit = tolerances.get("max_index_factor_relative_error", limit)
     for entity, table in base.items():
         carried = evidence["carried"][entity] = {}
         weighted = None
@@ -209,15 +211,14 @@ def check_aggregates(
                 "signs_preserved": signs_preserved,
                 **parts,
             }
-            limit = tolerances["max_total_relative_error"]
             if series is not None:
                 column["series"] = series
                 if series["kind"] == "index":
                     error = series["factor_relative_error"]
-                    if error is None or error > limit:
+                    if error is None or error > index_limit:
                         failures.append(
                             f"{entity}.{name} index factor {factors[name]} vs "
-                            f"{series['growth']} exceeds relative error limit {limit}"
+                            f"{series['growth']} exceeds relative error limit {index_limit}"
                         )
             if not signs_preserved:
                 failures.append(f"{entity}.{name} changed sign or zero support")
