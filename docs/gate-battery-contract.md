@@ -411,10 +411,10 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 147 entries, each US build tool's share of
+`us/gates.json` now declares 148 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 76) and `us_local` (ACS local, 28). A
+`us_national` (the national release, 76) and `us_local` (ACS local, 29). A
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
@@ -500,9 +500,10 @@ more than its tolerance (`_assert_export_matches_calibration`). That
 failure is the written file's own, so the build exits 1 and no tier
 certifies it. Certifying a build (`certify_main`, which
 `tools/certify_build.py` runs) checks the written H5 outside the battery
-too: `us/gates.json` declares none of its checks, the reform-coverage
-smoke, source coverage and the count-calibrated take-up columns among
-them.
+too: `us/gates.json` declares none of its checks, source coverage and the
+count-calibrated take-up columns among them. Its reform-coverage smoke is
+a diagnostic: a probe below its floor is recorded, and certification goes
+on (microcosm#2088).
 
 For the other two scopes, the multispine pool's (`us_pool`) and ACS
 local's (`us_local`), the battery still runs **in shadow**: each tool

@@ -418,9 +418,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1973's local ssa clause moves it again.
             # microcosm#2040's positive_probability in microcosm.fit.qrf moves
             # it again through the module's attested bytes; no draw changes.
+            # microcosm#1712 part B's SNAP state stage moves it again through
+            # the seed protocol; without its three new arguments no draw
+            # changes.
             # Taking the national gates' thresholds from us/gates.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
-            "spec_sha256": 'f37bcd640bb8cb5e49a567c81bae880697717f8fd889af03ff9ab4890188ff28',
+            "spec_sha256": '2535b6c8ce0b2339c81904edad3c45cb704394ed0afd0da4faa9d1816bb9315c',
         },
     }
 

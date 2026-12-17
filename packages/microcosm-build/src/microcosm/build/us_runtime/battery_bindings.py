@@ -1418,6 +1418,19 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
             ),
         ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            pinned={
+                **_pins("acs_local_snap_take_up", "_RESIDUAL_RELATIVE_TOLERANCE"),
+                # The receipt's state re-grade runs at the national tolerance.
+                **_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
+            },
+        ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
             check="local_hours_signal",

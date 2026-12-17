@@ -594,8 +594,10 @@ fails a check is refused, unless it is certified into the evidence release:
 with `--evidence-release`, every failure must have an owner issue, first in
 `--evidence-failure-owners` and then in the standing register
 `evidence_failure_owners.json`, and the failures go into the release
-manifest's `known_failures`. The evidence release, `microcosm-us-2024-evidence`,
-is never the US default. The US-only options (`--evidence-release`,
+manifest's `known_failures`. The reform-coverage smoke is a diagnostic, not one
+of these checks: a probe below its floor is listed in `reform_coverage_smoke.json`,
+and certification goes on, at either tier (microcosm#2088). The evidence release,
+`microcosm-us-2024-evidence`, is never the US default. The US-only options (`--evidence-release`,
 `--evidence-failure-owners`, `--no-staging`, `--staging-run-id`,
 `--staging-dir`, `--allow-incomplete-reform-validation`, `--ledger-facts`,
 `--reference-build`) are refused for a UK build. A US build is compared with

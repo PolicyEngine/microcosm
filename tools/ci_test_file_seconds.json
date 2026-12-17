@@ -707,6 +707,7 @@
   "packages/microcosm-build/tests/engine_workflow/us/test_us_acs_county_agi_support_engine.py": 322.4,
   "packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_materialize_chunks.py": 599.6,
   "packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_materialize_pool_chunks.py": 690.2,
+  "packages/microcosm-build/tests/engine_workflow/us/test_us_acs_local_take_up_pool.py": 982.3,
   "packages/microcosm-build/tests/engine_workflow/us/test_us_annual_local_native.py": 27.7,
   "packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py": 416.1,
   "packages/microcosm-build/tests/engine_workflow/us/test_us_batched_target_materialization.py": 466.1,

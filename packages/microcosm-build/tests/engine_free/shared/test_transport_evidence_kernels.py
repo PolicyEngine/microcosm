@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 from dataclasses import replace
+from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
 
@@ -87,6 +88,7 @@ from microcosm.graph import (
     Slice,
 )
 from microcosm.graph.canonical import canonical_json
+from microcosm.graph.kernel import source_hash
 from test_support.microcosm_build.money_normalization import graph_declaration
 from test_support.microcosm_build.transport_composed import make_composed_fixture
 from test_support.paths import paths_for
@@ -148,6 +150,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # from the ACS PUMS loader.
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
+        # microcosm#880: us_runtime.asec_pool carries the Census household
+        # type and reads its codes from this module.
+        "microcosm.build.us_runtime.asec_household_type",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",
@@ -536,7 +541,12 @@ class TestImplementationHashes:
     def test_the_leaf_hash_is_each_kernels_hash(self, toy, ref) -> None:
         kernel = toy.registry.kernels.get(ref)
         assert kernel.ref == ref
-        assert evidence_implementation_hash(ref) == kernel.implementation_hash()
+        expected = source_hash(
+            *(import_module(name) for name in EVIDENCE_KERNEL_MODULES[ref]),
+            dependencies=kernel.capabilities.dependencies,
+        )
+        assert evidence_implementation_hash(ref) == expected
+        assert kernel.implementation_hash() == expected
 
     @pytest.mark.parametrize("ref", sorted(EVIDENCE_KERNEL_MODULES))
     def test_each_list_starts_with_the_kernel_module_and_ends_with_the_leaf(
@@ -616,7 +626,8 @@ class TestImplementationHashes:
         script = (
             "import sys\n"
             "from microcosm.build.transport import evidence_contract as leaf\n"
-            "for ref in leaf.EVIDENCE_KERNEL_MODULES:\n"
+            "refs = set(leaf.EVIDENCE_KERNEL_MODULES) | {leaf.DONOR_RECEIPT_REF}\n"
+            "for ref in sorted(refs):\n"
             "    leaf.evidence_implementation_hash(ref)\n"
             "print('microcosm.build.transport.evidence_kernels' in sys.modules,"
             " 'microcosm.build.transport.registry' in sys.modules)\n"
@@ -1012,9 +1023,12 @@ class TestClosurePartition:
             bindings["entity_names"].values(),
         )
         assert closure.check(reduced_mapping, reduced_surface) == ()
-        assert _nz_partition()["check"] == list(
-            closure.check(reduced_mapping, reduced_surface)
-        )
+        assert _nz_partition()["check"] == []
+
+        incomplete = replace(closure, entries=closure.entries[1:])
+        problems = incomplete.check(reduced_mapping, reduced_surface)
+        assert problems
+        assert _nz_partition(closure=incomplete)["check"] == list(problems)
 
     def test_dropping_a_closure_entry_is_a_gap(self) -> None:
         closure, *_ = _nz()
@@ -1339,6 +1353,9 @@ class TestClosurePartition:
             frame_columns={"person": frozenset(person_columns)},
             entity_names=entity_names,
         )
+        assert [row["binding"] for row in result["modules"]] == [
+            row["id"] for row in rows
+        ]
         for row in result["modules"]:
             placed = [
                 *(n for names in row["encoded"].values() for n in names),

@@ -35,9 +35,11 @@ Five checks, each mirroring a live release gate but evaluated pre-solve:
    The band math is reused verbatim via
    :func:`microcosm.build.gates.input_mass_parity_gate`, and the pool reads
    Schedule E line 32 as the gate's candidate does
-   (:func:`microcosm.build.us_runtime.input_mass.us_line_32_on_reference_terms`).
-   When the pool's ``partnership_income`` counts both columns, the check's
-   details name them, as the gate's do.
+   (:func:`microcosm.build.us_runtime.input_mass.us_line_32_on_reference_terms`)
+   and compares each summed column as its sum on both sides, as the gate does
+   (:data:`microcosm.build.us_runtime.input_mass.US_INPUT_MASS_SUMMED_COLUMNS`).
+   When a pool column counts more than one column, the check's details name
+   them, as the gate's do.
 
 4. **Smoke-probe support audit** — for every reform-coverage probe, for every
    ``binding_inputs`` leaf: pool nonzero support, *selected* nonzero support
@@ -107,6 +109,8 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.build.us_runtime.input_mass import (
     US_LINE_32_COLUMNS,
     US_PENSION_SPLIT_PAIRS,
+    us_input_mass_on_summed_terms,
+    us_input_mass_summed_details,
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_counts_both,
@@ -1099,10 +1103,13 @@ def run_preflight(
                     release.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
                 )
         reference_frame = load_us_frame(Path(export_input_mass_reference_h5))
-        reference_totals = us_input_mass_totals(
-            reference_frame, columns=engine_input_variables
+        # Each summed column carries its sum on both sides, as in the gate.
+        reference_totals = us_input_mass_on_summed_terms(
+            us_input_mass_totals(reference_frame, columns=engine_input_variables)
         )
-        base_totals = us_input_mass_totals(base_frame, columns=engine_input_variables)
+        base_totals = us_input_mass_on_summed_terms(
+            us_input_mass_totals(base_frame, columns=engine_input_variables)
+        )
         carriers = us_line_32_carriers(base_frame, reference_frame)
         mass_check = check_export_mass_parity_risk(
             us_line_32_on_reference_terms(base_totals, reference_totals, carriers),
@@ -1111,7 +1118,7 @@ def run_preflight(
             minimum_reference_total=minimum_reference_total,
             reviewed_exclusions=export_mass_reviewed_exclusions,
         )
-        extra_details: dict[str, Any] = {}
+        extra_details: dict[str, Any] = us_input_mass_summed_details(reference_totals)
         if us_line_32_counts_both(base_totals, reference_totals, carriers):
             extra_details["partnership_income_counts"] = list(US_LINE_32_COLUMNS)
         for pair in US_PENSION_SPLIT_PAIRS:

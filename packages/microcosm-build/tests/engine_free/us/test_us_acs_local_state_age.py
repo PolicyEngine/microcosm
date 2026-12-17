@@ -20,7 +20,8 @@ Properties these tests check for generated inputs:
 - A household counts its members in a group's half-open age range, and only
   in its own state, so the fifteen groups count each person once.
 - The materialize stage binds the groups, and the compile's population rows
-  are their sums and the ladder's district shares of them.
+  are their sums and, for each district, the sum of its ACS age bands nested
+  in them (microcosm#2036).
   ``test_us_national_soi_nesting.py`` and ``test_us_target_nesting_county.py``
   test the population tier itself.
 """
@@ -50,6 +51,7 @@ from microcosm.build.us_runtime.local_materialize_pool import (
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
+from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
@@ -748,7 +750,9 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     The stub compile keeps the population tier real (decision 4 of
     microcosm#1760): the fixture's Vintage 2024 stand-in rows give each state
     its ladder total, and the Vintage 2025 age groups are the newer estimate,
-    so each state's total is the sum of its groups.
+    so each state's total is the sum of its groups. Each district has one ACS
+    age band of its ladder population, nested in its state's groups as the
+    compile nests them, and its row is the sum of its band (microcosm#2036).
     """
 
     from microcosm.build import ledger_artifact
@@ -777,8 +781,11 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
 
     def compile_registry(*_args, **kwargs):
         asked.append(kwargs)
+        nested = us_population_tier.with_nested_district_bands(
+            [*fixtures._input_specs(), *age_specs], {101: 30.0, 601: 40.0, 602: 60.0}
+        )
         return fiscal_targets._nest_soi_levels(
-            TargetRegistry([*fixtures._input_specs(), *age_specs], country="us"),
+            TargetRegistry(nested, country="us"),
             (),
             crosswalk=kwargs["congressional_district_vintage_crosswalk"],
             population_ladder=kwargs.get("population_ladder"),
@@ -846,6 +853,14 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     household_states = np.asarray([6, 6, 1, 6])
 
     def materialize(_frame, specs, **_kwargs):

@@ -2366,6 +2366,7 @@ def _assert_table_requirement_matches_shared(builder_requirement, shared) -> Non
     assert builder_requirement.accepted_name_prefixes == ()
     assert builder_requirement.accepted_name_substrings == shared.name_substrings
     assert builder_requirement.accepted_name_suffixes == shared.name_suffixes
+    assert builder_requirement.rejected_names == shared.excluded_names
 
 
 def test_soi_component_amounts_use_source_specific_signs() -> None:
@@ -6128,11 +6129,21 @@ def test_builder_critical_register_covers_publish_contract() -> None:
         for requirement in builder.US_CRITICAL_TARGET_FIT_REQUIREMENTS
     }
     table_builder = builder.US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT
+    interim_builder = {
+        requirement.requirement_id: requirement
+        for requirement in builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    }
+    table_ids = {table_builder.requirement_id, *interim_builder}
 
-    assert set(builder_by_id) >= set(publish_by_id) - {table_builder.requirement_id}
+    assert set(builder_by_id) >= set(publish_by_id) - table_ids
     for requirement_id, publish in publish_by_id.items():
         if requirement_id == table_builder.requirement_id:
             _assert_table_requirement_matches_shared(table_builder, publish)
+            continue
+        if requirement_id in interim_builder:
+            _assert_table_requirement_matches_shared(
+                interim_builder[requirement_id], publish
+            )
             continue
         built = builder_by_id[requirement_id]
         assert built.max_abs_relative_error <= publish.max_abs_relative_error
@@ -14104,6 +14115,46 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "itemized_only": "true",
             },
         ),
+        # The returns with itemized deductions (microcosm#1731), a state row
+        # and a district row: the tax units that itemize with positive
+        # itemized deductions.
+        TargetSpec(
+            name="itemized_deductions_returns_06",
+            entity="household",
+            measure="itemized_deductions_returns_06",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+            },
+        ),
+        TargetSpec(
+            name="cd_0601_itemized_deductions_returns",
+            entity="household",
+            measure="cd_0601_itemized_deductions_returns",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+                "congressional_district_geoid": "0601",
+            },
+        ),
         TargetSpec(
             name="total_itemized_deductions_amount",
             entity="household",
@@ -14314,6 +14365,13 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     assert np.array_equal(
         household["total_itemized_deductions_amount"], np.asarray([2_000.0, 0.0])
     )
+    # Only the second tax unit of the first household itemizes.
+    assert np.array_equal(
+        household["itemized_deductions_returns_06"], np.asarray([1.0, 0.0])
+    )
+    assert np.array_equal(
+        household["cd_0601_itemized_deductions_returns"], np.asarray([1.0, 0.0])
+    )
     assert np.array_equal(household["charitable_amount"], np.asarray([20.0, 0.0]))
     assert np.array_equal(
         household["interest_paid_deduction_amount"],
@@ -14332,7 +14390,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
         household["home_mortgage_interest_amount"],
         household["interest_paid_deduction_amount"],
     )
-    assert len(registry) == 21
+    assert len(registry) == 23
     assert compilation["dropped_target_names"] == []
 
 
@@ -14505,16 +14563,17 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
 def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch,
 ) -> None:
-    """SOI's income tax after credits binds Form 1040 line 22, not income_tax.
+    """A06500 and N06500 use Form 1040 line 22 for the selected population.
 
     Each tax unit contributes ``income_tax_before_credits`` less
     ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
-    dollars: unit 10's $3,000.40 counts as $3,000, and unit 20's credits
-    exceed its tax, so it adds no tax and no return. The engine's ``income_tax``,
-    which also subtracts the refundable credits and adds the net investment
-    income tax, moves nothing: on these units it would give 281,400 weighted
-    dollars and 3 weighted returns. The compiled rows go in as the registry
-    writes them.
+    dollars. Nonfiler 10's $3,000.40 counts as $3,000 only when scoring all
+    units. Filer 20 shares the household with unit 10, but its credits
+    exceed its tax, so it adds no tax and no return. Filer 30 alone gives
+    $270,000 and 3 weighted returns. Including unit 10 adds $6,000 and 2
+    returns for a total of $276,000 and 5 returns. The engine's ``income_tax``,
+    which also subtracts refundable credits and adds net investment income
+    tax, would give $281,400 and 3 returns in either population.
     """
 
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
@@ -14634,7 +14693,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
                 **tax_unit_arrays,
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([60_000.0, 30_000.0, 400_000.0]),
-                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
+                "files_return_for_aca_ptc": np.asarray([False, True, True]),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
             }
@@ -14655,19 +14714,27 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, target_rows, registry, compilation = (
-        builder._materialize_target_frame_and_rows(frame, (amount, returns))
-    )
-
-    household = _household_with_target_rows(target_frame, target_rows)
-    assert np.array_equal(household[amount.measure], np.asarray([3_000.0, 90_000.0]))
-    assert np.array_equal(household[returns.measure], np.asarray([1.0, 1.0]))
-    assert len(registry) == 2
-    assert compilation["dropped_target_names"] == []
-
     household_weights = np.asarray([2.0, 3.0])
-    for spec, built_total in ((amount, 276_000.0), (returns, 5.0)):
-        assert np.dot(household_weights, household[spec.measure]) == built_total
+    for population, first_amount, first_count in (
+        ("filers", 0, 0),
+        ("all-tax-units", 3_000, 1),
+    ):
+        target_frame, target_rows, registry, compilation = (
+            builder._materialize_target_frame_and_rows(
+                frame, (amount, returns), soi_population=population
+            )
+        )
+        assert len(registry) == 2
+        assert compilation["dropped_target_names"] == []
+        household = _household_with_target_rows(target_frame, target_rows)
+        assert np.array_equal(household[amount.measure], [first_amount, 90_000])
+        assert np.array_equal(household[returns.measure], [first_count, 1])
+        assert np.dot(household_weights, household[amount.measure]) == (
+            2 * first_amount + 3 * 90_000
+        )
+        assert np.dot(household_weights, household[returns.measure]) == (
+            2 * first_count + 3
+        )
 
 
 @pytest.mark.parametrize("restatement", ["none", "agreeing", "disagreeing"])
@@ -17609,6 +17676,63 @@ def test_post_export_sanity_rejects_dropped_export_targets(
         assert "1 fiscal targets were not materialized after export" in str(exc)
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected dropped-target post-export sanity failure.")
+
+
+def test_non_qualified_dividend_parity_exclusion_is_reviewed_and_scoped() -> None:
+    """microcosm#2088: the Table 1.4 ordinary and qualified dividend rows pin
+    non-qualified dividends near $201B, above the band around the reference's
+    $101B. The entry names the table, its ruling and when to re-decide it, and
+    the qualified column, which a target pins on its own, stays gated."""
+    builder = _load_builder_module()
+    register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
+    reason = register["non_qualified_dividend_income"]
+    assert "Table 1.4" in reason and "microcosm#2088" in reason
+    assert "re-adjudicate" in reason
+    assert "qualified_dividend_income" not in register
+
+
+def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
+    """The partnership net loss row is held to its interim bound (ruling of 15
+    December 2026, microcosm#2088), and every other Table 1.4 dollar row to the
+    blanket's 0.25. Fixed examples from the 5% sample of the build at d005d5cfe
+    (-44.9%, and S corporation losses at -19.3%) and from the current
+    release's level (-65.8%)."""
+    builder = _load_builder_module()
+    (interim,) = builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    (loss_row,) = interim.accepted_names
+    other_row = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
+    compilation = {
+        "dropped_target_names": [],
+        "gate_congressional_district_targets": False,
+        "diagnostic_only_dropped_target_names": [],
+    }
+
+    def table_failures(loss_error: float, other_error: float) -> list[str]:
+        result = SimpleNamespace(
+            initial_loss=2.0,
+            final_loss=1.0,
+            diagnostics=[
+                SimpleNamespace(
+                    name=name,
+                    target=100.0,
+                    initial_estimate=50.0,
+                    final_estimate=100.0 * (1.0 + error),
+                    relative_error=error,
+                )
+                for name, error in ((loss_row, loss_error), (other_row, other_error))
+            ],
+            problem=None,
+            skipped=(),
+        )
+        return builder._release_gate_target_fit_failures(result, compilation)[
+            "soi_table_1_4_national_dollar_fit"
+        ]
+
+    assert table_failures(-0.449, -0.193) == []
+    (failure,) = table_failures(-0.658, -0.193)
+    assert loss_row in failure and f"({interim.requirement_id})" in failure
+    (failure,) = table_failures(-0.449, -0.30)
+    assert other_row in failure and "(soi_table_1_4_national_dollar_rows)" in failure
 
 
 def test_short_term_parity_exclusion_is_reviewed_and_scoped() -> None:
@@ -21803,12 +21927,12 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     )
     assert "args.evidence_release" in _ancestor_if_tests(owned_assignments[0], parents)
 
-    # Every owner-resolution site in certification: the reform-smoke and
-    # take-up recordings, the coverage-gate recording, and the final
-    # assignment before the manifest write; and certify_main's check of the
-    # recorded failures before anything is scored. A dropped site weakens the
-    # unowned-failure refusal.
-    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 4
+    # Every owner-resolution site in certification: the take-up recording,
+    # the coverage-gate recording, and the final assignment before the
+    # manifest write; and certify_main's check of the recorded failures before
+    # anything is scored. The smoke is a diagnostic and records no failure
+    # (microcosm#2088). A dropped site weakens the unowned-failure refusal.
+    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 3
     early = _builder_function(builder, "_refuse_an_unowned_evidence_certification")
     assert len(_calls_named(early, "_evidence_known_failures")) == 1
 
@@ -24496,8 +24620,8 @@ def test_a_failed_build_is_a_base_only_beside_a_reference(
 
 def test_a_build_that_failed_certification_is_no_reference(tmp_path: Path) -> None:
     """A build that passed its own release gates and then failed
-    certification's (the smoke, source coverage, a stale count-calibrated
-    take-up column) is held as a failed build, at either tier, until a
+    certification's (source coverage, a stale count-calibrated take-up
+    column) is held as a failed build, at either tier, until a
     certification ships it (review of #1681)."""
     from types import SimpleNamespace
 
@@ -24702,9 +24826,9 @@ def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> Non
 def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
     """Every failure certification finds is added to the build's register
     before the certified tier refuses it or the evidence tier checks its
-    owner, and the certified tier refuses a failed source-coverage gate, as
-    it refuses a failed smoke, before either manifest is written (review of
-    #1681). Read by structure, not line numbers, so a refusal moved out of
+    owner, and the certified tier refuses a failed source-coverage gate
+    before either manifest is written (review of #1681); the smoke is a
+    diagnostic and refuses nothing (microcosm#2088). Read by structure, not line numbers, so a refusal moved out of
     its tier's branch fails here (review of #1676)."""
     import ast
 
@@ -24727,9 +24851,10 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
         and ast.unparse(statement.test) == "not args.evidence_release"
         and any(refuses(child) for child in statement.body)
     ]
-    # The smoke, source coverage and a stale count-calibrated take-up column.
-    assert len(branches) == 3
-    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 3
+    # Source coverage and a stale count-calibrated take-up column. The smoke
+    # is a diagnostic and refuses nothing (microcosm#2088).
+    assert len(branches) == 2
+    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 2
     for block, index, branch in branches:
         # The certified tier refuses at once: the refusal is the whole branch.
         assert len(branch.body) == 1 and refuses(branch.body[0])

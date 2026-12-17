@@ -93,6 +93,9 @@ def _target_rows(ledger_facts_path: Path) -> list[dict[str, object]]:
         source_record_id = us_fiscal_targets._source_record_id(fact)
         if not source_record_id:
             continue
+        target = us_fiscal_targets._parsed_value_or_none(fact)
+        if target is None or not np.isfinite(target):
+            raise ValueError(f"Expected a finite CTC target for {source_record_id}")
         lower, upper = us_fiscal_targets._agi_bounds(fact)
         rows.append(
             {
@@ -103,7 +106,7 @@ def _target_rows(ledger_facts_path: Path) -> list[dict[str, object]]:
                     "layout",
                     "groupby_value_id",
                 ),
-                "target": us_fiscal_targets._numeric_value(fact),
+                "target": target,
                 "agi_lower": _as_bound(lower),
                 "agi_upper": _as_bound(upper),
             }
@@ -262,10 +265,12 @@ def audit(
                 if isinstance(value, float) and not np.isfinite(value):
                     raise ValueError(f"Non-finite value at {section}[{index}].{field}")
     summary_json = json.dumps(summary, indent=2, allow_nan=False)
+    by_agi_csv = by_bin.to_csv(index=False).encode("utf-8")
+    components_csv = components.to_csv(index=False).encode("utf-8")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    by_bin.to_csv(out_dir / "ctc_line19_proxy_by_agi.csv", index=False)
-    components.to_csv(out_dir / "ctc_line19_components.csv", index=False)
+    (out_dir / "ctc_line19_proxy_by_agi.csv").write_bytes(by_agi_csv)
+    (out_dir / "ctc_line19_components.csv").write_bytes(components_csv)
     (out_dir / "summary.json").write_text(summary_json)
     return summary
 
