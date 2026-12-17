@@ -34,6 +34,9 @@ from tools.ci_test_plan import (  # noqa: E402
 
 drop_inherited_git_repository(os.environ)
 
+# --freeze-objects-between-files, which tools/run_engine_free_tests.sh passes.
+pytest_plugins = ("test_support.freeze_objects_between_files",)
+
 
 def pytest_addoption(parser) -> None:
     parser.addoption(

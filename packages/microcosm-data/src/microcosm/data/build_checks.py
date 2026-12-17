@@ -21,9 +21,8 @@ build without the record was made before builds ran these checks, or is a US
 certification whose final checks refused it after scoring, which keeps both
 manifests. Upload refuses its reform validation (a missing one too, for a US
 national or evidence calibration build) and its progress uploads, each unless
-given the same override, and runs the data checks itself; a compatibility
-recertification, which carries its published parent's files, is not refused
-for them. For the US certification, upload then runs these checks and writes
+given the same override, and runs the data checks itself. For the US
+certification, upload then runs these checks and writes
 their record (:func:`microcosm.data.release.complete_build_checks_at_upload`),
 with the overrides certification was given (``earlier_overrides``) beside its
 own, so the build manifest it publishes lists every override the build was

@@ -981,10 +981,8 @@ def test_spm_selection_matches_the_release_scorers(tool):
         pytest.fail("reform_validation.US_RELEASE_SPM_SELECTION not found")
 
 
-def test_population_aggregates_match_the_recertification_list(tool):
-    from microcosm.data.compatibility_recertification import (
-        POPULATION_AGGREGATE_VARIABLES,
-    )
+def test_population_aggregates_match_the_shared_list(tool):
+    from microcosm.data.us_engine_variables import POPULATION_AGGREGATE_VARIABLES
 
     assert tool.POPULATION_AGGREGATE_VARIABLES == POPULATION_AGGREGATE_VARIABLES
 

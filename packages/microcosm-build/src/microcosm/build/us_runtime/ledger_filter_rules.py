@@ -193,9 +193,17 @@ SUPPORTED_SOI_LEDGER_FILTERS = frozenset(
 )
 
 
+#: The child-count values that name every group (after case, and with
+#: underscores as spaces): they restrict nothing, like ``all``.
+_EVERY_EITC_CHILD_COUNT = frozenset({"all", "all children", "all qualifying children"})
+
+
 def _soi_eitc_child_count_filter(metadata: Mapping[str, str]) -> str | None:
     explicit = metadata.get("ledger_filter_eitc_child_count")
-    if explicit and explicit.strip().lower() != "all":
+    if (
+        explicit
+        and explicit.strip().lower().replace("_", " ") not in _EVERY_EITC_CHILD_COUNT
+    ):
         return explicit
     record_set = metadata.get("ledger_layout_record_set_id", "")
     if record_set.endswith(".eitc_by_agi_children.no_qualifying_children"):
@@ -254,27 +262,46 @@ def _unsupported_soi_ledger_filters(metadata: Mapping[str, str]) -> tuple[str, .
     )
 
 
+#: The child-count masks of the SOI slice: each mask's id, and the filter
+#: values that select it (after case, and with underscores as spaces).
+_EITC_CHILD_COUNT_MASKS: tuple[tuple[str, frozenset[str]], ...] = (
+    ("0", frozenset({"0", "none", "no children", "no qualifying children"})),
+    ("1", frozenset({"1", "one", "one child", "one qualifying child"})),
+    ("2", frozenset({"2", "two", "two children", "two qualifying children"})),
+    (
+        "3plus",
+        frozenset(
+            {
+                "3",
+                "3+",
+                "3plus",
+                "three",
+                "three plus",
+                "three or more",
+                "three or more children",
+                "three or more qualifying children",
+            }
+        ),
+    ),
+)
+
+
+def eitc_child_count_mask_id(filter_value: str) -> str:
+    """The id of the mask that a child-count filter value selects."""
+
+    normalized = str(filter_value).strip().lower().replace("_", " ")
+    for mask_id, values in _EITC_CHILD_COUNT_MASKS:
+        if normalized in values:
+            return mask_id
+    raise ValueError(f"Unsupported EITC child-count filter {filter_value!r}.")
+
+
 def _eitc_child_count_mask(values: np.ndarray, filter_value: str) -> np.ndarray:
     counts = np.asarray(values, dtype=np.float64)
-    normalized = str(filter_value).strip().lower().replace("_", " ")
-    if normalized in {"0", "none", "no children", "no qualifying children"}:
-        return counts == 0
-    if normalized in {"1", "one", "one child", "one qualifying child"}:
-        return counts == 1
-    if normalized in {"2", "two", "two children", "two qualifying children"}:
-        return counts == 2
-    if normalized in {
-        "3",
-        "3+",
-        "3plus",
-        "three",
-        "three plus",
-        "three or more",
-        "three or more children",
-        "three or more qualifying children",
-    }:
+    mask_id = eitc_child_count_mask_id(filter_value)
+    if mask_id == "3plus":
         return counts >= 3
-    raise ValueError(f"Unsupported EITC child-count filter {filter_value!r}.")
+    return counts == float(mask_id)
 
 
 def _as_bound(value: str) -> float:
@@ -283,6 +310,185 @@ def _as_bound(value: str) -> float:
     if value == "inf":
         return math.inf
     return float(value)
+
+
+def soi_materializer_semantics(spec) -> tuple:
+    """Everything the ``irs_soi`` slice reads from a spec, except its geography.
+
+    The national tool's ``_base_simulation_household_columns`` builds an
+    ``irs_soi`` column from exactly these fields plus ``state_fips`` and
+    ``congressional_district_geoid``. Two specs with equal semantics therefore
+    materialize the same household column up to their geography masks.
+    (microcosm#1760 moved it here from ``tools/us_acs_local_cd_surface.py``.)
+    """
+
+    metadata = spec.metadata
+    return (
+        spec.family,
+        spec.entity,
+        spec.filter,
+        metadata.get("source_variable", metadata.get("variable")),
+        repr(_as_bound(metadata["agi_lower_bound"])),
+        repr(_as_bound(metadata["agi_upper_bound"])),
+        metadata.get("taxable_only") == "true",
+        metadata.get("filing_status"),
+        _soi_eitc_child_count_filter(metadata),
+        _soi_requires_positive_eitc_filter(metadata),
+        metadata.get("itemized_only") == "true",
+        metadata.get("measure_mode") == "indicator_sum",
+        _unsupported_soi_ledger_filters(metadata),
+    )
+
+
+#: The materializers whose column the quantity of a target names.
+SOI_MATERIALIZER = "irs_soi_slice"
+VARIABLE_MATERIALIZER = "policyengine_variable"
+POPULATION_MATERIALIZER = "population_age"
+
+#: The domains of returns with a positive amount of one variable, by that
+#: variable. A row of such a domain that measures the variable restricts
+#: nothing more: the sum, and the count of positive values, are the same
+#: over all returns.
+_POSITIVE_AMOUNT_DOMAINS: Mapping[str, str] = {
+    "individual_income_tax_returns_with_earned_income_credit": "eitc",
+}
+
+
+def us_target_quantity(spec) -> tuple[tuple[str, str], ...] | None:
+    """The column that a US target binds: what its materializer builds,
+    where and when (review of microcosm#1791, step 5).
+
+    Two targets of one quantity bind one column, whatever source, table, tax
+    year, concept or role each one names; none of those is part of it. Three
+    rules make two spellings of one column one quantity:
+
+    - a universe counts only through its mask: the slice reads
+      ``itemized_only`` and no universe name, so a Table 4.3 row over the
+      returns excluding dependents, a universe that it cannot apply, binds
+      the column of all returns;
+    - a mask that the measure implies is dropped (a row of the returns with
+      the earned income credit that measures the credit);
+    - a child count is the id of the mask it selects
+      (:func:`eitc_child_count_mask_id`), so ``3plus`` and
+      ``three_or_more_qualifying_children`` are one count.
+
+    The geography is the state, district and county the materializer reads.
+    A target that no materializer here builds has no quantity (``None``).
+    """
+
+    what = _quantity_what(spec)
+    if what is None:
+        return None
+    metadata = spec.metadata
+    return (
+        *what,
+        ("state_fips", str(metadata.get("state_fips") or "")),
+        (
+            "congressional_district_geoid",
+            str(metadata.get("congressional_district_geoid") or ""),
+        ),
+        ("county_fips", str(metadata.get("county_fips") or "")),
+        ("period", str(spec.period)),
+    )
+
+
+def _quantity_what(spec) -> tuple[tuple[str, str], ...] | None:
+    metadata = spec.metadata
+    materializer = metadata.get("materializer")
+    if materializer == SOI_MATERIALIZER:
+        (
+            _family,
+            entity,
+            column_filter,
+            variable,
+            lower,
+            upper,
+            taxable,
+            status,
+            children,
+            positive_eitc,
+            itemized,
+            indicator,
+            unsupported,
+        ) = soi_materializer_semantics(spec)
+        if positive_eitc and (
+            _POSITIVE_AMOUNT_DOMAINS.get(metadata.get("ledger_domain", "")) == variable
+        ):
+            positive_eitc = False
+        return (
+            ("materializer", SOI_MATERIALIZER),
+            ("entity", str(entity)),
+            ("filter", repr(column_filter)),
+            ("variable", str(variable)),
+            ("agi", f"{lower}:{upper}"),
+            ("taxable_only", str(taxable)),
+            ("filing_status", str(status or "").lower()),
+            (
+                "eitc_child_count",
+                eitc_child_count_mask_id(children) if children else "",
+            ),
+            ("positive_eitc", str(positive_eitc)),
+            ("itemized_only", str(itemized)),
+            ("indicator", str(indicator)),
+            ("unsupported_filters", ",".join(unsupported)),
+        )
+    if materializer == VARIABLE_MATERIALIZER:
+        mode = str(metadata.get("measure_mode", "sum"))
+        variables = metadata.get("base_variables") or metadata.get("base_variable", "")
+        return (
+            ("materializer", VARIABLE_MATERIALIZER),
+            ("entity", str(spec.entity)),
+            ("variables", ",".join(sorted(str(variables).split(",")))),
+            ("mode", mode),
+            ("map_to", str(metadata.get("indicator_map_to", ""))),
+            ("filter_variable", str(metadata.get("indicator_filter_variable", ""))),
+            (
+                "less_than",
+                str(metadata.get("indicator_less_than", ""))
+                if mode == "less_than_indicator_sum"
+                else "",
+            ),
+            ("age", _age_band(metadata)),
+        )
+    if materializer == POPULATION_MATERIALIZER:
+        return (("materializer", POPULATION_MATERIALIZER), ("age", _age_band(metadata)))
+    if materializer is None and metadata.get("target_role") == "population_total":
+        return (("materializer", POPULATION_MATERIALIZER), ("age", "-inf:inf"))
+    if materializer is None and spec.family == "acs_households":
+        return (
+            ("materializer", "acs_households"),
+            ("measure", str(metadata.get("source_measure_id", ""))),
+        )
+    return None
+
+
+def _age_band(metadata: Mapping[str, str]) -> str:
+    def bound(key: str, default: str) -> str:
+        value = str(metadata.get(key) or "").strip()
+        if value in ("", default):
+            return default
+        return repr(float(value))
+
+    return f"{bound('age_lower_bound', '-inf')}:{bound('age_upper_bound', 'inf')}"
+
+
+def soi_concept_identity(spec) -> tuple[str, ...]:
+    """The published concept an ``irs_soi`` spec measures, whatever its vintage.
+
+    Historic Table 2 and the district file name one concept with one
+    ``source_measure_id``; the AGI band, filing status and EITC child count
+    separate the band rows from the all-income rows. (microcosm#1760 moved it
+    here from ``tools/us_acs_local_cd_surface.py``.)
+    """
+
+    metadata = spec.metadata
+    return (
+        str(metadata.get("source_measure_id")),
+        repr(_as_bound(metadata["agi_lower_bound"])),
+        repr(_as_bound(metadata["agi_upper_bound"])),
+        str(metadata.get("filing_status", "")).lower(),
+        str(_soi_eitc_child_count_filter(metadata)),
+    )
 
 
 def _restated_ledger_filter_concept(key: str) -> tuple[str, str | None]:

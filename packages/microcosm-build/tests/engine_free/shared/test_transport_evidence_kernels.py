@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 from dataclasses import replace
+from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
 
@@ -87,6 +88,7 @@ from microcosm.graph import (
     Slice,
 )
 from microcosm.graph.canonical import canonical_json
+from microcosm.graph.kernel import source_hash
 from test_support.microcosm_build.money_normalization import graph_declaration
 from test_support.microcosm_build.transport_composed import make_composed_fixture
 from test_support.paths import paths_for
@@ -144,6 +146,13 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.categorical",
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
+        # The pool imports the bedroom draw, which reads the donor vintage
+        # from the ACS PUMS loader.
+        "microcosm.build.us_runtime.acs_bedrooms",
+        "microcosm.build.us_runtime.acs_pums",
+        # microcosm#880: us_runtime.asec_pool carries the Census household
+        # type and reads its codes from this module.
+        "microcosm.build.us_runtime.asec_household_type",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",
@@ -178,6 +187,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1722: us_runtime.reform_coverage_smoke imports
         # RECORDS_REQUESTS_ONLY from us_runtime.post_export_requests.
         "microcosm.build.us_runtime.post_export_requests",
+        # microcosm#1765: us_runtime.asec_pool runs on the shared year-pool
+        # core.
+        "microcosm.build.source_pool",
         # microcosm#1686: the five SIPP donor modules import the shared read
         # of the SIPP person file.
         "microcosm.build.us_runtime.sipp_december_person_rows",
@@ -188,7 +200,7 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # ACA take-up propensity and subsidy-depth diagnostics module.
         "microcosm.build.us_runtime.aca_take_up",
         # us_runtime.household_batches imports
-        # microcosm.data.compatibility_recertification, and with it the
+        # microcosm.data.us_engine_variables, and with it the
         # microcosm.data package, whose __init__ imports contract, loader,
         # registry and release, and through them the rest.
         "microcosm.data",
@@ -196,9 +208,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1881: release imports the build checks, which judge
         # whether upload repeats the release contract's data checks.
         "microcosm.data.build_checks",
-        # microcosm#1570: compatibility_recertification reads a parent's
-        # files from where build_folder_manifests.referenced_build says.
+        # microcosm#1570: the contract reads a referenced build's files from
+        # where build_folder_manifests.referenced_build says, and the build
+        # checks refresh a build's checksum ledger with it.
         "microcosm.data.build_folder_manifests",
+        # The contract and release refuse a US compatibility recertification,
+        # which Microcosm no longer publishes, with the text this module keeps.
         "microcosm.data.compatibility_recertification",
         "microcosm.data.contract",
         "microcosm.data.denied_pools",
@@ -211,9 +226,15 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # record with the module that composes it.
         "microcosm.data.release_certification",
         "microcosm.data.releases_record",
+        # Publication preparation imports its donor-evidence validator.
+        "microcosm.data.transport_evidence",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
         "microcosm.data.us_critical_targets",
+        # us_runtime.household_batches reads the population-aggregate formulas
+        # and their walker from us_engine_variables, where they moved when
+        # Microcosm stopped making US compatibility recertifications.
+        "microcosm.data.us_engine_variables",
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
@@ -230,6 +251,33 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
         # with the shared rule of one value for each calibration cell.
         "microcosm.build.ledger_cells",
+        # microcosm#1760, the follow-up of microcosm#1791: us_runtime.target_nesting
+        # reads what the SOI slice materializes (soi_materializer_semantics)
+        # and the concept a row measures from us_runtime.ledger_filter_rules,
+        # where they moved from tools/us_acs_local_cd_surface.py.
+        "microcosm.build.us_runtime.ledger_filter_rules",
+        # microcosm#1760, decision 4: the population tier of
+        # us_runtime.target_nesting makes its rows with the shared ladder
+        # population specs (ladder_population_targets) of the declared US
+        # ladder population (us_runtime.local_target_construction, which
+        # imports the shared hold-out declarations of target_holdouts).
+        "microcosm.build.ladder_population_targets",
+        "microcosm.build.target_holdouts",
+        "microcosm.build.us_runtime.local_target_construction",
+        # Review of microcosm#1791, step 3: us_runtime.fiscal_targets,
+        # target_nesting, target_aging and source_vintage hold each target's
+        # source value and rescales as typed data (target_adjustments).
+        "microcosm.build.target_adjustments",
+        # Review of microcosm#1791, step 5: us_runtime.fiscal_targets ends its
+        # compile with the shared invariant check.
+        "microcosm.build.target_invariants",
+        # Review of microcosm#1791, step 6: us_runtime.target_nesting refuses
+        # the district rows of one state row that are two concepts of the
+        # local loss, read with the loss's own concept identity
+        # (us_runtime.target_loss_weights, which imports the shared
+        # calibrate.target_loss_rules).
+        "microcosm.build.us_runtime.target_loss_weights",
+        "microcosm.calibrate.target_loss_rules",
         # microcosm#1950: the microcosm.calibrate package's __init__ exports
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
@@ -493,7 +541,12 @@ class TestImplementationHashes:
     def test_the_leaf_hash_is_each_kernels_hash(self, toy, ref) -> None:
         kernel = toy.registry.kernels.get(ref)
         assert kernel.ref == ref
-        assert evidence_implementation_hash(ref) == kernel.implementation_hash()
+        expected = source_hash(
+            *(import_module(name) for name in EVIDENCE_KERNEL_MODULES[ref]),
+            dependencies=kernel.capabilities.dependencies,
+        )
+        assert evidence_implementation_hash(ref) == expected
+        assert kernel.implementation_hash() == expected
 
     @pytest.mark.parametrize("ref", sorted(EVIDENCE_KERNEL_MODULES))
     def test_each_list_starts_with_the_kernel_module_and_ends_with_the_leaf(
@@ -573,7 +626,8 @@ class TestImplementationHashes:
         script = (
             "import sys\n"
             "from microcosm.build.transport import evidence_contract as leaf\n"
-            "for ref in leaf.EVIDENCE_KERNEL_MODULES:\n"
+            "refs = set(leaf.EVIDENCE_KERNEL_MODULES) | {leaf.DONOR_RECEIPT_REF}\n"
+            "for ref in sorted(refs):\n"
             "    leaf.evidence_implementation_hash(ref)\n"
             "print('microcosm.build.transport.evidence_kernels' in sys.modules,"
             " 'microcosm.build.transport.registry' in sys.modules)\n"
@@ -969,9 +1023,12 @@ class TestClosurePartition:
             bindings["entity_names"].values(),
         )
         assert closure.check(reduced_mapping, reduced_surface) == ()
-        assert _nz_partition()["check"] == list(
-            closure.check(reduced_mapping, reduced_surface)
-        )
+        assert _nz_partition()["check"] == []
+
+        incomplete = replace(closure, entries=closure.entries[1:])
+        problems = incomplete.check(reduced_mapping, reduced_surface)
+        assert problems
+        assert _nz_partition(closure=incomplete)["check"] == list(problems)
 
     def test_dropping_a_closure_entry_is_a_gap(self) -> None:
         closure, *_ = _nz()
@@ -1296,6 +1353,9 @@ class TestClosurePartition:
             frame_columns={"person": frozenset(person_columns)},
             entity_names=entity_names,
         )
+        assert [row["binding"] for row in result["modules"]] == [
+            row["id"] for row in rows
+        ]
         for row in result["modules"]:
             placed = [
                 *(n for names in row["encoded"].values() for n in names),

@@ -398,7 +398,13 @@ ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingPro
         "NOW_COV": _UNREAD,
         "NOW_DIR": _UNREAD,
         "NOW_MCARE": _UNREAD,
-        "NOW_MRKUN": _UNREAD,
+        "NOW_MRKUN": (
+            "Carried on 2024/2025 ASEC; on 2023 ASEC where NOW_MRKUN is absent, "
+            "cps_carried.reported_unsubsidized_marketplace_coverage_at_interview "
+            "recovers the exact Census identity (NOW_MRK == 1 & NOW_MRKS == 2) "
+            "from the already-restored NOW_MRKS and "
+            "has_marketplace_health_coverage_at_interview columns."
+        ),
         "NOW_PCHIP": _UNREAD,
         "NOW_PRIV": _UNREAD,
         "NOW_PUB": _UNREAD,

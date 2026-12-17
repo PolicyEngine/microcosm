@@ -13,18 +13,33 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import reference_factors
+from microcosm.build.ledger_artifact import (
+    chronicle_feed_identity,
+    load_ledger_consumer_artifact,
+)
 from microcosm.build.money_normalization import MONEY_FACTOR_PURPOSE
 from microcosm.build.reference_factors import resolve_reference_factor
 from microcosm.build.reference_profiles import (
     REFERENCE_DOCUMENT_KEYS,
+    _selection_identity,
     reference_document_sha256,
     resolve_reference_profiles,
     validate_reference_resolution,
 )
+from microcosm.build.transport.target_kernels import (
+    compile_target_surface,
+    decode_target_surface,
+)
+from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build.chronicle_feed import write_pinned_artifact
+from test_support.microcosm_build.reference_factor_transport import (
+    factor_transport_fixture,
+)
 from test_support.microcosm_build.reference_factors import (
     factor_context_fixture,
     factor_fixture,
+    published_projection_fixture,
 )
 from test_support.paths import paths_for
 
@@ -908,9 +923,117 @@ def test_factor_evidence_and_unselected_profile_locality():
         validate_reference_resolution(central[0], receipt)
 
 
+@pytest.fixture(params=["diagnostic", MONEY_FACTOR_PURPOSE, "published_projection"])
+def non_profile_factor(request):
+    """Each declaration is valid outside profiles and yields the same toy weight."""
+    if request.param == "published_projection":
+        declaration, facts, _ = published_projection_fixture()
+        declaration["id"] = "toy_factor"
+    else:
+        declaration, facts, _ = factor_fixture()
+        declaration["purpose"] = request.param
+    return declaration, facts
+
+
+def _replace_factor(document, resolution, declaration, facts):
+    """Rebind the factor and all downstream identities, keeping the weight fixed."""
+    factor, receipt = resolve_reference_factor(
+        declaration, facts, declaration["feed_identity"]
+    )
+    entry = resolution["selected_factors"][declaration["id"]]
+    assert factor == entry["operational_factor"]
+    entry.update(declaration=declaration, receipt=receipt)
+    resolution["selected_factor_identities"][declaration["id"]] = {
+        "declaration_sha256": receipt["declaration_sha256"],
+        "receipt_sha256": receipt["receipt_sha256"],
+    }
+    selection = reference_document_sha256(_selection_identity(resolution))
+    resolution["reference_selection_sha256"] = selection
+    for row in document["target_references"]:
+        row["metadata"]["reference_selection_sha256"] = selection
+    resolution["effective_references_sha256"] = reference_document_sha256(document)
+    del resolution["receipt_sha256"]
+    resolution["receipt_sha256"] = reference_document_sha256(resolution)
+
+
+def test_resolution_refuses_non_profile_factor(non_profile_factor):
+    references, declarations, context = _scaling_inputs()
+    document, _, resolution = resolve_reference_profiles(
+        references, declarations, {}, factor_context=context
+    )
+    _replace_factor(document, resolution, *non_profile_factor)
+    with pytest.raises(ValueError, match="requires purpose 'profile_input'"):
+        validate_reference_resolution(document, resolution)
+
+
+def _compile_surface(path, pin, document, resolution):
+    payload, _ = compile_target_surface(
+        path,
+        document,
+        country=document["country"],
+        references_sha256=reference_document_sha256(document),
+        feed_pin=pin,
+        reference_resolution=resolution,
+    )
+    return payload
+
+
+@pytest.mark.parametrize("consumer", ["compile", "decode"])
+def test_surface_refuses_non_profile_factor(tmp_path, non_profile_factor, consumer):
+    path, pin, document, resolution, _ = factor_transport_fixture(
+        tmp_path, activate=True
+    )
+    payload = _compile_surface(path, pin, document, resolution)
+    assert decode_target_surface(payload).reference_resolution == resolution
+
+    # Keep the target facts and give each operation its own replayable feed.
+    declaration, operands = non_profile_factor
+    targets = [
+        row
+        for row in load_ledger_consumer_artifact(path).facts
+        if row["aggregate_fact_key"] in {"toy-count", "toy-money"}
+    ]
+    path, new_pin = write_pinned_artifact(
+        tmp_path / "replacement",
+        targets + json.loads(json.dumps(operands, default=float)),
+    )
+    new_pin["source_commit"] = pin["source_commit"]
+    declaration["feed_identity"] = chronicle_feed_identity(new_pin)
+    artifact = load_ledger_consumer_artifact(
+        path, feed_pin=new_pin, lexical_floats=True
+    )
+    _replace_factor(document, resolution, declaration, artifact.facts)
+
+    if consumer == "compile":
+        with pytest.raises(ValueError, match="requires purpose 'profile_input'"):
+            _compile_surface(path, new_pin, document, resolution)
+        return
+
+    raw = json.loads(payload)
+    raw["facts"].update(
+        facts_sha256=artifact.facts_sha256,
+        manifest_sha256=artifact.manifest_sha256,
+        n_facts=len(artifact.facts),
+    )
+    raw["reference_resolution"] = resolution
+    raw["references_sha256"] = reference_document_sha256(document)
+    registry = raw["registry"]
+    for spec in registry["specs"]:
+        spec["metadata"]["reference_selection_sha256"] = resolution[
+            "reference_selection_sha256"
+        ]
+    registry["version"] = TargetRegistry(
+        [TargetSpec.from_dict(spec) for spec in registry["specs"]],
+        country=registry["country"],
+    ).version
+    with pytest.raises(ValueError, match="requires purpose 'profile_input'"):
+        decode_target_surface(canonical_json(raw))
+
+
 def test_legacy_receipt_remains_version_one_without_factor_fields():
     references, declarations = _inputs()
-    _, _, receipt = resolve_reference_profiles(references, declarations, {})
+    document, _, receipt = resolve_reference_profiles(references, declarations, {})
+    assert validate_reference_resolution(document, receipt) == receipt
     assert receipt["resolver_version"] == "reference-profiles-v1"
     assert "selected_factors" not in receipt
     assert "selected_factor_identities" not in receipt

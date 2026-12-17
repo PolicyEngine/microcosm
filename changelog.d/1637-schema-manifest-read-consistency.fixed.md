@@ -1,0 +1,1 @@
+Check each County Files HDF5 or CSV input's SHA-256 before and after reading its schema and reject mismatches. Read each fixed-format HDF5 entity table once so pandas can infer dtypes from the whole table.

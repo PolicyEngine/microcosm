@@ -131,6 +131,11 @@ def validate_reference_factor_evidence(receipt: Mapping) -> dict:
     )
     if validated != factors:
         raise ValueError("Selected factor identities do not match their declarations.")
+    for factor_id, entry in validated.items():
+        if entry["declaration"]["purpose"] != "profile_input":
+            raise ValueError(
+                f"Reference factor {factor_id!r} requires purpose 'profile_input'."
+            )
     identities = {
         factor_id: {
             "declaration_sha256": reference_document_sha256(entry["declaration"]),

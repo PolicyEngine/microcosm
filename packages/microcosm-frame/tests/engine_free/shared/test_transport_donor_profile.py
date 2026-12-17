@@ -928,10 +928,10 @@ def _drop(table, column):
             _set("spm_unit", "spm_unit_tenure_type", ["RENTER", "RENTER", "RENTER"]),
             "owner households have SPM renter tenure",
         ),
-        # The cost's own concept check refuses before reconciliation reads it.
+        # Reject the source value before summing rent across the household.
         (
             _set("person", "pre_subsidy_rent", [np.inf, 0, 0, 0, 0, 0]),
-            r"Invalid donor concepts: household\.rent: rent must be finite\.",
+            r"^Column 'pre_subsidy_rent' contains infinite costs\.$",
         ),
         # Complex storage refuses in the id, label and assistance checks too.
         (

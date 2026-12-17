@@ -76,7 +76,11 @@ from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -511,12 +515,13 @@ def derive_us_adult_care_from_manifest(
         place = is_carrier & mapped.notna().to_numpy()
         expenses[place] = mapped[place].to_numpy(dtype=np.float64)
 
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     result[_FLAG_OUTPUT] = flag
     result[_EXPENSE_OUTPUT] = expenses
     return result
 
 
+@fragmentation_warnings_silenced()
 def with_us_adult_care_inputs(
     frame: Frame,
     *,
@@ -551,7 +556,7 @@ def with_us_adult_care_inputs(
             f"measured source column(s): {missing}."
         )
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
 
     if _CHILDCARE_SOURCE not in stage_person.columns:
@@ -596,18 +601,12 @@ def with_us_adult_care_inputs(
                 f"US adult-care stage output {column!r} does not cover every person."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][_FLAG_OUTPUT] = aligned[_FLAG_OUTPUT].astype(bool).to_numpy()
-    tables["person"][_EXPENSE_OUTPUT] = aligned[_EXPENSE_OUTPUT].to_numpy(
-        dtype=np.float64
-    )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            _FLAG_OUTPUT: aligned[_FLAG_OUTPUT].astype(bool).to_numpy(),
+            _EXPENSE_OUTPUT: aligned[_EXPENSE_OUTPUT].to_numpy(dtype=np.float64),
+        },
     )
 
 

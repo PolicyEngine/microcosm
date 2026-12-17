@@ -8,7 +8,7 @@ def test_policyengine_2_145_3_cdcc_adult_care_contract_and_live_binding() -> Non
     from policyengine_core.reforms import Reform
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.145.3"
+    assert version("policyengine-us") == "2.180.7"
     variables = CountryTaxBenefitSystem().variables
     flag = variables[_FLAG]
     assert flag.is_input_variable()

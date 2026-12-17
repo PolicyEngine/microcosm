@@ -90,9 +90,12 @@ rows, and the gate fails on any other ACS owned count.
 
 SNAP draws come from :func:`~microcosm.build.us_runtime.take_up._stable_unit_draws`,
 which keys a unit without complete source identity on its own ids, so the
-assignment depends only on ``seed``, the frame and its weights. The
-per-state recalibration of the ASEC lane is not applied; the release's state
-SNAP household targets reweight instead. Other ``takes_up_*`` flags on ACS
+assignment depends only on ``seed``, the frame and its weights. That draw is
+the flag's first value only: the engine pre-pass of the SNAP take-up stage
+needs every engine input filled, and that stage
+(:mod:`~microcosm.build.us_runtime.acs_local_snap_take_up`, microcosm#1712
+part B) then owns the final value on ACS rows, with the national lane's
+per-state recalibration to FNS households. Other ``takes_up_*`` flags on ACS
 rows are not this stage's: SSI and Medicaid take-up are assigned after an
 engine pre-pass by
 :mod:`~microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up`, ACA
@@ -139,9 +142,6 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     us_snap_discretionary_exemption_stage_spec,
 )
 from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as _SNAP_TAKE_UP_SHARE_BAND,
-)
-from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
     _take_up_rate,
     us_snap_take_up_stage_spec,
@@ -157,7 +157,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     TakeUpProgram,
     seeded_take_up_programs,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -217,8 +217,15 @@ _REPORTED_SNAP_COLUMN = "receives_snap"
 #: for the TANF draw; the receipt only cross-tabs it against that draw.
 _REPORTED_TANF_COLUMN = "receives_tanf"
 _SNAP_OPERATION = "derive_snap_take_up"
+#: The SPM-unit take-up flags the gate checks on both spines.
+_SHARE_COLUMNS = (US_SNAP_TAKE_UP_OUTPUT_COLUMN, US_TANF_TAKE_UP_OUTPUT_COLUMN)
+#: The share bands it grades on the ACS spine. SNAP has none: the ACS SNAP
+#: take-up stage (microcosm#1712 part B) assigns the ACS rows' SNAP take-up
+#: to each state's FNS count and its gate grades those counts at
+#: materialize, so the share of all ACS units taking up follows the states'
+#: rates, not the national-rate draw ``snap_take_up``'s band was set for.
+#: The gate still reports the share.
 _SHARE_BANDS: dict[str, tuple[float, float]] = {
-    US_SNAP_TAKE_UP_OUTPUT_COLUMN: _SNAP_TAKE_UP_SHARE_BAND,
     US_TANF_TAKE_UP_OUTPUT_COLUMN: US_TAKE_UP_SHARE_BAND[US_TANF_TAKE_UP_OUTPUT_COLUMN],
 }
 #: The weighted ACS share band of the EITC take-up flag the gate grades beside
@@ -672,6 +679,12 @@ def with_acs_local_take_up_inputs(
 ) -> tuple[Frame, dict[str, object]]:
     """Fill missing ACS-row take-up and default-fill inputs; keep every other cell.
 
+    The SNAP flag this fills is the first value only: the local release's
+    SNAP take-up stage
+    (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`)
+    reads it as an engine input in its pre-pass and then assigns the final
+    value on every ACS SPM unit (microcosm#1712 part B).
+
     Args:
         frame: The local lane's multispine US frame. Its spm_unit and person
             and tax_unit tables must carry complete origin tags; tax_unit
@@ -859,7 +872,7 @@ def with_acs_local_take_up_inputs(
     result = frame
     replaced: dict[str, pd.DataFrame] = {}
     if snap_missing.any() or tanf_missing.any() or housing_missing.any():
-        updated = spm_unit.copy()
+        updated = copy_for_pandas_writes(spm_unit)
         for column, missing, assigned in (
             (US_SNAP_TAKE_UP_OUTPUT_COLUMN, snap_missing, snap_assigned),
             (US_TANF_TAKE_UP_OUTPUT_COLUMN, tanf_missing, tanf_assigned),
@@ -872,7 +885,7 @@ def with_acs_local_take_up_inputs(
         or medicare_missing.any()
         or head_start_missing.any()
     ):
-        updated = person.copy()
+        updated = copy_for_pandas_writes(person)
         for column, missing, assigned in (
             (_DISCRETIONARY, discretionary_missing, discretionary_assigned),
             (_MEDICARE, medicare_missing, medicare_assigned),
@@ -881,23 +894,13 @@ def with_acs_local_take_up_inputs(
             updated[column] = _filled(person[column], missing, assigned)
         replaced["person"] = updated
     if eitc_missing.any():
-        updated = tax_unit.copy()
+        updated = copy_for_pandas_writes(tax_unit)
         updated[US_EITC_TAKE_UP_OUTPUT_COLUMN] = _filled(
             tax_unit[US_EITC_TAKE_UP_OUTPUT_COLUMN], eitc_missing, eitc_assigned
         )
         replaced["tax_unit"] = updated
     if replaced:
-        result = Frame(
-            {
-                entity: replaced[entity] if entity in replaced else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(**replaced)
     final = result.table("spm_unit")
     final_person = result.table("person")
     final_tax_unit = result.table("tax_unit")
@@ -1305,9 +1308,13 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
 
     For each spine, fails when a flag is missing, has missing cells, or is
     constant (the engine-default universal take-up this lane shipped). On the
-    ACS spine, whose cells this stage assigns, it also fails when a share
-    leaves its plausibility band or (SNAP) a ``receives_snap`` reporter does
-    not take up. The #1022 fills are held to the same completeness and
+    ACS spine, whose cells this stage assigns, it also fails when the TANF
+    share leaves its plausibility band or a ``receives_snap`` reporter does
+    not take SNAP up. The ACS SNAP share is reported, not graded: the ACS
+    SNAP take-up stage (microcosm#1712 part B) assigns those cells to each
+    state's FNS count, and its gate grades the counts at materialize; the
+    band ``snap_take_up`` holds it to was set for the national-rate draw
+    that stage replaces. The #1022 fills are held to the same completeness and
     variation on both spines and, on the ACS spine, to their fills: an
     exempt share of ages 18-64 around the manifest rate and no one exempt
     outside them, a housing receipt equal to the transferred take-up flag
@@ -1377,10 +1384,11 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
             if not selected.any():
                 failures.append(f"{spine}: no spm_unit rows.")
                 continue
-            for column, (low, high) in _SHARE_BANDS.items():
+            for column in _SHARE_COLUMNS:
                 if column not in spm_unit:
                     failures.append(f"{spine}: missing {column}.")
                     continue
+                band = _SHARE_BANDS.get(column)
                 flags, present = _flags(spm_unit.loc[selected, column])
                 share = _share(weights[selected], flags)
                 unique = len(np.unique(flags[present]))
@@ -1388,7 +1396,7 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
                     "missing_rows": int((~present).sum()),
                     "unique_values": unique,
                     "take_up_share": share,
-                    "share_band": [low, high],
+                    "share_band": None if band is None else list(band),
                 }
                 columns[column] = entry
                 if not present.all():
@@ -1401,10 +1409,10 @@ def acs_local_take_up_signal_gate(frame: Frame) -> GateResult:
                         f"{spine}: {column} is constant; universal take-up is the "
                         "engine-default landmine."
                     )
-                if graded and not (low <= share <= high):
+                if graded and band is not None and not band[0] <= share <= band[1]:
                     failures.append(
                         f"{spine}: {column} take-up share {share:.3f} outside "
-                        f"plausibility band [{low}, {high}]."
+                        f"plausibility band [{band[0]}, {band[1]}]."
                     )
                 if column != US_SNAP_TAKE_UP_OUTPUT_COLUMN:
                     continue

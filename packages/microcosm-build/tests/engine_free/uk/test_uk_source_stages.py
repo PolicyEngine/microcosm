@@ -69,6 +69,10 @@ E7_SOURCE_ROW_STAGE_NAMES = [
     "frs_hmrc_spine_leaves",
     "frs_annual_income_spells",
 ]
+#: microcosm#1765: the FRS year ager, after the last stage that reads a year's
+#: own rules and before the clones, moves a pooled frame's older years to the
+#: anchor year's money, and Scotland's bills are then levelled once.
+FRS_YEAR_AGING_STAGE_NAMES = ["frs_year_aging", "scottish_council_tax_level"]
 #: microcosm#931: the geographic clones and their keys, after every stage that
 #: reads the raw tabs and before the E4 draws, which run on every clone.
 GEOGRAPHIC_CLONE_STAGE_NAMES = [
@@ -151,6 +155,10 @@ UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES = [
 PENSION_CREDIT_TAKE_UP_STAGE_NAMES = [
     "pension_credit_take_up",
 ]
+# microcosm#2040: the TV licence draw reads the redrawn Pension Credit claims.
+TV_LICENCE_HOLDING_STAGE_NAMES = [
+    "tv_licence_holding",
+]
 CHILD_BENEFIT_TAKE_UP_STAGE_NAMES = [
     "child_benefit_take_up",
 ]
@@ -196,6 +204,7 @@ UK_SOURCE_STAGE_NAMES = [
     *POST_FRS_SPINE_STAGE_NAMES,
     *E3_STAGE_NAMES,
     *E7_SOURCE_ROW_STAGE_NAMES,
+    *FRS_YEAR_AGING_STAGE_NAMES,
     *GEOGRAPHIC_CLONE_STAGE_NAMES,
     *AREA_STAGE_NAMES,
     *E4_STAGE_NAMES,
@@ -216,6 +225,7 @@ UK_SOURCE_STAGE_NAMES = [
     *UC_TAKE_UP_STAGE_NAMES,
     *UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES,
     *PENSION_CREDIT_TAKE_UP_STAGE_NAMES,
+    *TV_LICENCE_HOLDING_STAGE_NAMES,
     *CHILD_BENEFIT_TAKE_UP_STAGE_NAMES,
     *E9_STAGE_NAMES,
     *E8_STAGE_NAMES,
@@ -280,7 +290,8 @@ class TestUKSourceStagesManifest:
         # The HMRC leaves and the annual income spells join the raw FRS tabs on
         # raw person ids, so they run on the survey's own rows, and the E4
         # draws then run on every geographic clone, each clone with its area
-        # (microcosm#931).
+        # (microcosm#931). The year ager runs between them, on the survey's
+        # rows (microcosm#1765).
         canonical = _load_json(CANONICAL_SOURCE_STAGES)
         names = [stage["stage"] for stage in canonical["stages"]]
 
@@ -288,6 +299,7 @@ class TestUKSourceStagesManifest:
             names.index(E3_STAGE_NAMES[-1]) + 1 : names.index(E4_STAGE_NAMES[0])
         ] == [
             *E7_SOURCE_ROW_STAGE_NAMES,
+            *FRS_YEAR_AGING_STAGE_NAMES,
             *GEOGRAPHIC_CLONE_STAGE_NAMES,
             *AREA_STAGE_NAMES,
         ]
@@ -316,6 +328,7 @@ class TestUKSourceStagesManifest:
             *UC_TAKE_UP_STAGE_NAMES,
             *UC_LEGACY_CLOSURE_TAKE_UP_STAGE_NAMES,
             *PENSION_CREDIT_TAKE_UP_STAGE_NAMES,
+            *TV_LICENCE_HOLDING_STAGE_NAMES,
             *CHILD_BENEFIT_TAKE_UP_STAGE_NAMES,
             *E9_STAGE_NAMES,
         ]
@@ -486,6 +499,8 @@ class TestUKSourceStagesManifest:
                     "etb_services": _identity,
                     "frs_hmrc_spine_leaves": _identity,
                     "frs_annual_income_spells": _identity,
+                    "frs_year_aging": _identity,
+                    "scottish_council_tax_level": _identity,
                     "geographic_expand": _identity,
                     "geographic_identity": _identity,
                     "spi_support_channel": _identity,
@@ -500,6 +515,7 @@ class TestUKSourceStagesManifest:
                     "uc_take_up": _identity,
                     "uc_legacy_closure_take_up": _identity,
                     "pension_credit_take_up": _identity,
+                    "tv_licence_holding": _identity,
                     "child_benefit_take_up": _identity,
                     "carers_allowance_take_up": _identity,
                     "uc_deduction_attributes": _identity,
@@ -848,7 +864,7 @@ class TestE3ManifestLockstep:
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
         spine_pins = {
-            artifact["table"]: (
+            (artifact["table"], artifact["vintage"]): (
                 artifact["locator"],
                 artifact["sha256"],
                 artifact["size_bytes"],
@@ -866,7 +882,7 @@ class TestE3ManifestLockstep:
                     artifact["locator"],
                     artifact["sha256"],
                     artifact["size_bytes"],
-                ) == spine_pins[artifact["table"]]
+                ) == spine_pins[artifact["table"], artifact["vintage"]]
 
     def test_e3_operation_kinds_are_declared_in_order(self) -> None:
         spec = load_country_spec("uk")
@@ -876,13 +892,16 @@ class TestE3ManifestLockstep:
             "read_tables",
             "map_coded_amounts",
         ]
-        # The bill, then its provenance (microcosm#931).
+        # The bill, then its provenance (microcosm#931); Scotland's level runs
+        # in its own stage, after the years are aged (microcosm#1765).
         assert [op.kind for op in stages["frs_council_tax"].operations] == [
             "read_tables",
             "impute_cell_means",
+            "derive",
+        ]
+        assert [op.kind for op in stages["scottish_council_tax_level"].operations] == [
             "verify_vendored_fact_resource",
             "level_scottish_council_tax",
-            "derive",
         ]
         assert [op.kind for op in stages["frs_disability"].operations] == [
             "derive",
@@ -927,9 +946,9 @@ class TestE3ManifestLockstep:
             "assign_period_constant",
             "assign_binary_from_rate",
         ]
+        # The first-home and property-purchase flags; the TV licence inputs
+        # are tv_licence_holding's (microcosm#2040).
         assert [op.kind for op in stages["frs_household_draws"].operations] == [
-            "assign_binary_from_rate",
-            "assign_binary_from_rate",
             "assign_binary_from_rate",
             "assign_binary_from_rate",
             # The stored Warm Home Discount receipt draw (microcosm#1815).
@@ -983,7 +1002,8 @@ class TestE3ManifestLockstep:
             "materialize_rules_engine_predictors",
             "draw_budget_and_mix",
             "support_clip",
-            "impute_prepayment_meter",
+            "impute_lcfs_flag",
+            "impute_lcfs_flag",
             "iterative_proportional_fit",
             "price_domestic_energy",
             "price_bus_journeys",
@@ -1031,6 +1051,7 @@ class TestE3ManifestLockstep:
             "strict_read_private_table",
             "draw_spi_donor_ages_by_population",
             "fit_weighted_qrf_stage1",
+            "redraw_dominant_spi_identity_draws",
             "resample_band_donor_leaves",
             "floor_spi_employment_pay_at_minimum_wage",
             "fit_weighted_qrf_stage2",
@@ -1226,6 +1247,9 @@ class TestE3ManifestLockstep:
             *UK_LCFS_CONSUMPTION_TARGET_COLUMNS,
             "has_fuel_consumption",
             "uses_energy_prepayment_meter",
+            # The licence gate's probability, which tv_licence_holding draws
+            # the TV licence inputs from (microcosm#2040).
+            "tv_licence_holding_probability",
             "electricity_kwh",
             "gas_kwh",
             *UK_LCFS_EXCISE_DECLARED_OUTPUTS,
@@ -1288,11 +1312,17 @@ class TestE3ManifestLockstep:
             "extended_childcare_age_1_usage",
             "marriage_allowance",
             "apprentice_stock_19_to_24",
-            "tv_ownership_rate",
-            "tv_licence_evasion_rate",
             "first_time_buyer_rate",
             "property_purchase_rate",
         ]
+        # The TV licence rates level the LCFS licence gate after Pension
+        # Credit take-up instead of drawing two independent flags here
+        # (microcosm#2040).
+        assert [
+            (op.parameters["required_rate_key"], op.parameters["evasion_rate_key"])
+            for op in stages["tv_licence_holding"].operations
+            if op.kind == "level_tv_licence_holding"
+        ] == [("tv_licence_required_rate", "tv_licence_evasion_rate")]
         scp_bands = stages["frs_person_draws"].operations[1].parameters["bands"]
         assert [band["rate_key"] for band in scp_bands] == [
             "scp_under_6",
@@ -1394,8 +1424,9 @@ class TestE3ManifestLockstep:
             "price_domestic_energy": 0,
             # The road-fuel incidence redraw (microcosm#1113).
             "redraw_zero_road_fuel": 0,
-            # The prepayment-meter flag (microcosm#1110).
-            "impute_prepayment_meter": 0,
+            # The prepayment-meter and TV licence flags (microcosm#1110,
+            # microcosm#2040).
+            "impute_lcfs_flag": 0,
             # The gambling participation top-up (microcosm#1359).
             "top_up_gambling_participation": 0,
             # The vehicle excise duty inputs' car draws (microcosm#1095 B3).
@@ -1404,6 +1435,16 @@ class TestE3ManifestLockstep:
         assert stages["etb_vat"].operations[3].parameters["seed"] == 0
         assert stages["etb_vat"].operations[3].parameters["salt"] == "etb_vat"
         assert stages["etb_services"].operations[3].parameters["seed"] == 0
+        # The TV licence draw keeps the LCFS licence step's streams, and that
+        # step, which now stores its gate's probability, declares no salt of
+        # its own (microcosm#2040).
+        level = stages["tv_licence_holding"].operations[1].parameters
+        assert (level["seed"], level["salt"]) == (0, "lcfs_tv_licence")
+        assert [
+            op.parameters.get("salt")
+            for op in stages["lcfs_consumption"].operations
+            if op.kind == "impute_lcfs_flag"
+        ] == ["lcfs_prepayment_meter", None]
 
     def test_e7_declared_seed_lockstep(self) -> None:
         spec = load_country_spec("uk")
@@ -1418,14 +1459,17 @@ class TestE3ManifestLockstep:
         )
         assert stages["hmrc_spi_income_spine"].operations[3].parameters["seed"] == 42
         # The reserved carriers' resample draws at stage seed + 2 (PolicyEngine/chronicle#280 lane).
-        assert stages["hmrc_spi_income_spine"].operations[4].parameters["seed"] == 44
-        assert stages["hmrc_spi_income_spine"].operations[6].parameters["seed"] == 43
-        # The donor age draw, the employment pay floor and the State Pension
-        # age guard take no seed of their own: ages draw on the stage-1 seed,
-        # the floor and the guard are deterministic (microcosm#1069).
+        assert stages["hmrc_spi_income_spine"].operations[5].parameters["seed"] == 44
+        assert stages["hmrc_spi_income_spine"].operations[7].parameters["seed"] == 43
+        # The donor age draw, the dominant-draw redraw, the employment pay
+        # floor and the State Pension age guard take no seed of their own:
+        # ages draw on the stage-1 seed, the redraw on it under its own salt
+        # (microcosm#1765), the floor and the guard are deterministic
+        # (microcosm#1069).
         assert "seed" not in stages["hmrc_spi_income_spine"].operations[2].parameters
-        assert "seed" not in stages["hmrc_spi_income_spine"].operations[5].parameters
-        assert "seed" not in stages["hmrc_spi_income_spine"].operations[7].parameters
+        assert "seed" not in stages["hmrc_spi_income_spine"].operations[4].parameters
+        assert "seed" not in stages["hmrc_spi_income_spine"].operations[6].parameters
+        assert "seed" not in stages["hmrc_spi_income_spine"].operations[8].parameters
         assert stages["spi_income_band_donors"].operations[0].parameters["seed"] == 3
         assert stages["uc_reporter_redraw"].operations[3].parameters["seed"] == 44
         assert stages["uc_capital_coherence"].operations[1].parameters["seed"] == 0

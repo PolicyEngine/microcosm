@@ -3,15 +3,24 @@
 microcosm#1760 runs three county passes of the ACS local release on the
 shared cross-grain operator (``microcosm.build.cross_grain``), through
 ``microcosm.build.us_runtime.target_nesting``: the county populations
-(``with_county_populations``), the county SOI rows
-(``state_county_soi_surface``) and the county household rows
-(``acs_household_surface``). These tests hold the tool functions to verbatim
-copies of the code they replace
+(the tool's ``with_county_populations``), and the county SOI rows and the
+county household rows, which the compile's one call makes from the county
+facts (the county tier of ``nest_soi_levels``). These tests hold them to
+verbatim copies of the code they replace
 (``test_support/microcosm_build/us_target_nesting_reference.py``) on seeded
 random blocks: the same specs in the same order, the same parent, value before
 and members under the operator's metadata keys, and the same receipt. Where
 the old code refused, the new code refuses: with the same text when the
 adapter refuses, and with the operator's text when the operator does.
+
+The county tier reads its counties from the facts' ACS households table and
+makes the SOI rows and the households rows together, where the old code read
+the ladder's counties and made each family alone. So the tier runs here on
+the old inputs through ``test_support/microcosm_build/us_county_tier.py``,
+which adds only what the tier reads in addition. The old rows carried the
+ladder populations of the county hold-out's baseline; the tool now adds them
+to the hold-out records (``attach_county_populations``), and a test below
+holds those to the old values.
 
 Until the feed re-pin (microcosm#1760, step 3) each pass kept the old code's
 summation and residual steps through a declared allocator, so the values were
@@ -39,6 +48,7 @@ import importlib.util
 import json
 import math
 import os
+from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -60,6 +70,8 @@ from microcosm.calibrate import (
     HierarchyNode,
     TargetSpec,
 )
+from test_support.microcosm_build import us_county_tier as tier
+from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build import us_target_nesting_reference as reference
 from test_support.paths import paths_for
 
@@ -113,17 +125,30 @@ def _close(new, old) -> bool:
 
 _OLD_KEYS = "state_county_"
 _NEW_KEYS = "cross_grain_"
+#: The ladder populations that an old county row carried, for the county
+#: hold-out's baseline. The tool adds them to the hold-out records now.
+_POPULATION_KEYS = ("county_population", "state_population")
 
 
 def _plain_image(spec, prefix: str) -> tuple:
-    """Everything a spec holds but its nesting keys, with its value."""
+    """Everything a saved spec holds but its nesting keys, with its value.
+
+    The fields are a plain target's: a row of the one call also holds its
+    source value and its rescales, which the saved registry does not
+    (:func:`microcosm.build.target_adjustments.saved`).
+    """
 
     fields = {
-        field.name: getattr(spec, field.name) for field in dataclasses.fields(spec)
+        field.name: getattr(spec, field.name)
+        for field in dataclasses.fields(TargetSpec)
     }
     return (
         float(spec.value),
-        [item for item in spec.metadata.items() if not item[0].startswith(prefix)],
+        [
+            item
+            for item in spec.metadata.items()
+            if not item[0].startswith(prefix) and item[0] not in _POPULATION_KEYS
+        ],
         {
             name: value
             for name, value in fields.items()
@@ -164,11 +189,16 @@ def _receipt_image(receipt: dict, *, old: bool) -> dict:
     """The receipt without what only one side writes.
 
     The old blocks hold ``share_sum``, the float sum of the shares (one, or
-    one bit from it). The new receipt names its declared bridge, its bound
-    and the legs it unbound under ``bridge``.
+    one bit from it), and the old SOI receipt names the mode (``soi_mode``),
+    which the tool's receipt adds now. The new receipt names its declared
+    bridge, its bound and the legs it unbound under ``bridge``.
     """
 
-    image = {key: value for key, value in receipt.items() if key != "bridge"}
+    image = {
+        key: value
+        for key, value in receipt.items()
+        if key != "bridge" and not (old and key == "soi_mode")
+    }
     if old:
         image["blocks"] = [
             {key: value for key, value in block.items() if key != "share_sum"}
@@ -284,37 +314,66 @@ def _ladder(seed: int):
     return ladder, given
 
 
-def _population_image(result) -> tuple:
-    return (
-        list(result),
-        {
-            level: (list(cells), [float(value) for value in cells.values()])
-            for level, cells in result.items()
-        },
-    )
+def test_county_populations_are_the_ladder_overlaps_on_random_ladders(county) -> None:
+    """The tool gives the compile the ladder's own county counts: each county
+    is the sum of its overlaps (decision 4 of microcosm#1760). The compile
+    divides each state's Census total by them."""
 
-
-def test_county_populations_are_the_old_populations_on_random_ladders(county) -> None:
-    outcomes = {"result": 0, "refused": 0}
-    texts = {True: 0, False: 0}
     cells = 0
     for seed in SEEDS:
         ladder, given = _ladder(seed)
-        new = _outcome(county.with_county_populations, ladder, given, ["county"])
-        old = _outcome(reference.with_county_populations, ladder, given, ["county"])
-        assert new[0] == old[0], seed
-        if new[0] == "refused":
-            texts[_assert_same_refusal(new, old, seed)] += 1
-        else:
-            assert _close(_population_image(new[1]), _population_image(old[1])), seed
-            cells += len(new[1]["county"])
-        outcomes[new[0]] += 1
+        codes = np.asarray(ladder.county_overlap_county)
+        values = np.asarray(ladder.county_overlap_population, dtype=float)
+        result = county.with_county_populations(ladder, given, ["county"])
+        assert result["county"] == {
+            int(code): math.fsum(values[codes == code]) for code in np.unique(codes)
+        }, seed
+        # The other levels pass through, and the given ones do not change.
+        assert {key: cells for key, cells in result.items() if key != "county"} == (
+            given
+        )
+        assert "county" not in given
+        cells += len(result["county"])
         # Without the county level the populations pass through untouched.
         assert county.with_county_populations(ladder, given, ["state", "cd"]) is given
-    assert outcomes["result"] >= 90 and outcomes["refused"] >= 5
-    # Both kinds of refusal occur: the adapter's and the operator's.
-    assert min(texts.values()) >= 1
     assert cells >= 1_000
+
+
+def test_the_compiled_county_populations_are_the_old_rows_on_random_ladders(
+    county,
+) -> None:
+    """The old code gave each county its ladder share of a state total. The
+    compile gives it the same share of the state's Census total (decision 4
+    of microcosm#1760), so on the same state totals its county rows are the
+    old rows, to the last bits. Each state total here is the state's ladder
+    total times a factor near one, inside the declared band of the
+    population bridges."""
+
+    compared = cells = 0
+    for seed in SEEDS:
+        ladder, _given = _ladder(seed)
+        raw = county.with_county_populations(ladder, {}, ["county"])["county"]
+        blocks = defaultdict(list)
+        for code, value in raw.items():
+            blocks[code // 1000].append(value)
+        # County 57001 names no state, and a state of no population has no
+        # share: the old code refused both, and the compile refuses them too.
+        if 57 in blocks or any(math.fsum(block) <= 0 for block in blocks.values()):
+            continue
+        rng = np.random.default_rng(seed + len(SEEDS))
+        totals = {
+            state: math.fsum(block) * float(rng.uniform(0.85, 1.15))
+            for state, block in sorted(blocks.items())
+        }
+        old = reference.with_county_populations(ladder, {"state": totals}, ["county"])
+        rows = us_population_tier.population_rows(totals, counties=raw)
+        new = {code: rows[("county", code)].value for code in old["county"]}
+        assert set(new) == set(raw)
+        for code, value in old["county"].items():
+            assert math.isclose(new[code], value, rel_tol=_REL), (seed, code)
+        compared += 1
+        cells += len(new)
+    assert compared >= 90 and cells >= 1_000
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +527,7 @@ def test_the_county_soi_surface_is_the_old_surface_on_random_blocks(county) -> N
         # The old code had no bound, and the draws make random factors: the
         # bound is off here and has its own test below.
         new = _outcome(
-            county.state_county_soi_surface,
+            tier.soi_surface,
             parents,
             facts,
             populations,
@@ -496,7 +555,7 @@ def test_a_combined_cell_other_than_the_declared_one_is_the_old_refusal(county) 
     parents, facts, populations = _soi_inputs(3)
     for cells in ({1001: 1001}, {1001: 2001}, {1003: 1001, 1001: 1005}):
         new = _outcome(
-            county.state_county_soi_surface,
+            tier.soi_surface,
             parents,
             facts,
             populations,
@@ -539,7 +598,7 @@ def test_a_state_off_the_median_factor_loses_its_county_rows(county) -> None:
     factors = {state: (1.0, 1.12) for state in ("01", "02", "04", "05", "06")}
     factors["05"] = (1.0, 2.0)
     parents, facts, populations = _banded_case(factors)
-    surface = county.state_county_soi_surface(parents, facts, populations)
+    surface = tier.soi_surface(parents, facts, populations)
     bridge = surface.receipt["bridge"]
     assert bridge["bridge_id"] == declarations.COUNTY_SOI
     assert (bridge["max_factor_shift"], bridge["min_factor_shift"]) == (0.25, -0.2)
@@ -568,7 +627,7 @@ def test_a_state_off_the_median_factor_loses_its_county_rows(county) -> None:
     # counties are named in the receipt, so the surface is not refused.
     factors["05"] = (0.5, 2.0)
     parents, facts, populations = _banded_case(factors)
-    surface = county.state_county_soi_surface(parents, facts, populations)
+    surface = tier.soi_surface(parents, facts, populations)
     assert [
         (row["state_fips"], row["concept"])
         for row in surface.receipt["bridge"]["unbound"]
@@ -576,9 +635,7 @@ def test_a_state_off_the_median_factor_loses_its_county_rows(county) -> None:
     assert not [spec for spec in surface.specs if spec.metadata["state_fips"] == "05"]
 
     # With the bound off, every leg is divided from its state row.
-    surface = county.state_county_soi_surface(
-        parents, facts, populations, factor_band=math.inf
-    )
+    surface = tier.soi_surface(parents, facts, populations, factor_band=math.inf)
     assert surface.receipt["bridge"]["unbound"] == []
     assert surface.receipt["bridge"]["max_factor_shift"] is None
     assert len(surface.specs) == 2 * 2 * 5
@@ -593,7 +650,7 @@ def test_a_state_row_at_a_newer_national_level_pairs_by_its_own_tax_year(
 
     factors = {state: (1.0, 1.12) for state in ("01", "02", "04")}
     parents, facts, populations = _banded_case(factors)
-    plain = county.state_county_soi_surface(parents, facts, populations)
+    plain = tier.soi_surface(parents, facts, populations)
 
     def at_2023(spec, **more):
         metadata = {**spec.metadata, "source_period": "2023", **more}
@@ -603,7 +660,7 @@ def test_a_state_row_at_a_newer_national_level_pairs_by_its_own_tax_year(
         at_2023(spec, uprating_from_period="2022", uprating_to_period="2023")
         for spec in parents
     ]
-    surface = county.state_county_soi_surface(moved, facts, populations)
+    surface = tier.soi_surface(moved, facts, populations)
     assert [(spec.name, spec.value) for spec in surface.specs] == [
         (spec.name, spec.value) for spec in plain.specs
     ]
@@ -611,9 +668,7 @@ def test_a_state_row_at_a_newer_national_level_pairs_by_its_own_tax_year(
     # A state row of 2023 with no older tax year of its own is a row of
     # another year than the county file: no county row is made from it.
     with pytest.raises(ValueError, match="2023"):
-        county.state_county_soi_surface(
-            [at_2023(spec) for spec in parents], facts, populations
-        )
+        tier.soi_surface([at_2023(spec) for spec in parents], facts, populations)
 
 
 # ---------------------------------------------------------------------------
@@ -674,6 +729,17 @@ def _acs_inputs(seed: int):
     return [facts[index] for index in order], populations
 
 
+def _households(county, facts, populations, **kwargs):
+    """The tier's households rows, after the tool's check of the ladder."""
+
+    return tier.households_surface(
+        facts,
+        populations,
+        require_boundaries=county.require_county_boundaries,
+        **kwargs,
+    )
+
+
 def test_the_county_household_surface_is_the_old_surface_on_random_blocks(
     county,
 ) -> None:
@@ -682,14 +748,15 @@ def test_the_county_household_surface_is_the_old_surface_on_random_blocks(
     for seed in SEEDS:
         facts, populations = _acs_inputs(seed)
         period = 2024 if seed % 3 else 2026
-        new = _outcome(county.acs_household_surface, facts, populations, period=period)
+        new = _outcome(_households, county, facts, populations, period=period)
         old = _outcome(
             reference.acs_household_surface, facts, populations, period=period
         )
         assert new[0] == old[0], (seed, new[1], old[1])
         outcomes[new[0]] += 1
         if new[0] == "refused":
-            # Each household refusal is the adapter's, with its old text.
+            # Each household refusal is the old text: the tier's, or the
+            # tool's check of the ladder for an incomplete inventory.
             assert _assert_same_refusal(new, old, seed), seed
             continue
         _assert_same_surface(new[1], old[1], declarations.COUNTY_ACS_HOUSEHOLDS, seed)
@@ -706,7 +773,7 @@ def test_household_refusals_come_in_state_order_as_before(county) -> None:
         _acs_fact(14001, "B11001_001E", 5.0),
         _acs_fact(34001, "B11001_001E", 0.0),
     ]
-    new = _outcome(county.acs_household_surface, facts, populations)
+    new = _outcome(_households, county, facts, populations)
     old = _outcome(reference.acs_household_surface, facts, populations)
     assert new == old == ("refused", "State 14 has no Census state name.")
     # The other way round, the zero sum of the earlier state comes first.
@@ -715,7 +782,7 @@ def test_household_refusals_come_in_state_order_as_before(county) -> None:
         _acs_fact(1001, "B11001_001E", 0.0),
         _acs_fact(14001, "B11001_001E", 5.0),
     ]
-    new = _outcome(county.acs_household_surface, facts, populations)
+    new = _outcome(_households, county, facts, populations)
     old = _outcome(reference.acs_household_surface, facts, populations)
     assert new == old and "no positive share denominator" in new[1]
 
@@ -751,9 +818,57 @@ def test_the_helpers_the_tool_keeps_by_name_are_the_adapters(county) -> None:
     )
 
 
+def test_the_tool_gives_the_hold_out_records_the_old_populations(county) -> None:
+    """The old rows carried the ladder populations of the hold-out baseline.
+
+    The tool adds them to the role records of the compiled rows now
+    (``attach_county_populations``): the same floats for each SOI row (a
+    combined cell sums its counties) and each households county row, and
+    none for a households state row, as before.
+    """
+
+    args = SimpleNamespace(soi_mode=county.SOI_MODE)
+    checked = 0
+    for seed in SEEDS[:40]:
+        parents, facts, populations = _soi_inputs(seed)
+        old = _outcome(reference.state_county_soi_surface, parents, facts, populations)
+        if old[0] == "refused":
+            continue
+        acs_facts = [
+            tier.households_fact(code, float(code % 97 + 1)) for code in populations
+        ]
+        old_acs = reference.acs_household_surface(acs_facts, populations)
+        new_soi, new_acs = tier.tier(
+            parents, [*facts, *acs_facts], factor_band=math.inf
+        )
+        for old_rows, new_rows in (
+            (old[1].specs, new_soi.specs),
+            (old_acs.specs, new_acs.specs),
+        ):
+            records = [county.target_record(spec) for spec in new_rows]
+            county.attach_county_populations(records, {"county": populations}, args)
+            for record, spec in zip(records, old_rows, strict=True):
+                assert record["name"] == spec.name
+                for key in _POPULATION_KEYS:
+                    old_value = spec.metadata.get(key)
+                    assert record.get(key) == (
+                        None if old_value is None else float(old_value)
+                    ), (seed, spec.name, key)
+                    checked += old_value is not None
+    assert checked >= 1_000
+    # Another mode's records are left as they are.
+    records = [{"geography_level": "county", PARENT_KEY: "p", "county_fips": "01001"}]
+    county.attach_county_populations(
+        records, {"county": {}}, SimpleNamespace(soi_mode="state")
+    )
+    assert "county_population" not in records[0]
+
+
 def test_each_county_pass_records_the_operators_receipt(county) -> None:
+    """The one call with both county bridges."""
+
     def first_accepted(inputs, function):
-        """The first seeded inputs the tool accepts."""
+        """The first seeded inputs that are accepted."""
 
         for seed in SEEDS:
             arguments = inputs(seed)
@@ -761,48 +876,46 @@ def test_each_county_pass_records_the_operators_receipt(county) -> None:
                 return arguments
         raise AssertionError("no seed was accepted")
 
-    ladder, given = first_accepted(
-        _ladder, lambda *a: county.with_county_populations(*a, ["county"])
-    )
-    parents, facts, populations = first_accepted(
-        _soi_inputs, county.state_county_soi_surface
-    )
-    acs_facts, acs_populations = first_accepted(
-        _acs_inputs, county.acs_household_surface
-    )
+    ladder, given = _ladder(0)
+    parents, facts, populations = first_accepted(_soi_inputs, tier.soi_surface)
     recorded = target_nesting.start_nesting_receipts()
     try:
+        # The tool's county populations run no pass: the compile divides the
+        # state totals by them (microcosm#1760, decision 4).
         county.with_county_populations(ladder, given, ["county"])
-        soi = county.state_county_soi_surface(parents, facts, populations)
-        acs = county.acs_household_surface(acs_facts, acs_populations)
+        soi, households = tier.tier(
+            parents,
+            [*facts, *(tier.households_fact(code) for code in populations)],
+        )
     finally:
         target_nesting.stop_nesting_receipts()
-    assert [entry["pass"] for entry in recorded] == [
-        declarations.COUNTY_POPULATION,
-        declarations.COUNTY_SOI,
-        declarations.COUNTY_ACS_HOUSEHOLDS,
-    ]
+    assert [entry["pass"] for entry in recorded] == [target_nesting.SOI_LEVELS]
     # Every pass divides its controls by the operator's own rule.
     assert not [entry for entry in recorded if "allocator" in entry]
-    for entry, blocks in zip(
-        recorded[1:], (soi.receipt["blocks"], acs.receipt["blocks"]), strict=True
-    ):
-        legs = [
+    groups = recorded[0]["operator_receipt"]["groups"]
+    legs = {
+        bridge: [
             leg
-            for group in entry["operator_receipt"]["groups"]
+            for group in groups
+            if group["bridge_id"].split(":")[0] == bridge
             for leg in group["legs"]
         ]
-        assert len(legs) == len(blocks)
-        assert {
-            group["winning_grain"] for group in entry["operator_receipt"]["groups"]
-        } == {"state"}
-        # Each leg closed on its control.
-        for leg in legs:
-            assert leg["new_total"] == pytest.approx(
-                leg["old_total"] * leg["declared_factor"], rel=1e-12
-            )
+        for bridge in (declarations.COUNTY_SOI, declarations.COUNTY_ACS_HOUSEHOLDS)
+    }
+    # One leg for each block of each family, and no group of another bridge.
+    assert sum(map(len, legs.values())) == sum(len(group["legs"]) for group in groups)
+    assert len(legs[declarations.COUNTY_SOI]) == len(soi.receipt["blocks"])
+    assert len(legs[declarations.COUNTY_ACS_HOUSEHOLDS]) == len(
+        households.receipt["blocks"]
+    )
+    assert {group["winning_grain"] for group in groups} == {"state"}
+    # Each leg closed on its control.
+    for leg in [leg for family in legs.values() for leg in family]:
+        assert leg["new_total"] == pytest.approx(
+            leg["old_total"] * leg["declared_factor"], rel=1e-12
+        )
     # The surfaces' receipts do not hold the operator's receipt.
-    assert "groups" not in soi.receipt and "groups" not in acs.receipt
+    assert "groups" not in soi.receipt and "groups" not in households.receipt
 
 
 # ---------------------------------------------------------------------------
@@ -821,28 +934,66 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: allocators went, and again for decision 2: the state rows of the return
 #: count and of adjusted gross income take the level of the newer national
 #: control, so the county SOI rows under them move by the same factor.
-#: ``test_the_pinned_county_rows_are_the_old_rows`` holds the same rows to the
-#: code before microcosm#1760: the same values to the last bits.
+#: Measured again for the move of the SOI state and county rows to tax year
+#: 2023 (microcosm#1760): the county SOI rows are shares of the county file of
+#: tax year 2023 times the state rows of that year, so their values and their
+#: receipt move. The populations and the households keep their bytes.
+#: Measured again when the county rows joined the compile's one call
+#: (microcosm#1760): ``soi`` and ``households`` are the compile's rows and
+#: receipts now. The SOI rows are divided from their state row before aging
+#: and take its period keys as a district row does, so their values move in
+#: the last bits, and their factor, uprating factor and key order are the
+#: compile's. The households rows carry the aging keys of every compiled
+#: target. They carry no population. The counts do not move.
+#: The populations were measured again when the compile made the population
+#: rows (decision 4 of microcosm#1760): each county row is the ladder's share
+#: of its state's Census Vintage 2024 total, where it was a share of the
+#: ladder's own 2020 state total. ``soi`` and ``households`` keep their bytes.
+#: And again at the merge of main (microcosm#1528): the local compile holds
+#: the Census Vintage 2025 state age groups, the newest estimate, so each state
+#: total is their sum. ``soi`` and ``households`` keep their bytes.
+#: ``test_the_pinned_county_rows_are_the_old_rows`` holds the tier's rows to
+#: the code before microcosm#1760, to the last bits, and
+#: ``test_the_compiled_county_rows_are_the_tier_rows`` holds these rows to the
+#: tier's.
 PINNED_COUNTY_ROWS: dict[str, object] = {
     "population_county_fips": {
         "counties": 3143,
-        "sha256": "5a93db95e287a549ce4fb01126475382765e55f70a8a6e47670b63afb342c2e1",
+        "sha256": "c58ae29b40124c4411feec46f4f23018910cdbe320a36026bb229177dbcdd27c",
     },
     "population_county_fips_2023": {
         "counties": 3144,
-        "sha256": "636f344557d3b06b8c3363d10683df251aea099bfa7368346f3c4af294e5a2f9",
+        "sha256": "b9a4034dbef0a3cbbb80c2cac109f55ebf7829202fbfcea03d59107ae3ba0b42",
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "a62d237d9aef2659348582347310d9c019cf9ff3777bba90dbf635596e521b98",
-        "receipt_sha256": "115b1821ba3eee3023193464218b042033ae85d90b1e0a719604672555661240",
+        "rows_sha256": "2557ac208f0aaabeb5fba1b332c5ac689131593359b3efb2027d9a1f746aca81",
+        "receipt_sha256": "b0c157ff2a0c4d193e333e3127381f23dc211903a9363aa0ae722974883c9387",
     },
     "households": {
         "rows": 3195,
-        "rows_sha256": "39727191abc0f750e562772c0acde7fef4e825cb627ab276abefa8ee3f0ed613",
+        "rows_sha256": "8570623b3b2fd5e4eb405efd5d03c9815405b0253bd9b77058f92d89a2fa9d9c",
         "receipt_sha256": "8646315a07cb55789cb3a4d0c37fef0776d25d19f91096018a64fcc3fd73c01d",
     },
 }
+#: What the compile gives a county row that the tier alone, run on the
+#: compiled state rows, does not: the factor of the one call, which is before
+#: aging (the tier divides the aged state row); the child's own uprating
+#: factor and no share-total record, as a district row
+#: (``children_take_parent_periods``), where the tier copies its parent's;
+#: and the aging keys of every compiled target, which the tier's households
+#: rows lack.
+_COMPILE_KEYS = frozenset(
+    {
+        "cross_grain_factor",
+        "uprating_factor",
+        "soi_share_total_source_record_id",
+        "basis",
+        "aged_to",
+        "aging_factor",
+        "aging_factor_source",
+    }
+)
 
 
 def _sha256(text: str) -> str:
@@ -889,11 +1040,15 @@ def _at_their_own_tax_year(specs) -> list:
 
 @pytest.fixture(scope="module")
 def pinned_county(local_tool):
-    """The three county passes on the pinned inputs, by the new and the old code."""
+    """The county rows on the pinned inputs: the compile's, the tier's and the old code's.
+
+    The population rows of each county column are the population tier's on
+    the run's Census state totals, beside the old code's on the same totals.
+    """
 
     paths = {}
     for name, what in (
-        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned 13294b9 feed"),
+        ("MICROCOSM_US_CHRONICLE_FACTS", "the pinned feed"),
         ("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "the pinned PUMA ladder"),
         (_COUNTY_FACTS_ENV, "the pinned county facts file"),
     ):
@@ -907,48 +1062,94 @@ def pinned_county(local_tool):
     county = local_tool.county_surface
     ladder_path = paths["MICROCOSM_US_PUMA_LADDER_ARTIFACT"]
     ladder = load_us_puma_ladder(ladder_path)
-    states = local_tool.ladder_population(ladder_path, ["state"])
-    populations = {
-        column: tuple(
-            module.with_county_populations(
-                ladder, states, ["state", "county"], county_column=column
-            )
-            for module in (county, reference)
+    ladder_inputs = {
+        column: local_tool.population_ladder_input(
+            ladder_path, ["state", "county"], county_column=column
         )
         for column in _COUNTY_COLUMNS
     }
-    state_specs = local_tool.state_admin_surface(
+    # The loader refuses a file that is not the pinned one.
+    loaded = load_us_county_facts(paths[_COUNTY_FACTS_ENV])
+    # A run passes the ladder on the county facts' counties, and the compile
+    # makes the population rows too (decision 4 of microcosm#1760).
+    surface = local_tool.state_admin_surface(
         str(paths["MICROCOSM_US_CHRONICLE_FACTS"]),
         ["snap", "medicaid", "soi"],
         soi_mode=county.SOI_MODE,
-    ).registry.specs
-    # The loader refuses a file that is not the pinned one.
-    facts = load_us_county_facts(paths[_COUNTY_FACTS_ENV]).rows
-    counties = populations["county_fips_2023"][0]["county"]
+        county_facts=loaded,
+        population_ladder=ladder_inputs["county_fips_2023"],
+        geographies=["state", "county"],
+    )
+    totals = surface.populations["state"]
+    populations = {}
+    for column in _COUNTY_COLUMNS:
+        counties = ladder_inputs[column].counties
+        # The population tier alone, on each state's Census total in the run
+        # and the ladder's populations of this county column.
+        rows = us_population_tier.population_rows(
+            totals, districts=ladder_inputs[column].districts, counties=counties
+        )
+        new = {
+            "state": {code: rows[("state", code)].value for code in sorted(totals)},
+            "county": {code: rows[("county", code)].value for code in sorted(counties)},
+        }
+        # The code before microcosm#1760 on the same state totals.
+        old = reference.with_county_populations(
+            ladder, {"state": totals}, ["state", "county"], county_column=column
+        )
+        populations[column] = (new, old)
+    state_specs, compiled = county.engine_and_county_specs(surface.registry.specs)
+    facts = loaded.rows
+    counties = surface.populations["county"]
+    plain = _at_their_own_tax_year(state_specs)
     return SimpleNamespace(
         populations=populations,
+        compiled_populations=surface.populations,
         # Old against new on the same state rows, which the old code can read.
-        soi=tuple(
-            module.state_county_soi_surface(
-                _at_their_own_tax_year(state_specs), facts, counties
-            )
-            for module in (county, reference)
+        soi=(
+            tier.soi_surface(plain, facts, counties),
+            reference.state_county_soi_surface(plain, facts, counties),
         ),
-        # The rows of a run: under the state rows as the compile gives them.
-        soi_pinned=county.state_county_soi_surface(state_specs, facts, counties),
-        acs=tuple(
-            module.acs_household_surface(facts, counties)
-            for module in (county, reference)
+        acs=(
+            tier.households_surface(
+                facts, counties, require_boundaries=county.require_county_boundaries
+            ),
+            reference.acs_household_surface(facts, counties),
         ),
+        # The tier alone under the state rows as the compile gives them.
+        tier=tier.tier(state_specs, facts),
+        # The rows of a run: the compile's.
+        compiled_soi=tuple(spec for spec in compiled if spec.family == "irs_soi"),
+        compiled_acs=tuple(
+            spec for spec in compiled if spec.family == county.ACS_HOUSEHOLDS_FAMILY
+        ),
+        receipts=surface.county_receipts,
     )
 
 
 def test_the_pinned_county_rows_are_the_old_rows(pinned_county) -> None:
     """On the real inputs: the old rows and values, under the new keys."""
 
+    # The population rows: the old values on each state's Census total.
     for column in _COUNTY_COLUMNS:
         new, old = pinned_county.populations[column]
-        assert _close(_population_image(new), _population_image(old)), column
+        assert {level: set(cells) for level, cells in new.items()} == {
+            level: set(cells) for level, cells in old.items()
+        }, column
+        assert _close(
+            {
+                level: {code: new[level][code] for code in cells}
+                for level, cells in old.items()
+            },
+            old,
+        ), column
+    # A run's state and county population rows are the tier's on the county
+    # facts' counties. The compile makes the district rows too.
+    compiled = pinned_county.compiled_populations
+    assert set(compiled) == {"state", "cd", "county"}
+    assert {level: compiled[level] for level in ("state", "county")} == (
+        pinned_county.populations["county_fips_2023"][0]
+    )
     _assert_same_surface(*pinned_county.soi, declarations.COUNTY_SOI, 0)
     _assert_same_surface(*pinned_county.acs, declarations.COUNTY_ACS_HOUSEHOLDS, 0)
     # The declared bound of the county bridge unbinds no leg on these inputs
@@ -962,12 +1163,58 @@ def test_the_pinned_county_rows_are_the_old_rows(pinned_county) -> None:
     assert len(acs.specs) == 51 + 3_144
 
 
+def test_the_compiled_county_rows_are_the_tier_rows(pinned_county) -> None:
+    """A run's county rows are the tier's, to the last bits of their values.
+
+    The compile divides each state row before aging, and aging moves the
+    state row and its county rows by one factor. So each compiled row has the
+    value of the tier's row under the aged state row within the last bits,
+    the same parent, value before and members, and the same metadata but the
+    keys that the compile computes (``_COMPILE_KEYS``).
+    """
+
+    tier_soi, tier_acs = pinned_county.tier
+    for compiled, alone in (
+        (pinned_county.compiled_soi, tier_soi.specs),
+        (pinned_county.compiled_acs, tier_acs.specs),
+    ):
+        assert [spec.name for spec in compiled] == [spec.name for spec in alone]
+        for new, old in zip(compiled, alone, strict=True):
+            assert math.isclose(new.value, old.value, rel_tol=_REL), new.name
+            assert _new_nesting(new) == _new_nesting(old), new.name
+
+            def kept(spec):
+                return {
+                    key: value
+                    for key, value in spec.metadata.items()
+                    if key not in _COMPILE_KEYS
+                }
+
+            assert kept(new) == kept(old), new.name
+            assert dataclasses.replace(
+                new, value=old.value, metadata=old.metadata
+            ) == dataclasses.replace(old), new.name
+    # The receipts are the tier's, but the sums of the SOI blocks, which the
+    # compile takes before aging.
+    assert pinned_county.receipts["households"] == tier_acs.receipt
+    compiled_receipt = pinned_county.receipts["soi"]
+    assert {
+        key: value for key, value in compiled_receipt.items() if key != "blocks"
+    } == {key: value for key, value in tier_soi.receipt.items() if key != "blocks"}
+    assert _close(
+        [
+            {key: value for key, value in block.items() if key != "target_sum"}
+            for block in compiled_receipt["blocks"]
+        ],
+        [
+            {key: value for key, value in block.items() if key != "target_sum"}
+            for block in tier_soi.receipt["blocks"]
+        ],
+    )
+
+
 def test_the_pinned_county_rows_have_their_pinned_bytes(pinned_county) -> None:
-    soi, acs = pinned_county.soi_pinned, pinned_county.acs[0]
-    # The compile's state rows and the plain ones give the same county values.
-    assert [spec.value for spec in soi.specs] == [
-        spec.value for spec in pinned_county.soi[0].specs
-    ]
+    soi, acs = pinned_county.compiled_soi, pinned_county.compiled_acs
     measured = {
         **{
             f"population_{column}": {
@@ -979,14 +1226,18 @@ def test_the_pinned_county_rows_have_their_pinned_bytes(pinned_county) -> None:
             for column in _COUNTY_COLUMNS
         },
         "soi": {
-            "rows": len(soi.specs),
-            "rows_sha256": _rows_sha256(soi.specs),
-            "receipt_sha256": _sha256(json.dumps(soi.receipt, indent=1)),
+            "rows": len(soi),
+            "rows_sha256": _rows_sha256(soi),
+            "receipt_sha256": _sha256(
+                json.dumps(pinned_county.receipts["soi"], indent=1)
+            ),
         },
         "households": {
-            "rows": len(acs.specs),
-            "rows_sha256": _rows_sha256(acs.specs),
-            "receipt_sha256": _sha256(json.dumps(acs.receipt, indent=1)),
+            "rows": len(acs),
+            "rows_sha256": _rows_sha256(acs),
+            "receipt_sha256": _sha256(
+                json.dumps(pinned_county.receipts["households"], indent=1)
+            ),
         },
     }
     assert measured == PINNED_COUNTY_ROWS

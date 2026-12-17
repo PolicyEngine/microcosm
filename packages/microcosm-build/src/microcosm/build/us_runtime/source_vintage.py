@@ -70,6 +70,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
+from microcosm.build.target_adjustments import with_period
 from microcosm.build.us_runtime.fiscal_target_registers import (
     us_fiscal_target_register,
 )
@@ -77,6 +78,7 @@ from microcosm.build.us_runtime.target_aging import (
     _cbo_projection_series,
     _period_year,
     _soi_national_chain_series,
+    rebased,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
 
@@ -476,6 +478,7 @@ def apply_source_vintage_corrections(
     for spec in registry.specs:
         metadata = dict(spec.metadata)
         changed = False
+        control_period = None
         members = _member_fact_keys(metadata)
         if len(members) > 1 and not corrected_fact_keys.isdisjoint(members):
             raise ValueError(
@@ -492,7 +495,7 @@ def apply_source_vintage_corrections(
                     f"{metadata.get('ledger_fact_period')!r}, not its stamp; "
                     "review how the period was compared."
                 )
-            if "uprating_factor" in metadata:
+            if rebased(spec):
                 # A rebased restamp is admitted only as a within-package share:
                 # value = row / total x control, where the rebase names its
                 # total (soi_share_total_source_record_id) and the total is a
@@ -552,8 +555,15 @@ def apply_source_vintage_corrections(
                 control.stamped_year
             )
             metadata["uprating_index_source_vintage_correction"] = control.label
+            control_period = str(control.data_year)
             changed = True
-        specs.append(replace(spec, metadata=metadata) if changed else spec)
+        if changed:
+            spec = replace(spec, metadata=metadata)
+            if control_period is not None:
+                # The control's fact is read at its data year, and so is the
+                # value that the control left at the control's period.
+                spec = with_period(spec, control_period, correct=True)
+        specs.append(spec)
     return TargetRegistry(specs, country=registry.country)
 
 

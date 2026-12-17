@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -8,6 +9,8 @@ import pandas as pd
 import pytest
 
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.us_runtime import h5_io
+from microcosm.build.us_runtime.acs_bedrooms import prepare_acs_bedroom_donor
 from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
 from microcosm.build.us_runtime.acs_pums import (
     ACS_2024_1YR_SPINE,
@@ -15,11 +18,23 @@ from microcosm.build.us_runtime.acs_pums import (
     build_acs_pums_unit_frame,
     load_acs_pums_tables,
 )
+from microcosm.build.us_runtime.base_pool import with_optional_acs_spine
+from microcosm.build.us_runtime.h5_io import (
+    US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
+    load_legacy_calibrated_us_h5,
+    write_nullable_us_h5,
+)
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.build.us_runtime.spm_universe_source import (
+    INCLUDED,
+    OUTSIDE,
+    attach_spm_universe_status,
+)
+from microcosm.build.us_runtime.stacked_spine import assemble_stacked_spine
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
 
 
 def _write_csv_zip(
@@ -40,6 +55,7 @@ def _household(serialno: str, **overrides: object) -> dict[str, object]:
         "NP": 1,
         "ADJHSG": 1_000_000,
         "TEN": 1,
+        "BDSP": 2,
         "RNTP": None,
         "GRNTP": None,
         "TAXAMT": 2_400,
@@ -136,6 +152,91 @@ def _source(tmp_path: Path) -> AcsPumsSource:
         },
     )
     return AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
+
+
+def _bedrooms_source(tmp_path: Path, *, allocation: bool) -> AcsPumsSource:
+    households = [
+        _household("studio", TEN=3, BDSP=0, RNTP=1_000, GRNTP=1_200, TAXAMT=None),
+        _household("high", TEN=1, BDSP=8),
+        _household("maximum", TEN=4, BDSP=99, TAXAMT=None, WGTP=23),
+        *[
+            _household(
+                f"gq{kind}", WGTP=0, TYPEHUGQ=kind, TEN=None, BDSP=None, TAXAMT=None
+            )
+            for kind in (2, 3)
+        ],
+    ]
+    if allocation:
+        for row, flag in zip(households, [0, 1, 0, None, None], strict=True):
+            row["FBDSP"] = flag
+    people = [
+        _person(row["SERIALNO"], 1, relationship, MAR=5)
+        for row, relationship in zip(households, [20, 20, 20, 37, 38], strict=True)
+    ]
+    source = AcsPumsSource(tmp_path / "bedrooms-hh.zip", tmp_path / "bedrooms-p.zip")
+    _write_csv_zip(
+        source.household_zip,
+        {"psam_husa.csv": households[:2], "psam_husb.csv": households[2:]},
+    )
+    _write_csv_zip(source.person_zip, {"psam_pusa.csv": people})
+    return source
+
+
+@pytest.mark.parametrize("allocation", [False, True])
+def test_acs_loader_preserves_bedrooms_and_optional_allocation(tmp_path, allocation):
+    tables, _ = load_acs_pums_tables(
+        _bedrooms_source(tmp_path, allocation=allocation), chunksize=1
+    )
+    household = tables["household"].set_index("SERIALNO")
+    assert household.loc[["studio", "high", "maximum"], "BDSP"].tolist() == [0, 8, 99]
+    assert household.loc[["gq2", "gq3"], "BDSP"].isna().all()
+    assert "bedrooms" not in household
+    assert "BDSP" not in tables["person"]
+    if allocation:
+        assert household.loc[["studio", "high", "maximum"], "FBDSP"].tolist() == [
+            0,
+            1,
+            0,
+        ]
+        assert household.loc[["gq2", "gq3"], "FBDSP"].isna().all()
+    else:
+        assert "FBDSP" not in household
+
+
+@pytest.mark.parametrize("allocation", [False, True])
+def test_acs_archive_to_native_bedrooms_keeps_blanks_and_topcodes(tmp_path, allocation):
+    pytest.importorskip("microunit")  # sanctioned tax-unit constructor (us extra)
+    frame, _ = build_acs_pums_unit_frame(
+        _bedrooms_source(tmp_path, allocation=allocation), chunksize=1
+    )
+    result = map_acs_native_inputs(frame)
+    household = result.frame.table("household").set_index("SERIALNO")
+    assert household.loc[["studio", "high", "maximum"], "bedrooms"].tolist() == [
+        0,
+        8,
+        99,
+    ]
+    assert household.loc[["gq2", "gq3"], "bedrooms"].isna().all()
+    assert household["bedrooms"].dtype == np.float64
+    assert result.native_inputs["bedrooms"]["observed_rows"] == 3
+    assert result.native_inputs["bedrooms"]["missing_rows"] == 2
+    assert "BDSP" not in result.frame.person
+    for column in ("BDSP", "FBDSP") if allocation else ("BDSP",):
+        pd.testing.assert_series_equal(
+            result.frame.table("household")[column], frame.table("household")[column]
+        )
+    assert ("FBDSP" in household) == allocation
+    assert_operator_free_source_frame(
+        result.frame, label="ACS bedrooms archive", native_inputs=result.native_inputs
+    )
+    if allocation:
+        donor = prepare_acs_bedroom_donor(result.frame)
+        assert donor["SERIALNO"].tolist() == ["maximum", "studio"]
+        assert donor["bedrooms"].tolist() == [99, 0]
+        assert donor["household_weight"].tolist() == [23, 10]
+    else:
+        with pytest.raises(ValueError, match="FBDSP"):
+            prepare_acs_bedroom_donor(result.frame)
 
 
 def test_acs_loader_preserves_hours_and_allocation_without_filling_blanks(tmp_path):
@@ -352,7 +453,9 @@ def _receipt_source(tmp_path: Path) -> AcsPumsSource:
             "psam_husa.csv": [
                 _household("rcpt1", NP=2, FS=1),
                 # Group quarters: FS is a housing-unit item, blank here.
-                _household("rcpt2", NP=1, WGTP=0, TYPEHUGQ=3, TEN=None, FS=None),
+                _household(
+                    "rcpt2", NP=1, WGTP=0, TYPEHUGQ=3, TEN=None, BDSP=None, FS=None
+                ),
             ]
         },
     )
@@ -415,7 +518,9 @@ def _vehicle_source(tmp_path: Path) -> AcsPumsSource:
                 _household("veh1", NP=1, VEH=6),
                 _household("veh2", NP=1, VEH=0),
                 # Group quarters: VEH is a housing-unit item, blank here.
-                _household("veh3", NP=1, WGTP=0, TYPEHUGQ=3, TEN=None, VEH=None),
+                _household(
+                    "veh3", NP=1, WGTP=0, TYPEHUGQ=3, TEN=None, BDSP=None, VEH=None
+                ),
             ]
         },
     )
@@ -760,6 +865,61 @@ def test_built_acs_lineage_assembles_with_asec_without_measured_coercion(
     )
 
 
+def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("microunit")
+    pytest.importorskip("tables")
+    source, _ = build_acs_pums_unit_frame(_bedrooms_source(tmp_path, allocation=False))
+    acs = map_acs_native_inputs(source).frame
+    asec = _asec_shaped_frame().with_columns("person", SPM_ID=[11])
+    asec = asec.with_columns("household", HRHTYPE=[9])
+    assert acs.table("household")["TYPEHUGQ"].dtype == np.int64
+    assert asec.table("household")["HRHTYPE"].dtype == np.int64
+
+    local = with_optional_acs_spine(asec, acs)
+    assert local.table("household")["TYPEHUGQ"].dtype == np.float64
+    assert local.table("household")["HRHTYPE"].dtype == np.float64
+    expected = attach_spm_universe_status(local).status
+    assert expected.tolist() == [
+        OUTSIDE,
+        OUTSIDE,
+        INCLUDED,
+        INCLUDED,
+        INCLUDED,
+        INCLUDED,
+    ]
+
+    def check_stack(frame: Frame) -> None:
+        # Each survey's integer column is padded with None on the other arm.
+        household = frame.table("household")
+        assert household["TYPEHUGQ"].dtype == object
+        assert household["HRHTYPE"].dtype == object
+        assert household["TYPEHUGQ"].tolist() == [2, 3, 1, 1, 1, None]
+        assert household["HRHTYPE"].tolist() == [None, None, None, None, None, 9]
+        np.testing.assert_array_equal(
+            attach_spm_universe_status(frame).status, expected
+        )
+
+    stacked = assemble_stacked_spine(asec, acs, sample_fraction=1.0, sample_seed=42)
+    check_stack(stacked.frame)
+    path = tmp_path / "stacked.h5"
+    write_nullable_us_h5(
+        stacked.frame,
+        path,
+        period=2024,
+        artifact_kind=US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
+    )
+    # The pool's own loader needs a publication receipt, which this synthetic
+    # stack lacks. Both loaders read tables through the same function.
+    for loader in (load_legacy_calibrated_us_h5, h5_io._load_us_multispine_pool):
+        assert (
+            inspect.getclosurevars(loader).globals["read_frame_table"]
+            is read_frame_table
+        )
+    check_stack(load_legacy_calibrated_us_h5(path))
+
+
 def test_build_acs_pums_unit_frame_canonicalizes_string_storage(
     tmp_path: Path,
 ) -> None:
@@ -850,6 +1010,7 @@ def test_build_acs_pums_unit_frame_uses_person_weight_for_gq_placeholder(
                     WGTP=0,
                     TYPEHUGQ=2,
                     TEN=None,
+                    BDSP=None,
                     TAXAMT=None,
                 )
             ]
@@ -894,6 +1055,7 @@ def test_build_acs_pums_unit_frame_handles_gq_alongside_multi_person_housing(
                     WGTP=0,
                     TYPEHUGQ=2,
                     TEN=None,
+                    BDSP=None,
                     TAXAMT=None,
                 ),
             ]
@@ -973,6 +1135,7 @@ def test_max_households_prioritizes_housing_units_and_filters_person_chunks(
                     WGTP=0,
                     TYPEHUGQ=2,
                     TEN=None,
+                    BDSP=None,
                     TAXAMT=None,
                 ),
             ]
@@ -1045,20 +1208,22 @@ def test_load_acs_pums_tables_accepts_official_state_header_alias(
     assert tables["household"]["ST"].tolist() == ["06"]
 
 
+@pytest.mark.parametrize("column", ["TAXAMT", "BDSP"])
 def test_load_acs_pums_tables_requires_native_mapping_columns(
     tmp_path: Path,
+    column: str,
 ) -> None:
     household_zip = tmp_path / "csv_hus.zip"
     person_zip = tmp_path / "csv_pus.zip"
     housing = _household("2024HU0000001")
-    del housing["TAXAMT"]
+    del housing[column]
     _write_csv_zip(household_zip, {"psam_husa.csv": [housing]})
     _write_csv_zip(
         person_zip,
         {"psam_pusa.csv": [_person("2024HU0000001", 1, 20)]},
     )
 
-    with pytest.raises(ValueError, match="TAXAMT"):
+    with pytest.raises(ValueError, match=f"missing required column.*{column}"):
         load_acs_pums_tables(
             AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
         )

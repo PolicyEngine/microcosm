@@ -19,7 +19,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 __all__ = [
     "POST_TRANSFER_CALIBRATION_SPECS",
@@ -1802,19 +1802,9 @@ def apply_post_transfer_calibration(
     changed_rows = mutable_mask & (
         original_numeric.view(np.uint64) != result.values.view(np.uint64)
     )
-    tables = {name: frame.table(name) for name in frame.entities}
-    calibrated = table.copy(deep=True)
+    calibrated = copy_for_pandas_writes(table)
     calibrated.loc[changed_rows, target] = result.values[changed_rows]
-    tables[entity] = calibrated
-    tables.update({name: frame.link(name) for name in frame.links})
-    output = Frame(
-        tables,
-        frame.schema,
-        {name: frame.weights_for(name) for name in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    output = frame.replace_tables(**{entity: calibrated})
     receipt = {
         **result.receipt,
         "scope": {

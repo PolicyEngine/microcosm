@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Measure one heavy QRF fit's peak memory, quantile-forest's leaf array versus in place.
+"""Measure one heavy QRF fit's peak memory and the size of its stored leaf rows.
 
-quantile-forest 1.4.2 builds a forest's zero-padded leaf array as one array per
-tree and then copies the list with ``np.array(list)``, which writes every
-byte, padding included. ``microcosm.fit.qrf._InPlaceLeafQRF`` fills one
-preallocated array instead. This script fits the same synthetic forest through
-microcosm's ``_fit_forest`` (the weighted resample, the near-discrete cap and
-the forest), once with each class and each in a fresh Python process. For the
-library run the child process replaces the class ``_fit_forest`` builds with
-quantile-forest's own, and each child checks which class it fitted. Each child
-reports its peak memory just before and just after the fit, so the fit's own
-peak growth is the difference.
+quantile-forest 1.5 stores, for every tree, the training rows each leaf holds
+one after another (``y_train_indices``), with each node's start in
+``leaf_offsets`` and each tree's in ``tree_offsets``. quantile-forest 1.4 stored
+them in one zero-padded int64 array as wide as the widest leaf, or as the leaf
+cap (``max_samples_leaf``) when one was set (zillow/quantile-forest#201), which
+``microcosm.fit.qrf`` filled in place until it moved to 1.5. This script fits one synthetic forest through microcosm's
+``_fit_forest`` (the weighted resample, the near-discrete cap and the forest)
+in a fresh Python process, which reports its peak memory just before and just
+after the fit, so the fit's own peak growth is the difference. It also reports
+the stored leaf rows' size beside the size of the padded array quantile-forest
+1.4 would have built for the same trees, computed from the offsets without
+building it.
+
+To measure quantile-forest 1.4.2, run this script as it was before the move to
+1.5 (git history) in an environment synced to that lock: it fits the same
+forests from the same seeds and reads memory the same way, once with the
+library's class and once with the in-place subclass.
 
 Peak memory is read as follows:
 
@@ -25,14 +32,8 @@ Peak memory is read as follows:
 
 Growth can also read a little low when the fit reuses memory that the process
 already used, and so already counted in its peak, before the fit started. That
-matters only for small fits.
-
-The result depends on the platform. On macOS, reading a never-written page of
-an ``np.zeros`` array makes it resident; on Linux it maps the shared zero page,
-which is not counted. On Linux, numpy asks for transparent huge pages on large
-arrays, and where the kernel grants them a first write makes a whole 2 MiB
-region resident, which shrinks the in-place saving. The report records the
-platform, the page size, the kernel's huge page mode and numpy's request.
+matters only for small fits. The report records the platform, the page size,
+Linux's transparent huge page mode and numpy's request for huge pages.
 
 Two synthetic shapes stand in for the build's heavy fits. Neither reads survey
 data. Donor weights are lognormal, so ``_fit_forest``'s weighted resample
@@ -47,28 +48,22 @@ duplicates rows as it does for weighted survey donors.
   (fewer at small sizes, where the shared rows below are a large share of the
   donors). ``--rows-in-widest-leaf`` rows share one predictor vector that no
   split separates. From about 30 such rows, their draws after the weighted
-  resample and the forest's bootstrap make the widest leaf and so set the
-  array's padded width; other leaves hold about 30 entries at most. The
-  report shows the width. The production width is not recorded anywhere, so
-  that option is a parameter, not a measurement. A leaf row of a few hundred
-  entries is narrower than a memory page, so the in-place fill still writes
-  nearly every page of the array, and the saving for this shape is mostly the
-  library's second copy.
+  resample and the forest's bootstrap make the widest leaf, which set the
+  width of quantile-forest 1.4's padded array; other leaves hold about 30
+  entries at most. The stored leaf rows do not depend on the width. The
+  production width is not recorded anywhere, so that option is a parameter,
+  not a measurement.
 - ``near-discrete``: a base-stage near-discrete target. 32 trees and five
   distinct values dominated by zero, so ``_fit_forest`` applies its
   4,096-entry cap. The production pool has up to 207,692 rows; the default
   here is 10,000. About 80% of rows are zero in a region the trees isolate in
   one leaf; from about 5,100 rows that leaf holds more than 4,096 draws, so
-  the library's shuffle and truncation run. The width is 4,096 at any size.
-  The trees grow about 0.1 nodes per donor row; the build's near-discrete
-  trees' density is not recorded. Each 32 KiB leaf row spans several pages,
-  so most pages are never written, and the in-place fill saves most of the
-  array as well as the second copy.
+  the library keeps a random 4,096 of them. quantile-forest 1.4 padded every
+  leaf to the cap, 4,096, at any size. The trees grow about 0.1 nodes per donor row; the build's
+  near-discrete trees' density is not recorded.
 
 The defaults are sized to finish in minutes on a laptop and to need a few GB;
-only smaller runs have been measured. Memory
-grows roughly in proportion to rows times width (the cap, for
-``near-discrete``) times trees, so raise ``--rows`` with care::
+only smaller runs have been measured. Raise ``--rows`` with care::
 
     uv run python tools/measure_qrf_leaf_memory.py
     uv run python tools/measure_qrf_leaf_memory.py --shape near-discrete
@@ -78,19 +73,11 @@ Set ``POPULACE_FIT_N_JOBS`` to fix quantile-forest's thread count, as for a
 build; the report records the setting and how many trees it could grow at
 once (the thread count, at most the number of trees).
 
-The script also hashes each leaf array after the fit and reports whether the
-two arrays have the same shape, dtype and bytes. Hashing happens after the
-peak is read, so it never raises the reported peak, but on macOS it reads
-every page and so raises the process's real memory to the array's full size.
-Pass ``--no-digest`` for large runs.
-
-If one measurement fails, for example because the operating system stopped
-the library run for using too much memory, the other still runs, the report
-shows what completed, and the exit code is 1. The exit code is also 1 when
-the two leaf arrays differ, since the memory comparison then compares
-different arrays. In ``--json`` output each failure gives the child's exit
-code (negative when a signal stopped it, as Python's ``subprocess`` reports
-it), the signal's number and name, and a message.
+If the measurement fails, for example because the operating system stopped
+the fit for using too much memory, the report says so and the exit code is 1.
+In ``--json`` output a failure gives the child's exit code (negative when a
+signal stopped it, as Python's ``subprocess`` reports it), the signal's
+number and name, and a message.
 """
 
 from __future__ import annotations
@@ -99,7 +86,6 @@ import argparse
 import contextlib
 import ctypes
 import gc
-import hashlib
 import importlib.metadata
 import json
 import os
@@ -113,11 +99,9 @@ from pathlib import Path
 
 import numpy as np
 
-IMPLEMENTATIONS = ("library", "in-place")
-EXPECTED_CLASSES = {
-    "library": "quantile_forest._quantile_forest.RandomForestQuantileRegressor",
-    "in-place": "microcosm.fit.qrf._InPlaceLeafQRF",
-}
+EXPECTED_CLASS = "quantile_forest._quantile_forest.RandomForestQuantileRegressor"
+#: quantile-forest 1.4 padded its leaf array with int64 entries.
+PADDED_ENTRY_BYTES = np.dtype(np.int64).itemsize
 SHAPES = ("wage", "near-discrete")
 DEFAULT_TREES = {"wage": 100, "near-discrete": 32}
 DEFAULT_ROWS = {"wage": 10_000, "near-discrete": 10_000}
@@ -316,16 +300,50 @@ def _donors(arguments: argparse.Namespace) -> tuple[np.ndarray, ...]:
     return predictors, target, weights
 
 
+def _leaf_store(model: object) -> dict[str, object]:
+    """The stored leaf rows' size, and the padded size quantile-forest 1.4 used.
+
+    Reads the offsets only: ``y_train_leaves`` would build the padded array.
+    quantile-forest 1.4 padded every leaf to an integer ``max_samples_leaf``
+    when one was set, and otherwise to the widest leaf. ``_fit_forest`` sets
+    either no cap or an integer one.
+    """
+    cap = model.max_samples_leaf  # type: ignore[attr-defined]
+    if cap is not None and not isinstance(cap, (int, np.integer)):
+        raise RuntimeError(
+            f"max_samples_leaf={cap!r}; this script sizes quantile-forest 1.4's "
+            "padded array only for no cap or an integer cap"
+        )
+    store = model.forest_  # type: ignore[attr-defined]
+    stored_rows = getattr(store, "y_train_indices", None)
+    if stored_rows is None:
+        raise RuntimeError(
+            "the fitted forest keeps no y_train_indices; this script reads "
+            "quantile-forest 1.5's unpadded leaf store"
+        )
+    stored_rows = np.asarray(stored_rows)
+    leaf_offsets = np.asarray(store.leaf_offsets)
+    tree_offsets = np.asarray(store.tree_offsets)
+    rows_per_node = np.diff(leaf_offsets, axis=1)
+    trees, nodes = rows_per_node.shape
+    outputs = stored_rows.shape[0]
+    width = int(rows_per_node.max()) if cap is None else int(cap)
+    return {
+        "stored_leaf_rows": int(stored_rows.shape[1]),
+        "stored_leaf_rows_dtype": str(stored_rows.dtype),
+        "stored_leaf_rows_bytes": int(stored_rows.nbytes),
+        "offsets_bytes": int(leaf_offsets.nbytes + tree_offsets.nbytes),
+        "padded_array_shape": [trees, nodes, outputs, width],
+        "padded_array_bytes": trees * nodes * outputs * width * PADDED_ENTRY_BYTES,
+    }
+
+
 def _fit_in_this_process(arguments: argparse.Namespace) -> dict[str, object]:
-    """Fit one forest with ``arguments.child`` and report its memory."""
+    """Fit one forest and report its memory and its stored leaf rows."""
     import joblib
-    from quantile_forest import RandomForestQuantileRegressor
 
     from microcosm.fit import qrf
 
-    if arguments.child == "library":
-        # This process exists only for this measurement; nothing else uses qrf.
-        qrf._InPlaceLeafQRF = RandomForestQuantileRegressor
     predictors, target, weights = _donors(arguments)
     columns = tuple(f"predictor_{index}" for index in range(predictors.shape[1]))
 
@@ -350,23 +368,14 @@ def _fit_in_this_process(arguments: argparse.Namespace) -> dict[str, object]:
 
     model = forest.model
     fitted_class = f"{type(model).__module__}.{type(model).__qualname__}"
-    if fitted_class != EXPECTED_CLASSES[arguments.child]:
-        raise RuntimeError(
-            f"the {arguments.child} run fitted {fitted_class}, not "
-            f"{EXPECTED_CLASSES[arguments.child]}; _fit_forest no longer builds "
-            "the class this script replaces"
-        )
-    leaves = np.asarray(model.forest_.y_train_leaves)
-    digest = None
-    if not arguments.no_digest:
-        digest = hashlib.sha256(memoryview(np.ascontiguousarray(leaves))).hexdigest()
+    if fitted_class != EXPECTED_CLASS:
+        raise RuntimeError(f"_fit_forest fitted {fitted_class}, not {EXPECTED_CLASS}")
     measure = (
         "physical_footprint"
         if after["physical_footprint"] is not None
         else "resident_set"
     )
     return {
-        "implementation": arguments.child,
         "class": fitted_class,
         "shape": arguments.shape,
         "rows": arguments.rows,
@@ -378,10 +387,7 @@ def _fit_in_this_process(arguments: argparse.Namespace) -> dict[str, object]:
         "n_jobs": model.n_jobs,
         "trees_at_once": min(joblib.effective_n_jobs(model.n_jobs), arguments.trees),
         "max_samples_leaf": model.max_samples_leaf,
-        "leaf_array_shape": list(leaves.shape),
-        "leaf_array_dtype": str(leaves.dtype),
-        "leaf_array_bytes": int(leaves.nbytes),
-        "leaf_array_sha256": digest,
+        **_leaf_store(model),
         "fit_seconds": round(fit_seconds, 3),
         "memory_measure": measure,
         "peak_bytes_before_fit": before[measure],
@@ -393,12 +399,11 @@ def _fit_in_this_process(arguments: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _child_command(arguments: argparse.Namespace, implementation: str) -> list[str]:
+def _child_command(arguments: argparse.Namespace) -> list[str]:
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
         "--child",
-        implementation,
         "--shape",
         arguments.shape,
         "--rows",
@@ -410,8 +415,6 @@ def _child_command(arguments: argparse.Namespace, implementation: str) -> list[s
     ]
     if arguments.shape == "wage":
         command += ["--rows-in-widest-leaf", str(arguments.rows_in_widest_leaf)]
-    if arguments.no_digest:
-        command.append("--no-digest")
     return command
 
 
@@ -423,13 +426,13 @@ def _signal_name(number: int) -> str | None:
 
 
 def _run_child(
-    arguments: argparse.Namespace, implementation: str
+    arguments: argparse.Namespace,
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-    """Run one measurement; return its result, or a description of its failure."""
+    """Run the measurement; return its result, or a description of its failure."""
     # The child writes UTF-8 whatever PYTHONIOENCODING the caller has set,
     # and the parent reads it as UTF-8, replacing any byte it cannot decode.
     completed = subprocess.run(
-        _child_command(arguments, implementation),
+        _child_command(arguments),
         stdout=subprocess.PIPE,
         encoding="utf-8",
         errors="replace",
@@ -437,7 +440,6 @@ def _run_child(
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
     failure: dict[str, object] = {
-        "implementation": implementation,
         "exit_code": completed.returncode,
         "signal_number": None,
         "signal": None,
@@ -446,18 +448,15 @@ def _run_child(
         failure["signal_number"] = -completed.returncode
         failure["signal"] = _signal_name(-completed.returncode)
         stopped_by = failure["signal"] or f"signal {-completed.returncode}"
-        failure["message"] = (
-            f"the {implementation} measurement was stopped by {stopped_by}"
-            + (
-                "; the operating system stops a process this way when memory runs out"
-                if -completed.returncode == signal.SIGKILL
-                else ""
-            )
+        failure["message"] = f"the measurement was stopped by {stopped_by}" + (
+            "; the operating system stops a process this way when memory runs out"
+            if -completed.returncode == signal.SIGKILL
+            else ""
         )
         return None, failure
     if completed.returncode != 0:
         failure["message"] = (
-            f"the {implementation} measurement failed with exit code "
+            f"the measurement failed with exit code "
             f"{completed.returncode}; its error is on standard error"
         )
         return None, failure
@@ -467,22 +466,9 @@ def _run_child(
         if line.startswith(RESULT_PREFIX)
     ]
     if not marked:
-        failure["message"] = (
-            f"the {implementation} measurement exited without printing a result"
-        )
+        failure["message"] = "the measurement exited without printing a result"
         return None, failure
     return json.loads(marked[-1]), None
-
-
-def _identical(results: list[dict[str, object]]) -> bool | None:
-    if len(results) != 2 or any(
-        result["leaf_array_sha256"] is None for result in results
-    ):
-        return None
-    return all(
-        results[0][key] == results[1][key]
-        for key in ("leaf_array_shape", "leaf_array_dtype", "leaf_array_sha256")
-    )
 
 
 def _size(value: int) -> str:
@@ -495,78 +481,60 @@ def _plural(count: int, word: str) -> str:
     return f"{count:,} {word}" + ("" if count == 1 else "s")
 
 
-def _array_description(result: dict[str, object]) -> str:
-    shape = " x ".join(f"{size:,}" for size in result["leaf_array_shape"])
-    return (
-        f"{shape} (trees x nodes x outputs x width), {result['leaf_array_dtype']}, "
-        f"{_size(int(result['leaf_array_bytes']))} if every page were resident"
-    )
-
-
 def _measure_label(result: dict[str, object]) -> str:
     if result["memory_measure"] == "physical_footprint":
         return "peak physical footprint"
     return "peak resident set"
 
 
-def _report(
-    results: list[dict[str, object]],
-    failures: list[dict[str, object]],
-    identical: bool | None,
-) -> str:
-    lines = [str(failure["message"]) for failure in failures]
-    if not results:
-        return "\n".join(lines)
-    first = results[0]
-    environment = first["environment"]
-    lines += [
-        f"{environment['platform']}, {environment['cpu_count']} CPUs, page size "
-        f"{environment['page_size_bytes']:,} bytes, transparent huge pages: "
-        f"{environment['transparent_huge_pages']}, numpy requests huge pages: "
-        f"{environment['numpy_requests_huge_pages']}",
-        f"shape {first['shape']}: {_plural(int(first['rows']), 'donor row')}, "
-        f"{_plural(int(first['trees']), 'tree')}, max_samples_leaf="
-        f"{first['max_samples_leaf']}, n_jobs={first['n_jobs']} (up to "
-        f"{_plural(int(first['trees_at_once']), 'tree')} grown at once), seed "
-        f"{first['seed']}"
-        + (
-            f", {_plural(int(first['rows_in_widest_leaf']), 'row')} sharing one "
-            "predictor vector"
-            if first["rows_in_widest_leaf"] is not None
-            else ""
-        ),
-    ]
-    descriptions = {_array_description(result) for result in results}
-    if len(descriptions) == 1:
-        lines.append("leaf array: " + _array_description(first))
-    for result in results:
-        if len(descriptions) > 1:
-            lines.append(
-                f"{result['implementation']} leaf array: {_array_description(result)}"
+def _report(result: dict[str, object] | None, failure: dict[str, object] | None) -> str:
+    if result is None:
+        return str(failure["message"]) if failure else "no result"
+    environment = result["environment"]
+    padded_shape = " x ".join(f"{size:,}" for size in result["padded_array_shape"])
+    resident = ""
+    if result["memory_measure"] != "resident_set":
+        resident = (
+            " (peak resident set "
+            f"{_size(int(result['peak_resident_set_bytes_after_fit']))}, the fit "
+            "added "
+            + _size(
+                int(result["peak_resident_set_bytes_after_fit"])
+                - int(result["peak_resident_set_bytes_before_fit"])
             )
-        resident = ""
-        if result["memory_measure"] != "resident_set":
-            resident = (
-                " (peak resident set "
-                f"{_size(int(result['peak_resident_set_bytes_after_fit']))}, the fit "
-                "added "
-                + _size(
-                    int(result["peak_resident_set_bytes_after_fit"])
-                    - int(result["peak_resident_set_bytes_before_fit"])
-                )
-                + ")"
-            )
-        lines.append(
-            f"{result['implementation']} ({result['class']}): {_measure_label(result)} "
+            + ")"
+        )
+    return "\n".join(
+        [
+            f"{environment['platform']}, {environment['cpu_count']} CPUs, page size "
+            f"{environment['page_size_bytes']:,} bytes, transparent huge pages: "
+            f"{environment['transparent_huge_pages']}, numpy requests huge pages: "
+            f"{environment['numpy_requests_huge_pages']}, quantile-forest "
+            f"{environment['packages']['quantile-forest']}",
+            f"shape {result['shape']}: {_plural(int(result['rows']), 'donor row')}, "
+            f"{_plural(int(result['trees']), 'tree')}, max_samples_leaf="
+            f"{result['max_samples_leaf']}, n_jobs={result['n_jobs']} (up to "
+            f"{_plural(int(result['trees_at_once']), 'tree')} grown at once), seed "
+            f"{result['seed']}"
+            + (
+                f", {_plural(int(result['rows_in_widest_leaf']), 'row')} sharing "
+                "one predictor vector"
+                if result["rows_in_widest_leaf"] is not None
+                else ""
+            ),
+            f"stored leaf rows: {int(result['stored_leaf_rows']):,} "
+            f"{result['stored_leaf_rows_dtype']} entries, "
+            f"{_size(int(result['stored_leaf_rows_bytes']))}, plus "
+            f"{_size(int(result['offsets_bytes']))} of offsets",
+            f"quantile-forest 1.4's padded array for the same trees: {padded_shape} "
+            "(trees x nodes x outputs x width), int64, "
+            f"{_size(int(result['padded_array_bytes']))}",
+            f"{result['class']}: {_measure_label(result)} "
             f"{_size(int(result['peak_bytes_after_fit']))}, of which the fit "
             f"added {_size(int(result['fit_peak_growth_bytes']))}{resident}; fit "
-            f"took {result['fit_seconds']:.1f} s"
-        )
-    if identical is not None:
-        lines.append("leaf arrays byte-identical: " + ("yes" if identical else "NO"))
-    elif len(results) == 2:
-        lines.append("leaf arrays not compared (--no-digest)")
-    return "\n".join(lines)
+            f"took {result['fit_seconds']:.1f} s",
+        ]
+    )
 
 
 def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -597,17 +565,8 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         help=f"seed for the donors and the forest, 0 to {SEED_LIMIT - 1:,} "
         "(default 20261117)",
     )
-    parser.add_argument(
-        "--implementation",
-        choices=(*IMPLEMENTATIONS, "both"),
-        default="both",
-        help="which class to measure (default both, library first)",
-    )
-    parser.add_argument(
-        "--no-digest", action="store_true", help="skip hashing the leaf arrays"
-    )
     parser.add_argument("--json", action="store_true", help="print JSON results")
-    parser.add_argument("--child", choices=IMPLEMENTATIONS, help=argparse.SUPPRESS)
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     if arguments.rows is None:
         arguments.rows = DEFAULT_ROWS[arguments.shape]
@@ -629,7 +588,7 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         1 <= arguments.rows_in_widest_leaf <= arguments.rows
     ):
         parser.error("--rows-in-widest-leaf must be between 1 and --rows")
-    if arguments.child is None:
+    if not arguments.child:
         from microcosm.fit.qrf import _DISCRETE_Y_UNIQUE_MAX
 
         distinct = len(np.unique(_donors(arguments)[1]))
@@ -649,24 +608,11 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = _parse_arguments(argv)
-    if arguments.child is not None:
+    if arguments.child:
         print(RESULT_PREFIX + json.dumps(_fit_in_this_process(arguments)))
         return 0
 
-    implementations = (
-        IMPLEMENTATIONS
-        if arguments.implementation == "both"
-        else (arguments.implementation,)
-    )
-    results: list[dict[str, object]] = []
-    failures: list[dict[str, object]] = []
-    for implementation in implementations:
-        result, failure = _run_child(arguments, implementation)
-        if failure is not None:
-            failures.append(failure)
-        else:
-            results.append(result)
-    identical = _identical(results)
+    result, failure = _run_child(arguments)
     if arguments.json:
         print(
             json.dumps(
@@ -681,19 +627,16 @@ def main(argv: list[str] | None = None) -> int:
                             else None
                         ),
                         "seed": arguments.seed,
-                        "implementations": list(implementations),
-                        "digest": not arguments.no_digest,
                     },
-                    "results": results,
-                    "failures": failures,
-                    "leaf_arrays_identical": identical,
+                    "result": result,
+                    "failure": failure,
                 },
                 indent=2,
             )
         )
     else:
-        print(_report(results, failures, identical))
-    return 1 if failures or identical is False else 0
+        print(_report(result, failure))
+    return 1 if failure else 0
 
 
 if __name__ == "__main__":

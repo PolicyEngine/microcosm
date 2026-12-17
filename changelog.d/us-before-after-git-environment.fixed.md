@@ -1,0 +1,1 @@
+The US before-and-after runner now fetches commits and adds worktrees in the checkout you specify, even when a Git hook points to another repository. Each side also drops the caller’s repository settings before it starts Route A.

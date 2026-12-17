@@ -564,16 +564,15 @@ lists, which do not include these two.
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
-  2.6 · 2) sizes the post-export scoring pool within it. The target
-  compilation pool (`plan_target_compilation_workers`) and the input runs'
-  pools (`plan_input_run_workers`) are sized within it by their own formulas
-  until task 2.6 · 5 moves them onto the planner. The ACS local-area
-  release's materialize pool is sized within it by its own formula
-  (`plan_local_materialize_workers`).
+  2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
+  2.6 · 5) the target compilation pool and the input runs' pools, each when
+  it starts. The ACS local-area release's materialize pool and its SSI and
+  Medicaid take-up runs are sized within it by their own formulas
+  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner and the target compilation, input-run and local-area
-  materialize pools' formulas plan for (N − 1 workers at most, and at least
-  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  pooled-stage planner, the local-area materialize pool's formula and the
+  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
+  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
   `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
   N). The thread count becomes
@@ -1679,8 +1678,8 @@ LINEAGE=./modal-runs/$R/compare-lineage.json
     --reference docs/us-modal-stage-route-a-base-local-reference.json \
     --run-context "$CONTEXT" > "$LINEAGE"
   mkdir -p "$RUN/base-out"
-  # -R: the base writes its gate-shadow files in base-out/gate_battery_shadow/,
-  # and the receipt lists them with the rest of base-out.
+  # -R: the base writes its gate battery report in base-out/gate_battery/,
+  # and the receipt lists it with the rest of base-out.
   cp -pR ./modal-runs/$R/state/base-out/* "$RUN/base-out/"
   # The copies, in place, against the receipt (COMPLETED only, nothing extra).
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \
@@ -2086,6 +2085,12 @@ contents.
 
 ## What this does not cover yet
 
+- **The donor's SNAP take-up file.** `us-acs-local-release`'s materialize
+  requires `--donor-snap-take-up`, the donor release's
+  `us_snap_state_take_up.json`, whose liquid-asset factors the ACS rows'
+  SNAP take-up reads (microcosm#1712). The plan neither stages that file
+  nor passes the flag, so materialize, and `all`, stop on Modal at that
+  check. They run locally.
 - **The graph-native line (#893).** The DAG executor lives on #893's branch,
   not on main. Registering it means one more `ToolSpec` with its CLI, inputs
   and state layout. The executor runs nodes one after another, and the 1/15

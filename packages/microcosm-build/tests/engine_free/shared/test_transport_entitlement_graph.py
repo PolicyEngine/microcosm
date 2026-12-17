@@ -223,11 +223,16 @@ def test_cell_support_graph_adds_diagnostics_to_explicit_gap_output_declarations
                 ]
     graph = fixture.reprepare(spec).graph()
     compile_graph(graph)
-    assert all(
-        {output.name for output in node.artifact_outputs} == {"gap", "cell_diagnostics"}
-        for node in graph.nodes
-        if node.kernel == "takeup.gap@1"
-    )
+    gaps = {node.id: node for node in graph.nodes if node.kernel == "takeup.gap@1"}
+    assert set(gaps) == {
+        f"nz.scn.{scenario['id']}.gap"
+        for scenario in spec["resources"]["scenarios"]["scenarios"]
+    }
+    for node in gaps.values():
+        assert {output.name for output in node.artifact_outputs} == {
+            "gap",
+            "cell_diagnostics",
+        }
 
 
 COLLECTOR = "nz.as.bands.cell_diagnostics"
@@ -362,9 +367,15 @@ def _with_cell_target(fixture, **overrides):
     return spec
 
 
+def _terminal_gate_declarations(graph):
+    return json.loads(graph.node("nz.gates.terminal").params["gates"])["gates"]
+
+
 def test_cell_support_target_matching_the_contract_builds(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
-    fixture.reprepare(_with_cell_target(fixture)).graph()
+    spec = _with_cell_target(fixture)
+    graph = fixture.reprepare(spec).graph()
+    assert _terminal_gate_declarations(graph) == spec["resources"]["gates"]["gates"]
 
 
 @pytest.mark.parametrize(
@@ -399,13 +410,13 @@ def test_cell_support_contract_target_drift_is_refused(tmp_path):
 def test_cell_support_target_lists_in_another_order_build(tmp_path):
     fixture = _cell_support_fixture(tmp_path)
     contract = _cell_support_contract(fixture.spec)
-    fixture.reprepare(
-        _with_cell_target(
-            fixture,
-            required_cells=list(reversed(contract["required_cells"])),
-            required_scenarios=list(reversed(contract["required_scenarios"])),
-        )
-    ).graph()
+    spec = _with_cell_target(
+        fixture,
+        required_cells=list(reversed(contract["required_cells"])),
+        required_scenarios=list(reversed(contract["required_scenarios"])),
+    )
+    graph = fixture.reprepare(spec).graph()
+    assert _terminal_gate_declarations(graph) == spec["resources"]["gates"]["gates"]
 
 
 def test_cell_support_target_with_null_not_applicable_is_checked(tmp_path):
@@ -626,6 +637,10 @@ def test_as_bounds_weighted_total_exact_gap_labelled_bands_and_determinism(
         tmp_path / "first", fixture, graph=graph
     )
     assert _keys(first) == _declared_keys(fixture, graph, exported)
+    references = {
+        row["name"]: row
+        for row in fixture.spec["resources"]["entitlement_gap"]["target_references"]
+    }
     for scenario in fixture.spec["resources"]["scenarios"]["scenarios"]:
         name = scenario["id"]
         population = (
@@ -651,10 +666,6 @@ def test_as_bounds_weighted_total_exact_gap_labelled_bands_and_determinism(
         # The kernel aggregates each household's families before weighting;
         # float64 reassociation is allowed only on this independent total.
         assert expenditure["E"] == pytest.approx(float(expected), rel=1e-12, abs=1e-12)
-        references = {
-            row["name"]: row
-            for row in fixture.spec["resources"]["entitlement_gap"]["target_references"]
-        }
         for row in gap["gaps"]:
             assert row["gap"] == row["E"] - row["A"]
             assert row["metadata"] == references[row["name"]]["metadata"]
@@ -675,6 +686,9 @@ def test_as_bounds_weighted_total_exact_gap_labelled_bands_and_determinism(
     labels = {row["scenario"] for row in bands["scenarios"]}
     assert labels == {
         row["id"] for row in fixture.spec["resources"]["scenarios"]["scenarios"]
+    }
+    assert {(row["name"], row["metric"]) for row in bands["bands"]} == {
+        (name, metric) for name in references for metric in ("E", "A", "gap")
     }
     for row in bands["bands"]:
         assert row["low"]["value"] <= row["baseline"]["value"] <= row["high"]["value"]
@@ -738,10 +752,11 @@ def test_nonbeneficiary_as_is_nonincreasing_in_income(tmp_path, income, incremen
     high, _, _ = run_entitlement_graph(
         tmp_path / "high", changed, store=store, exported=exported
     )
-    assert np.all(
-        _frame(high).table("family")["toy_as_weekly"].to_numpy()
-        <= _frame(low).table("family")["toy_as_weekly"].to_numpy()
-    )
+    before = _frame(low).table("family")["toy_as_weekly"].to_numpy()
+    after = _frame(high).table("family")["toy_as_weekly"].to_numpy()
+    assert np.all(after <= before)
+    if (income, increment) == (80, 10):
+        assert np.any(after < before)
 
 
 @EXECUTED
@@ -767,6 +782,8 @@ def test_as_is_nondecreasing_in_qualifying_costs_until_the_cap(
     after = _frame(high).table("family")["toy_as_weekly"].to_numpy()
     assert np.all(after >= before)
     assert np.all(after <= _frame(high).table("family")["as_maximum"].to_numpy())
+    if (costs, increment) == (40, 20):
+        assert np.any(after > before)
 
 
 @EXECUTED

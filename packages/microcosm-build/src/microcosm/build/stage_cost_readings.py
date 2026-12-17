@@ -50,6 +50,20 @@ certifying process's largest peak, the largest peak any one worker (a child
 of that process) reached, the tree's largest peak, and their CPU and wall
 seconds summed, in the batch band of the run's largest batch.
 
+A release build whose target compilation or population-wide input runs ran
+in the worker pool gives each pool's reading (tracker task 2.6 · 5, Anthony,
+9 December 2026), under the planner's stage name for it
+(``pooled_target_compilation``, or the run's name; a rerun after calibration
+is its run's pool). Each pool reports its plan and, once it has closed, its
+plan and the pool's report, as progress within its telemetry stage
+(:data:`TARGET_COMPILATION_DETAIL`, :data:`INPUT_RUN_DETAIL`). For each pool
+whose report reached telemetry and whose telemetry stage completed: the
+build process's and the tree's largest peaks from the figures those stages
+sent when they ended, and the largest peak the pools' own reports read from
+any worker (source ``pool_report``), in the batch band of the plan's
+largest batch. The telemetry stages hold other work besides the pool, so no
+CPU or wall seconds are read for it.
+
 A run's sample fraction is its resource plan's ``sample.fraction``; a run
 that records none is full-size (Anthony, 5 December 2026). A sample build
 whose plan does not record its fraction (its run ID carries ``-sample-``) is
@@ -66,6 +80,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
+from microcosm.build.pool_planner import (
+    INPUT_RUN_STAGES,
+    STAGES_PLANNED_WHEN_THEY_START,
+    TARGET_COMPILATION,
+)
 from microcosm.build.stage_cost_model import (
     MACHINE_FIELDS,
     CpuTime,
@@ -77,10 +96,13 @@ from microcosm.build.stage_cost_model import (
 )
 
 __all__ = [
+    "AFTER_CALIBRATION_SUFFIX",
+    "INPUT_RUN_DETAIL",
     "POOLED_STAGE",
     "POOL_WORKERS_DETAIL",
     "POST_EXPORT_SCORING_STAGES",
     "SAMPLE_RUN_ID_SEGMENT",
+    "TARGET_COMPILATION_DETAIL",
     "RunReadings",
     "readings_from_run",
 ]
@@ -106,6 +128,18 @@ SAMPLE_RUN_ID_SEGMENT: Final = "-sample-"
 #: ``tools/build_us_fiscal_refresh_release.py``); serial scoring's progress
 #: has none.
 POOL_WORKERS_DETAIL: Final = "workers"
+
+#: The detail of a release build's progress that holds target compilation's
+#: plan and, once its pool has closed, the pool's report
+#: (``_target_compilation_pooling`` in
+#: ``tools/build_us_fiscal_refresh_release.py``).
+TARGET_COMPILATION_DETAIL: Final = "target_compilation_workers"
+#: The detail that holds each input run's plan and pool report, by the run's
+#: record name (``_input_run_pooling`` in the release tool).
+INPUT_RUN_DETAIL: Final = "input_run_workers"
+#: What a rerun after calibration's record name adds to its run's name
+#: (``_AFTER_CALIBRATION`` in the release tool).
+AFTER_CALIBRATION_SUFFIX: Final = "_after_calibration"
 
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 _BASE_STEP_FIGURES: Final = "process_peak_rss_bytes"
@@ -570,6 +604,135 @@ def _pool_reading(
     )
 
 
+def _end_figures_peak(details: list[Mapping[str, Any]], name: str) -> Peak | None:
+    """The largest of the build's stage-end figure ``name`` over ``details``,
+    a footprint; ``None`` when none sent it."""
+    values = [_whole(detail.get(name)) for detail in details]
+    known = [value for value in values if value is not None]
+    return Peak(max(known), "footprint", "stage_end_figures") if known else None
+
+
+@dataclass(frozen=True)
+class _PoolReport:
+    """One pool of a stage that plans when it starts, as its telemetry stage
+    reported it once the pool had closed."""
+
+    stage: str
+    span: _Span
+    maximum_batch_size: int | None
+    worker_peak: int
+
+
+def _span_holding(
+    spans: dict[str, list[_Span]], stage: str, instant: datetime
+) -> _Span | None:
+    """The completed entry into ``stage`` that ``instant`` falls in."""
+    for span in spans.get(stage, ()):
+        started = _instant(span.start.get("timestamp"))
+        ended = _instant(span.end.get("timestamp"))
+        if started is not None and ended is not None and started <= instant <= ended:
+            return span
+    return None
+
+
+def _pool_reports(
+    events: list[Mapping[str, Any]], spans: dict[str, list[_Span]]
+) -> list[_PoolReport]:
+    """Every pool of target compilation and the input runs that ran pooled,
+    reported its pool's figures once it had closed, and whose telemetry stage
+    completed. Target compilation reports under
+    :data:`TARGET_COMPILATION_DETAIL`, the input runs under
+    :data:`INPUT_RUN_DETAIL` with each record's name; a rerun after
+    calibration (:data:`AFTER_CALIBRATION_SUFFIX`) is its run's pool."""
+    reports = []
+    for event in events:
+        if event.get("event_type") != "stage" or event.get("status") != "progress":
+            continue
+        instant = _instant(event.get("timestamp"))
+        telemetry_stage = event.get("stage_id")
+        if instant is None or not isinstance(telemetry_stage, str):
+            continue
+        details = _mapping(event.get("details"))
+        records: list[tuple[str, Mapping[str, Any]]] = []
+        if TARGET_COMPILATION_DETAIL in details:
+            records.append(
+                (TARGET_COMPILATION.name, _mapping(details[TARGET_COMPILATION_DETAIL]))
+            )
+        for name, record in _mapping(details.get(INPUT_RUN_DETAIL)).items():
+            if not isinstance(name, str):
+                continue
+            run = name.removesuffix(AFTER_CALIBRATION_SUFFIX)
+            if run in INPUT_RUN_STAGES:
+                records.append((run, _mapping(record)))
+        for stage, record in records:
+            plan = _mapping(record.get("plan"))
+            pool = _mapping(record.get("pool"))
+            worker_peak = _whole(pool.get("peak_worker_memory_bytes"))
+            if plan.get("mode") != "pooled" or worker_peak is None or worker_peak < 1:
+                continue
+            span = _span_holding(spans, telemetry_stage, instant)
+            if span is None:
+                continue
+            reports.append(
+                _PoolReport(
+                    stage=stage,
+                    span=span,
+                    maximum_batch_size=_whole(plan.get("maximum_batch_size")),
+                    worker_peak=worker_peak,
+                )
+            )
+    return reports
+
+
+def _stage_start_pool_readings(
+    run: _Run, events: list[Mapping[str, Any]], spans: dict[str, list[_Span]]
+) -> list[KeyedReading]:
+    """The pooled readings of target compilation and the input runs, for a
+    release build (tracker task 2.6 · 5): for each pool's stage and batch
+    band, the build process's largest peak and the tree's from the figures
+    its telemetry stages sent when they ended, and the largest peak the
+    pools' own reports read from any worker. Their stages hold other work
+    besides the pool, so no CPU or wall seconds are read for the pool."""
+    grouped: dict[tuple[str, str], list[_PoolReport]] = {}
+    for report in _pool_reports(events, spans):
+        stage = STAGES_PLANNED_WHEN_THEY_START[report.stage]
+        if (run.pipeline, run.run_kind) != (stage.pipeline, stage.run_kind):
+            continue
+        band = batch_band(report.maximum_batch_size)
+        grouped.setdefault((report.stage, band), []).append(report)
+    readings = []
+    for (stage, band), reports in grouped.items():
+        ended = sorted(
+            {id(report.span): report.span for report in reports}.values(),
+            key=lambda span: _instant(span.end.get("timestamp")) or datetime.min,
+        )
+        details = [_mapping(span.end.get("details")) for span in ended]
+        sizes = [
+            report.maximum_batch_size
+            for report in reports
+            if report.maximum_batch_size is not None
+        ]
+        reading = run.reading(
+            stage_ended_at=str(ended[-1].end["timestamp"]),
+            batch_size=max(sizes) if sizes else None,
+            tree_peak=_end_figures_peak(details, "tree_peak_footprint_bytes"),
+            main_process_peak=_end_figures_peak(
+                details, "main_process_peak_footprint_bytes"
+            ),
+            worker_peak=Peak(
+                max(report.worker_peak for report in reports),
+                "footprint",
+                "pool_report",
+            ),
+            cpu_seconds=None,
+            wall_seconds=None,
+        )
+        readings.append(
+            KeyedReading(key=run.key(stage, band), pooled=True, reading=reading)
+        )
+    return readings
+
+
 def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     """The readings of every stage ``document``'s run completed, or why the
     run is skipped."""
@@ -635,6 +798,7 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     pool = _pool_reading(context, spans, plan, events)
     if pool is not None:
         readings.append(pool)
+    readings.extend(_stage_start_pool_readings(context, events, spans))
     return RunReadings(
         run_id=run_id, started_at=started_at, readings=tuple(readings), skipped=None
     )

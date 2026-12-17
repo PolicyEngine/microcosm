@@ -124,6 +124,7 @@ class TestContractTreatment:
         assert [p.variable for p in count_calibrated_take_up_programs()] == [
             "takes_up_medicaid_if_eligible",
             "takes_up_ssi_if_eligible",
+            "takes_up_unsubsidized_aca_marketplace",
         ]
         assert "takes_up_medicaid_if_eligible" not in {
             p.variable for p in seeded_take_up_programs()

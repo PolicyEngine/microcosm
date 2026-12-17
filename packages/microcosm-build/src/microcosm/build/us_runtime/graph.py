@@ -76,6 +76,8 @@ def _take_up_cells(
         _Cell(program.entity, program.variable, "bool")
         for program in load_take_up_contract().programs
         if program.entity == entity
+        and program.engine_class != "model_simulated"
+        and program.populace_treatment != "model_simulated"
         and (include_eitc or program.variable != "takes_up_eitc")
     )
 
@@ -207,6 +209,8 @@ _DERIVE_OUTPUTS = (
 _SEED_OUTPUTS = tuple(
     _Cell(program.entity, program.variable, "bool")
     for program in load_take_up_contract().programs
+    if program.engine_class != "model_simulated"
+    and program.populace_treatment != "model_simulated"
 )
 _MATERIALIZE_OUTPUTS = (_Cell("person", "ssi", "float64"),)
 
