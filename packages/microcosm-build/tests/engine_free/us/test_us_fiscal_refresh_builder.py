@@ -17306,6 +17306,78 @@ def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
     assert loaded.lineno < legacy
 
 
+def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
+    monkeypatch, tmp_path
+) -> None:
+    """A prepared pool can also arrive through ``--base-h5``, identified by its
+    sibling manifest. It gets the pooled check as it loads, with no allowance
+    for the stages a pooled base skips, before the target compilation, the
+    build's incomplete mark and the generic loader."""
+
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+    pool_h5 = tmp_path / "pool.h5"
+    pool_h5.write_bytes(b"pool identity comes from its sibling manifest")
+    out = tmp_path / "out"
+    columns = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # A stage a legacy base runs supplies keogh_distributions; a pool skips it.
+    pool = SimpleNamespace(
+        table={
+            "person": pd.DataFrame(columns=sorted(columns - {"keogh_distributions"}))
+        }.__getitem__
+    )
+    identity = SimpleNamespace(
+        path=pool_h5.resolve(), verified_digest=lambda *, consumer: "a" * 64
+    )
+    loads = []
+
+    def identified(path, *, allow_gate_failed_base_pool):
+        loads.append(Path(path))
+        return pool, {"status": "simulation_ready"}, identity
+
+    monkeypatch.setattr(builder, "_git_dirty", lambda: False)
+    monkeypatch.setattr(
+        builder, "_refuse_certified_release_dir_reuse", lambda path: None
+    )
+    monkeypatch.setattr(builder, "_load_base_pool_if_identified", identified)
+    for name in (
+        "compile_us_fiscal_target_registry",
+        "_mark_build_incomplete",
+        "_load_frame",
+    ):
+        monkeypatch.setattr(
+            builder,
+            name,
+            lambda *args, _name=name, **kwargs: pytest.fail(
+                f"{_name} ran before the SNAP fill check"
+            ),
+        )
+
+    with pytest.raises(ValueError, match=r"\['keogh_distributions'\]"):
+        builder.main(
+            [
+                "--base-h5",
+                str(pool_h5),
+                "--ledger-facts",
+                str(tmp_path / "facts.jsonl"),
+                "--out",
+                str(out),
+                "--release-id",
+                "populace-us-2024-base-h5-pool-fixture",
+                "--no-staging",
+            ]
+        )
+
+    assert loads == [pool_h5]
+    assert not out.exists()
+
+
 def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
     from microcosm.build.us_runtime.population_structure_holdout import (
         SOCIAL_SECURITY_COMPONENTS,

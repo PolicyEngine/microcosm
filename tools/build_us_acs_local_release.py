@@ -2265,6 +2265,14 @@ def _reviewed_null_outcome(
 def _filled_values(values, fill_value, value_type):
     """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
 
+    if (
+        value_type is bool
+        and isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind in "iu"
+    ):
+        # A nullable integer column refuses a fill with False or True, so it
+        # is filled as the nullable booleans it holds.
+        values = values.astype("boolean")
     filled = values.fillna(fill_value)
     if value_type is bool:
         filled = filled.astype(bool)
@@ -5418,21 +5426,34 @@ def _snap_fill_reviewed_income_nulls(
             continue
         fill_value, _kind = _resolve_engine_default(context.system, column)
         value_type = getattr(context.system.variables[column], "value_type", None)
-        # A null as an income column holds it (float NaN), filled as the pass
-        # fills it.
-        filled = _filled_values(pd.Series([np.nan]), fill_value, value_type).iloc[0]
-        is_bool = isinstance(filled, bool | np.bool_)
-        if column == "is_household_head":
-            reads_as_null = is_bool and not filled
-        else:
-            reads_as_null = (
-                not is_bool
-                and isinstance(filled, int | float | np.integer | np.floating)
-                and filled == 0
-            )
-        if reads_as_null:
+        # A null as an input column holds it (float NaN, or a nullable
+        # integer's NA), filled as the pass fills it.
+        if all(
+            _fill_reads_as_snap_null(column, null, fill_value, value_type)
+            for null in (pd.Series([np.nan]), pd.Series([pd.NA], dtype="Int64"))
+        ):
             columns.append(column)
     return tuple(columns)
+
+
+def _fill_reads_as_snap_null(column: str, null, fill_value, value_type) -> bool:
+    """Whether the engine pass fills ``null`` with what the joint SNAP fill
+    reads for a null: False for ``is_household_head``, zero for an income
+    column."""
+
+    try:
+        filled = _filled_values(null, fill_value, value_type).iloc[0]
+    except (TypeError, ValueError):
+        # A null the pass can't fill this way isn't one it fills with that.
+        return False
+    is_bool = isinstance(filled, bool | np.bool_)
+    if column == "is_household_head":
+        return is_bool and not filled
+    return (
+        not is_bool
+        and isinstance(filled, int | float | np.integer | np.floating)
+        and filled == 0
+    )
 
 
 def _with_local_snap_take_up(

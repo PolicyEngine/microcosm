@@ -300,7 +300,8 @@ clean && r2 --stage package --out "$RUN/release"
   units with a SNAP month in 2024, the others are drawn to each state's FNS
   households less the donor rows' part, ordered by the donor's fill
   factors: liquid assets for an asset-only donor, and for a joint donor each
-  unit's own income relative to poverty and its liquid assets. A unit with
+  unit's own income relative to poverty and its household's liquid assets.
+  A unit with
   no SNAP month draws at the state's full
   rate: its FNS households over the donor and ACS units with a SNAP
   benefit, counted by month. Its gate stops the run on a failure, before

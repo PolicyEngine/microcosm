@@ -730,6 +730,40 @@ def test_a_joint_donors_reviewed_nulls_read_as_the_default_in_the_factors() -> N
     )
 
 
+def test_a_joint_donor_reads_a_null_head_flag_in_a_nullable_integer_column() -> None:
+    """ACS head flags held as nullable integers, with a reviewed null: the
+    stage reads the null as False, as with plain Booleans, rather than
+    failing on a fill with False."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    row = acs[acs].index[0]
+    flags = person["is_household_head"].astype(bool)
+    flags.loc[row] = False
+    as_integers = flags.astype("Int64")
+    as_integers.loc[row] = pd.NA
+    targets = _targets(frame)
+
+    def assigned(heads: pd.Series) -> tuple[np.ndarray, dict]:
+        result, receipt = with_acs_local_snap_take_up(
+            _with_tables(frame, person=person.assign(is_household_head=heads)),
+            seed=5,
+            state_targets=targets,
+            benefit_month_share=_stub(),
+            fill_propensity=_joint_propensity(),
+            fill_propensity_source=SOURCE,
+            reviewed_income_nulls=["is_household_head"],
+        )
+        return result.table("spm_unit")[SNAP].to_numpy(), receipt
+
+    draws, receipt = assigned(as_integers)
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "is_household_head": 1
+    }
+    assert np.array_equal(draws, assigned(flags)[0])
+
+
 def test_anchors_above_the_residual_still_take_up_and_nothing_else_does() -> None:
     frame = _frame()
     parts = _parts(frame)

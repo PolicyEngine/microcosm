@@ -127,6 +127,9 @@ SNAP_FILL_MIN_HOUSEHOLDS = 30
 
 _RECEIPT_YES = 1.0
 _LIQUID_SIPP_COLUMNS = ("TVAL_BANK", "TVAL_STMF", "TVAL_BOND")
+#: SIPP amounts the measurement adds up by household. A missing one reads as
+#: zero; a present one must be a finite number.
+_SIPP_AMOUNT_COLUMNS = ("TPTRNINC", *_LIQUID_SIPP_COLUMNS)
 _LIQUID_FRAME_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
 
 
@@ -465,7 +468,7 @@ def _number(value: object) -> float:
 _SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 _UNDERFLOW = (
     "SNAP fill propensity's household weights are too far apart: a positive "
-    "receipt rate rounds to zero."
+    "receipt rate falls below the smallest normal float, or rounds to zero."
 )
 
 
@@ -730,6 +733,26 @@ def _asset_only_propensity_from_record(
     )
 
 
+def _sipp_amount(values: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """A SIPP amount as float64, and where a value is present but isn't a
+    finite real number: text, an infinity, or a complex number with an
+    imaginary part, which a cast to float would drop. Those read as missing
+    here, and the measurement refuses them."""
+    numbers = pd.to_numeric(values, errors="coerce")
+    present = values.notna().to_numpy(dtype=bool)
+    if numbers.dtype.kind == "c":
+        held = numbers.to_numpy(dtype=np.complex128, na_value=np.nan)
+        amounts = held.real.copy()
+        unreadable = present & ~(np.isfinite(held) & (held.imag == 0))
+    else:
+        amounts = numbers.to_numpy(dtype=np.float64, na_value=np.nan)
+        unreadable = present & ~np.isfinite(amounts)
+    return (
+        pd.Series(np.where(unreadable, np.nan, amounts), index=values.index),
+        pd.Series(unreadable, index=values.index),
+    )
+
+
 def _poverty_ratio(income, threshold) -> np.ndarray:
     """Income over its poverty threshold, both counted in whole cents.
 
@@ -793,14 +816,19 @@ def measure_snap_fill_asset_propensity(
     rows = copy_for_pandas_writes(
         december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS]
     )
+    unreadable_columns = {}
     for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS:
-        if column != "SSUID":
+        if column in _SIPP_AMOUNT_COLUMNS:
+            rows[column], unreadable_columns[column] = _sipp_amount(rows[column])
+        elif column != "SSUID":
             rows[column] = pd.to_numeric(rows[column], errors="coerce")
     # The weights are summed as float64, so they're checked as float64: a wider
     # weight that rounds to zero is not a positive weight.
     rows["WPFINWGT"] = rows["WPFINWGT"].to_numpy(dtype=np.float64, na_value=np.nan)
+    rows["unreadable"] = pd.DataFrame(unreadable_columns).any(axis=1)
     rows = rows.loc[rows["MONTHCODE"].eq(12)]
-    rows["liquid"] = rows.loc[:, list(_LIQUID_SIPP_COLUMNS)].fillna(0.0).sum(axis=1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        rows["liquid"] = rows.loc[:, list(_LIQUID_SIPP_COLUMNS)].fillna(0.0).sum(axis=1)
     rows["receipt"] = rows["RSNAP_YRYN"].eq(_RECEIPT_YES)
     key = ["SSUID", "ERESIDENCEID"]
     reference = rows.sort_values([*key, "PNUM"]).groupby(key, dropna=False).head(1)
@@ -811,6 +839,7 @@ def measure_snap_fill_asset_propensity(
             receipt=("receipt", "max"),
             transfers=("TPTRNINC", "sum"),
             members=("PNUM", "size"),
+            unreadable=("unreadable", "sum"),
         )
         .join(
             reference.set_index(key)[["THTOTINC", "RHPOV", "TEHC_ST", "WPFINWGT"]],
@@ -825,11 +854,28 @@ def measure_snap_fill_asset_propensity(
         & np.isfinite(households["RHPOV"])
         & np.isfinite(households["THTOTINC"])
     ]
-    ratio = _poverty_ratio(
-        households["THTOTINC"] - households["transfers"], households["RHPOV"]
-    )
+    # A member's amount that is present but not a finite real number would
+    # read as zero, or move its household to an end band. It's refused where
+    # it counts: in a household the measurement reads.
+    if households["unreadable"].any():
+        raise ValueError(
+            f"SNAP fill propensity's SIPP amounts {list(_SIPP_AMOUNT_COLUMNS)} "
+            "hold values that are present but not finite numbers, for "
+            f"{int(households['unreadable'].sum())} members of measured households."
+        )
+    # Finite amounts can still add up past the float range, and an infinite
+    # sum would put the household in an end band whatever its amounts.
+    with np.errstate(over="ignore", invalid="ignore"):
+        ratio = _poverty_ratio(
+            households["THTOTINC"] - households["transfers"], households["RHPOV"]
+        )
+    liquid = households["liquid"].to_numpy(dtype=np.float64)
+    if not (np.isfinite(ratio).all() and np.isfinite(liquid).all()):
+        raise ValueError(
+            "SNAP fill propensity's SIPP amounts sum past the float range."
+        )
     income = _bands(ratio, SNAP_FILL_INCOME_BAND_EDGES)
-    asset = _bands(households["liquid"].to_numpy(), SNAP_FILL_ASSET_BAND_EDGES)
+    asset = _bands(liquid, SNAP_FILL_ASSET_BAND_EDGES)
     small = households["members"].to_numpy() <= 2
     if not (small & (ratio < 2)).any():
         raise ValueError(
@@ -845,8 +891,8 @@ def measure_snap_fill_asset_propensity(
             total = float(weight[mask].sum())
             taken = float(received[mask].sum())
         rate = taken / total if total else None
-        # Weights far enough apart make a positive receipt rate round to zero
-        # (or lose precision below the smallest normal float).
+        # Weights far enough apart put a positive receipt rate below the
+        # smallest normal float, where it loses precision, or round it to zero.
         if taken > 0 and math.isfinite(total) and not rate >= _SMALLEST_NORMAL:
             raise ValueError(_UNDERFLOW)
         return _Receipt(int(mask.sum()), total, rate)
@@ -891,8 +937,9 @@ def _factors_and_rate(
 
     The record reader runs this on a stored record's cells too, so a record's
     factors and rate must be exactly these. Weights that sum past the float
-    range raise an :class:`OverflowError`, and a reference rate that rounds
-    to zero under a positive cell rate a :class:`FloatingPointError`.
+    range raise an :class:`OverflowError`, and a reference rate below the
+    smallest normal float (zero included) under a positive cell rate a
+    :class:`FloatingPointError`.
     """
 
     assets = len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -905,8 +952,8 @@ def _factors_and_rate(
     if not math.isfinite(total):
         raise OverflowError("supported cells' weights sum past the float range")
     rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
-    # A positive cell rate under a reference rate that rounded to zero (or
-    # below the smallest normal float) would divide by it.
+    # A positive cell rate over a reference rate below the smallest normal
+    # float, or rounded to zero, would divide by it.
     if any(cell.rate for cell in supported) and not rate >= _SMALLEST_NORMAL:
         raise FloatingPointError("the reference rate underflows the float range")
     positive = [cell.rate / rate for cell in supported if cell.rate]
@@ -1010,6 +1057,11 @@ SNAP_FILL_NULL_AS_DEFAULT_COLUMNS = frozenset(
     }
 )
 
+_INCOME_PAST_FLOAT_RANGE = (
+    "SNAP fill income sums past the float range, so a unit's income relative "
+    "to poverty can't be read."
+)
+
 #: Income inputs an older base can lack, as a whole group, with its total still
 #: right. Before the public pension split (#1068) the private leaves held every
 #: pension. ASEC strike benefits are zero on every row for 2022-2024.
@@ -1072,7 +1124,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
 
     Raises:
         ValueError: If the person table lacks an input
-            (:func:`us_snap_fill_income_columns`) or a unit has no members.
+            (:func:`us_snap_fill_income_columns`), a unit has no members, or
+            a unit's income sums past the float range.
     """
     person = frame.table("person")
     income_columns = us_snap_fill_income_columns(person.columns)
@@ -1112,7 +1165,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         bad = person[column].notna() & ~np.isfinite(values)
         if bad.any():
             unreadable[column] = int(bad.sum())
-        income += values.fillna(0).to_numpy()
+        with np.errstate(over="ignore", invalid="ignore"):
+            income += values.fillna(0).to_numpy()
     head_flag = person["is_household_head"]
     bad_head = head_flag.notna() & ~head_flag.isin([True, False])
     if bad_head.any():
@@ -1128,7 +1182,9 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     if person["age"].isna().any() or not np.isfinite(age).all():
         raise ValueError("SNAP fill needs age for every person.")
     adult = age >= 18
-    head = head_flag.fillna(False).to_numpy(dtype=bool)
+    # A null head flag reads as False, the engine default. Read as a match
+    # with True: a nullable integer column refuses a fill with False.
+    head = head_flag.isin([True]).to_numpy(dtype=bool, na_value=False)
     children = np.bincount(pos[~adult], minlength=len(units))
 
     # Within each priority level reduce ties to the first person. No sorting
@@ -1143,7 +1199,15 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     threshold = _POVERTY_THRESHOLDS_2024[row, children]
     if not (np.isfinite(threshold) & (threshold > 0)).all():
         raise ValueError("SNAP fill read an empty 2024 poverty threshold cell.")
-    return _poverty_ratio(total, threshold)
+    # Finite amounts can still add up past the float range, in a person's sum,
+    # a unit's or its count in cents, and an infinite or undefined sum would
+    # put the unit in an end band whatever its income. An overflow anywhere
+    # leaves the unit's ratio infinite or undefined.
+    with np.errstate(over="ignore", invalid="ignore"):
+        ratio = _poverty_ratio(total, threshold)
+    if not np.isfinite(ratio).all():
+        raise ValueError(_INCOME_PAST_FLOAT_RANGE)
+    return ratio
 
 
 def us_snap_unit_fill_propensity(

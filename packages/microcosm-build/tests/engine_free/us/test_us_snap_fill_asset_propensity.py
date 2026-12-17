@@ -227,6 +227,57 @@ def test_measurement_refuses_missing_columns_and_empty_inputs() -> None:
         measure_snap_fill_asset_propensity(rows, measurement_state_fips=[36])
 
 
+@pytest.mark.parametrize("column", ["TPTRNINC", "TVAL_BANK", "TVAL_STMF", "TVAL_BOND"])
+@pytest.mark.parametrize(
+    "value", ["unknown", math.inf, -math.inf, complex(0.0, 1.0)], ids=str
+)
+def test_measurement_refuses_a_sipp_amount_it_cannot_read(column, value) -> None:
+    """A transfer or asset amount that is present but not a finite real number
+    would read as zero, or move its household to an end band. It is refused in
+    a household the measurement reads, whatever its income or size, and
+    nowhere else. A missing amount still reads as zero."""
+
+    sample = _households(
+        [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
+        copies=30,
+    )
+    for where in ("small", "large", "outside"):
+        rows = sample.astype({column: object})
+        extra = pd.DataFrame(
+            [
+                _person("x", pnum, state=16 if where == "outside" else 6)
+                for pnum in range(1 if where != "large" else 3)
+            ]
+        ).astype({column: object})
+        extra.loc[0, column] = value
+        rows = pd.concat([rows, extra], ignore_index=True)
+        if where == "outside":
+            assert _measure(rows) == _measure(sample)
+        else:
+            with pytest.raises(ValueError, match="present but not finite numbers"):
+                _measure(rows)
+    missing = sample.astype({column: object})
+    missing.loc[0, column] = None
+    assert _measure(missing) == _measure(sample)
+
+
+@pytest.mark.parametrize("case", ["assets", "transfers", "income_less_transfers"])
+def test_measurement_refuses_sipp_amounts_that_sum_past_the_float_range(case) -> None:
+    """Each amount is finite, but a household's sum isn't, and an infinite sum
+    would put the household in an end band."""
+
+    big = 1e308
+    sample = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
+    if case == "assets":
+        extra = [_person("x", 1, bank=big), _person("x", 2, stocks=big)]
+    elif case == "transfers":
+        extra = [_person("x", 1, transfers=-big), _person("x", 2, transfers=-big)]
+    else:
+        extra = [_person("x", 1, ratio=1e305, transfers=-big)]
+    with pytest.raises(ValueError, match="SIPP amounts sum past the float range"):
+        _measure(pd.concat([sample, pd.DataFrame(extra)], ignore_index=True))
+
+
 def test_measurement_requires_both_state_limits() -> None:
     assets = {
         "AL": math.inf,
@@ -685,6 +736,76 @@ def test_unit_income_refuses_complex_numbers(column, held) -> None:
         us_snap_unit_income_ratio(_frame(person))
 
 
+def _two_person_unit(first: dict, second: dict) -> pd.DataFrame:
+    return _with_reported_inputs(
+        pd.DataFrame(
+            {
+                "person_id": [1, 2],
+                "person_household_id": [1, 1],
+                "person_spm_unit_id": [10, 10],
+                "person_tax_unit_id": [1_001, 1_001],
+                "person_family_id": [3_001, 3_001],
+                "person_marital_unit_id": [4_001, 4_002],
+                "age": [40, 40],
+                **{
+                    column: [first.get(column, 0.0), second.get(column, 0.0)]
+                    for column in {*first, *second}
+                },
+            }
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["one_persons_leaves", "two_people", "ratio_only", "negative"]
+)
+def test_unit_income_refuses_a_sum_past_the_float_range(case) -> None:
+    """Each amount is finite, but a sum isn't, and an infinite or undefined
+    sum would put the unit in an end band whatever its income. The first
+    case's income is exactly zero: added in order, its leaves overflow."""
+
+    big = 1e308
+    leaves = SNAP_FILL_INCOME_COLUMNS[:4]
+    if case == "one_persons_leaves":
+        person = _one_person(**dict(zip(leaves, [big, big, -big, -big], strict=True)))
+    elif case == "two_people":
+        person = _two_person_unit({leaves[0]: big}, {leaves[1]: big})
+    elif case == "ratio_only":
+        # The unit's sum is finite, but in cents it isn't.
+        person = _one_person(**{leaves[0]: big})
+    else:
+        person = _two_person_unit({leaves[0]: -big}, {leaves[0]: -big})
+    with pytest.raises(ValueError, match="sums past the float range"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "boolean", "object", "float64"])
+def test_a_null_head_flag_reads_as_false_in_any_column_type(dtype) -> None:
+    """The head flag picks the reference person, whose age sets the threshold.
+    A null reads as False however the column holds it, a nullable integer
+    included, which refuses a fill with False."""
+
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    young = fill._POVERTY_THRESHOLDS_2024[1, 0]
+    older = fill._POVERTY_THRESHOLDS_2024[10, 0]
+    # The first person (40) and the second (70) earn halfway between the two
+    # thresholds. With the second as head the unit is over 100%; with no head
+    # the first person is the reference person and the unit is under it.
+    person = _two_person_unit({"employment_income_before_lsr": (young + older) / 2}, {})
+    person["age"] = [40, 70]
+
+    def ratio(flags, as_dtype):
+        person["is_household_head"] = pd.Series(flags, dtype=as_dtype)
+        return us_snap_unit_income_ratio(_frame(person))[0]
+
+    null = np.nan if dtype == "float64" else pd.NA if dtype != "object" else None
+    held = {"Int64": [0, null], "boolean": [False, null]}.get(dtype, [False, null])
+    assert ratio(held, dtype) == ratio([False, False], bool) < 1
+    head = {"Int64": [0, 1], "boolean": [False, True]}.get(dtype, [False, True])
+    assert ratio(head, dtype) == ratio([False, True], bool) > 1
+
+
 def test_a_null_income_input_reads_exactly_as_zero_at_a_band_edge() -> None:
     """Just under 130% of poverty with the null at zero: a null read as even
     a dollar would cross the edge."""
@@ -1039,6 +1160,40 @@ def test_measurement_refuses_a_reference_rate_that_rounds_to_zero() -> None:
         ]
     )
     with pytest.raises(ValueError, match="too far apart"):
+        _measure(rows, minimum=1)
+
+
+_TINY = float(np.finfo(np.float64).tiny)
+
+
+def test_measurement_refuses_a_positive_cell_rate_below_the_smallest_normal() -> None:
+    """A recipient weighing 1 beside a nonrecipient weighing 1e308 gives the
+    cell a positive rate of about 1e-308, below the smallest normal float,
+    where it has lost precision."""
+
+    assert 0 < 1 / 1e308 < _TINY
+    rows = pd.DataFrame(
+        [_person("a0", 1, weight=1e308), _person("a1", 1, weight=1.0, snap=1)]
+    )
+    with pytest.raises(ValueError, match="below the smallest normal float"):
+        _measure(rows, minimum=2)
+
+
+def test_measurement_refuses_a_positive_reference_rate_below_the_smallest_normal() -> (
+    None
+):
+    """Each cell's and band's rate is exact (1 and 0), but the reference rate
+    across them is a positive 1e-308, below the smallest normal float, and the
+    receiving cell's factor would divide by it."""
+
+    assert 0 < 1e-10 / 1e298 < _TINY
+    rows = pd.DataFrame(
+        [
+            _person("a", 1, weight=1e-10, snap=1),
+            _person("b", 1, ratio=1.3, weight=1e298),
+        ]
+    )
+    with pytest.raises(ValueError, match="below the smallest normal float"):
         _measure(rows, minimum=1)
 
 
