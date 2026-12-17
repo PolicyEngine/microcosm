@@ -90,8 +90,9 @@ The factors quoted are to calendar 2024 on policyengine-uk 2.180.0.
   rental income on GDP per head, and capital income on household interest
   income (4.634). `property_wealth` follows its parts, which take two
   indices; the other totals move with their parts. Counts, fractions,
-  tenure and region are structural; council tax is held, as the engine has
-  no council-tax index before 2023.
+  tenure and region are structural. Council tax is held: the engine declares
+  no uprating for `council_tax`, and its OBR council-tax indices hold a
+  placeholder 1.0 through 2023.
 - **WAS Lifetime ISA (`was_lisa`).** Aged after the credibility rule, whose
   ceiling screens round-8 balances. The balance takes the engine's index for
   `lifetime_isa_balance` (GDP per head), earnings and household income take
