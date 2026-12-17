@@ -190,7 +190,7 @@ def _age_groups(fit: pd.DataFrame, limit: float, evidence: dict) -> list[str]:
             "target": target,
             "relative_error": error if math.isfinite(error) else None,
         }
-        if error > limit:
+        if not error <= limit:
             failures.append(
                 f"Age group {group} achieved {observed} for target {target}"
             )
@@ -283,7 +283,7 @@ def check_demographics(
             error = _relative_error(actual, expected)
             errors.append(error)
             row["relative_error"] = error if math.isfinite(error) else None
-            if error > tolerance:
+            if not error <= tolerance:
                 failures.append(
                     f"{name} {cell} achieved {actual} for target {expected}"
                 )
@@ -296,6 +296,8 @@ def check_demographics(
                     ):
                         failures.append(f"{name} {cell} differs from receipt {field}")
     maximum = max(errors)
-    evidence["max_relative_error"] = maximum if math.isfinite(maximum) else None
+    evidence["max_relative_error"] = (
+        maximum if all(math.isfinite(error) for error in errors) else None
+    )
     if failures:
         raise ValueError(", ".join(failures[:5]))
