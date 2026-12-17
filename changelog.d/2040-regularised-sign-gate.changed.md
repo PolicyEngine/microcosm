@@ -1,4 +1,4 @@
-The sign gate that every regime-gated QRF draws its zeros from (`microcosm.fit.qrf`) now takes the shared regularised classifier's settings, the defaults of `BoostedClassifierSettings`. It stops boosting on a held-out fifth of the donor rows, dealt by class and by household. On a small donor its leaf minimum falls, so that a tree can still grow every leaf. scikit-learn's default classifier memorised a small donor's rows. The cross-fitted calibration then pulled every row's log-odds toward the class rate, so groups that the predictors separate drew too close together (microcosm#2040). Used in-sample, the same gate drew rare classes far from their rates.
+The sign gate that every regime-gated QRF draws its zeros from (`microcosm.fit.qrf`) now takes the shared regularised classifier's settings, the defaults of `BoostedClassifierSettings`. It stops boosting on a held-out fifth of the donor rows, dealt by class, with each household's rows kept together where the fit names households. On a small donor its leaf minimum falls, so that a tree can still grow every leaf. scikit-learn's default classifier memorised a small donor's rows. The cross-fitted calibration then pulled every row's log-odds toward the class rate, so groups that the predictors separate drew too close together (microcosm#2040). Used in-sample, the same gate drew rare classes far from their rates.
 
 Shares at prior weights. Each is a full spine built from main, then the same build with this change; donor shares in brackets:
 - households with no TV licence: private renters 27.2% → 31.1% (LCFS 33.3%), social renters 25.2% → 27.3% (28.4%), owners outright 10.0% → 8.2% (5.6%), all households 16.6% → 16.8% (16.3%);
@@ -7,7 +7,7 @@ Shares at prior weights. Each is a full spine built from main, then the same bui
 
 Most other imputed columns move by less than 1% in their weighted mean. Rare columns with long tails move more, because the draws that land in the tail change.
 
-Held out on the sign gates of a main build (152 gates in nine stages), the new gate has a lower log-loss on 130 gates, and its group shares are closer to the donors'. Two near-deterministic housing-shell gates lose some sharpness, but their group shares do not move.
+Held out on the sign gates of a main build (152 gates in nine stages), the new gate has a lower log-loss on 130 gates, and its group shares are closer to the donors'. Two near-deterministic housing-shell gates lose some sharpness, but their group shares are no further from the donors'.
 
 The gate also replaces scikit-learn's own early-stopping split, which refused a sign class of one row in a donor of more than 10,000 rows.
 
