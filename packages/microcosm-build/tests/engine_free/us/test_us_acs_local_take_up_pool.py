@@ -920,7 +920,7 @@ class _SnapTakeUpRuns:
             n_donor=_DONOR_HOUSEHOLDS, n_acs_households=_ACS_HOUSEHOLDS
         )
 
-    def run(self, *, label: str, workers=None, batch_directory=None):
+    def run(self, *, label: str, workers=None, batch_directory=None, report_pool=None):
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
@@ -933,15 +933,17 @@ class _SnapTakeUpRuns:
             workers=workers,
             batch_directory=batch_directory,
             worker_setup=install_take_up_stand_in,
+            **({} if report_pool is None else {"report_pool": report_pool}),
         )
         return result, receipt, engine_log(log_directory)
 
-    def pooled(self, workers: int, *, label: str):
+    def pooled(self, workers: int, *, label: str, report_pool=None):
         batch_directory = self.tmp_path / f"snap-batches-{label}"
         result, receipt, engines = self.run(
             label=label,
             workers=_planning(self.module, str(workers)),
             batch_directory=batch_directory,
+            report_pool=report_pool,
         )
         assert not batch_directory.exists(), label
         return result, receipt, engines
@@ -1010,6 +1012,43 @@ def test_the_snap_runs_record_their_spm_units(monkeypatch, tmp_path) -> None:
     events = [event for batches in engines.values() for event in batches]
     assert {event["variable"] for event in events} == {"snap_benefit_month_share"}
     assert len(events) == 8
+
+
+def test_the_snap_runs_are_planned_and_reported_as_the_snap_eligibility_stage(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracker task 3.1 · 2: the SNAP take-up step's engine runs are planned
+    by the pooled-stage planner's local-area stage ``snap_eligibility``,
+    named as the national build names its run of the same pass, at the
+    take-up stages' interim worker figure, and each hands ``report_pool``
+    its plan and then its plan and pool's report under that name."""
+
+    from microcosm.build.pool_planner import LOCAL_AREA_STAGES
+
+    runs = _SnapTakeUpRuns(monkeypatch, tmp_path)
+    reports: list[tuple[str, dict]] = []
+    _result, receipt, _engines = runs.pooled(
+        2,
+        label="two",
+        report_pool=lambda stage_name, record: reports.append((stage_name, record)),
+    )
+    assert "snap_eligibility" in LOCAL_AREA_STAGES
+    engine_runs = receipt["engine_prepass"]["engine_runs"]
+    assert len(engine_runs) == 2
+    for entry in engine_runs:
+        plan = entry["plan"]
+        assert plan["stage"] == "snap_eligibility"
+        assert plan["mode"] == "pooled"
+        assert plan["chosen_by"] == f"{SETTING}=2"
+        assert plan["units"] == entry["batches"]
+        assert plan["maximum_batch_size"] == _HH_CHUNK
+        assert plan["worker_peak_bytes"] == 6 * _GIB
+    assert [stage_name for stage_name, _record in reports] == ["snap_eligibility"] * 4
+    for index, entry in enumerate(engine_runs):
+        (_name, planned), (_same, closed) = reports[2 * index : 2 * index + 2]
+        assert planned == {"plan": entry["plan"]}
+        assert closed["plan"] == entry["plan"]
+        assert closed["pool"]["units_completed"] == entry["batches"]
 
 
 def test_the_snap_batch_loop_places_each_batch_by_spm_unit(monkeypatch) -> None:

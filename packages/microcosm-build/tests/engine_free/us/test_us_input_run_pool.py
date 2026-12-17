@@ -203,7 +203,7 @@ def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
 def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
     """Tracker task 3.1 · 2: ``stages`` is the mapping the run's stage is
     looked up in, the national input runs by default; the local-area release
-    tool plans its three pools with the planner's local-area stages. The
+    tool plans its pools with the planner's local-area stages. The
     build process's figure stays its footprint plus 1 GiB for the results."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     setting = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"

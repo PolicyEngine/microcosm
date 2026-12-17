@@ -1075,8 +1075,9 @@ def _local_plan(
 def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
     """A local-area release build's ``materialize``: the SSI and Medicaid
     take-up step's four engine runs (the donor households', then the ACS
-    households'), then the matrix chunks, each reporting its plan and, once
-    its pool has closed, its plan and report as progress of the stage."""
+    households'), the SNAP take-up step's two, then the matrix chunks, each
+    reporting its plan and, once its pool has closed, its plan and report as
+    progress of the stage."""
     events = _Events().stage("materialize", "started", 0)
     seconds = 10
     for name, peak_gib in (
@@ -1084,6 +1085,8 @@ def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
         ("medicaid_eligibility", 4),
         ("december_ssi_amounts", 6),
         ("medicaid_eligibility", 3),
+        ("snap_eligibility", 2),
+        ("snap_eligibility", 7),
         ("materialize_chunks", 9),
     ):
         plan = _local_plan(
@@ -1155,6 +1158,7 @@ def test_each_local_area_pool_gives_its_own_reading() -> None:
     for name, band, worker_gib, batch_size in (
         ("december_ssi_amounts", LARGE_BATCHES, 6, 40_000),
         ("medicaid_eligibility", LARGE_BATCHES, 4, 40_000),
+        ("snap_eligibility", LARGE_BATCHES, 7, 40_000),
         ("materialize_chunks", SMALL_BATCHES, 9, 2_000),
     ):
         keyed = pools[name]
@@ -1192,7 +1196,11 @@ def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
         _run(_local_pool_events(), resource_plan=FULL_RELEASE_PLAN)
     )
     pools = {keyed.key.stage: keyed for keyed in national.readings if keyed.pooled}
-    assert set(pools) == {"december_ssi_amounts", "medicaid_eligibility"}
+    assert set(pools) == {
+        "december_ssi_amounts",
+        "medicaid_eligibility",
+        "snap_eligibility",
+    }
     assert {keyed.key.pipeline for keyed in pools.values()} == {"us_fiscal_refresh"}
     local = readings_from_run(_local_run(_stage_start_pool_events()))
     local_pools = {keyed.key for keyed in local.readings if keyed.pooled}

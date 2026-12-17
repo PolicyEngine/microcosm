@@ -1289,7 +1289,10 @@ LOCAL_AREA_STAGE_NAMES = (
     "materialize_chunks",
     "december_ssi_amounts",
     "medicaid_eligibility",
+    "snap_eligibility",
 )
+#: The local-area stages of the take-up steps' engine runs.
+LOCAL_AREA_TAKE_UP_STAGE_NAMES = LOCAL_AREA_STAGE_NAMES[1:]
 
 
 def _local_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
@@ -1299,17 +1302,18 @@ def _local_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
     return ParentAtStart(footprint_bytes=footprint, reserved=(("its results", GIB),))
 
 
-def test_the_local_area_build_s_three_stages_plan_when_they_start() -> None:
-    """The shared planner plans the three pools of the local-area release
-    build's ``materialize`` stage when each starts: the matrix chunks, and
-    the SSI and Medicaid take-up step's engine runs, named as the national
-    build names its runs of the same pass. They read
-    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after two
-    units, and with no room for one worker run in the build process. Until a
-    build measures them, a chunk worker is planned at post-export scoring's
-    6 GiB and 8 GiB, a take-up worker at 6 GiB and 16 GiB. They are kept
-    apart from ``POOLED_STAGES`` and from ``STAGES_PLANNED_WHEN_THEY_START``,
-    where two of their names are the national input runs'."""
+def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
+    """The shared planner plans the pools of the local-area release build's
+    ``materialize`` stage when each starts: the matrix chunks, the SSI and
+    Medicaid take-up step's engine runs, and the SNAP take-up step's
+    (microcosm#1712 part B), named as the national build names its runs of
+    the same pass. They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
+    replace a worker after two units, and with no room for one worker run
+    in the build process. Until a build measures them, a chunk worker is
+    planned at post-export scoring's 6 GiB and 8 GiB, a take-up worker at
+    6 GiB and 16 GiB. They are kept apart from ``POOLED_STAGES`` and from
+    ``STAGES_PLANNED_WHEN_THEY_START``, where the take-up stages' names are
+    the national input runs'."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     assert "LOCAL_AREA_STAGES" in pool_planner.__all__
     assert tuple(local_area_stages) == LOCAL_AREA_STAGE_NAMES
@@ -1332,7 +1336,7 @@ def test_the_local_area_build_s_three_stages_plan_when_they_start() -> None:
         POST_EXPORT_SCORING.interim_worker_peak_bytes
     )
     assert chunks.unit_name == "household chunk"
-    for name in ("december_ssi_amounts", "medicaid_eligibility"):
+    for name in LOCAL_AREA_TAKE_UP_STAGE_NAMES:
         take_up = local_area_stages[name]
         assert take_up.interim_worker_peak_bytes == {
             SMALL_BATCHES: 6 * GIB,
@@ -1340,7 +1344,7 @@ def test_the_local_area_build_s_three_stages_plan_when_they_start() -> None:
         }
         assert take_up.unit_name == "household batch"
         assert take_up != INPUT_RUN_STAGES[name]
-    # One setting for the three, named as the materialize stage names it.
+    # One setting for them all, named as the materialize stage names it.
     with pytest.raises(
         PoolPlanError,
         match=f"{LOCAL_MATERIALIZE_WORKERS} must be auto, serial or a positive "
