@@ -58,6 +58,11 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_gate,
     shadow_value,
 )
+from microcosm.build.us_runtime.snap_take_up import (
+    _TAKE_UP_SHARE_BAND as SNAP_TAKE_UP_SHARE_BAND,
+)
+from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
+from microcosm.build.us_runtime.take_up import US_TAKE_UP_SHARE_BAND
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
     shadow_wiring,
@@ -149,7 +154,6 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
 CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
     "take_up_signal": frozenset(
         {
-            "share_bands",
             "discretionary_share_factors",
             "medicare_aged_share_floor",
             "head_start_share_factors",
@@ -353,6 +357,22 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
         key: declared[key] for key in CHECK_FILE_ONLY_THRESHOLDS["take_up_signal"]
     }
     assert received["medicare_aged_share_floor"] == 0.5
+
+
+def test_the_local_take_up_share_bands_are_pinned_to_the_shared_bands() -> None:
+    # The SNAP and TANF bands the local take-up gate grades are the shared
+    # take-up bands other entries pin, so the entry's declared bands follow
+    # them as theirs do (review of #2041).
+    binding = _check_binding("us_local")
+    spec = binding.checks["take_up_signal"]
+    assert "share_bands" in spec.pinned
+    assert "share_bands" not in spec.parameters
+    shared = {US_SNAP_TAKE_UP_OUTPUT_COLUMN: SNAP_TAKE_UP_SHARE_BAND}
+    shared.update(US_TAKE_UP_SHARE_BAND)
+    bands = resolve_reference(spec.pinned["share_bands"], tool=None)
+    assert bands
+    for column, band in bands.items():
+        assert band is shared[column], column
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)

@@ -101,17 +101,18 @@ take-up and the Marketplace plan ratio after one more by
 and Early Head Start and the rest still ship at the engine default
 (microcosm#1022); the gate here does not grade them.
 
-The gate's thresholds (the SNAP and TANF share bands, the discretionary and
-Head Start share factors, and the Medicare share floor at 65+) are the
-take-up entry's in ``us/gates.json``, their only source (microcosm#1585 item
-11). The stage takes the ones its receipt records as keywords, which the
-release tool reads from the same entry.
+The gate's own thresholds (the discretionary and Head Start share factors
+and the Medicare share floor at 65+) are the take-up entry's in
+``us/gates.json``, their only source (microcosm#1585 item 11). The stage
+takes the ones its receipt records as keywords, which the release tool reads
+from the same entry. The SNAP and TANF share bands are the shared take-up
+bands (:data:`_SHARE_BANDS`), which the entry declares and the gate battery
+pins equal to them.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
@@ -144,6 +145,9 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     _exemption_rate,
     _stable_person_draws,
     us_snap_discretionary_exemption_stage_spec,
+)
+from microcosm.build.us_runtime.snap_take_up import (
+    _TAKE_UP_SHARE_BAND as _SNAP_TAKE_UP_SHARE_BAND,
 )
 from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
@@ -221,6 +225,13 @@ _REPORTED_SNAP_COLUMN = "receives_snap"
 #: for the TANF draw; the receipt only cross-tabs it against that draw.
 _REPORTED_TANF_COLUMN = "receives_tanf"
 _SNAP_OPERATION = "derive_snap_take_up"
+#: The share bands the gate grades the SPM-unit flags against on the ACS
+#: spine: the shared take-up bands, which other entries pin too. The take-up
+#: entry declares them, and the battery holds that equal to these.
+_SHARE_BANDS: dict[str, tuple[float, float]] = {
+    US_SNAP_TAKE_UP_OUTPUT_COLUMN: _SNAP_TAKE_UP_SHARE_BAND,
+    US_TANF_TAKE_UP_OUTPUT_COLUMN: US_TAKE_UP_SHARE_BAND[US_TANF_TAKE_UP_OUTPUT_COLUMN],
+}
 #: The weighted ACS share band of the EITC take-up flag the gate grades beside
 #: the SPM-unit flags: the contract's band. WIC take-up has none here: the
 #: national generator draws it at its category rates and staging records the
@@ -1334,7 +1345,6 @@ def _grade_take_up_flag(
 def acs_local_take_up_signal_gate(
     frame: Frame,
     *,
-    share_bands: Mapping[str, tuple[float, float]],
     discretionary_share_factors: tuple[float, float],
     medicare_aged_share_floor: float,
     head_start_share_factors: tuple[float, float],
@@ -1365,13 +1375,14 @@ def acs_local_take_up_signal_gate(
     graded them. Other ``takes_up_*`` columns are not graded
     (microcosm#1022).
 
-    The thresholds are the take-up entry's in ``us/gates.json``, their only
-    source (microcosm#1585 item 11): ``share_bands`` holds the SNAP and TANF
-    share bands by column, one for each of :data:`ACS_LOCAL_TAKE_UP_COLUMNS`;
-    ``discretionary_share_factors`` and ``head_start_share_factors`` are the
-    multiples of the manifest exemption rate and of the donor spine's Head
-    Start share that bound those shares; ``medicare_aged_share_floor`` is the
-    Medicare share at 65+ that ACS coverage must reach.
+    The SNAP and TANF share bands are :data:`_SHARE_BANDS`, the shared
+    take-up bands, which the entry declares and the battery pins. The other
+    thresholds are the take-up entry's in ``us/gates.json``, their only
+    source (microcosm#1585 item 11): ``discretionary_share_factors`` and
+    ``head_start_share_factors`` are the multiples of the manifest exemption
+    rate and of the donor spine's Head Start share that bound those shares;
+    ``medicare_aged_share_floor`` is the Medicare share at 65+ that ACS
+    coverage must reach.
     """
     spm_unit = frame.table("spm_unit")
     person = frame.table("person")
@@ -1423,8 +1434,7 @@ def acs_local_take_up_signal_gate(
             if not selected.any():
                 failures.append(f"{spine}: no spm_unit rows.")
                 continue
-            for column in ACS_LOCAL_TAKE_UP_COLUMNS:
-                low, high = share_bands[column]
+            for column, (low, high) in _SHARE_BANDS.items():
                 if column not in spm_unit:
                     failures.append(f"{spine}: missing {column}.")
                     continue

@@ -1469,14 +1469,18 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             parameters=frozenset(
                 {
                     "medicare_aged_share_floor",
-                    "share_bands",
                     "discretionary_share_factors",
                     "head_start_share_factors",
                 }
             ),
-            # The donor Head Start share's own band, as the national entry
-            # pins it.
-            pinned=_pins("sipp_head_start", "_ELIGIBLE_TAKE_UP_SHARE_BAND"),
+            pinned={
+                # The SNAP and TANF share bands: the shared take-up bands,
+                # which other entries pin too.
+                **_pins("acs_local_take_up", "_SHARE_BANDS"),
+                # The donor Head Start share's own band, as the national entry
+                # pins it.
+                **_pins("sipp_head_start", "_ELIGIBLE_TAKE_UP_SHARE_BAND"),
+            },
         ),
         USGateSpec(
             check="immigration_signal",

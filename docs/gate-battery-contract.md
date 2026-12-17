@@ -539,12 +539,14 @@ threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.
 The ACS local release's own thresholds, which no other tool's code reads
-(those of its take-up, SSI and Medicaid take-up, and ACA take-up checks),
-have no constant left: the entry is their only source, the gates take them
-as keywords without a default, and materialize reads the ones its receipts
-record from the same entries. A threshold the local gates share with
-another tool's code (the national or pool tools', or the deprecated ACS
-staging builder's) stays pinned until no tool reads it in code.
+(the take-up check's share factors and Medicare floor, and those of its SSI
+and Medicaid take-up and ACA take-up checks), have no constant left: the
+entry is their only source, the gates take them as keywords without a
+default, and materialize reads the ones its receipts record from the same
+entries. A threshold the local gates share with another tool's code (the
+national or pool tools', or the deprecated ACS staging builder's), such as
+the take-up check's SNAP and TANF share bands, stays pinned until no tool
+reads it in code.
 The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 
