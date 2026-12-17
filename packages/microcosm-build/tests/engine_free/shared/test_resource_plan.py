@@ -1,32 +1,61 @@
-"""The resource plan a build command runs under (tracker task 1.8 · 4).
-
-The QRF block the US build commands record is passed in by them, and is
-tested with them (the US file of the same name).
-"""
+"""The resource plan a build command runs under (tracker tasks 1.8 · 4 and
+3.2 · 1)."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from microcosm.build import resource_plan
-from test_support.microcosm_build.resource_plans import (
-    GIB,
-    THREAD_NAMES,
-    fixture_budget,
+from microcosm.build import (
+    host_resources,
+    pool_planner,
+    resource_plan,
+    stage_cost_model,
 )
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from test_support.paths import paths_for
 
+GIB = 2**30
 TOOLS = paths_for("microcosm-build").repository / "tools"
+THREAD_NAMES = (
+    "MICROCOSM_THREADS",
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "LOKY_MAX_CPU_COUNT",
+    "NUMEXPR_MAX_THREADS",
+)
+QRF_VARIABLES = ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 
 
-def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from() -> (
-    None
-):
+@pytest.fixture(autouse=True)
+def _no_qrf_settings(monkeypatch) -> None:
+    for name in QRF_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _budget(environment: dict[str, str]) -> host_resources.ResourceBudget:
+    return host_resources.resource_budget(
+        environment, total_memory_bytes=32 * GIB, usable_cores=6
+    )
+
+
+def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
+    monkeypatch,
+) -> None:
+    # joblib.cpu_count() is at most LOKY_MAX_CPU_COUNT, so one on any machine.
+    monkeypatch.setenv("LOKY_MAX_CPU_COUNT", "1")
     environment = {
         "MICROCOSM_MEMORY_BUDGET": "24GiB",
         "MICROCOSM_MAX_CORES": "4",
@@ -39,7 +68,7 @@ def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
     # variable; MICROCOSM_MAX_CORES came from the environment alone.
     options = SimpleNamespace(memory_budget="24GiB", max_cores=None)
     plan = resource_plan.resource_plan(
-        fixture_budget(environment),
+        _budget(environment),
         options=options,
         environment=environment,
         batch_size=resource_plan.BatchSize("--hh-chunk", 40_000),
@@ -60,13 +89,21 @@ def test_a_plan_records_the_machine_the_budget_and_where_each_setting_came_from(
     assert plan["cores"] == 4
     assert plan["threads"] == {name: environment.get(name) for name in THREAD_NAMES}
     assert plan["batch_size"] == {"option": "--hh-chunk", "value": 40_000}
-    # Only a caller that passes a QRF block records one.
-    assert "qrf" not in plan
+    # The QRF sizes its workers from joblib.cpu_count(), which
+    # LOKY_MAX_CPU_COUNT limits.
+    assert plan["qrf"] == {
+        "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": None,
+            "resolved": 1,
+            "resolution": "joblib_cpu_count_fallback",
+        },
+    }
     assert "post_export_workers" not in plan
 
 
 def test_a_plan_without_settings_records_the_defaults() -> None:
-    plan = resource_plan.resource_plan(fixture_budget({}), options=None, environment={})
+    plan = resource_plan.resource_plan(_budget({}), options=None, environment={})
     assert plan.get("memory_budget") == {
         "setting": "0.75",
         "bytes": 24 * GIB,
@@ -78,36 +115,31 @@ def test_a_plan_without_settings_records_the_defaults() -> None:
     assert plan["batch_size"] is None
 
 
-def test_a_plan_records_a_qrf_block_only_when_its_caller_passes_one() -> None:
-    """The QRF's fit jobs and prediction workers are the US build commands'
-    to record (``qrf_worker_plan``): the plan records what its caller
-    passes, in the place the US build commands' plans have always had it,
-    and no block for a caller that passes none."""
-    assert "qrf" not in resource_plan.resource_plan(fixture_budget({}), environment={})
-    block = {"error": "POPULACE_FIT_N_JOBS must be a positive integer."}
-    plan = resource_plan.resource_plan(
-        fixture_budget({}),
-        environment={},
-        qrf=block,
-        batch_size=resource_plan.BatchSize("--hh-chunk", 40_000),
-    )
-    assert plan["qrf"] == block
-    assert list(plan) == [
-        "schema_version",
-        "machine",
-        "memory_budget",
-        "max_cores",
-        "cores",
-        "threads",
-        "qrf",
-        "batch_size",
-    ]
+def test_the_plan_records_a_qrf_override_and_a_setting_the_qrf_refuses(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    plan = resource_plan.resource_plan(_budget({}), environment={})
+    assert plan.get("qrf") == {
+        "POPULACE_FIT_N_JOBS": {"configured": "2", "resolved": 2},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": "3",
+            "resolved": 3,
+            "resolution": "environment_override",
+        },
+    }
+    # The plan never stops a build: the QRF refuses the setting when it runs.
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "zero")
+    refused = resource_plan.resource_plan(_budget({}), environment={})["qrf"]
+    assert set(refused) == {"error"}
+    assert "POPULACE_FIT_N_JOBS" in refused["error"]
 
 
 def test_a_plan_carries_the_post_export_workers_it_is_given() -> None:
     workers = {"mode": "serial", "chosen_by": "MICROCOSM_POST_EXPORT_WORKERS=serial"}
     plan = resource_plan.resource_plan(
-        fixture_budget({}), environment={}, post_export_workers=workers
+        _budget({}), environment={}, post_export_workers=workers
     )
     assert plan.get("post_export_workers") == workers
 
@@ -116,21 +148,17 @@ def test_a_sample_runs_plan_records_its_sample_fraction_and_households() -> None
     """Tracker task 2.6 · 1: the per-stage cost model keeps a run on a
     sample apart from full-size runs, so the run says that it is one."""
     plan = resource_plan.resource_plan(
-        fixture_budget({}),
+        _budget({}),
         environment={},
         sample=resource_plan.SampleSize(fraction=0.05, households=17_646),
     )
     assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
     reduced = resource_plan.resource_plan(
-        fixture_budget({}),
-        environment={},
-        sample=resource_plan.SampleSize(fraction=0.04),
+        _budget({}), environment={}, sample=resource_plan.SampleSize(fraction=0.04)
     )
     assert reduced.get("sample") == {"fraction": 0.04, "households": None}
     # A full-size run records no sample, as every run before it did.
-    assert "sample" not in resource_plan.resource_plan(
-        fixture_budget({}), environment={}
-    )
+    assert "sample" not in resource_plan.resource_plan(_budget({}), environment={})
 
 
 @pytest.mark.parametrize(
@@ -149,7 +177,7 @@ def test_a_smoke_runs_plan_records_its_household_limit() -> None:
     full build, so the per-stage cost model leaves it out; the run says that
     it is one, with the option that capped it."""
     plan = resource_plan.resource_plan(
-        fixture_budget({}),
+        _budget({}),
         environment={},
         household_limit=resource_plan.HouseholdLimit("--asec-max-households", 1_000),
     )
@@ -158,7 +186,7 @@ def test_a_smoke_runs_plan_records_its_household_limit() -> None:
         "households": 1_000,
     }
     assert "household_limit" not in resource_plan.resource_plan(
-        fixture_budget({}), environment={}
+        _budget({}), environment={}
     )
 
 
@@ -166,6 +194,91 @@ def test_a_smoke_runs_plan_records_its_household_limit() -> None:
 def test_a_household_limit_is_a_whole_number(households) -> None:
     with pytest.raises(ValueError):
         resource_plan.HouseholdLimit("--max-households", households)
+
+
+def test_a_household_build_s_plan_records_its_survey_years_and_copies() -> None:
+    """Tracker task 3.2 · 1: the per-stage cost model keeps a UK build's
+    figures apart by the survey years it reads and the copies it makes of
+    each household, so the build's plan records both. A plan with a recipe
+    has every field a US plan has."""
+    without = resource_plan.resource_plan(_budget({}), environment={})
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        household_recipe=resource_plan.HouseholdRecipe(
+            survey_years=3, household_copies=5
+        ),
+    )
+    assert plan.get("household_recipe") == {"survey_years": 3, "household_copies": 5}
+    assert "household_recipe" not in without
+    assert {key: value for key, value in plan.items() if key != "household_recipe"} == (
+        without
+    )
+
+
+@pytest.mark.parametrize(
+    ("survey_years", "household_copies"),
+    [(0, 1), (1, 0), (-1, 5), (True, 5), (3, True), (1.0, 5), (3, "5"), (None, 5)],
+)
+def test_a_household_recipe_is_two_whole_numbers_of_one_or_more(
+    survey_years, household_copies
+) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.HouseholdRecipe(
+            survey_years=survey_years, household_copies=household_copies
+        )
+
+
+def test_a_plan_built_in_a_new_process_loads_no_us_runtime_module() -> None:
+    """Tracker task 3.2 · 1: so that the UK builds can record a plan too
+    (tracker task 3.2 · 2), building a plan loads nothing from
+    ``microcosm.build.us_runtime``, whose package
+    loads the US worker identity and every module it names. The QRF's
+    thread counts come from :mod:`microcosm.build.qrf_thread_controls`, as
+    the worker binding's do."""
+    script = textwrap.dedent(
+        """
+        import json
+        import sys
+
+        from microcosm.build import host_resources, resource_plan
+
+        budget = host_resources.resource_budget(
+            {}, total_memory_bytes=32 * 2**30, usable_cores=6
+        )
+        plan = resource_plan.resource_plan(budget, environment={})
+        us_modules = sorted(
+            name
+            for name in sys.modules
+            if name == "microcosm.build.us_runtime"
+            or name.startswith("microcosm.build.us_runtime.")
+        )
+        print(json.dumps({"us_modules": us_modules, "qrf": plan["qrf"]}))
+        """
+    )
+    environment = {
+        name: value for name, value in os.environ.items() if name not in QRF_VARIABLES
+    }
+    # joblib.cpu_count() is at most LOKY_MAX_CPU_COUNT, so one on any machine.
+    environment["LOKY_MAX_CPU_COUNT"] = "1"
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=environment,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.splitlines()[-1])
+    assert result["us_modules"] == []
+    assert result["qrf"] == {
+        "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": None,
+            "resolved": 1,
+            "resolution": "joblib_cpu_count_fallback",
+        },
+    }
 
 
 def test_the_thread_variables_are_the_ones_the_build_commands_fill(
@@ -183,6 +296,68 @@ def test_the_thread_variables_are_the_ones_the_build_commands_fill(
         *module.FILLED_VARIABLES,
         module.NUMEXPR_MAXIMUM_VARIABLE,
     )
+
+
+def _unmeasured_model():
+    """A cost model in which no run has measured post-export scoring, with a
+    600-character reason for each batch band."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "x" * 600,
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
+def test_a_full_plan_fits_in_the_first_telemetry_event(monkeypatch) -> None:
+    """The emitter keeps a first event's details within 8,192 bytes and drops
+    nested objects first, so the plan, with the pooled-stage planner's own
+    record of post-export scoring, stays within half of that. Each interim
+    figure carries the model's reason it is unmeasured; the packaged model's
+    are about 400 characters, and this model's are 600, so the bound holds
+    whatever the packaged model holds."""
+    for name in THREAD_NAMES:
+        monkeypatch.setenv(name, "128")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "128")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "128")
+    budget = host_resources.resource_budget(
+        {"MICROCOSM_MEMORY_BUDGET": "1536.125GiB", "MICROCOSM_MAX_CORES": "128"},
+        total_memory_bytes=2048 * GIB,
+        usable_cores=256,
+    )
+    for setting in ("128", ""):
+        workers = pool_planner.plan_pooled_stage(
+            pool_planner.POST_EXPORT_SCORING,
+            budget=budget,
+            model=_unmeasured_model(),
+            environment={"MICROCOSM_POST_EXPORT_WORKERS": setting},
+            maximum_batch_size=2_000_000,
+        )
+        plan = resource_plan.resource_plan(
+            budget,
+            options=SimpleNamespace(memory_budget="1536.125GiB", max_cores="128"),
+            batch_size=resource_plan.BatchSize(
+                "--maximum-microsim-batch-size", 2_000_000
+            ),
+            post_export_workers=workers.record(),
+        )
+        assert len(json.dumps(plan, separators=(",", ":"))) <= 4_096
 
 
 # --------------------------------------------------------------------------- #

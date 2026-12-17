@@ -926,7 +926,7 @@ stops certification.
   (`microcosm.build.pool_planner`, tracker task 2.6 · 2) sizes the pool
   when certification starts, from the memory budget and two figures for
   `post_export_scoring` in the per-stage cost model
-  ([`docs/us-stage-cost-model.md`](us-stage-cost-model.md)): P, the
+  ([`docs/stage-cost-model.md`](stage-cost-model.md)): P, the
   certifying process's peak, and W, one worker's peak. Both are read for
   the batch band of the largest household batch the build recorded
   (`--maximum-microsim-batch-size`, read from its scoring plan): batches of
