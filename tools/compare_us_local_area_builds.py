@@ -39,11 +39,13 @@ its US adapter:
   weights over its own whole surface under the mapping it recorded, and
   compares their digest with the one the build recorded.
 - **Blocking subset.** Each row is marked with the clause of the local
-  product's declared mode that keeps it: the candidate's recorded
-  ``--soi-mode`` unless ``--blocking-mode`` names another. A row a compiled
-  clause accepts is ``compiled:<clause>``; a row the tool builds (population
-  totals, county rows, ACS households) is ``built:<entry>``. A compiled row
-  that the mode's clauses do not keep is outside the subset.
+  product's declared mode that keeps it (``compiled:<clause>``): the
+  candidate's recorded ``--soi-mode`` unless ``--blocking-mode`` names
+  another. A row no clause accepts is outside the subset. Builds made before
+  the compile made the population rows (microcosm#1760) stored each area's
+  total population (the ladder's ``pop_state_``, ``pop_cd_`` and
+  ``pop_county_`` rows) without the ``target_role`` the population clauses
+  now test; each such row is tested as ``target_role: population_total``.
 - **Identity.** Each build's diagnostics SHA-256 (checked against its release
   manifest), feed and county-facts digests where recorded, target registry,
   ladder, engine, code and mode; and whether the two agree.
@@ -68,7 +70,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -77,6 +79,8 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.stored_target_comparison import (
+    LEFT_OUT_IDENTITY_DIFFERS,
+    LEFT_OUT_TARGET_VALUE_DIFFERS,
     AreaEffectiveSampleSize,
     HeldOutResults,
     HeldOutTarget,
@@ -85,6 +89,13 @@ from microcosm.build.stored_target_comparison import (
     compare_stored_builds,
     render_markdown,
     signed_relative_error,
+)
+from microcosm.build.us_runtime.target_loss_weights import (
+    ACS_LOCAL_POPULATION_PREFIXES,
+)
+from microcosm.build.us_runtime.target_nesting import (
+    POPULATION_FAMILY,
+    POPULATION_TOTAL_ROLE,
 )
 
 RELEASE = "microcosm-us-2024-local"
@@ -103,7 +114,6 @@ DEFAULT_LOSS_CAP = 10.0
 STATE = "state"
 CONGRESSIONAL_DISTRICT = "congressional_district"
 COUNTY = "county"
-POPULATION_FAMILY = "census_population"
 ACS_HOUSEHOLDS_FAMILY = "acs_households"
 #: The group of a ladder population row, which names no Ledger measure.
 POPULATION_GROUP = "total_population"
@@ -117,9 +127,19 @@ _ESS_LEVELS = (
     ("effective_sample_size_by_state", STATE, 2),
     ("effective_sample_size_by_district", CONGRESSIONAL_DISTRICT, 4),
 )
-#: A compiled (Ledger) target carries this metadata key; a row a tool builds
-#: from the ladder or the county facts may not.
+#: A compiled (Ledger) target carries this metadata key; a population total a
+#: build made from the ladder does not.
 _LEDGER_ROW_KEY = "ledger_fact_key"
+#: The metadata key the declared population clauses test for
+#: ``POPULATION_TOTAL_ROLE``, an area's total population.
+_TARGET_ROLE_KEY = "target_role"
+#: The names of the population totals a build made from the ladder: the state
+#: and district prefixes the target-loss weights read, and the county totals'
+#: (``pop_county_SSCCC``, as ``tools/us_acs_local_county_surface.py`` names them).
+_LADDER_POPULATION_PREFIXES = (
+    *(prefix for prefix, _ in ACS_LOCAL_POPULATION_PREFIXES.values()),
+    "pop_county_",
+)
 _TOOLS_DIR = Path(__file__).resolve().parent
 
 
@@ -336,29 +356,61 @@ def target_area(spec: TargetSpec, level: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _option_values(options: Mapping[str, Any], option: str) -> set[str] | None:
-    raw = options.get(option.removeprefix("--").replace("-", "_"))
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        return {part.strip() for part in raw.split(",") if part.strip()}
-    return {str(part) for part in raw}
+def is_unmarked_ladder_total(spec: TargetSpec) -> bool:
+    """Whether ``spec`` is a population total stored without its role.
+
+    Builds made before the compile made the population rows (microcosm#1760)
+    stored each area's total population from the ladder (``pop_state_SS``,
+    ``pop_cd_SSDD`` and ``pop_county_SSCCC``) with no Ledger metadata and no
+    ``target_role``, and their mode kept these rows by a built entry. The
+    clauses that keep population totals now test ``target_role:
+    population_total``.
+    """
+
+    return (
+        spec.family == POPULATION_FAMILY
+        and _TARGET_ROLE_KEY not in spec.metadata
+        and _LEDGER_ROW_KEY not in spec.metadata
+        and spec.name.startswith(_LADDER_POPULATION_PREFIXES)
+    )
+
+
+def declared_reading(spec: TargetSpec) -> TargetSpec:
+    """``spec`` as the declared clauses test it.
+
+    A population total stored without its role
+    (:func:`is_unmarked_ladder_total`) is tested as ``target_role:
+    population_total``, the role that names an area's total population;
+    every other spec is tested as stored.
+    """
+
+    if not is_unmarked_ladder_total(spec):
+        return spec
+    return replace(
+        spec,
+        metadata=MappingProxyType(
+            {**spec.metadata, _TARGET_ROLE_KEY: POPULATION_TOTAL_ROLE}
+        ),
+    )
 
 
 class BlockingMembership:
     """Which clause of one declared local mode keeps a stored row.
 
-    A row a compiled clause accepts is ``compiled:<clause id>``. Otherwise a
-    built entry that gives the row's family its level keeps it
-    (``built:<entry id>``), unless the row is a compiled one (it carries
-    Ledger metadata) at a family and level a compiled clause of the mode
-    names: that clause's tests then left it out. When several built entries
-    fit, the build's recorded options pick the ones it turned on.
+    A row a compiled clause accepts (as :func:`declared_reading` gives it) is
+    ``compiled:<clause id>``; no clause accepting it, the row is outside the
+    blocking subset.
     """
 
     def __init__(self, declaration: Any) -> None:
         from microcosm.calibrate.target_sets import clause_predicate
 
+        if declaration.built:
+            raise ComparisonInputError(
+                f"{declaration.product}/{declaration.mode} declares built rows "
+                f"{[entry.built_id for entry in declaration.built]}; this tool "
+                "tests stored rows against compiled clauses only."
+            )
         for clause in declaration.compiled:
             if clause.exclude:
                 raise ComparisonInputError(
@@ -372,43 +424,12 @@ class BlockingMembership:
             for clause in declaration.compiled
         ]
 
-    def _compiled_cell(self, family: str | None, level: str) -> bool:
-        return any(
-            (clause.families is None or family in clause.families)
-            and (clause.levels is None or level in clause.levels)
-            for clause in self.declaration.compiled
-        )
-
-    def clause_of(
-        self, spec: TargetSpec, level: str, options: Mapping[str, Any]
-    ) -> str | None:
+    def clause_of(self, spec: TargetSpec) -> str | None:
+        tested = declared_reading(spec)
         for clause_id, accepts in self._accepts:
-            if accepts(spec):
+            if accepts(tested):
                 return f"compiled:{clause_id}"
-        built = [
-            entry
-            for entry in self.declaration.built
-            if entry.family == spec.family and level in entry.levels.values()
-        ]
-        if not built:
-            return None
-        if _LEDGER_ROW_KEY in spec.metadata and self._compiled_cell(spec.family, level):
-            return None
-        if len(built) > 1:
-            turned_on = []
-            for entry in built:
-                values = (
-                    None
-                    if entry.option is None
-                    else _option_values(options, entry.option)
-                )
-                given_by = {
-                    key for key, value in entry.levels.items() if value == level
-                }
-                if values is None or given_by & values:
-                    turned_on.append(entry)
-            built = turned_on or built
-        return "built:" + "|".join(sorted(entry.built_id for entry in built))
+        return None
 
     def describe(self) -> dict[str, Any]:
         declaration = self.declaration
@@ -419,12 +440,11 @@ class BlockingMembership:
             "source": "us/spec/target_sets.yaml",
             "description": declaration.description,
             "compiled_clauses": list(declaration.clause_ids),
-            "built_entries": [entry.built_id for entry in declaration.built],
             "membership_rule": (
-                "compiled:<clause> when a compiled clause accepts the row; else "
-                "built:<entry> when a built entry gives the row's family its "
-                "level and the row is not a compiled row that the mode's "
-                "clauses left out"
+                "compiled:<clause> when a compiled clause accepts the row, else "
+                "outside; a ladder population total stored without target_role "
+                "(by a build made before microcosm#1760) is "
+                f"tested as target_role {POPULATION_TOTAL_ROLE}"
             ),
         }
 
@@ -433,21 +453,17 @@ class BlockingMembership:
     ) -> dict[str, Any]:
         """Each build's rows by clause, and the declared clauses neither uses.
 
-        A clause or built entry that a build's options turned off (for
-        example the ``age`` clause without ``--families age``) has no rows.
+        A clause that a build's options turned off (for example the ``age``
+        clause without ``--families age``) has no rows.
         """
 
-        declared = [f"compiled:{clause}" for clause in self.declaration.clause_ids] + [
-            f"built:{entry.built_id}" for entry in self.declaration.built
-        ]
+        declared = [f"compiled:{clause}" for clause in self.declaration.clause_ids]
         used: set[str] = set()
         counts = {}
         for side, rows in rows_by_side.items():
             counter = Counter(row.blocking_clause or "outside" for row in rows)
             counts[side] = dict(sorted(counter.items()))
-            for clause in counter:
-                kind, _, ids = clause.partition(":")
-                used.update(f"{kind}:{part}" for part in ids.split("|") if part)
+            used.update(counter)
         return {
             **counts,
             "declared_without_rows": [entry for entry in declared if entry not in used],
@@ -513,6 +529,19 @@ def release_loss_weights(
     return np.asarray(weights, dtype=np.float64), mapping.mapping_id
 
 
+def recorded_weight_rule(target_loss: Mapping[str, Any]) -> str | None:
+    """The weight rule a build asked for by name, or ``None`` for the default.
+
+    A build run with another declared rule (``--target-weight-rule``) records
+    the rule's name as its ``weighting`` and the rule itself as ``rule``; a
+    default build records neither.
+    """
+
+    if target_loss.get("rule") is None:
+        return None
+    return str(target_loss.get("weighting"))
+
+
 def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
     """Recompute a build's weights over its whole surface and compare digests."""
 
@@ -520,21 +549,26 @@ def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
 
     target_loss = build.target_loss
     recorded_digest = target_loss.get("weights_sha256")
+    recorded_rule = recorded_weight_rule(target_loss)
+    rule = recorded_rule or weighting.US_ACS_LOCAL_TARGET_WEIGHT_RULE
+    rule_entries = {"rule": rule, "rule_recorded": recorded_rule is not None}
     names = [str(row["name"]) for row in build.rows]
     try:
         weights, mapping_id = release_loss_weights(
             build.specs,
             level_of,
+            rule=rule,
             family_multipliers=target_loss.get("family_multipliers") or None,
         )
     except ValueError as error:
-        return {"reproduced": False, "error": str(error)}
+        return {"reproduced": False, **rule_entries, "error": str(error)}
     digest = weighting.target_loss_weights_sha256(names, weights)
     stored = np.asarray(
         [row.get("target_loss_weight", math.nan) for row in build.rows],
         dtype=np.float64,
     )
     return {
+        **rule_entries,
         "recorded_row_mapping": target_loss.get("row_mapping"),
         "row_mapping": mapping_id,
         "recorded_weights_sha256": recorded_digest,
@@ -635,7 +669,6 @@ def stored_targets(
         mapping = release_row_mapping(build.specs, level_of)
     except ValueError:
         mapping = None
-    options = build.options
     targets: list[StoredTarget] = []
     specs: dict[tuple[str, Any], TargetSpec] = {}
     mismatches = 0
@@ -667,7 +700,7 @@ def stored_targets(
             target=spec.value,
             estimate=estimate,
             basis=basis,
-            blocking_clause=membership.clause_of(spec, level, options),
+            blocking_clause=membership.clause_of(spec),
             group=target_group(spec),
         )
         targets.append(target)
@@ -905,16 +938,30 @@ def identity_comparison(
             "reference": right,
             "same": None if left is None or right is None else left == right,
         }
-    left_out = payload["surface"]["left_out"]["by_reason"]
+    left_out = payload["surface"]["left_out"]
     shared = payload["surface"]["shared_names"]
-    differing = left_out.get("target_value_differs", 0)
+    # A row set aside because the builds disagree on its identity is counted
+    # by its values too: the core records whether they match.
+    set_aside = [
+        row for row in left_out["rows"] if row["reason"] == LEFT_OUT_IDENTITY_DIFFERS
+    ]
+    differing = left_out["by_reason"].get(LEFT_OUT_TARGET_VALUE_DIFFERS, 0) + sum(
+        not row["target_values_match"] for row in set_aside
+    )
     return {
         "fields": fields,
         "shared_target_names": shared,
         "shared_targets_with_equal_values": shared - differing,
         "shared_targets_with_different_values": differing,
+        "shared_targets_set_aside_for_identity": len(set_aside),
         "target_values_match": differing == 0,
     }
+
+
+def _cap_text(cap: float | None) -> str:
+    """A build's own loss cap for a sentence; a build may record none."""
+
+    return "not recorded" if cap is None else f"{cap:g}"
 
 
 def adapter_limits(
@@ -967,7 +1014,8 @@ def adapter_limits(
     ):
         limits.append(
             "The builds calibrated under different loss caps "
-            f"({reference.loss_cap:g} and {candidate.loss_cap:g}) and row mappings "
+            f"({_cap_text(reference.loss_cap)} and {_cap_text(candidate.loss_cap)}) "
+            "and row mappings "
             f"({reference.target_loss.get('row_mapping')} and "
             f"{candidate.target_loss.get('row_mapping')}), so their own recorded "
             "losses are not comparable; the yardstick scores both under one cap "
@@ -1010,11 +1058,18 @@ def _identity_lines(comparison: Mapping[str, Any]) -> list[str]:
             f"- {name}: {same} (reference `{entry['reference']}`, candidate "
             f"`{entry['candidate']}`)"
         )
-    lines.append(
+    line = (
         f"- Shared target names: {comparison['shared_target_names']:,}; equal values "
         f"{comparison['shared_targets_with_equal_values']:,}, different values "
-        f"{comparison['shared_targets_with_different_values']:,}."
+        f"{comparison['shared_targets_with_different_values']:,}"
     )
+    set_aside = comparison["shared_targets_set_aside_for_identity"]
+    if set_aside:
+        line += (
+            f" ({set_aside:,} set aside because the builds disagree on the row's "
+            "family, level or area are counted by their values)"
+        )
+    lines.append(line + ".")
     return lines
 
 
@@ -1034,15 +1089,32 @@ def _run_lines(metadata: Mapping[str, Any], weighting: Mapping[str, Any]) -> lis
             or "none"
         )
         + ".",
+    ]
+    unmarked = metadata["population_totals_without_role"]
+    if any(unmarked.values()):
+        lines.append(
+            "- Population totals stored without `target_role` (the ladder's "
+            "`pop_*` rows of builds made before microcosm#1760), tested as "
+            f"`{POPULATION_TOTAL_ROLE}`: reference "
+            f"{unmarked['reference']:,}, candidate {unmarked['candidate']:,}."
+        )
+    lines.append(
         f"- Yardstick weights: rule `{weighting['rule']}`, row mapping "
         f"`{weighting['row_mapping']}`, {weighting['rows']:,} rows; the reference's "
         "copies of the rows give the same weights: "
-        f"{weighting['same_weights_from_reference_rows']}.",
-    ]
+        f"{weighting['same_weights_from_reference_rows']}."
+    )
     for side in ("reference", "candidate"):
         check = metadata["own_weights"][side]
+        rule = (
+            f"under the weight rule it recorded, `{check['rule']}`"
+            if check["rule_recorded"]
+            else f"under the release's default weight rule `{check['rule']}` (it "
+            "records no other)"
+        )
         lines.append(
-            f"- {side.capitalize()}'s own weights recomputed over its own surface: "
+            f"- {side.capitalize()}'s own weights recomputed over its own surface "
+            f"{rule}: "
             + (
                 f"digest reproduced: {check['reproduced']} (mapping "
                 f"`{check.get('row_mapping')}`)."
@@ -1209,6 +1281,10 @@ def compare_builds(
         "blocking_clause_rows": membership.rows_by_clause(
             {"candidate": candidate_rows, "reference": reference_rows}
         ),
+        "population_totals_without_role": {
+            side: sum(is_unmarked_ladder_total(spec) for spec in build.specs)
+            for side, build in (("candidate", candidate), ("reference", reference))
+        },
         "release_record": record,
         "own_weights": own_weights,
         "seconds": {

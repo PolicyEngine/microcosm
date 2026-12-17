@@ -111,6 +111,28 @@ def test_every_row_is_compared_or_listed_with_its_reason():
         assert accounted == len(rows)
 
 
+def test_a_row_set_aside_for_its_identity_says_whether_its_values_match():
+    candidate = [
+        _row("a", 100, 105),
+        _row("moved", 10, 10, level="district", area="0101"),
+        _row("moved_and_changed", 10, 10, level="district", area="0102"),
+    ]
+    reference = [
+        _row("a", 100, 110),
+        _row("moved", 10, 10),
+        _row("moved_and_changed", 12, 12),
+    ]
+
+    rows = {
+        row["name"]: row
+        for row in _compare(candidate, reference)["surface"]["left_out"]["rows"]
+    }
+
+    assert {row["reason"] for row in rows.values()} == {LEFT_OUT_IDENTITY_DIFFERS}
+    assert rows["moved"]["target_values_match"] is True
+    assert rows["moved_and_changed"]["target_values_match"] is False
+
+
 def test_both_builds_are_scored_on_one_yardstick_from_the_compared_rows():
     seen = []
 

@@ -8,10 +8,16 @@ import importlib.util
 import json
 import sys
 from functools import lru_cache
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from microcosm.build.stored_target_comparison import (
+    StoredBuild,
+    StoredTarget,
+    compare_stored_builds,
+)
 from microcosm.build.us_runtime import target_loss_weights as weighting
 from microcosm.build.us_runtime.target_sets import us_target_set_declaration
 from microcosm.calibrate import TargetSpec
@@ -139,13 +145,16 @@ def _real_spec(row):
     )
 
 
-def _release_digest(rows):
+def _release_digest(rows, rule=None):
     """The digest the release's own code gives these rows, and its mapping."""
 
     specs = [_real_spec(row) for row in rows]
     county = _tool()._county_surface_module()
     mapping = county.loss_row_mapping(specs)
-    weights = weighting.target_loss_weights(specs, None, row_mapping=mapping)
+    options = (
+        {} if rule is None else {"rule": weighting.acs_local_target_weight_rule(rule)}
+    )
+    weights = weighting.target_loss_weights(specs, None, row_mapping=mapping, **options)
     names = [row["name"] for row in rows]
     return (
         weighting.target_loss_weights_sha256(names, weights),
@@ -165,12 +174,22 @@ def _write_build(
     engine,
     feed_sha256=None,
     ess=None,
+    rule=None,
 ):
     folder = root / build
     folder.mkdir(parents=True)
-    digest, mapping_id, weights = _release_digest(rows)
+    digest, mapping_id, weights = _release_digest(rows, rule=rule)
     for row, weight in zip(rows, weights, strict=True):
         row["target_loss_weight"] = float(weight)
+    target_loss = {
+        "row_mapping": mapping_id,
+        "weights_sha256": digest,
+        "family_multipliers": {},
+    }
+    if rule is not None:
+        # As the release tool stamps a run that asks for another rule.
+        target_loss["weighting"] = rule
+        target_loss["rule"] = weighting.acs_local_target_weight_rule(rule).to_json()
     diagnostics = {
         "schema_version": 9,
         "build": {
@@ -198,13 +217,7 @@ def _write_build(
                 "build": build,
                 "build_sha": build.split("-")[6],
                 "runtime": {"policyengine_us": engine, "policyengine_core": "3.0.0"},
-                "calibration": {
-                    "target_loss": {
-                        "row_mapping": mapping_id,
-                        "weights_sha256": digest,
-                        "family_multipliers": {},
-                    }
-                },
+                "calibration": {"target_loss": target_loss},
             }
         )
     )
@@ -372,7 +385,11 @@ def test_compares_the_shared_rows_and_lists_the_rest(builds):
     )
     blocking = comparison["blocking_subset"]
     assert blocking["declaration"]["mode"] == "state_county"
-    assert blocking["compared_by_clause"] == {"built:population": 5, "compiled:soi": 4}
+    assert blocking["compared_by_clause"] == {
+        "compiled:population_cd": 3,
+        "compiled:population_state": 2,
+        "compiled:soi": 4,
+    }
     assert blocking["not_comparable"] == {
         "left_out": 1,
         "only_in_candidate": 3,
@@ -385,6 +402,7 @@ def test_compares_the_shared_rows_and_lists_the_rest(builds):
     assert payload["yardstick"]["sensitivity_loss_caps"] == [1.0]
     identity = payload["identity_comparison"]
     assert identity["shared_targets_with_different_values"] == 1
+    assert identity["shared_targets_set_aside_for_identity"] == 0
     assert identity["fields"]["policyengine_us"]["same"] is False
     assert identity["fields"]["feed_sha256"]["same"] is None
     candidate_identity = payload["artifacts"]["candidate"]["identity"]
@@ -392,15 +410,25 @@ def test_compares_the_shared_rows_and_lists_the_rest(builds):
     assert candidate_identity["dataset_sha256"] == "3" * 64
     assert payload["run_metadata"]["release_record"]["reference_is_current"] is True
     clause_rows = payload["run_metadata"]["blocking_clause_rows"]
-    assert clause_rows["candidate"]["built:acs_households"] == 1
+    assert clause_rows["candidate"]["compiled:acs_households"] == 1
+    assert clause_rows["candidate"]["compiled:population_county"] == 1
     assert clause_rows["reference"]["compiled:soi"] == 6
+    assert "outside" not in clause_rows["candidate"]
+    assert "outside" not in clause_rows["reference"]
     assert clause_rows["declared_without_rows"] == [
         "compiled:snap",
         "compiled:medicaid",
         "compiled:age",
-        "built:state_population",
-        "built:county_soi",
+        "compiled:aca",
+        "compiled:ssa",
+        "compiled:county_soi",
     ]
+    # The fixture's population totals are the ladder's, stored without a role.
+    assert payload["run_metadata"]["population_totals_without_role"] == {
+        "candidate": 6,
+        "reference": 5,
+    }
+    assert "tested as `population_total`: reference 5, candidate 6" in markdown
     limits = "\n".join(payload["limits"])
     for expected in (
         "different engines",
@@ -421,8 +449,91 @@ def test_rebuilt_specs_give_each_build_its_own_recorded_weights(builds):
     own = payload["run_metadata"]["own_weights"]
     assert own["reference"]["reproduced"] is True
     assert own["reference"]["row_mapping"] == "us_acs_local.v1"
+    assert own["reference"]["rule"] == weighting.US_ACS_LOCAL_TARGET_WEIGHT_RULE
+    assert own["reference"]["rule_recorded"] is False
     assert own["candidate"]["reproduced"] is True
     assert own["candidate"]["row_mapping"] == "us_acs_local_county.v2"
+
+
+def test_a_build_run_under_another_weight_rule_is_checked_under_it(tmp_path):
+    rule = "level_family_equal_sqrt_count"
+    rows = _candidate_rows()
+    assert _release_digest(rows, rule=rule)[0] != _release_digest(rows)[0]
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _reference_rows(),
+        soi_mode="state",
+        geographies="state,cd",
+        cap=1.0,
+        engine="2.2.1",
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        rows,
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=10.0,
+        engine="2.145.3",
+        rule=rule,
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    own = payload["run_metadata"]["own_weights"]
+    assert own["candidate"]["rule"] == rule
+    assert own["candidate"]["rule_recorded"] is True
+    assert own["candidate"]["reproduced"] is True
+    markdown = out.with_name("scorecard.md").read_text()
+    assert f"under the weight rule it recorded, `{rule}`: digest reproduced: True" in (
+        markdown
+    )
+    assert own["reference"]["reproduced"] is True
+    # The yardstick stays the release's own rule for both builds.
+    assert payload["yardstick"]["weighting"]["rule"] != rule
+
+
+def test_a_build_that_records_no_loss_cap_is_compared(tmp_path):
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _reference_rows(),
+        soi_mode="state",
+        geographies="state,cd",
+        cap=1.0,
+        engine="2.2.1",
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=None,
+        engine="2.145.3",
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    assert payload["yardstick"]["loss_cap"] == 10.0
+    assert payload["yardstick"]["sensitivity_loss_caps"] == [1.0]
+    assert any(
+        "different loss caps (1 and not recorded)" in limit
+        for limit in payload["limits"]
+    )
 
 
 def test_area_reports_use_zero_padded_codes_and_the_paired_summary(builds):
@@ -476,17 +587,12 @@ def test_refuses_a_withdrawn_build(builds, capsys):
 
 def test_compiled_rows_the_mode_leaves_out_are_outside_the_blocking_subset():
     tool = _tool()
-    declaration = us_target_set_declaration("local", "state_county")
-    membership = tool.BlockingMembership(declaration)
-    options = {
-        "soi_mode": "state_county",
-        "geographies": "state,cd,county",
-        "families": "snap,medicaid,soi",
-    }
+    membership = tool.BlockingMembership(
+        us_target_set_declaration("local", "state_county")
+    )
 
     def clause(row):
-        spec = tool.target_spec(row)
-        return membership.clause_of(spec, declaration.level_rule.read(spec), options)
+        return membership.clause_of(tool.target_spec(row))
 
     vintage_2024 = _row(
         "census_pep.v2024.al.age_0_4",
@@ -508,11 +614,104 @@ def test_compiled_rows_the_mode_leaves_out_are_outside_the_blocking_subset():
     assert clause(vintage_2024) is None
     assert clause(district_soi) is None
     assert clause(_soi("01", "adjusted_gross_income", 1.0, 1.0)) == "compiled:soi"
-    assert clause(_population("pop_state_01", 1.0, 1.0, "state")) == "built:population"
-    assert (
-        clause(_population("pop_county_01001", 1.0, 1.0, "county", county_fips="01001"))
-        == "built:population"
+
+
+def test_population_totals_stored_without_a_role_are_kept_as_totals():
+    tool = _tool()
+    membership = tool.BlockingMembership(
+        us_target_set_declaration("local", "state_county")
     )
+
+    def clause(row):
+        return membership.clause_of(tool.target_spec(row))
+
+    # The ladder's totals of a build made before the clauses tested the role.
+    assert clause(_population("pop_state_01", 1.0, 1.0, "state")) == (
+        "compiled:population_state"
+    )
+    assert clause(_population("pop_cd_0101", 1.0, 1.0, "congressional_district")) == (
+        "compiled:population_cd"
+    )
+    assert clause(
+        _population("pop_county_01001", 1.0, 1.0, "county", county_fips="01001")
+    ) == ("compiled:population_county")
+    # A row that records its role is tested as stored.
+    assert clause(
+        _population("pop_state_01", 1.0, 1.0, "state", target_role="population_total")
+    ) == ("compiled:population_state")
+    assert (
+        clause(
+            _population("pop_state_01", 1.0, 1.0, "state", target_role="population_age")
+        )
+        is None
+    )
+    # Only the ladder's unmarked totals are read as totals: not a compiled row,
+    # and not a row the ladder did not name.
+    assert clause(
+        _population("pop_state_01", 1.0, 1.0, "state", ledger_fact_key="f")
+    ) is (None)
+    assert clause(_population("census_population_al", 1.0, 1.0, "state")) is None
+    # The reading is for the clauses alone: the stored spec keeps no role.
+    unmarked = tool.target_spec(_population("pop_state_01", 1.0, 1.0, "state"))
+    assert tool.declared_reading(unmarked).metadata["target_role"] == "population_total"
+    assert "target_role" not in unmarked.metadata
+
+
+def test_refuses_a_mode_that_declares_built_rows():
+    tool = _tool()
+    declaration = SimpleNamespace(
+        product="local",
+        mode="older",
+        built=(SimpleNamespace(built_id="population"),),
+        compiled=(),
+    )
+
+    with pytest.raises(tool.ComparisonInputError, match="declares built rows"):
+        tool.BlockingMembership(declaration)
+
+
+def test_rows_set_aside_for_their_identity_are_counted_by_their_values():
+    def row(name, target, *, level="state", area="01"):
+        return StoredTarget(
+            name=name,
+            period=2024,
+            family="irs_soi",
+            level=level,
+            area=area,
+            parent_area="01",
+            target=float(target),
+            estimate=float(target),
+            blocking_clause="compiled:soi",
+        )
+
+    candidate = [
+        row("kept", 5),
+        row("changed", 6),
+        row("moved", 7, level="county", area="01001"),
+        row("moved_and_changed", 8, level="county", area="01003"),
+    ]
+    reference = [
+        row("kept", 5),
+        row("changed", 9),
+        row("moved", 7),
+        row("moved_and_changed", 10),
+    ]
+    payload = compare_stored_builds(
+        StoredBuild("candidate-build", tuple(candidate)),
+        StoredBuild("reference-build", tuple(reference)),
+        weigh=lambda rows: np.ones(len(rows)),
+        weighting={"name": "equal weights"},
+        loss_cap=10.0,
+        blocking_subset={"mode": "test"},
+    )
+
+    comparison = _tool().identity_comparison({}, {}, payload)
+
+    assert comparison["shared_target_names"] == 4
+    assert comparison["shared_targets_with_different_values"] == 2
+    assert comparison["shared_targets_with_equal_values"] == 2
+    assert comparison["shared_targets_set_aside_for_identity"] == 2
+    assert comparison["target_values_match"] is False
 
 
 def test_the_yardstick_cap_is_the_local_releases_county_cap():

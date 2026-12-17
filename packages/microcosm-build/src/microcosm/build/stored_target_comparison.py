@@ -859,6 +859,14 @@ def compare_stored_builds(
                     "reference": {name: getattr(ref, name) for name in differs},
                     "candidate_target": cand.target,
                     "reference_target": ref.target,
+                    # Set aside before its values are compared, the row still
+                    # says whether they match, for a count of equal values.
+                    "target_values_match": _values_match(
+                        cand.target,
+                        ref.target,
+                        rel_tol=value_rel_tol,
+                        abs_tol=value_abs_tol,
+                    ),
                 }
             )
             continue
