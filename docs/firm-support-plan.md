@@ -478,6 +478,57 @@ more small-firm employment than ASHE's 2015 jobs shares. The ratios are
 double-counts the gradient that industry mix already carries; public
 corporations take a private gradient. All figures are post hoc and in-sample.
 
+Headcount matched to turnover (opt-in; post hoc). Tier 2 step T10p
+(`headcount_turnover_pairing`) re-deals headcount among in-frame private rows
+(statuses 1-4) after the weight solve, within each SIC division and legal
+status, so that headcount rises with turnover, with some noise (strength 0.955).
+Two uniforms keyed on the firm's id break ties and add the noise, so a row's
+draw does not depend on the sample. The number of firms in each ONS and BPE size
+band moves by about one row's weight in tests on made-up data; total staff is
+not held. Weights, turnover and VAT do not move. Everything the build works out
+from headcount later uses the new headcount. The second flag
+(`profit_net_of_rd_credit`) lowers the profit of each company with R&D by 20% of
+its R&D, and not below zero. HMRC states Corporation Tax liabilities before
+company tax credits, and the profit step inverts that total, but the rules count
+the credit as taxable income, so without the flag it is counted on top. Compare
+corporation tax with HMRC before the credit, with or without the flag. Both were
+designed after trial figures were seen. The matching does not fix firms with
+1,000 or more staff, because the frame's turnover stops at £50m. T10p fails
+on thinned builds: on seeds 43 and 44 its count line (L3) misses by 2.74 and 2.37
+row weights in health and social care, against a limit of 2, because the rule
+carries count misses from education, whose rows stand for many more firms. Every
+other line passes. The share of private firms with a paybill above their turnover
+falls from 29% to 12%, and is still 77% at 1,000 or more staff. Later steps start
+from T5-ph and use neither flag.
+
+Tier 2 step T10p-2 (microcosm#2091, post hoc, one attempt) keeps T10p's rule but
+sets the count miss to zero for each legal status whenever its next division is
+in a different ONS Table 12 industry group. A group's band counts then move by at
+most one row's weight unless a cut is forced by an empty band or by cuts that
+cannot cross. In that case the 2-row-weight line can still fail, and made-up
+examples do fail. A stop fires if the running miss passes its proved bound. The
+build uses the new rule; T10p's rule stays reachable through a function argument
+for tests. Pre-registration: `tier2-T10p2-preregistration.md`. T10p-2 fails at
+stage 0, before any build: its national size-band line (L2) misses on seeds 43
+and 44 (0.99796 and 0.99509 against 0.9980), because group misses no longer
+cancel. L3 passes with room (at most 0.60 row weights). Later steps start from
+T5-ph and use neither flag.
+
+T10p-3 (tier 2, opt-in, post hoc, Fable's last allowed design on this route)
+keeps T10p-2's per-group miss and bound. Among the cuts that stay inside that
+bound, it takes the one that brings the national band count miss nearer zero.
+Pre-registration: `tier2-T10p3-preregistration.md`. T10p-3 passes, labelled
+post hoc (third design, written after T10p failed L3 and T10p-2 failed L2). On
+three thinned builds every line holds: national size bands (L2) 0.9991 to
+0.9994, the worst industry-group cell (L3) at most 1.01 row weights, and the
+policyengine-uk check matches. Private firms with paybill above turnover fall
+from 29% to 12%, and at 250-999 staff from about 97% to 11-15%. It does not fix
+the 1,000+ firms: about 78% still have paybill above turnover, because turnover
+stops at the £50m top band. Its costs: London's share of private staff rises
+from 18-20% to 22-23%, other regions swing by seed, the 1,000+ rows halve,
+company profits fall by £7.7-8.3bn and the R&D credit roughly doubles. It stays
+opt-in, and later steps start from T5-ph.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
