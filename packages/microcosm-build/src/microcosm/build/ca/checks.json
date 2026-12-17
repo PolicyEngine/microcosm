@@ -2,14 +2,16 @@
   "version": 2,
   "country": "ca",
   "policy": "Canada is greenfield and has no incumbent dataset, so parity, export_surface and target_surface are absent. This package serves the TRANSPORT test under ruling d3930, which ships no release. Every gate here is computed for the transport and for the calibration-only baseline and reported beside the test's verdict: gates change no verdict, void no run and suppress or merge no scored cell, and no TRANSPORT verdict reads a gate's criticality. Thresholds follow the d1281 and d1376 derivation with Canadian cells: global source-household ESS at least 1100 (11 scored cells times 100), max-to-positive-median weight at most 5, every calibration target within 5% and every demography target within 2%. Gates marked not_applicable are declarations awaiting evidence, not release blockers. Whether any gate binds a future Canadian release is not decided here.",
-  "phases": [
-    "terminal"
+  "stages": [
+    {
+      "name": "build.end"
+    }
   ],
-  "gates": [
+  "checks": [
     {
       "id": "weight_effective_sample_size",
-      "gate": "weight_ess",
-      "phase": "terminal",
+      "check": "weight_ess",
+      "stage": "build.end",
       "criticality": "diagnostic",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -22,8 +24,8 @@
     },
     {
       "id": "weight_max_to_median_ratio",
-      "gate": "weight_ratio",
-      "phase": "terminal",
+      "check": "weight_ratio",
+      "stage": "build.end",
       "criticality": "diagnostic",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -36,8 +38,8 @@
     },
     {
       "id": "calibration_per_family_fit",
-      "gate": "per_family_fit",
-      "phase": "terminal",
+      "check": "per_family_fit",
+      "stage": "build.end",
       "criticality": "diagnostic",
       "parameters": {
         "within": 0.05,
@@ -57,8 +59,8 @@
     },
     {
       "id": "demography_per_family_fit",
-      "gate": "per_family_fit",
-      "phase": "terminal",
+      "check": "per_family_fit",
+      "stage": "build.end",
       "criticality": "diagnostic",
       "parameters": {
         "within": 0.02,
@@ -75,8 +77,8 @@
     },
     {
       "id": "reported_cell_support",
-      "gate": "cell_support",
-      "phase": "terminal",
+      "check": "cell_support",
+      "stage": "build.end",
       "criticality": "release_blocking",
       "not_applicable": "Per-cell ESS (at least 100), contribution CV (at most 2) and single-donor share (at most 10%) for the 11 TRANSPORT cells are computed by the P5 scoring code in PR 2, on census-family and household cells the build does not construct; they are reported beside the verdict and never block (CA-MC15).",
       "notes": "Labelled release_blocking only because the loader requires one release_blocking entry, as in Armenia. An entry declared not_applicable never runs, so this label blocks nothing."
