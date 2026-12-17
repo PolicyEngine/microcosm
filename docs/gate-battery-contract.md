@@ -411,10 +411,10 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 148 entries, each US build tool's share of
+`us/gates.json` now declares 149 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 77) and `us_local` (ACS local, 28). A
+`us_national` (the national release, 77) and `us_local` (ACS local, 29). A
 scope owns the entries whose id starts with its name, checked
 closed-world.
 
@@ -547,8 +547,8 @@ entry is their only source, the gates take them as keywords without a
 default, and materialize reads the ones its receipts record from the same
 entries. A threshold the local gates share with another tool's code (the
 national or pool tools', or the deprecated ACS staging builder's), such as
-the take-up check's SNAP and TANF share bands, stays pinned until no tool
-reads it in code.
+the take-up check's TANF share band, stays pinned until no tool reads
+it in code.
 The other two scopes' switches, the verifier and head-to-head
 certification are the next steps.
 

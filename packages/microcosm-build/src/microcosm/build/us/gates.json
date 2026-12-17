@@ -2313,6 +2313,18 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS ACA take-up and plan ratio after materialize assigns them (microcosm#1720); the verdict is recorded in run_identity.json. Report-only: materialize never stops on it."
     },
     {
+      "id": "us_local_snap_take_up_materialize",
+      "gate": "stage_health",
+      "phase": "assembled",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "snap_take_up_signal",
+        "residual_relative_tolerance": 1e-09,
+        "us_snap_caseload_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SNAP take-up after materialize assigns it with the national state stage (microcosm#1712 part B); the verdict is recorded in run_identity.json. Exits at once on failure."
+    },
+    {
       "id": "us_local_hours_calibrate",
       "gate": "stage_health",
       "phase": "assembled",
@@ -2403,10 +2415,6 @@
         "check": "take_up_signal",
         "medicare_aged_share_floor": 0.8,
         "share_bands": {
-          "takes_up_snap_if_eligible": [
-            0.7,
-            0.95
-          ],
           "takes_up_tanf_if_eligible": [
             0.1,
             0.4
@@ -2425,7 +2433,7 @@
           0.25
         ]
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP and TANF take-up on both spines. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP and TANF take-up on both spines. The ACS SNAP share is reported, not banded: us_local_snap_take_up_materialize grades the ACS SNAP take-up against each state's FNS count (microcosm#1712). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_immigration",

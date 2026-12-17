@@ -58,10 +58,6 @@ from microcosm.build.us_runtime.gate_shadow import (
     shadow_gate,
     shadow_value,
 )
-from microcosm.build.us_runtime.snap_take_up import (
-    _TAKE_UP_SHARE_BAND as SNAP_TAKE_UP_SHARE_BAND,
-)
-from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
 from microcosm.build.us_runtime.take_up import US_TAKE_UP_SHARE_BAND
 from test_support.microcosm_build.us_gate_shadow import (
     load_us_gate_tool,
@@ -133,16 +129,18 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # location's run condition, the two ESI entries' waivability and the
         # notes of those three and the district ESS entry (#1585 item 11,
         # PR 3c).
-        # Moved by the policy text's rewrite (review of #2023).
-        # Moved by the ACS SPM-unit entry (microcosm#1023).
+        # Moved by the policy text's rewrite (review of #2023), by the ACS
+        # SPM-unit entry (microcosm#1023), by the SNAP take-up stage's
+        # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
+        # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "838fd5c6eb9a7d8535270cb41a9d8b10a0a52f8adf92416c0795272020568097"
+            "425880e486ced4fde798e6d3c769b4f6fdb2893629792dd3c23ac237099e1990"
         ),
         "policy_sha256": (
-            "6b32ded5b9cf600b01544eba4d3a13f172284b565e2b3058033f0b9280bdcf9a"
+            "bcbb6369242dabd5500dbfe5412720c94cc2ee2a102137c0803ab042d2bb0351"
         ),
         "spec_fingerprint": (
-            "d30cab60569570e5b7c7f143ebb8c4a565a995bb9014f18f6cc209ee694911cb"
+            "8b7381e90a04ff7f79861388e5bb35df7d13869c7b4a0584eb3ebe7d1fd36322"
         ),
     },
 }
@@ -360,19 +358,17 @@ def test_a_declared_local_threshold_is_the_one_its_gate_grades_with(
 
 
 def test_the_local_take_up_share_bands_are_pinned_to_the_shared_bands() -> None:
-    # The SNAP and TANF bands the local take-up gate grades are the shared
-    # take-up bands other entries pin, so the entry's declared bands follow
-    # them as theirs do (review of #2041).
-    binding = _check_binding("us_local")
-    spec = binding.checks["take_up_signal"]
+    # The bands the local take-up gate grades (TANF's; SNAP has none since
+    # microcosm#1712 part B) are the shared take-up bands other entries pin,
+    # so the entry's declared bands follow them as theirs do (review of
+    # #2041).
+    spec = _check_binding("us_local").checks["take_up_signal"]
     assert "share_bands" in spec.pinned
     assert "share_bands" not in spec.parameters
-    shared = {US_SNAP_TAKE_UP_OUTPUT_COLUMN: SNAP_TAKE_UP_SHARE_BAND}
-    shared.update(US_TAKE_UP_SHARE_BAND)
     bands = resolve_reference(spec.pinned["share_bands"], tool=None)
     assert bands
     for column, band in bands.items():
-        assert band is shared[column], column
+        assert band is US_TAKE_UP_SHARE_BAND[column], column
 
 
 @pytest.mark.parametrize("scope", WIRED_SCOPES)

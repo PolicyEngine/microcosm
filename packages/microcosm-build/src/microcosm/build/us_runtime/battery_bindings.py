@@ -1428,6 +1428,19 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             parameters=_LOCAL_TAKE_UP_TOLERANCES
             | {"acs_local_aca_returns_relative_tolerance"},
         ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            pinned={
+                **_pins("acs_local_snap_take_up", "_RESIDUAL_RELATIVE_TOLERANCE"),
+                # The receipt's state re-grade runs at the national tolerance.
+                **_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
+            },
+        ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
             check="local_hours_signal",
@@ -1474,8 +1487,8 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 }
             ),
             pinned={
-                # The SNAP and TANF share bands: the shared take-up bands,
-                # which other entries pin too.
+                # The share bands (TANF's): the shared take-up bands, which
+                # other entries pin too.
                 **_pins("acs_local_take_up", "_SHARE_BANDS"),
                 # The donor Head Start share's own band, as the national entry
                 # pins it.

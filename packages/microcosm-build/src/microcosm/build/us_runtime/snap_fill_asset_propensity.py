@@ -68,6 +68,7 @@ __all__ = [
     "SnapFillAssetPropensity",
     "measure_snap_fill_asset_propensity",
     "snap_bbce_no_asset_test_state_fips",
+    "snap_fill_asset_propensity_from_record",
     "us_snap_unit_fill_propensity",
 ]
 
@@ -187,6 +188,100 @@ class SnapFillAssetPropensity:
                 for index, label in enumerate(self.asset_band_labels)
             ],
         }
+
+
+def snap_fill_asset_propensity_from_record(
+    record: Mapping[str, object],
+) -> SnapFillAssetPropensity:
+    """The propensity a :meth:`SnapFillAssetPropensity.record` describes.
+
+    The ACS local lane reads the factors the donor release measured from the
+    record its ``us_snap_state_take_up.json`` holds (``fill_propensity``,
+    microcosm#1712 part B). Every band is rebuilt from the record: its edges,
+    factor, donor households and the two receipt rates. The record does not
+    hold the income bands the measurement standardized within; the module's
+    are assumed, and the factors do not read them.
+
+    Raises:
+        ValueError: If the record is not a mapping, a field is missing or of
+            the wrong type, or the bands do not rise from 0 without a gap to
+            one open top band.
+    """
+    if not isinstance(record, Mapping):
+        raise ValueError("The SNAP fill propensity record is not a mapping.")
+    try:
+        bands = record["bands"]
+        state_fips = tuple(int(state) for state in record["state_fips"])
+        min_households = record["min_households"]
+        neutral_bands = tuple(str(band) for band in record["neutral_bands"])
+        reference_december = record["reference_december"]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"The SNAP fill propensity record is incomplete or malformed: {error!r}."
+        ) from error
+    if (
+        not isinstance(bands, list)
+        or not bands
+        or not all(isinstance(band, Mapping) for band in bands)
+    ):
+        raise ValueError("The SNAP fill propensity record holds no list of bands.")
+    if type(min_households) is not int or not isinstance(reference_december, str):
+        raise ValueError(
+            "The SNAP fill propensity record's min_households or "
+            "reference_december has the wrong type."
+        )
+    try:
+        labels = tuple(str(band["band"]) for band in bands)
+        lowers = [float(band["lower"]) for band in bands]
+        uppers = [band["upper"] for band in bands]
+        factors = tuple(float(band["factor"]) for band in bands)
+        donor_households = tuple(band["donor_households"] for band in bands)
+        observed = tuple(float(band["observed_receipt"]) for band in bands)
+        expected = tuple(float(band["expected_receipt"]) for band in bands)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"A SNAP fill propensity band is incomplete or malformed: {error!r}."
+        ) from error
+    if not all(type(count) is int for count in donor_households):
+        raise ValueError("SNAP fill propensity donor_households must be integers.")
+    if uppers[-1] is not None or any(upper is None for upper in uppers[:-1]):
+        raise ValueError(
+            "SNAP fill propensity bands need one open top band, and only one."
+        )
+    try:
+        closed_uppers = [float(upper) for upper in uppers[:-1]]
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"A SNAP fill propensity band's upper edge is malformed: {error!r}."
+        ) from error
+    edges = (*lowers, math.inf)
+    if (
+        lowers[0] != 0.0
+        or not all(math.isfinite(lower) for lower in lowers)
+        or any(
+            above <= below for below, above in zip(lowers[:-1], lowers[1:], strict=True)
+        )
+        or any(
+            upper != lower
+            for upper, lower in zip(closed_uppers, lowers[1:], strict=True)
+        )
+    ):
+        raise ValueError(
+            "SNAP fill propensity bands must run from 0, rising, with each band "
+            "starting where the one below ends."
+        )
+    return SnapFillAssetPropensity(
+        factors=factors,
+        donor_households=donor_households,
+        observed_receipt=observed,
+        expected_receipt=expected,
+        state_fips=state_fips,
+        min_households=min_households,
+        asset_band_edges=edges,
+        asset_band_labels=labels,
+        reference_december=reference_december,
+        neutral_bands=neutral_bands,
+    )
 
 
 def snap_bbce_no_asset_test_state_fips(

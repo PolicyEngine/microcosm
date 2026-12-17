@@ -676,6 +676,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "grain_equal",
             "family_equal",
             "loss_family_equal",
+            "loss_family_sized",
             *UK_LOCAL_ROW_METADATA_RULES,
         ),
         help="Defaults to the role's doctrine; any other admitted rule is a receipted override.",

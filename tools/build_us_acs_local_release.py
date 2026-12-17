@@ -25,7 +25,8 @@ package; each is separately resumable):
                 stage (microcosm#1021), no passing ACS local income
                 transfer or no passing ACS local SSI disability-criteria
                 stage (microcosm#1022), seed ACS-row SNAP/TANF take-up on
-                the full staging frame (microcosm#1019) and fill the ACS
+                the full staging frame (microcosm#1019; the SNAP draw is a
+                first value, for the SNAP pre-pass below) and fill the ACS
                 rows' discretionary ABAWD exemption (a cap-based
                 upper-bound proxy), housing-assistance receipt, Medicare
                 take-up and Head Start take-up without the engine (native
@@ -34,14 +35,22 @@ package; each is separately resumable):
                 values), assign the
                 ACS rows' SSI and Medicaid take-up after a
                 household-batched engine pre-pass over the drawn rung's
-                ACS households (microcosm#1022; the consumer export
-                applies the recorded assignment), run the
+                ACS households (microcosm#1022), their ACA take-up after
+                one more (microcosm#1720), and their SNAP take-up with the
+                national state stage, per-state recalibrated to the FNS
+                households the donor rows leave, after one more
+                (``--donor-snap-take-up`` gives the donor's liquid-asset
+                factors; microcosm#1712 part B) (the consumer export
+                applies each recorded assignment), run the
                 household-chunked
                 engine pass under the nullable-artifact contract (input-schema
-                projection + reviewed-null fill), add PUMA-ladder population
-                marginals (state + congressional district; with ``age``, the
-                states at the Vintage 2025 totals and each state's districts
-                scaled to match), assign the CD
+                projection + reviewed-null fill), add the population
+                marginals (state and congressional district, and county when
+                ``--geographies`` names it: each state at the sum of its
+                Census Vintage 2025 age groups, with or without ``age``, each
+                district at the sum of its ACS age bands nested in them
+                (microcosm#2036), and each county at the PUMA ladder's share
+                of its state; decision 4 of microcosm#1760), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -259,6 +268,16 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
     ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
 )
+from microcosm.build.us_runtime.acs_local_snap_take_up import (
+    ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE,
+    ACS_LOCAL_SNAP_TAKE_UP_COLUMN,
+    ACS_LOCAL_SNAP_TAKE_UP_ISSUE,
+    ACS_LOCAL_SNAP_TAKE_UP_METHOD,
+    acs_local_snap_take_up_assignment,
+    acs_local_snap_take_up_signal_gate,
+    with_acs_local_snap_take_up,
+    with_recorded_acs_local_snap_take_up,
+)
 from microcosm.build.us_runtime.acs_local_spm_units import (
     ACS_LOCAL_SPM_UNIT_GATE_NAME,
     ACS_LOCAL_SPM_UNIT_ISSUE,
@@ -375,8 +394,17 @@ from microcosm.build.us_runtime.retired_stored_inputs import (
     RETIRED_PART_B_INPUT,
     RETIRED_WIC_INPUT,
 )
+from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+    SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES,
+    SNAP_SATURATION_THRESHOLD,
+    snap_caseload_composition_holdout_payload,
+    snap_caseload_composition_holdout_unavailable,
+)
 from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
+)
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    snap_fill_asset_propensity_from_record,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
@@ -499,9 +527,12 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: The ``--families`` member that binds the Census Vintage 2025 state age
 #: groups (microcosm#1528): single years 0 to 5, then 6 to 11, 12 to 17, 18 to
 #: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
-#: at July 1, 2024. With it, each state's population target becomes the same
-#: estimates' state total and the state's district targets scale with it, so
-#: a state's age groups, its total and its districts all agree.
+#: at July 1, 2024; in ``full`` and ``state_cd`` it also turns on the ACS
+#: district age bands (``FAMILY_OF_CLAUSE``, microcosm#1731). Each state's
+#: population target is the same estimates' state total, and each of its
+#: districts' is the sum of the district's ACS age bands nested in those groups,
+#: with or without the family (decision 4 of microcosm#1760, microcosm#2036),
+#: so a state's age groups, its total and its districts agree.
 AGE_FAMILY = "age"
 #: The ``--families`` member that binds the CMS 2024 Marketplace open
 #: enrollment APTC recipients of each state and DC (microcosm#1994): the
@@ -523,6 +554,10 @@ STATE_AGE_GROUPS_PER_STATE = 15
 #: The ``source`` of the population targets of a run before the compile made
 #: them (microcosm#1528 receipts): the PUMA ladder's 2020 counts.
 LADDER_POPULATION_SOURCE = "US Census Bureau 2020 PUMA population ladder"
+#: What the ``district_source`` of a run between decision 4 of microcosm#1760
+#: and microcosm#2036 says: its district rows were the PUMA ladder's shares of
+#: the state's Census estimate.
+LADDER_DISTRICT_SHARE_SOURCE = "PUMA ladder district share"
 
 #: The kernel's ``l2_basis`` and ``mass_parametrization`` values
 #: (``microcosm.calibrate.L2_BASES`` / ``MASS_PARAMETRIZATIONS``), spelled here
@@ -918,7 +953,10 @@ def _compiled_fiscal_registry(
     Vintage 2025 state age groups (``state_age_band_targets``, microcosm#1528),
     whether or not the mode selects them: they are each state's newest
     estimate, and the population rows' state total is their sum
-    (microcosm#1760). ``facts`` are the feed's facts, which
+    (microcosm#1760). It also holds the ACS district age bands as shares of
+    them (``district_age_band_targets``, microcosm#1731), which the modes
+    ``full`` and ``state_cd`` select with the age clause. ``facts`` are the
+    feed's facts, which
     :func:`state_admin_surface` has already loaded; by default this function
     loads them from ``feed``.
     """
@@ -953,6 +991,7 @@ def _compiled_fiscal_registry(
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
         state_age_band_targets=True,
+        district_age_band_targets=True,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -1024,6 +1063,10 @@ class AdminSurface:
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
 FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
+#: The compiled clauses that ``--families`` turns on with another clause's
+#: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
+#: (microcosm#1731).
+FAMILY_OF_CLAUSE = {"age_cd": AGE_FAMILY}
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1075,8 +1118,9 @@ def state_admin_surface(
 
     ``population_ladder`` is the ladder's populations
     (:func:`population_ladder_input`), with which the compile makes each
-    state's Census total and the ladder's district and county rows as its
-    shares (decision 4 of microcosm#1760). The mode then selects the
+    state's Census total, its districts' rows as the sums of their nested ACS
+    age bands (microcosm#2036), and the ladder's county rows as its shares
+    (decision 4 of microcosm#1760). The mode then selects the
     population clauses of ``geographies`` (:data:`POPULATION_CLAUSES`), and
     the surface keeps those rows apart (``population_specs``).
     """
@@ -1124,7 +1168,10 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (
+            FAMILY_OF_CLAUSE.get(clause_id, clause_id) in families
+            or FAMILY_OF_CLAUSE.get(clause_id, clause_id) not in FAMILY_CLAUSES
+        )
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses
@@ -1389,10 +1436,12 @@ def state_population_receipt(surface: AdminSurface) -> dict:
     """Where a run's state, district and county population levels come from.
 
     The compile's population rows name it (decision 4 of microcosm#1760): each
-    state's total is the newest Census estimate that the feed gives, and its
-    districts and counties are the 2020 PUMA ladder's shares of it. The
-    receipt adds the age surface's receipt (microcosm#1528). A run without
-    the ladder has no population rows, and its receipt names no source.
+    state's total is the newest Census estimate that the feed gives, each of
+    its districts' is the sum of the district's ACS age bands nested in the
+    estimate's age groups (microcosm#2036), and its counties are the 2020
+    PUMA ladder's shares of it. The receipt adds the age surface's receipt
+    (microcosm#1528). A run without the ladder has no population rows, and
+    its receipt names no source.
     """
 
     compiled = (
@@ -1491,6 +1540,93 @@ def acs_local_aca_take_up_targets(
             "ACA stage needs it too."
         )
     return {"target_tables": tables}
+
+
+def acs_local_snap_take_up_targets(
+    feed: str | Path,
+    *,
+    donor_snap_take_up: str | Path | None,
+    compiled: tuple | None = None,
+) -> dict[str, object]:
+    """What the ACS SNAP take-up stage reads (microcosm#1712 part B).
+
+    Two things, both read before the staging frame is loaded:
+
+    - each state's FNS FY2024 average-monthly households, from the registry
+      :func:`acs_local_ssi_medicaid_take_up_targets` compiles (``compiled``),
+      exactly as the fiscal lane's SNAP stage reads them
+      (``_snap_state_target_table``: the ``snap_households`` rows at state
+      level, the rows the release calibrates to);
+    - the liquid-asset propensity the donor release's SNAP stage divided its
+      draws by: the ``fill_propensity`` record of the donor's
+      ``us_snap_state_take_up.json`` (``--donor-snap-take-up``), with the
+      file's name and sha256 for the receipt.
+
+    A feed without the rows, or a file without the record, stops
+    materialize: the ACS rows would keep the engine-free stage's
+    national-rate draw.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+
+    if donor_snap_take_up is None:
+        raise SystemExit(
+            "--donor-snap-take-up is required for materialize "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the ACS rows' SNAP take-up "
+            "divides its draws by the liquid-asset factors the donor release "
+            "measured, from the fill_propensity record of its "
+            "us_snap_state_take_up.json."
+        )
+    registry, _substitutions = (
+        _compiled_fiscal_registry(feed) if compiled is None else compiled
+    )
+    try:
+        table = release_tool._snap_state_target_table(tuple(registry.specs))
+    except RuntimeError as exc:
+        raise SystemExit(
+            "The ledger feed cannot supply the ACS local SNAP take-up counts "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    if table.empty:
+        raise SystemExit(
+            "The ledger feed cannot supply the ACS local SNAP take-up counts "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): it holds no state "
+            f"{release_tool.US_SNAP_HOUSEHOLDS_TARGET_ROLE} rows. The fiscal "
+            "lane's SNAP stage needs them too."
+        )
+    path = Path(donor_snap_take_up)
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            f"Cannot read the donor's SNAP take-up file {path} "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    record = payload.get("fill_propensity") if isinstance(payload, dict) else None
+    if record is None:
+        raise SystemExit(
+            f"{path} holds no fill_propensity record "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): it is not a donor release's "
+            "us_snap_state_take_up.json, or the donor was built before its SNAP "
+            "stage ordered the fill by household liquid assets. The ACS rows' "
+            "SNAP take-up needs the factors that donor measured."
+        )
+    try:
+        propensity = snap_fill_asset_propensity_from_record(record)
+    except ValueError as exc:
+        raise SystemExit(
+            f"{path}'s fill_propensity record cannot be read "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    return {
+        "state_targets": table,
+        "fill_propensity": propensity,
+        "fill_propensity_source": {
+            "name": path.name,
+            "sha256": _sha256(path),
+            "entry": "fill_propensity",
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1764,6 +1900,8 @@ NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 ACS_SSI_MEDICAID_TAKE_UP_FILENAME = "acs_local_ssi_medicaid_take_up.npz"
 #: Likewise the ACS tax units' ACA take-up and plan ratio (microcosm#1720).
 ACS_ACA_TAKE_UP_FILENAME = "acs_local_aca_take_up.npz"
+#: Likewise the ACS SPM units' SNAP take-up (microcosm#1712 part B).
+ACS_SNAP_TAKE_UP_FILENAME = "acs_local_snap_take_up.npz"
 
 
 def _formula_owned_columns(base_frame) -> set[str]:
@@ -3250,9 +3388,11 @@ def population_ladder_input(
 ):
     """The compile's ladder input: the district populations, and the county ones.
 
-    The compile divides each state's Census total by them (decision 4 of
-    microcosm#1760). A run with ``county`` in ``geographies`` passes its
-    county populations on ``county_column``.
+    The compile holds the ladder's districts to the current plan, and divides
+    each state's Census total among its counties by their ladder populations
+    (decision 4 of microcosm#1760); its district rows are the sums of the
+    districts' ACS age bands (microcosm#2036). A run with ``county`` in
+    ``geographies`` passes its county populations on ``county_column``.
     """
 
     from microcosm.build.us_runtime.target_nesting import LadderPopulations
@@ -4560,7 +4700,8 @@ def _acs_engine_values(
 
     import build_us_fiscal_refresh_release as release_tool
 
-    helper = getattr(release_tool, _TAKE_UP_ENGINE_FUNCTIONS[variable][0])
+    run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
+    helper = getattr(release_tool, run.loop)
     started = time.time()
     _prepass_view_contract(view, summary_path=summary_path)
     # The view holds the donor households or the ACS households, never the
@@ -4574,37 +4715,85 @@ def _acs_engine_values(
         view,
         maximum_microsim_batch_size=hh_chunk,
         refuse_population_aggregates=True,
+        **run.options,
     )
     gc.collect()
     log(
-        f"Engine pre-pass {variable}: {len(values):,} persons "
+        f"Engine pre-pass {variable}: {len(values):,} {run.noun} "
         f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
     )
     return values
 
 
-#: The take-up step's engine runs, by the variable they compute: the national
-#: release tool's batch loop over a whole view, its per-batch function (which
-#: returns the batch's person IDs and their values), the name of its pass in
-#: refusals, and the dtype of its values.
+class _TakeUpEngineFunction:
+    """One take-up engine run of the national release tool.
+
+    ``loop`` is its batch loop over a whole view and ``batch`` its per-batch
+    function, which returns the batch's ids and their values; ``pass_name``
+    names the pass in refusals; ``dtype`` is the values' dtype. The values
+    are for each row of ``entity``: each person, or each SPM unit for the
+    SNAP month share (microcosm#1712 part B), in the view's order of that
+    table. ``options`` are the keyword arguments both functions take. (A
+    plain class: the tests load this tool by path without registering it in
+    ``sys.modules``, where ``dataclasses`` looks up annotations.)
+    """
+
+    _NOUNS = {"person": "persons", "spm_unit": "SPM units"}
+
+    def __init__(
+        self,
+        loop: str,
+        batch: str,
+        pass_name: str,
+        dtype,
+        *,
+        entity: str = "person",
+        options: Mapping[str, object] | None = None,
+    ) -> None:
+        if entity not in self._NOUNS:
+            raise ValueError(f"A take-up engine run has no entity {entity!r}.")
+        self.loop = loop
+        self.batch = batch
+        self.pass_name = pass_name
+        self.dtype = dtype
+        self.entity = entity
+        self.id_column = f"{entity}_id"
+        self.noun = self._NOUNS[entity]
+        self.options = MappingProxyType(dict(options or {}))
+
+
+#: The take-up steps' engine runs, by the variable they compute.
 _TAKE_UP_ENGINE_FUNCTIONS = {
-    "uncapped_ssi": (
+    "uncapped_ssi": _TakeUpEngineFunction(
         "_ssi_person_uncapped_amount",
         "_december_ssi_batch",
         "_DECEMBER_SSI_PASS",
         np.float64,
     ),
-    "is_medicaid_eligible": (
+    "is_medicaid_eligible": _TakeUpEngineFunction(
         "_medicaid_person_eligibility",
         "_medicaid_eligibility_batch",
         "_MEDICAID_ELIGIBILITY_PASS",
         np.bool_,
+    ),
+    # microcosm#1712 part B: each SPM unit's share of 2024's twelve months
+    # with a positive snap_if_takes_up, the national SNAP stage's basis
+    # (microcosm#1713).
+    ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE: _TakeUpEngineFunction(
+        "_snap_spm_unit_eligibility",
+        "_snap_eligibility_batch",
+        "_SNAP_ELIGIBILITY_PASS",
+        np.float64,
+        entity="spm_unit",
+        options={"benefit_month_share": True},
     ),
 }
 
 #: The directory in the checkpoint directory that holds the take-up step's
 #: batch files while its pooled runs read them.
 TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
+#: Likewise for the SNAP take-up step's runs (microcosm#1712 part B).
+SNAP_TAKE_UP_BATCH_DIRECTORY = "snap_take_up_batches"
 
 
 class _WrittenTakeUpView:
@@ -4626,12 +4815,30 @@ class _WrittenTakeUpView:
         columns: dict[str, tuple[tuple[str, str], ...]],
         batches: tuple[np.ndarray, ...],
         batch_person_positions: tuple[np.ndarray, ...],
+        spm_unit_ids: np.ndarray,
+        batch_spm_unit_positions: tuple[np.ndarray, ...],
     ) -> None:
         self.person_ids = person_ids
         self.household_ids = household_ids
         self.columns = columns
         self.batches = batches
         self.batch_person_positions = batch_person_positions
+        self.spm_unit_ids = spm_unit_ids
+        self.batch_spm_unit_positions = batch_spm_unit_positions
+
+    def ids(self, entity: str) -> np.ndarray:
+        """The view's ids of ``entity`` (``person`` or ``spm_unit``)."""
+
+        return self.person_ids if entity == "person" else self.spm_unit_ids
+
+    def batch_positions(self, entity: str) -> tuple[np.ndarray, ...]:
+        """Each batch's rows of ``entity``, as positions in the view."""
+
+        return (
+            self.batch_person_positions
+            if entity == "person"
+            else self.batch_spm_unit_positions
+        )
 
     @staticmethod
     def columns_of(view) -> dict[str, tuple[tuple[str, str], ...]]:
@@ -4651,6 +4858,9 @@ class _WrittenTakeUpView:
             and np.array_equal(
                 self.household_ids, view.table("household")["household_id"].to_numpy()
             )
+            and np.array_equal(
+                self.spm_unit_ids, view.table("spm_unit")["spm_unit_id"].to_numpy()
+            )
             and self.columns == self.columns_of(view)
             and len(self.batches) == len(batches)
             and all(
@@ -4661,11 +4871,13 @@ class _WrittenTakeUpView:
 
 
 class _TakeUpEngineRuns:
-    """The engine runs of the SSI and Medicaid take-up step (tracker task 2.5 · 2).
+    """The engine runs of a take-up step (tracker task 2.5 · 2): the SSI and
+    Medicaid step's, and the SNAP step's (microcosm#1712 part B).
 
-    ``values(view, variable=...)`` is what the step's two engine callables
-    call. Each call prepares the view in place, as a serial run does, and
-    computes ``variable`` for each of its persons:
+    ``values(view, variable=...)`` is what a step's engine callables call.
+    Each call prepares the view in place, as a serial run does, and computes
+    ``variable`` for each of its persons, or for each of its SPM units for
+    the SNAP month share (:data:`_TAKE_UP_ENGINE_FUNCTIONS`):
 
     - with no ``workers`` plan (as in tests of the step), the national release
       tool's batch loop runs in this process (:func:`_acs_engine_values`);
@@ -4680,7 +4892,7 @@ class _TakeUpEngineRuns:
       Medicaid run reuses the files its view's SSI run wrote, and its jobs
       carry each batch's SSI take-up cells as the view holds them now. The
       batches run in the shared worker pool; their values are placed by
-      person, as the batch loop places them.
+      person, or by SPM unit, as the batch loop places them.
 
     A context manager: entering it removes batch files an earlier run left in
     ``batch_directory``, and leaving it removes this run's, also when the step
@@ -4734,7 +4946,8 @@ class _TakeUpEngineRuns:
         self._written = None
 
     def values(self, view, *, variable: str) -> np.ndarray:
-        """``variable`` for each of ``view``'s persons, in its person order."""
+        """``variable`` for each of ``view``'s persons, in its person order, or
+        for each of its SPM units, in its SPM-unit order."""
 
         if self._workers is None:
             return _acs_engine_values(
@@ -4751,7 +4964,7 @@ class _TakeUpEngineRuns:
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
-        loop_name, _batch_name, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
+        run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         _prepass_view_contract(view, summary_path=self._summary_path)
         work = f"Engine pre-pass {variable}"
         plan = plan_local_take_up_workers(
@@ -4766,13 +4979,17 @@ class _TakeUpEngineRuns:
             "persons": int(view.n("person")),
             "plan": plan.record(),
         }
+        if run.entity != "person":
+            record["entity"] = run.entity
+            record[f"{run.entity}s"] = int(view.n(run.entity))
         if plan.serial:
             # The same calls as a run without a plan, after the same
             # preparation (which leaves a prepared view as it is).
-            values = getattr(release_tool, loop_name)(
+            values = getattr(release_tool, run.loop)(
                 view,
                 maximum_microsim_batch_size=self._hh_chunk,
                 refuse_population_aggregates=True,
+                **run.options,
             )
             gc.collect()
         else:
@@ -4780,7 +4997,7 @@ class _TakeUpEngineRuns:
                 view,
                 self._hh_chunk,
                 refuse_population_aggregates=True,
-                work=getattr(release_tool, pass_name),
+                work=getattr(release_tool, run.pass_name),
             )
             values = self._values_in_pool(
                 view, variable, plan, batch_plan, work=work, record=record
@@ -4788,7 +5005,7 @@ class _TakeUpEngineRuns:
         record["wall_s"] = round(time.time() - started, 1)
         self.records.append(record)
         log(
-            f"{work}: {len(values):,} persons "
+            f"{work}: {len(values):,} {run.noun} "
             f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
         )
         return values
@@ -4804,23 +5021,36 @@ class _TakeUpEngineRuns:
         self._remove_files()
         person_ids = view.table("person")["person_id"].to_numpy().copy()
         household_ids = view.table("household")["household_id"].to_numpy().copy()
+        spm_unit_ids = view.table("spm_unit")["spm_unit_id"].to_numpy().copy()
         person_positions = pd.Series(
             np.arange(len(person_ids), dtype=np.int64), index=person_ids
         )
+        spm_unit_positions = pd.Series(
+            np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
+        )
         batch_person_positions: list[np.ndarray] = []
+        batch_spm_unit_positions: list[np.ndarray] = []
+
+        def batch_positions(batch_frame, entity, positions_in_view) -> np.ndarray:
+            positions = positions_in_view.reindex(
+                batch_frame.table(entity)[f"{entity}_id"].to_numpy()
+            ).to_numpy()
+            if np.isnan(positions).any():
+                raise RuntimeError(
+                    f"A take-up engine batch holds {entity}_id values not "
+                    f"present in its view's {entity} table."
+                )
+            return positions.astype(np.int64)
 
         def chunks():
             for batch_index, household_positions in enumerate(batches):
                 batch_frame = select_households_by_position(view, household_positions)
-                positions = person_positions.reindex(
-                    batch_frame.table("person")["person_id"].to_numpy()
-                ).to_numpy()
-                if np.isnan(positions).any():
-                    raise RuntimeError(
-                        "A take-up engine batch holds person_id values not "
-                        "present in its view's person table."
-                    )
-                batch_person_positions.append(positions.astype(np.int64))
+                batch_person_positions.append(
+                    batch_positions(batch_frame, "person", person_positions)
+                )
+                batch_spm_unit_positions.append(
+                    batch_positions(batch_frame, "spm_unit", spm_unit_positions)
+                )
                 yield LocalMaterializeChunk(
                     chunk_index=batch_index,
                     low=int(household_positions[0]),
@@ -4835,6 +5065,8 @@ class _TakeUpEngineRuns:
             columns=_WrittenTakeUpView.columns_of(view),
             batches=tuple(np.array(batch, copy=True) for batch in batches),
             batch_person_positions=tuple(batch_person_positions),
+            spm_unit_ids=spm_unit_ids,
+            batch_spm_unit_positions=tuple(batch_spm_unit_positions),
         )
         log(
             f"take-up engine pre-pass: wrote {len(self._files)} batch file(s) of "
@@ -4880,9 +5112,9 @@ class _TakeUpEngineRuns:
                 )
             )
         del person
-        values = np.zeros(
-            len(written.person_ids), dtype=_TAKE_UP_ENGINE_FUNCTIONS[variable][3]
-        )
+        run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
+        ids = written.ids(run.entity)
+        values = np.zeros(len(ids), dtype=run.dtype)
         settings = plan.pool_settings(batches=n_batches)
         batch_stats: list[dict[str, object]] = []
         with WorkerPool(
@@ -4912,26 +5144,29 @@ class _TakeUpEngineRuns:
                     # as the serial loop raises it, so the step ends with its
                     # own message.
                     raise ValueError(result.refusal)
-                positions = written.batch_person_positions[result.batch_index]
-                if not np.array_equal(
-                    result.person_ids, written.person_ids[positions]
-                ) or len(result.values) != len(positions):
+                positions = written.batch_positions(run.entity)[result.batch_index]
+                if not np.array_equal(result.ids, ids[positions]) or len(
+                    result.values
+                ) != len(positions):
                     raise RuntimeError(
                         f"{work} batch {result.batch_index + 1}/{n_batches} "
-                        "returned values for other persons than its view's."
+                        f"returned values for other {run.noun} than its view's."
                     )
                 values[positions] = result.values
-                batch_stats.append(
-                    {
-                        "batch": result.batch_index + 1,
-                        "of": n_batches,
-                        "persons": len(positions),
-                        "wall_s": round(result.wall_seconds, 1),
-                        "worker_pid": result.worker_pid,
-                        "worker_footprint_gb": _gigabytes(result.footprint_bytes),
-                        "worker_peak_gb": _gigabytes(result.peak_footprint_bytes),
-                    }
+                stat: dict[str, object] = {
+                    "batch": result.batch_index + 1,
+                    "of": n_batches,
+                    "persons": len(written.batch_person_positions[result.batch_index]),
+                }
+                if run.entity != "person":
+                    stat[f"{run.entity}s"] = len(positions)
+                stat.update(
+                    wall_s=round(result.wall_seconds, 1),
+                    worker_pid=result.worker_pid,
+                    worker_footprint_gb=_gigabytes(result.footprint_bytes),
+                    worker_peak_gb=_gigabytes(result.peak_footprint_bytes),
                 )
+                batch_stats.append(stat)
                 del result
             report = pool.report()
         collect_pass_garbage()
@@ -4978,14 +5213,15 @@ class _TakeUpEngineWorker:
             worker_setup(release_tool)
         self._release_tool = release_tool
         self._batches = MaterializeChunkFiles(files)
-        self._function_name = _TAKE_UP_ENGINE_FUNCTIONS[variable][1]
+        self._run = _TAKE_UP_ENGINE_FUNCTIONS[variable]
         self._refuse = refuse_population_aggregates
 
     def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
         """Read batch ``job.batch_index``'s file, and only it, set the SSI
         take-up cells the job carries, and compute the run's variable with
         the national release tool's per-batch function; the result carries
-        the person IDs that function returns with its values.
+        the person IDs (for the SNAP month share, the SPM unit IDs) that
+        function returns with its values.
 
         A ``ValueError`` from the engine (a refusal, such as an engine that
         computed a population-wide sum) comes back as the result's
@@ -5001,7 +5237,7 @@ class _TakeUpEngineWorker:
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
-        function = getattr(self._release_tool, self._function_name)
+        function = getattr(self._release_tool, self._run.batch)
         values = None
         refusal = None
         with FootprintPeakSampler() as footprint, automatic_gc_suspended():
@@ -5015,24 +5251,25 @@ class _TakeUpEngineWorker:
                         f"{len(person)} person(s)."
                     )
                 person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
-            person_ids = person["person_id"].to_numpy().copy()
+            ids = frame.table(self._run.entity)[self._run.id_column].to_numpy().copy()
             try:
-                batch_person_ids, batch_values = function(
+                batch_ids, batch_values = function(
                     frame,
                     refuse_population_aggregates=self._refuse,
                     batch=job.batch_index + 1,
                     batches=job.batches,
+                    **self._run.options,
                 )
             except ValueError as error:
                 refusal = str(error)
             else:
-                person_ids = np.asarray(batch_person_ids).copy()
+                ids = np.asarray(batch_ids).copy()
                 values = np.asarray(batch_values)
             del frame, person
         collect_batch_garbage()
         return LocalTakeUpBatchResult(
             batch_index=job.batch_index,
-            person_ids=person_ids,
+            ids=ids,
             values=values,
             wall_seconds=time.time() - started,
             worker_pid=os.getpid(),
@@ -5503,6 +5740,182 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _with_local_snap_take_up(
+    frame,
+    *,
+    seed: int,
+    targets: dict,
+    summary_path: Path,
+    hh_chunk: int,
+    workers: LocalMaterializeWorkerPlan | None = None,
+    batch_directory: Path | None = None,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+):
+    """Assign and gate the ACS SPM units' SNAP take-up (microcosm#1712 part B).
+
+    Runs the national ``snap_state_take_up`` stage on the ACS rows
+    (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`):
+    reporters anchor, the others draw at the state's rate, ordered by the
+    donor's liquid-asset factors, and are count-calibrated to what the donor
+    rows leave of each state's FNS households on the pooled weights. Each
+    SPM unit counts by its share of 2024's months with a positive
+    ``snap_if_takes_up``, from two engine pre-passes: over the donor
+    households, then over the ACS households. It runs after the other
+    take-up stages, so the pre-pass reads the take-up they assigned, and
+    before materialize's engine pass, so the SNAP targets materialize on the
+    assignment. A failed gate stops the stage before the hours of
+    materialization.
+
+    It owns the final value of ``takes_up_snap_if_eligible`` on ACS rows:
+    the engine-free stage's national-rate draw only fills the column for the
+    pre-pass. ``workers``, ``batch_directory`` and ``worker_setup`` run the
+    pre-passes as the SSI/Medicaid step runs its own
+    (:func:`_with_local_ssi_medicaid_take_up`).
+    """
+
+    started = time.time()
+    with _TakeUpEngineRuns(
+        summary_path=summary_path,
+        hh_chunk=hh_chunk,
+        workers=workers,
+        batch_directory=batch_directory,
+        worker_setup=worker_setup,
+    ) as engine:
+        try:
+            frame, receipt = with_acs_local_snap_take_up(
+                frame,
+                seed=seed,
+                state_targets=targets["state_targets"],
+                benefit_month_share=lambda view: engine.values(
+                    view, variable=ACS_LOCAL_SNAP_MONTH_SHARE_VARIABLE
+                ),
+                fill_propensity=targets["fill_propensity"],
+                fill_propensity_source=targets["fill_propensity_source"],
+            )
+        except ValueError as exc:
+            raise SystemExit(
+                "ACS local SNAP take-up stage failed "
+                f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+            ) from exc
+    receipt["engine_prepass"].update(
+        stage_wall_s=round(time.time() - started, 1),
+        hh_chunk=hh_chunk,
+        peak_rss_gb=round(rss(), 2),
+    )
+    if workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = engine.records
+    gate = shadow_gate(
+        "us_local_snap_take_up_materialize",
+        lambda: acs_local_snap_take_up_signal_gate(frame, receipt=receipt),
+        lambda: EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
+    )
+    receipt["gate"] = {
+        "name": gate.name,
+        "passed": gate.passed,
+        "failures": list(gate.failures),
+    }
+    if not gate.passed:
+        raise SystemExit(
+            "ACS local SNAP take-up gate failed: " + "; ".join(gate.failures)
+        )
+    national = receipt["national"]
+    moved = receipt["engine_free_draw"]
+    log(
+        f"ACS take-up {ACS_LOCAL_SNAP_TAKE_UP_COLUMN}: "
+        f"{national['assigned_households']:,.0f} average-month households for "
+        f"a residual of {national['residual_target']:,.0f}; "
+        f"{moved['acs_units_changed']:,} ACS SPM unit(s) moved from the "
+        "engine-free draw, and the weighted share of ACS SPM units taking up "
+        f"went from {moved['weighted_take_up_share_before']:.3f} to "
+        f"{moved['weighted_take_up_share_after']:.3f}"
+    )
+    return frame, receipt
+
+
+def _write_snap_take_up(frame, path: Path) -> str:
+    """Record the ACS SPM units' SNAP take-up; return the file sha256."""
+
+    assignment = acs_local_snap_take_up_assignment(frame)
+    spm_unit_ids = assignment["spm_unit_id"].to_numpy()
+    if spm_unit_ids.dtype == object:
+        spm_unit_ids = spm_unit_ids.astype(str)
+    with Path(path).open("wb") as handle:
+        np.savez(
+            handle,
+            spm_unit_id=spm_unit_ids,
+            **{
+                ACS_LOCAL_SNAP_TAKE_UP_COLUMN: assignment[
+                    ACS_LOCAL_SNAP_TAKE_UP_COLUMN
+                ].to_numpy(dtype=bool)
+            },
+        )
+    return _sha256(path)
+
+
+def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
+    """The ACS SNAP take-up materialize assigned, or refuse.
+
+    Returns the run-identity receipt and the recorded assignment file. A
+    checkpoint without a passing receipt, or whose file is missing or
+    changed, was materialized with the ACS rows' SNAP take-up at the
+    engine-free stage's national-rate draw, or cannot prove what it
+    calibrated against.
+    """
+
+    receipt = identity.get("acs_local_snap_take_up")
+    recorded = receipt.get("assignment_file") if isinstance(receipt, dict) else None
+    gate = receipt.get("gate") if isinstance(receipt, dict) else None
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("issue") != ACS_LOCAL_SNAP_TAKE_UP_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SNAP_TAKE_UP_METHOD
+        or type(receipt.get("seed")) is not int
+        or not isinstance(receipt.get("assigned_sha256"), str)
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+        or not isinstance(recorded, dict)
+        or recorded.get("name") != ACS_SNAP_TAKE_UP_FILENAME
+        or not isinstance(recorded.get("sha256"), str)
+    ):
+        raise SystemExit(
+            "run_identity.json records no passing ACS local SNAP take-up "
+            f"assignment ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the checkpoint was "
+            "materialized with the ACS rows' SNAP take-up at the engine-free "
+            "national-rate draw. Re-run --stage materialize."
+        )
+    path = Path(checkpoint_dir) / ACS_SNAP_TAKE_UP_FILENAME
+    if not path.is_file() or _sha256(path) != recorded["sha256"]:
+        raise SystemExit(
+            f"The recorded ACS SNAP take-up assignment {path} is missing or "
+            f"changed since materialize ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}). Re-run "
+            "--stage materialize."
+        )
+    return receipt, path
+
+
+def _with_recorded_snap_take_up(frame, receipt: dict, path: Path):
+    """Apply the recorded ACS SNAP take-up; refuse a mismatch.
+
+    The frame holds the engine-free stage's draw on ACS rows until then,
+    re-derived from its recorded seed; this replaces it with the assignment
+    materialize calibrated against.
+    """
+
+    columns = ("spm_unit_id", ACS_LOCAL_SNAP_TAKE_UP_COLUMN)
+    try:
+        with np.load(path, allow_pickle=False) as recorded:
+            table = pd.DataFrame({column: recorded[column] for column in columns})
+        return with_recorded_acs_local_snap_take_up(
+            frame, table, assigned_sha256=receipt["assigned_sha256"]
+        )
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "The consumer export cannot reproduce the ACS SNAP take-up "
+            f"materialize calibrated against ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): "
+            f"{exc} Re-run --stage materialize against this staging file."
+        ) from exc
+
+
 def _cd_holdout_fraction(args) -> float:
     """The CD holdout fraction this run draws (0 when there is no CD surface)."""
 
@@ -5520,8 +5933,9 @@ def _attach_pro_rata_populations(targets: list[dict], cd_populations: dict) -> N
     """Give each district SOI target its district and state populations.
 
     The pro-rata baseline allocates the state parent by these; both come
-    from the PUMA ladder's 119th-plan district overlap populations, so a
-    state's district shares sum to one. The shared
+    from the compiled district population rows, each district's ACS age bands
+    nested in its state's Census age groups (microcosm#2036), so a state's
+    district shares sum to one. The shared
     :func:`microcosm.build.target_holdouts.attach_population_shares` reads the
     district hold-out's declared fields (microcosm#1728).
     """
@@ -5552,7 +5966,7 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
     if unpopulated:
         raise SystemExit(
             f"{len(unpopulated)} district SOI target(s) have no positive "
-            "ladder district or state population for the pro-rata "
+            "compiled district or state population for the pro-rata "
             f"baseline (e.g. {unpopulated[:3]}); refusing before the solve."
         )
 
@@ -5613,7 +6027,8 @@ def do_materialize(args) -> None:
         else None
     )
     # microcosm#1760, decision 4: the compile makes the population rows, each
-    # state's Census total with the ladder's district and county shares.
+    # state's Census total with its districts' ACS age band totals
+    # (microcosm#2036) and the ladder's county shares.
     population_ladder = population_ladder_input(
         args.ladder,
         geographies,
@@ -5673,6 +6088,13 @@ def do_materialize(args) -> None:
         args.feed, compiled=compiled
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
+    # microcosm#1712 part B: and the FNS state households the ACS SNAP
+    # take-up stage scales, with the donor's liquid-asset factors.
+    snap_targets = acs_local_snap_take_up_targets(
+        args.feed,
+        compiled=compiled,
+        donor_snap_take_up=getattr(args, "donor_snap_take_up", None),
+    )
     del compiled
     # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
     # before anything is hashed or loaded.
@@ -5728,6 +6150,28 @@ def do_materialize(args) -> None:
         "name": ACS_ACA_TAKE_UP_FILENAME,
         "sha256": _write_aca_take_up(
             frame, args.checkpoint_dir / ACS_ACA_TAKE_UP_FILENAME
+        ),
+    }
+    gc.collect()
+    # microcosm#1712 part B: assign the ACS SPM units' SNAP take-up with the
+    # national state stage, after its own engine pre-passes. It comes last
+    # of the take-up stages, so the pre-passes read the SSI, Medicaid and
+    # ACA take-up assigned above (SNAP's income counts SSI), and it owns the
+    # final value on ACS rows. Recorded for calibrate and the export.
+    frame, snap = _with_local_snap_take_up(
+        frame,
+        seed=args.seed,
+        targets=snap_targets,
+        summary_path=summary_path,
+        hh_chunk=args.hh_chunk,
+        workers=materialize_workers,
+        batch_directory=args.checkpoint_dir / SNAP_TAKE_UP_BATCH_DIRECTORY,
+    )
+    del snap_targets
+    snap["assignment_file"] = {
+        "name": ACS_SNAP_TAKE_UP_FILENAME,
+        "sha256": _write_snap_take_up(
+            frame, args.checkpoint_dir / ACS_SNAP_TAKE_UP_FILENAME
         ),
     }
     gc.collect()
@@ -5794,9 +6238,12 @@ def do_materialize(args) -> None:
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
     county_surface.attach_county_populations(admin_roles, populations, args)
 
+    scored_only = None
     if args.soi_mode == SOI_MODE_STATE_CD:
         _attach_pro_rata_populations(admin_roles, populations["cd"])
         _require_pro_rata_populations(admin_roles)
+        # microcosm#1731: before the draw, which then never sees these rows.
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     pop_roles, pop_matrix, pop_dropped = population_targets(
         frame,
         populations,
@@ -5826,6 +6273,11 @@ def do_materialize(args) -> None:
         f"CD holdout: {holdout['held_units']}/{holdout['eligible_units']} units, "
         f"{holdout['held_targets']} district targets held out of calibration"
     )
+    if scored_only is not None:
+        log(
+            f"CD scored-only: {scored_only['scored_only_targets']} district "
+            f"targets in {scored_only['scored_only_units']} units never train"
+        )
     matrix = sparse.vstack([admin_matrix, pop_matrix], format="csr")
     del admin_matrix, pop_matrix
     struct = extract_struct_tables(
@@ -5878,11 +6330,13 @@ def do_materialize(args) -> None:
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
                 "cd_holdout": holdout_identity,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "acs_local_take_up": take_up,
                 "acs_local_ssi_medicaid_take_up": ssi_medicaid,
                 "acs_local_aca_take_up": aca,
+                "acs_local_snap_take_up": snap,
             },
             indent=2,
         )
@@ -5904,6 +6358,7 @@ def do_materialize(args) -> None:
                 "target_levels_left_out": surface.levels_left_out,
                 "state_population": state_population,
                 "cd_holdout": holdout,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "materialize_peak_rss_gb": round(rss(), 3),
@@ -5930,6 +6385,18 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    # microcosm#1731: older code gave no scored-only roles, so its district
+    # rows of those measures would train.
+    if (
+        identity.get("soi_mode") == SOI_MODE_STATE_CD
+        and "cd_scored_only" not in identity
+    ):
+        raise SystemExit(
+            "The run identity is a state_cd materialization without "
+            "cd_scored_only: it was materialized before the scored-only "
+            "district measures (microcosm#1731), so its district rows of those "
+            "measures would train. Re-run --stage materialize."
+        )
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -5940,6 +6407,13 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         )
     return identity
 
+
+#: The QA stage's two SNAP reports (microcosm#1712): #1714's held-out
+#: caseload composition at the release's weights, and the calibration's state
+#: SNAP rows, target against fitted. Informational, never graded.
+QA_SNAP_COMPOSITION_FILENAME = "us_snap_caseload_composition_holdout.json"
+QA_SNAP_STATE_FIT_FILENAME = "us_snap_state_fit.json"
+QA_SNAP_REPORT_FILENAMES = (QA_SNAP_COMPOSITION_FILENAME, QA_SNAP_STATE_FIT_FILENAME)
 
 #: Outputs of the calibrate stage that describe one materialization; a new
 #: materialize removes them so none can outlive the surface it described.
@@ -5952,6 +6426,7 @@ CALIBRATION_OUTPUT_FILENAMES = (
     "consumer_export.json",
     "consumer_reviewed_null_fills.json",
     "spine_qa.json",
+    *QA_SNAP_REPORT_FILENAMES,
 )
 
 
@@ -6631,15 +7106,16 @@ def calibration_evidence(
 ) -> dict:
     """The sparse-surface evidence the calibration summary adds.
 
-    The CD holdout scored against the pro-rata baseline; ESS over rows and
-    distinct households with household-weight share by spine, and what the
-    weights do to each district (``weight_origin``); and the fit of every
-    target row by family, level and role (``fit_by_family_level_role``), at
-    the design and the calibrated weights. All of it is report-only. With the
-    checkpoint directory and run identity, a county run also scores its
-    held-out ACS validation families (microcosm#922), which never reach the
-    loss. ``county_target_loss_cap`` is the cap the county evidence is scored
-    at when the county rows have a cap of their own; ``None`` scores it at
+    The CD holdout and the scored-only district targets (microcosm#1731),
+    each scored against the pro-rata baseline; ESS over rows and distinct
+    households with household-weight share by spine, and what the weights do
+    to each district (``weight_origin``); and the fit of every target row by
+    family, level and role (``fit_by_family_level_role``), at the design and
+    the calibrated weights. All of it is report-only. With the checkpoint
+    directory and run identity, a county run also scores its held-out ACS
+    validation families (microcosm#922), which never reach the loss.
+    ``county_target_loss_cap`` is the cap the county evidence is scored at
+    when the county rows have a cap of their own; ``None`` scores it at
     ``target_loss_cap``.
     """
 
@@ -6648,6 +7124,7 @@ def calibration_evidence(
     return {
         "n_targets_on_surface": len(roles),
         "n_holdout_targets": len(cd_surface.holdout_rows(roles)),
+        "n_scored_only_targets": len(cd_surface.scored_only_rows(roles)),
         "checkpoint_matrix": {
             "format": "csr_float32",
             "shape": [int(x) for x in matrix.shape],
@@ -6673,6 +7150,14 @@ def calibration_evidence(
             final_weights=weights,
             cap=target_loss_cap,
         ),
+        "cd_scored_only": cd_surface.score_cd_scored_only(
+            roles,
+            matrix,
+            design_weights=design_weights,
+            final_weights=weights,
+            cap=target_loss_cap,
+            receipt=(identity or {}).get("cd_scored_only"),
+        ),
         **county_surface.calibration_evidence(
             frame,
             roles,
@@ -6688,6 +7173,35 @@ def calibration_evidence(
     }
 
 
+def checkpoint_families(args) -> str:
+    """The ``--families`` the checkpoint was materialized with, for calibrate's records.
+
+    ``materialize_rss.json`` lists them, and package's refresh recipe reads
+    the same list. The records keep the comma-joined string ``--families``
+    takes, so a run that passes one flag at every stage records the bytes it
+    did before (microcosm#2055). A receipt that names no families gives this
+    run's ``--families``: the receipt has named them since microcosm#528 and
+    calibrate refuses a checkpoint from before microcosm#1720, so only a
+    checkpoint without its receipt takes the flag. A run whose ``--families``
+    differs is told so, not refused: an omitted flag and a typed default
+    look alike.
+    """
+
+    recorded = _load_json(Path(args.checkpoint_dir) / "materialize_rss.json").get(
+        "families"
+    )
+    if recorded is None:
+        return args.families
+    families = recorded if isinstance(recorded, str) else ",".join(recorded)
+    if families != args.families:
+        log(
+            f"calibrate: the checkpoint was materialized with --families "
+            f"{families}; the records name those, not this run's --families "
+            f"{args.families} (microcosm#2055)."
+        )
+    return families
+
+
 @_local_gate_stage("calibrate")
 def do_calibrate(args) -> None:
     # The checkout's code identity as this stage starts, before it loads or
@@ -6697,6 +7211,9 @@ def do_calibrate(args) -> None:
     from microcosm.calibrate import write_calibration_diagnostics
 
     identity = _verify_run_identity(args)
+    # microcosm#2055: the records name the checkpoint's families, read before
+    # anything is solved.
+    families = checkpoint_families(args)
     # Refuse a pre-#1019 checkpoint before hours of solving, not at export.
     _recorded_take_up(identity)
     # Likewise a checkpoint materialized from a pre-#1020, pre-#1021 or
@@ -6718,6 +7235,8 @@ def do_calibrate(args) -> None:
     _recorded_ssi_medicaid_take_up(identity, args.checkpoint_dir)
     # microcosm#1720: likewise the recorded ACS ACA take-up and plan ratio.
     _recorded_aca_take_up(identity, args.checkpoint_dir)
+    # microcosm#1712 part B: and the recorded ACS SNAP take-up.
+    _recorded_snap_take_up(identity, args.checkpoint_dir)
     _apply_county_solver_profile(args, identity=identity)
     frame, design_weights, registry, roles, matrix = load_checkpoint_surface(
         args.checkpoint_dir, identity
@@ -6741,7 +7260,8 @@ def do_calibrate(args) -> None:
     )
     log(
         f"calibrate: households={n_households}, targets={len(target_set)} "
-        f"trained + {len(roles) - len(target_set)} held out, "
+        f"trained + {len(cd_surface.holdout_rows(roles))} held out + "
+        f"{len(cd_surface.scored_only_rows(roles))} scored only, "
         f"nnz={matrix.nnz:,}, design_total={design_weights.sum():,.0f}"
     )
     log(
@@ -6906,7 +7426,7 @@ def do_calibrate(args) -> None:
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -6972,13 +7492,14 @@ def do_calibrate(args) -> None:
     )
 
     holdout = summary["cd_holdout"]
+    scored_only = summary.get("cd_scored_only") or {}
     outcome = write_calibration_diagnostics(
         result,
         args.checkpoint_dir / "calibration_diagnostics.json",
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -7029,6 +7550,14 @@ def do_calibrate(args) -> None:
             f"{holdout['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
             "abs rel error"
             if holdout.get("n_targets")
+            else ""
+        )
+        + (
+            f"; CD scored-only {scored_only['n_targets']} targets: calibrated "
+            f"{scored_only['calibrated']['mean_abs_rel_error']:.2%} vs pro-rata "
+            f"{scored_only['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
+            "abs rel error"
+            if scored_only.get("n_targets")
             else ""
         )
     )
@@ -7848,6 +8377,7 @@ def _write_calibrated_artifact(
         identity, args.checkpoint_dir
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
+    snap, snap_path = _recorded_snap_take_up(identity, args.checkpoint_dir)
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
@@ -7879,6 +8409,9 @@ def _write_calibrated_artifact(
         )
         # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
         frame = _with_recorded_aca_take_up(frame, aca, aca_path)
+        # microcosm#1712 part B: and the ACS SNAP take-up, which replaces the
+        # engine-free draw re-derived above on ACS rows.
+        frame = _with_recorded_snap_take_up(frame, snap, snap_path)
         # microcosm#922: re-apply the county support moves materialize
         # recorded, so the published file carries the county codes
         # calibration saw.
@@ -7972,6 +8505,10 @@ def _write_calibrated_artifact(
                 "acs_local_aca_take_up": {
                     "assigned_sha256": aca["assigned_sha256"],
                     "assignment_file": aca["assignment_file"],
+                },
+                "acs_local_snap_take_up": {
+                    "assigned_sha256": snap["assigned_sha256"],
+                    "assignment_file": snap["assignment_file"],
                 },
                 "live_stored_inputs": live_provenance,
                 # The code that wrote these bytes, as read when the stage
@@ -8222,6 +8759,293 @@ def snap_december_eligible_snapshot(units: pd.DataFrame) -> dict[str, object]:
     }
 
 
+#: What the composition report asks the engine for beyond the snapshot's
+#: variables, in the same pass over each chunk (microcosm#1712).
+_QA_SNAP_COMPOSITION_VARIABLES: tuple[str, ...] = tuple(
+    variable
+    for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+    if variable not in _QA_SNAP_VARIABLES
+)
+#: The composition report's take-up shares among eligible units, by state.
+_QA_SNAP_TAKE_UP_SHARES: tuple[str, ...] = (
+    "flagged_share_of_eligible_units",
+    "receiving_share_of_eligible_units",
+    "receiving_share_of_eligible_persons",
+)
+#: The calibration's state SNAP rows the fit table reads, by the token of
+#: their target names (the ``usda_snap`` family of the local registry).
+_QA_SNAP_STATE_FIT_MEASURES: tuple[tuple[str, str], ...] = (
+    ("households", "average_monthly_households"),
+    ("persons", "average_monthly_persons"),
+    ("benefits", "state_benefits"),
+)
+_QA_STATE_GEOGRAPHY_PREFIX = "0400000US"
+_QA_SNAP_FIT_FIELDS: tuple[str, ...] = (
+    "target",
+    "initial_estimate",
+    "final_estimate",
+    "relative_error",
+)
+
+
+def _qa_snap_composition_units(
+    sub_frame,
+    values,
+    *,
+    household_weights: np.ndarray,
+    position_by_id: pd.Series,
+) -> pd.DataFrame:
+    """Every SPM unit of a QA chunk, with the composition report's columns.
+
+    One row per unit: its spine, its household's calibrated weight and the
+    engine's values of :data:`SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES`
+    for the period, as #1714's report reads them in the national (a monthly
+    true-or-false value read for the year is December's; ``snap`` is the
+    year's total). Unlike :func:`_qa_snap_eligible_units` it keeps every
+    unit, eligible or not: the report counts eligibility itself.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+
+    person = sub_frame.table("person")
+    spm_unit = sub_frame.table("spm_unit")
+    unit_household = (
+        pd.Series(
+            person["person_household_id"].to_numpy(),
+            index=person["person_spm_unit_id"].to_numpy(),
+        )
+        .groupby(level=0)
+        .first()
+        .reindex(spm_unit["spm_unit_id"].to_numpy())
+    )
+    if unit_household.isna().any():
+        raise ValueError("QA: an SPM unit has no member person.")
+    positions = position_by_id.reindex(unit_household.to_numpy()).to_numpy()
+    units = pd.DataFrame(
+        {
+            variable: np.asarray(values[variable])
+            for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+        }
+    )
+    units["weight"] = household_weights[positions.astype(np.int64)]
+    tag = spine_column("spm_unit")
+    units["spine"] = (
+        spm_unit[tag].astype(str).to_numpy()
+        if tag in spm_unit
+        else np.full(len(spm_unit), "unknown")
+    )
+    return units
+
+
+def _qa_snap_composition(units: pd.DataFrame | None) -> dict[str, object]:
+    """#1714's SNAP caseload composition on the local release (microcosm#1712).
+
+    The top level is the national file's payload over every row, so whatever
+    reads the national's ``us_snap_caseload_composition_holdout.json`` reads
+    this one; ``by_spine`` holds the same payload for each spine's units, and
+    each payload has its national row and one row per state. A report that
+    cannot be made (a unit's state that is no state, a weight that is not
+    finite) is recorded as unavailable, as the national records one, and QA
+    goes on. Informational, never graded.
+    """
+
+    try:
+        if units is None or units.empty:
+            raise ValueError("QA read no SPM unit.")
+        payload = snap_caseload_composition_holdout_payload(
+            units.drop(columns=["spine"]), period=PERIOD
+        )
+        payload["by_spine"] = {
+            str(spine): snap_caseload_composition_holdout_payload(
+                rows.drop(columns=["spine"]), period=PERIOD
+            )
+            for spine, rows in units.groupby("spine", sort=True)
+        }
+    except Exception as error:
+        # Observational, as in the national: no new QA refusal.
+        log(
+            f"qa: SNAP caseload composition unavailable ({type(error).__name__}: {error})"
+        )
+        payload = snap_caseload_composition_holdout_unavailable(error, period=PERIOD)
+    payload["issue"] = "microcosm#1712"
+    payload["scope"] = "every row of the local release; by_spine, each spine's rows"
+    return payload
+
+
+def _finite_or_none(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _qa_snap_state_fit(diagnostics: object, composition: dict) -> dict[str, object]:
+    """The calibration's state SNAP rows, target against fitted (microcosm#1712).
+
+    Reads the ``usda_snap`` rows of ``calibration_diagnostics.json``: FNS
+    fiscal year 2024 average monthly households and annual benefit totals
+    (and average monthly persons, should the registry hold them; the local
+    registry holds none),
+    each with its target, the estimate before the solve and after it, and
+    the relative error. The totals sum the states whose target and fitted
+    value are both finite. Beside each state are the composition report's
+    figures for it over every row: receiving units and persons, their annual
+    benefits and the take-up shares among eligible units, with the shares
+    the report lists at or above its saturation threshold, and each spine's
+    receiving units and benefits. Those count units eligible in December
+    with a positive annual benefit, which is not the measure the calibration
+    fits. Informational, never graded.
+    """
+
+    base: dict[str, object] = {
+        "schema_version": 1,
+        "issue": "microcosm#1712",
+        "period": PERIOD,
+        "graded": False,
+        "source": "calibration_diagnostics.json: the rows of the usda_snap family",
+        "fit_fields": list(_QA_SNAP_FIT_FIELDS),
+        "composition_note": (
+            "From us_snap_caseload_composition_holdout.json, every row: SPM "
+            "units eligible in December with a positive annual snap, not the "
+            "measure the calibration fits."
+        ),
+    }
+    targets = diagnostics.get("targets") if isinstance(diagnostics, dict) else None
+    if not isinstance(targets, list):
+        return {
+            **base,
+            "status": "unavailable",
+            "reason": "calibration_diagnostics.json holds no target rows.",
+        }
+    fits: dict[str, dict[str, dict[str, float | None]]] = {}
+    not_read: list[str] = []
+    for row in targets:
+        if not isinstance(row, dict):
+            continue
+        if (row.get("registry") or {}).get("family") != "usda_snap":
+            continue
+        name = str(row.get("target_name") or row.get("name") or "")
+        geography = str((row.get("hierarchy") or {}).get("geography_id") or "")
+        measure = next(
+            (label for label, token in _QA_SNAP_STATE_FIT_MEASURES if token in name),
+            None,
+        )
+        if measure is None or not geography.startswith(_QA_STATE_GEOGRAPHY_PREFIX):
+            not_read.append(name)
+            continue
+        state = geography[len(_QA_STATE_GEOGRAPHY_PREFIX) :]
+        fits.setdefault(state, {})[measure] = {
+            field: _finite_or_none(row.get(field)) for field in _QA_SNAP_FIT_FIELDS
+        }
+    beside: dict[str, dict[str, object]] = {}
+    if composition.get("status") == "available":
+        saturated = composition.get("states_at_or_above_saturation_threshold") or {}
+        spine_states = {
+            str(spine): {
+                str(row["state_fips"]): row["receiving"]
+                for row in payload.get("states") or ()
+            }
+            for spine, payload in (composition.get("by_spine") or {}).items()
+            if payload.get("status") == "available"
+        }
+        for row in composition.get("states") or ():
+            state = str(row["state_fips"])
+            take_up = row["take_up"]
+            receiving = row["receiving"]
+            beside[state] = {
+                "receiving_weighted_units": receiving["weighted_units"],
+                "receiving_weighted_persons": receiving["weighted_persons"],
+                "receiving_annual_benefits": receiving["annual_benefits"],
+                **{share: take_up.get(share) for share in _QA_SNAP_TAKE_UP_SHARES},
+                "shares_at_or_above_saturation_threshold": sorted(
+                    share for share, states in saturated.items() if state in states
+                ),
+                "receiving_by_spine": {
+                    spine: {
+                        "weighted_units": rows[state]["weighted_units"],
+                        "annual_benefits": rows[state]["annual_benefits"],
+                    }
+                    for spine, rows in sorted(spine_states.items())
+                    if state in rows
+                },
+            }
+    measures = [label for label, _token in _QA_SNAP_STATE_FIT_MEASURES]
+    totals: dict[str, dict[str, float | None]] = {}
+    for measure in measures:
+        cells = [
+            fit[measure]
+            for fit in fits.values()
+            if measure in fit
+            and fit[measure]["target"] is not None
+            and fit[measure]["final_estimate"] is not None
+        ]
+        if not cells:
+            continue
+        target = sum(cell["target"] for cell in cells)
+        final = sum(cell["final_estimate"] for cell in cells)
+        totals[measure] = {
+            "states": len(cells),
+            "target": target,
+            "final_estimate": final,
+            "relative_error": (final - target) / target if target else None,
+        }
+    return {
+        **base,
+        "status": "available",
+        "saturation_threshold": SNAP_SATURATION_THRESHOLD,
+        "composition_status": composition.get("status"),
+        "totals": totals,
+        "states": [
+            {
+                "state_fips": state,
+                **{measure: fit.get(measure) for measure in measures},
+                "composition": beside.get(state),
+            }
+            for state, fit in sorted(fits.items())
+        ],
+        "rows_not_read": sorted(not_read),
+    }
+
+
+def _write_qa_report(path: Path, payload: dict) -> str:
+    """Write one QA report as strict JSON; return the file's sha256."""
+
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    )
+    return _sha256(path)
+
+
+def _qa_snap_reports(checkpoint_dir: Path, spine_qa: dict) -> dict[str, object]:
+    """The QA stage's SNAP reports ``spine_qa.json`` records, to ship beside it.
+
+    A QA run from before microcosm#1712 records none, and the release ships
+    without them. A recorded report must still hold the bytes QA wrote.
+    """
+
+    recorded = spine_qa.get("snap_reports") or {}
+    if not isinstance(recorded, dict):
+        raise SystemExit(
+            "spine_qa.json records its SNAP reports in no mapping; re-run --stage qa."
+        )
+    reports: dict[str, object] = {}
+    for name, sha256 in recorded.items():
+        if name not in QA_SNAP_REPORT_FILENAMES:
+            raise SystemExit(
+                f"spine_qa.json records an unknown SNAP report {name!r}; re-run "
+                "--stage qa."
+            )
+        path = Path(checkpoint_dir) / name
+        if not path.is_file() or _sha256(path) != sha256:
+            raise SystemExit(
+                f"{name} is missing or changed since --stage qa wrote it; re-run "
+                "--stage qa."
+            )
+        reports[name] = _load_json(path)
+    return reports
+
+
 #: What the QA's SSI comparison with SSA is (microcosm#1973).
 SSA_SSI_COMPARISON_DEFINITION = (
     "Weighted SSI recipients (people with a positive annual modeled ssi, the "
@@ -8388,6 +9212,16 @@ def do_qa(args) -> None:
     whole loaded file, so the engine and the sums see what they saw then,
     in the same order. Opening the file applies the whole load's refusals;
     leaving it refuses a file that changed while qa read it.
+
+    The same engine pass over each chunk feeds two SNAP reports
+    (microcosm#1712), written before ``spine_qa.json``, which records each
+    one's sha256 so that package ships them beside it: #1714's held-out
+    caseload composition at the release's weights, for every row and each
+    spine apart (``us_snap_caseload_composition_holdout.json``,
+    :func:`_qa_snap_composition`), and the calibration's state SNAP rows,
+    target against fitted, beside the composition's figures for each state
+    (``us_snap_state_fit.json``, :func:`_qa_snap_state_fit`). Both are
+    informational and never graded.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
@@ -8407,17 +9241,33 @@ def do_qa(args) -> None:
         adapter = PolicyEngineUSEngine()
         per_spine: dict[str, dict[str, float]] = {}
         snap_units: list[pd.DataFrame] = []
+        composition_units: list[pd.DataFrame] = []
         ssi_totals: dict = {}
         n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
         for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
             high = min(low + args.hh_chunk, n_households)
             sub_frame = households.select(np.arange(low, high, dtype=np.int64))
             values = adapter.materialize(
-                sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
+                sub_frame,
+                [
+                    "ssi",
+                    *_QA_SNAP_VARIABLES,
+                    *_QA_SNAP_COMPOSITION_VARIABLES,
+                    "state_code_str",
+                ],
+                PERIOD,
             )
             ssi = np.asarray(values["ssi"], dtype=np.float64)
             snap_units.append(
                 _qa_snap_eligible_units(
+                    sub_frame,
+                    values,
+                    household_weights=household_weights,
+                    position_by_id=position_by_id,
+                )
+            )
+            composition_units.append(
+                _qa_snap_composition_units(
                     sub_frame,
                     values,
                     household_weights=household_weights,
@@ -8461,6 +9311,30 @@ def do_qa(args) -> None:
         )
     # Recorded, not re-verified: finalize and package verify the identity.
     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    run_identity_sha256 = _run_identity_digest(qa_identity) if qa_identity else None
+    artifact_sha256 = _sha256(args.out_h5)
+    # microcosm#1712: the SNAP reports first, so spine_qa.json, written last,
+    # records the bytes of each.
+    composition = _qa_snap_composition(
+        pd.concat(composition_units, ignore_index=True) if composition_units else None
+    )
+    del composition_units
+    state_fit = _qa_snap_state_fit(
+        _load_json(args.checkpoint_dir / "calibration_diagnostics.json"), composition
+    )
+    snap_reports: dict[str, str] = {}
+    for name, report in (
+        (QA_SNAP_COMPOSITION_FILENAME, composition),
+        (QA_SNAP_STATE_FIT_FILENAME, state_fit),
+    ):
+        report.update(
+            run_identity_sha256=run_identity_sha256, artifact_sha256=artifact_sha256
+        )
+        snap_reports[name] = _write_qa_report(args.checkpoint_dir / name, report)
+    log(
+        f"qa SNAP reports: composition {composition['status']}, state fit "
+        f"{state_fit['status']}"
+    )
     roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
     roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
     take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
@@ -8472,13 +9346,12 @@ def do_qa(args) -> None:
         bands=list((take_up.get("ssi") or {}).get("bands") or []),
     )
     payload = {
-        "run_identity_sha256": (
-            _run_identity_digest(qa_identity) if qa_identity else None
-        ),
+        "run_identity_sha256": run_identity_sha256,
         "period": PERIOD,
         "variable": "ssi",
         "artifact": str(Path(args.out_h5).resolve()),
-        "artifact_sha256": _sha256(args.out_h5),
+        "artifact_sha256": artifact_sha256,
+        "snap_reports": snap_reports,
         "plain_consumption": True,
         "per_spine": per_spine,
         "snap_december_eligible_snapshot": {
@@ -8690,13 +9563,20 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. Add a donor's build ID only after checking its
-#: PUF-support CPS reporters keep their reported benefit; until then the
-#: release discloses the inherited erasure. The national built at 12693b9db
-#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
-#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
-#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
-#: modelled on the erasing default.
+#: donor carries. Add a donor's build ID by hand, and only after
+#: ``tools/check_us_donor_social_security.py`` passes on its published H5.
+#: A pass shows that no CPS reporter is erased in any role. Once the factors
+#: inferred from native reporters are divided out, each primary PUF copy's
+#: components cover its reported amount within tolerance. A pass does not
+#: show that #1186 ran, that tail copies keep their amounts, or that the
+#: components match the CPS split. Until the donor is registered the release
+#: discloses the inherited erasure. The tool needs an H5 that marks its
+#: PUF-support rows. Other donors need other evidence. The national build at
+#: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
+#: build-wide since its H5 marks no PUF-support rows. Of its weighted people
+#: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
+#: and 55.9% modelled among the erasing default's PUF-support records only.
+#: The build-wide and PUF-support shares cover different records.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
     {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
 )
@@ -8907,13 +9787,32 @@ def _cd_population_marginal_levels(materialize_rss: dict | None) -> tuple[str, s
 
     Returns the opening and the closing sentence of the
     ``cd_population_marginal_vintage_2020`` limitation. The materialize
-    receipt names the source of the state populations: the compile's Census
-    estimate (decision 4 of microcosm#1760), or, in a receipt from before the
-    compile made the population rows, the PUMA ladder.
+    receipt names the sources of the population rows. Since microcosm#2036 a
+    district's row is the sum of its ACS age bands nested in its state's
+    Census age groups (``district_source``). A receipt from before it names
+    the PUMA ladder's district shares of the compile's Census estimate
+    (decision 4 of microcosm#1760), and one from before the compile made the
+    population rows names the PUMA ladder as the state source.
     """
 
     state_population = (materialize_rss or {}).get("state_population") or {}
     source = state_population.get("source")
+    district_source = state_population.get("district_source")
+    if (
+        source is not None
+        and source != LADDER_POPULATION_SOURCE
+        and district_source is not None
+        and LADDER_DISTRICT_SHARE_SOURCE not in district_source
+    ):
+        return (
+            "Congressional-district population marginals are each "
+            "119th-boundary district's ACS age bands, nested in its state's "
+            f"Census age groups and summed ({district_source}; microcosm#2036), "
+            "so a state's districts sum to its Census estimate. They carry the "
+            "ACS sampling error, and a household's district within its PUMA "
+            "still comes from 2020 Census geography.",
+            "Boundaries are 2020-census-drawn.",
+        )
     if source is not None and source != LADDER_POPULATION_SOURCE:
         return (
             "Congressional-district population marginals keep each "
@@ -9021,17 +9920,20 @@ def finalize_reviewed_limitations(
             "status": "reviewed_known_gap",
             "affected_spines": ["acs_2024_1yr"],
             "reason": (
-                "SNAP and TANF take-up on ACS rows are seeded by the local "
-                "runtime and gated by acs_local_take_up_signal "
-                "(microcosm#1019; its SNAP reporters are the native household "
-                "FS anchor, acs_snap_receipt_anchor), Medicare take-up is "
-                "native ACS HINS3 and Head Start take-up a keyed draw at the "
-                "donor spine's share among ages 3-5 "
+                "TANF take-up on ACS rows is seeded by the local runtime and "
+                "gated by acs_local_take_up_signal (microcosm#1019), "
+                "Medicare take-up is native ACS HINS3 and Head Start take-up "
+                "a keyed draw at the donor spine's share among ages 3-5 "
                 "(acs_engine_free_default_fills), SSI and Medicaid take-up "
                 "are assigned after an engine pre-pass "
-                "(acs_local_ssi_medicaid_take_up), and ACA take-up with the "
+                "(acs_local_ssi_medicaid_take_up), ACA take-up with the "
                 "Marketplace plan ratio after one more "
-                f"(acs_local_aca_take_up, {ACS_LOCAL_ACA_TAKE_UP_ISSUE}). EITC "
+                f"(acs_local_aca_take_up, {ACS_LOCAL_ACA_TAKE_UP_ISSUE}), and "
+                "SNAP take-up after one more by the fiscal lane's state stage, "
+                "over the local runtime's first draw "
+                f"(acs_local_snap_take_up, {ACS_LOCAL_SNAP_TAKE_UP_ISSUE}; its "
+                "reporters are the native household FS anchor, "
+                "acs_snap_receipt_anchor). EITC "
                 "take-up is the take-up contract's seeded draw by number of "
                 "qualifying children (microcosm#1675), and WIC take-up the "
                 "national generator's draw, made in staging (microcosm#1154). "
@@ -9600,6 +10502,68 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_local_snap_take_up",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": [ACS_LOCAL_SNAP_TAKE_UP_COLUMN],
+            "reason": (
+                "ACS SPM units get takes_up_snap_if_eligible from the fiscal "
+                "lane's own snap_state_take_up stage, run on them at "
+                f"materialize ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE} part B) after one "
+                "more household-batched engine pre-pass over the donor "
+                "households and then the ACS households, with the ACS rows' "
+                "SSI, Medicaid and ACA take-up assigned. The engine-free "
+                "stage's national-rate draw (acs_local_take_up_signal) is the "
+                "flag's first value only, an input of that pre-pass; this "
+                "stage owns the final value on every ACS SPM unit. A unit is "
+                "in the domain when its share of 2024's twelve months with "
+                "snap_if_takes_up > 0 is positive, and counts by its weight "
+                "times that share, as on the donor (microcosm#1713). Each "
+                "state target is FNS's FY2024 average-monthly households (the "
+                "usda_snap rows the release calibrates to) minus the donor "
+                "rows' pooled take-up (stored flag x month share on the donor "
+                "households x pre-calibration SPM-unit weight), floored at "
+                "zero: the donor H5 was assigned against the full count and "
+                "pool assembly scaled its weights by 1 - acs_share. A "
+                "receives_snap reporter (the native household FS anchor, "
+                "acs_snap_receipt_anchor) always takes up, as a floor even "
+                "above the residual. Every other unit draws at the state's "
+                "rate (a unit outside the domain keeps that draw, as on the "
+                "donor), its draw divided by the liquid-asset "
+                "propensity the donor release measured for its household's "
+                "bank, stock and bond assets (the fill_propensity record of "
+                "the donor's us_snap_state_take_up.json, read through "
+                "--donor-snap-take-up and recorded by sha256), and the "
+                "manifest's greedy calibration meets the residual among the "
+                "non-anchored units in the domain; where the residual is at or "
+                "above the "
+                "state's ACS domain households, every unit in the domain "
+                "takes up (saturated, recorded). Draws are keyed on "
+                "acs_2024_1yr:SERIALNO and the unit's lowest SPORDER, with "
+                "the build seed, so each of several SPM units in a housing "
+                "unit draws on its own key and no draw moves with the pool's "
+                "ids. The targets bind the pre-calibration frame."
+            ),
+            "treatment": (
+                "Gated by acs_local_snap_take_up_signal at materialize "
+                "(us_local_snap_take_up_materialize, which stops the stage): "
+                "the ACS flags complete and equal to the recorded assignment, "
+                "every ACS receives_snap reporter taking up, every state "
+                "target equal to its FNS count minus the donor part, floored "
+                "at zero, and the donor snap_state_take_up gate passing on "
+                "the ACS state diagnostics at the residuals. The receipt "
+                "records each state's FNS count, donor part, residual, ACS "
+                "domain and anchored households, assigned households, "
+                "saturation, anchored and filled units and take-up share in "
+                "the domain, how many ACS units moved from the engine-free "
+                "draw, and the weighted share of ACS units taking up against "
+                "the band finalize's us_local_take_up gate grades. The "
+                "consumer export applies the recorded assignment and must "
+                "reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_snap_receipt_anchor",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -9637,8 +10601,10 @@ def finalize_reviewed_limitations(
                 "donor's SPM_SNAPSUB > 0) to measure poverty resources, which "
                 "does not establish that every unit enrolled. FS == 2 marks "
                 "none; group quarters, outside the FS universe, are False. FS "
-                "under-reports administrative SNAP, so the anchor is a floor "
-                "the take-up draw (microcosm#1019) fills to the FNS rate. "
+                "under-reports administrative SNAP, so the anchor is a floor: "
+                "the ACS rows' SNAP take-up stage (acs_local_snap_take_up, "
+                "microcosm#1712 part B) fills it to what the donor rows leave "
+                "of each state's FNS households. "
                 "receives_tanf keeps its QRF transfer: ACS PAP covers TANF and "
                 "general assistance together, and PAP > 0 is not TANF receipt "
                 "(microcosm#591); PAP is loaded and its overlap with the "
@@ -9958,6 +10924,7 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
         surface, where="materialize_rss.json (soi_surface)"
     )
     holdout = materialize_rss.get("cd_holdout") or {}
+    scored_only = materialize_rss.get("cd_scored_only")
     excluded = surface.get("excluded_cd_states") or {}
     exclusion = (
         " District rows of state(s) "
@@ -10007,11 +10974,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures whose district rows would be new "
-                "targets, or that bind no variable under their id, compile to "
-                "no target: new in the district file at Chronicle 13294b93, "
-                "read from the right IRS column since then (microcosm#1038), "
-                "or renamed there. Each entry gives its reason."
+                "District-file measures whose district rows have no state "
+                "parent on the local surface, or that bind no variable under "
+                "their id, compile to no target. Each entry gives its reason "
+                "and where it is decided (microcosm#1731)."
             ),
             "measures": dict(
                 sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
@@ -10031,6 +10997,31 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             ),
             "calibration_blocker": False,
         },
+        *(
+            [
+                {
+                    "id": "cd_soi_scored_only_measures",
+                    "status": "reviewed_construction",
+                    "reason": (
+                        f"{scored_only.get('scored_only_targets')} district SOI "
+                        "targets of the measures in the "
+                        "scored_only_district_measures register never reach the "
+                        "calibrator, whatever the draw: an open issue or pull "
+                        "request says that the district row and the household "
+                        "measure count different things (microcosm#1731). Their "
+                        "state rows train. They are scored against the pro-rata "
+                        "baseline, apart from the random holdout, in "
+                        "calibration_summary.json (cd_scored_only) and "
+                        "gate_summary.json (gates.cd_scored_only). Each entry "
+                        "gives its reason and references."
+                    ),
+                    "measures": scored_only.get("measures"),
+                    "calibration_blocker": False,
+                }
+            ]
+            if scored_only
+            else []
+        ),
         {
             "id": "cd_soi_sigma_absent",
             "status": "reviewed_data_gap",
@@ -11214,8 +12205,10 @@ def do_finalize(args) -> None:
         stage_outcomes,
     )
     # microcosm#1019: likewise refuse SNAP/TANF take-up that is missing or
-    # constant (the engine-default universal take-up) on either spine, or
-    # unanchored or out of band on the ACS spine this tool seeds.
+    # constant (the engine-default universal take-up) on either spine, or on
+    # the ACS spine this tool seeds unanchored SNAP or a TANF share out of
+    # band. It reports the ACS SNAP share: materialize's SNAP stage gate
+    # grades the counts (microcosm#1712).
     take_up_gate = _battery_evaluate(
         "us_local_take_up", EvidenceContext(frame=frame), stage_outcomes
     )
@@ -11350,6 +12343,8 @@ def do_finalize(args) -> None:
         name = target["name"]
         if target.get("role") == cd_surface.ROLE_HOLDOUT:
             key = "cd_holdout"
+        elif target.get("role") == cd_surface.ROLE_SCORED_ONLY:
+            key = "cd_scored_only"
         elif name.startswith("irs_soi") and (
             target.get("geography_level") == cd_surface.GEOGRAPHY_CD
         ):
@@ -11477,6 +12472,7 @@ def do_finalize(args) -> None:
                 "n_population": materialize_rss.get("n_population"),
                 "n_trained": diagnostics.get("n_targets"),
                 "n_holdout": diagnostics.get("n_holdout_targets"),
+                "n_scored_only": diagnostics.get("n_scored_only_targets"),
                 "breakdown": breakdown,
                 "target_matrix": materialize_rss.get("target_matrix"),
                 "rung": (identity.get("sampling") or {}).get("rung"),
@@ -11491,6 +12487,18 @@ def do_finalize(args) -> None:
             "detail": {
                 key: value
                 for key, value in (diagnostics.get("cd_holdout") or {}).items()
+                if key != "targets"
+            },
+        },
+        "cd_scored_only": {
+            # Report-only: the district rows of the scored-only measures never
+            # reach the solve, whatever the draw (microcosm#1731); like the
+            # holdout's, their comparison with pro-rata is evidence, not a bound.
+            "passed": True,
+            "report_only": True,
+            "detail": {
+                key: value
+                for key, value in (diagnostics.get("cd_scored_only") or {}).items()
                 if key != "targets"
             },
         },
@@ -12097,6 +13105,9 @@ def do_package(
         out_h5_sha256=h5_sha,
         stage="package",
     )
+    # microcosm#1712: the SNAP reports QA wrote for these bytes ship beside
+    # spine_qa.json; a QA run from before them records none.
+    qa_snap_reports = _qa_snap_reports(args.checkpoint_dir, spine_qa)
     # microcosm#454: the lane's verdict on the ESI employer premium must be
     # in the report and bound to these bytes. A refusal leaves no release
     # directory behind.
@@ -12435,6 +13446,7 @@ def do_package(
             ),
             "target_matrix": identity.get("target_matrix"),
             "cd_holdout": identity.get("cd_holdout"),
+            "cd_scored_only": identity.get("cd_scored_only"),
             "sampling": identity.get("sampling"),
             "peak_rss_gb": materialize_rss.get("materialize_peak_rss_gb"),
             "hh_chunk": materialize_rss.get("hh_chunk"),
@@ -12490,6 +13502,7 @@ def do_package(
         "run_identity.json": identity,
     }
     contract_files["spine_qa.json"] = spine_qa
+    contract_files.update(qa_snap_reports)
     # The county reliability CSV ships beside its JSON (microcosm#922).
     county_files = county_surface.package_reports(
         contract_files, args.checkpoint_dir, identity
@@ -12692,6 +13705,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Expected ledger-feed sha256; materialize refuses a mismatch.",
     )
     parser.add_argument(
+        "--donor-snap-take-up",
+        type=Path,
+        help=(
+            "The donor release's us_snap_state_take_up.json, required by "
+            "materialize: the ACS rows' SNAP take-up divides its draws by the "
+            "liquid-asset factors of its fill_propensity record, and the "
+            "receipt records the file's sha256 (microcosm#1712 part B)."
+        ),
+    )
+    parser.add_argument(
         "--ladder",
         type=Path,
         default=_REPO_ROOT / "build" / "us" / "us_puma_ladder_2020.npz",
@@ -12701,12 +13724,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_FAMILIES,
         help=(
             "Comma-separated admin target families: snap, medicaid, soi, "
-            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528) "
+            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, and in full "
+            "and state_cd the ACS district age bands; microcosm#1528, "
+            "microcosm#1731) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
-            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for."
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            "The state population targets are the Vintage 2025 age groups' "
+            "totals whatever the families (microcosm#1760)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
