@@ -3,15 +3,17 @@
 The implementation was promoted to :mod:`microcosm.build.input_mass` when the
 UK terminal battery adopted the same #278 input-mass parity gate (#609); the
 computation is schema-driven and never carried US-specific logic. This module
-remains so existing US call sites keep their import path, and it holds the one
-US comparison rule the shared gate can't know: how to read Schedule E line 32
-against a reference built before the entity split.
+remains so existing US call sites keep their import path, and it holds the US
+comparison rules the shared gate can't know: how to read Schedule E line 32
+against a reference built before the entity split, and which columns the gate
+compares only as a sum (:data:`US_INPUT_MASS_SUMMED_COLUMNS`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -22,20 +24,102 @@ from microcosm.build.input_mass import input_mass_totals
 from microcosm.frame import Frame
 
 __all__ = [
+    "US_INPUT_MASS_SUMMED_COLUMNS",
     "US_LINE_32_COLUMNS",
     "US_PENSION_SPLIT_PAIRS",
     "US_TAXABLE_PENSION_COLUMNS",
     "US_TAX_EXEMPT_PENSION_COLUMNS",
     "UsLine32Carriers",
+    "us_input_mass_on_summed_terms",
     "us_input_mass_parity_gate",
+    "us_input_mass_summed_details",
     "us_input_mass_totals",
     "us_line_32_carriers",
     "us_line_32_counts_both",
     "us_line_32_on_reference_terms",
+    "us_nonzero_shares_on_summed_terms",
     "us_pension_counts_both",
 ]
 
 us_input_mass_totals = input_mass_totals
+
+#: Columns the input-mass gate compares only as a sum, on both sides.
+#:
+#: Each key is the column whose total carries the sum; its value lists the
+#: columns summed, the key first. The calibration targets bind these columns
+#: only as their sum, so a reference's split between them is an artifact of its
+#: own weight solve, and a column graded alone measures that artifact
+#: (PolicyEngine/microcosm#2088). Capital gains: SOI Table 1.4's national net
+#: capital gain row and the Historic Table 2 state rows bind the taxable net
+#: gain (``capital_gains_gross``), CBO's projection binds ``capital_gains``
+#: (long-term plus short-term gains), and no compiled target binds the split.
+#: The ``short_term_capital_gains`` reviewed exclusion says the same of the
+#: short-term column, and a long-term column graded alone carries the mirror
+#: image of that split: on the 5% sample of the build at 74701b1a3 (15 December
+#: 2026), the long-term column alone drifts +51.1% at base weights against the
+#: 1 July 2026 reference and the sum +31.6%. Remove an entry when a target
+#: binds its split (for capital gains, SOI Table 1.4A's short-term legs).
+US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "long_term_capital_gains_before_response": (
+            "long_term_capital_gains_before_response",
+            "short_term_capital_gains",
+        ),
+    }
+)
+
+
+def us_input_mass_on_summed_terms(totals: Mapping[str, float]) -> dict[str, float]:
+    """Return ``totals`` with each summed column carrying its columns' sum.
+
+    Apply it once, to the candidate's totals and the reference's alike, before
+    the gate compares them (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A summed
+    column absent from ``totals`` stays absent, and the other columns of its
+    sum do not create it, so a candidate that loses the column is still
+    refused. Every other column, the other columns of a sum included, keeps its
+    own total. A non-finite total stays non-finite, so the gate's own refusal
+    reads it.
+    """
+    summed = dict(totals)
+    for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items():
+        if column in totals:
+            summed[column] = sum(float(totals.get(name, 0.0)) for name in columns)
+    return summed
+
+
+def us_nonzero_shares_on_summed_terms(
+    shares: Mapping[str, float],
+) -> dict[str, float]:
+    """Return record nonzero shares with each summed column at its columns' largest.
+
+    The dry-run preview reads a share only to tell a column with no nonzero
+    record from one whose records cancel. A sum has no nonzero record when none
+    of its columns has one, and the largest share is zero exactly then. A sum
+    whose columns cancel record by record reads as at risk, never as a certain
+    refusal.
+    """
+    summed = dict(shares)
+    for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items():
+        if column in shares:
+            summed[column] = max(float(shares.get(name, 0.0)) for name in columns)
+    return summed
+
+
+def us_input_mass_summed_details(
+    reference_totals: Mapping[str, float],
+) -> dict[str, list[str]]:
+    """The details that say which compared columns measure a sum.
+
+    The gate compares every reference column, so a summed column the reference
+    carries is compared as its sum, and its mass and drift measure every column
+    listed.
+    """
+    return {
+        f"{column}_counts": list(columns)
+        for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items()
+        if column in reference_totals
+    }
+
 
 #: The two columns microcosm#1261 split Schedule E line 32 into.
 US_LINE_32_COLUMNS: tuple[str, str] = ("partnership_income", "s_corp_income")
@@ -277,16 +361,20 @@ def us_input_mass_parity_gate(
 ) -> GateResult:
     """Run the input-mass gate with pre-split columns on the reference's terms.
 
-    When a rule counts both columns (Schedule E line 32 or public/private
-    pensions), the gate's details say so, because the mass and drift under the
-    pre-split column then measure both.
+    Both sides' summed columns first carry their sums
+    (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). When a rule counts more than one
+    column (a sum, Schedule E line 32 or public/private pensions), the gate's
+    details say so, because the mass and drift under that column then measure
+    all of them.
     """
+    candidate_totals = us_input_mass_on_summed_terms(candidate_totals)
+    reference_totals = us_input_mass_on_summed_terms(reference_totals)
     gate = input_mass_parity_gate(
         us_line_32_on_reference_terms(candidate_totals, reference_totals, carriers),
         reference_totals,
         **gate_terms,
     )
-    extra_details: dict[str, Any] = {}
+    extra_details: dict[str, Any] = us_input_mass_summed_details(reference_totals)
     if us_line_32_counts_both(candidate_totals, reference_totals, carriers):
         extra_details["partnership_income_counts"] = list(US_LINE_32_COLUMNS)
     for pair in US_PENSION_SPLIT_PAIRS:

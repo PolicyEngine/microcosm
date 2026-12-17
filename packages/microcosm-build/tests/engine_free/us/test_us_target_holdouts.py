@@ -536,7 +536,7 @@ def test_populations_match(tool, seed: int) -> None:
     reference._require_pro_rata_populations(old)
     tool._require_pro_rata_populations(new)
 
-    # A district row without a ladder population refuses in both.
+    # A district row without a population refuses in both.
     old_missing, new_missing = copy.deepcopy(old), copy.deepcopy(new)
     for records in (old_missing, new_missing):
         for record in records:
@@ -547,7 +547,13 @@ def test_populations_match(tool, seed: int) -> None:
         reference._require_pro_rata_populations(old_missing)
     with pytest.raises(SystemExit) as new_error:
         tool._require_pro_rata_populations(new_missing)
-    assert str(new_error.value) == str(old_error.value)
+    # The tool's message names the compiled populations: since microcosm#2036
+    # a district's population row is the sum of its ACS age bands, not a
+    # share of the ladder.
+    assert str(new_error.value) == str(old_error.value).replace(
+        "positive ladder district", "positive compiled district"
+    )
+    assert "ladder" not in str(new_error.value)
 
 
 def _matrix(n_records: int, n_households: int, seed: int) -> sparse.csr_array:

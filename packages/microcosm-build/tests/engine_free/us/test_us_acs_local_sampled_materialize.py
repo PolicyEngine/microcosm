@@ -438,6 +438,7 @@ def _run_materialize(
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
+        "_require_local_spm_units",
         "_require_staging_engine",
     ):
         monkeypatch.setattr(module, check, lambda *_a: None)
@@ -481,6 +482,18 @@ def _run_materialize(
         ),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
+    # microcosm#1712 part B: likewise the SNAP take-up stage, which follows
+    # the ACA stage and hands its frame on unchanged here.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (
+            frame,
+            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
+        ),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
         person = frame.table("person")

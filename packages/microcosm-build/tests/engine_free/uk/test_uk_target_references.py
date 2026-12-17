@@ -148,8 +148,10 @@ _TEST_PATHS = paths_for("microcosm-build")
 # parent cells of age-eligible 3- and 4-year-olds in England (its non-employee
 # cell is a diagnostic, María's ruling of 2026-11-24); microcosm#1868: + 2,
 # Scottish taxpayers' property income, count and amount, from the Scottish
-# Government's published 2023-24 shares of SPI Table 3.11's Scottish totals
-ACTIVE_REFERENCE_COUNT = 1721
+# Government's published 2023-24 shares of SPI Table 3.11's Scottish totals;
+# microcosm#1999: + 16, the same two totals split over eight merged SPI Table
+# 3.7 income bands by the SPI 2023-24 Public Use Tape's shares
+ACTIVE_REFERENCE_COUNT = 1737
 REGION_TIER_LEVEL = {code: level for level, code in UK_REGION_TIER}
 
 

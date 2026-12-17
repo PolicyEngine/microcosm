@@ -95,6 +95,21 @@ def test_local_export_drops_the_national_boundarys_reviewed_columns():
         assert not set(columns) & set(descriptor["tables"][entity]["columns"])
 
 
+def test_local_export_distinguishes_observed_and_drawn_bands() -> None:
+    """Only the FRS household observed its band, even if the SPI draw matches."""
+    from microcosm.build.uk_runtime.graph_terminal import _tables
+
+    frame = _frame()
+    household = frame.table("household")
+    household["household_support_channel"] = ["frs", "spi"]
+    household["council_tax_band"] = ["D", "D"]
+    household["council_tax_band_observed"] = [True, True]
+    exported = _tables(frame)["household"]
+    assert exported["council_tax_band_observed"].tolist() == [True, False]
+    assert exported["council_tax_band"].tolist() == ["D", "D"]
+    assert household["council_tax_band_observed"].tolist() == [True, True]
+
+
 def test_export_writes_area_codes_under_consumer_names_and_refuses_ladder_names(
     tmp_path,
 ):

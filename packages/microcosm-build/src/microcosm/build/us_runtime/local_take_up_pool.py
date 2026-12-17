@@ -1,4 +1,4 @@
-"""Pooled SSI and Medicaid engine runs of the US ACS local-area build
+"""Pooled take-up engine runs of the US ACS local-area build
 (tracker task 2.5 · 2).
 
 Before materialize's chunks, the local-area release tool
@@ -8,7 +8,11 @@ That step runs policyengine-us four times, one run after another: December
 ``uncapped_ssi`` and ``is_medicaid_eligible`` over the donor households, then
 the same two variables over the ACS households, the second with the SSI
 take-up the step has just assigned. Each run computes its households in
-batches of up to ``--hh-chunk`` households.
+batches of up to ``--hh-chunk`` households. The SNAP take-up step
+(:mod:`microcosm.build.us_runtime.acs_local_snap_take_up`, microcosm#1712
+part B) runs the same way twice, over the donor and then the ACS households:
+each SPM unit's share of the year's months with a positive
+``snap_if_takes_up``, a value per SPM unit rather than per person.
 
 With pooled runs the tool prepares each view as a serial run does (the input
 projection and the reviewed-null fill), writes each household batch of the
@@ -19,11 +23,13 @@ once per view, and runs each batch in a worker process of the shared pool
 
 - each worker reads only the files of the batches it is given, sets the
   batch's SSI take-up cells the job carries, runs the national release tool's
-  per-batch function (``_december_ssi_batch`` or
-  ``_medicaid_eligibility_batch``) and returns the batch's person IDs and
-  values as that function returns them (:class:`LocalTakeUpBatchResult`);
-- the tool places each batch's values by person, as the serial batch loop
-  does, so the assignment is the serial run's, byte for byte;
+  per-batch function (``_december_ssi_batch``,
+  ``_medicaid_eligibility_batch`` or ``_snap_eligibility_batch``) and
+  returns the batch's person IDs (SPM unit IDs for SNAP) and values as that
+  function returns them (:class:`LocalTakeUpBatchResult`);
+- the tool places each batch's values by person, or by SPM unit, as the
+  serial batch loop does, so the assignment is the serial run's, byte for
+  byte;
 - a batch the engine refuses with ``ValueError`` comes back as the batch's
   result (``refusal``), and the tool raises it, so the step ends with the
   serial step's message and the pool does not retry the batch;
@@ -95,9 +101,11 @@ class LocalTakeUpBatchResult:
 
     Attributes:
         batch_index: The batch's position in the run, from 0.
-        person_ids: The batch's person ids, in the order of ``values``.
-        values: The variable for each of the batch's persons; ``None`` for a
-            refused batch.
+        ids: The ids of the rows ``values`` are for, in their order: the
+            batch's person ids, or its SPM unit ids for a run whose variable
+            is by SPM unit (the SNAP month share, microcosm#1712 part B).
+        values: The variable for each of those rows; ``None`` for a refused
+            batch.
         wall_seconds: Wall time of the batch, reading its file included.
         worker_pid: The process that ran the batch.
         footprint_bytes: That process's memory footprint when the batch ended
@@ -112,7 +120,7 @@ class LocalTakeUpBatchResult:
     """
 
     batch_index: int
-    person_ids: np.ndarray
+    ids: np.ndarray
     values: np.ndarray | None
     wall_seconds: float
     worker_pid: int

@@ -1309,6 +1309,24 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
+            # The export frame at the release weights, the calibrated target
+            # surface (for the PEP age-0 target) and the base frame, whose
+            # weights give the starting ESS (microcosm#1888).
+            check="infant_support_signal",
+            legacy_name="infant_support_signal",
+            gate="tool:us_infant_support_signal_gate",
+            positional=(FRAME,),
+            arguments={
+                "target_registry": "target_registry",
+                "starting_frame": "base_frame",
+                "period": "period",
+            },
+            pinned=_pins(
+                "infant_support",
+                "_AGE_0_TARGET_RELATIVE_TOLERANCE",
+            ),
+        ),
+        USGateSpec(
             check="export_input_mass_parity",
             legacy_name="input_mass_parity",
             gate="tool:_export_input_mass_gate",
@@ -1402,6 +1420,19 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 "_SATURATED_RELATIVE_TOLERANCE",
                 "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
             ),
+        ),
+        # microcosm#1712 part B: the national SNAP stage on the ACS rows.
+        USGateSpec(
+            check="snap_take_up_signal",
+            legacy_name="acs_local_snap_take_up_signal",
+            gate="tool:acs_local_snap_take_up_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "snap_receipt"},
+            pinned={
+                **_pins("acs_local_snap_take_up", "_RESIDUAL_RELATIVE_TOLERANCE"),
+                # The receipt's state re-grade runs at the national tolerance.
+                **_pins("snap_state_take_up", "US_SNAP_CASELOAD_TOLERANCE"),
+            },
         ),
         # The calibrated artifact's gates at finalize, and package's re-checks.
         USGateSpec(
@@ -1531,6 +1562,20 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
                 "_EMPLOYED_SHARE_BAND",
                 "_RAW_MEAN_BAND",
                 "_TRANSFERRED_PER_MASS_BAND",
+            ),
+        ),
+        # microcosm#1023: the split's two thresholds, which the gate reads
+        # clause by clause. The relationship codes are the ACS's own.
+        USGateSpec(
+            check="spm_unit_signal",
+            legacy_name="acs_local_spm_unit_signal",
+            gate="tool:acs_local_spm_unit_signal_gate",
+            positional=(FRAME,),
+            arguments={"receipt": "spm_units_receipt"},
+            pinned=_pins(
+                "acs_local_spm_units",
+                "ACS_ADULT_NONRELATIVE_MIN_AGE",
+                "_GENERATION_GAP_YEARS",
             ),
         ),
         USGateSpec(

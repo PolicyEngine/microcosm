@@ -2158,6 +2158,17 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
     },
     {
+      "id": "us_national_infant_support",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "infant_support_signal",
+        "age_0_target_relative_tolerance": 0.02
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
+    },
+    {
       "id": "us_national_exact_k_frozen_register_fit",
       "gate": "stage_health",
       "phase": "terminal",
@@ -2313,6 +2324,18 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS ACA take-up and plan ratio after materialize assigns them (microcosm#1720); the verdict is recorded in run_identity.json. Report-only: materialize never stops on it."
     },
     {
+      "id": "us_local_snap_take_up_materialize",
+      "gate": "stage_health",
+      "phase": "assembled",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "snap_take_up_signal",
+        "residual_relative_tolerance": 1e-09,
+        "us_snap_caseload_tolerance": 0.02
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SNAP take-up after materialize assigns it with the national state stage (microcosm#1712 part B); the verdict is recorded in run_identity.json. Exits at once on failure."
+    },
+    {
       "id": "us_local_hours_calibrate",
       "gate": "stage_health",
       "phase": "assembled",
@@ -2399,10 +2422,6 @@
         "check": "take_up_signal",
         "medicare_aged_share_floor": 0.8,
         "share_bands": {
-          "takes_up_snap_if_eligible": [
-            0.7,
-            0.95
-          ],
           "takes_up_tanf_if_eligible": [
             0.1,
             0.4
@@ -2421,7 +2440,7 @@
           0.25
         ]
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP and TANF take-up on both spines. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): SNAP and TANF take-up on both spines. The ACS SNAP share is reported, not banded: us_local_snap_take_up_materialize grades the ACS SNAP take-up against each state's FNS count (microcosm#1712). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_immigration",
@@ -2551,6 +2570,18 @@
         ]
       },
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure unless --allow-esi-premium-gaps waives it."
+    },
+    {
+      "id": "us_local_spm_units",
+      "gate": "stage_health",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "check": "spm_unit_signal",
+        "acs_adult_nonrelative_min_age": 15,
+        "generation_gap_years": 15
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ACS SPM units are the adult-nonrelative split, with its staging receipt (microcosm#1023): each roommate and other nonrelative aged 15 or over has a unit of their own, except an other nonrelative a generation from an unmarried partner's age. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_reviewed_fill_consumers_finalize",
