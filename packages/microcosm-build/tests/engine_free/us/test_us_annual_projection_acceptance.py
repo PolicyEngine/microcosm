@@ -758,3 +758,83 @@ def test_check_again_after_runtime(inputs, capsys, monkeypatch):
 
     monkeypatch.setattr(runner, "check_runtime", replace_contents)
     _refused(inputs, capsys, "source_identity", "changed during acceptance")
+
+
+@pytest.mark.parametrize("kind", ["total", "index"])
+@pytest.mark.parametrize("limit", [0.9, 1.1])
+def test_wrong_factor_applied_to_every_row_is_checked_against_series(
+    inputs, capsys, kind, limit
+):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    if kind == "index":
+        column = "employment_income_before_lsr"
+        receipt["factors"][column] *= 2
+        reason = "index factor"
+    else:
+        column = "self_employment_income_before_lsr"
+        for sign in ("positive", "negative"):
+            receipt["factors"][column][sign] *= 2
+        reason = "series target"
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    h5 = inputs["candidate"] / f"{projected_key(2026)}.h5"
+    with pd.HDFStore(h5, "a") as store:
+        people = store["person"]
+        people[column] *= 2
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    argv = inputs["argv"]
+    argv[argv.index("--max-total-relative-error") + 1] = str(limit)
+    if limit < 1:
+        evidence = _refused(inputs, capsys, "input_aggregates", reason)
+    else:
+        assert runner.main(argv) == 0
+        evidence = read_json(inputs["evidence"])
+    totals = evidence["years"]["2026"]["checks"]["input_aggregates"]["totals"]
+    result = totals[column]
+    assert result["max_row_relative_error"] == result["net"]["relative_error"] == 0
+    series = result["series"]
+    assert series["kind"] == kind
+    assert series["name"] == receipt["column_series"][column]
+    assert series["growth"] == series["projected"] / series["base"]
+    if kind == "index":
+        assert series["factor_relative_error"] == 1
+    else:
+        for sign in ("positive", "negative"):
+            part = result[sign]
+            assert part["relative_error"] == 0
+            assert part["series_expected"] == part["base"] * series["growth"]
+            assert part["series_relative_error"] == pytest.approx(1)
+
+
+@pytest.mark.parametrize("values", [[1.0, -1.0], [1.0, 0.0], [-1.0, 0.0]])
+def test_scalar_cannot_hide_wrong_growth_even_when_gains_cancel_losses(values):
+    original = pd.Series(values, name="income")
+    parts, _, _ = aggregates._totals(
+        original, original, np.ones(2), np.ones(2), 1.0, {"kind": "total", "growth": 2}
+    )
+    assert parts["net"]["relative_error"] == 0
+    signs = ("positive", "negative") if sum(values) == 0 else ("net",)
+    for sign in signs:
+        assert parts[sign]["series_relative_error"] == 0.5
+
+
+@pytest.mark.parametrize("damage", ["ambiguous", "missing", "zero", "negative"])
+def test_projection_needs_unambiguous_series_and_positive_growth(
+    inputs, capsys, damage
+):
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    index = receipt["indices"]["cpi"]
+    if damage == "ambiguous":
+        receipt["totals"]["cpi"] = index
+    elif damage == "missing":
+        del index["2026"]
+    elif damage == "zero":
+        index["2024"] = 0
+    else:
+        index["2026"] = -1
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    _refused(inputs, capsys, "input_aggregates", "series")
