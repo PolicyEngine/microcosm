@@ -115,6 +115,14 @@ _REVIEWED_READERS = {
         "the sign-off drafting tool, which writes the registers between builds "
         "(microcosm#1301)"
     ),
+    "packages/microcosm-build/src/microcosm/build/us_runtime/input_mass_reference.py": (
+        "the US export input-mass check's own register, which has the UK "
+        "input-mass register's file name and is read from the US package "
+        "only (microcosm#2133)"
+    ),
+    "tools/generate_us_bundle_from_constants.py": (
+        "lists that US register among the US package's resources (microcosm#2133)"
+    ),
 }
 
 #: Reviewed readers limited to named functions: graph_terminal also holds the
