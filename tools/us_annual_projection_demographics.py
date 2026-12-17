@@ -160,6 +160,44 @@ def _scale_marital(fit: pd.DataFrame, marital: pd.DataFrame) -> None:
     marital["target"] = targets
 
 
+def _relative_error(observed: float, target: float) -> float:
+    if not target:
+        return 0.0 if not observed else math.inf
+    return abs(observed - target) / target
+
+
+def _age_groups(fit: pd.DataFrame, limit: float, evidence: dict) -> list[str]:
+    """Sum the original age-by-sex cells once, excluding the marital margin."""
+    # Only 80–84 and 85+ are pooled. Refuse a future band across a cutoff.
+    for boundary in (18, 65):
+        if aging._SSA_AGE_TOP < boundary or any(
+            lo < boundary <= hi for lo, hi in aging._SSA_AGE_BANDS.items()
+        ):
+            raise ValueError(f"Demographic cell crosses age {boundary}")
+    ages = fit.iloc[:, 0]
+    failures = []
+    for group, keep in (
+        ("under_18", ages < 18),
+        ("18_to_64", (ages >= 18) & (ages < 65)),
+        ("65_plus", ages >= 65),
+        ("total", slice(None)),
+    ):
+        observed = math.fsum(fit.loc[keep, "achieved"])
+        target = math.fsum(fit.loc[keep, "target"])
+        error = _relative_error(observed, target)
+        evidence[group] = {
+            "observed": observed,
+            "target": target,
+            "relative_error": error if math.isfinite(error) else None,
+        }
+        if error > limit:
+            failures.append(
+                f"Age group {group} achieved {observed} for target {target}"
+            )
+    evidence["status"] = "failed" if failures else "passed"
+    return failures
+
+
 def check_demographics(
     base: dict[str, pd.DataFrame],
     annual: dict[str, pd.DataFrame],
@@ -169,15 +207,28 @@ def check_demographics(
     tolerance: float,
     evidence: dict,
     chronicle_root: Path | None,
+    *,
+    max_age_group_relative_error: float | None = None,
+    require_no_skipped_cells: bool = False,
 ) -> None:
     """Replay frame anchoring for all original cells, including zero targets."""
     settings = manifest["settings"]
     base_year = manifest["base"]["year"]
+    failures = []
+    age_groups = evidence["age_groups"] = {"status": "not_run"}
+    coverage = evidence["no_skipped_cells"] = {"status": "not_run"}
     if year == base_year:
         evidence["comparison"] = (
             "Base compared with itself. Targets are the base's own weighted "
             "counts. This does not test the base's fit to SSA or CBO."
         )
+    else:
+        for name in ("skipped_cells", "zero_source_cells"):
+            cells = evidence[name] = receipt.get(name) if receipt else None
+            if require_no_skipped_cells and cells != []:
+                failures.append(f"Expected an empty list for {name}")
+        if require_no_skipped_cells:
+            coverage["status"] = "failed" if failures else "passed"
     source = evidence["source"] = settings["demographic_source"]
     if (
         source not in aging.DEMOGRAPHIC_SOURCES
@@ -199,6 +250,8 @@ def check_demographics(
         age_bands=aging._SSA_AGE_BANDS,
     )
     fit = _fit(projection, base, annual, base_year, year)
+    if max_age_group_relative_error is not None:
+        failures.extend(_age_groups(fit, max_age_group_relative_error, age_groups))
     fits = {"demographic_fit": (projection.cells, fit)}
     if receipt and ("marital_fit" in receipt) != ("marital_margin" in settings):
         raise ValueError("Receipt marital margin differs from the candidate's settings")
@@ -215,7 +268,6 @@ def check_demographics(
             _scale_marital(fit, marital)
         fits["marital_fit"] = (margin.cells, marital)
 
-    failures = []
     errors = []
     for name, (keys, frame) in fits.items():
         rows = evidence[name] = frame.to_dict(orient="records")
@@ -228,11 +280,7 @@ def check_demographics(
         for row in rows:
             cell = tuple(row[k] for k in keys)
             expected, actual = row["target"], row["achieved"]
-            error = (
-                abs(actual - expected) / expected
-                if expected
-                else (0.0 if not actual else math.inf)
-            )
+            error = _relative_error(actual, expected)
             errors.append(error)
             row["relative_error"] = error if math.isfinite(error) else None
             if error > tolerance:

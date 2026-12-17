@@ -1,6 +1,7 @@
-"""Acceptance replays a local projection from a relocated Chronicle checkout."""
+"""Replay local projection cells, age groups and population pins."""
 
 import json
+import math
 
 import pytest
 
@@ -16,6 +17,114 @@ from test_support.microcosm_build.us_annual_local import (
     write_ssa_csv,
 )
 from tools.us_annual_projection_demographics import check_demographics
+
+
+@pytest.fixture(scope="module")
+def projection(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        install_engine_stand_ins(patch)
+        kwargs = local_build_kwargs(
+            tmp_path_factory.mktemp("age_groups"),
+            person_columns={"age": [17, 18, 64, 65, 82, 85, 9]},
+        )
+        manifest = aging.build_annual_static_aging(**kwargs, years=[2026])
+    output = kwargs["output_dir"]
+    base = read_tables(kwargs["base_artifact_root"] / LOCAL_FILE)
+    annual = read_tables(output / "microcosm_us_2026_acs_local.h5")
+    return base, annual, manifest, output / "projection_2026.json"
+
+
+@pytest.fixture
+def receipt(projection):
+    return json.loads(projection[-1].read_text())
+
+
+def test_age_groups_sum_both_sexes_at_the_boundaries(projection, receipt):
+    base, annual, manifest, _ = projection
+    evidence = {}
+    check_demographics(
+        base,
+        base,
+        manifest,
+        2024,
+        None,
+        0,
+        evidence,
+        None,
+        max_age_group_relative_error=0,
+        require_no_skipped_cells=True,
+    )
+    assert evidence["no_skipped_cells"]["status"] == "not_run"
+    assert evidence["age_groups"]["status"] == "passed"
+    assert evidence["age_groups"]["total"] == {
+        "observed": 655.5,
+        "target": 655.5,
+        "relative_error": 0,
+    }
+
+    args = base, annual, manifest, 2026, receipt, 0.2
+    check_demographics(*args, evidence, None, max_age_group_relative_error=0.2)
+    groups = evidence["age_groups"]
+    assert groups["status"] == "passed"
+    a, b, c, d, e = annual["household"]["household_weight"]
+    for group, observed, original in (
+        ("under_18", a + e, 184),
+        ("18_to_64", 2 * b, 161),
+        ("65_plus", c + 2 * d, 310.5),
+        ("total", a + 2 * b + c + 2 * d + e, 655.5),
+    ):
+        target = original * 1.01**2
+        assert groups[group] == pytest.approx(
+            {
+                "observed": observed,
+                "target": target,
+                "relative_error": abs(observed - target) / target,
+            }
+        )
+    worst = max(
+        row["relative_error"] for name, row in groups.items() if name != "status"
+    )
+    check_demographics(*args, {}, None, max_age_group_relative_error=worst)
+    with pytest.raises(ValueError, match="Age group"):
+        check_demographics(
+            *args, evidence, None, max_age_group_relative_error=math.nextafter(worst, 0)
+        )
+    assert evidence["age_groups"]["status"] == "failed"
+
+
+@pytest.mark.parametrize("field", ["skipped_cells", "zero_source_cells"])
+def test_empty_cell_lists_required_only_when_requested(projection, receipt, field):
+    base, annual, manifest, _ = projection
+    args = base, annual, manifest, 2026, receipt, 0.2
+    receipt.update(skipped_cells=[], zero_source_cells=[])
+    receipt[field] = [{"cell": "(17, False)", "margin": "demographic"}]
+    evidence = {}
+    check_demographics(*args, evidence, None)
+    assert evidence["age_groups"]["status"] == "not_run"
+    assert evidence["no_skipped_cells"]["status"] == "not_run"
+    assert evidence[field] == receipt[field]
+    with pytest.raises(ValueError, match=field):
+        check_demographics(*args, evidence, None, require_no_skipped_cells=True)
+    assert evidence["no_skipped_cells"]["status"] == "failed"
+    assert evidence[field] == receipt[field]
+    receipt.pop(field)
+    with pytest.raises(ValueError, match=field):
+        check_demographics(*args, {}, None, require_no_skipped_cells=True)
+    receipt[field] = []
+    check_demographics(*args, evidence, None, require_no_skipped_cells=True)
+    assert evidence["no_skipped_cells"]["status"] == "passed"
+    assert evidence["skipped_cells"] == evidence["zero_source_cells"] == []
+
+
+@pytest.mark.parametrize("field", ["base", "target", "achieved"])
+def test_demographic_cell_replay_rejects_one_ulp(projection, receipt, field):
+    base, annual, manifest, _ = projection
+    args = base, annual, manifest, 2026, receipt, 0.2
+    check_demographics(*args, {}, None)
+    row = next(row for row in receipt["demographic_fit"] if row[field] > 0)
+    row[field] = math.nextafter(row[field], math.inf)
+    with pytest.raises(ValueError, match=f"demographic_fit .*receipt {field}"):
+        check_demographics(*args, {}, None)
 
 
 def test_cbo_marital_cells_and_their_pins(tmp_path, monkeypatch):
@@ -60,8 +169,21 @@ def test_cbo_marital_cells_and_their_pins(tmp_path, monkeypatch):
     receipt = json.loads((output / "projection_2026.json").read_text())
     moved = checkout.rename(tmp_path / "relocated")
     evidence = {}
-    check_demographics(base, projected, manifest, 2026, receipt, 1e-8, evidence, moved)
+    check_demographics(
+        base,
+        projected,
+        manifest,
+        2026,
+        receipt,
+        1e-8,
+        evidence,
+        moved,
+        max_age_group_relative_error=1e-8,
+    )
     assert evidence["max_relative_error"] <= 1e-8
+    assert evidence["age_groups"]["total"]["target"] == pytest.approx(
+        655.5 * CBO_GROWTH**2
+    )
     assert set(evidence["inputs"]) == {"ssa", "cbo", "vintage_cbo"}
     # The 82-year-old woman falls in the 80-84 cell and the 75+ marital band.
     widowed = next(

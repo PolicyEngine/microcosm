@@ -555,10 +555,25 @@ def test_unmodified_projection_must_meet_cell_limit_and_stale_pass_is_removed(
 def test_false_demographic_receipt_fails_even_with_matching_hash(inputs, capsys):
     path = inputs["candidate"] / "projection_2026.json"
     receipt = read_json(path)
-    receipt["demographic_fit"][0]["target"] += 1
+    cell = next(row for row in receipt["demographic_fit"] if row["target"] > 0)
+    cell["target"] = math.nextafter(cell["target"], math.inf)
     write_json(path, receipt)
     _repin(inputs, receipt=True)
     _refused(inputs, capsys, "demographics", "receipt target")
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        (["--require-no-skipped-cells"], "skipped_cells"),
+        (["--max-age-group-relative-error", "0"], "Age group"),
+    ],
+)
+def test_optional_demographic_checks_can_fail_a_valid_cell_replay(
+    inputs, capsys, options, reason
+):
+    inputs["argv"].extend(options)
+    _refused(inputs, capsys, "demographics", reason)
 
 
 @pytest.mark.parametrize("package", ["policyengine-us", "policyengine-core"])
@@ -671,6 +686,7 @@ def test_pass_requires_every_year_and_check(
         "status": "passed",
         "years": records,
         "household_measures": {"required": required, "status": comparison},
+        "require_no_skipped_cells": False,
         "model": {},
         "runtime": {},
         "projection_manifest_sha256": "a" * 64,

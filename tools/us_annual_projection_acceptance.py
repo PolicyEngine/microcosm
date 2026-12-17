@@ -34,12 +34,17 @@ from tools.us_annual_projection_aggregates import check_aggregates
 from tools.us_annual_projection_demographics import check_demographics
 from tools.us_annual_projection_runtime import check_runtime
 
-_TOLERANCES = {
+_REQUIRED_LIMITS = {
     "max_state_share_change": "largest absolute change in any state's household share",
     "max_county_share_change": "largest absolute change in any county's household share",
     "max_demographic_relative_error": "largest relative error in a population cell",
     "max_total_relative_error": (
-        "largest relative error allowed in any factored row or weighted total"
+        "largest relative error in any factored row, weighted total or index factor"
+    ),
+}
+_OPTIONAL_LIMITS = {
+    "max_age_group_relative_error": (
+        "largest relative error for under 18, ages 18 to 64, 65 and over or all ages"
     ),
 }
 _REPORT = "us_annual_projection_acceptance"
@@ -79,10 +84,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--out-report", required=True, type=Path)
     parser.add_argument("--out-evidence", required=True, type=Path)
-    for name, help_text in _TOLERANCES.items():
+    parser.add_argument(
+        "--require-no-skipped-cells",
+        action="store_true",
+        help="require empty skipped_cells and zero_source_cells lists for every projection",
+    )
+    for name, help_text in (_REQUIRED_LIMITS | _OPTIONAL_LIMITS).items():
         parser.add_argument(
             "--" + name.replace("_", "-"),
-            required=True,
+            required=name in _REQUIRED_LIMITS,
             type=_tolerance,
             help=help_text,
         )
@@ -446,6 +456,8 @@ def _measure_files(args, manifest, paths, receipts, evidence):
                 limits["max_demographic_relative_error"],
                 result,
                 args.chronicle_root,
+                max_age_group_relative_error=args.max_age_group_relative_error,
+                require_no_skipped_cells=args.require_no_skipped_cells,
             )
         with _check(checks, "input_aggregates") as result:
             check_aggregates(
@@ -552,6 +564,7 @@ def _report(evidence: dict, digest: str) -> dict:
         "model": evidence["model"],
         "runtime": evidence["runtime"],
         "household_measures": evidence["household_measures"],
+        "require_no_skipped_cells": evidence["require_no_skipped_cells"],
         "tolerances": evidence["tolerances"],
         "evidence_sha256": digest,
         "years": {
@@ -591,7 +604,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.household_measures or args.require_household_measures
             else "not_run",
         },
-        "tolerances": {name: getattr(args, name) for name in _TOLERANCES},
+        "require_no_skipped_cells": args.require_no_skipped_cells,
+        "tolerances": {
+            name: getattr(args, name)
+            for name in _REQUIRED_LIMITS | _OPTIONAL_LIMITS
+            if getattr(args, name) is not None
+        },
     }
     try:
         _run(args, evidence)
