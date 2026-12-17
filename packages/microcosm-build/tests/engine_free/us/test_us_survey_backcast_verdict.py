@@ -27,6 +27,7 @@ ALL_MISSES = (
     "ssa_dependents count, ssa_dependents average."
 )
 BASELINE = ("fail", (ALL_MISSES, "Gain -0.046875 does not exceed 0.09628125."))
+PASSING = ("pass", (ALL_MISSES, "Gain 0.1875 exceeds 0.09628125."))
 NO_MISS = ("no_control_miss", ("No absolute control error exceeds its threshold.",))
 
 
@@ -65,13 +66,14 @@ def test_scope_order_and_purity():
         for name in ("retirement", "disability", "survivors", "dependents")
         for metric in ("count", "average")
     )
-    rows, se = example()
-    original = deepcopy((rows, se))
-    # G = 0.5² - (3 * 0.25² + 1²) / 4. Reusing retirement for disability
-    # would give 0.1875 and pass.
-    assert verdict(iter(rows), se) == BASELINE
-    assert verdict(reversed(rows), se) == BASELINE
-    assert (rows, se) == original
+    # G = 0.5² - (3 * 0.25² + 1²) / 4 fails. Reusing retirement for disability
+    # would give the passing case's 0.1875.
+    for disability, expected in ((1, BASELINE), (0.25, PASSING)):
+        rows, se = example(candidate_disability=disability)
+        original = deepcopy((rows, se))
+        assert verdict(iter(rows), se) == expected
+        assert verdict(reversed(rows), se) == expected
+        assert (rows, se) == original
 
 
 @pytest.mark.parametrize("index", range(16))
@@ -204,8 +206,7 @@ def test_every_se_must_be_present_finite_and_positive(key, bad):
 def test_diagnostics_cannot_help_hurt_or_supply_missing_evidence():
     rows, se = example(candidate_disability=0.25)
     # The baseline contains no diagnostic rows or diagnostic SEs.
-    expected = ("pass", (ALL_MISSES, "Gain 0.1875 exceeds 0.09628125."))
-    assert verdict(rows, se) == expected
+    assert verdict(rows, se) == PASSING
     extras = [
         dict(rows[0], quantity="ssa_beneficiaries", log_growth_error=None),
         dict(rows[0], quantity="census_population_total", log_growth_error=inf),
@@ -217,7 +218,7 @@ def test_diagnostics_cannot_help_hurt_or_supply_missing_evidence():
     report[-1]["log_growth_error"] = None
     report[8]["log_growth_error"] = 100
     se[2022, 2025, "gain"] = nan
-    assert verdict(rows + report + extras * 2, se) == expected
+    assert verdict(rows + report + extras * 2, se) == PASSING
     assert verdict(rows[1:] + report, se)[0] == "incomplete"
     assert verdict(report, se)[0] == "incomplete"
     for r in ROWS:
@@ -265,7 +266,7 @@ def test_control_must_miss_strictly_even_when_gain_is_large():
         ("Control misses ssa_retirement count.", gain_reason),
     )
     rows[0]["log_growth_error"] = 0.34375
-    se[*PAIR, *ROWS[-1]] = 0.124
+    se[*PAIR, *ROWS[-1]] = nextafter(0.125, 0)
     assert verdict(rows, se) == (
         "pass",
         ("Control misses ssa_dependents average.", gain_reason),
@@ -289,6 +290,12 @@ def test_strict_gain_threshold():
             "pass",
             (ALL_MISSES, f"Gain {gain} exceeds {3.081 * gain_se}."),
         )
+
+    # This gain has eight decimals, so rounding it to six would fail.
+    for row in rows[:8]:
+        row["log_growth_error"] /= 2
+    se[*PAIR, "gain"] = nextafter(3.081 / 4, 0)
+    assert verdict(rows, se)[0] == "pass"
 
 
 @pytest.mark.parametrize("factor", [-2, 1.75, 3])
@@ -395,22 +402,22 @@ def test_factored_gain_when_rounding_breaks_the_amount_identity():
 def test_nonfinite_arithmetic_is_incomplete():
     rows, se = example()
     rows[0]["log_growth_error"] = 1e200
-    assert verdict(rows, se) == ("incomplete", ("Gain is not finite.",))
+    assert verdict(rows, se) == ("incomplete", ("Gain overflows.",))
 
     # Each product is finite, but the sum of the first two overflows.
     rows, se = example()
     rows[0]["log_growth_error"] = rows[2]["log_growth_error"] = 2e154
-    assert verdict(rows, se) == ("incomplete", ("Gain is not finite.",))
+    assert verdict(rows, se) == ("incomplete", ("Gain overflows.",))
 
     rows, se = example()
     se[*PAIR, "gain"] = 1.5e308
-    assert verdict(rows, se) == ("incomplete", ("Gain threshold is not finite.",))
+    assert verdict(rows, se) == ("incomplete", ("Threshold for gain is not finite.",))
 
     rows, se = example()
     se[*PAIR, "ssa_survivors", "average"] = 1.5e308
     assert verdict(rows, se) == (
         "incomplete",
-        ("Row threshold for ssa_survivors average is not finite.",),
+        ("Threshold for ssa_survivors average is not finite.",),
     )
 
 
@@ -422,12 +429,35 @@ def test_reports_all_nonfinite_checks_when_gain_summation_raises():
     assert verdict(rows, se) == (
         "incomplete",
         (
-            "Row threshold for ssa_retirement count is not finite.",
-            "Row threshold for ssa_dependents average is not finite.",
-            "Gain threshold is not finite.",
-            "Gain is not finite.",
+            "Threshold for ssa_retirement count is not finite.",
+            "Threshold for ssa_dependents average is not finite.",
+            "Threshold for gain is not finite.",
+            "Gain overflows.",
         ),
     )
+
+    # A missing standard error does not hide the other failures.
+    del se[*PAIR, "gain"]
+    assert verdict(rows, se) == (
+        "incomplete",
+        (
+            "Threshold for ssa_retirement count is not finite.",
+            "Threshold for ssa_dependents average is not finite.",
+            "Missing or invalid standard error for gain.",
+            "Gain overflows.",
+        ),
+    )
+
+
+def test_overflow_in_a_sum_whose_exact_value_is_zero():
+    rows, se = example()
+    for row in rows:
+        row["log_growth_error"] = 0
+    # The products are 1e308, 1e308, -1e308 and -1e308.
+    for start in (0, 2, 12, 14):
+        rows[start]["log_growth_error"] = 1e154
+        rows[start + 1]["log_growth_error"] = -1e154
+    assert verdict(rows, se) == ("incomplete", ("Gain overflows.",))
 
 
 # "Before the scored run", item 4: the tests must fail if the split statistic
