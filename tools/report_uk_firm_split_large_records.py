@@ -167,8 +167,9 @@ NOTES_EXPECTED = f"{STEM}-expected.json"
 NOTES_NOTE = f"{STEM}-stage0.md"
 NOTES_BLOCKING = (NOTES_EXPECTED, NOTES_NOTE, f"{STEM}-stage0-expected.json")
 
-#: The seal record's exposure and queue lines, word for word
-#: (``tier2-H1-seal-record.md``), carried in every output.
+#: The seal record's lines that begin "Exposure", then its queue line, word for
+#: word (``tier2-H1-seal-record.md`` lines 13, 16, 17, 18, 14; Fable 5.2,
+#: ``tier2-H1-queue-fable-ruling.md`` section 9), carried in every output.
 SEAL_EXPOSURE = (
     "Exposure (Fable 5.2's review, `tier2-H1-fable-review.md`). At the review "
     "Fable read the six saved `step` tables (T10p-3 and T5-ph, seeds 42 to 44) "
@@ -179,6 +180,61 @@ SEAL_EXPOSURE = (
     "division or by region, and no tax or value figure. All of it is listed in "
     "section 2 of the sealed text. The stage 0 of N8, N3a and N3b had not run."
 )
+SEAL_EXPOSURE_N3A = (
+    "Exposure from N3a's stage 0 and its ruling (17 Dec 2026; Fable 5.2, "
+    "`tier2-N3a-stage0-fable-ruling.md`). N3a's sealed stage 0 note prints, on "
+    "the T5-ph `step` rows (T10p-3's rows and weights), seeds 42 to 44, for "
+    "England and Northern Ireland, every legal status but 2: rows and weight "
+    "by region and legal status, and N3a's drawn rows by price band and "
+    "region. At the ruling the reviewer printed, for N3a's drawn rows only: "
+    "records of 250 or more staff (T5-ph headcounts) are 0 or 1 of the 54 to "
+    "78 rows of N3a's top band, and carry 0.5% to 2% of its purchase tax and "
+    "36% to 44% of its rent tax; top-band weights run from 0.8 to 133. Nothing "
+    "was printed by SIC division, and no T10p-3 table was read. No parent, "
+    "clone or line of this step was worked out. N3a's fail counts as N3a's "
+    "stop for this step's build gate; N3a-2 does not hold this step's stage 0 "
+    "or builds (if both are ready for the build slot, N3a-2 goes first). The "
+    "sealed text is unchanged. From this point no change to this step's rule "
+    "or stops is blind to it; any re-seal must say so."
+)
+SEAL_EXPOSURE_N8 = (
+    "Exposure from a new-tax step (17 Dec 2026; Fable 5.2, "
+    "`tier2-N8-stage0-fable-review.md`). N8's sealed stage 0 note prints, on "
+    "the T5-ph `step` rows (the same rows and weights as T10p-3; headcount "
+    "differs), seeds 42 to 44, every row in frame or out: rows and weight by "
+    "SIC division × `firm_employees` band, the 250 to 999 and 1,000+ bands "
+    "included, and which division × band cells hold no record (28 to 43 cells "
+    "per seed across electricity and gas, mostly 1,000+). At the review the "
+    "reviewer also saw that N8's CCA flag, about 300 rows per seed of weight "
+    "up to 34 to 40, moves N8's gas levy by 3.5% between seeds because a few "
+    "heavy rows hold most of some divisions' gas; and the flagged rows by band "
+    "(17 to 27 of 1,000 or more staff, 120 to 144 of 250 to 999). This bears "
+    "on what H1 splits: records of 250 or more staff. No turnover, paybill or "
+    "tax of any row was read, and nothing of H1 was worked out. N8 is not "
+    "re-run on an H1 base (`tier2-H1-queue-fable-ruling.md`). The sealed text "
+    "is unchanged. From this point no change to this step's thresholds, pools "
+    "or stops is blind to it; any re-seal must say so."
+)
+SEAL_EXPOSURE_N3B = (
+    "Exposure from a new-tax step (17 Dec 2026; Fable 5.2, "
+    "`tier2-N3b-stage0-fable-review.md`). N3b's sealed stage 0 note prints, "
+    "for Scotland only, on the T5-ph `step` rows (the same rows and weights as "
+    "T10p-3; headcount differs), seeds 42 to 44, in frame, every legal status "
+    "but 2: rows and weight by legal status, N3b's drawn rows per vigintile, "
+    "and its tax by staff band on `ons_employment` (250 or more staff: £27.2m "
+    "/ £18.1m / £20.2m of £215.1m). At the review the reviewer printed, for "
+    "Scotland's rows only: weights run from 0.34 to 174 / 188 / 199; the 76 / "
+    "64 / 79 drawn records of 250 or more staff carry 12.6% / 8.4% / 9.4% of "
+    "N3b's tax; N3b's top lease group (35 to 38 rows) has a median headcount "
+    "of 932 / 560 / 634 and a largest of 125,783 / 6,770 / 173,131; one "
+    "record, a purchase of weight 54 / 27 / 105, carries 11% / 17% / 24% of "
+    "all of N3b's tax, and its staff were not looked at. Nothing was printed "
+    "by SIC division, no T10p-3 table was read, and no parent, clone or line "
+    "of this step was worked out. N3b is not re-run on an H1 base "
+    "(`tier2-H1-queue-fable-ruling.md`). The sealed text is unchanged. From "
+    "this point no change to this step's thresholds, pools or stops is blind "
+    "to it; any re-seal must say so."
+)
 SEAL_QUEUE = (
     "Queue (Fable 5.2, `tier2-H1-queue-fable-ruling.md`, sections 1 and 4). No "
     "H1 code before this seal. H1's stage 0 runs only after the stage 0 of N8, "
@@ -186,7 +242,13 @@ SEAL_QUEUE = (
     "and N3b are each at a P11 result or a stop, and after BR1. No report says "
     'H1 "fixes" the new-tax stops.'
 )
-SEAL_LINES = (SEAL_EXPOSURE, SEAL_QUEUE)
+SEAL_LINES = (
+    SEAL_EXPOSURE,
+    SEAL_EXPOSURE_N3A,
+    SEAL_EXPOSURE_N8,
+    SEAL_EXPOSURE_N3B,
+    SEAL_QUEUE,
+)
 
 #: Section 6: expected ranges on T10p-3 (report only; a figure outside is
 #: reported as unexpected, not a fail).
