@@ -11,7 +11,9 @@ needs no engine.
 
 from __future__ import annotations
 
+import gc
 import json
+import weakref
 from datetime import date
 from pathlib import Path
 
@@ -779,3 +781,180 @@ def test_the_probe_bound_still_stops_a_runaway_measure(monkeypatch, tmp_path):
             evaluated_on=date(2026, 11, 10),
             reference_label=REFERENCE,
         )
+
+
+def _both_measures(tmp_path: Path) -> tuple[Path, Path]:
+    """Two files that both carry every measure: nothing is dropped."""
+
+    candidate = tmp_path / "candidate.h5"
+    reference = tmp_path / "reference.h5"
+    _write(candidate, measure_a=[5.0, 5.0], measure_b=[5.0, 5.0])
+    _write(reference, measure_a=[4.0, 4.0], measure_b=[10.0, 10.0])
+    return candidate, reference
+
+
+def _record_preparations(monkeypatch) -> list[tuple[Path, tuple[str, ...]]]:
+    """Record each file ``_scored_frame`` prepares, with the targets it
+    prepares the file for."""
+
+    original = candidate_score._scored_frame
+    prepared: list[tuple[Path, tuple[str, ...]]] = []
+
+    def recording(h5_path, registry, *args, **kwargs):
+        prepared.append((Path(h5_path), tuple(spec.name for spec in registry.specs)))
+        return original(h5_path, registry, *args, **kwargs)
+
+    monkeypatch.setattr(candidate_score, "_scored_frame", recording)
+    return prepared
+
+
+def test_each_file_is_prepared_once_when_no_target_is_dropped(monkeypatch, tmp_path):
+    pytest.importorskip("tables")
+    candidate, reference = _both_measures(tmp_path)
+    prepared = _record_preparations(monkeypatch)
+
+    score = _evaluate(candidate, reference)
+
+    full = ("target_a", "target_b")
+    assert prepared == [(candidate, full), (reference, full)]
+    assert score["reference_unresolvable_pruned"]["n_pruned"] == 0
+    assert score["register"]["n_specs"] == 2
+
+
+def test_the_new_file_is_prepared_once_when_targets_are_dropped(monkeypatch, tmp_path):
+    pytest.importorskip("tables")
+    candidate, reference = _twins(tmp_path)
+    calls = _intercept(
+        monkeypatch,
+        failing_h5=reference,
+        message=f"provider does not know {MEASURE_B}",
+        receipt=_SKIP_RECEIPT,
+    )
+
+    score = _evaluate(candidate, reference)
+
+    # The new file once, on the full register; the published file's probe
+    # that names its gap, then the probe that prepares it. Neither file is
+    # prepared again to be scored.
+    assert [(call["h5"], call["targets"]) for call in calls] == [
+        (candidate, ["target_a", "target_b"]),
+        (reference, ["target_a", "target_b"]),
+        (reference, ["target_a"]),
+    ]
+    assert score["register"]["n_specs"] == 1
+    compared = score["head_to_head"]["targets"]["compared"]
+    assert [row["name"] for row in compared] == ["target_a@0"]
+
+
+def test_both_files_are_checked_against_their_digests_before_either_is_prepared(
+    monkeypatch, tmp_path
+):
+    pytest.importorskip("tables")
+    candidate, reference = _both_measures(tmp_path)
+    prepared = _record_preparations(monkeypatch)
+
+    with pytest.raises(ValueError, match="reference artifact sha mismatch"):
+        _evaluate(candidate, reference, reference_sha256="0" * 64)
+
+    assert prepared == []
+
+
+def test_without_pruning_each_file_is_prepared_once_on_the_full_register(
+    monkeypatch, tmp_path
+):
+    pytest.importorskip("tables")
+    candidate, reference = _both_measures(tmp_path)
+    prepared = _record_preparations(monkeypatch)
+
+    score = _evaluate(candidate, reference, prune_reference_unresolvable_measures=False)
+
+    full = ("target_a", "target_b")
+    assert prepared == [(candidate, full), (reference, full)]
+    assert score["reference_unresolvable_pruned"]["n_pruned"] == 0
+
+
+class _StandInSimulation:
+    """Refers to itself, as a policyengine simulation does, so only a
+    collection frees it once nothing else holds it."""
+
+    def __init__(self) -> None:
+        self.itself = self
+
+
+class _ResolverHoldingAStandIn:
+    """A measure resolver whose simulation is a stand-in. It computes nothing:
+    the new file carries both measures, and the published file's probe names
+    the measure it lacks, ``household.measure_b``, the way the real resolver
+    does."""
+
+    contract_targets = {
+        "test.target_a": {
+            "bindings": {"policyengine": {"value_variable": "measure_a"}}
+        },
+        "test.target_b": {
+            "bindings": {"policyengine": {"value_variable": "measure_b"}}
+        },
+    }
+
+    def __init__(self, simulations: list, released: list) -> None:
+        self.simulation = _StandInSimulation()
+        self._released = released
+        simulations.append(weakref.ref(self.simulation))
+
+    def knows(self, entity: str, variable: str) -> bool:
+        return False
+
+    def compute(self, entity: str, variable: str):
+        raise AssertionError(f"nothing is computed: {entity}.{variable}")
+
+    def receipt(self) -> dict:
+        return {"class": "stand-in"}
+
+    def release(self) -> None:
+        self._released.append(self.simulation is not None)
+        self.simulation = None
+
+
+def test_no_stand_in_simulation_is_alive_when_a_file_s_columns_are_prepared(
+    monkeypatch, tmp_path
+):
+    """With automatic collection off, a simulation that refers to itself
+    stays alive until a collection runs. Each file's scored columns are
+    prepared after every resolver's simulation is released and collected:
+    the new file's, and the published file's after a probe that raised."""
+
+    pytest.importorskip("tables")
+    candidate, reference = _twins(tmp_path)
+    simulations: list[weakref.ref] = []
+    released: list[bool] = []
+    alive_when_prepared: list[int] = []
+    original = candidate_score.prepare_uk_target_frame
+
+    def hooked(frame, registry, **kwargs):
+        alive_when_prepared.append(
+            sum(simulation() is not None for simulation in simulations)
+        )
+        return original(frame, registry, **kwargs)
+
+    monkeypatch.setattr(candidate_score, "prepare_uk_target_frame", hooked)
+    automatic = gc.isenabled()
+    gc.disable()
+    try:
+        score = _evaluate(
+            candidate,
+            reference,
+            measure_resolver_factory=lambda path, frame: _ResolverHoldingAStandIn(
+                simulations, released
+            ),
+        )
+    finally:
+        if automatic:
+            gc.enable()
+
+    # One resolver for the new file, and two for the published file: its
+    # probe that raised and its probe that succeeded. Each was released.
+    assert len(simulations) == 3
+    assert released == [True, True, True]
+    # The new file's columns, then the published file's.
+    assert alive_when_prepared == [0, 0]
+    assert score["reference_unresolvable_pruned"]["measures"] == [MEASURE_B]

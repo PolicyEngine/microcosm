@@ -1947,6 +1947,28 @@ def test_a_call_in_batches_gives_one_engines_values_in_the_frames_order(
     assert not np.allclose(own, pool.calculate("share", period), rtol=1e-3)
 
 
+def test_each_batch_engine_is_released_once_its_values_are_read(fake_engine):
+    """Each batch's engine is released before the next is built: its branch
+    links and its baseline are cut, so its arrays are freed without waiting
+    for a collection."""
+
+    frame = _batched_frame()
+    built = []
+
+    def build(batch_frame):
+        simulation = _engine_of(batch_frame)
+        built.append(simulation)
+        return simulation
+
+    values = _in_batches(frame, ["local"], build=build)
+
+    assert len(built) == 2
+    assert all(simulation.baseline is None for simulation in built)
+    np.testing.assert_array_equal(
+        values["local"], _engine_of(frame).calculate("local", P)
+    )
+
+
 def test_frame_key_sums_read_the_declared_inputs_at_the_frames_weights():
     frame = _batched_frame()
     batches = household_batches(frame, "clone")
