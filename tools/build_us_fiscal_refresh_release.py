@@ -668,7 +668,6 @@ from microcosm.build.us_runtime.warm_start_selection import (
     load_selection_source_from_manifest,
     select_frozen_support,
 )
-from microcosm.build.us_runtime.worker_identity import qrf_worker_plan
 from microcosm.build.worker_pool import (
     MemoryHold,
     WorkerPool,
@@ -9495,12 +9494,10 @@ def _release_resource_plan(
     full builds' (tracker task 2.6 · 1); certification refuses a sample
     build, so its plan has none. A receipt at fraction 1, which the sampler
     accepts, holds the whole base and is recorded as no sample, as the
-    local-area release records a full-size ``--sample-fraction``. The plan
-    records the QRF's fit jobs and prediction workers too."""
+    local-area release records a full-size ``--sample-fraction``."""
     return run_resource_plan(
         budget,
         options=options,
-        qrf=qrf_worker_plan(),
         batch_size=BatchSize(
             "--maximum-microsim-batch-size", maximum_microsim_batch_size
         ),

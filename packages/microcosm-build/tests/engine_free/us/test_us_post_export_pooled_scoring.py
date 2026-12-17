@@ -49,7 +49,6 @@ import pytest
 from microcosm.build import stage_cost_model
 from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.termination import BuildTerminatedError
-from microcosm.build.us_runtime import worker_identity
 from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFileError
 from microcosm.build.us_runtime.post_export_requests import (
     RECORDS_REQUESTS_ONLY,
@@ -1219,14 +1218,8 @@ def test_the_probe_command_scores_as_certification_does(builder) -> None:
     )
 
 
-def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(
-    builder, monkeypatch
-) -> None:
+def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(builder) -> None:
     from test_support.microcosm_build.us_export_subsample import _load_tool
-
-    # Explicit QRF settings, so the block is the same whatever the machine.
-    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
-    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
 
     probe_tool = _load_tool("probe_us_post_export", "probe_us_post_export.py")
     workers = builder._post_export_worker_plan_from_environment(
@@ -1239,13 +1232,10 @@ def test_the_probe_s_resource_plan_holds_its_batch_size_and_workers(
     assert plan.get("batch_size") == {"option": "--batch-size", "value": 2_000}
     assert plan["machine"]["total_memory_bytes"] == 32 * GIB
     assert plan["post_export_workers"] == workers.record()
-    # The probe passes the shared resource plan its QRF block.
-    assert plan.get("qrf") == worker_identity.qrf_worker_plan()
     # A probe of the frame-based stages alone chooses no workers.
     frames_only = probe_tool.probe_resource_plan(None, batch_size=None)
     assert "post_export_workers" not in frames_only
     assert frames_only["batch_size"] == {"option": "--batch-size", "value": None}
-    assert frames_only.get("qrf") == worker_identity.qrf_worker_plan()
 
 
 def test_a_frame_only_probe_records_a_budget_it_cannot_read(monkeypatch) -> None:

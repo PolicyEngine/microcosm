@@ -2,13 +2,13 @@
 3.2 · 1).
 
 The model is package data, :data:`MODEL_FILENAME` beside this module. It holds
-one entry per telemetry stage that recent US and UK builds ran: its pipeline,
-its run kind (``release``, ``certification``, ``build``, ``spine`` ...), its
-stage ID, the sample fraction the run built at (1.0 for a full-size run), for
-a UK build the survey years it read and the copies it made of each household
-(its resource plan's ``household_recipe``; ``None`` for a US build), and, for
-a pooled stage, the batch band of its batches (up to
-:data:`SMALL_BATCH_HOUSEHOLDS` households, or more). Each entry keeps the
+one entry per telemetry stage that recent builds ran: its pipeline, its run
+kind (``release``, ``certification``, ``build``, ``spine`` ...), its stage ID,
+the sample fraction the run built at (1.0 for a full-size run), for a build
+that made its households from survey years and copies of each household how
+many of each (its resource plan's ``household_recipe``; ``None`` for a build
+that records none), and, for a pooled stage, the batch band of its batches
+(up to :data:`SMALL_BATCH_HOUSEHOLDS` households, or more). Each entry keeps the
 readings of the :data:`RUNS_KEPT` newest runs that measured the stage, newest
 first, and each figure the planner reads is the largest over them, with the
 run it came from:
@@ -211,10 +211,12 @@ class StageKey:
             for a full-size run.
         batch_band: For a pooled stage, :data:`SMALL_BATCHES` or
             :data:`LARGE_BATCHES`; ``None`` otherwise.
-        survey_years: For a UK build, how many survey years it read;
-            ``None`` for a US build, whose plan records no household recipe.
-        household_copies: For a UK build, how many copies it made of each
-            household; ``None`` exactly when ``survey_years`` is.
+        survey_years: For a build whose plan records a household recipe,
+            how many survey years it read; ``None`` for a build whose plan
+            records none.
+        household_copies: For a build whose plan records a household recipe,
+            how many copies it made of each household; ``None`` exactly when
+            ``survey_years`` is.
     """
 
     pipeline: str
@@ -228,7 +230,7 @@ class StageKey:
     def sort_key(self) -> tuple[str, str, str, float, int, int, str]:
         """The entries' order in the model: by pipeline, run kind and stage,
         a full-size run's before a sample's, then by survey years and
-        household copies (a US build's, which has neither, first), then the
+        household copies (a build's that records neither first), then the
         small batch band."""
         return (
             self.pipeline,
@@ -362,10 +364,10 @@ class StageCostModel:
         household_copies: int | None = None,
     ) -> StageCost | None:
         """The entry of ``stage`` in runs of ``pipeline`` and ``run_kind`` at
-        ``sample_fraction``, of ``survey_years`` and ``household_copies`` (a
-        UK build's; ``None`` for a US build's); for a pooled stage, the one of
-        the batch band of ``maximum_batch_size`` (:func:`batch_band`).
-        ``None`` when the model has none."""
+        ``sample_fraction``, of ``survey_years`` and ``household_copies``
+        (``None`` for a build that records no household recipe); for a pooled
+        stage, the one of the batch band of ``maximum_batch_size``
+        (:func:`batch_band`). ``None`` when the model has none."""
         fraction = float(sample_fraction)
         unpooled = StageKey(
             pipeline, run_kind, stage, fraction, None, survey_years, household_copies
@@ -386,9 +388,9 @@ class StageCostModel:
 
     def newest_run_started_at(self, *, household_recipe: bool) -> str | None:
         """The start of the newest run any entry keeps a reading of, among
-        the entries that name survey years and household copies (a UK
-        build's) when ``household_recipe`` is true, or among those that name
-        neither (a US build's) when it is false."""
+        the entries that name survey years and household copies when
+        ``household_recipe`` is true, or among those that name neither when
+        it is false."""
         readings = [
             reading
             for entry in self.entries

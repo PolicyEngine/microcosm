@@ -3,10 +3,9 @@
 A pipeline other than the US national build's plans a pooled stage of its
 own with :func:`microcosm.build.pool_planner.plan_pooled_stage`, runs it in
 :class:`microcosm.build.worker_pool.WorkerPool` and records its resource
-plan, while the US runtime package cannot be imported. The QRF block of a
-resource plan is passed in by the US build commands themselves
-(``microcosm.build.us_runtime.worker_identity.qrf_worker_plan``), so a plan
-made without it has none.
+plan, while the US runtime package cannot be imported. The plan's QRF block
+comes from :mod:`microcosm.build.qrf_thread_controls`, which imports only the
+standard library.
 """
 
 from __future__ import annotations
@@ -34,6 +33,7 @@ SHARED_MODULES = (
     "stage_cost_model",
     "pool_planner",
     "worker_pool",
+    "qrf_thread_controls",
     "resource_plan",
 )
 TEST_SECONDS_LIMIT = 120
@@ -161,6 +161,8 @@ def _fixture_model(stage, stage_cost_model):
                     "run_kind": stage.run_kind,
                     "stage": stage.name,
                     "sample_fraction": 1.0,
+                    "survey_years": None,
+                    "household_copies": None,
                     "batch_band": stage_cost_model.SMALL_BATCHES,
                     "pooled": True,
                     "unmeasured": None,
@@ -226,6 +228,11 @@ def test_another_pipeline_plans_runs_and_records_a_pooled_stage_without_us_code(
     settings = stage_plan.pool_settings()
     assert isinstance(settings, modules.worker_pool.WorkerPoolSettings)
 
+    # Explicit QRF settings, so the plan's QRF block is the same on every
+    # machine and its reading imports nothing to find a default.
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
+
     units = [(value, US_RUNTIME) for value in range(5)]
     with modules.worker_pool.WorkerPool(
         settings, unit_function=worker_pool_units.modules_loaded_under
@@ -252,7 +259,14 @@ def test_another_pipeline_plans_runs_and_records_a_pooled_stage_without_us_code(
     [entry] = json.loads(plans_file.read_text())["invocations"]
     assert entry["stages"] == [stage.name]
     assert entry["plan"] == plan
-    assert "qrf" not in plan
+    assert plan["qrf"] == {
+        "POPULACE_FIT_N_JOBS": {"configured": "2", "resolved": 2},
+        "POPULACE_FIT_PREDICT_WORKERS": {
+            "configured": "3",
+            "resolved": 3,
+            "resolution": "environment_override",
+        },
+    }
     assert plan["batch_size"] == {"option": "--fixture-batch-size", "value": 2_000}
     assert plan["cores"] == 3
     assert modules.refuser.refused == []

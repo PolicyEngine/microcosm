@@ -29,7 +29,6 @@ from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     TelemetryRequiredError,
 )
-from microcosm.build.us_runtime import worker_identity
 from test_support.microcosm_build.telemetry import ADAPTER_START
 from test_support.microcosm_build.us_base_step_processes import (
     replace_step_processes,
@@ -259,16 +258,11 @@ def test_each_program_sends_and_keeps_its_resource_plan(
 ) -> None:
     run, _ran = PROGRAMS[pipeline](monkeypatch, tmp_path)
     monkeypatch.setenv(RUN_ID_VARIABLE, "plan-run.all")
-    # Explicit QRF settings, so the block is the same whatever the machine.
-    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
-    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
     run()
     [emitter] = fake_telemetry_emitters
     plan = emitter.start_options.get("resource_plan")
     assert isinstance(plan, dict)
     assert plan["batch_size"] == BATCH_SIZES[pipeline]
-    # Each program passes the shared resource plan its QRF block.
-    assert plan.get("qrf") == worker_identity.qrf_worker_plan()
     assert plan["memory_budget"]["source"] == "default"
     path = tmp_path / PLAN_FILES[pipeline]
     assert path.exists()

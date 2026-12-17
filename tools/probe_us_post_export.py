@@ -3437,7 +3437,6 @@ def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
         BatchSize,
         resource_plan,
     )
-    from microcosm.build.us_runtime.worker_identity import qrf_worker_plan
 
     batch = BatchSize("--batch-size", batch_size)
     if post_export_workers is None:
@@ -3453,7 +3452,6 @@ def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
         budget = post_export_workers.budget
     return resource_plan(
         budget,
-        qrf=qrf_worker_plan(),
         batch_size=batch,
         post_export_workers=(
             None if post_export_workers is None else post_export_workers.record()

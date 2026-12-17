@@ -284,7 +284,6 @@ from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
-from microcosm.build.us_runtime.worker_identity import qrf_worker_plan
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -1024,7 +1023,6 @@ def main(argv: list[str] | None = None) -> None:
     plan = resource_plan(
         budget,
         options=args,
-        qrf=qrf_worker_plan(),
         household_limit=(
             None
             if args.asec_max_households is None
