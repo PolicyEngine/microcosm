@@ -204,6 +204,11 @@ PINNED_REGISTERS = {
 #: the rows of SOI's income tax after credits under each flag set (A06500 and
 #: N06500) bind Form 1040 line 22 in place of ``income_tax``, which changes
 #: their metadata and hierarchy. All four compiles keep their counts.
+#: Measured again for microcosm#1248 (16 December 2026): aging model 1.3.0
+#: ages the four TY2023 Table 1.4 partnership and S corporation rows on CBO
+#: net business income (ruling R6), and its version stamps the metadata of
+#: every aged row. The two aged compiles move; the two unaged ones keep their
+#: bytes. All four keep their counts.
 PINNED_COMPILES = {
     "unaged": (
         34_736,
@@ -212,8 +217,8 @@ PINNED_COMPILES = {
     ),
     "aged": (
         34_736,
-        "224b8bf73a59",
-        "3d86383a4a4fa1ed98bab691b2867a2437e0155b5f03a06175f58db2f02bd5ba",
+        "ee1ec3e683ca",
+        "fd8a70990d6874b296d977ff35074d613b2a4ed08c2dfa97066dcb188f0ccdce",
     ),
     "unaged_student_loans": (
         34_866,
@@ -222,8 +227,8 @@ PINNED_COMPILES = {
     ),
     "aged_student_loans": (
         34_866,
-        "360838674bfa",
-        "6e68e0d91e1d539730090f389dad0d413dbe7030e61d5da21e0315682e9884e5",
+        "92ae1b3b253d",
+        "55488b0f4fc1fbb80a0884f1c263271423929a1f0842f55534d9da110a8dec68",
     ),
 }
 COMPILE_FLAGS = {

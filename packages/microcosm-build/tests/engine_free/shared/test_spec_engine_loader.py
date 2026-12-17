@@ -70,7 +70,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1712 part B's SNAP state stage moves it again through the
     # seed protocol; without its three new arguments no draw changes.
     assert first.spec_sha256 == (
-        '81dd0e912865127ceb66247a1c8a5cf8d5e1dfa455ec47662fcf00f41a8f20cb'
+        '9c448df97e1124dac7bae814a5814851b1b47131c81f0558e654560fef7edf2c'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

@@ -1374,16 +1374,24 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     ``income_tax_after_nonrefundable_credits`` in place of ``income_tax``,
     which changes their metadata and hierarchy. Every value holds, as do the
     counts of 34,737 (full 9e4ba7540017) and 6,457 (national_state
-    76f12da6ac4f)."""
+    76f12da6ac4f).
+
+    Measured again for microcosm#1248 (16 December 2026): aging model 1.3.0
+    ages the four TY2023 Table 1.4 partnership and S corporation rows
+    (income and loss of each) by net business income, the series of the
+    Historic Table 2 total of the same income, in place of AGI (ruling R6).
+    Those four values move; every other value holds. The model's version
+    stamp changes the metadata of every aged row. The counts hold: 34,737
+    (full f849da149439) and 6,457 (national_state cd15957e187c)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 34_737
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "9e4ba7540017"
+    assert TargetRegistry(full, country="us").version == "f849da149439"
     assert len(surface.specs) == 6_457
-    assert surface.version == "76f12da6ac4f"
+    assert surface.version == "cd15957e187c"
     chip = [
         spec
         for spec in surface.specs

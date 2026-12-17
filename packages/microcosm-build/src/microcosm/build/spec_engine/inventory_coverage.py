@@ -381,12 +381,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8",
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": "a7a8b93e626b4ad2ee23f2998e0d6ada3c458719e76ded287e7e793af91e1ac2",
+    "full_checkpoint": 'd13e780cff83791b7a1b62746df15efa6ccc3ad2b1bf85810d0ebf7eb841d811',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
-    "graph_nodes": "c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a",
+    "graph_nodes": 'bdb47646609e7d40e48db357c99577aad4cec9162d034cafd0fd0e440527bb43',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": "c68a441dfdcd1d2ae222ef1928681b4ad057101e74e23eba365c528788b0461e",
+    "late_resource_semantics": '7bd7b783c199987c19ece2a9c51ae4984ac1cd28ee8cdc8f8b3bfbf243fc1852',
     "late_schedule": "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -494,9 +494,11 @@ EXPECTED_HASHES = {
     # microcosm#1712 part B's supplied anchor, draw keys and rates for units
     # outside the domain in the SNAP state stage move both again through its
     # attested bytes; without them no draw changes.
-    "seed_map": '971b02f62a6fd3440d41dfc63438560479646f78045e1a141ddf2f9cf5739b0d',
-    "seed_protocol": '0c053b2f921ba3dfc516a00240bde221ef1761e439323b41e2af9986d9da8c8c',
-    "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
+    # microcosm#1248's PUF donor aging moves all three again: its spec step
+    # changes the source manifest, and the protocol's attested modules change.
+    "seed_map": 'eba0bdc5fc6326a97401e62856cd505bba7cdd6f9ba92886acbecf0c59a9083b',
+    "seed_protocol": 'ecc0a80ee7ada8115e21b0f1122facb86f9a8d5adc9c6a92939ddbc127ae06e7',
+    "source_manifest": 'd833f4a8b493e07227b213df48fba171aafdf5dc7b23a4d1df64d066a1a7912c',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }

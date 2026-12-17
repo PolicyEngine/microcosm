@@ -32,7 +32,9 @@ Factor policy (priority order):
    CBO income-by-source row (AGI, wages, net capital gain, qualified
    dividends, net business income) is aged by that series' own projection
    ratio ``projected_amount(series, build) / projected_amount(series,
-   source)``.
+   source)``. Every row of one concept takes one series: Schedule C and the
+   partnership and S corporation rows (the Historic Table 2 total and the
+   Table 1.4 entity legs) take net business income (v1.3).
 2. **Chained observed growth (v1.1).** When the CBO series does not cover
    the source year (the published projection detail starts at TY2023), the
    observed span is bridged with national SOI actuals for the same series
@@ -58,10 +60,15 @@ A target is only aged when both the build-year and the source-year projection
 facts of the chosen series are present in the feed. Otherwise it is left at
 its raw value with ``aging_factor_source="unavailable"`` so the un-aged state
 is explicit in diagnostics rather than silent.
+
+:class:`TargetProjectionFactors` gives the same factors to other consumers.
+The PUF donor ages its anchors with it, so a donor column and the targets that
+bind it carry one projection (``us_runtime/puf_donor_aging.py``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from microcosm.build.target_adjustments import AGING, AdjustedTarget, Rescale, adjust
@@ -73,18 +80,21 @@ __all__ = [
     "DECLARED_UNAGED_PERIOD_ALIGNMENTS",
     "PeriodContractError",
     "PeriodContractViolation",
+    "ProjectionFactor",
+    "TargetProjectionFactors",
     "age_us_dollar_targets",
     "enforce_period_contract",
     "find_period_contract_violations",
     "rebased",
     "rebased_period",
+    "soi_measure_income_source",
 ]
 
 # The named, versioned Microcosm-side alignment model (PolicyEngine/ledger#71).
 # Bump the version whenever the factor policy changes; no Ledger fact and no
 # consumer-artifact hash changes when it does — only Microcosm build outputs.
 AGING_MODEL_ID = "cbo_growth_factor_aging"
-AGING_MODEL_VERSION = "1.2.0"
+AGING_MODEL_VERSION = "1.3.0"
 
 #: ``period_alignment`` declarations that keep a dollar target at its source
 #: reference date by design (factor policy 5). Each names a stock whose level
@@ -110,7 +120,11 @@ _CBO_INCOME_SOURCE_GROUPBY_DIMENSION = "cbo.income_source"
 # same-concept CBO projection row belong here; everything else falls back to
 # the AGI series. Qualified dividends map to the CBO qualified-dividend series;
 # ordinary/taxable interest and non-qualified dividends have no clean
-# single-series CBO analogue, so they take the AGI default.
+# single-series CBO analogue, so they take the AGI default. One concept takes
+# one series: the Table 1.4 partnership and S corporation legs take net
+# business income, as the Historic Table 2 total of the same income does
+# (v1.3, microcosm#1248 ruling R6), so the donor anchor of an entity leg and
+# every target of that income carry one projection.
 _SOI_MEASURE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "adjusted_gross_income": "adjusted_gross_income",
     "wages_salaries_amount": "wages_and_salaries",
@@ -118,6 +132,10 @@ _SOI_MEASURE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     "qualified_dividends_amount": "qualified_dividend_income",
     "schedule_c_income_amount": "net_business_income",
     "partnership_scorp_income_amount": "net_business_income",
+    "partnership_net_income_amount": "net_business_income",
+    "partnership_net_loss_amount": "net_business_income",
+    "s_corporation_net_income_amount": "net_business_income",
+    "s_corporation_net_loss_amount": "net_business_income",
 }
 
 # Chain sources for factor policy (2): the national SOI actual series that
@@ -156,6 +174,98 @@ _TARGET_ROLE_TO_CBO_INCOME_SOURCE: dict[str, str] = {
     # sets its source_period back to 2020 so it takes this chain too.
     "w2_social_security_tips_total": "wages_and_salaries",
 }
+
+
+def soi_measure_income_source(source_measure_id: str) -> str:
+    """Return the CBO income-by-source series that ages an SOI measure.
+
+    A measure with no same-concept series takes the AGI default.
+    """
+
+    return _SOI_MEASURE_TO_CBO_INCOME_SOURCE.get(
+        source_measure_id, _CBO_AGI_INCOME_SOURCE
+    )
+
+
+@dataclass(frozen=True)
+class ProjectionFactor:
+    """The growth factor that the targets' aging gives one SOI measure.
+
+    ``income_source`` is the series that gave the factor. It is the AGI
+    default where the measure's own series does not cover the periods;
+    ``measure_income_source`` is the measure's own series.
+    ``factor_source`` is the lineage string that an aged target records as
+    its ``aging_factor_source``.
+    """
+
+    factor: float
+    income_source: str
+    measure_income_source: str
+    factor_source: str
+
+    @property
+    def fell_back(self) -> bool:
+        return self.income_source != self.measure_income_source
+
+
+class TargetProjectionFactors:
+    """The targets' growth factors, for consumers that must use the same ones.
+
+    Built once from the consumer feed's facts. :meth:`for_soi_measure` gives
+    the factor that :func:`age_us_dollar_targets` gives an SOI target of the
+    same measure and periods: the same series, the same chained bridge and
+    the same AGI default.
+    """
+
+    def __init__(self, facts: Iterable[object]) -> None:
+        facts = tuple(facts)
+        self._projections = _cbo_projection_series(facts)
+        self._chain_series = _soi_national_chain_series(facts)
+
+    def for_soi_measure(
+        self,
+        source_measure_id: str,
+        *,
+        source_period: int | str,
+        build_period: int | str,
+    ) -> ProjectionFactor | None:
+        """Return the measure's factor from ``source_period`` to ``build_period``.
+
+        ``None`` where neither the measure's series nor the AGI default
+        gives a usable pair, so the targets would leave the row unaged.
+        """
+
+        income_source = soi_measure_income_source(source_measure_id)
+        source_key = _period_year(source_period)
+        build_key = _period_year(build_period)
+        if source_key is None or build_key is None:
+            raise ValueError(
+                f"Projection periods must be years; got {source_period!r} and "
+                f"{build_period!r}."
+            )
+        if source_key == build_key:
+            return ProjectionFactor(
+                factor=1.0,
+                income_source=income_source,
+                measure_income_source=income_source,
+                factor_source="source_equals_build",
+            )
+        result = _factor_with_fallback(
+            self._projections,
+            self._chain_series,
+            income_source=income_source,
+            build_period_key=build_key,
+            source_period_key=source_key,
+        )
+        if result is None:
+            return None
+        factor, factor_source, used = result
+        return ProjectionFactor(
+            factor=factor,
+            income_source=used,
+            measure_income_source=income_source,
+            factor_source=factor_source,
+        )
 
 
 def age_us_dollar_targets(
@@ -400,24 +510,13 @@ def _age_spec(
             else "unavailable",
         )
 
-    income_source = _cbo_income_source_for_spec(spec)
-    factor_result = _projection_factor(
+    factor_result = _factor_with_fallback(
         projections,
         chain_series,
-        income_source=income_source,
+        income_source=_cbo_income_source_for_spec(spec),
         build_period_key=build_period_key,
         source_period_key=source_period_key,
     )
-    if factor_result is None and income_source != _CBO_AGI_INCOME_SOURCE:
-        # Fall back to the CBO AGI growth ratio (direct or chained) when the
-        # source-aligned series is unavailable for one of the two periods.
-        factor_result = _projection_factor(
-            projections,
-            chain_series,
-            income_source=_CBO_AGI_INCOME_SOURCE,
-            build_period_key=build_period_key,
-            source_period_key=source_period_key,
-        )
     if factor_result is None:
         # No usable CBO projection pair: keep the raw source-year level but
         # make the un-aged state explicit (the ledger#71 lesson).
@@ -430,7 +529,7 @@ def _age_spec(
             aging_factor_source="unavailable",
         )
 
-    factor, factor_source = factor_result
+    factor, factor_source, _ = factor_result
     return _with_aging_metadata(
         spec,
         basis="projection",
@@ -487,6 +586,45 @@ def _cbo_income_source_for_spec(spec: TargetSpec) -> str:
     return _SOI_MEASURE_TO_CBO_INCOME_SOURCE.get(
         source_measure_id, _CBO_AGI_INCOME_SOURCE
     )
+
+
+def _factor_with_fallback(
+    projections: dict[str, dict[int, tuple[float, str]]],
+    chain_series: dict[str, dict[int, tuple[float, str]]],
+    *,
+    income_source: str,
+    build_period_key: int,
+    source_period_key: int,
+) -> tuple[float, str, str] | None:
+    """The factor of ``income_source``, else of the CBO AGI series.
+
+    Returns the ratio, its lineage and the series that gave it, or ``None``
+    when neither series gives a usable pair (direct or chained).
+    """
+
+    result = _projection_factor(
+        projections,
+        chain_series,
+        income_source=income_source,
+        build_period_key=build_period_key,
+        source_period_key=source_period_key,
+    )
+    if result is not None:
+        return result[0], result[1], income_source
+    if income_source == _CBO_AGI_INCOME_SOURCE:
+        return None
+    # Fall back to the CBO AGI growth ratio (direct or chained) when the
+    # source-aligned series is unavailable for one of the two periods.
+    result = _projection_factor(
+        projections,
+        chain_series,
+        income_source=_CBO_AGI_INCOME_SOURCE,
+        build_period_key=build_period_key,
+        source_period_key=source_period_key,
+    )
+    if result is None:
+        return None
+    return result[0], result[1], _CBO_AGI_INCOME_SOURCE
 
 
 def _projection_factor(

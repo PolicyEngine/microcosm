@@ -4471,7 +4471,7 @@ producer_graph:
       resolution: static_exact
       binding:
         resource_kind: primary_puf_execution_config
-        schema_version: 6
+        schema_version: 7
         qrf:
           invocation_mode:
             predictors: canonical_default
@@ -4492,6 +4492,36 @@ producer_graph:
             floor: bottom_slice_negative_mass_per_slice_weight
             snapped_outputs: bounded_on_snap_grid_values_cap_lowered_onto_positive_grid
             seam: raw_tax_unit_draws_after_tail_bound_quantiles
+          donor_level_pin:
+            rule: donor_level_per_carrier
+            schema_version: 1
+            scope: every_amount_output_of_the_invocation
+            excluded_output_classes:
+            - boolean_person_outputs
+            - discrete_tax_unit_outputs
+            joint_outputs:
+              social_security:
+              - social_security_retirement
+              - social_security_disability
+              - social_security_dependents
+              - social_security_survivors
+              taxable_pensions:
+              - taxable_private_pension_income
+              - taxable_public_pension_income
+              self_employment:
+              - self_employment_income_before_lsr
+              - sstb_self_employment_income_before_lsr
+            unit: tax_unit
+            legs: sign_of_the_tax_unit_total
+            level: weighted_amount_per_weighted_carrier
+            weights:
+              donor: donor_weight
+              arm: household_design_weight
+            leg_the_donor_lacks: zeroed_on_the_arm
+            leg_the_arm_lacks: left_unchanged_and_recorded
+            channel: puf_clone_arm_only
+            seam: after_placement_and_sparsification_before_cps_social_security_restore
+            receipt_min_carriers: 10
           worker_execution:
             surface: execution_profile
             resolve_as: worker_execution

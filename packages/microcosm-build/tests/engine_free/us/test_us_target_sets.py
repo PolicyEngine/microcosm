@@ -169,9 +169,14 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: take Form 1040 line 22 as ``income_tax_after_nonrefundable_credits`` in
 #: place of ``income_tax``. No count
 #: moves.
+#: Measured again for microcosm#1248 (16 December 2026; ``9e4ba7540017`` and
+#: ``76f12da6ac4f`` before): aging model 1.3.0 ages the four TY2023 Table 1.4
+#: partnership and S corporation rows on CBO net business income, the series
+#: of the other business income rows (ruling R6). Those four values move, and
+#: the model's version moves the metadata of every aged row. No count moves.
 PINNED_NATIONAL = {
-    "full": (34_737, "9e4ba7540017"),
-    "national_state": (6_457, "76f12da6ac4f"),
+    "full": (34_737, "f849da149439"),
+    "national_state": (6_457, "cd15957e187c"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -254,11 +259,16 @@ PINNED_NATIONAL = {
 #: gains the 102 state rows of the returns with itemized deductions and of the
 #: SNAP persons (microcosm#1731 and microcosm#1850), and its version moves
 #: with every change since.
+#: Measured again for microcosm#1248, as for the national surfaces
+#: (``a24d72d888f1``, ``ece77ef55c43`` and ``052265c3064e`` before): no local
+#: mode binds the four national rows, so only the metadata of the aged rows
+#: moves. No count moves. ``state_county`` was measured on the pinned county
+#: facts.
 PINNED_LOCAL = {
-    "state": (4_737, "a24d72d888f1"),
-    "full": (33_017, "ece77ef55c43"),
-    "state_cd": (33_017, "ece77ef55c43"),
-    "state_county": (14_218, "052265c3064e"),
+    "state": (4_737, "bc678c780e81"),
+    "full": (33_017, "d66615e14fb6"),
+    "state_cd": (33_017, "d66615e14fb6"),
+    "state_county": (14_218, "4a8f12f3a26a"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
@@ -285,11 +295,13 @@ STATE_AGE_GROUPS = 765
 #: (``19540593d3a0`` and ``a30000c0659c`` before), and ``state_county`` on
 #: the pinned county facts (14,881 ``d82bfb76ea45`` before, from before the
 #: returns with itemized deductions).
+#: Measured again for microcosm#1248, as above (``5bddc33d7522``,
+#: ``b68dfd419f9b`` and ``b6c65fb00596`` before).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_502, "5bddc33d7522"),
-    "full": (41_630, "b68dfd419f9b"),
-    "state_cd": (41_630, "b68dfd419f9b"),
-    "state_county": (14_983, "b6c65fb00596"),
+    "state": (5_502, "9b3a48d29ce2"),
+    "full": (41_630, "13fc5674ed0f"),
+    "state_cd": (41_630, "13fc5674ed0f"),
+    "state_county": (14_983, "a2e816eed722"),
 }
 #: The CMS 2024 Marketplace APTC recipients of each state and DC: the rows of
 #: the ``aca`` clause (microcosm#1994), and of the ACS ACA take-up stage's
@@ -456,11 +468,13 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: ruling of 15 December 2026 on microcosm#2036; ``9a1eed07ca05`` and
 #: ``3da4c6aa754c`` before): the 436 district rows' values and sources move.
 #: No count moves.
+#: Measured again for microcosm#1248, as for the local surfaces
+#: (``3c2e281efe8a`` and ``6de991fae2c8`` before). No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_224, "3c2e281efe8a")
-PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "6de991fae2c8")
+PINNED_LOCAL_WITH_POPULATION = (5_224, "dae3ab86fac4")
+PINNED_LOCAL_WITH_AGE_AND_POPULATION = (5_989, "f5f852d53b22")
 PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 6_040
 
 

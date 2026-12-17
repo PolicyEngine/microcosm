@@ -40,6 +40,8 @@ FORBIDDEN_SOURCE_DEPENDENCIES = (
 
 ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
     {
+        # microcosm#1248: age a donor's dollar columns by a declared plan.
+        "age_donor_columns",
         "aggregate_person_to_household",
         "aggregate_person_to_tax_unit",
         # microcosm#168/#232 (d3800): CMS 2024 OEP FPL-band propensity fill draws.

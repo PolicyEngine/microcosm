@@ -71,7 +71,10 @@ microcosm#1228 moved the three versions and no count: `36bc9233a7d7`,
 `3e4b17120342` and `154d6789c1f1` (15 December 2026). The merge of main
 with microcosm#2121, whose income tax after credits rows take Form 1040
 line 22, moved them again and no count: `9e4ba7540017`, `76f12da6ac4f` and
-`47f9dcb2cb30` (15 December 2026).
+`47f9dcb2cb30` (15 December 2026). Aging model 1.3.0 of microcosm#1248,
+which ages the four tax year 2023 Table 1.4 partnership and S corporation
+rows on CBO net business income, moved them again and no count:
+`f849da149439`, `cd15957e187c` and `df4f724ee930` (16 December 2026).
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
 release opens the fence. The target-parity manifest declares the

@@ -159,12 +159,12 @@ three columns give the counts on
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 34,737 | `9e4ba7540017` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,457 | `76f12da6ac4f` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `a24d72d888f1` (without population), `3c2e281efe8a` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `full` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 33,017 compiled | `ece77ef55c43` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `052265c3064e` | 4,635 | 4,584 | 4,380 |
+| `national` | `full` | 34,737 | `f849da149439` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,457 | `cd15957e187c` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `bc678c780e81` (without population), `dae3ab86fac4` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `full` | 33,017 compiled | `d66615e14fb6` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 33,017 compiled | `d66615e14fb6` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `4a8f12f3a26a` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -436,6 +436,15 @@ local `state` with its population rows goes from `9a1eed07ca05` to
 `3c2e281efe8a`, and with the `age` clause from `3da4c6aa754c` to
 `6de991fae2c8`. No version without population rows moves.
 
+Then microcosm#1248 (16 December 2026) aged the four tax year 2023 Table
+1.4 partnership and S corporation rows on CBO net business income, the
+series of the other business income rows (aging model 1.3.0). Four national
+values move, and the model's version moves the metadata of every aged row.
+No count moves, and every version in the table moves (`9e4ba7540017`,
+`76f12da6ac4f`, `a24d72d888f1`, `3c2e281efe8a`, `ece77ef55c43` and
+`052265c3064e` before). `state_county` was measured again then, on the
+pinned county facts.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, each the
@@ -463,10 +472,10 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `5bddc33d7522` (without population), `6de991fae2c8` (with population) |
-| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
-| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `b68dfd419f9b` |
-| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `b6c65fb00596` |
+| `state` | 5,502 compiled + 487 population = **5,989** | `9b3a48d29ce2` (without population), `f5f852d53b22` (with population) |
+| `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `13fc5674ed0f` |
+| `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `13fc5674ed0f` |
+| `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `a2e816eed722` |
 
 Measured on 10 December 2026, at the merge of main, and again at the
 re-pin to Chronicle `00151520` (`d2e5028aedc9`, `2f7f840fdae4`,
@@ -487,7 +496,10 @@ the merge of main with microcosm#2121 (`19540593d3a0`, `5b1679e322d0` and
 county facts too (14,881 `d82bfb76ea45` before, from before the returns
 with itemized deductions and the SNAP persons rows). The district
 population rows of microcosm#2036 moved only the version of `state` with
-its population rows (`3da4c6aa754c` before).
+its population rows (`3da4c6aa754c` before). The aging model 1.3.0 of
+microcosm#1248 (16 December 2026) moved every version and no count
+(`5bddc33d7522`, `6de991fae2c8`, `b68dfd419f9b` and `b6c65fb00596` before),
+`state_county` on the pinned county facts.
 `test_us_target_sets.py` pins the four surfaces, and that the first rows of
 each are the surface without the clause, in the same order. Each mode also
 leaves out the compile's 18 country rows of `census_population`. The 487

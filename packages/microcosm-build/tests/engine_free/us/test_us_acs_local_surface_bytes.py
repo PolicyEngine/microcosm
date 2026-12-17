@@ -181,11 +181,14 @@ GEOGRAPHIES = ("state", "cd")
 #: sha256 of ``target_registry.json``, of ``target_roles.json``, of the target
 #: receipts (SOI surface, district hold-out, county hold-out) and of the
 #: population rows' matrix on the supporting household table.
+#: Measured again for microcosm#1248 (16 December 2026): the version of
+#: aging model 1.3.0 is in the aged rows' metadata, so the registry's bytes
+#: move in each mode. No count, role, receipt or population matrix moves.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "94f3b08fd25938c8c8915f09dc326dcc5c8a01abbdaa7985a106827e7999a62b"
+            "8c67b494f1053ab47938a02f34a24d5cf84260f8366c94001cf0cc7f2003525b"
         ),
         "target_roles_sha256": (
             "98d0ff28369490d7bbfaba47352667471566d263bd8366bf4a0964320a019d15"
@@ -200,7 +203,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "58b154893d7894d8010cd39b822d18473610f283c450302bc84502a37503e308"
+            "4da2eeb35ddf38efcd5a3a0ba0dc318390492811a6880a7a1de73dab9e1915a9"
         ),
         "target_roles_sha256": (
             "7664cb2ff07cddb358ab4a3cb5022697baae450286f2b1f64dc67df4951c1420"
@@ -215,7 +218,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "94f3b08fd25938c8c8915f09dc326dcc5c8a01abbdaa7985a106827e7999a62b"
+            "8c67b494f1053ab47938a02f34a24d5cf84260f8366c94001cf0cc7f2003525b"
         ),
         "target_roles_sha256": (
             "305e08ee75da497d62c8c69e55837716ff02236fcedf03e601d070205e486576"

@@ -332,8 +332,9 @@ def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
 
 
 #: The SOI district draw that block_v1 replaces: two flags with a value, one without.
-_LEGACY_LOCATION_FLAGS = {
-    "--ledger-facts": 1,
+#: The legacy rule's district draw, which block_v1 drops. Both rules keep the
+#: feed: the base ages the PUF donor from it (microcosm#1248).
+_DISTRICT_DRAW_FLAGS = {
     "--assign-congressional-districts": 0,
     "--congressional-district-seed": 1,
 }
@@ -367,7 +368,7 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
     legacy = _driver_base_argv(tmp_path)
     assert "--location-rule" not in legacy
     block_v1 = _driver_base_argv(tmp_path, {"LOCATION_RULE": "block_v1"})
-    assert not set(_LEGACY_LOCATION_FLAGS) & set(block_v1)
+    assert not set(_DISTRICT_DRAW_FLAGS) & set(block_v1)
     rule = block_v1.index("--location-rule")
     assert block_v1[rule : rule + 4] == [
         "--location-rule",
@@ -376,10 +377,12 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
         "0",
     ]
     # Everything else is the legacy command: the same inputs, pool and order,
-    # with the crosswalk the release checks and the ladder the draw samples.
+    # with the feed that ages the PUF donor, the crosswalk the release checks
+    # and the ladder the draw samples.
     location = {"--location-rule": 1, "--location-seed": 1}
-    assert _without(block_v1, location) == _without(legacy, _LEGACY_LOCATION_FLAGS)
+    assert _without(block_v1, location) == _without(legacy, _DISTRICT_DRAW_FLAGS)
     for flag in (
+        "--ledger-facts",
         "--congressional-district-vintage-crosswalk",
         "--block-ladder-artifact",
     ):
@@ -394,7 +397,7 @@ def test_the_base_tool_accepts_the_driver_s_block_v1_command(tmp_path: Path) -> 
     args = builder._parse_args(argv[3:])
     assert args.location_rule == "block_v1"
     assert args.location_seed == 0
-    assert args.ledger_facts is None
+    assert args.ledger_facts == Path(argv[argv.index("--ledger-facts") + 1])
     assert not args.assign_congressional_districts
 
 
