@@ -118,15 +118,17 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # the removal of the base-versus-reference input-mass entry, and by the
         # six entries' run conditions, the waivable entries and their notes
         # and the release checks' sample record (#1585 item 11, PR 3d).
-        # Moved by the policy text's rewrite (review of #2023).
+        # Moved by the policy text's rewrite (review of #2023), and by the
+        # export input-mass entry's notes, which no longer name flags (review
+        # of #2042).
         "gates_manifest_sha256": (
-            "df1b425bd2149b46e1b0416f21511402739117e9df8f730b95a03466f4e8da11"
+            "8b8f5e8082791b70b6b961dcfb5a4937ad95225a604097dab01a1aaf2a9546a8"
         ),
         "policy_sha256": (
             "e72f78a5497631ad975835076b1e5ec8b87d481fa276686bb4c14ac9ce643332"
         ),
         "spec_fingerprint": (
-            "d7b33b3479cd85fc93d064d927a71f46d1c6203b3b321153fd5c1f43b81d495e"
+            "c23c63c1024f822791adad4769e382db74c27ec1835cc3d793eba92bc1af42ff"
         ),
     },
     "us_local": {
