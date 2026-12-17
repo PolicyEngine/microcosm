@@ -150,6 +150,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # from the ACS PUMS loader.
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
+        # microcosm#880: us_runtime.asec_pool carries the Census household
+        # type and reads its codes from this module.
+        "microcosm.build.us_runtime.asec_household_type",
         # microcosm#1074: us_runtime.fiscal_targets imports the FSA student
         # loan targets.
         "microcosm.build.us_runtime.fsa_student_loan_targets",
@@ -235,6 +238,14 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1888: the us_runtime package imports the infant-support
+        # release signal.
+        "microcosm.build.us_runtime.infant_support",
+        # microcosm#2133: uk_runtime.weighted_integrity and us_runtime.input_mass
+        # import the shared input-mass rule, input_mass_policy, which imports
+        # the shared receipts, reviewed_exclusions.
+        "microcosm.build.input_mass_policy",
+        "microcosm.build.reviewed_exclusions",
         # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
         # state rows of 14 SOI quantities the level of the newer national
         # control in the compile. It reads the declared pass from
@@ -279,6 +290,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#2158: us_runtime.worker_identity reads the QRF thread
+        # counts from the shared module the resource plan reads them from.
+        "microcosm.build.qrf_thread_controls",
     ]
 )
 BATTERY = "toy.gates.terminal"

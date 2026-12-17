@@ -936,6 +936,7 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         "_require_donor_spm_independence_role",
         "_require_immigration_donor",
         "_require_income_donor",
+        "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_dense_donor_coverage",

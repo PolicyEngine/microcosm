@@ -114,6 +114,10 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
+    # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's input.
+    # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
+    # is the structural check of every probe's binding inputs.
+    "passive_partnership_s_corp_income",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard

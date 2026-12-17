@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from microcosm.build.input_mass import without_structural_columns
 from microcosm.build.ledger_targets import ledger_target_registry_parity_report
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
 from microcosm.calibrate.solve import relative_error_loss
@@ -1685,6 +1686,7 @@ def input_mass_parity_gate(
     relative_tolerance: float = 0.5,
     minimum_reference_total: float = 0.0,
     reviewed_exclusions: Mapping[str, str] | None = None,
+    structural_columns: Iterable[str] = (),
 ) -> GateResult:
     """Require persisted input mass to survive into a derived artifact.
 
@@ -1705,6 +1707,18 @@ def input_mass_parity_gate(
     reported in details but never fail — added signal is the export
     surface gate's concern, not lost mass.
 
+    The declared ``structural_columns`` are not compared on either side.
+    They are columns that input mass does not measure, such as entity ids
+    and a country's lineage identifiers
+    (:func:`microcosm.build.input_mass.input_mass_structural_columns`).
+    Both sides drop them before the comparison
+    (:func:`microcosm.build.input_mass.without_structural_columns`). So a
+    reference written before a column was declared structural, which still
+    totals it, does not read as lost mass, and a renumbering that moves an
+    identifier's total does not read as drift (microcosm#931). When a
+    country declares any, the details name those that either side carried
+    (``skipped_structural_columns``).
+
     Args:
         candidate_totals: Column -> weighted total in the derived artifact.
         reference_totals: Column -> weighted total in the parent build or
@@ -1718,6 +1732,9 @@ def input_mass_parity_gate(
         reviewed_exclusions: Column -> reason for columns allowed to drift
             or disappear (each needs a non-empty reason; unused entries are
             reported so the register cannot rot).
+        structural_columns: Columns that input mass does not measure, dropped
+            from both sides before the comparison. A country that declares
+            none gets the same comparison and details as before.
 
     Returns:
         Pass iff every material reference column keeps its mass within
@@ -1733,8 +1750,22 @@ def input_mass_parity_gate(
             f"{minimum_reference_total!r}."
         )
     exclusions = _reviewed_exclusion_reasons(reviewed_exclusions)
-    reference = {str(name): float(total) for name, total in reference_totals.items()}
-    candidate = {str(name): float(total) for name, total in candidate_totals.items()}
+    structural = frozenset(str(name) for name in structural_columns)
+    reference = {
+        name: float(total)
+        for name, total in without_structural_columns(
+            reference_totals, structural
+        ).items()
+    }
+    candidate = {
+        name: float(total)
+        for name, total in without_structural_columns(
+            candidate_totals, structural
+        ).items()
+    }
+    skipped_structural = sorted(
+        structural & {str(name) for name in (*reference_totals, *candidate_totals)}
+    )
 
     failures: list[str] = []
     drifts: dict[str, float] = {}
@@ -1796,6 +1827,11 @@ def input_mass_parity_gate(
             "columns_checked": len(checked),
             "columns_below_reference_floor": len(skipped_below_floor),
             "candidate_only_columns": sorted(set(candidate) - set(reference)),
+            # Names only, and only when a country declares structural columns,
+            # so a gate that declares none reports what it always did.
+            **(
+                {"skipped_structural_columns": skipped_structural} if structural else {}
+            ),
             "worst_drifts": {name: drift for name, drift in worst[:20]},
             "reviewed_exclusions": {
                 name: reason
@@ -3208,6 +3244,10 @@ class TargetFitRequirement:
         accepted_name_prefixes: Row-name prefixes (``str.startswith``).
         accepted_name_substrings: Row-name substrings (case-sensitive).
         accepted_name_suffixes: Row-name suffixes (``str.endswith``).
+        rejected_names: Exact row names that never match, whatever the
+            accepted selectors say. Each moves a row to another requirement
+            with a bound of its own: :func:`target_fit_gate` fails a rejected
+            row of the surface that no requirement of the gate holds.
         min_matches: Minimum rows the surface must contain for the requirement
             (default 1). A pattern that matches nothing is vacuous — a renamed
             table or a dropped feed family must fail loudly, not gate nothing.
@@ -3221,6 +3261,7 @@ class TargetFitRequirement:
     accepted_name_prefixes: tuple[str, ...] = ()
     accepted_name_substrings: tuple[str, ...] = ()
     accepted_name_suffixes: tuple[str, ...] = ()
+    rejected_names: tuple[str, ...] = ()
     min_matches: int = 1
     notes: str = ""
 
@@ -3258,6 +3299,8 @@ class TargetFitRequirement:
 def _matches_target_fit_requirement(
     name: str, requirement: TargetFitRequirement
 ) -> bool:
+    if name in requirement.rejected_names:
+        return False
     if requirement.accepted_names and name not in requirement.accepted_names:
         return False
     if requirement.accepted_name_prefixes and not any(
@@ -3362,6 +3405,15 @@ def target_fit_gate(
                 f"for {requirement.label} — a fit requirement that matches "
                 "nothing gates nothing."
             )
+    # A rejection moves a row to another bound; it never takes the row out of
+    # the gate.
+    for requirement in requirements:
+        for row_name in sorted(set(requirement.rejected_names) - matched_names):
+            if row_name in rows:
+                failures.append(
+                    f"{row_name}: {requirement.requirement_id} rejects the row "
+                    "and no other fit requirement of the gate holds it."
+                )
 
     # Row-level auditability, computed once per matched row: the relative
     # error is recomputed from target and final_estimate (the same convention

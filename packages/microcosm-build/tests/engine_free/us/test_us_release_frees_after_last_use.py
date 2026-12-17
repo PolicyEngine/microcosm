@@ -8,6 +8,7 @@ of its statements, to check that each large object is deleted, rebound to
 
 # ruff: noqa: F403, F405
 import contextlib
+import json
 import re
 import textwrap
 import weakref
@@ -608,24 +609,91 @@ def test_main_frees_base_frame_after_the_qrf_tail_gate(builder) -> None:
     assert released_line < write
 
 
-def test_main_leaves_the_export_reference_frame_to_its_check(builder) -> None:
-    """``_main`` binds no reference frame; the check loads it from the path."""
+def test_main_loads_the_export_reference_record_before_any_compute(builder) -> None:
+    """``_main`` reads the export check's reference record once, at start, and
+    hands the loaded record to the check; it binds no reference frame
+    (microcosm#2088: the reference is the national line's current build)."""
     main = _main_function(builder)
     assert _calls_named(main, "load_us_frame") == []
-    assert "export_reference_frame" not in {
-        node.id for node in ast.walk(main) if isinstance(node, ast.Name)
-    }
     assert _calls_named(main, "_export_input_mass_gate") == []
+    (load,) = _calls_named(main, "_load_export_input_mass_reference")
+    assert [ast.unparse(argument) for argument in load.args] == [
+        "args.export_input_mass_reference_record"
+    ]
+    assert {keyword.arg: ast.unparse(keyword.value) for keyword in load.keywords} == {
+        "required": "dry_run is None"
+    }
+    first_refusal = min(
+        call.lineno for call in _calls_named(main, "_refuse_reusing_a_certified_build")
+    )
+    assert load.lineno < first_refusal
     (call,) = _calls_named(main, "_record_export_input_mass_gate")
     keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
     assert keywords == {
-        "reference_h5": "args.export_input_mass_reference_h5",
-        "reference_name": "export_reference_name",
-        "reference_record": "export_input_mass_reference",
-        "relative_tolerance": "args.input_mass_relative_tolerance",
-        "minimum_reference_total": "args.input_mass_minimum_reference_total",
+        "reference": "export_mass_reference",
+        "reviewed_exclusions": "export_mass_receipts",
         "terminal_gate_failures": "terminal_gate_failures",
     }
+
+
+def _reference_record():
+    from microcosm.build.us_runtime.input_mass_reference import USInputMassReference
+
+    return USInputMassReference(
+        totals={"estate_income": 4.6e10},
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-current",
+        sha256="a" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-current",
+        carriers={"estate_income": 900},
+    )
+
+
+def test_a_build_without_its_reference_record_stops_at_start(builder, tmp_path) -> None:
+    """A build needs the record, a dry run does not, and the evidence names
+    the record's path, the sha256 of the bytes read and the build it names."""
+    with pytest.raises(SystemExit, match="--export-input-mass-reference-record"):
+        builder._load_export_input_mass_reference(None, required=True)
+    assert builder._load_export_input_mass_reference(None, required=False) == (
+        None,
+        {},
+        None,
+    )
+    record = _reference_record()
+    path = tmp_path / "reference.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "kind": "us_input_mass_reference",
+                "label": record.label,
+                "identity": {
+                    "filename": record.filename,
+                    "revision": record.revision,
+                    "sha256": record.sha256,
+                    "vintage": record.vintage,
+                },
+                "totals": dict(record.totals),
+                "carriers": dict(record.carriers),
+            }
+        )
+    )
+    loaded, receipts, evidence = builder._load_export_input_mass_reference(
+        path, required=True
+    )
+    assert loaded.label == record.label and dict(loaded.totals) == dict(record.totals)
+    assert receipts == {}
+    assert evidence == {
+        "path": str(path),
+        "sha256": builder._sha256(path),
+        "reference_name": record.label,
+    }
+    path.write_text(
+        json.dumps({"schema_version": 2, "kind": "uk_input_mass_reference"})
+    )
+    with pytest.raises(ValueError, match="us_input_mass_reference"):
+        builder._load_export_input_mass_reference(path, required=True)
 
 
 #: The export input-mass check's entry in the national gate battery.
@@ -633,60 +701,42 @@ _EXPORT_CHECK_ENTRY = "us_national_export_input_mass"
 #: The result name ``_export_input_mass_gate`` gives, which the gate battery's
 #: binding renames to the entry's declared gate.
 _EXPORT_CHECK_RESULT_NAME = "input_mass_parity"
-#: The options ``_main`` passes the export check, which passes them on to
-#: ``_export_input_mass_gate``.
-_CHECK_OPTIONS = {
-    "relative_tolerance": 0.5,
-    "minimum_reference_total": 1.0,
-    "reference_name": "reference_populace_us_2024.h5",
-}
 
 
-class _ReferenceCheckStandIn:
-    """Stands in for ``load_us_frame`` and ``_export_input_mass_gate``.
+class _ExportCheckStandIn:
+    """Stands in for ``_export_input_mass_gate``.
 
-    Records each load, as its path and a weak reference to the frame it
-    returns, and each call of the check, with ``reference`` saying which frame
-    it got. It holds the export and base frames only through weak references,
-    so a test can see whether the code under test keeps them. Setting
-    ``failing`` to ``"load"`` or ``"check"`` makes that step raise.
+    Records each call, with whether it got the run's record and receipts. It
+    holds the export frame only through a weak reference, so a test can see
+    whether the code under test keeps it. Setting ``failing`` makes the
+    check raise.
     """
 
-    def __init__(self, builder, monkeypatch, export_frame, base_frame) -> None:
-        self.loaded: list[tuple[Path, weakref.ref]] = []
-        self.gate_calls: list[dict[str, object]] = []
-        self.failing: str | None = None
+    def __init__(self, builder, monkeypatch, export_frame, record) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.failing = False
         self.verdict = builder.GateResult(
             name=_EXPORT_CHECK_RESULT_NAME, passed=True, details={"checked": True}
         )
         self._export_frame = weakref.ref(export_frame)
-        self._base_frame = weakref.ref(base_frame)
-        monkeypatch.setattr(builder, "load_us_frame", self.load_us_frame)
+        self._record = record
         monkeypatch.setattr(builder, "_export_input_mass_gate", self.gate)
 
-    def load_us_frame(self, path):
-        if self.failing == "load":
-            raise OSError("the reference did not open")
-        reference = _LargeObject()
-        self.loaded.append((Path(path), weakref.ref(reference)))
-        return reference
-
-    def gate(self, candidate, base, *, reference_frame, **options):
-        assert candidate is self._export_frame() and base is self._base_frame()
-        if reference_frame is None:
-            reference = None
-        elif reference_frame is self.loaded[-1][1]():
-            reference = "loaded"
-        else:
-            reference = "other"
-        self.gate_calls.append({"reference": reference, **options})
-        if self.failing == "check":
+    def gate(self, candidate, reference, *, reviewed_exclusions):
+        assert candidate is self._export_frame()
+        self.calls.append(
+            {
+                "record": reference is self._record,
+                "reviewed_exclusions": dict(reviewed_exclusions),
+            }
+        )
+        if self.failing:
             raise RuntimeError("the gate failed")
         return self.verdict
 
-    def frames_freed(self) -> bool:
+    def frame_freed(self) -> bool:
         gc.collect()
-        return self._export_frame() is None and self._base_frame() is None
+        return self._export_frame() is None
 
 
 @contextlib.contextmanager
@@ -703,8 +753,8 @@ def _armed_national_shadow(builder, monkeypatch, tmp_path):
         allow_unpinned_feed=False,
         allow_qrf_tail_concentration=False,
         evidence_release=False,
-        input_mass_relative_tolerance=_CHECK_OPTIONS["relative_tolerance"],
-        input_mass_minimum_reference_total=_CHECK_OPTIONS["minimum_reference_total"],
+        input_mass_relative_tolerance=0.5,
+        input_mass_minimum_reference_total=1.0,
     )
     builder._start_national_gate_shadow(args, release_id="microcosm-us-test")
     try:
@@ -715,195 +765,84 @@ def _armed_national_shadow(builder, monkeypatch, tmp_path):
         builder._finish_national_gate_shadow(stopped_at="test teardown")
 
 
-def _reference_h5(tmp_path) -> Path:
-    path = tmp_path / "reference_populace_us_2024.h5"
-    path.write_bytes(b"reference bytes")
-    return path
-
-
-def test_the_export_input_mass_check_frees_its_reference_when_it_returns(
-    builder, monkeypatch, tmp_path
-) -> None:
-    """The check loads the reference itself and holds it only while it runs,
-    whether it returns, raises, or records its error under earlier failures.
-    It keeps neither the export frame nor base_frame."""
-    frames = {"export": _LargeObject(), "base": _LargeObject()}
-    stand_in = _ReferenceCheckStandIn(
-        builder, monkeypatch, frames["export"], frames["base"]
-    )
-    reference_h5 = _reference_h5(tmp_path)
-    gate_options = {
-        **_CHECK_OPTIONS,
-        "reviewed_exclusions": builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-    }
-
-    def check(reference_h5, *, failures):
-        record: dict[str, object] = {"sha256": None}
-        returned = builder._record_export_input_mass_gate(
-            frames["export"],
-            frames["base"],
-            reference_h5=reference_h5,
-            reference_record=record,
-            terminal_gate_failures=failures,
-            **_CHECK_OPTIONS,
-        )
-        return returned, record
-
-    returned, record = check(reference_h5, failures=[])
-    assert returned is stand_in.verdict
-    assert record["sha256"] == builder._sha256(reference_h5)
-    ((loaded_path, reference),) = stand_in.loaded
-    assert loaded_path == reference_h5
-    assert stand_in.gate_calls[0] == {"reference": "loaded", **gate_options}
-    gc.collect()
-    assert reference() is None
-
-    # A check that raises on an otherwise-clean run frees its reference once
-    # the error is handled.
-    stand_in.failing = "check"
-    with pytest.raises(RuntimeError, match="the gate failed") as raised:
-        check(reference_h5, failures=[])
-    # The traceback holds the check's frame, and so the reference, until the
-    # error is released.
-    del raised
-    gc.collect()
-    assert len(stand_in.loaded) == 2
-    assert stand_in.gate_calls[1]["reference"] == "loaded"
-    assert stand_in.loaded[1][1]() is None
-
-    # Under earlier failures the error becomes one more failure line, and the
-    # reference is freed when the check returns.
-    failures = ["an earlier gate failed"]
-    returned, _ = check(reference_h5, failures=failures)
-    assert returned is None
-    assert failures == [
-        "an earlier gate failed",
-        "Input mass parity failed: evaluation error under earlier gate failures: "
-        "RuntimeError: the gate failed",
-    ]
-    gc.collect()
-    assert len(stand_in.loaded) == 3 and stand_in.loaded[2][1]() is None
-
-    # Without a reference H5 the check compares against base_frame and loads
-    # nothing.
-    stand_in.failing = None
-    returned, record = check(None, failures=[])
-    assert returned is stand_in.verdict and record["sha256"] is None
-    assert len(stand_in.loaded) == 3
-    assert stand_in.gate_calls[-1]["reference"] is None
-
-    frames.clear()
-    assert stand_in.frames_freed()
-
-
-def test_the_shadow_sees_the_export_reference_and_does_not_keep_it(
+def test_the_shadow_sees_the_export_reference_record(
     builder, monkeypatch, tmp_path
 ) -> None:
     """Every real run arms the gate battery's shadow, which evaluates the same
-    check on an evidence context holding the loaded reference. The reference,
-    the export frame and base_frame are still freed when the check returns."""
-    frames = {"export": _LargeObject(), "base": _LargeObject()}
-    stand_in = _ReferenceCheckStandIn(
-        builder, monkeypatch, frames["export"], frames["base"]
-    )
+    check on an evidence context holding the run's record and receipts. The
+    export frame is still freed when the check returns."""
+    frames = {"export": _LargeObject()}
+    record = _reference_record()
+    stand_in = _ExportCheckStandIn(builder, monkeypatch, frames["export"], record)
     with _armed_national_shadow(builder, monkeypatch, tmp_path) as shadow:
         returned = builder._record_export_input_mass_gate(
             frames["export"],
-            frames["base"],
-            reference_h5=_reference_h5(tmp_path),
-            reference_record={"sha256": None},
+            reference=record,
+            reviewed_exclusions={},
             terminal_gate_failures=[],
-            **_CHECK_OPTIONS,
         )
         outcome = shadow.outcome(_EXPORT_CHECK_ENTRY)
         differences = shadow.differences()
 
     assert returned is stand_in.verdict
-    # Today's check and the shadow's evaluation each got the loaded frame.
-    assert [call["reference"] for call in stand_in.gate_calls] == ["loaded", "loaded"]
+    # Today's check and the shadow's evaluation each got the record.
+    assert stand_in.calls == [{"record": True, "reviewed_exclusions": {}}] * 2
     assert outcome is not None and outcome.status is GateStatus.PASSED
     assert differences == ()
-    ((_, reference),) = stand_in.loaded
-    gc.collect()
-    assert reference() is None
     frames.clear()
-    assert stand_in.frames_freed()
-
-
-#: Each step the stand-in can make fail: the error it raises, and the line
-#: the check appends for it under earlier failures.
-_EXPORT_CHECK_ERRORS = {
-    "load": (OSError, "OSError: the reference did not open"),
-    "check": (RuntimeError, "RuntimeError: the gate failed"),
-}
+    assert stand_in.frame_freed()
 
 
 @pytest.mark.parametrize(
     "earlier_failures", [True, False], ids=["earlier-failures", "clean-run"]
 )
-@pytest.mark.parametrize("failing", ["load", "check"])
 def test_the_shadow_records_an_export_check_error(
-    builder, monkeypatch, tmp_path, failing, earlier_failures
+    builder, monkeypatch, tmp_path, earlier_failures
 ) -> None:
-    """A reference that does not load, or a check that raises, comes after
-    the reference's sha256 is recorded. Under earlier failures it becomes one
-    failure line; on an otherwise-clean run it propagates. The shadow records
-    a check that raised once, as the same verdict as today's, and a reference
-    that did not load as a check that did not run only when the build goes
-    on: a build that stops there leaves the entry unreached."""
-    error_type, error = _EXPORT_CHECK_ERRORS[failing]
-    frames = {"export": _LargeObject(), "base": _LargeObject()}
-    stand_in = _ReferenceCheckStandIn(
-        builder, monkeypatch, frames["export"], frames["base"]
-    )
-    stand_in.failing = failing
-    reference_h5 = _reference_h5(tmp_path)
-    record: dict[str, object] = {"sha256": None}
+    """A check that raises becomes one failure line under earlier failures,
+    and propagates on an otherwise-clean run. The shadow records it once, as
+    the same verdict as today's. The record loads at the build's start, so
+    no step of the check's own comes before the gate."""
+    frames = {"export": _LargeObject()}
+    record = _reference_record()
+    stand_in = _ExportCheckStandIn(builder, monkeypatch, frames["export"], record)
+    stand_in.failing = True
     failures = ["an earlier gate failed"] if earlier_failures else []
 
     def check():
         return builder._record_export_input_mass_gate(
             frames["export"],
-            frames["base"],
-            reference_h5=reference_h5,
-            reference_record=record,
+            reference=record,
+            reviewed_exclusions={},
             terminal_gate_failures=failures,
-            **_CHECK_OPTIONS,
         )
 
     with _armed_national_shadow(builder, monkeypatch, tmp_path) as shadow:
         if earlier_failures:
             assert check() is None
         else:
-            with pytest.raises(error_type) as raised:
+            with pytest.raises(RuntimeError) as raised:
                 check()
             # The traceback holds the check's frame until it is released.
             del raised
         outcome = shadow.outcome(_EXPORT_CHECK_ENTRY)
         differences = shadow.differences()
 
-    assert record["sha256"] == builder._sha256(reference_h5)
     assert failures == (
         [
             "an earlier gate failed",
             "Input mass parity failed: evaluation error under earlier gate "
-            f"failures: {error}",
+            "failures: RuntimeError: the gate failed",
         ]
         if earlier_failures
         else []
     )
-    if failing == "check":
-        expected_status = GateStatus.FAILED
-    else:
-        expected_status = GateStatus.EVIDENCE_ABSENT if earlier_failures else None
-    assert (outcome.status if outcome is not None else None) is expected_status
+    assert outcome is not None and outcome.status is GateStatus.FAILED
     assert differences == ()
-    # Today's check and the shadow's evaluation each ran when the load did.
-    assert len(stand_in.gate_calls) == (2 if failing == "check" else 0)
-    gc.collect()
-    assert all(reference() is None for _, reference in stand_in.loaded)
+    # Today's check and the shadow's evaluation each ran.
+    assert len(stand_in.calls) == 2
     frames.clear()
-    assert stand_in.frames_freed()
+    assert stand_in.frame_freed()
 
 
 def test_main_frees_the_release_engine_after_writing_the_dataset(builder) -> None:

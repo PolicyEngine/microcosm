@@ -411,12 +411,14 @@ local publication work in #146; they are evaluated in their own
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 148 entries, each US build tool's share of
+`us/gates.json` now declares 150 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 77) and `us_local` (ACS local, 28). A
+`us_national` (the national release, 78) and `us_local` (ACS local, 29). A
 scope owns the entries whose id starts with its name, checked
-closed-world.
+closed-world. For `us_national_infant_support`, the builder passes the
+release year as `period` so only national PEP age-0 targets with that year
+in their `cyYYYY` name or, for metadata-only matches, in `spec.period` count.
 
 One tool has switched: Route A's base (`tools/build_us_puf_support_base.py`),
 whose `us_base` gates the battery **decides**
@@ -521,6 +523,21 @@ entry requires what the reference carries, less the coverage manifest's
 reviewed exclusions. Until microcosm#1095 all three compared with the pinned
 enhanced FRS, through a closed registry of named identities with
 `totals_sha256` pins.
+
+The US export input-mass entry (`us_national_export_input_mass`) declares the
+same parameters on the same shared rule (`microcosm.build.input_mass_policy`,
+microcosm#2088): `reference: current_build`, the national line's current
+build, which route A resolves at `--resolve`; the numeric thresholds; and the
+schema-3 register `us/input_mass_reviewed_exclusions.json`. It also declares
+the columns it skips as codes on both sides (`structural_columns`) and the
+terms on which it compares columns (`comparison_terms`: a column graded as a
+sum, and a column a reference built before a split counts as both). The
+binding pins each declared value to the constant the runtime reads, so a
+declaration that drifts from the code is refused when the battery arms. The
+values come from the UK method on the latest certified pair (María's ruling
+of 16 December 2026): `tools/measure_input_mass_drift.py` reads a gate's
+drift table and prints the values the method gives, with the receipts each
+pair needs. It checks nothing, and the values stay a ruling.
 
 ## The onboarding checklist: every input a country supplies
 

@@ -26,8 +26,8 @@
     ],
     "minimum_price": 1000.0,
     "property_type": "additional_residential",
-    "transactions": 16.259624005305035,
-    "value": 116475.5715348236
+    "transactions": 16.21712400530504,
+    "value": 115726.5363999767
   },
   "derivation": {},
   "non_residential": {
@@ -57,7 +57,7 @@
     ],
     "minimum_price": 1000.0,
     "property_type": "non_residential",
-    "transactions": 7.991439876215739,
-    "value": 92116.20108413669
+    "transactions": 8.914904730327143,
+    "value": 93884.23523677979
   }
 }
