@@ -57,6 +57,12 @@ from test_support.microcosm_build.us_batched_target_materialization import (
     ACA_INPUTS,
     _household_with_target_rows,
 )
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    load_builder_module as _load_builder_module,
+)
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    ssi_prior_final_artifact_payload as _ssi_prior_final_artifact_payload,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -75,18 +81,6 @@ def _serial_post_export_scoring(monkeypatch):
     and the stand-in scorer is the serial one (pooled scoring is the default,
     tracker task 1.4 · 7)."""
     monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
-
-
-def _load_builder_module():
-    root = _TEST_PATHS.repository
-    path = root / "tools" / "build_us_fiscal_refresh_release.py"
-    spec = importlib.util.spec_from_file_location(
-        "build_us_fiscal_refresh_release", path
-    )
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
 
 
 def _builder_function(builder, name: str):
@@ -1376,163 +1370,6 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     )
 
     assert loaded_with_basis is None
-
-
-def test_ssi_candidate_amount_uses_december_person_values() -> None:
-    builder = _load_builder_module()
-
-    class FakeSimulation:
-        def calculate(self, variable, *, period, map_to):
-            assert variable == "uncapped_ssi"
-            assert period == "2024-12"
-            assert map_to == "person"
-            return np.asarray([0.0, 125.0, -2.0])
-
-    values = builder._ssi_person_uncapped_amount(
-        SimpleNamespace(),
-        simulation=FakeSimulation(),
-    )
-
-    np.testing.assert_array_equal(values, np.asarray([0.0, 125.0, -2.0]))
-
-
-def test_child_ssi_probe_uses_complete_households_and_preserves_teen_criteria(
-    monkeypatch,
-) -> None:
-    builder = _load_builder_module()
-    # Household 1 has young children and both true and false criteria
-    # among teens and parents. Household 2 has a teen and no younger child.
-    criteria = [True, True, False, True, False, False, True, True, False]
-    person = pd.DataFrame(
-        {
-            "person_id": [86, 55, 31, 99, 43, 42, 60, 17, 77],
-            "person_household_id": [2, 1, 1, 3, 1, 1, 2, 1, 1],
-            "age": [17, 40, 14, 18, 15, 0, 49, 16, 41],
-            "meets_ssi_disability_criteria": criteria,
-        }
-    )
-    frame = Frame(
-        {
-            "person": person,
-            "household": pd.DataFrame({"household_id": [1, 2, 3]}),
-        },
-        EntitySchema(group_entities=("household",)),
-        {"household": Weights(np.ones(3), WeightKind.DESIGN)},
-    )
-    calls = []
-
-    def amounts(subset, *, maximum_microsim_batch_size, refuse_population_aggregates):
-        assert maximum_microsim_batch_size == 3
-        assert refuse_population_aggregates is True
-        rows = subset.table("person")
-        flags = rows["meets_ssi_disability_criteria"].to_numpy()
-        ids = rows["person_id"].to_numpy()
-        calls.append(dict(zip(ids, flags, strict=True)))
-        return np.where(flags, ids, -ids).astype(float)
-
-    monkeypatch.setattr(builder, "_ssi_person_uncapped_amount", amounts)
-    result = builder._child_ssi_probe_amounts(frame, maximum_microsim_batch_size=3)
-
-    assert len(calls) == 2
-    mixed = {55: True, 31: True, 43: False, 42: True, 17: True, 77: False}
-    assert mixed in calls
-    assert {86: True, 60: True} in calls
-    np.testing.assert_array_equal(result, [86, 55, 31, 0, -43, 42, 60, 17, -77])
-
-    calls.clear()
-    fixed = np.array(criteria)
-    fixed[5] = True  # Only the infant meets the fixed cutoff.
-    result = builder._child_ssi_probe_amounts(
-        frame, fixed, maximum_microsim_batch_size=3
-    )
-    assert len(calls) == 2
-    assert (mixed | {31: False}) in calls
-    assert {86: True, 60: True} in calls
-    np.testing.assert_array_equal(result, [86, 55, -31, 0, -43, 42, 60, 17, -77])
-    np.testing.assert_array_equal(
-        frame.table("person")["meets_ssi_disability_criteria"], criteria
-    )
-
-
-def _band_spec(value, lower, upper, name, *, role=None, extra=None):
-    """A minimal registry target spec carrying first-class age bounds."""
-    metadata = {
-        "target_role": role,
-        "age_lower_bound": lower,
-        "age_upper_bound": upper,
-        **(extra or {}),
-    }
-    return SimpleNamespace(value=value, metadata=metadata, name=name)
-
-
-def test_ssi_band_targets_from_registry_read_the_ledger_band_specs() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    # The real feed's under-18 fact carries an explicit "age >= 0"
-    # constraint, so its lower bound compiles as "0", not "-inf"; ages are
-    # nonnegative, so both mean the same stratum (PR #477 review finding 1).
-    specs = (
-        _band_spec(1_001_922.0, "0", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-        SimpleNamespace(value=9.0, metadata={"target_role": "other"}, name="unrelated"),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs) == {
-        "under_18": pytest.approx(1_001_922.0),
-        "18_64": pytest.approx(3_905_779.0),
-        "65_plus": pytest.approx(2_382_142.0),
-    }
-
-
-def test_ssi_band_targets_accept_unbounded_lower_edge_spelling() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs)[
-        "under_18"
-    ] == pytest.approx(1_001_922.0)
-
-
-def test_ssi_band_targets_fail_closed_when_a_band_is_missing() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    with pytest.raises(RuntimeError, match=r"missing band\(s\) \['18_64'\]"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_unrecognized_bounds() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(1_001_922.0, "-inf", "19", "off-by-one", role=role),)
-    with pytest.raises(RuntimeError, match="unrecognized age bounds"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_duplicate_bands() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(999_999.0, "-inf", "18", "under-18-again", role=role),
-    )
-    with pytest.raises(RuntimeError, match="duplicate registry targets"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_nonpositive_values() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(0.0, "-inf", "18", "under-18", role=role),)
-    with pytest.raises(RuntimeError, match="finite and positive"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
 
 
 def test__given_stale_target_frame_checkpoint__then_builder_ignores_it(
@@ -8372,6 +8209,7 @@ def _run_green_register_release(
     [
         "merge",
         "integrity",
+        "ssi_retry",
         "retirement",
         "crash",
         "telemetry",
@@ -8404,6 +8242,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     Bernoulli-law violation; that failure reaches the written diagnostics
     and the single terminal batch while the delivery gate passes and every
     later terminal group still runs.
+    ``ssi_retry``: real SSI assignment replaces the artifact's stale child
+    capacity and floor. The release measurement preserves that assignment
+    basis after refitting the weights.
     ``retirement``: an incomplete consume-only retirement surface reports its
     missing leaves through the same written diagnostics and terminal batch,
     while later terminal groups still run.
@@ -8478,7 +8319,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # The two stored-input modes (microcosm#1026) are green register runs in
     # every other respect, so their only failure is the one they inject.
     stored_input_modes = {"stored_input_refused", "stored_input_premise"}
+<<<<<<< 454487d0eb
     green_run = terminal_mode in {
+=======
+    infant_support_sample = terminal_mode == "infant_support_sample"
+    ssi_retry = terminal_mode == "ssi_retry"
+    green_modes = {
+>>>>>>> b504c9f808
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
@@ -8704,6 +8551,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
     if terminal_mode != "telemetry" and not prepared_pool:
         argv.append("--no-staging")
+<<<<<<< 454487d0eb
+=======
+    if infant_support_sample:
+        argv += ["--sample-receipt", str(receipt)]
+    if ssi_retry:
+        artifact = _ssi_prior_final_artifact_payload()
+        artifact["age_bands"][0].update(
+            target=6.0, candidate_capacity=1.0, reporter_candidate_floor=0.0
+        )
+        prior_path = tmp_path / "prior_ssi.json"
+        prior_path.write_text(json.dumps(artifact))
+        argv += [
+            "--ssi-take-up-prior-weight-basis",
+            str(prior_path),
+            "--ssi-take-up-prior-weight-basis-sha256",
+            hashlib.sha256(prior_path.read_bytes()).hexdigest(),
+        ]
+>>>>>>> b504c9f808
     if terminal_mode == "merge":
         argv.append("--audit-export-targets")
     argv += [
@@ -8864,6 +8729,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         )
     if terminal_mode in {
         "integrity",
+        "ssi_retry",
         "retirement",
         "telemetry",
         "puf_tail",
@@ -9972,8 +9838,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_child_probe(frame, criteria=None, *, maximum_microsim_batch_size):
         assert captured["ssi_disability_gate_called"]
-        assert (
-            maximum_microsim_batch_size == builder.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE
+        captured.setdefault("child_probe_batch_sizes", []).append(
+            maximum_microsim_batch_size
         )
         if criteria is not None:
             assert frame is captured["child_probe_frame"]
@@ -10002,6 +9868,25 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert fixed_uncapped_ssi(fixed_criteria) is fixed_amounts
         assert target == fake_band_targets["under_18"]
         assert reporter_source_ids == frozenset({"asec-reporter"})
+        if ssi_retry:
+            assert prior_basis.band("under_18").candidate_capacity == 1.0
+            assert prior_basis.band("under_18").reporter_candidate_floor == 0.0
+            captured["retry_basis"] = prior_basis
+            # One child and one adult per household. Only the first child
+            # reports SSI, giving a floor of 2 and capacity of 2 + 7.
+            current = _spm_state_frame(["06", "36"]).with_columns(
+                "person",
+                age=[8, 35, 10, 72],
+                person_source_id=["asec-reporter", "worker", "child", "retiree"],
+                person_support_channel=np.repeat(["asec", "puf_tax_detail"], 2),
+                SSI_VAL=[100.0, 0.0, 0.0, 0.0],
+            )
+            current = current.with_weights(
+                "household",
+                Weights(np.array([2.0, 7.0]), WeightKind.IMPORTANCE),
+                mass=builder.MassChange(factor=9 / 2, reason="SSI retry fixture"),
+            )
+            return current, child_diagnostics
         assert prior_basis is None
         captured["child_frame"] = FakeFrame()
         return captured["child_frame"], child_diagnostics
@@ -10014,7 +9899,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_child_ssi_probe_amounts", fake_child_probe)
     monkeypatch.setattr(builder, "with_us_child_disability", fake_with_child_disability)
-    monkeypatch.setattr(builder, "us_child_ssi_delivery", fake_child_delivery)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "us_child_ssi_delivery", fake_child_delivery)
 
     def fake_ssi_uncapped_amount(
         frame,
@@ -10030,12 +9916,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured.setdefault("ssi_input_run_requests", []).append(input_run_workers)
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
-        values = np.zeros(4, dtype=np.float64)
+        assert captured["child_probe_batch_sizes"] == [maximum_microsim_batch_size] * 2
+        values = np.ones(4) if ssi_retry else np.zeros(4, dtype=np.float64)
         captured.setdefault("ssi_uncapped_calls", []).append((frame, values))
         return values
 
     fake_band_targets = {
-        "under_18": 1_001_922.0,
+        "under_18": 6.0 if ssi_retry else 1_001_922.0,
         "18_64": 3_905_779.0,
         "65_plus": 2_382_142.0,
     }
@@ -10191,7 +10078,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_household_pass_record", fake_household_pass_record)
     monkeypatch.setattr(builder, "_reuse_household_pass", fake_reuse_household_pass)
-    monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
     monkeypatch.setattr(builder, "us_ssi_take_up_gate", fake_ssi_take_up_gate)
     # The digest reads the persisted flag column, which the stub above never
     # writes; the sentinel keeps the checkpoint/cache-identity threading
@@ -10646,6 +10534,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_l0_refit_weights(frame, refit_result):
         captured["export_frame_from_l0_refit"] = True
+        if ssi_retry:
+            return frame.with_weights(
+                "household",
+                Weights(refit_result.weights, WeightKind.CALIBRATED),
+                mass=builder.MassChange(factor=47 / 9, reason="SSI retry refit"),
+            )
         return FakeExportFrame()
 
     def fake_final_ssi_diagnostics(
@@ -10688,11 +10582,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "_with_calibrated_weights",
             lambda frame, weights: FakeExportFrame(),
         )
-    monkeypatch.setattr(
-        builder,
-        "us_ssi_take_up_diagnostics",
-        fake_final_ssi_diagnostics,
-    )
+    if not ssi_retry:
+        monkeypatch.setattr(
+            builder,
+            "us_ssi_take_up_diagnostics",
+            fake_final_ssi_diagnostics,
+        )
 
     def fake_ssi_delivery_gate(diagnostics, *, targets, enforcement_fences=None):
         captured["ssi_delivery_gate_called"] = True
@@ -10946,6 +10841,28 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     # A failed build's files are in its own directory (microcosm#1585 item 11).
     release_dir = out / builder.US_BUILD_FILES_DIRECTORY
+    if ssi_retry:
+        assignment, final = captured["ssi_take_up_gate_calls"]
+        stage = assignment["diagnostics"]
+        recorded = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+        assert recorded == final["diagnostics"]
+        assert recorded["child_disability"]["release_weights"]["capacity"] == 47.0
+        basis = builder.ssi_take_up_prior_basis_from_diagnostics(stage)
+        assert basis.band("under_18").candidate_capacity == 9.0
+        assert basis.band("under_18").reporter_candidate_floor == 2.0
+        assert basis.provenance() == captured["retry_basis"].provenance()
+        priors = builder._ssi_assignment_priors_from_diagnostics(stage)
+        assert priors["under_18"] == 4 / 7
+        for key in ("18_64", "65_plus"):
+            delivered = captured["retry_basis"].band(key)
+            assert basis.band(key) == delivered
+            floor = delivered.reporter_candidate_floor
+            assert priors[key] == (fake_band_targets[key] - floor) / (
+                delivered.candidate_capacity - floor
+            )
+        assert builder.ssi_take_up_prior_basis_from_diagnostics(recorded) == basis
+        assert builder._ssi_assignment_priors_from_diagnostics(recorded) == priors
+        return
     written_diagnostics = json.loads(
         (release_dir / "calibration_diagnostics.json").read_text()
     )
@@ -21079,279 +20996,6 @@ def test_qrf_tail_register_refusal_is_wired_into_the_evidence_certification() ->
     [placed] = _calls_named(certify, "_place_build_for_certification")
     [scored] = _calls_named(certify, "_certify_us_build")
     assert checked.lineno < placed.lineno < scored.lineno
-
-
-# --- SSI take-up delivered-weight prior basis + delivery gate (#507/#508) ---
-
-_SSI_BAND_TARGETS = {
-    "under_18": 1_001_922.0,
-    "18_64": 3_905_779.0,
-    "65_plus": 2_382_142.0,
-}
-
-
-def _ssi_prior_final_artifact_payload() -> dict:
-    """A prior attempt's final us_ssi_take_up.json, schema 2 (Build N shape).
-
-    Contract strings are frozen LITERALS on purpose: this fixture documents
-    what Build N's certified artifact actually carries, so drift in the
-    module constants cannot silently redefine what the loader accepts
-    (microcosm#507 sol review finding 10).
-    """
-
-    bands = [
-        ("under_18", 1_001_922.0, 177_582.0, 60_000.0),
-        ("18_64", 3_905_779.0, 6_000_000.0, 2_500_000.0),
-        ("65_plus", 2_382_142.0, 3_995_000.0, 900_000.0),
-    ]
-    return {
-        "schema_version": 2,
-        "classification": "release_diagnostics",
-        "variable": "takes_up_ssi_if_eligible",
-        "candidate_definition": "uncapped_ssi > 0 at 2024-12",
-        "target_table": "ssa_ssi_federal_payment_recipients_by_age",
-        "target_source": (
-            "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html"
-        ),
-        "target_period": "2024-12",
-        "target_measure": "Total with—Federal payment",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": target,
-                "candidate_capacity": capacity,
-                "reporter_candidate_floor": floor,
-            }
-            for key, target, capacity, floor in bands
-        ],
-    }
-
-
-def test_ssi_prior_weight_basis_loads_a_prior_final_artifact(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    path = tmp_path / "us_ssi_take_up.json"
-    path.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-
-    basis = builder._load_ssi_take_up_prior_weight_basis(
-        path, targets=_SSI_BAND_TARGETS, expected_sha256=sha
-    )
-
-    assert basis.kind == "release_artifact"
-    assert basis.source_schema_version == 2
-    assert basis.source_sha256 == sha
-    aged = basis.band("65_plus")
-    assert aged.candidate_capacity == pytest.approx(3_995_000.0)
-    assert aged.reporter_candidate_floor == pytest.approx(900_000.0)
-    assert (
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-        is None
-    )
-
-
-def test_ssi_prior_weight_basis_fails_fast_on_bad_artifacts(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    valid = tmp_path / "us_ssi_take_up.json"
-    valid.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    valid_sha = hashlib.sha256(valid.read_bytes()).hexdigest()
-
-    # The sha256 pin is the trust receipt (microcosm#507 sol review
-    # finding 1): no pin, wrong pin, and a pin without a path all fail fast.
-    with pytest.raises(RuntimeError, match="companion"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-    with pytest.raises(RuntimeError, match="not the pinned"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256="ab" * 32
-        )
-    with pytest.raises(RuntimeError, match="requires"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=valid_sha
-        )
-
-    with pytest.raises(RuntimeError, match="does not exist"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            tmp_path / "missing.json",
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=valid_sha,
-        )
-
-    invalid = tmp_path / "invalid.json"
-    invalid.write_text("{not json")
-    with pytest.raises(RuntimeError, match="not valid JSON"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            invalid,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(invalid.read_bytes()).hexdigest(),
-        )
-
-    # A basis measured against a different SSA band target contract must be
-    # refused — one coherent target system (microcosm#508).
-    drifted_payload = _ssi_prior_final_artifact_payload()
-    drifted_payload["age_bands"][2]["target"] = 2_000_000.0
-    drifted = tmp_path / "drifted.json"
-    drifted.write_text(json.dumps(drifted_payload))
-    with pytest.raises(RuntimeError, match="target contract"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            drifted,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(drifted.read_bytes()).hexdigest(),
-        )
-
-
-def test_ssi_prior_weight_basis_flag_defaults_to_none(monkeypatch, tmp_path) -> None:
-    builder = _load_builder_module()
-    base_argv = [
-        "build_us_fiscal_refresh_release.py",
-        "--ledger-facts",
-        "facts.jsonl",
-        "--out",
-        "release",
-    ]
-    monkeypatch.setattr(sys, "argv", base_argv)
-    assert builder._parse_args().ssi_take_up_prior_weight_basis is None
-
-    basis_path = tmp_path / "us_ssi_take_up.json"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            *base_argv,
-            "--ssi-take-up-prior-weight-basis",
-            str(basis_path),
-            "--ssi-take-up-prior-weight-basis-sha256",
-            "ab" * 32,
-        ],
-    )
-    args = builder._parse_args()
-    assert args.ssi_take_up_prior_weight_basis == basis_path
-    assert args.ssi_take_up_prior_weight_basis_sha256 == "ab" * 32
-
-
-def _ssi_delivery_diagnostics(selected: dict[str, float]) -> dict:
-    return {
-        "schema_version": 4,
-        "measurement_phase": "release_final",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": _SSI_BAND_TARGETS[key],
-                "selected_recipient_weight": selected[key],
-            }
-            for key in _SSI_BAND_TARGETS
-        ],
-    }
-
-
-def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
-    tmp_path,
-) -> None:
-    """A delivery miss returns batchable failures instead of raising.
-
-    microcosm#547: the old in-place raise destroyed the failed run's
-    calibration diagnostics and skipped every other terminal gate group.
-    The failures now join the #437 batch; the basis artifact write — the
-    retry remedy — is unchanged.
-    """
-    builder = _load_builder_module()
-    # Build N's measured delivery: 65+ landed 0.98M against 2.38M — the
-    # microcosm#507 collapse — while under-18 stays fenced (#453/#509).
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": 4_100_000.0, "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures
-    # The returned gate result is the manifest receipt for this run.
-    assert not gate_result.passed
-    assert all(failure.startswith("SSI take-up deliver") for failure in failures)
-    assert any("--ssi-take-up-prior-weight-basis" in failure for failure in failures)
-    written_path = release_dir / "us_ssi_take_up.json"
-    written = json.loads(written_path.read_text())
-    assert written == diagnostics
-    # The failure itself hands the operator BOTH halves of the retry remedy:
-    # the artifact path and its sha256 pin (a failed attempt never reaches
-    # the release manifest that would otherwise carry the hash).
-    import hashlib
-
-    written_sha = hashlib.sha256(written_path.read_bytes()).hexdigest()
-    assert any(written_sha in failure for failure in failures)
-
-
-def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
-    tmp_path,
-) -> None:
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {
-            "under_18": 120_000.0,  # fenced: an 88% miss must not fail
-            "18_64": 3_900_000.0,
-            "65_plus": 2_350_000.0,
-        }
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures == []
-    assert gate_result.passed
-    # No fences on this sparse-shaped call: full enforcement documented.
-    assert gate_result.details["adjudication_fenced_band_keys"] == []
-    assert not (release_dir / "us_ssi_take_up.json").exists()
-
-
-def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
-    tmp_path,
-) -> None:
-    """A nonfinite delivery fails the gate AND breaks the retry writer.
-
-    The strict-JSON basis writer (allow_nan=False) raises on the very
-    diagnostics that fail the gate; the reporting crash must not mask the
-    gate failure or destroy the diagnostics artifact downstream
-    (microcosm#547, confirm round 2 finding 1). The failure line tells the
-    retry it must recompute delivery itself.
-    """
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": float("nan"), "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures
-    assert not gate_result.passed
-    assert failures[0].startswith("SSI take-up delivery failed:")
-    assert any("could NOT be written" in failure for failure in failures)
-    # json.dumps runs before write_text, so no partial artifact exists.
-    assert not (release_dir / "us_ssi_take_up.json").exists()
 
 
 def test_final_medicaid_quarantines_on_ssi_law_violation() -> None:

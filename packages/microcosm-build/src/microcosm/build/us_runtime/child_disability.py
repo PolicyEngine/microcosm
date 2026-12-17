@@ -30,6 +30,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
     SSITakeUpPriorBasis,
     _band_prior,
     _decoded_strings,
+    _mass,
 )
 from microcosm.build.us_runtime.take_up_contract import load_take_up_contract
 from microcosm.frame import Frame
@@ -105,10 +106,10 @@ class ChildSSISolution:
         return result
 
 
-def _mass(weights: np.ndarray) -> Fraction:
-    """Sum binary weights exactly, rounding only when reporting a total."""
+def _contract_fraction(value: float) -> Fraction:
+    """Read a contract decimal independently of the caller's arithmetic context."""
 
-    return sum((Fraction(float(w)) for w in weights), Fraction())
+    return Fraction(repr(float(value)))
 
 
 def solve_child_ssi_cutoff(
@@ -167,12 +168,13 @@ def solve_child_ssi_cutoff(
         if pool[i]:
             masses[key] += Fraction(float(weights[i]))
 
-    # Treat the requested T/r as one float (707/.707 gives 1000). From
-    # here through the crossing, all additions and subtractions are exact.
+    # Requested capacity is the exact quotient of the contract's decimals.
+    # Keep it exact through feasibility, the first crossing and the prior.
     available = sum(masses.values(), Fraction())
-    capacity = float(target / rate)
-    required = Fraction(capacity) - floor - teens
-    if floor > target:
+    exact_target = _contract_fraction(target)
+    capacity = exact_target / _contract_fraction(rate)
+    required = capacity - floor - teens
+    if floor > exact_target:
         raise ValueError(
             f"Child SSI reporter floor {float(floor)} exceeds target {target}."
         )
@@ -195,7 +197,7 @@ def solve_child_ssi_cutoff(
         rate=rate,
         cutoff=float(scores[boundary]),
         cutoff_source_id=boundary,
-        capacity=capacity,
+        capacity=float(capacity),
         reporter_floor=float(floor),
         teen_nonreporters=float(teens),
         required_child_nonreporters=float(required),
@@ -204,7 +206,7 @@ def solve_child_ssi_cutoff(
         eligible_child_nonreporters_without_difficulties=float(without_difficulties),
         eligible_under_18=float(floor + teens + selected),
         boundary_weight=float(masses[boundary]),
-        nonreporter_prior=_band_prior(target, capacity, float(floor)),
+        nonreporter_prior=_band_prior(exact_target, capacity, floor),
     )
 
 
