@@ -1,4 +1,5 @@
-"""UK firm headcount matched to turnover: tier 2 steps T10p and T10p-2 (opt-in, post hoc).
+"""UK firm headcount matched to turnover: tier 2 steps T10p, T10p-2 and T10p-3
+(opt-in, post hoc).
 
 Opt-in (``build_uk_firm_dataset(headcount_turnover_pairing=True)``, CLI
 ``--headcount-turnover-pairing``), status ``assumed``, role **input** (a

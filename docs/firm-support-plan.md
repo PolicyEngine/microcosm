@@ -514,6 +514,12 @@ and 44 (0.99796 and 0.99509 against 0.9980), because group misses no longer
 cancel. L3 passes with room (at most 0.60 row weights). Later steps start from
 T5-ph and use neither flag.
 
+T10p-3 (tier 2, opt-in, post hoc, Fable's last allowed design on this route)
+keeps T10p-2's per-group miss and bound. Among the cuts that stay inside that
+bound, it takes the one that brings the national band count miss nearer zero.
+Pre-registration: `tier2-T10p3-preregistration.md`. If a line misses at stage
+0, the headcount-only route is closed. Result: pending.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
