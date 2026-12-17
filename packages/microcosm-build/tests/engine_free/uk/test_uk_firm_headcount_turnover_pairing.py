@@ -297,7 +297,7 @@ def test_t10p_a_national_miss_above_two_row_weights_stops(monkeypatch) -> None:
     monkeypatch.setattr(
         t10p,
         "_cuts",
-        lambda cumulative, targets, miss, forced=None: np.zeros(len(targets), int),
+        lambda cumulative, targets, miss, *flags: np.zeros(len(targets), int),
     )
     with pytest.raises(UKFirmHeadcountTurnoverPairingStopError):
         _assign(_random(0).assign(employment=5), count_carry_reset_per_group=False)
@@ -612,8 +612,79 @@ def test_the_reset_is_per_status_even_without_rows_in_a_groups_first_division() 
     assert "group_carry" not in before
 
 
+@pytest.mark.parametrize("make", [_random, _lumpy])
+def test_w_is_the_largest_row_of_the_status_in_the_group(make) -> None:
+    frame = make(5)
+    _, record = _assign(frame)
+    group = frame["sic_code"].map(_groups_by_hand())
+    p = _p(frame)
+    for status, groups in record["group_carry"].items():
+        for g, entry in groups.items():
+            m = p & (frame["ons_legal_status"] == int(status)) & (group == g)
+            assert entry["largest_row_weight"] == frame.loc[m, "firm_weight"].max()
+            for v in entry["edges"].values():
+                assert 0 <= v["forced_beyond_tolerance"] <= v["forced"]
+
+
+def _heavy_then_light(seed: int) -> pd.DataFrame:
+    """Section 4a's table: a heavy division (rows of about 100 firms) in one
+    group, then a group of three light divisions (rows of about 4), as
+    education (85) then health and social care (86-88)."""
+
+    rng = np.random.default_rng(seed)
+    parts = []
+    for division, n, low, high in (
+        (85, 60, 60.0, 115.0),
+        (86, 400, 1.0, 4.0),
+        (87, 400, 1.0, 4.0),
+        (88, 400, 1.0, 4.0),
+    ):
+        parts.append(
+            pd.DataFrame(
+                {
+                    "sic_code": division,
+                    "ons_legal_status": rng.choice([2, 3], n),
+                    "annual_turnover_k": np.exp(rng.normal(5, 1.6, n)).round(),
+                    "employment": rng.choice([1, 3, 6, 12, 25, 40], n),
+                    "firm_weight": rng.uniform(low, high, n),
+                    "in_frame": True,
+                }
+            )
+        )
+    frame = pd.concat(parts, ignore_index=True)
+    frame.insert(0, "firm_id", rng.permutation(np.arange(100, 100 + len(frame))))
+    return frame
+
+
+@pytest.mark.parametrize("seed", [43, 44, 45, 46])
+def test_a_heavy_division_does_not_reach_the_next_group(seed) -> None:
+    groups = ["80-85", "86-88"]
+    frame = _heavy_then_light(seed)
+    new, record = uk_firm_headcount_turnover_pairing_assignment(
+        _pounds(frame), industry_groups=groups, seed=seed
+    )
+    w = frame["firm_weight"].to_numpy()
+    old = frame["employment"].to_numpy()
+    light = frame["sic_code"].to_numpy() >= 86
+    for status in ("2", "3"):
+        entry = record["group_carry"][status]["86-88"]
+        mine = light & (frame["ons_legal_status"].to_numpy() == int(status))
+        assert entry["largest_row_weight"] == w[mine].max() <= 4.0
+        for low, high in zip((0, *ONS_EDGES), (*ONS_EDGES, None), strict=True):
+            top = np.inf if high is None else high
+            miss = math.fsum(w[mine & (new > low) & (new <= top)]) - math.fsum(
+                w[mine & (old > low) & (old <= top)]
+            )
+            upper = entry["edges"][str(high)]["forced"] if high else 0
+            lower = entry["edges"][str(low)]["forced"] if low else 0
+            half = 0.5 * ((high is not None) + (low != 0))
+            assert (
+                abs(miss) <= entry["largest_row_weight"] * (half + upper + lower) + 1e-9
+            )
+
+
 def test_a_miss_above_the_bound_stops(monkeypatch) -> None:
-    def broken(cumulative, targets, miss, forced=None):
+    def broken(cumulative, targets, miss, *flags):
         miss -= targets  # every cut at 0 rows, and not marked as forced
         return np.zeros(len(targets), int)
 

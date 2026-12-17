@@ -62,7 +62,9 @@ with none), ``largest_row_weight``, ``national_band_miss`` (weighted count
 change by status and band), ``largest_national_band_miss``, and
 ``count_carry_reset_per_group``. With the reset, also ``group_carry``: for each
 status and group, ``largest_row_weight`` (W), ``largest_abs_miss_over_w`` and,
-for each edge, ``forced`` (F) and ``miss`` (M at the end of the group).
+for each edge, ``forced`` (F), ``forced_beyond_tolerance`` (F counting only
+changes above definition 5's tolerance; printed, never used in the stop) and
+``miss`` (M at the end of the group).
 """
 
 from __future__ import annotations
@@ -163,13 +165,16 @@ def _cuts(
     targets: np.ndarray,
     miss: np.ndarray,
     forced: np.ndarray | None = None,
+    forced_beyond_tolerance: np.ndarray | None = None,
 ) -> np.ndarray:
     """Rows, in score order, at or below each edge; ``miss`` is updated.
 
     ``cumulative`` starts at 0 and has one entry per row boundary. If given,
     ``forced`` is set True at each edge whose cut was copied from an empty band
     or moved up to the previous cut, with a change to ``miss`` that is not
-    exactly 0 (section 4a's cases 3 and 4). It never changes a cut.
+    exactly 0 (section 4a's cases 3 and 4). ``forced_beyond_tolerance`` is the
+    same with a change above definition 5's tolerance, for the report only. It
+    never changes a cut.
     """
 
     rows = len(cumulative) - 1
@@ -197,6 +202,8 @@ def _cuts(
         miss[k] += change
         if forced is not None and moved and change != 0.0:
             forced[k] = True
+        if forced_beyond_tolerance is not None and moved and abs(change) > tolerance:
+            forced_beyond_tolerance[k] = True
         last_cut, last_target = cut, float(target)
     return cuts
 
@@ -346,6 +353,7 @@ def uk_firm_headcount_turnover_pairing_assignment(
                 cut_miss[:] = 0.0
                 row_weight = float(weight[mine[mine_group == group]].max())
                 forced_count = np.zeros(len(edges), dtype=np.int64)
+                forced_wide_count = np.zeros(len(edges), dtype=np.int64)
                 group_weight, group_cells, worst = 0.0, 0, 0.0
                 carry[group] = {"largest_row_weight": row_weight}
             by_turnover = cell[np.lexsort((ties[cell], turnover[cell]))]
@@ -359,9 +367,17 @@ def uk_firm_headcount_turnover_pairing_assignment(
             old_cumulative = np.concatenate([[0.0], np.cumsum(weight[old])])
             new_cumulative = np.concatenate([[0.0], np.cumsum(weight[new])])
             forced = np.zeros(len(edges), dtype=bool)
-            cuts = _cuts(new_cumulative, old_cumulative[at_or_below], cut_miss, forced)
+            forced_wide = np.zeros(len(edges), dtype=bool)
+            cuts = _cuts(
+                new_cumulative,
+                old_cumulative[at_or_below],
+                cut_miss,
+                forced,
+                forced_wide,
+            )
             if reset:
                 forced_count += forced
+                forced_wide_count += forced_wide
                 group_weight += float(weight[cell].sum())
                 group_cells += 1
                 bound = row_weight * (
@@ -378,9 +394,17 @@ def uk_firm_headcount_turnover_pairing_assignment(
                 carry[group] |= {
                     "largest_abs_miss_over_w": worst,
                     "edges": {
-                        str(int(edge)): {"forced": int(f), "miss": float(m)}
-                        for edge, f, m in zip(
-                            edges, forced_count, cut_miss, strict=True
+                        str(int(edge)): {
+                            "forced": int(f),
+                            "forced_beyond_tolerance": int(fw),
+                            "miss": float(m),
+                        }
+                        for edge, f, fw, m in zip(
+                            edges,
+                            forced_count,
+                            forced_wide_count,
+                            cut_miss,
+                            strict=True,
                         )
                     },
                 }

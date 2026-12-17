@@ -482,6 +482,9 @@ def turnover_per_employee(
     )
     out = {}
     bands = {
+        "1": (1, 1, ("1",)),
+        "2-4": (2, 4, ("2 to 4",)),
+        "5-9": (5, 9, ("5 to 9",)),
         **L1_BANDS,
         "250-499": (250, 499, ("250 to 499",)),
         "500-999": (500, 999, ("500 to 999",)),
@@ -643,12 +646,19 @@ def forced_beside_l3(cells: dict[str, Any], record: dict[str, Any]) -> dict[str,
         low = None if k == 0 else int(ONS_EDGES[k - 1])
         high = None if k == len(ONS_EDGES) else int(ONS_EDGES[k])
         f = sum(entry["edges"][str(e)]["forced"] for e in (low, high) if e is not None)
+        f_wide = sum(
+            entry["edges"][str(e)]["forced_beyond_tolerance"]
+            for e in (low, high)
+            if e is not None
+        )
         half = 0.5 * sum(e is not None for e in (low, high))
         w = entry["largest_row_weight"]
         out[key] = {
             "miss in row weights": abs(miss) / w,
             "F at its two edges": int(f),
             "B2 bound in row weights": half + f,
+            "F above definition 5's tolerance": int(f_wide),
+            "B2 bound with that F": half + f_wide,
         }
     worst = max(out, key=lambda k: out[k]["miss in row weights"])
     return {
@@ -663,6 +673,14 @@ def forced_beside_l3(cells: dict[str, Any], record: dict[str, Any]) -> dict[str,
             g["largest_abs_miss_over_w"]
             for gs in record["group_carry"].values()
             for g in gs.values()
+        ),
+        "forced moves above definition 5's tolerance": int(
+            sum(
+                v["forced_beyond_tolerance"]
+                for gs in record["group_carry"].values()
+                for g in gs.values()
+                for v in g["edges"].values()
+            )
         ),
         "forced moves, all statuses, groups and edges": int(
             sum(
@@ -1059,8 +1077,14 @@ def p15_check(
 
 
 def stage0_seed(
-    seed: int, args: argparse.Namespace, sources: dict[str, Any], t5ph: dict[str, Any]
+    seed: int,
+    args: argparse.Namespace,
+    sources: dict[str, Any],
+    t5ph: dict[str, Any],
+    p15: dict[str, Any],
 ) -> tuple[dict[str, Any], pd.DataFrame]:
+    """One seed of stage 0. ``p15`` has already held on every seed."""
+
     folder = args.t5ph_builds / f"seed{seed}"
     ref, receipt = load_pinned(folder / "step", REF_PINS[seed])
     before, before_receipt = load_pinned(folder / "ref", BEFORE_T5_PINS[seed])
@@ -1072,10 +1096,6 @@ def stage0_seed(
     p9 = t5.p9(tax_ref, t5ph[str(seed)]["step"])
     if not p9["holds"]:
         raise StopError(f"seed {seed}: P9 fails: {p9['detail']}")
-    p15 = p15_check(seed, args, ref, sources)
-    if not p15["holds"]:
-        raise StopError(f"seed {seed}: P15 fails: {p15}")
-    print(f"stage 0, seed {seed}: P15 holds", file=sys.stderr)
     matched, record, records = match(ref, sources, seed, UK_FIRM_PAIRING_STRENGTH)
     both, net_record = repair(matched)
     repaired, _ = repair(ref)
@@ -1161,10 +1181,22 @@ def outcome(seeds: dict[str, dict[str, Any]]) -> dict[str, Any]:
         for band in ("250+", "1000+")
         for name in ("ref", "step")
     }
+    employers = {
+        f"bad share, {who}, 1000+, three-seed mean": float(
+            np.mean(
+                [
+                    s["figures"]["both"][f"bad share, {who}, 1000+"]
+                    for s in seeds.values()
+                ]
+            )
+        )
+        for who in ("statuses 1-4", "all employers")
+    }
     return {
         "passes": not failed,
         "failed lines": failed,
         "bad share, 1000+, three-seed mean": mean,
+        **employers,
         "bad share, 1000+, as expected": bool(low <= mean <= high),
         **large,
     }
@@ -1190,8 +1222,19 @@ def run_stage0(args: argparse.Namespace) -> int:
         "seeds": {},
         "rows": {},
     }
+    # P15 first, on every seed, before any T10p-2 figure is computed.
+    p15s = {}
     for seed in SEEDS:
-        out["seeds"][str(seed)], rows = stage0_seed(seed, args, sources, t5ph)
+        ref, _ = load_pinned(args.t5ph_builds / f"seed{seed}" / "step", REF_PINS[seed])
+        p15s[seed] = p15_check(seed, args, ref, sources)
+        if not p15s[seed]["holds"]:
+            raise StopError(f"seed {seed}: P15 fails: {p15s[seed]}")
+        print(f"stage 0, seed {seed}: P15 holds", file=sys.stderr)
+    out["P15"] = {str(k): v for k, v in p15s.items()}
+    for seed in SEEDS:
+        out["seeds"][str(seed)], rows = stage0_seed(
+            seed, args, sources, t5ph, p15s[seed]
+        )
         path = out_dir / f"seed{seed}.parquet"
         rows.to_parquet(path, index=False)
         out["rows"][str(seed)] = sha256_file(path)
