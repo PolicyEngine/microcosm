@@ -225,7 +225,17 @@ None of this is run here; the run is listed on the pull request.
   measured value, not an assumption about landlords. The build's
   `other_residential_property_value` is WAS's other houses plus its
   buy-to-let property, so it holds second homes as well as let homes. The
-  WAS stage cleans the buy-to-let value alone (`buy_to_let_property_value`),
-  but the build does not output it.
+  build writes the buy-to-let part alone as `buy_to_let_property_value`
+  (microcosm#2161), and the release carries it. Its price basis is its
+  total's. Owner rows (a positive `main_residence_value`) sit at
+  calendar-2024 prices, through their region's factor in the regional
+  property uprating. Other rows, and every Northern Ireland row, keep the
+  WAS round-8 levels the chain drew (April 2020 to March 2022), since no
+  WAS donor is uprated. So split the weighted value by
+  `main_residence_value > 0` on the release, with its final weights, and
+  bring each part to the stock table's price year with a house-price
+  index. Read the column at the dataset's own year only: policyengine-uk
+  2.180.0 moves `other_residential_property_value` into later years on its
+  OBR house-price index and carries `buy_to_let_property_value` unchanged.
 - **The tolerance and the landlord share**, each stated with its source and
   fixed before the run.

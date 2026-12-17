@@ -268,7 +268,10 @@ UK_ALLOWED_EXTRA_EXPORT_COLUMNS: tuple[str, ...] = (
     # which was_wealth writes on the final total and the regional property
     # uprating scales with it, so that the household land check of
     # microcosm#2101 reads the landlord share off the build (María's ruling of
-    # 16 December 2026). It is no engine input in policyengine-uk 2.180.0.
+    # 16 December 2026). It is no engine input in policyengine-uk 2.180.0,
+    # which moves the total into later years on its OBR house-price index
+    # and carries this column unchanged, so read the share at the dataset's
+    # own year only.
     "household.buy_to_let_property_value",
 )
 
