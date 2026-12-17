@@ -42,11 +42,26 @@ A column outside every group follows group members:
 A column that is not a dollar amount, or that a later stage replaces, is
 declared unaged with a reason.
 
+A ``signed`` leg ages a record's profit and its loss by one factor. Where an
+anchor or residual sets that factor from a net line, a net that is small next
+to the gross amounts makes the factor sensitive to the donor's mass on either
+sign. So the receipt gives each sign's level per carrier before and after the
+factor, and marks an anchor or residual factor outside
+:data:`SIGNED_FACTOR_REVIEW_RANGE` for review. The mark is a diagnostic: the
+donor still ages.
+
 Receipts hold aggregates only. Legs with fewer than
 :data:`RECEIPT_MIN_RECORDS` unweighted records still age, but the receipt
 withholds their levels and their anchor and residual factors, because a
 published anchor and its factor give the donor's level back. Record counts
-below ten are written ``"<3"`` or ``"3-9"``.
+below ten are written ``"<3"`` or ``"3-9"``. A signed leg's gross detail
+follows the same rule for each sign. Where one sign has fewer than ten
+records, the detail withholds both signs' levels and the other sign's count,
+because the leg's own count and level would give the small sign back by
+difference. A country can mark rows that do not stand for one unit, such as
+synthetic records made from a publisher's aggregate rows
+(``disclosure_records``). They still age, but they do not count toward the
+floor, so a cell of such rows alone is withheld.
 """
 
 from __future__ import annotations
@@ -65,6 +80,8 @@ __all__ = [
     "POSITIVE_PART_OF_EACH",
     "POSITIVE_PART_OF_SUM",
     "RECEIPT_MIN_RECORDS",
+    "SIGNED_FACTOR_REVIEW",
+    "SIGNED_FACTOR_REVIEW_RANGE",
     "AgingGroup",
     "AnchorLeg",
     "ComponentFollowRule",
@@ -98,6 +115,17 @@ DONOR_AGING_ATTR = "microcosm_donor_aging"
 #: Receipts withhold the levels and the anchor and residual factors of a leg
 #: with fewer unweighted records than this.
 RECEIPT_MIN_RECORDS = 10
+
+#: The receipt marks a ``signed`` leg's anchor or residual factor outside this
+#: range for review. Halving or doubling a column's level per carrier is more
+#: than income growth moves it between the donor's year and a build year, so
+#: a factor outside the range is more likely a small net than growth. The
+#: receipt's gross levels show which. An index factor does not depend on the
+#: donor and is not marked.
+SIGNED_FACTOR_REVIEW_RANGE = (0.5, 2.0)
+
+#: The review mark of a signed factor outside :data:`SIGNED_FACTOR_REVIEW_RANGE`.
+SIGNED_FACTOR_REVIEW = "signed_factor_outside_review_range"
 
 #: Relative tolerance for the check that components sum to their column.
 _COMPONENT_RTOL = 1e-9
@@ -355,6 +383,7 @@ def age_donor(
     weights: Sequence[float] | np.ndarray,
     plan: DonorAgingPlan,
     columns: Sequence[str],
+    disclosure_records: Sequence[bool] | np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Age ``columns`` of ``frame`` by ``plan``; return the frame and receipt.
 
@@ -364,6 +393,11 @@ def age_donor(
         weights: Donor weights aligned with the rows.
         plan: The resolved plan. It must declare ``columns`` exactly.
         columns: The donor's output columns.
+        disclosure_records: Which rows count toward the receipt's floor of
+            :data:`RECEIPT_MIN_RECORDS` records; by default every row. Mark
+            ``False`` a row that does not stand for one unit, such as a
+            synthetic record made from a publisher's aggregate row, so that
+            a receipt cell of such rows alone is withheld.
 
     Returns:
         A copy of ``frame`` with every aged column moved, stamped under
@@ -389,13 +423,21 @@ def age_donor(
         raise DonorAgingError("Donor weights must be finite and align with the rows.")
     if (weight_array < 0.0).any():
         raise DonorAgingError("Donor weights must be nonnegative.")
+    if disclosure_records is None:
+        counted = np.ones(len(frame), dtype=bool)
+    else:
+        counted = np.asarray(disclosure_records)
+        if counted.dtype != np.bool_ or counted.shape != (len(frame),):
+            raise DonorAgingError(
+                "disclosure_records must be one boolean per row of the donor."
+            )
 
     raw = {
         column: _numeric_column(frame, column)
         for column in plan.declared_columns()
         if column not in plan.unaged
     }
-    state = _AgingState(raw=raw, weights=weight_array)
+    state = _AgingState(raw=raw, weights=weight_array, counted=counted)
 
     receipt_groups = []
     for group in _group_order(plan.groups):
@@ -418,10 +460,14 @@ def age_donor(
         "groups": receipt_groups,
         "follows": receipt_follows,
         "unaged": dict(plan.unaged),
+        "signed_factor_review_range": list(SIGNED_FACTOR_REVIEW_RANGE),
         "disclosure": (
             "aggregates only: levels and anchor or residual factors of legs "
-            f"with at least {RECEIPT_MIN_RECORDS} records; record counts below "
-            "10 banded"
+            f"with at least {RECEIPT_MIN_RECORDS} counted records; a signed "
+            f"leg's gross levels only where both signs have at least "
+            f"{RECEIPT_MIN_RECORDS} counted records; record counts below 10 "
+            "banded; rows marked as not standing for one unit (such as "
+            "synthetic records from aggregate rows) do not count"
         ),
     }
     return result, receipt
@@ -431,6 +477,8 @@ def age_donor(
 class _AgingState:
     raw: Mapping[str, np.ndarray]
     weights: np.ndarray
+    #: The rows that count toward the receipt's disclosure floor.
+    counted: np.ndarray
     aged: dict[str, np.ndarray] = field(default_factory=dict)
     record_factors: dict[str, np.ndarray] = field(default_factory=dict)
     group_of: dict[str, AgingGroup] = field(default_factory=dict)
@@ -587,9 +635,22 @@ def _age_group(group: AgingGroup, state: _AgingState) -> dict[str, object]:
         factor, basis, extra = _leg_factor(group, leg, level, state)
         factors[masks[leg.leg]] = factor
         leg_factors[leg.leg] = factor
-        leg_receipts.append(
-            _leg_receipt(leg, basis, factor, level, carrier_weight, records, extra)
+        counted_records = int((masks[leg.leg] & state.counted).sum())
+        leg_receipt = _leg_receipt(
+            leg, basis, factor, level, carrier_weight, records, counted_records, extra
         )
+        if leg.leg == LEG_SIGNED:
+            leg_receipt.update(
+                _signed_leg_detail(
+                    group_sum,
+                    weights,
+                    state.counted,
+                    basis,
+                    factor,
+                    leg_receipt["factor"],
+                )
+            )
+        leg_receipts.append(leg_receipt)
     factors[cancelled] = leg_factors[declared[0]]
 
     for member in group.members:
@@ -694,9 +755,10 @@ def _leg_receipt(
     level: float | None,
     carrier_weight: float,
     records: int,
+    counted_records: int,
     extra: Mapping[str, object],
 ) -> dict[str, object]:
-    disclosed = records >= RECEIPT_MIN_RECORDS
+    disclosed = counted_records >= RECEIPT_MIN_RECORDS
     entry: dict[str, object] = {
         "leg": leg.leg,
         "basis": basis,
@@ -712,6 +774,60 @@ def _leg_receipt(
     }
     entry.update(extra)
     return entry
+
+
+def _signed_leg_detail(
+    values: np.ndarray,
+    weights: np.ndarray,
+    counted: np.ndarray,
+    basis: str,
+    factor: float,
+    disclosed_factor: float | None,
+) -> dict[str, object]:
+    """Return a signed leg's gross levels by sign and its review marks.
+
+    One factor scales the leg's profits and losses alike, so each sign's
+    level per carrier moves by that factor. Where a sign has fewer than
+    :data:`RECEIPT_MIN_RECORDS` records, its count is banded and the other
+    sign's count is withheld. Where a sign has fewer counted records than
+    that, both signs' levels are withheld.
+    """
+
+    by_sign = {
+        sign: weighted_leg_level(values, weights, sign)
+        for sign in (LEG_POSITIVE, LEG_NEGATIVE)
+    }
+    counted_by_sign = {
+        sign: int((record_leg_masks(values)[sign] & counted).sum())
+        for sign in (LEG_POSITIVE, LEG_NEGATIVE)
+    }
+    few_records = (
+        min(records for _, _, records in by_sign.values()) < RECEIPT_MIN_RECORDS
+    )
+    withheld = min(counted_by_sign.values()) < RECEIPT_MIN_RECORDS
+    gross: dict[str, dict[str, object]] = {}
+    for sign, (level, carrier_weight, records) in by_sign.items():
+        if few_records:
+            shown_records = (
+                band_record_count(records) if records < RECEIPT_MIN_RECORDS else None
+            )
+        else:
+            shown_records = records
+        gross[sign] = {
+            "records": shown_records,
+            "weighted_carriers": None if withheld else carrier_weight,
+            "level_before": None if withheld else level,
+            "level_after": None if withheld or level is None else level * factor,
+        }
+    review = []
+    low, high = SIGNED_FACTOR_REVIEW_RANGE
+    if (
+        basis != "index"
+        and disclosed_factor is not None
+        and not low <= disclosed_factor <= high
+    ):
+        review.append(SIGNED_FACTOR_REVIEW)
+    return {"gross": gross, "review": review}
 
 
 def _base_factor(
@@ -787,7 +903,9 @@ def _age_follower(
     weights = state.weights
     nonzero = raw != 0.0
     raw_mass = float(weights[nonzero] @ raw[nonzero])
-    disclosed = int(nonzero.sum()) >= RECEIPT_MIN_RECORDS and raw_mass != 0.0
+    disclosed = (
+        int((nonzero & state.counted).sum()) >= RECEIPT_MIN_RECORDS and raw_mass != 0.0
+    )
     return {
         "column": rule.column,
         "kind": kind,

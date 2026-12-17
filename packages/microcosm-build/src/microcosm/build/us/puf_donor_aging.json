@@ -60,7 +60,7 @@
       "name": "schedule_c",
       "members": ["self_employment_income_before_lsr", "sstb_self_employment_income_before_lsr"],
       "legs": [
-        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "schedule_c_income_amount", "returns": "schedule_c_income_returns", "note": "Historic Table 2 gives only the net of income less loss, so one factor ages both signs. The feed has no Table 1.4 business income or loss line (chronicle#492)."}
+        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "schedule_c_income_amount", "returns": "schedule_c_income_returns", "note": "Historic Table 2 gives only the net of income less loss, so one factor ages both signs, and the receipt gives each sign's level. When chronicle#346 adds Table 1.4's business income and loss lines, the group moves to separate pos and neg anchors, as partnership and s_corporation have."}
       ]
     },
     {
@@ -163,28 +163,28 @@
       "name": "charitable_cash",
       "members": ["charitable_cash_donations"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A: who itemizes changed after TCJA, so no per-claimant line is the donor's concept (ruling R4).", "gate": [{"columns": ["charitable_cash_donations"], "field": "E19800"}]}
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["charitable_cash_donations"], "field": "E19800"}]}
       ]
     },
     {
       "name": "charitable_non_cash",
       "members": ["charitable_non_cash_donations"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["charitable_non_cash_donations"], "field": "E20100"}]}
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["charitable_non_cash_donations"], "field": "E20100"}]}
       ]
     },
     {
       "name": "real_estate_taxes",
       "members": ["real_estate_taxes"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "gate": [{"columns": ["real_estate_taxes"], "field": "E18500"}]}
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["real_estate_taxes"], "field": "E18500"}]}
       ]
     },
     {
       "name": "interest_paid",
       "members": ["home_mortgage_interest", "investment_interest_expense"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "The donor splits E19200 into its two components before aging; the split conserves the field.", "gate": [
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4). The donor splits E19200 into its two components before aging; the split conserves the field.", "gate": [
           {"columns": ["home_mortgage_interest", "investment_interest_expense"], "field": "E19200", "min_match_share": 0.75, "rtol": 1e-06, "note": "The archived structural mortgage conversion divides deductible interest by the deductible share where balances exceed the cap, so about a quarter of the records sit above the aged field (microcosm#1248)."}
         ]}
       ]
@@ -235,7 +235,7 @@
       "name": "rental",
       "members": ["rental_income"],
       "legs": [
-        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "rental_royalty_income_amount", "returns": "rental_royalty_income_returns", "note": "Historic Table 2 gives only the net of income less loss (rent and royalty)."}
+        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "rental_royalty_income_amount", "returns": "rental_royalty_income_returns", "note": "Historic Table 2 gives only the net of income less loss (rent and royalty), so one factor ages both signs, and the receipt gives each sign's level. When chronicle#346 adds Table 1.4's rent and royalty income and loss lines, the group moves to separate pos and neg anchors."}
       ]
     },
     {
@@ -257,7 +257,7 @@
       "name": "farm_operations",
       "members": ["farm_operations_income"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "not_aged", "note": "The feed has no Table 1.4 farm income or loss line (chronicle#492).", "gate": [{"columns": ["farm_operations_income"], "field": "E02100"}]}
+        {"leg": "signed", "basis": "index", "carried": "not_aged", "note": "The feed has no Table 1.4 farm income or loss line (chronicle#346).", "gate": [{"columns": ["farm_operations_income"], "field": "E02100"}]}
       ]
     },
     {

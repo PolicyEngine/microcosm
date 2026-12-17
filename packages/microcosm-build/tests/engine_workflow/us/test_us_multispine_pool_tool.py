@@ -421,7 +421,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1712 part B's SNAP state stage moves it again through
             # the seed protocol; without its three new arguments no draw
             # changes.
-            "spec_sha256": 'efb2557c346e95d551f1619a2744ab2b05cdfec42ac1e771ffe4322e4a97d368',
+            "spec_sha256": '4d87a4365b9640a5edf7ef9af8839a048b3c661f7cef1cb7243cb4694d17d607',
         },
     }
 

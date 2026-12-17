@@ -42,6 +42,7 @@ from microcosm.build.donor_aging import (
     record_leg_masks,
     weighted_leg_level,
 )
+from microcosm.build.us_runtime import puf_donor_aging as puf_donor_aging_module
 from microcosm.build.us_runtime.puf_donor_aging import (
     US_PUF_DONOR_AGING_SUMMARY_KEY,
     load_us_puf_donor_aging_declaration,
@@ -470,6 +471,27 @@ def test_business_legs_take_net_business_income(synthetic) -> None:
         assert sources[(name, "pos")] == "net_business_income"
         assert sources[(name, "neg")] == "net_business_income"
     assert sources[("schedule_c", LEG_SIGNED)] == "net_business_income"
+
+
+def test_only_regular_records_count_toward_the_receipt_floor(
+    synthetic, monkeypatch
+) -> None:
+    # The synthetic records that replace the PUF's aggregate rows age with the
+    # regular ones, but a receipt cell of them alone must not show a level.
+    _, _, _, table, aging = synthetic
+    seen = {}
+    real_age_donor = puf_donor_aging_module.age_donor
+
+    def recording_age_donor(*args, **kwargs):
+        seen["disclosure_records"] = kwargs["disclosure_records"]
+        return real_age_donor(*args, **kwargs)
+
+    monkeypatch.setattr(puf_donor_aging_module, "age_donor", recording_age_donor)
+    aging.apply(table, columns=_DEFAULT_OUTPUTS)
+
+    regular = table["tax_unit_id"].to_numpy() < 1_000_000
+    assert 0 < int((~regular).sum()) < len(table)
+    np.testing.assert_array_equal(seen["disclosure_records"], regular)
 
 
 def test_rebuild_ages_the_source_year_value_with_partnership_income(

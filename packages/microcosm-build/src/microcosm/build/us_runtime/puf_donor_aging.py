@@ -826,11 +826,15 @@ class UsPufDonorAging:
                 flags |= pd.to_numeric(frame[flag], errors="raise").to_numpy() != 0
             frame[_helper(_SELF_EMPLOYMENT_QUALIFIED)] = flags.astype(np.float64)
             helper_columns.append(_helper(_SELF_EMPLOYMENT_QUALIFIED))
+        # Each regular record stands for one return. The synthetic records
+        # that replace the PUF's aggregate rows age with them, but do not
+        # count toward the receipt's disclosure floor.
         aged, receipt = age_donor(
             frame,
             weights=pd.to_numeric(frame["weight"], errors="raise").to_numpy(),
             plan=self.plan,
             columns=columns,
+            disclosure_records=np.arange(len(frame)) < self.regular_count,
         )
         aged = aged.drop(columns=helper_columns)
         if donor_build_summary is not None:

@@ -531,9 +531,11 @@ _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS: tuple[
     ),
 )
 
-# A pin receipt withholds a leg's levels, rates and factor when the donor or the
-# arm has fewer carriers in it than the donor-aging receipt floor, so no record
-# or small group of donor records can be read from a published receipt.
+# A pin receipt gives no donor level or donor carrier rate: the donor-aging
+# receipt gives them, under one disclosure rule. It withholds a leg's factor,
+# level ratio and arm carrier rate when the donor or the arm has fewer carriers
+# in it than the donor-aging receipt floor, so no record or small group of
+# donor records can be read from a published receipt.
 _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS = DONOR_AGING_RECEIPT_MIN_RECORDS
 
 
@@ -4915,9 +4917,14 @@ def _donor_level_pin_legs(
     factor 1 and its receipt says so (for example a leg the nonnegative clip
     removed, microcosm#1248 ruling R14).
 
-    The receipt gives a leg's factor, its level ratio before the pin, the
-    donor's level and both carrier rates only when the donor and the arm each
-    have at least the donor-aging receipt floor of carriers in it.
+    The receipt gives a leg's factor, its level ratio before the pin and the
+    arm's carrier rate only when the donor and the arm each have at least the
+    donor-aging receipt floor of carriers in it. It gives no donor level or
+    donor carrier rate. The donor-aging receipt gives those under its own
+    rule: synthetic records do not count toward its floor, and where one sign
+    is below the floor it withholds both signs' levels. A donor level per sign
+    here, beside that receipt's net level, would give the other sign back by
+    difference.
     """
 
     sides = {
@@ -4947,7 +4954,6 @@ def _donor_level_pin_legs(
     arm_values_array, arm_weights_array = sides["arm"]
     donor_values_array, donor_weights_array = sides["donor"]
     arm_weight_total = float(arm_weights_array.sum())
-    donor_weight_total = float(donor_weights_array.sum())
     legs: dict[str, _DonorLevelPinLeg] = {}
     for leg, sign in (("positive", 1.0), ("negative", -1.0)):
         arm_in_leg = (np.sign(arm_values_array) == sign) & (arm_weights_array > 0.0)
@@ -4960,8 +4966,6 @@ def _donor_level_pin_legs(
             "status": "absent",
             "factor": 1.0,
             "arm_over_donor_level_before": None,
-            "donor_level_per_carrier": None,
-            "donor_carrier_rate": None,
             "arm_carrier_rate": None,
             "withheld": False,
         }
@@ -4998,8 +5002,6 @@ def _donor_level_pin_legs(
                     {
                         "factor": factor,
                         "arm_over_donor_level_before": arm_level / donor_level,
-                        "donor_level_per_carrier": donor_level,
-                        "donor_carrier_rate": donor_carrier_weight / donor_weight_total,
                         "arm_carrier_rate": arm_carrier_weight / arm_weight_total,
                     }
                 )

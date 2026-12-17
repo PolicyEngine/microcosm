@@ -496,8 +496,8 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
     # changes the source manifest, and the protocol's attested modules change.
-    "seed_map": '2ed3f7717e750fcae95fb2b1169f0b5b1cbf2c7997046c3c2147bfbdd68c059a',
-    "seed_protocol": 'ee27851e56d61d67b0abfde0d3592a73419bb57d5b124bd16193c5d4ed48b606',
+    "seed_map": 'eba0bdc5fc6326a97401e62856cd505bba7cdd6f9ba92886acbecf0c59a9083b',
+    "seed_protocol": 'ecc0a80ee7ada8115e21b0f1122facb86f9a8d5adc9c6a92939ddbc127ae06e7',
     "source_manifest": 'd833f4a8b493e07227b213df48fba171aafdf5dc7b23a4d1df64d066a1a7912c',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

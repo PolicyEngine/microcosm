@@ -15,6 +15,9 @@ from microcosm.build.donor_aging import (
     LEG_SIGNED,
     POSITIVE_PART_OF_EACH,
     POSITIVE_PART_OF_SUM,
+    RECEIPT_MIN_RECORDS,
+    SIGNED_FACTOR_REVIEW,
+    SIGNED_FACTOR_REVIEW_RANGE,
     AgingGroup,
     AnchorLeg,
     ComponentFollowRule,
@@ -180,6 +183,207 @@ def test_signed_anchor_gives_the_published_net_per_nonzero_record(donor, level):
     aged, _ = _age(frame, weights, plan)
     aged_level, _, _ = weighted_leg_level(aged["a"].to_numpy(), weights, LEG_SIGNED)
     assert aged_level == pytest.approx(level, rel=1e-9)
+
+
+def _assert_signed_gross_detail(leg, raw, aged, weights, counted):
+    """The rule for a signed leg's gross detail, checked against the arrays."""
+
+    signs = {LEG_POSITIVE: raw > 0, LEG_NEGATIVE: raw < 0}
+    counts = {sign: int(mask.sum()) for sign, mask in signs.items()}
+    counted_counts = {sign: int((mask & counted).sum()) for sign, mask in signs.items()}
+    withheld = min(counted_counts.values()) < RECEIPT_MIN_RECORDS
+    few_records = min(counts.values()) < RECEIPT_MIN_RECORDS
+    for sign in (LEG_POSITIVE, LEG_NEGATIVE):
+        gross = leg["gross"][sign]
+        if few_records:
+            # A sign at or above the floor keeps no count: with the leg's
+            # own count, it would give the small sign back by difference.
+            assert gross["records"] == (
+                band_record_count(counts[sign])
+                if counts[sign] < RECEIPT_MIN_RECORDS
+                else None
+            )
+        else:
+            assert gross["records"] == counts[sign]
+        if withheld:
+            assert gross["weighted_carriers"] is None
+            assert gross["level_before"] is None
+            assert gross["level_after"] is None
+            continue
+        before, weight, _ = weighted_leg_level(raw, weights, sign)
+        after, _, _ = weighted_leg_level(aged, weights, sign)
+        assert gross["weighted_carriers"] == pytest.approx(weight, rel=1e-12)
+        assert gross["level_before"] == pytest.approx(before, rel=1e-9)
+        assert gross["level_after"] == pytest.approx(after, rel=1e-9)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    _donor(("a",), min_size=10, max_size=60),
+    st.tuples(st.sampled_from((-1.0, 1.0)), _LEVEL).map(lambda t: t[0] * t[1]),
+    _FACTOR,
+    st.randoms(use_true_random=False),
+)
+def test_signed_legs_give_gross_levels_and_mark_factors_out_of_range(
+    donor, level, index_factor, random
+):
+    frame, weights = donor
+    raw = frame["a"].to_numpy()
+    donor_level, _, _ = weighted_leg_level(raw, weights, LEG_SIGNED)
+    assume(donor_level is not None and abs(donor_level) > 1e-3)
+    assume(np.sign(level) == np.sign(donor_level))
+    # Rows that do not stand for one unit (synthetic records) still age, but
+    # do not count toward the receipt's floor.
+    counted = np.array([random.random() < 0.8 for _ in range(len(raw))], dtype=bool)
+    low, high = SIGNED_FACTOR_REVIEW_RANGE
+    for leg_rule in (AnchorLeg(LEG_SIGNED, level), IndexLeg(LEG_SIGNED, index_factor)):
+        plan = _plan([AgingGroup("a", ("a",), (leg_rule,))])
+        aged, receipt = age_donor(
+            frame,
+            weights=weights,
+            plan=plan,
+            columns=["a"],
+            disclosure_records=counted,
+        )
+        leg = receipt["groups"][0]["legs"][0]
+        _assert_signed_gross_detail(leg, raw, aged["a"].to_numpy(), weights, counted)
+        disclosed = int(((raw != 0) & counted).sum()) >= RECEIPT_MIN_RECORDS
+        assert (leg["donor_level_before"] is not None) == disclosed
+        factor = leg["factor"]
+        if leg["basis"] != "index":
+            assert (factor is not None) == disclosed
+        out_of_range = factor is not None and not low <= factor <= high
+        # Only a factor that depends on the donor is marked, and the mark
+        # never stops the aging.
+        marked = out_of_range and leg["basis"] != "index"
+        assert leg["review"] == ([SIGNED_FACTOR_REVIEW] if marked else [])
+    assert receipt["signed_factor_review_range"] == [low, high]
+
+
+def test_rows_that_do_not_count_cannot_open_a_cell_alone():
+    # Twelve positive records stand for one return each; twelve negative ones
+    # are synthetic records made from aggregate rows, with one regular record.
+    values = [300.0] * 12 + [-200.0] * 13
+    counted = np.array([True] * 12 + [False] * 12 + [True])
+    frame = pd.DataFrame({"a": values})
+    plan = _plan([AgingGroup("a", ("a",), (AnchorLeg(LEG_SIGNED, 150.0),))])
+    aged, receipt = age_donor(
+        frame,
+        weights=np.ones(len(values)),
+        plan=plan,
+        columns=["a"],
+        disclosure_records=counted,
+    )
+    leg = receipt["groups"][0]["legs"][0]
+    # The leg as a whole has 13 counted records, so it is disclosed.
+    assert leg["records"] == 25
+    assert leg["factor"] is not None
+    # Its negative sign has one counted record: no level of either sign.
+    assert leg["gross"][LEG_NEGATIVE]["records"] == 13
+    assert leg["gross"][LEG_POSITIVE]["records"] == 12
+    for sign in (LEG_POSITIVE, LEG_NEGATIVE):
+        assert leg["gross"][sign]["level_before"] is None
+    # The rows still age.
+    assert aged["a"].iloc[-1] == pytest.approx(-200.0 * leg["factor"])
+
+    # A whole leg of uncounted rows withholds its level and its anchor factor.
+    plan = _plan([AgingGroup("a", ("a",), (AnchorLeg(LEG_POSITIVE, 600.0),))])
+    frame = pd.DataFrame({"a": [300.0] * 12})
+    _, receipt = age_donor(
+        frame,
+        weights=np.ones(12),
+        plan=plan,
+        columns=["a"],
+        disclosure_records=np.zeros(12, dtype=bool),
+    )
+    leg = receipt["groups"][0]["legs"][0]
+    assert leg["records"] == 12
+    assert leg["donor_level_before"] is None
+    assert leg["factor"] is None
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [np.ones(3, dtype=bool), np.array([1, 0, 1, 0]), [True, False, None, True]],
+)
+def test_disclosure_records_must_be_one_boolean_per_row(mask):
+    frame = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0]})
+    plan = _plan([AgingGroup("a", ("a",), (IndexLeg(LEG_POSITIVE, 2.0),))])
+    with pytest.raises(DonorAgingError, match="disclosure_records"):
+        age_donor(
+            frame,
+            weights=np.ones(4),
+            plan=plan,
+            columns=["a"],
+            disclosure_records=mask,
+        )
+
+
+def test_a_net_anchor_that_triples_both_signs_is_marked():
+    values = [300.0] * 12 + [-200.0] * 12
+    frame = pd.DataFrame({"a": values})
+    weights = np.ones(len(values))
+    # The donor's net per carrier is 50; the published net is 150.
+    plan = _plan([AgingGroup("a", ("a",), (AnchorLeg(LEG_SIGNED, 150.0),))])
+    aged, receipt = _age(frame, weights, plan)
+    leg = receipt["groups"][0]["legs"][0]
+    assert leg["factor"] == pytest.approx(3.0)
+    assert leg["review"] == [SIGNED_FACTOR_REVIEW]
+    assert leg["gross"][LEG_POSITIVE]["level_before"] == pytest.approx(300.0)
+    assert leg["gross"][LEG_POSITIVE]["level_after"] == pytest.approx(900.0)
+    assert leg["gross"][LEG_NEGATIVE]["level_before"] == pytest.approx(200.0)
+    assert leg["gross"][LEG_NEGATIVE]["level_after"] == pytest.approx(600.0)
+    assert aged["a"].tolist() == [900.0] * 12 + [-600.0] * 12
+
+    # The same factor from an index is not marked: it does not depend on the
+    # donor.
+    plan = _plan([AgingGroup("a", ("a",), (IndexLeg(LEG_SIGNED, 3.0),))])
+    _, receipt = _age(frame, weights, plan)
+    assert receipt["groups"][0]["legs"][0]["review"] == []
+
+
+def test_signed_gross_detail_withholds_a_small_sign():
+    values = [300.0] * 12 + [-200.0] * 2
+    frame = pd.DataFrame({"a": values})
+    plan = _plan([AgingGroup("a", ("a",), (AnchorLeg(LEG_SIGNED, 250.0),))])
+    _, receipt = _age(frame, np.ones(len(values)), plan)
+    leg = receipt["groups"][0]["legs"][0]
+    assert leg["records"] == 14
+    assert leg["gross"][LEG_NEGATIVE]["records"] == "<3"
+    assert leg["gross"][LEG_POSITIVE]["records"] is None
+    for sign in (LEG_POSITIVE, LEG_NEGATIVE):
+        assert leg["gross"][sign]["level_before"] is None
+        assert leg["gross"][sign]["weighted_carriers"] is None
+
+
+def test_a_signed_residual_counts_its_negative_records():
+    # Ordinary dividends (q + n) anchor; n is the residual and is negative on
+    # some records, as the archived generator left non-qualified dividends.
+    q = [100.0] * 30 + [50.0] * 4
+    n = [40.0] * 30 + [-10.0] * 4
+    frame = pd.DataFrame({"q": q, "n": n})
+    plan = _plan(
+        [
+            AgingGroup("q", ("q",), (IndexLeg(LEG_POSITIVE, 1.1),)),
+            AgingGroup(
+                "n",
+                ("n",),
+                (
+                    ResidualLeg(
+                        LEG_SIGNED,
+                        parent_members=("q", "n"),
+                        parent_leg=LEG_POSITIVE,
+                        parent_level=150.0,
+                    ),
+                ),
+            ),
+        ]
+    )
+    _, receipt = _age(frame, np.ones(len(q)), plan)
+    leg = receipt["groups"][1]["legs"][0]
+    assert leg["basis"] == "residual"
+    assert leg["gross"][LEG_NEGATIVE]["records"] == "3-9"
+    assert leg["gross"][LEG_POSITIVE]["records"] is None
 
 
 @settings(max_examples=200, deadline=None)

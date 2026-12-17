@@ -508,10 +508,11 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     # Any byte edit to a module the protocol attests moves this digest: last,
     # microcosm#2040's gate probability in microcosm.fit.qrf, the SNAP state
     # stage's supplied anchor, draw keys and rates for units outside the
-    # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248).
+    # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
+    # whose donor-level pin receipt gives no donor level since 17 Dec.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "b87529af812d7f5ef4fd839aaa372e2067fb54afdfe46a96b0a9c3a6aaec3805"
+        == "3faffceed564d0d661d330be3107783244fcc6bf2e1a6977c4979a38ca34588d"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

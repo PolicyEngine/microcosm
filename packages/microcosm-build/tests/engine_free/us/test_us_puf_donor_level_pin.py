@@ -32,6 +32,13 @@ from microcosm.build.us_runtime.puf_support import (
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 _MIN_CARRIERS = puf_support_module._PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
+_RECEIPT_FIELDS = {
+    "status",
+    "factor",
+    "arm_over_donor_level_before",
+    "arm_carrier_rate",
+    "withheld",
+}
 _SIGNED = "partnership_income"
 _TAX_UNIT_OUTPUT = "health_savings_account_ald"
 _PERSON_OUTPUTS = (*PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS, _SIGNED)
@@ -98,6 +105,9 @@ def test_each_leg_takes_the_donor_level_per_carrier(
         donor_level = _level(donor_values, donor_weights, sign)
         receipt = legs[leg].receipt
         in_leg = np.sign(arm_values) == sign
+        # The receipt never repeats a donor level or rate: the donor-aging
+        # receipt gives those under its own disclosure rule.
+        assert set(receipt) == _RECEIPT_FIELDS
         if arm_level is not None and donor_level is not None:
             assert receipt["status"] == "pinned"
             assert _level(pinned, arm_weights, sign) == pytest.approx(
@@ -114,8 +124,10 @@ def test_each_leg_takes_the_donor_level_per_carrier(
                 assert receipt["arm_over_donor_level_before"] == pytest.approx(
                     arm_level / donor_level, rel=1e-9
                 )
-                assert receipt["donor_level_per_carrier"] == pytest.approx(
-                    donor_level, rel=1e-9
+                arm_carriers = in_leg & (arm_weights > 0.0)
+                assert receipt["arm_carrier_rate"] == pytest.approx(
+                    float(arm_weights[arm_carriers].sum()) / float(arm_weights.sum()),
+                    rel=1e-9,
                 )
             else:
                 assert all(
@@ -123,13 +135,11 @@ def test_each_leg_takes_the_donor_level_per_carrier(
                     for field in (
                         "factor",
                         "arm_over_donor_level_before",
-                        "donor_level_per_carrier",
-                        "donor_carrier_rate",
                         "arm_carrier_rate",
                     )
                 )
             continue
-        assert receipt["donor_level_per_carrier"] is None
+        assert receipt["arm_over_donor_level_before"] is None
         assert receipt["withheld"] is False
         if arm_level is not None:
             # A leg the donor lacks goes to zero: the arm keeps the donor's sign.

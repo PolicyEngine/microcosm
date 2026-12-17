@@ -43,6 +43,22 @@ level from one basis:
   donor's regular records with the TY2015 source field times the carried
   factor. The donor build refuses a check below a 99% match share.
 
+The Schedule A amounts (real estate taxes, interest paid, and cash and
+non-cash charity) take the index, though Historic Table 2 publishes them. Only
+itemizers report them, and after the 2017 tax law fewer and richer filers
+itemize. A published amount per itemizer does not describe the donor's TY2015
+itemizers, so an anchor would inflate them.
+
+A signed leg ages a record's profit and its loss by one factor. Schedule C and
+rent and royalty take it from Historic Table 2's net of income less loss.
+Where that net is small next to the gross amounts, a small difference in the
+donor's mass on either sign moves the factor a lot. So the receipt gives each
+sign's level per carrier before and after aging, and marks an anchor or
+residual factor outside 0.5 to 2 for review. The mark does not stop the build.
+When Table 1.4's income and loss lines for these groups reach the feed
+(PolicyEngine/chronicle#346), the groups move to separate `pos` and `neg`
+anchors, as partnership and S corporation income have.
+
 A column outside every group *follows* group members: it takes the record
 factor of its base (a derived column keeps its ratio to its base), the sum of
 its components each aged by its own base, or the ratio of a base sum's
@@ -93,14 +109,24 @@ built without the pin does not pass the late-resource check.
 - The donor build summary's `donor_aging` entry gives, for each group and
   leg, the basis, the record count, the donor's weighted level per carrier
   before and after aging, the factor and, for an anchor, the published
-  level and its feed row. It also gives each follow rule's base and the
-  gate's match shares.
+  level and its feed row. For a signed leg, it also gives each sign's record
+  count, weighted carriers and level per carrier before and after aging, and
+  the review mark. It also gives each follow rule's base and the gate's match
+  shares.
 - The finalize diagnostics sink gives the pin's receipt for each unit and
-  leg.
+  leg: its status, its factor, the arm's level over the donor's before the
+  pin and the arm's carrier rate. It gives no donor level or donor carrier
+  rate, so the `donor_aging` entry is the one place that gives the donor's
+  levels, under the rule below.
 
 Both are aggregates. Record counts below 10 are banded (`<3`, `3-9`). A leg
 with fewer than 10 records has its levels withheld, and so has its factor
-unless the factor is an index, which does not depend on the donor.
+unless the factor is an index, which does not depend on the donor. Where one
+sign of a signed leg has fewer than 10 records, the receipt withholds both
+signs' levels and the other sign's count, because the leg's own count and
+level would give the small sign back by difference. The synthetic records
+that replace the PUF's aggregate rows age with the regular records, but they
+do not count toward the floor of 10, so a cell of them alone shows no level.
 
 ## Adding a donor column
 
