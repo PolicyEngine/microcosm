@@ -554,8 +554,11 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
         r"does not fill with zero: "
         r"\{'employment_income_before_lsr': 3, 's_corp_income': 2\}"
     )
+    calls: list = []
     with pytest.raises(ValueError, match=unreviewed):
-        _assign(with_nulls, propensity=joint)
+        _assign(with_nulls, propensity=joint, share=_stub(calls))
+    # Refused before either engine pass: neither the donor's nor the ACS rows'.
+    assert calls == []
 
     reviewed = ["employment_income_before_lsr", "s_corp_income"]
     targets = _targets(frame)
@@ -611,6 +614,94 @@ def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
     _result, asset_only = _assign(with_nulls)
     assert (
         asset_only["fill_propensity"]["acs_income_nulls_read_as_engine_default"] is None
+    )
+
+
+def test_a_joint_donors_reviewed_nulls_read_as_the_default_in_the_factors() -> None:
+    """Checked on the factors, where a wrong reading would cross a band edge:
+    a null wage in a unit just under 130% of poverty, and a null head flag in
+    a unit whose reference person sets its threshold."""
+
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    person["is_household_head"] = person["is_household_head"].astype(object)
+    acs = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    groups = person.loc[acs].groupby("person_spm_unit_id").groups
+    (unit_1, (a, b)), (unit_2, (c, d)) = [
+        (unit, list(index)) for unit, index in groups.items() if len(index) == 2
+    ][:2]
+    young = fill._POVERTY_THRESHOLDS_2024[1, 0]
+    older = fill._POVERTY_THRESHOLDS_2024[10, 0]
+    assert older < young
+    # Unit 1: adults of 40, just under 130% with b's wage at zero.
+    person.loc[[a, b], "employment_income_before_lsr"] = [1.3 * young - 0.5, np.nan]
+    # Unit 2: c (40) comes first and d (70) holds the head flag. With d as the
+    # reference person the older threshold puts the unit over 100%; with no
+    # head, c is the reference person and the unit is under 100%.
+    person.loc[[c, d], "age"] = [40, 70]
+    person.loc[[c, d], "employment_income_before_lsr"] = [(young + older) / 2, 0.0]
+    person.loc[c, "is_household_head"] = False
+    person.loc[d, "is_household_head"] = None
+
+    def factors(cells: dict | None = None) -> np.ndarray:
+        edited = person.copy()
+        for (row, column), value in (cells or {}).items():
+            edited.loc[row, column] = value
+        return fill.us_snap_unit_fill_propensity(
+            _with_tables(frame, person=edited), joint
+        )
+
+    joint = _joint_propensity()
+    units = frame.table("spm_unit")["spm_unit_id"].tolist()
+    i_1, i_2 = units.index(unit_1), units.index(unit_2)
+    as_nulls = factors()
+    as_default = factors(
+        {(b, "employment_income_before_lsr"): 0.0, (d, "is_household_head"): False}
+    )
+    assert np.array_equal(as_nulls, as_default)
+    # A dollar for the null wage, or a head for the null flag, moves the factor.
+    a_dollar = factors(
+        {(b, "employment_income_before_lsr"): 1.0, (d, "is_household_head"): False}
+    )
+    a_head = factors(
+        {(b, "employment_income_before_lsr"): 0.0, (d, "is_household_head"): True}
+    )
+    assert a_dollar[i_1] != as_default[i_1]
+    assert a_head[i_2] != as_default[i_2]
+
+    # The stage reads them so and records them, by column.
+    targets = _targets(frame)
+    reviewed = ["employment_income_before_lsr", "is_household_head"]
+    result, receipt = with_acs_local_snap_take_up(
+        _with_tables(frame, person=person),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "employment_income_before_lsr": 1,
+        "is_household_head": 1,
+    }
+    defaulted = person.copy()
+    defaulted.loc[b, "employment_income_before_lsr"] = 0.0
+    defaulted.loc[d, "is_household_head"] = False
+    expected, _ = with_acs_local_snap_take_up(
+        _with_tables(frame, person=defaulted),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert np.array_equal(
+        result.table("spm_unit")[SNAP].to_numpy(),
+        expected.table("spm_unit")[SNAP].to_numpy(),
     )
 
 

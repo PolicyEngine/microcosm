@@ -5391,31 +5391,43 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
 def _snap_fill_reviewed_income_nulls(
     summary_path: Path, *, engine=None, system=None
 ) -> tuple[str, ...]:
-    """Person columns the staging register fills with what the joint SNAP
-    fill reads for a null: zero, or False for ``is_household_head``.
+    """Person columns the engine pass fills with what the joint SNAP fill reads
+    for a null: zero, or False for ``is_household_head``.
 
     The fill's income ratio reads a null input that way; the released file
-    holds the engine default there only for a column the register names
-    (:func:`fill_reviewed_nulls`). A declared dataset source input is never
-    filled, so it is never listed.
+    holds the engine default there only for a column :func:`fill_reviewed_nulls`
+    fills. So a column is listed only on the conditions it fills one: an engine
+    input the register names, neither a declared dataset source input nor a
+    :data:`NEVER_DEFAULT_FILLED` column, whose default, cast as that fill
+    casts it, is zero (False for the head flag).
     """
 
     context = _reviewed_null_context(summary_path, engine=engine, system=system)
     columns = []
     for entity, column in sorted(context.register):
-        if entity != "person" or column in context.declared:
-            continue
-        if column not in context.system.variables:
-            continue
-        value, kind = _resolve_engine_default(context.system, column)
-        if column == "is_household_head":
-            if kind == "bool" and value is False:
-                columns.append(column)
-        elif (
-            kind not in {"bool", "enum"}
-            and isinstance(value, int | float | np.integer | np.floating)
-            and value == 0
+        if (
+            entity != "person"
+            or column not in context.input_names
+            or column in context.declared
+            or (entity, column) in NEVER_DEFAULT_FILLED
+            or column not in context.system.variables
         ):
+            continue
+        fill_value, _kind = _resolve_engine_default(context.system, column)
+        value_type = getattr(context.system.variables[column], "value_type", None)
+        # A null as an income column holds it (float NaN), filled as the pass
+        # fills it.
+        filled = _filled_values(pd.Series([np.nan]), fill_value, value_type).iloc[0]
+        is_bool = isinstance(filled, bool | np.bool_)
+        if column == "is_household_head":
+            reads_as_null = is_bool and not filled
+        else:
+            reads_as_null = (
+                not is_bool
+                and isinstance(filled, int | float | np.integer | np.floating)
+                and filled == 0
+            )
+        if reads_as_null:
             columns.append(column)
     return tuple(columns)
 

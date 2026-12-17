@@ -4596,8 +4596,14 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
 def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
     tmp_path,
 ) -> None:
-    """A registered person column whose engine default is zero, or False for
-    the head flag, is listed; a nonzero default or an unknown column isn't."""
+    """A column is listed only where the engine pass fills it with what the
+    fill reads for a null: a registered person engine input, not a
+    never-default column, whose default cast to its type is zero (False for
+    the head flag). A nonzero, Boolean or enum default for an income column, a
+    zero default for the head flag, a column the engine doesn't take as an
+    input, and a never-default column aren't."""
+
+    from enum import Enum
 
     from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
         FakeEngine,
@@ -4605,29 +4611,77 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
     )
 
     module = _load_tool_module()
-    summary = write_summary(
-        tmp_path / "summary.json",
-        {
-            "s_corp_income": 9,
-            "employment_income_before_lsr": 4,
-            "is_household_head": 2,
-            "previous_year_income_available": 9,
-            "weekly_hours_worked": 1,
-            "not_an_engine_variable": 3,
-        },
+    never = next(
+        column
+        for entity, column in sorted(module.NEVER_DEFAULT_FILLED)
+        if entity == "person"
     )
+    register = {
+        "s_corp_income": 9,
+        "employment_income_before_lsr": 4,
+        "is_household_head": 2,
+        "previous_year_income_available": 9,
+        "weekly_hours_worked": 1,
+        "an_enum_input": 1,
+        "an_untyped_flag": 1,
+        "a_float_defaulting_to_false": 1,
+        "a_formula_output": 2,
+        "not_an_engine_variable": 3,
+        never: 1,
+    }
+    summary = write_summary(tmp_path / "summary.json", register)
+    # A tax-unit input with a zero default: the fill reads person columns only.
+    stored = json.loads(summary.read_text())
+    stored["reviewed_engine_input_nulls"].append(
+        {"entity": "tax_unit", "column": "a_tax_unit_input", "missing_rows": 1}
+    )
+    summary.write_text(json.dumps(stored))
+
+    class Engine(FakeEngine):
+        def variables(self) -> list[str]:
+            return sorted({*register, "a_tax_unit_input"} - {"a_formula_output"})
+
+    float_zero = SimpleNamespace(default_value=0.0, value_type=float)
     system = SimpleNamespace(
         variables={
-            "s_corp_income": SimpleNamespace(default_value=0),
-            "employment_income_before_lsr": SimpleNamespace(default_value=0.0),
-            "is_household_head": SimpleNamespace(default_value=False),
-            "previous_year_income_available": SimpleNamespace(default_value=True),
-            "weekly_hours_worked": SimpleNamespace(default_value=40.0),
+            # An int default on a float variable is cast as the pass casts it.
+            "s_corp_income": SimpleNamespace(default_value=0, value_type=float),
+            "employment_income_before_lsr": float_zero,
+            "is_household_head": SimpleNamespace(default_value=False, value_type=bool),
+            "previous_year_income_available": SimpleNamespace(
+                default_value=True, value_type=bool
+            ),
+            "weekly_hours_worked": SimpleNamespace(
+                default_value=40.0, value_type=float
+            ),
+            "an_enum_input": SimpleNamespace(
+                default_value=Enum("Status", "NONE").NONE, value_type=Enum
+            ),
+            # Filled with False, not a number, so not listed as income.
+            "an_untyped_flag": SimpleNamespace(default_value=False),
+            # Cast to the variable's type, the pass fills 0.0.
+            "a_float_defaulting_to_false": SimpleNamespace(
+                default_value=False, value_type=float
+            ),
+            "a_tax_unit_input": float_zero,
+            "a_formula_output": float_zero,
+            never: float_zero,
         }
     )
     assert module._snap_fill_reviewed_income_nulls(
-        summary, engine=FakeEngine(), system=system
-    ) == ("employment_income_before_lsr", "is_household_head", "s_corp_income")
+        summary, engine=Engine(), system=system
+    ) == (
+        "a_float_defaulting_to_false",
+        "employment_income_before_lsr",
+        "is_household_head",
+        "s_corp_income",
+    )
+
+    # A head flag the engine defaulted to anything but False isn't listed.
+    system.variables["is_household_head"] = float_zero
+    assert "is_household_head" not in module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
+    )
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:

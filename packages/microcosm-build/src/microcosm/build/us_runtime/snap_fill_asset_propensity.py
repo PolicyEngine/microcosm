@@ -40,6 +40,7 @@ shape still orders its ACS units by those asset-only factors
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
@@ -147,6 +148,11 @@ class SnapFillAssetPropensity:
     state_fips: tuple[int, ...]
     min_households: int
     reference_rate: float | None
+    #: The measurement's descriptions as a stored record carried them (read
+    #: back from a donor release), so a table read from a record writes the
+    #: donor's own text. None for a table measured here, which writes this
+    #: module's.
+    provenance: Mapping[str, str] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         n = len(SNAP_FILL_INCOME_BAND_LABELS) * len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -184,7 +190,7 @@ class SnapFillAssetPropensity:
                     "fallback": _fallback(i, cell, self.min_households),
                 }
             )
-        return {
+        described = {
             "basis": (
                 "2023 SIPP December one- and two-person households in BBCE states "
                 "with no asset test and a gross limit of at least 200%. Weighted "
@@ -210,6 +216,11 @@ class SnapFillAssetPropensity:
             "minimum_benefit_size_parameter": (
                 "gov.usda.snap.min_allotment.maximum_household_size"
             ),
+        }
+        if self.provenance is not None:
+            described = dict(self.provenance)
+        return {
+            **described,
             "reference_rate": self.reference_rate,
             "state_fips": list(self.state_fips),
             "min_households": self.min_households,
@@ -439,15 +450,42 @@ def snap_fill_asset_propensity_from_record(
 def _number(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ValueError(f"{value!r} is not a number")
+    if not math.isfinite(value):
+        raise ValueError(f"{value!r} is not finite")
     return float(value)
 
 
 def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:
-    if type(households) is not int:
-        raise ValueError(f"households {households!r} is not an integer")
-    return _Receipt(
-        households, _number(weight), None if rate is None else _number(rate)
-    )
+    if type(households) is not int or households < 0:
+        raise ValueError(f"households {households!r} is not a count")
+    weight = _number(weight)
+    rate = None if rate is None else _number(rate)
+    # Measurement keeps only households with a positive weight, and gives a
+    # rate exactly when a cell holds weight: an empty cell has no rate, and a
+    # measured one has a rate from 0 to 1, zero receipt included.
+    if (
+        weight < 0
+        or (households == 0) != (weight == 0)
+        or (rate is None) != (weight == 0)
+        or (rate is not None and not 0 <= rate <= 1)
+    ):
+        raise ValueError(
+            f"receipt of {households!r} households, weight {weight!r} and rate "
+            f"{rate!r} is not one the measurement gives"
+        )
+    return _Receipt(households, weight, rate)
+
+
+#: The joint record's descriptions of its measurement, kept as the record
+#: stored them.
+_JOINT_PROVENANCE_KEYS = (
+    "basis",
+    "income",
+    "reference_december",
+    "weight",
+    "receipt",
+    "minimum_benefit_size_parameter",
+)
 
 
 def _joint_propensity_from_record(
@@ -516,6 +554,12 @@ def _joint_propensity_from_record(
             "The joint SNAP fill propensity record's min_households and "
             "state_fips must be integers."
         )
+    provenance = {key: record[key] for key in _JOINT_PROVENANCE_KEYS}
+    if not all(isinstance(value, str) for value in provenance.values()):
+        raise ValueError(
+            "The joint SNAP fill propensity record's descriptions "
+            f"{list(_JOINT_PROVENANCE_KEYS)} must be text."
+        )
     propensity = SnapFillAssetPropensity(
         factors=factors,
         cells=cells,
@@ -524,11 +568,27 @@ def _joint_propensity_from_record(
         state_fips=state_fips,
         min_households=min_households,
         reference_rate=reference_rate,
+        provenance=provenance,
     )
     if [band["fallback"] for band in propensity.record()["bands"]] != fallbacks:
         raise ValueError(
             "The joint SNAP fill propensity record's fallbacks disagree with its "
             "cells and min_households."
+        )
+    # Every number, label and count the record holds is one its table writes
+    # back: nothing the reader skipped or reinterpreted can differ.
+    try:
+        stored = json.loads(json.dumps(record, allow_nan=False))
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"The joint SNAP fill propensity record is not strict JSON: {error!r}."
+        ) from error
+    written = propensity.record()
+    differing = sorted(key for key in written if stored[key] != written[key])
+    if differing:
+        raise ValueError(
+            "The joint SNAP fill propensity record differs from the one its table "
+            f"writes back, in {differing}."
         )
     return propensity
 
@@ -664,8 +724,11 @@ def measure_snap_fill_asset_propensity(
     ]
     if missing:
         raise ValueError(f"SNAP fill propensity SIPP rows lack columns {missing}.")
-    if min_households < 1:
-        raise ValueError("SNAP fill propensity requires a positive sample minimum.")
+    if type(min_households) is not int or min_households < 1:
+        raise ValueError(
+            "SNAP fill propensity requires a positive integer sample minimum, "
+            f"not {min_households!r}."
+        )
     states = {int(state) for state in measurement_state_fips}
     if not states:
         raise ValueError("SNAP fill propensity needs at least one measurement state.")
@@ -714,6 +777,12 @@ def measure_snap_fill_asset_propensity(
         )
 
     weight = households["WPFINWGT"].to_numpy(dtype=np.float64)
+    with np.errstate(over="ignore"):
+        total_weight = float(weight.sum())
+    if not math.isfinite(total_weight):
+        raise ValueError(
+            "SNAP fill propensity's household weights sum past the float range."
+        )
     received = weight * households["receipt"].to_numpy(dtype=bool)
 
     def receipt(mask: np.ndarray) -> _Receipt:
@@ -909,15 +978,31 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         raise ValueError("SNAP fill requires members for every SPM unit.")
 
     income = np.zeros(len(person))
+    unreadable = {}
     for column in income_columns:
-        income += pd.to_numeric(person[column], errors="coerce").fillna(0).to_numpy()
+        values = pd.to_numeric(person[column], errors="coerce").astype(np.float64)
+        # A null reads as zero. A value that is present but not a finite
+        # number is refused: it would read as zero with nothing to say so.
+        bad = person[column].notna() & ~np.isfinite(values)
+        if bad.any():
+            unreadable[column] = int(bad.sum())
+        income += values.fillna(0).to_numpy()
+    head_flag = person["is_household_head"]
+    bad_head = head_flag.notna() & ~head_flag.isin([True, False])
+    if bad_head.any():
+        unreadable["is_household_head"] = int(bad_head.sum())
+    if unreadable:
+        raise ValueError(
+            "SNAP fill income inputs hold values that are present but not "
+            f"finite numbers (or, for the head flag, not True or False): {unreadable}."
+        )
     total = np.bincount(pos, weights=income, minlength=len(units))
 
     age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(age).all():
         raise ValueError("SNAP fill needs age for every person.")
     adult = age >= 18
-    head = person["is_household_head"].fillna(False).to_numpy(dtype=bool)
+    head = head_flag.fillna(False).to_numpy(dtype=bool)
     children = np.bincount(pos[~adult], minlength=len(units))
 
     # Within each priority level reduce ties to the first person. No sorting

@@ -61,8 +61,8 @@ of the flag on every ACS SPM unit. Donor rows keep the take-up the national gave
 
 Every step is by SPM unit, and a housing unit may hold several SPM units
 (microcosm#1061): each draws on its own key, counts by its own month share and
-takes its own income ratio with its household's liquid-asset band, as SPM
-units of one household do on the donor.
+takes its household's liquid-asset band, with a joint donor its own income
+ratio too, as SPM units of one household do on the donor.
 
 The receipt records, by state, the FNS count, the donor rows' part and
 their domain households, the residual, the full rate, the ACS rows' domain
@@ -158,9 +158,9 @@ _OFF_DOMAIN_RATE_BASIS = (
 )
 _OFF_DOMAIN_SHARE_BASIS = (
     "share of the ACS units outside the domain, other than receives_snap "
-    "reporters, that take up, by pre-calibration SPM-unit weight: each draws "
-    "at the full rate divided by its fill propensity, so the share "
-    "differs from the rate"
+    "reporters, that take up, by pre-calibration SPM-unit weight: each "
+    "unit's draw is divided by its fill propensity before it is held against "
+    "the full rate, so the share differs from the rate"
 )
 #: A receipt's residual must be its count minus the donor part; the two are
 #: written from the same floats, so only a changed formula differs.
@@ -490,6 +490,12 @@ def with_acs_local_snap_take_up(
     weights = np.asarray(frame.resolve_weights("spm_unit").values, dtype=np.float64)
     state = _unit_states(frame)
     donor = ~acs
+    # The ACS rows' income and factors are checked before either engine pass
+    # runs, so a refusal here costs no pass and no pass failure hides it.
+    income_nulls = _acs_income_nulls(
+        frame, acs_persons, fill_propensity, reviewed_income_nulls
+    )
+    propensity = us_snap_unit_fill_propensity(frame, fill_propensity)[acs]
 
     # The donor rows' pooled part of each state's count (microcosm#1060
     # review): their stored flag times their month share times their weight.
@@ -511,10 +517,6 @@ def with_acs_local_snap_take_up(
     # ACS inputs read from the frame before the engine pre-pass edits its view.
     reported, reported_present = _flags(spm_unit.loc[acs, _REPORTED])
     keys = _acs_draw_keys(frame, acs)
-    income_nulls = _acs_income_nulls(
-        frame, acs_persons, fill_propensity, reviewed_income_nulls
-    )
-    propensity = us_snap_unit_fill_propensity(frame, fill_propensity)[acs]
     acs_state = state[acs]
     acs_weights = weights[acs]
     engine_free = flags[acs]

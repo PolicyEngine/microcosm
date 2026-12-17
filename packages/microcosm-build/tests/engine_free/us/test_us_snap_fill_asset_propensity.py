@@ -628,6 +628,41 @@ def _one_person(**income: float) -> pd.DataFrame:
     )
 
 
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("employment_income_before_lsr", "unknown"),
+        ("employment_income_before_lsr", math.inf),
+        ("rental_income", -math.inf),
+        ("is_household_head", "yes"),
+        ("is_household_head", 2),
+    ],
+)
+def test_unit_income_refuses_a_value_it_cannot_read(column, value) -> None:
+    """A present value that isn't a finite number (or True/False for the head
+    flag) would read as zero, or as a head, with nothing to say so."""
+
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    person[column] = person[column].astype(object)
+    person.loc[0, column] = value
+    with pytest.raises(ValueError, match=rf"not finite numbers.*'{column}': 1"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
+def test_a_null_income_input_reads_exactly_as_zero_at_a_band_edge() -> None:
+    """Just under 130% of poverty with the null at zero: a null read as even
+    a dollar would cross the edge."""
+
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    edge = 1.3 * fill._POVERTY_THRESHOLDS_2024[0, 0]
+    null = _one_person(employment_income_before_lsr=edge - 0.5, rental_income=np.nan)
+    zero = _one_person(employment_income_before_lsr=edge - 0.5, rental_income=0.0)
+    dollar = _one_person(employment_income_before_lsr=edge - 0.5, rental_income=1.0)
+    ratios = [us_snap_unit_income_ratio(_frame(p))[0] for p in (null, zero, dollar)]
+    assert ratios[0] == ratios[1] < 1.3 <= ratios[2]
+
+
 PUBLIC_PENSIONS = ["taxable_public_pension_income", "tax_exempt_public_pension_income"]
 
 
@@ -762,11 +797,60 @@ def _edited_joint(edit) -> dict:
         (lambda r: r["bands"][2].update(fallback=None), "fallbacks disagree"),
         # The sparse cell has 29 households: at a minimum of 1 it isn't sparse.
         (lambda r: r.update(min_households=1), "fallbacks disagree"),
+        # A receipt the measurement can't give: the supported zero-receipt cell
+        # (30 households) with no rate, a rate past 1, weight without
+        # households, and numbers that aren't finite.
+        (lambda r: r["bands"][3].update(observed_receipt=None), "not one the"),
+        (lambda r: r["bands"][0].update(observed_receipt=1.5), "not one the"),
+        (lambda r: r["bands"][0].update(donor_households=0), "not one the"),
+        (lambda r: r["bands"][5].update(observed_receipt=0.0), "not one the"),
+        (lambda r: r["bands"][0].update(donor_households=-1), "not a count"),
+        (lambda r: r["bands"][0].update(weight=math.nan), "not finite"),
+        (lambda r: r["bands"][0].update(weight=math.inf), "not finite"),
+        (
+            lambda r: r["income_gradients"][0]["one_or_two"].update(rate=math.nan),
+            "not finite",
+        ),
+        (lambda r: r.update(reference_rate=math.nan), "not finite"),
+        (lambda r: r.update(reference_december=20221201), "must be text"),
+        # Anything the reader skipped would be lost from the receipt.
+        (lambda r: r["bands"][0].update(asset_band=0), "follow the module's"),
     ],
 )
 def test_a_malformed_joint_record_is_refused(edit, match) -> None:
     with pytest.raises(ValueError, match=match):
         snap_fill_asset_propensity_from_record(_edited_joint(edit))
+
+
+def test_the_sample_cells_the_receipt_checks_name_are_the_ones_meant() -> None:
+    bands = _stored(_joint_sample())["bands"]
+    # 3 is the supported zero-receipt cell, 5 an empty one.
+    assert (bands[3]["donor_households"], bands[3]["observed_receipt"]) == (30, 0.0)
+    assert (bands[5]["donor_households"], bands[5]["observed_receipt"]) == (0, None)
+
+
+def test_a_joint_record_keeps_the_donors_own_descriptions() -> None:
+    """The ACS receipt records what the donor stored, not this module's text."""
+
+    record = _stored(_joint_sample())
+    record["reference_december"] = "2021-12-01"
+    record["basis"] = "an older donor's basis text"
+    rebuilt = snap_fill_asset_propensity_from_record(record)
+    assert rebuilt.record() == record
+    assert _joint_sample().record()["reference_december"] == "2022-12-01"
+
+
+@pytest.mark.parametrize("minimum", [np.int64(1), True, 1.0, 0])
+def test_measurement_refuses_a_minimum_that_is_not_a_positive_int(minimum) -> None:
+    rows = _households([_person("a", 1)], copies=2)
+    with pytest.raises(ValueError, match="positive integer sample minimum"):
+        _measure(rows, minimum=minimum)
+
+
+def test_measurement_refuses_weights_that_sum_past_the_float_range() -> None:
+    rows = _households([_person("a", 1, weight=1e308)], copies=2)
+    with pytest.raises(ValueError, match="past the float range"):
+        _measure(rows, minimum=1)
 
 
 def _asset_only(factors) -> SnapFillAssetOnlyPropensity:
@@ -893,7 +977,19 @@ def _main_factor_for(factors, liquid_assets: np.ndarray) -> np.ndarray:
 
 
 def _main_unit_fill_propensity(frame: Frame, factors) -> np.ndarray:
+    if frame.schema != US_SCHEMA:
+        raise ValueError("SNAP fill propensity requires the US schema.")
     person = frame.table("person")
+    missing = [
+        column
+        for column in ("bank_account_assets", "stock_assets", "bond_assets")
+        if column not in person
+    ]
+    if missing:
+        raise ValueError(
+            f"SNAP fill propensity needs the imputed asset columns {missing} "
+            "on the person table (the scf_wealth stage)."
+        )
     liquid = (
         person.loc[:, ["bank_account_assets", "stock_assets", "bond_assets"]]
         .apply(pd.to_numeric, errors="coerce")
@@ -983,6 +1079,41 @@ def test_an_asset_only_record_gives_mains_factors_exactly() -> None:
     assert np.array_equal(got, want)
     # Every band is reached, so every factor is compared.
     assert set(want.tolist()) == set(factors)
+
+
+@pytest.mark.parametrize(
+    "column", ["bank_account_assets", "stock_assets", "bond_assets"]
+)
+def test_an_asset_only_record_refuses_what_main_refuses(column) -> None:
+    """Main's input refusals hold too: the same error for a missing asset
+    column."""
+
+    factors = (0.5, 0.8, 1.0, 1.2, 1.5, 2.0)
+    rebuilt = snap_fill_asset_propensity_from_record(
+        json.loads(
+            json.dumps(
+                _main_record(
+                    factors,
+                    donor_households=(412, 97, 63, 58, 41, 12),
+                    observed=(0.3,) * 6,
+                    expected=(0.3,) * 6,
+                ),
+                allow_nan=False,
+            )
+        )
+    )
+    person = _parity_frame(np.random.default_rng(3)).table("person")
+    lacking = _frame(person.drop(columns=[column]))
+    errors = []
+    for read in (
+        lambda: _main_unit_fill_propensity(lacking, factors),
+        lambda: us_snap_unit_fill_propensity(lacking, rebuilt),
+    ):
+        with pytest.raises(ValueError) as caught:
+            read()
+        errors.append(str(caught.value))
+    assert errors[0] == errors[1]
+    assert column in errors[0]
 
 
 def test_a_missing_record_is_refused() -> None:
