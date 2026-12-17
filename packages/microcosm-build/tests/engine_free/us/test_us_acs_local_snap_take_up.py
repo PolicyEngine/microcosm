@@ -549,7 +549,9 @@ def test_a_joint_donor_refuses_complex_acs_income_before_either_engine_pass() ->
     rental.loc[acs_person[acs_person].index[0]] = complex(0.0, np.inf)
     person["rental_income"] = rental
     calls: list = []
-    with pytest.raises(ValueError, match=r"\['rental_income'\] hold complex numbers"):
+    with pytest.raises(
+        ValueError, match=r"\['rental_income'\] hold dates, durations, or"
+    ):
         _assign(
             _with_tables(frame, person=person),
             propensity=_joint_propensity(),

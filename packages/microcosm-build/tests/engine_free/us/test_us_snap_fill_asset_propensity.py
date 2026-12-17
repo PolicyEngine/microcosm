@@ -227,10 +227,65 @@ def test_measurement_refuses_missing_columns_and_empty_inputs() -> None:
         measure_snap_fill_asset_propensity(rows, measurement_state_fips=[36])
 
 
+#: Values an object column can hold that aren't amounts. The date and the
+#: duration are 500 nanoseconds, and the numbers 500, so that reading one as
+#: an amount gives an ordinary one instead of failing for another reason.
+_NOT_AMOUNTS = [
+    "unknown",
+    "1e400",
+    math.inf,
+    -math.inf,
+    complex(0.0, 1.0),
+    complex(500.0, 0.0),
+    np.clongdouble(500.0),
+    np.longdouble(500.0),
+    pd.Timestamp(500),
+    pd.Timedelta(500),
+]
+_NOT_AMOUNT_IDS = [
+    "text",
+    "text_past_the_float_range",
+    "infinity",
+    "minus_infinity",
+    "imaginary",
+    "complex_with_no_imaginary_part",
+    "extended_complex",
+    "extended_precision",
+    "date",
+    "duration",
+]
+
+#: Columns of a type that can't hold an amount, one value present and, where
+#: the type has one, missing values in the rest.
+_NOT_AMOUNT_COLUMNS = {
+    "dates": ("datetime64[ns]", pd.Timestamp(500), pd.NaT),
+    "dates_with_zone": ("datetime64[ns, UTC]", pd.Timestamp(500, tz="UTC"), pd.NaT),
+    "durations": ("timedelta64[ns]", pd.Timedelta(500), pd.NaT),
+    "complex": (np.complex128, 500.0, 500.0),
+    "extended_complex": (np.clongdouble, 500.0, 500.0),
+    "extended_precision": (np.longdouble, 500.0, 500.0),
+}
+
+
+def _not_amounts(kind: str, index: pd.Index, *, present: bool) -> pd.Series:
+    dtype, value, blank = _NOT_AMOUNT_COLUMNS[kind]
+    values = [value if present else blank] * len(index)
+    if not isinstance(dtype, str):
+        # Through numpy: where extended precision is no wider than float64,
+        # pandas takes the two types for one and leaves the column as it was.
+        values = np.array(values, dtype=dtype)
+    return pd.Series(values, index=index, dtype=dtype)
+
+
+def _names_among_refused(column: str) -> str:
+    """Match the refusal that lists ``column``. It can list others too: where
+    extended precision is no wider than float64, pandas stores a frame's columns
+    of the two types together, so they all come back as extended precision."""
+    return rf"\[[^\]]*'{column}'[^\]]*\] hold dates, durations, or"
+
+
 @pytest.mark.parametrize("column", ["TPTRNINC", "TVAL_BANK", "TVAL_STMF", "TVAL_BOND"])
-@pytest.mark.parametrize(
-    "value", ["unknown", math.inf, -math.inf, complex(0.0, 1.0)], ids=str
-)
+@pytest.mark.parametrize("value", _NOT_AMOUNTS, ids=_NOT_AMOUNT_IDS)
 def test_measurement_refuses_a_sipp_amount_it_cannot_read(column, value) -> None:
     """A transfer or asset amount that is present but not a finite real number
     would read as zero, or move its household to an end band. It is refused in
@@ -261,91 +316,79 @@ def test_measurement_refuses_a_sipp_amount_it_cannot_read(column, value) -> None
     assert _measure(missing) == _measure(sample)
 
 
-@pytest.mark.parametrize("column", ["TPTRNINC", "TVAL_BANK"])
-@pytest.mark.parametrize(
-    ("dtype", "value"),
-    [
-        ("datetime64[ns]", pd.Timestamp("2023-12-01")),
-        ("datetime64[ns, UTC]", pd.Timestamp("2023-12-01", tz="UTC")),
-        ("timedelta64[ns]", pd.Timedelta(days=1)),
-    ],
-    ids=["date", "date_with_zone", "duration"],
-)
-def test_measurement_reads_no_amount_from_a_date_or_duration_column(
-    column, dtype, value
+@pytest.mark.parametrize("column", SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS[1:])
+@pytest.mark.parametrize("present", [True, False], ids=["present", "missing"])
+@pytest.mark.parametrize("kind", _NOT_AMOUNT_COLUMNS)
+def test_measurement_refuses_a_column_type_that_holds_no_amounts(
+    kind, present, column
 ) -> None:
-    """A date or duration column converts to a count of time units, and its
-    missing values to a large negative sentinel. Neither is an amount: a
-    missing one reads as missing, and a present one is refused in a household
-    the measurement reads, and nowhere else."""
+    """A date or duration would convert to a count of time units, and a missing
+    one to a large negative sentinel; a complex number would lose its imaginary
+    part and an extended-precision one its extra digits. The column is refused
+    whatever it holds, before any household is left out."""
 
-    # The stocks put a household in the second asset band, so a sentinel read
-    # from its missing bank balance would move it to the first.
-    sample = _households(
-        [
-            _person("a", 1, snap=1),
-            _person("b", 1, stocks=500.0),
-            _person("c", 1, ratio=1.1),
-        ],
-        copies=30,
-    )
-    missing = sample.assign(**{column: np.nan})
-    blank = sample.assign(
-        **{column: pd.Series(pd.NaT, index=sample.index, dtype=dtype)}
-    )
-    assert _measure(blank) == _measure(missing)
-    for where in ("measured", "outside"):
-        extra = pd.DataFrame([_person("x", 1, state=16 if where == "outside" else 6)])
-        rows = pd.concat([sample, extra], ignore_index=True)
-        rows[column] = pd.Series(pd.NaT, index=rows.index, dtype=dtype)
-        rows.loc[rows.index[-1], column] = value
-        if where == "outside":
-            assert _measure(rows) == _measure(missing)
-        else:
-            with pytest.raises(ValueError, match="present but not finite numbers"):
-                _measure(rows)
+    rows = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
+    rows[column] = _not_amounts(kind, rows.index, present=present)
+    with pytest.raises(ValueError, match=rf"\['{column}'\] hold dates, durations, or"):
+        _measure(rows)
 
 
 @pytest.mark.parametrize("column", ["THTOTINC", "RHPOV", "WPFINWGT"])
 @pytest.mark.parametrize(
-    ("dtype", "value"),
-    [
-        ("datetime64[ns]", pd.Timestamp("2023-12-01")),
-        ("datetime64[ns, UTC]", pd.Timestamp("2023-12-01", tz="UTC")),
-        ("timedelta64[ns]", pd.Timedelta(days=1)),
-        ("timedelta64[ns]", pd.NaT),
-        ("datetime64[ns]", pd.NaT),
-        (object, pd.Timestamp("2023-12-01")),
-        (object, pd.Timedelta(days=1)),
-        (object, pd.NaT),
-        (object, None),
-        (object, "unknown"),
-        (object, math.inf),
-        (object, complex(1.0, 1.0)),
-    ],
-    ids=str,
+    "value",
+    [*_NOT_AMOUNTS, None, pd.NA, pd.NaT],
+    ids=[*_NOT_AMOUNT_IDS, "none", "na", "nat"],
 )
-def test_measurement_leaves_out_a_household_it_cannot_place(
-    column, dtype, value
-) -> None:
+def test_measurement_leaves_out_a_household_it_cannot_place(column, value) -> None:
     """A household's income, poverty threshold or weight that isn't a finite
-    real number leaves the household out, as a missing one does. A date or
-    duration column would otherwise convert to a count of time units, its
-    missing values to a large negative sentinel, and put the household in an
-    end band."""
+    real number leaves the household out, as a missing one does."""
 
     sample = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
-    if dtype is object:
-        extra = pd.DataFrame([_person("x", 1)]).astype({column: object})
-        extra.loc[0, column] = value
-        rows = pd.concat([sample.astype({column: object}), extra], ignore_index=True)
-        assert _measure(rows) == _measure(sample)
-    else:
-        rows = sample.assign(
-            **{column: pd.Series(value, index=sample.index, dtype=dtype)}
-        )
-        with pytest.raises(ValueError, match="no SIPP household"):
-            _measure(rows)
+    extra = pd.DataFrame([_person("x", 1)]).astype({column: object})
+    extra.loc[0, column] = value
+    rows = pd.concat([sample.astype({column: object}), extra], ignore_index=True)
+    assert _measure(rows) == _measure(sample)
+
+
+@pytest.mark.parametrize(
+    "dtype", [str, "string", "category", "Float64", "float32", object]
+)
+def test_measurement_reads_the_same_amounts_from_any_readable_column(dtype) -> None:
+    """Text, nullable, narrower and mixed columns of real numbers read as the
+    float64 column does."""
+
+    rows = _households(
+        [
+            _person("a", 1, snap=1, bank=500.0),
+            _person("b", 1),
+            _person("c", 1, ratio=1.1),
+        ],
+        copies=30,
+    )
+    amounts = ["THTOTINC", "RHPOV", "WPFINWGT", "TPTRNINC", "TVAL_BANK"]
+    assert _measure(rows.astype(dict.fromkeys(amounts, dtype))) == _measure(rows)
+
+
+@pytest.mark.parametrize("scalar", [np.float16, np.float32, np.int64])
+def test_measurement_reads_numpy_numbers_from_a_mixed_column(scalar) -> None:
+    """A column that can hold anything keeps each number's own type, and every
+    real number of at most 64 bits reads as its float64 value does."""
+
+    rows = _households(
+        [
+            _person("a", 1, snap=1, bank=500.0),
+            _person("b", 1),
+            _person("c", 1, ratio=1.1),
+        ],
+        copies=30,
+    )
+    mixed = rows.copy()
+    for column in ["THTOTINC", "RHPOV", "WPFINWGT", "TPTRNINC", "TVAL_BANK"]:
+        held = [scalar(value) for value in rows[column]]
+        mixed[column] = pd.Series(held, index=rows.index, dtype=object)
+        assert {type(value) for value in mixed[column]} == {scalar}
+        assert [float(value) for value in held] == rows[column].tolist()
+    assert _measure(mixed) == _measure(rows)
 
 
 @pytest.mark.parametrize("threshold", [0.001, 0.0, -1.0, 1e307, math.inf, math.nan])
@@ -812,31 +855,33 @@ def test_unit_income_refuses_a_value_it_cannot_read(column, value) -> None:
 
 
 @pytest.mark.parametrize("column", ["rental_income", "age", "is_household_head"])
-@pytest.mark.parametrize("dtype", ["datetime64[ns]", "timedelta64[ns]"])
-def test_unit_income_refuses_dates_and_durations(column, dtype) -> None:
-    """Their missing values convert to a finite integer, which would read as
-    an amount or an age."""
+@pytest.mark.parametrize("present", [True, False], ids=["present", "missing"])
+@pytest.mark.parametrize("kind", _NOT_AMOUNT_COLUMNS)
+def test_unit_income_refuses_a_column_type_that_holds_no_amounts(
+    kind, present, column
+) -> None:
+    """Missing dates convert to a finite integer, which would read as an amount
+    or an age, and a cast to float drops an imaginary part."""
 
     person = _one_person(employment_income_before_lsr=12_000.0)
-    person[column] = pd.Series([pd.NaT], dtype=dtype)
-    with pytest.raises(ValueError, match=rf"\['{column}'\] hold dates or durations"):
+    person[column] = _not_amounts(kind, person.index, present=present)
+    with pytest.raises(ValueError, match=_names_among_refused(column)):
         us_snap_unit_income_ratio(_frame(person))
 
 
-@pytest.mark.parametrize("column", ["rental_income", "age", "is_household_head"])
-@pytest.mark.parametrize("held", ["complex_dtype", "object_values"])
-def test_unit_income_refuses_complex_numbers(column, held) -> None:
-    """A cast to float drops the imaginary part, so an infinite imaginary
-    part would read as a finite amount or age."""
-
+@pytest.mark.parametrize("value", _NOT_AMOUNTS, ids=_NOT_AMOUNT_IDS)
+@pytest.mark.parametrize(
+    ("column", "match"),
+    [
+        ("rental_income", r"not finite numbers.*'rental_income': 1"),
+        ("age", "needs age for every person"),
+        ("is_household_head", r"not finite numbers.*'is_household_head': 1"),
+    ],
+)
+def test_unit_income_refuses_an_object_that_is_no_amount(column, match, value) -> None:
     person = _one_person(employment_income_before_lsr=12_000.0)
-    value = complex(0.0, math.inf)
-    person[column] = (
-        pd.Series([value], dtype=np.complex128)
-        if held == "complex_dtype"
-        else pd.Series([value], dtype=object)
-    )
-    with pytest.raises(ValueError, match=rf"\['{column}'\] hold complex numbers"):
+    person[column] = pd.Series([value], dtype=object)
+    with pytest.raises(ValueError, match=match):
         us_snap_unit_income_ratio(_frame(person))
 
 
@@ -1209,30 +1254,6 @@ def test_measurement_refuses_supported_weights_that_sum_past_the_float_range(
     )
     with pytest.raises(ValueError, match="past the float range"):
         _measure(rows, minimum=1)
-
-
-@pytest.mark.skipif(
-    np.finfo(np.longdouble).tiny >= np.finfo(np.float64).tiny,
-    reason="np.longdouble is float64 on this platform",
-)
-def test_measurement_checks_weights_as_the_float64_it_sums() -> None:
-    """A wider weight that is positive but rounds to zero as float64 is not a
-    positive weight: its household is left out, not counted with no weight."""
-
-    rows = pd.concat(
-        [
-            _households([_person("a", 1)], copies=30),
-            pd.DataFrame([_person("tiny", 1, bank=500.0)]),
-        ],
-        ignore_index=True,
-    )
-    weights = rows["WPFINWGT"].to_numpy(dtype=np.longdouble)
-    weights[rows["SSUID"].eq("tiny").to_numpy()] = np.longdouble("1e-400")
-    assert weights.min() > 0
-    rows["WPFINWGT"] = weights
-    propensity = _measure(rows)
-    empty = propensity.cells[1]
-    assert (empty.households, empty.weight, empty.rate) == (0, 0.0, None)
 
 
 def test_measurement_refuses_a_receipt_rate_that_rounds_to_zero() -> None:
@@ -1617,6 +1638,93 @@ def test_an_asset_only_record_refuses_what_main_refuses(column) -> None:
         errors.append(str(caught.value))
     assert errors[0] == errors[1]
     assert column in errors[0]
+
+
+def _household_with_assets(**columns: object) -> pd.DataFrame:
+    """One person with $500 in stocks: the second asset band, $250 to $1,000."""
+    assets = {"bank_account_assets": 0.0, "stock_assets": 500.0, "bond_assets": 0.0}
+    return _one_person(employment_income_before_lsr=12_000.0).assign(
+        **{**assets, **columns}
+    )
+
+
+_ASSET_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
+
+
+@pytest.mark.parametrize("column", _ASSET_COLUMNS)
+@pytest.mark.parametrize("present", [True, False], ids=["present", "missing"])
+@pytest.mark.parametrize("kind", _NOT_AMOUNT_COLUMNS)
+def test_the_joint_table_refuses_an_asset_column_type_that_holds_no_amounts(
+    kind, present, column
+) -> None:
+    """A missing date would read as a large negative balance and a present one
+    as a count of nanoseconds, either of which can move the household's band."""
+
+    person = _household_with_assets()
+    person[column] = _not_amounts(kind, person.index, present=present)
+    with pytest.raises(ValueError, match=_names_among_refused(column)):
+        us_snap_unit_fill_propensity(_frame(person), _joint_sample())
+
+
+@pytest.mark.parametrize("column", _ASSET_COLUMNS)
+@pytest.mark.parametrize("value", _NOT_AMOUNTS, ids=_NOT_AMOUNT_IDS)
+def test_the_joint_table_refuses_an_asset_it_cannot_read(column, value) -> None:
+    """It would read as zero, or put the household in the top band."""
+
+    person = _household_with_assets(**{column: pd.Series([value], dtype=object)})
+    with pytest.raises(
+        ValueError, match=rf"asset inputs .*not finite numbers: {{'{column}': 1}}"
+    ):
+        us_snap_unit_fill_propensity(_frame(person), _joint_sample())
+
+
+@pytest.mark.parametrize("case", ["one_person", "two_people"])
+def test_the_joint_table_refuses_assets_that_sum_past_the_float_range(case) -> None:
+    """Each amount is finite, but the household's sum isn't. Together the two
+    people's balances come to nothing, which added in order they can't show."""
+
+    big = 1e308
+    if case == "one_person":
+        person = _household_with_assets(bank_account_assets=big, stock_assets=big)
+    else:
+        person = _two_person_unit(
+            {"bank_account_assets": big, "stock_assets": big, "bond_assets": 0.0},
+            {"bank_account_assets": -big, "stock_assets": -big, "bond_assets": 0.0},
+        )
+    with pytest.raises(ValueError, match="liquid assets sum past the float range"):
+        us_snap_unit_fill_propensity(_frame(person), _joint_sample())
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA, pd.NaT], ids=str)
+def test_the_joint_table_reads_a_missing_asset_as_zero(missing) -> None:
+    propensity = _joint_sample()
+    want = us_snap_unit_fill_propensity(_frame(_household_with_assets()), propensity)
+    for column in ("bank_account_assets", "bond_assets"):
+        person = _household_with_assets(**{column: pd.Series([missing], dtype=object)})
+        got = us_snap_unit_fill_propensity(_frame(person), propensity)
+        assert np.array_equal(got, want)
+
+
+@pytest.mark.parametrize("column", _ASSET_COLUMNS)
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Series(["unknown"], dtype=object),
+        pd.Series([math.inf]),
+        pd.Series([pd.NaT], dtype="datetime64[ns]"),
+        pd.Series([pd.Timedelta(days=1)], dtype="timedelta64[ns]"),
+        pd.Series([1e308]),
+    ],
+    ids=["text", "infinity", "missing_date", "duration", "huge"],
+)
+def test_an_asset_only_record_still_converts_assets_as_main_does(column, value) -> None:
+    """The joint table's refusals don't reach an older release's replay: it
+    gives the factor main's own code gives, whatever the asset column holds."""
+
+    factors = (0.5, 0.8, 1.0, 1.2, 1.5, 2.0)
+    frame = _frame(_household_with_assets(**{column: value}))
+    got = us_snap_unit_fill_propensity(frame, _asset_only(factors))
+    assert np.array_equal(got, _main_unit_fill_propensity(frame, factors))
 
 
 def test_a_missing_record_is_refused() -> None:

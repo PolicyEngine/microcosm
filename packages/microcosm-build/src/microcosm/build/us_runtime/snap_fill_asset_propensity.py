@@ -130,8 +130,13 @@ _LIQUID_SIPP_COLUMNS = ("TVAL_BANK", "TVAL_STMF", "TVAL_BOND")
 #: SIPP amounts the measurement adds up by household. A missing one reads as
 #: zero; a present one must be a finite number.
 _SIPP_AMOUNT_COLUMNS = ("TPTRNINC", *_LIQUID_SIPP_COLUMNS)
+#: SIPP fields that place and weight a household. One without all three is left
+#: out of the measurement.
 _SIPP_HOUSEHOLD_COLUMNS = ("THTOTINC", "RHPOV", "WPFINWGT")
 _LIQUID_FRAME_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
+#: What is read from a column that can hold anything: text, and real numbers of
+#: at most 64 bits (``np.float64`` is a ``float``).
+_READABLE_SCALARS = (str, int, float, np.integer, np.bool_, np.float16, np.float32)
 
 
 @dataclass(frozen=True)
@@ -734,36 +739,63 @@ def _asset_only_propensity_from_record(
     )
 
 
-def _sipp_amount(values: pd.Series) -> tuple[pd.Series, pd.Series]:
-    """A SIPP amount as float64, and where a value is present but isn't a
-    finite real number: text, a date or duration, an infinity, or a complex
-    number with an imaginary part, which a cast to float would drop. Those
-    read as missing here. The measurement refuses a member's amount like that,
-    and leaves out a household whose income, threshold or weight is one."""
-    present = values.notna().to_numpy(dtype=bool)
-    if values.dtype.kind in "mM":
-        # A date or duration column converts to a count of time units, and its
-        # missing values to a finite integer sentinel, so none of it is an
-        # amount: a missing value reads as missing, and a present one can't
-        # be read.
-        amounts = np.full(len(values), np.nan)
-        unreadable = present
-        return (
-            pd.Series(amounts, index=values.index),
-            pd.Series(unreadable, index=values.index),
+def _refuse_column_types(table: pd.DataFrame, columns: Iterable[str]) -> None:
+    """Refuse columns of a type that can't hold an amount, missing values or not.
+
+    Cast to float64, a date or duration becomes a count of time units and its
+    missing values a finite sentinel, a complex number loses its imaginary
+    part, and an extended-precision number is rounded. Neither the SIPP reader
+    nor the frame's stages write such a column.
+    """
+    refused = [
+        column
+        for column in columns
+        if table[column].dtype.kind in "mMc"
+        or table[column].dtype.type is np.longdouble
+    ]
+    if refused:
+        raise ValueError(
+            f"SNAP fill inputs {refused} hold dates, durations, or complex or "
+            "extended-precision numbers, not amounts."
         )
-    numbers = pd.to_numeric(values, errors="coerce")
-    if numbers.dtype.kind == "c":
-        held = numbers.to_numpy(dtype=np.complex128, na_value=np.nan)
-        amounts = held.real.copy()
-        unreadable = present & ~(np.isfinite(held) & (held.imag == 0))
-    else:
-        amounts = numbers.to_numpy(dtype=np.float64, na_value=np.nan)
-        unreadable = present & ~np.isfinite(amounts)
-    return (
-        pd.Series(np.where(unreadable, np.nan, amounts), index=values.index),
-        pd.Series(unreadable, index=values.index),
-    )
+
+
+def _read_amounts(values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """A column's amounts as float64, and where one is present but unreadable.
+
+    A value is unreadable if it isn't a finite number, or, in a column that can
+    hold anything, is neither text nor a real number of at most 64 bits. It
+    reads as missing here, and the caller decides what that means.
+    """
+    present = values.notna().to_numpy(dtype=bool)
+    if values.dtype.kind not in "biuf":
+        held = values.to_numpy(dtype=object)
+        readable = [isinstance(value, _READABLE_SCALARS) for value in held]
+        values = pd.to_numeric(
+            pd.Series(np.where(readable, held, None), dtype=object), errors="coerce"
+        )
+    amounts = values.to_numpy(dtype=np.float64, na_value=np.nan)
+    unreadable = present & ~np.isfinite(amounts)
+    return np.where(unreadable, np.nan, amounts), unreadable
+
+
+def _sum_amounts(
+    person: pd.DataFrame, columns: Iterable[str]
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Each person's total, and each column's count of unreadable values.
+
+    A null adds zero. An unreadable value would too, with nothing to say so, so
+    callers refuse a frame that holds one.
+    """
+    total = np.zeros(len(person))
+    unreadable = {}
+    for column in columns:
+        amounts, bad = _read_amounts(person[column])
+        if bad.any():
+            unreadable[column] = int(bad.sum())
+        with np.errstate(over="ignore", invalid="ignore"):
+            total += np.nan_to_num(amounts, nan=0.0)
+    return total, unreadable
 
 
 def _poverty_ratio(income, threshold) -> np.ndarray:
@@ -829,17 +861,23 @@ def measure_snap_fill_asset_propensity(
     rows = copy_for_pandas_writes(
         december_person_rows.loc[:, SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS]
     )
-    unreadable_columns = {}
-    for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS:
+    numeric = [
+        column
+        for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS
+        if column != "SSUID"
+    ]
+    _refuse_column_types(rows, numeric)
+    unreadable = np.zeros(len(rows), dtype=bool)
+    for column in numeric:
         if column in _SIPP_AMOUNT_COLUMNS:
-            rows[column], unreadable_columns[column] = _sipp_amount(rows[column])
+            rows[column], bad = _read_amounts(rows[column])
+            unreadable |= bad
         elif column in _SIPP_HOUSEHOLD_COLUMNS:
-            # The weights are summed as float64, so they're checked as float64:
-            # a wider weight that rounds to zero is not a positive weight.
-            rows[column], _ = _sipp_amount(rows[column])
-        elif column != "SSUID":
+            # An unreadable one reads as missing, which leaves its household out.
+            rows[column], _ = _read_amounts(rows[column])
+        else:
             rows[column] = pd.to_numeric(rows[column], errors="coerce")
-    rows["unreadable"] = pd.DataFrame(unreadable_columns).any(axis=1)
+    rows["unreadable"] = unreadable
     rows = rows.loc[rows["MONTHCODE"].eq(12)]
     with np.errstate(over="ignore", invalid="ignore"):
         rows["liquid"] = rows.loc[:, list(_LIQUID_SIPP_COLUMNS)].fillna(0.0).sum(axis=1)
@@ -1144,8 +1182,9 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
 
     Raises:
         ValueError: If the person table lacks an input
-            (:func:`us_snap_fill_income_columns`), a unit has no members, or
-            a unit's income sums past the float range.
+            (:func:`us_snap_fill_income_columns`) or holds a value that can't
+            be read, a unit has no members, or a unit's income sums past the
+            float range.
     """
     person = frame.table("person")
     income_columns = us_snap_fill_income_columns(person.columns)
@@ -1157,36 +1196,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     if (size == 0).any():
         raise ValueError("SNAP fill requires members for every SPM unit.")
 
-    # A date or duration column converts its missing values to a finite integer
-    # sentinel, and a complex one (or Python complex values in an object column)
-    # loses its imaginary part when cast to float, so no later check would see
-    # them.
-    inputs = (*income_columns, "age", "is_household_head")
-    temporal = [column for column in inputs if person[column].dtype.kind in "mM"]
-    if temporal:
-        raise ValueError(
-            f"SNAP fill inputs {temporal} hold dates or durations, not amounts."
-        )
-    complex_inputs = [
-        column
-        for column in inputs
-        if pd.to_numeric(person[column], errors="coerce").dtype.kind == "c"
-    ]
-    if complex_inputs:
-        raise ValueError(
-            f"SNAP fill inputs {complex_inputs} hold complex numbers, not amounts."
-        )
-    income = np.zeros(len(person))
-    unreadable = {}
-    for column in income_columns:
-        values = pd.to_numeric(person[column], errors="coerce").astype(np.float64)
-        # A null reads as zero. A value that is present but not a finite
-        # number is refused: it would read as zero with nothing to say so.
-        bad = person[column].notna() & ~np.isfinite(values)
-        if bad.any():
-            unreadable[column] = int(bad.sum())
-        with np.errstate(over="ignore", invalid="ignore"):
-            income += values.fillna(0).to_numpy()
+    _refuse_column_types(person, (*income_columns, "age", "is_household_head"))
+    income, unreadable = _sum_amounts(person, income_columns)
     head_flag = person["is_household_head"]
     bad_head = head_flag.notna() & ~head_flag.isin([True, False])
     if bad_head.any():
@@ -1198,8 +1209,8 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         )
     total = np.bincount(pos, weights=income, minlength=len(units))
 
-    age = pd.to_numeric(person["age"], errors="raise").to_numpy(dtype=float)
-    if person["age"].isna().any() or not np.isfinite(age).all():
+    age, _ = _read_amounts(person["age"])
+    if np.isnan(age).any():
         raise ValueError("SNAP fill needs age for every person.")
     adult = age >= 18
     # A null head flag reads as False, the engine default. Read as a match
@@ -1230,6 +1241,18 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
     return ratio
 
 
+def _liquid_assets(person: pd.DataFrame) -> pd.Series:
+    """Each person's liquid assets for the joint table. A null reads as zero."""
+    _refuse_column_types(person, _LIQUID_FRAME_COLUMNS)
+    liquid, unreadable = _sum_amounts(person, _LIQUID_FRAME_COLUMNS)
+    if unreadable:
+        raise ValueError(
+            "SNAP fill asset inputs hold values that are present but not finite "
+            f"numbers: {unreadable}."
+        )
+    return pd.Series(liquid, index=person.index)
+
+
 def us_snap_unit_fill_propensity(
     frame: Frame, propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity
 ) -> np.ndarray:
@@ -1242,7 +1265,8 @@ def us_snap_unit_fill_propensity(
 
     Raises:
         ValueError: If the frame is not US-schema, the person table lacks an
-            imputed asset column, or, for the joint table, an income input.
+            imputed asset column, or, for the joint table, an income input is
+            missing or an income or asset amount can't be read or added up.
     """
     if frame.schema != US_SCHEMA:
         raise ValueError("SNAP fill propensity requires the US schema.")
@@ -1253,13 +1277,23 @@ def us_snap_unit_fill_propensity(
             f"SNAP fill propensity needs the imputed asset columns {missing} "
             "on the person table (the scf_wealth stage)."
         )
-    liquid = (
-        person.loc[:, list(_LIQUID_FRAME_COLUMNS)]
-        .apply(pd.to_numeric, errors="coerce")
-        .fillna(0.0)
-        .sum(axis=1)
-    )
+    asset_only = isinstance(propensity, SnapFillAssetOnlyPropensity)
+    if asset_only:
+        # An older release's units are ordered as they were when it was built,
+        # so these amounts are converted as that build converted them.
+        liquid = (
+            person.loc[:, list(_LIQUID_FRAME_COLUMNS)]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0.0)
+            .sum(axis=1)
+        )
+    else:
+        liquid = _liquid_assets(person)
     by_household = liquid.groupby(person["person_household_id"].to_numpy()).sum()
+    if not asset_only and not np.isfinite(by_household).all():
+        # Finite amounts can still add up past the float range, and an infinite
+        # or undefined sum would put the household in an end band.
+        raise ValueError("SNAP fill liquid assets sum past the float range.")
     unit_household = person.groupby("person_spm_unit_id")["person_household_id"].first()
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"]
     unit_liquid = (
@@ -1268,6 +1302,6 @@ def us_snap_unit_fill_propensity(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
-    if isinstance(propensity, SnapFillAssetOnlyPropensity):
+    if asset_only:
         return propensity.factor_for(unit_liquid)
     return propensity.factor_for(unit_liquid, us_snap_unit_income_ratio(frame))
