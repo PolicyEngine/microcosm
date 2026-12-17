@@ -25442,7 +25442,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 f"Input mass parity failed: {failure}"
                 for failure in export_input_mass_gate.failures
             )
-        input_mass_parity_path = release_dir / US_INPUT_MASS_PARITY_FILE
+        input_mass_parity_path = release_dir / "input_mass_parity.json"
         input_mass_parity_path.write_text(
             json.dumps(
                 {

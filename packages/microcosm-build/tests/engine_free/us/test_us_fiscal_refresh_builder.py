@@ -16987,6 +16987,12 @@ def test_gate_evidence_files_are_the_files_their_gates_write() -> None:
     source = Path(builder.__file__).read_text()
     for filename in builder.US_RELEASE_GATE_EVIDENCE_FILES.values():
         assert f'release_dir / "{filename}"' in source, filename
+    # US certification reads the export check's evidence back through the
+    # shared constant, so the constant must name the bound file.
+    assert (
+        builder.US_INPUT_MASS_PARITY_FILE
+        == builder.US_RELEASE_GATE_EVIDENCE_FILES["input_mass_parity"]
+    )
     tree = ast.parse(source)
     main_fn = next(
         node
