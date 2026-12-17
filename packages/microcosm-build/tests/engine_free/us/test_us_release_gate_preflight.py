@@ -2150,6 +2150,40 @@ def test__run_preflight__reads_line_32_on_the_reference_terms(
     ]
 
 
+def test__run_preflight__reads_capital_gains_as_their_sum_on_both_sides(
+    monkeypatch, tmp_path
+) -> None:
+    """The preflight compares long-term gains as long-term plus short-term gains,
+    as the gate does (microcosm#2088). Totals from the 5% sample of the build at
+    74701b1a3 at base weights and its 1 July 2026 reference."""
+    base = _new_lineage_frame()
+    reference = _new_lineage_frame()
+    long, short = "long_term_capital_gains_before_response", "short_term_capital_gains"
+    monkeypatch.setattr(
+        preflight_module,
+        "us_input_mass_totals",
+        lambda frame, columns=None: (
+            {long: 864.4e9, short: 118.1e9}
+            if frame is reference
+            else {long: 1306.2e9, short: -13.6e9}
+        ),
+    )
+    report = _run_synthetic_preflight(
+        monkeypatch, tmp_path, frame=base, reference_frame=reference, new_lineage=True
+    )
+    check = next(c for c in report.checks if c.name == "export_mass_parity_risk")
+
+    row = next(r for r in check.rows if r["column"] == long)
+    assert row["pool_mass_at_base_weights"] == pytest.approx(1292.6e9)
+    assert row["reference_mass"] == pytest.approx(982.5e9)
+    assert row["verdict"] == "in_band"
+    # The short-term column keeps its own total; this synthetic register does not
+    # exclude it, so it is graded alone as well.
+    short_row = next(r for r in check.rows if r["column"] == short)
+    assert short_row["pool_mass_at_base_weights"] == pytest.approx(-13.6e9)
+    assert check.details[f"{long}_counts"] == [long, short]
+
+
 def test__run_preflight__compares_each_line_32_column_against_a_split_reference(
     monkeypatch, tmp_path
 ) -> None:

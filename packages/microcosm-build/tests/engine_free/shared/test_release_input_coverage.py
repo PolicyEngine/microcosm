@@ -757,6 +757,15 @@ class TestShippedManifest:
             assert asset in manifest.required_columns
             assert asset not in manifest.reviewed_exclusions
 
+    def test_every_reform_probe_binding_input_is_required(self) -> None:
+        """The reform-coverage smoke is a diagnostic (microcosm#2088), so this
+        gate is the structural check of every probe's binding inputs: each
+        must be required here, where an absent or all-zero column stops the
+        build on the base and on the export."""
+        manifest = load_release_input_coverage_manifest()
+        binding = {name for probe in manifest.probes for name in probe.binding_inputs}
+        assert sorted(binding - set(manifest.required_columns)) == []
+
     def test_restored_investment_interest_is_required_without_exclusion(self) -> None:
         manifest = load_release_input_coverage_manifest()
         column = "investment_interest_expense"

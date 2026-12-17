@@ -6,6 +6,8 @@ flip, investment-interest blow-up) as the cases the gate must catch.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -2296,6 +2298,55 @@ class TestTargetFitGate:
                 "irs_soi.ty2023.table_1_4.all.wages_salaries_amount@2024"
             ]
         }
+
+    @pytest.mark.parametrize(
+        "moved_error", [-0.70, -0.61, -0.59, -0.449, -0.26, -0.24, 0.0, 0.26, 0.61]
+    )
+    @pytest.mark.parametrize("other_error", [-0.26, -0.24, 0.0, 0.24, 0.26])
+    def test_a_rejected_row_is_judged_by_its_own_bound_only(
+        self, moved_error: float, other_error: float
+    ) -> None:
+        """A row that the blanket rejects and an interim requirement accepts
+        has exactly one bound: its verdict depends on the interim's tolerance
+        only, and every other row's on the blanket's only."""
+        moved = "irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024"
+        other = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
+        blanket = replace(_TABLE_1_4_REQUIREMENT, rejected_names=(moved,))
+        interim = TargetFitRequirement(
+            requirement_id="interim",
+            label="interim",
+            accepted_names=(moved,),
+            max_abs_relative_error=0.60,
+        )
+        result = target_fit_gate(
+            (
+                _fit_row(moved, 100.0, 100.0 * (1.0 + moved_error)),
+                _fit_row(other, 100.0, 100.0 * (1.0 + other_error)),
+            ),
+            (blanket, interim),
+        )
+        assert result.details["matches_by_requirement"] == {
+            "soi_table_1_4_national_dollar_rows": [other],
+            "interim": [moved],
+        }
+        assert result.passed == (abs(moved_error) < 0.60 and abs(other_error) < 0.25)
+        assert all(moved not in line or "(interim)" in line for line in result.failures)
+
+    def test_a_rejection_never_takes_a_row_out_of_the_gate(self) -> None:
+        moved = "irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024"
+        blanket = replace(_TABLE_1_4_REQUIREMENT, rejected_names=(moved,))
+
+        unheld = target_fit_gate(
+            (_fit_row(moved, 100.0, 100.0), _BUILD_M_WAGES_ROW), (blanket,)
+        )
+        assert not unheld.passed
+        assert unheld.failures == (
+            f"{moved}: soi_table_1_4_national_dollar_rows rejects the row and "
+            "no other fit requirement of the gate holds it.",
+        )
+        # A surface without the row (a release from before it was a target)
+        # has nothing to hold.
+        assert target_fit_gate((_BUILD_M_WAGES_ROW,), (blanket,)).passed
 
     def test_build_m_capital_gain_distributions_breach_fails(self) -> None:
         result = target_fit_gate(
