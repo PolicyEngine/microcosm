@@ -7160,6 +7160,30 @@ EVIDENCE_OWNED_FAILURE = (
     "SOI Table 1.4 national dollar fit failed: target 'fixture' has "
     "relative_error=-0.302, exceeding 0.25."
 )
+INFANT_SUPPORT_REASON = "weighted age-0 persons are outside the target tolerance"
+INFANT_SUPPORT_FAILURE = (
+    f"Infant support signal failed on the export frame: {INFANT_SUPPORT_REASON}"
+)
+
+
+def _assert_infant_support_manifests(
+    record, build_manifest, release_manifest, *, passed: bool
+) -> None:
+    """The terminal verdict rides the record into both build-folder manifests."""
+    verdict = {
+        "passed": passed,
+        "details": {"checked": True},
+        "failures": [] if passed else [INFANT_SUPPORT_REASON],
+    }
+    assert record["manifest"]["gates"]["infant_support_gate"] == {
+        "name": "infant_support_signal",
+        **verdict,
+    }
+    assert build_manifest["gates"]["infant_support_signal"] == verdict
+    assert release_manifest["infant_support_signal"] == {
+        "passed": passed,
+        "details": verdict["details"],
+    }
 
 
 def _assert_release_certification(
@@ -7298,7 +7322,7 @@ def _certify_a_failed_build_as_evidence(
     refusal. Certification refuses it at the certified tier before scoring
     anything, then certifies it at the evidence tier: the evidence release's
     directory, the build ID with its '-evidence-' segment, and the failure
-    with its standing owner in known_failures, which the evidence contract
+    with its owner in known_failures, which the evidence contract
     accepts. The weight evidence stays with the build.
     """
     from microcosm.data.contract import (
@@ -7311,8 +7335,16 @@ def _certify_a_failed_build_as_evidence(
         _check_us_stored_input_evidence,
     )
 
-    with pytest.raises(builder._BuildFailedReleaseGatesError, match=re.escape(failure)):
-        builder.main()
+    if failure == INFANT_SUPPORT_FAILURE:
+        with pytest.raises(SystemExit) as exited:
+            builder._run_as_script()
+        assert exited.value.code == 3
+        assert captured["diagnostics"]["gate_failures"] == [failure]
+    else:
+        with pytest.raises(
+            builder._BuildFailedReleaseGatesError, match=re.escape(failure)
+        ):
+            builder.main()
     build_dir = out / builder.US_BUILD_FILES_DIRECTORY
     record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
     assert record["terminal_gate_failures"] == [failure]
@@ -7324,9 +7356,21 @@ def _certify_a_failed_build_as_evidence(
         builder.certify_main([str(out)])
     assert "scorer_opened_on" not in captured
     assert not (out / "releases").exists()
-    builder.certify_main(
-        [str(out), "--evidence-release", "--allow-incomplete-reform-validation"]
-    )
+    evidence_args = [
+        str(out),
+        "--evidence-release",
+        "--allow-incomplete-reform-validation",
+    ]
+    owner = "PolicyEngine/microcosm#487"
+    owners_digest = None
+    if failure == INFANT_SUPPORT_FAILURE:
+        # Exercise the real per-run owner path for this synthetic failure.
+        owner = "PolicyEngine/microcosm#1888"
+        owners_file = out.parent / "owners.json"
+        owners_file.write_text(json.dumps({failure: owner}))
+        owners_digest = hashlib.sha256(owners_file.read_bytes()).hexdigest()
+        evidence_args.extend(["--evidence-failure-owners", str(owners_file)])
+    builder.certify_main(evidence_args)
 
     release_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
     evidence_build = builder._evidence_build_id(release_id)
@@ -7347,8 +7391,14 @@ def _certify_a_failed_build_as_evidence(
         overrides=["--allow-incomplete-reform-validation"],
     )
     assert certification["tier"] == "evidence"
+    _assert_infant_support_manifests(
+        record,
+        build_manifest,
+        release_manifest,
+        passed=failure != INFANT_SUPPORT_FAILURE,
+    )
     owners = certification["us"]["evidence_failure_owners"]
-    assert owners["per_run_file_sha256"] is None
+    assert owners["per_run_file_sha256"] == owners_digest
     assert owners["standing_register"] == {
         "path": builder.US_EVIDENCE_FAILURE_OWNERS_REGISTER,
         "sha256": builder.US_EVIDENCE_FAILURE_OWNERS_SHA256,
@@ -7357,9 +7407,7 @@ def _certify_a_failed_build_as_evidence(
     assert release_manifest["schema_version"] == (
         EVIDENCE_RELEASE_MANIFEST_SCHEMA_VERSION
     )
-    assert release_manifest["known_failures"] == [
-        {"failure": failure, "owner": "PolicyEngine/microcosm#487"}
-    ]
+    assert release_manifest["known_failures"] == [{"failure": failure, "owner": owner}]
     holdout = json.loads(
         (release_dir / "us_ssi_social_security_holdout.json").read_text()
     )
@@ -7387,7 +7435,7 @@ def _certify_a_failed_build_as_evidence(
     assert failures == []
     # A build is certified once, at either tier.
     with pytest.raises(RuntimeError, match="already carries a certified release"):
-        builder.certify_main([str(out), "--evidence-release"])
+        builder.certify_main(evidence_args)
 
 
 def _run_dry_run_release(
@@ -7707,6 +7755,7 @@ def _run_green_register_release(
     skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
+    infant_support_sample: bool = False,
     checks_refused: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
@@ -7938,6 +7987,17 @@ def _run_green_register_release(
         )
         return
 
+    if infant_support_sample:
+        builder.main()
+        record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
+        assert record["terminal_gate_failures"] == []
+        checks = record["sample"]["informational_checks"]
+        assert "us_national_infant_support" in checks["failed"]
+        verdict = checks["checks"]["us_national_infant_support"]
+        assert verdict["passed"] is False
+        assert verdict["failures"] == [INFANT_SUPPORT_REASON]
+        return
+
     # The build leaves the release contract to its certification, which runs
     # its tier's contract once the manifests are written and records that it
     # did; each call is recorded here.
@@ -8154,6 +8214,9 @@ def _run_green_register_release(
     assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
+    _assert_infant_support_manifests(
+        build_record, build_manifest, release_manifest, passed=True
+    )
     assert build_manifest["runtime"] == build_record["runtime"]
     assert build_manifest["code"]["git_commit"] == build_record["code"]["git_commit"]
     assert (
@@ -8383,6 +8446,8 @@ def _run_green_register_release(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "infant_support",
+        "infant_support_sample",
         "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
@@ -8451,6 +8516,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     it records the failure, writes its H5 and record and exits with its
     refusal; certification refuses it at the certified tier and certifies it
     at the evidence tier, into the evidence release.
+    In ``infant_support`` the failed verdict joins the terminal batch. The CLI
+    exits 3 after writing the build record. Certification requires the
+    evidence tier and an owner. In ``infant_support_sample`` a sample records
+    the same failure as information.
     ``stored_input_refused``: the green run, except that the stored-input gate
     (microcosm#1026) refuses ``would_claim_wic``. Its line must be the batched
     pre-export raise's only failure, and no H5 may be written.
@@ -8478,21 +8547,21 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # The two stored-input modes (microcosm#1026) are green register runs in
     # every other respect, so their only failure is the one they inject.
     stored_input_modes = {"stored_input_refused", "stored_input_premise"}
-    green_run = terminal_mode in {
+    infant_support_sample = terminal_mode == "infant_support_sample"
+    green_modes = {
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "infant_support",
+        "infant_support_sample",
         "certification_checks_refused",
         *stored_input_modes,
     }
+    green_run = terminal_mode in green_modes
     qrf_tail_register_modes = {
         "qrf_tail_register",
         "qrf_tail_register_clean",
-        "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
-        "evidence_certification",
-        "certification_checks_refused",
-        *stored_input_modes,
+        *green_modes,
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
     dry_run_modes = {
@@ -8525,7 +8594,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     acs_household_zip = tmp_path / "csv_hus.zip"
     facts = tmp_path / "facts.jsonl"
     out = tmp_path / "out"
-    base_h5.write_bytes(b"h5")
+    if infant_support_sample:
+        release_id = "populace-us-2024-sample-infant-support"
+        base_h5, receipt = _sample_receipt_fixture(tmp_path, households=4)
+    else:
+        base_h5.write_bytes(b"h5")
     pool_manifest.write_text("fixture", encoding="utf-8")
     facts.write_text("{}\n")
     target_spec = TargetSpec(
@@ -8587,7 +8660,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                     f"{list(self.schema.entities)}."
                 )
             size = self.n("household")
-            return pd.DataFrame({"household_id": np.arange(1, size + 1, dtype="int64")})
+            households = pd.DataFrame(
+                {"household_id": np.arange(1, size + 1, dtype="int64")}
+            )
+            if infant_support_sample:
+                households["household_source_id"] = [1, 1, 2, 2]
+            return households
 
         def weights_for(self, entity):
             assert entity == "household"
@@ -8704,6 +8782,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
     if terminal_mode != "telemetry" and not prepared_pool:
         argv.append("--no-staging")
+    if infant_support_sample:
+        argv += ["--sample-receipt", str(receipt)]
     if terminal_mode == "merge":
         argv.append("--audit-export-targets")
     argv += [
@@ -8760,6 +8840,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
 
     def fake_sha256(path):
+        if infant_support_sample and Path(path) == base_h5:
+            return hashlib.sha256(base_h5.read_bytes()).hexdigest()
         if prepared_pool and Path(path) == pool_manifest:
             return "a" * 64
         if Path(path) == weeks_source:
@@ -8868,13 +8950,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "telemetry",
         "puf_tail",
         "spm_missing_pool",
-        "qrf_tail_register",
-        "qrf_tail_register_clean",
-        "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
-        "evidence_certification",
-        "certification_checks_refused",
-        *stored_input_modes,
+        *qrf_tail_register_modes,
     }:
 
         def fake_write_dataset(frame, path, *, period):
@@ -9074,7 +9150,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "compile_us_fiscal_target_registry",
-        lambda facts, **kwargs: registry,
+        # Keep the initial registry distinct from the materialized registry
+        # the export gate must receive.
+        lambda facts, **kwargs: TargetRegistry((target_spec,), country="us"),
     )
     monkeypatch.setattr(
         builder,
@@ -9665,6 +9743,31 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             passed=True,
             details={"checked": True},
         ),
+    )
+
+    def fake_infant_support_signal_gate(
+        frame, *, target_registry, starting_frame, period
+    ):
+        # Called once, on the export frame after the solve, with the
+        # calibrated target surface and the pre-calibration base frame.
+        captured.setdefault("infant_support_signal_gate_calls", []).append(
+            {
+                "target_registry": target_registry,
+                "starting_frame": starting_frame,
+                "export_frame": frame,
+                "period": period,
+            }
+        )
+        failed = terminal_mode in {"infant_support", "infant_support_sample"}
+        return builder.GateResult(
+            name="infant_support_signal",
+            passed=not failed,
+            failures=(INFANT_SUPPORT_REASON,) if failed else (),
+            details={"checked": True},
+        )
+
+    monkeypatch.setattr(
+        builder, "us_infant_support_signal_gate", fake_infant_support_signal_gate
     )
     monkeypatch.setattr(
         builder,
@@ -10642,11 +10745,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "retirement",
             "puf_tail",
             "qrf_tail_register_clean",
-            "qrf_tail_register_green",
-            "qrf_tail_register_green_skipped_smoke",
-            "evidence_certification",
-            "certification_checks_refused",
-            *stored_input_modes,
+            *green_modes,
         }
         return builder.GateResult(
             name="ssi_take_up_delivery",
@@ -10766,13 +10865,21 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             stored_input_mode=(
                 terminal_mode if terminal_mode in stored_input_modes else None
             ),
-            evidence_failure=(
-                EVIDENCE_OWNED_FAILURE
-                if terminal_mode == "evidence_certification"
-                else None
-            ),
+            evidence_failure={
+                "evidence_certification": EVIDENCE_OWNED_FAILURE,
+                "infant_support": INFANT_SUPPORT_FAILURE,
+            }.get(terminal_mode),
+            infant_support_sample=infant_support_sample,
             checks_refused=terminal_mode == "certification_checks_refused",
         )
+        (call,) = captured["infant_support_signal_gate_calls"]
+        # A sample filters the registry after materialization.
+        assert call["target_registry"] is captured["diagnostics"]["registry"]
+        if not infant_support_sample:
+            assert call["target_registry"] is registry
+        assert call["starting_frame"] is captured["materialize_frame"]
+        assert call["export_frame"] is captured["final_ssi_frame"]
+        assert call["period"] == 2024
         return
 
     try:
@@ -15045,6 +15152,23 @@ RELEASE_RESOURCE_PLANS = {
 }
 
 
+#: An infant-support verdict's details as the 2026-11-27 national build
+#: (3b3de63) measured them without the age-0 target (microcosm#1888).
+INFANT_SUPPORT_DETAILS = {
+    "age_bounds": [0.0, 1.0],
+    "age_0_records": 7_540,
+    "age_0_records_positive_weight": 7_540,
+    "age_0_records_weight_at_least_one": 7_264,
+    "weighted_age_0_persons": 3_175_697.64,
+    "age_0_target": {"status": "absent", "relative_tolerance": 0.02},
+    "age_0_effective_sample_size": 1_476.49,
+    "age_0_records_holding_half_weight": 517,
+    "starting_weights": "present",
+    "starting_age_0_effective_sample_size": 5_022.82,
+    "age_0_effective_sample_size_ratio": 0.294,
+}
+
+
 def test_build_manifests_emits_policyengine_certifiable_release_manifest(
     monkeypatch, tmp_path
 ) -> None:
@@ -15156,6 +15280,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
                 }
             },
         ),
+        infant_support_gate=builder.GateResult(
+            name="infant_support_signal",
+            passed=True,
+            details=INFANT_SUPPORT_DETAILS,
+        ),
         timing={
             "target_compilation_seconds": 3.0,
             "calibration_seconds": 4.0,
@@ -15220,6 +15349,16 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         build_manifest["gates"]["base_population_scale"]["details"]["relative_error"]
         == 0.0
     )
+    # microcosm#1888: the infant-support signal rides both manifests.
+    assert build_manifest["gates"]["infant_support_signal"] == {
+        "passed": True,
+        "failures": [],
+        "details": INFANT_SUPPORT_DETAILS,
+    }
+    assert manifest["infant_support_signal"] == {
+        "passed": True,
+        "details": INFANT_SUPPORT_DETAILS,
+    }
     assert (
         build_manifest["gates"]["base_population_scale"]["details"]["mass_repair"][
             "method"
@@ -23374,11 +23513,13 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
     # added the feed's path and its target-period options (microcosm#1889);
-    # schema 6 added the cps_educational_attainment setting (microcosm#297).
+    # schema 6 added the cps_educational_attainment setting (microcosm#297);
+    # schema 7 the infant-support gate's verdict (microcosm#1888).
+    assert "infant_support_gate" in payload["manifest"]["gates"]
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert payload["settings"]["cps_educational_attainment"] is False
@@ -25318,7 +25459,7 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 24 whose verdict depends on the number of households and the 10 whose
+#: the 25 whose verdict depends on the number of households and the 10 whose
 #: dependence the code does not settle, less the two exact-k checks (a sample
 #: build cannot run --exact-k) and the reform-coverage smoke (certification's,
 #: which refuses a sample build).
@@ -25347,6 +25488,7 @@ _SAMPLE_SIZE_DEPENDENT_CHECKS = (
     "us_national_export_input_mass",
     "us_national_qrf_tail_concentration",
     "us_national_qrf_tail_concentration.register_mismatch",
+    "us_national_infant_support",
 )
 _SAMPLE_UNSETTLED_CHECKS = (
     "us_national_qbi_inputs",
@@ -25362,7 +25504,9 @@ _SAMPLE_UNSETTLED_CHECKS = (
 )
 
 
-def _sample_receipt_fixture(tmp_path: Path) -> tuple[Path, Path]:
+def _sample_receipt_fixture(
+    tmp_path: Path, *, households: int = _SAMPLED_HOUSEHOLDS
+) -> tuple[Path, Path]:
     """A sampled base H5 (its bytes only) and the base sampler's receipt."""
 
     sampled_h5 = tmp_path / "base-sample" / "base_populace_us_2024_puf_support.h5"
@@ -25377,8 +25521,8 @@ def _sample_receipt_fixture(tmp_path: Path) -> tuple[Path, Path]:
                 "source": {"path": "/bases/full.h5", "sha256": "b" * 64},
                 "design": {"unit": "source_household", "fraction": 0.05, "seed": 0},
                 "selection": {
-                    "households": _SAMPLED_HOUSEHOLDS,
-                    "source_households": _SAMPLED_HOUSEHOLDS // 2,
+                    "households": households,
+                    "source_households": households // 2,
                 },
                 "output": {
                     "path": str(sampled_h5),
