@@ -902,16 +902,21 @@ class _SnapTakeUpRuns:
         log_directory = self.tmp_path / f"snap-engine-log-{label}"
         log_directory.mkdir()
         self.monkeypatch.setenv(ENGINE_LOG, str(log_directory))
-        result, receipt = self.module._with_local_snap_take_up(
-            self.frame(),
-            seed=5,
-            targets=self.targets,
-            summary_path=self.tmp_path / "staging.summary.json",
-            hh_chunk=_HH_CHUNK,
-            workers=workers,
-            batch_directory=batch_directory,
-            worker_setup=install_take_up_stand_in,
-        )
+        # Materialize arms the gate battery the step's signal check goes
+        # through (microcosm#1585 item 11); each run here arms its own.
+        with armed_local_gate_battery(
+            self.module, self.tmp_path / f"snap-gates-{label}"
+        ):
+            result, receipt = self.module._with_local_snap_take_up(
+                self.frame(),
+                seed=5,
+                targets=self.targets,
+                summary_path=self.tmp_path / "staging.summary.json",
+                hh_chunk=_HH_CHUNK,
+                workers=workers,
+                batch_directory=batch_directory,
+                worker_setup=install_take_up_stand_in,
+            )
         return result, receipt, engine_log(log_directory)
 
     def pooled(self, workers: int, *, label: str):
