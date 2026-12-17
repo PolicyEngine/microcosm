@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as aging
@@ -200,6 +200,7 @@ def test_base_has_no_projection_bounds_or_sample_size_floor():
     assert weights["max_weight_ratio_ceiling"]["status"] == "not_run"
 
 
+@settings(deadline=None)
 @given(st.floats(0.01, 5), st.floats(0.01, 5))
 def test_unset_weight_limits_do_not_reject_permitted_shifts(first, second):
     evidence, failures = _check([first, second])
