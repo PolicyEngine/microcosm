@@ -233,9 +233,11 @@ def _stub(calls: list | None = None):
 
 def _joint_propensity() -> SnapFillAssetPropensity:
     """A joint income-by-asset table, read from the record a donor built with
-    it stores. Every cell has its own receipt rate, so its own factor, and a
-    unit's income band moves it. The factors are the measurement's arithmetic
-    on the cells, as the reader requires."""
+    it stores. Each cell below 200% has its own receipt rate and factor, so a
+    unit's income band moves it; the 200%+ band takes each asset band's lowest
+    lower-income factor. The factors, the reference rate and each income
+    band's small-household receipt are the measurement's arithmetic on the
+    cells, as the reader requires."""
 
     from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
 
@@ -249,12 +251,23 @@ def _joint_propensity() -> SnapFillAssetPropensity:
         for a in range(len(SNAP_FILL_ASSET_BAND_LABELS))
     )
     factors, rate = fill._factors_and_rate(cells, 30)
-    gradient = fill._Receipt(600, 6_000.0, 0.3)
+    assets = len(SNAP_FILL_ASSET_BAND_LABELS)
+    small = tuple(
+        fill._Receipt(
+            600,
+            6_000.0,
+            sum(
+                cell.weight * cell.rate for cell in cells[i * assets : (i + 1) * assets]
+            )
+            / 6_000.0,
+        )
+        for i in range(len(SNAP_FILL_INCOME_BAND_LABELS))
+    )
     table = SnapFillAssetPropensity(
         factors=factors,
         cells=cells,
-        small=(gradient,) * len(SNAP_FILL_INCOME_BAND_LABELS),
-        large=(gradient,) * len(SNAP_FILL_INCOME_BAND_LABELS),
+        small=small,
+        large=(fill._Receipt(600, 6_000.0, 0.3),) * len(SNAP_FILL_INCOME_BAND_LABELS),
         state_fips=(4, 8),
         min_households=30,
         reference_rate=rate,

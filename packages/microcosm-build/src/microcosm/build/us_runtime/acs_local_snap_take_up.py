@@ -160,7 +160,7 @@ _OFF_DOMAIN_SHARE_BASIS = (
     "share of the ACS units outside the domain, other than receives_snap "
     "reporters, that take up, by pre-calibration SPM-unit weight: each "
     "unit's draw is divided by its fill propensity before it is held against "
-    "the full rate, so the share differs from the rate"
+    "the full rate, so the share need not equal the rate"
 )
 #: A receipt's residual must be its count minus the donor part; the two are
 #: written from the same floats, so only a changed formula differs.

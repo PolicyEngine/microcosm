@@ -467,12 +467,14 @@ def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:
     rate = None if rate is None else _number(rate)
     # Measurement keeps only households with a positive weight, and gives a
     # rate exactly when a cell holds weight: an empty cell has no rate, and a
-    # measured one has a rate from 0 to 1, zero receipt included.
+    # measured one has a rate from 0 to 1, zero receipt included. A lone
+    # household either received or didn't, so its rate is 0 or 1 exactly.
     if (
         weight < 0
         or (households == 0) != (weight == 0)
         or (rate is None) != (weight == 0)
         or (rate is not None and not 0 <= rate <= 1)
+        or (households == 1 and rate not in (0.0, 1.0))
     ):
         raise ValueError(
             f"receipt of {households!r} households, weight {weight!r} and rate "
@@ -552,6 +554,18 @@ def _joint_propensity_from_record(
             "The joint SNAP fill propensity record's cells must follow the "
             "module's income and asset bands, income-major."
         )
+    # Every small household falls in exactly one asset band, so each income
+    # band's one_or_two households are its six cells' households.
+    assets = len(SNAP_FILL_ASSET_BAND_LABELS)
+    counted = [
+        sum(cell.households for cell in cells[i * assets : (i + 1) * assets])
+        for i in range(len(SNAP_FILL_INCOME_BAND_LABELS))
+    ]
+    if [receipt.households for receipt in small] != counted:
+        raise ValueError(
+            "The joint SNAP fill propensity record's one_or_two households per "
+            f"income band are not its cells' totals {counted}."
+        )
     if type(min_households) is not int or not all(
         type(state) is int for state in state_fips
     ):
@@ -588,7 +602,7 @@ def _joint_propensity_from_record(
     # cells, so the same cells give exactly the same floats.
     try:
         expected = _factors_and_rate(cells, min_households)
-    except ZeroDivisionError:
+    except ArithmeticError:
         expected = None
     if (factors, reference_rate) != expected:
         raise ValueError(
@@ -759,6 +773,9 @@ def measure_snap_fill_asset_propensity(
     for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS:
         if column != "SSUID":
             rows[column] = pd.to_numeric(rows[column], errors="coerce")
+    # The weights are summed as float64, so they're checked as float64: a wider
+    # weight that rounds to zero is not a positive weight.
+    rows["WPFINWGT"] = rows["WPFINWGT"].to_numpy(dtype=np.float64, na_value=np.nan)
     rows = rows.loc[rows["MONTHCODE"].eq(12)]
     rows["liquid"] = rows.loc[:, list(_LIQUID_SIPP_COLUMNS)].fillna(0.0).sum(axis=1)
     rows["receipt"] = rows["RSNAP_YRYN"].eq(_RECEIPT_YES)
@@ -811,7 +828,12 @@ def measure_snap_fill_asset_propensity(
     cells = tuple(
         receipt(small & (income == i) & (asset == a)) for i in incomes for a in assets
     )
-    factors, rate = _factors_and_rate(cells, min_households)
+    try:
+        factors, rate = _factors_and_rate(cells, min_households)
+    except ArithmeticError as error:
+        raise ValueError(
+            "SNAP fill propensity's household weights sum past the float range."
+        ) from error
     propensity = SnapFillAssetPropensity(
         factors=factors,
         cells=cells,
@@ -838,7 +860,8 @@ def _factors_and_rate(
     """The factors and the reference rate the measurement gives for its cells.
 
     The record reader runs this on a stored record's cells too, so a record's
-    factors and rate must be exactly these.
+    factors and rate must be exactly these. Arithmetic past the float range
+    raises an :class:`ArithmeticError`.
     """
 
     assets = len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -846,6 +869,10 @@ def _factors_and_rate(
     # even the scale of the draw for units in the measured cells.
     supported = [cell for cell in cells[:-assets] if cell.households >= min_households]
     total = sum(cell.weight for cell in supported)
+    # Each cell's weight is finite, but their sum need not be. Past the float
+    # range the rate would be 0 or NaN, not the sample's.
+    if not math.isfinite(total):
+        raise OverflowError("supported cells' weights sum past the float range")
     rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
     positive = [cell.rate / rate for cell in supported if cell.rate]
     floor = min([1.0, *positive])

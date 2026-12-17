@@ -823,6 +823,23 @@ def _edited_joint(edit) -> dict:
         # households, and numbers that aren't finite.
         (lambda r: r["bands"][3].update(observed_receipt=None), "not one the"),
         (lambda r: r["bands"][0].update(observed_receipt=1.5), "not one the"),
+        # A lone household received or didn't.
+        (
+            lambda r: r["bands"][0].update(donor_households=1, observed_receipt=0.5),
+            "rate 0.5 is not one the",
+        ),
+        # Two supported cells whose weights sum past the float range.
+        (
+            lambda r: [r["bands"][i].update(weight=1e308) for i in (0, 12)],
+            "disagree",
+        ),
+        # Each income band's small households are its cells' households.
+        (
+            lambda r: r["income_gradients"][0]["one_or_two"].update(
+                households=0, weight=0.0, rate=None
+            ),
+            "not its cells' totals",
+        ),
         (lambda r: r["bands"][0].update(donor_households=0), "not one the"),
         (lambda r: r["bands"][5].update(observed_receipt=0.0), "not one the"),
         (lambda r: r["bands"][0].update(donor_households=-1), "not a count"),
@@ -910,22 +927,69 @@ def test_measurement_refuses_weights_that_sum_past_the_float_range() -> None:
 
 
 def test_measurement_refuses_a_cell_sum_past_the_float_range() -> None:
-    """The sum over every household stays finite while one cell's doesn't:
-    every number the record holds is checked, not the total alone."""
+    """All eight households share an income band, whose sum stays finite,
+    while one asset cell's sum doesn't: every number the record holds is
+    checked, not the total or a band alone."""
 
     top = np.finfo(np.float64).max
     big = 3.0 * 2.0**968
-    weights = [1.0, 1.0, 1.0, 1.0, big, 1.0, big, top]
+    weights = np.asarray([1.0, 1.0, 1.0, 1.0, big, 1.0, big, top])
+    cell = weights > 1
     # Households sort by SSUID, so these weights keep this order.
-    assert np.isfinite(np.asarray(weights).sum())
+    assert np.isfinite(weights.sum())
+    with np.errstate(over="ignore"):
+        assert np.isinf(weights[cell].sum())
     rows = pd.DataFrame(
         [
-            _person(f"h{k}", 1, ratio=0.5 if weight > 1 else 1.1, weight=weight)
-            for k, weight in enumerate(weights)
+            _person(f"h{k}", 1, ratio=0.5, bank=0.0 if heavy else 500.0, weight=weight)
+            for k, (weight, heavy) in enumerate(zip(weights, cell, strict=True))
         ]
     )
     with pytest.raises(ValueError, match="past the float range"):
         _measure(rows)
+
+
+@pytest.mark.parametrize("receipts", [(1, 2), (2, 2)], ids=["one_receives", "none"])
+def test_measurement_refuses_supported_weights_that_sum_past_the_float_range(
+    receipts,
+) -> None:
+    """Each supported cell's weight is finite, but their sum across income
+    bands isn't. With one cell receiving, the reference rate would be zero
+    under a positive cell rate; with neither, zero by overflow. Both are
+    refused, not a ZeroDivisionError or a silent rate."""
+
+    rows = pd.DataFrame(
+        [
+            _person("h0", 1, ratio=0.5, weight=1e308, snap=receipts[0]),
+            _person("h1", 1, ratio=1.1, weight=1e308, snap=receipts[1]),
+        ]
+    )
+    with pytest.raises(ValueError, match="past the float range"):
+        _measure(rows, minimum=1)
+
+
+@pytest.mark.skipif(
+    np.finfo(np.longdouble).tiny >= np.finfo(np.float64).tiny,
+    reason="np.longdouble is float64 on this platform",
+)
+def test_measurement_checks_weights_as_the_float64_it_sums() -> None:
+    """A wider weight that is positive but rounds to zero as float64 is not a
+    positive weight: its household is left out, not counted with no weight."""
+
+    rows = pd.concat(
+        [
+            _households([_person("a", 1)], copies=30),
+            pd.DataFrame([_person("tiny", 1, bank=500.0)]),
+        ],
+        ignore_index=True,
+    )
+    weights = rows["WPFINWGT"].to_numpy(dtype=np.longdouble)
+    weights[rows["SSUID"].eq("tiny").to_numpy()] = np.longdouble("1e-400")
+    assert weights.min() > 0
+    rows["WPFINWGT"] = weights
+    propensity = _measure(rows)
+    empty = propensity.cells[1]
+    assert (empty.households, empty.weight, empty.rate) == (0, 0.0, None)
 
 
 def _asset_only(factors) -> SnapFillAssetOnlyPropensity:
