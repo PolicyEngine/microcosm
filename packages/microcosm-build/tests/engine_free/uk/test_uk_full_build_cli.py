@@ -18,6 +18,10 @@ from microcosm.build.uk_runtime.geographic_expand import (
     UK_GEOGRAPHIC_CLONES,
     geographic_expand_operation_parameters,
 )
+from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_TARGET_WEIGHT_RULES
+from microcosm.build.uk_runtime.national_doctrine import (
+    UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS,
+)
 from microcosm.frame import WeightKind
 from test_support.microcosm_build.telemetry import steps_without_figures
 from test_support.microcosm_build.uk_full_build_cli import *
@@ -72,6 +76,21 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
         assert str(refused.value) == (
             f"--release-role national refuses the dense role's arguments: {flag}"
         )
+
+
+def test_the_household_land_leave_is_dense_only(tmp_path):
+    """Only the dense line composes the household land leaf, so only its
+    requests take the leave to build without it (microcosm#1521): the dense
+    role accepts --allow-no-household-land, and the national role refuses it
+    by name."""
+    cli.validate_cli_args(arguments(tmp_path, "--allow-no-household-land"))
+    national = cli.parse_args(_national_argv(tmp_path, "--allow-no-household-land"))
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(national)
+    assert str(refused.value) == (
+        "--release-role national refuses the dense role's arguments: "
+        "--allow-no-household-land"
+    )
 
 
 def test_the_constituency_vintage_flag_is_gone(tmp_path, capsys):
@@ -262,7 +281,7 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
-    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert args.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert args.sample_seed == 578
     # Staging run files are committed at the run's start, result files and
     # end, so there is no upload interval.
@@ -274,16 +293,23 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     assert explicit._explicit_arguments == frozenset({"epochs", "n_clones"})
 
 
+#: The national role's rules that the dense role does not admit.
+_NATIONAL_ONLY_RULES = tuple(
+    rule
+    for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+    if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+)
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
         (["--reference-h5", "reference.h5"], "--reference-h5"),
-        (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
-        (
-            ["--target-weight-rule", "loss_family_equal"],
-            "--target-weight-rule loss_family_equal",
+        *(
+            (["--target-weight-rule", rule], f"--target-weight-rule {rule}")
+            for rule in _NATIONAL_ONLY_RULES
         ),
     ],
 )
@@ -4770,7 +4796,7 @@ def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
-        "nation_grain_family_equal_sqrt_count"
+        "nation_nested_loss_family_sized_sqrt_count"
     )
     assert doctrine.UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
 

@@ -18,6 +18,9 @@ from microcosm.build.uk_runtime.was_wealth import (
     REGIONS,
     UK_WAS_APPENDED_DRAWN_COLUMNS,
     UK_WAS_APPENDED_OUTPUT_COLUMNS,
+    UK_WAS_BUY_TO_LET_COLUMN,
+    UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+    UK_WAS_BUY_TO_LET_OF_COLUMN,
     UK_WAS_DERIVED_TOTALS,
     UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,
     UK_WAS_DRAWN_ONLY_COLUMNS,
@@ -31,6 +34,7 @@ from microcosm.build.uk_runtime.was_wealth import (
     UK_WAS_STRATIFIED_TARGETS,
     UK_WAS_TENURE_CATEGORY_COLUMN,
     UK_WAS_TENURE_PREDICTORS,
+    UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
     UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
     UK_WAS_WEALTH_OUTPUT_COLUMNS,
     UK_WAS_WEALTH_PREDICTORS,
@@ -47,6 +51,7 @@ from microcosm.build.uk_runtime.was_wealth import (
     tenure_coherence_receipt,
     was_tenure_category,
     wealth_identity_violations,
+    write_buy_to_let_split,
     write_share_split_and_secured_debt,
 )
 
@@ -92,6 +97,12 @@ def _chain_operation(n_estimators: int = 2) -> dict[str, object]:
             "undrawn_fraction": UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
         },
         "secured_debt_within": UK_WAS_SECURED_DEBT_WITHIN,
+        "buy_to_let_split": {
+            "fraction": UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+            "of": UK_WAS_BUY_TO_LET_OF_COLUMN,
+            "output": UK_WAS_BUY_TO_LET_COLUMN,
+            "undrawn_fraction": UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
+        },
     }
 
 
@@ -283,6 +294,11 @@ def test_was_donor_cleaning_arithmetic_and_exact_case_insensitive_columns() -> N
     # Buy-to-let joins the other houses in other residential property, so
     # the undrawn remainder shrinks by it (microcosm#1095).
     assert donor["other_residential_property_value"].tolist() == [1000.0, 2300.0]
+    # The buy-to-let fraction of it, which the chain draws last
+    # (microcosm#1521).
+    assert donor[UK_WAS_BUY_TO_LET_FRACTION_COLUMN].tolist() == pytest.approx(
+        [0.0, 300.0 / 2300.0]
+    )
     assert donor["other_property_value"].tolist() == [90.0, 100.0]
     assert donor["other_financial_assets"].tolist() == [5.0, 14.0]
     assert donor["main_residence_mortgage"].tolist() == [1000.0, 0.0]
@@ -383,6 +399,17 @@ def test_was_donor_secured_debt_is_read_beside_its_property() -> None:
     # make up together; the buildings' debt beside the buildings.
     assert donor["other_residential_property_secured_debt"].tolist() == [100.0, 0.0]
     assert donor["non_residential_property_secured_debt"].tolist() == [50.0, 0.0]
+
+
+@pytest.mark.parametrize("column", ["DVHseValR8_sum", "DVBltValR8_sum"])
+def test_was_donor_negative_other_residential_parts_are_refused(column) -> None:
+    # Either part negative would put the buy-to-let fraction outside [0, 1]
+    # (microcosm#1521).
+    raw = _raw_was()
+    raw.loc[1, column] = -1.0
+
+    with pytest.raises(ValueError, match="negative values"):
+        clean_was_household_table(raw)
 
 
 @pytest.mark.parametrize(
@@ -707,17 +734,21 @@ def test_support_clip_and_integer_vehicle_output(
         "rows_considered": 2,
     }
     evidence = transform.checkpoint_metadata()["evidence"]
-    # The drawn-only components never reach the frame; the split and the
-    # secured debts do.
+    # The drawn-only components never reach the frame; the split, the
+    # secured debts and the buy-to-let part do.
     household = transformed.table("household")
     assert not set(UK_WAS_DRAWN_ONLY_COLUMNS) & set(household.columns)
     assert UK_WAS_DIRECT_SHARE_FRACTION_COLUMN not in household.columns
+    assert UK_WAS_BUY_TO_LET_FRACTION_COLUMN not in household.columns
     assert set(UK_WAS_APPENDED_OUTPUT_COLUMNS) <= set(household.columns)
     assert (
         household["directly_held_shares"]
         + household["unit_and_investment_trusts"]
         + household["stocks_and_shares_isa"]
     ).tolist() == pytest.approx(household["corporate_wealth"].tolist())
+    # The donors' own buy-to-let property, written on their other residential
+    # property (microcosm#1521).
+    assert household[UK_WAS_BUY_TO_LET_COLUMN].tolist() == pytest.approx([0.0, 300.0])
     assert evidence["identities"] == {
         "property_wealth_violation_rows": 0,
         "corporate_wealth_violation_rows": 0,
@@ -726,6 +757,7 @@ def test_support_clip_and_integer_vehicle_output(
         "net_financial_wealth_violation_rows": 0,
         "share_split_violation_rows": 0,
         "secured_debt_violation_rows": 0,
+        "buy_to_let_violation_rows": 0,
         "property_wealth_capped_rows": 0,
         "corporate_wealth_capped_rows": 0,
         "gross_financial_wealth_capped_rows": 0,
@@ -735,6 +767,7 @@ def test_support_clip_and_integer_vehicle_output(
         "share_split_undrawn_fraction_rows": 0,
         "secured_debt_zeroed_without_asset_rows": 0,
         "secured_debt_scaled_to_other_mortgage_rows": 0,
+        "buy_to_let_undrawn_fraction_rows": 0,
     }
     tenure = evidence["tenure_coherence"]
     assert tenure["main_residence_mortgage_off_mortgaged_tenure_rows"] == 0
@@ -908,10 +941,12 @@ def test_was_imputer_uses_checkpointed_chain_segments(
         ("main_residence_mortgage",),
         ("other_mortgage",),
         ("consumer_debt",),
-        # The appended draws, each from its holders (microcosm#1095).
+        # The appended draws, each from its holders (microcosm#1095), the
+        # buy-to-let fraction last (microcosm#1521).
         (UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,),
         ("other_residential_property_secured_debt",),
         ("non_residential_property_secured_debt",),
+        (UK_WAS_BUY_TO_LET_FRACTION_COLUMN,),
     ]
     base = calls[0][0]
     assert set(UK_WAS_TENURE_PREDICTORS) <= set(base)
@@ -939,10 +974,15 @@ def test_was_imputer_uses_checkpointed_chain_segments(
     )
     assert calls[9][0] == debt_base
     assert calls[10][0] == (*debt_base, "other_residential_property_secured_debt")
+    assert calls[11][0] == (
+        *debt_base,
+        "other_residential_property_secured_debt",
+        "non_residential_property_secured_debt",
+    )
     # The stratified targets are fitted on their stratum's donors only: the one
     # mortgaged owner of the two donors; the other mortgages on both; both
     # donors hold share-like wealth outside ISAs and both kinds of property.
-    assert donors == [2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2]
+    assert donors == [2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2]
     # Both recipients are owners, one of them mortgaged: the outright owner
     # holds no main-residence mortgage by rule but may hold other mortgages,
     # and mortgage_debt is the sum of the two.
@@ -966,7 +1006,7 @@ def test_was_imputer_uses_checkpointed_chain_segments(
     assert {record.weight_kind for record in result.fit_weight_records} == {"explicit"}
     # One independent RNG root per segment, derived from the declared seed.
     assert seeds == list(module.was_wealth_segment_seeds(0))
-    assert len(set(seeds)) == module.UK_WAS_CHAIN_SEGMENTS == 11
+    assert len(set(seeds)) == module.UK_WAS_CHAIN_SEGMENTS == 12
     assert result.segment_seeds == tuple(seeds)
 
 
@@ -1076,6 +1116,21 @@ def test_chain_declaration_drift_is_refused() -> None:
     module._assert_chain_declaration(
         stage_with(derive, _materialize_operation(), _chain_operation())
     )
+    # The buy-to-let split declared on another total, or not at all
+    # (microcosm#1521).
+    for drifted in ({"of": "non_residential_property_value"}, None):
+        operation = _chain_operation()
+        if drifted is None:
+            operation.pop("buy_to_let_split")
+        else:
+            operation["buy_to_let_split"] = {
+                **operation["buy_to_let_split"],
+                **drifted,
+            }
+        with pytest.raises(ValueError, match="appended draws drifted"):
+            module._assert_chain_declaration(
+                stage_with(_materialize_operation(), operation)
+            )
 
 
 def test_private_pension_wealth_split_preserves_the_old_corporate_wealth_identity() -> (
@@ -1115,9 +1170,10 @@ def test_segment_seeds_are_distinct_and_deterministic() -> None:
 
     # Golden pin: the production roots for the declared stage seed 0. Moving
     # them is a spec-visible RNG change, never an accident. The first four are
-    # the roots the four-segment chain used before microcosm#1063, and the
-    # first eight the roots of the chain before its appended draws
-    # (microcosm#1095).
+    # the roots the four-segment chain used before microcosm#1063, the first
+    # eight the roots of the chain before its appended draws (microcosm#1095),
+    # and the first eleven the roots before the buy-to-let draw
+    # (microcosm#1521).
     assert seeds == (
         3757552657,
         673228719,
@@ -1130,9 +1186,10 @@ def test_segment_seeds_are_distinct_and_deterministic() -> None:
         3031610183,
         2976135721,
         556745865,
+        4118645239,
     )
-    assert len(seeds) == 11
-    assert len(set(seeds)) == 11
+    assert len(seeds) == 12
+    assert len(set(seeds)) == 12
     assert seeds[:3] == module.was_wealth_segment_seeds(0, segments=3)
     assert seeds == module.was_wealth_segment_seeds(0)
     assert seeds != module.was_wealth_segment_seeds(1)
@@ -1250,9 +1307,20 @@ def test_real_chain_holds_the_tenure_rules_and_the_identities() -> None:
         for column in clipped.receipt.evidence()["columns"].values()
     )
     written, _ = write_share_split_and_secured_debt(clipped.clipped)
+    written, buy_to_let_rows = write_buy_to_let_split(
+        written, drawn=draws[UK_WAS_BUY_TO_LET_OF_COLUMN].to_numpy() > 0.0
+    )
     assert set(wealth_identity_violations(written).values()) == {0}
+    assert buy_to_let_rows == {"buy_to_let_undrawn_fraction_rows": 0}
     assert (written["directly_held_shares"] > 0.0).any()
     assert (written["unit_and_investment_trusts"] > 0.0).any()
+    # The fixture donors hold their other residential property either as
+    # other houses or as buy-to-let, and the draw keeps both kinds of holder
+    # (microcosm#1521).
+    holders = written[UK_WAS_BUY_TO_LET_OF_COLUMN] > 0.0
+    part = written.loc[holders, UK_WAS_BUY_TO_LET_COLUMN]
+    assert (part > 0.0).any()
+    assert (part < written.loc[holders, UK_WAS_BUY_TO_LET_OF_COLUMN]).any()
     assert set(fired) == {
         "property_wealth_capped_rows",
         "corporate_wealth_capped_rows",
@@ -1358,6 +1426,53 @@ def test_split_and_secured_debt_are_written_on_the_final_totals() -> None:
     identities = wealth_identity_violations(broken.assign(**totals))
     assert identities["share_split_violation_rows"] == 1
     assert identities["secured_debt_violation_rows"] == 1
+
+
+def test_buy_to_let_part_is_written_on_the_final_total() -> None:
+    """microcosm#1521: the part is the drawn fraction of the final other
+    residential property, so it lies between zero and that total."""
+
+    draws = pd.DataFrame(
+        {
+            # The second row's total was lowered after the draw; the third
+            # holds a total the chain drew none for (a lifted zero); the
+            # fourth holds none; the fifth's fraction is out of range.
+            UK_WAS_BUY_TO_LET_OF_COLUMN: [1000.0, 400.0, 250.0, 0.0, 600.0],
+            UK_WAS_BUY_TO_LET_FRACTION_COLUMN: [0.25, 1.0, 0.0, 0.0, 1.5],
+        }
+    )
+    drawn = np.array([True, True, False, False, True])
+
+    written, rows = write_buy_to_let_split(draws, drawn=drawn)
+
+    assert written[UK_WAS_BUY_TO_LET_COLUMN].tolist() == [
+        250.0,
+        400.0,
+        UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION * 250.0,
+        0.0,
+        600.0,
+    ]
+    assert rows == {"buy_to_let_undrawn_fraction_rows": 1}
+    with pytest.raises(ValueError, match="every household once"):
+        write_buy_to_let_split(draws, drawn=drawn[:2])
+    # The identity reads the part against its total, on the stage's columns.
+    totals = dict.fromkeys(
+        (
+            *UK_WAS_DERIVED_TOTALS,
+            *(c for parts in UK_WAS_DERIVED_TOTALS.values() for c in parts),
+            "net_financial_wealth",
+            *UK_WAS_NET_FINANCIAL_LIABILITIES,
+        ),
+        0.0,
+    )
+    totals.pop(UK_WAS_BUY_TO_LET_OF_COLUMN)
+    identities = wealth_identity_violations(written.assign(**totals))
+    assert identities["buy_to_let_violation_rows"] == 0
+    broken = written.copy()
+    broken.loc[0, UK_WAS_BUY_TO_LET_COLUMN] = 1000.5
+    broken.loc[3, UK_WAS_BUY_TO_LET_COLUMN] = -1.0
+    identities = wealth_identity_violations(broken.assign(**totals))
+    assert identities["buy_to_let_violation_rows"] == 2
 
 
 def test_total_cap_takes_the_excess_from_the_remainder_first() -> None:
@@ -1495,8 +1610,8 @@ def test_segments_one_and_two_draw_bit_for_bit_with_a_localiser() -> None:
 def test_every_segment_from_three_on_conditions_on_the_localised_home(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Segments 3 to 11 read the localiser's main residence: segment 3 and
-    segments 6 to 11 as a predictor, segments 4 and 5 through the property
+    """Segments 3 to 12 read the localiser's main residence: segment 3 and
+    segments 6 to 12 as a predictor, segments 4 and 5 through the property
     total, which sums it."""
 
     import microcosm.build.uk_runtime.was_wealth as module
@@ -1560,14 +1675,14 @@ def test_every_segment_from_three_on_conditions_on_the_localised_home(
     ]
     assert segment_three["main_residence_value"].tolist() == [200.0, 200.0]
     assert "main_residence_value" not in seen[("main_residence_value",)]
-    # Segment 3 and segments 6 to 11 read the main residence (the mortgage
+    # Segment 3 and segments 6 to 12 read the main residence (the mortgage
     # segments the mortgaged stratum's one row), each the localised value.
     reading = {
         targets: predictors
         for targets, predictors in seen.items()
         if "main_residence_value" in predictors
     }
-    assert len(reading) == 7, sorted(reading)
+    assert len(reading) == 8, sorted(reading)
     for targets, predictors in reading.items():
         assert set(predictors["main_residence_value"].tolist()) == {200.0}, targets
     # Every drawn component is 100 and the localiser doubled the home, so the
