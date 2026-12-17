@@ -17412,6 +17412,7 @@ def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
                 "--release-id",
                 "populace-us-2024-base-h5-pool-fixture",
                 "--no-staging",
+                *_export_mass_record_argv(tmp_path),
             ]
         )
 
