@@ -67,8 +67,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # copying every table move the attested us_runtime modules' bytes again.
     # microcosm#2040's positive_probability in microcosm.fit.qrf moves it
     # again through the module's attested bytes; no draw changes.
+    # microcosm#1712 part B's SNAP state stage moves it again through the
+    # seed protocol; without its three new arguments no draw changes.
     assert first.spec_sha256 == (
-        '081dde80430c24a216413e8582d2e834cc0f42ee74b9a957e4923e0e11f8ebaf'
+        'a56cc22d8354b636f1e30e5b964c05c6e2051e5c7dcd9e56f3febf84cf387263'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

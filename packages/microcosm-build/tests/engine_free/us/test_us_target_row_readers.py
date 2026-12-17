@@ -527,6 +527,7 @@ def test_legacy_aca_draw_root_soft_link(monkeypatch, tmp_path, population):
         "datatype",
         "dangling_root_link",
         "open_error",
+        "read_error",
         "wrong_length",
     ],
 )
@@ -538,7 +539,7 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
     name = "aca_take_up_draw"
     with h5py.File(path, "a") as h5:
         group = h5[name]
-        if draw != "open_error":
+        if draw not in ("open_error", "read_error"):
             group.move("2024", "2023")
         if draw == "matrix":
             group["2024"] = np.zeros((frame.n("tax_unit"), 1))
@@ -564,6 +565,15 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
             return getitem(h5, key)
 
         monkeypatch.setattr(h5py.File, "__getitem__", open_root)
+    elif draw == "read_error":
+        getitem = h5py.Dataset.__getitem__
+
+        def read_dataset(dataset, key):
+            if dataset.name == "/aca_take_up_draw/2024":
+                raise OSError("cannot read draw values")
+            return getitem(dataset, key)
+
+        monkeypatch.setattr(h5py.Dataset, "__getitem__", read_dataset)
 
     if population == "filers":
         if draw == "other_year":
@@ -600,6 +610,8 @@ def test_legacy_aca_draw_missing_or_unreadable(monkeypatch, tmp_path, population
             assert "not a dataset or group" in skipped["reason"]
         elif draw == "open_error":
             assert skipped["reason"] == "cannot open draw object"
+        elif draw == "read_error":
+            assert skipped["reason"] == "cannot read draw values"
         elif draw == "wrong_length":
             expected = frame.n("tax_unit")
             assert f"expects {expected} rows, found {expected + 1}" in skipped["reason"]
@@ -777,7 +789,9 @@ def test_fiscal_soi_population(monkeypatch, tmp_path, capsys, legacy):
     assert json.loads(capsys.readouterr().out) == summary
 
 
-def _ctc_audit(monkeypatch, population):
+def _ctc_audit(
+    monkeypatch, population, *, targets=(("ctc_amount", 0), ("ctc_claims", 1))
+):
     audit = _load_tool("audit_us_ctc_line19_proxies")
     frame = _nested_frame()
     ids = frame.table("tax_unit").tax_unit_id.to_numpy()
@@ -808,19 +822,20 @@ def _ctc_audit(monkeypatch, population):
             )
         ),
     )
+    facts = [
+        {
+            "source": {"source_name": "irs_soi"},
+            "geography": {"level": "country"},
+            "layout": {"groupby_value_id": "all", "measure_id": measure},
+            "lineage": {"source_record_id": f"national-{measure}"},
+            "value": value,
+        }
+        for measure, value in targets
+    ]
     monkeypatch.setattr(
         audit,
-        "_target_rows",
-        lambda path: [
-            dict(
-                group="all",
-                measure_id=measure,
-                target=target,
-                agi_lower=0,
-                agi_upper=1000,
-            )
-            for measure, target in (("ctc_amount", 0), ("ctc_claims", 1))
-        ],
+        "load_ledger_consumer_artifact",
+        lambda path: SimpleNamespace(facts=facts),
     )
     return audit, ctc
 
@@ -843,6 +858,44 @@ def test_ctc_audit_preserves_previous_outputs_on_nonfinite_estimate(
         audit.audit(*args)
     assert [path.read_bytes() for path in outputs] == before
     assert "national[0].estimate" in str(error.value)
+
+
+def test_ctc_audit_rejects_nonfinite_component_for_claims_only(monkeypatch, tmp_path):
+    audit, ctc = _ctc_audit(monkeypatch, "filers", targets=(("ctc_claims", 1),))
+    # NaN > 0 is false, so the claims estimate stays finite.
+    ctc[ctc == 25] = np.nan
+    with pytest.raises(ValueError, match=r"component_totals\[\d+\]\.weighted_amount"):
+        audit.audit(tmp_path / "base.h5", tmp_path / "facts", tmp_path)
+
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_ctc_audit_unencodable_id_leaves_outputs_untouched(
+    monkeypatch, tmp_path, previous
+):
+    import pandas as pd
+
+    audit, _ = _ctc_audit(monkeypatch, "filers")
+    out = tmp_path / "audit"
+    args = (tmp_path / "base.h5", tmp_path / "facts", out)
+    if previous:
+        audit.audit(*args)
+    before = {path.name: path.read_bytes() for path in out.glob("*")}
+    # Fail on the second target, after the first would have reached disk.
+    facts = audit.load_ledger_consumer_artifact(args[1]).facts
+    facts[1]["lineage"]["source_record_id"] = "bad-\ud800"
+    # Arrow strings would reject the surrogate when building the DataFrame,
+    # before CSV serialization gets a chance to touch either file.
+    with pd.option_context("mode.string_storage", "python"):
+        with pytest.raises(UnicodeEncodeError):
+            audit.audit(*args)
+    assert {path.name: path.read_bytes() for path in out.glob("*")} == before
+
+
+@pytest.mark.parametrize("value", [None, "invalid", np.nan])
+def test_ctc_audit_rejects_invalid_national_target(monkeypatch, tmp_path, value):
+    audit, _ = _ctc_audit(monkeypatch, "filers", targets=(("ctc_amount", value),))
+    with pytest.raises(ValueError, match="national-ctc_amount"):
+        audit.audit(tmp_path / "base.h5", tmp_path / "facts", tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -873,6 +926,11 @@ def test_ctc_audit_soi_population(
     full_ctc = [row for row in summary["national"] if row["proxy"] == "full_ctc"]
     assert [row["estimate"] for row in full_ctc] == [total, count]
     assert [row["relative_error"] for row in full_ctc] == [None, count - 1]
+    [component] = [
+        row for row in summary["component_totals"] if row["variable"] == "ctc"
+    ]
+    assert component["weighted_amount"] == total
+    assert component["weighted_positive_count"] == count
     assert summary["soi_population"] == population
     captured = capsys.readouterr()
     assert json.loads(captured.out, parse_constant=pytest.fail) == {

@@ -491,8 +491,13 @@ EXPECTED_HASHES = {
     # microcosm#2040's positive_probability on the fitted regime-gated QRF in
     # microcosm.fit.qrf, the gate probability its sign draw uses, which the UK
     # TV licence level reads, moves both again; no draw changes.
-    "seed_map": '01c02f99f3bf3d9a5c116db5addb054c7b1d5e9127acc89d8ffd9dc1b4db2b80',
-    "seed_protocol": '3d0b7d07fcde825d28bbf07d42fcefcbdcc9f8127ab32920b1c320b64718b5d1',
+    # microcosm#1712 part B's supplied anchor, draw keys and rates for units
+    # outside the domain in the SNAP state stage move both again through its
+    # attested bytes; without them no draw changes.
+    # microcosm#1248's PUF donor aging moves all three again: its spec step
+    # changes the source manifest, and the protocol's attested modules change.
+    "seed_map": '2ed3f7717e750fcae95fb2b1169f0b5b1cbf2c7997046c3c2147bfbdd68c059a',
+    "seed_protocol": 'ee27851e56d61d67b0abfde0d3592a73419bb57d5b124bd16193c5d4ed48b606',
     "source_manifest": 'd833f4a8b493e07227b213df48fba171aafdf5dc7b23a4d1df64d066a1a7912c',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

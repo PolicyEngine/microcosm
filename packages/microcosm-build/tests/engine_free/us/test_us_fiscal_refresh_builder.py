@@ -14491,16 +14491,17 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
 def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch,
 ) -> None:
-    """SOI's income tax after credits binds Form 1040 line 22, not income_tax.
+    """A06500 and N06500 use Form 1040 line 22 for the selected population.
 
     Each tax unit contributes ``income_tax_before_credits`` less
     ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
-    dollars: unit 10's $3,000.40 counts as $3,000, and unit 20's credits
-    exceed its tax, so it adds no tax and no return. The engine's ``income_tax``,
-    which also subtracts the refundable credits and adds the net investment
-    income tax, moves nothing: on these units it would give 281,400 weighted
-    dollars and 3 weighted returns. The compiled rows go in as the registry
-    writes them.
+    dollars. Nonfiler 10's $3,000.40 counts as $3,000 only when scoring all
+    units. Filer 20 shares the household with unit 10, but its credits
+    exceed its tax, so it adds no tax and no return. Filer 30 alone gives
+    $270,000 and 3 weighted returns. Including unit 10 adds $6,000 and 2
+    returns for a total of $276,000 and 5 returns. The engine's ``income_tax``,
+    which also subtracts refundable credits and adds net investment income
+    tax, would give $281,400 and 3 returns in either population.
     """
 
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
@@ -14620,7 +14621,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
                 **tax_unit_arrays,
                 "taxable_income": np.asarray([0.0, 0.0, 0.0]),
                 "adjusted_gross_income": np.asarray([60_000.0, 30_000.0, 400_000.0]),
-                "files_return_for_aca_ptc": np.ones(3, dtype=bool),
+                "files_return_for_aca_ptc": np.asarray([False, True, True]),
                 "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
                 "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
             }
@@ -14641,19 +14642,27 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
 
-    target_frame, target_rows, registry, compilation = (
-        builder._materialize_target_frame_and_rows(frame, (amount, returns))
-    )
-
-    household = _household_with_target_rows(target_frame, target_rows)
-    assert np.array_equal(household[amount.measure], np.asarray([3_000.0, 90_000.0]))
-    assert np.array_equal(household[returns.measure], np.asarray([1.0, 1.0]))
-    assert len(registry) == 2
-    assert compilation["dropped_target_names"] == []
-
     household_weights = np.asarray([2.0, 3.0])
-    for spec, built_total in ((amount, 276_000.0), (returns, 5.0)):
-        assert np.dot(household_weights, household[spec.measure]) == built_total
+    for population, first_amount, first_count in (
+        ("filers", 0, 0),
+        ("all-tax-units", 3_000, 1),
+    ):
+        target_frame, target_rows, registry, compilation = (
+            builder._materialize_target_frame_and_rows(
+                frame, (amount, returns), soi_population=population
+            )
+        )
+        assert len(registry) == 2
+        assert compilation["dropped_target_names"] == []
+        household = _household_with_target_rows(target_frame, target_rows)
+        assert np.array_equal(household[amount.measure], [first_amount, 90_000])
+        assert np.array_equal(household[returns.measure], [first_count, 1])
+        assert np.dot(household_weights, household[amount.measure]) == (
+            2 * first_amount + 3 * 90_000
+        )
+        assert np.dot(household_weights, household[returns.measure]) == (
+            2 * first_count + 3
+        )
 
 
 @pytest.mark.parametrize("restatement", ["none", "agreeing", "disagreeing"])

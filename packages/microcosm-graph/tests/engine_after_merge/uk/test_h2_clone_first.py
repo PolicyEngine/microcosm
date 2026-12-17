@@ -234,9 +234,11 @@ from microcosm.frame import Frame
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
 from microcosm.graph import ContentStore, compile_graph, run_graph
 from test_support.microcosm_graph.acceptance_h_parity import UK_SPINE_PARITY, _require
+from tools.graph_uk_spine_fixture import H2_SUITE_CLONES
 
-#: The clone count held to the fixture's one clone.
-_CLONES = 4
+#: The clone count held to the fixture's one clone. The fixture tool sizes the
+#: purchase targets to every clone at it (microcosm#1815).
+_CLONES = H2_SUITE_CLONES
 G1 = GEOGRAPHIC_EXPAND_STAGE_NAME
 G1B = GEOGRAPHIC_IDENTITY_STAGE_NAME
 SPI = UK_SPI_SUPPORT_STAGE_NAME
@@ -486,11 +488,6 @@ _POOLS_THE_CLONES: Mapping[str, str] = {
         "to Table 7's shares and walks the gainers in gain order; it also "
         "reads the residential arms' weights"
     ),
-    "salary_sacrifice": (
-        "converts adults at one rate that meets the headcount target, cuts "
-        "the bonus pay cells at weighted quantiles of every clone's donors, "
-        "and walks candidates in keyed order to the OBR base"
-    ),
     "carers_allowance_take_up": (
         "places each take-up stratum's records in one balanced order, so "
         "that the contract rate's share of the stratum's weight claims"
@@ -504,10 +501,11 @@ _POOLS_THE_CLONES: Mapping[str, str] = {
         "after a draw from the frame's own donors"
     ),
 }
-#: Seven more stages pool the clones by design, for the same reasons, and the
+#: Eight more stages pool the clones by design, for the same reasons, and the
 #: fixture's households do not show it (private_rent re-draws no rent on it,
 #: for one). On a larger fixture a stage of this list would differ after its
-#: node; it then moves to :data:`_POOLS_THE_CLONES`.
+#: node; it then moves to :data:`_POOLS_THE_CLONES`. A listed stage that the
+#: fixture's households stop showing moves here, as salary_sacrifice did.
 _POOLS_THE_CLONES_UNSEEN_HERE: Mapping[str, str] = {
     "private_rent": (
         "ranks each renter in the weighted distribution of FRS rents of its "
@@ -532,6 +530,11 @@ _POOLS_THE_CLONES_UNSEEN_HERE: Mapping[str, str] = {
     "cgt_support_split": (
         "walks households by wealth to the published support mass of each "
         "income band, and puts the exact-total remainder on one household"
+    ),
+    "salary_sacrifice": (
+        "converts adults at one rate that meets the headcount target, cuts "
+        "the bonus pay cells at weighted quantiles of every clone's donors, "
+        "and walks candidates in keyed order to the OBR base"
     ),
     "private_school_attendance": (
         "ranks every person's household net income over the whole frame "

@@ -619,7 +619,10 @@ shares sit beside USDA's estimates in its 2026 proposed rule on categorical
 eligibility (91 FR 72454, at 72457 and 72459): 5.4% of participating
 households above an income limit and 11.5% above the resource limit alone. It
 is held out the same way: no calibration row, no take-up input, no release
-refusal.
+refusal. The ACS local release's QA stage writes the same report over every
+row of the local file and for each spine apart (`by_spine`), and beside it
+`us_snap_state_fit.json`, the calibration's state SNAP rows, target against
+fitted (microcosm#1712).
 It also writes `us_population_structure_holdout.json` from the written H5
 alone (no engine): marital status of people 65+ by sex (ACS 2024 B12002),
 people 65+ living alone (ACS 2024 B09021), people receiving Social Security in
@@ -793,6 +796,9 @@ can replay it. See
 The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
+Its materialize also reads the donor's `us_snap_state_take_up.json`
+(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
+stage, so materialize runs locally.
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;

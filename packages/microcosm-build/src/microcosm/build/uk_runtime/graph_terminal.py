@@ -1504,6 +1504,7 @@ class UKFullHoldoutKernel(KernelBase):
             local_rowwise,
             local_target_census,
             local_targets,
+            loss_families,
             national_doctrine,
             off_surface_cells,
             scotland_brma_la_overlap,
@@ -1546,8 +1547,10 @@ class UKFullHoldoutKernel(KernelBase):
                         national_doctrine,
                         target_weights,
                         # The shared rules that compute the weights the
-                        # holdout re-applies (microcosm#1729).
+                        # holdout re-applies (microcosm#1729), and the UK
+                        # loss families they read.
                         calibrate_target_loss_rules,
+                        loss_families,
                         full_problem,
                         ledger_targets,
                         local_targets,

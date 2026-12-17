@@ -53,7 +53,7 @@ def _good_candidate(tmp_path: Path) -> Path:
             "skip_holdout": False,
             "doctrine": {
                 "max_weight_ratio": 10.0,
-                "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+                "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
                 "solve_epochs": 2000,
                 "clone_count": 5,
                 "frs_vintages": ["2022_23", "2023_24", "2024_25"],
