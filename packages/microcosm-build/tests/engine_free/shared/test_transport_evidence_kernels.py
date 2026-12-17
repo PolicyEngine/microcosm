@@ -282,6 +282,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#2158: us_runtime.worker_identity reads the QRF thread
+        # counts from the shared module the resource plan reads them from.
+        "microcosm.build.qrf_thread_controls",
     ]
 )
 BATTERY = "toy.gates.terminal"
