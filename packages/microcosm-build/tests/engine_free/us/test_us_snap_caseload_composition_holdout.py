@@ -15,9 +15,11 @@ Invariants:
 * A share with no weight behind it is null, never zero or a failed gate.
 * The USDA shares are validation only: no ledger mapping binds a federal test,
   the pinned Chronicle feed carries no caseload-composition record set, and
-  only the release tool imports the holdout.
+  only the two release tools import the holdout, the ACS local release in its
+  QA stage alone.
 """
 
+import ast
 import json
 import math
 import re
@@ -800,8 +802,190 @@ def test_pinned_chronicle_feed_carries_no_caseload_composition_rows():
         assert "federal_limit" not in text and "resource" not in text, pair
 
 
-def test_only_the_release_tool_imports_the_holdout():
-    """No calibration, take-up, registry or gate module can read the shares."""
+_HOLDOUT_MODULE = "microcosm.build.us_runtime.snap_caseload_composition_holdout"
+_HOLDOUT_PACKAGE, _, _HOLDOUT_NAME = _HOLDOUT_MODULE.rpartition(".")
+
+
+def _is_qa_definition(name: str) -> bool:
+    """A name of the ACS local release's QA stage: ``do_qa``, a ``_qa_``
+    helper, or a ``QA_`` or ``_QA_`` constant."""
+    return name == "do_qa" or name.startswith(("_qa_", "_QA_", "QA_"))
+
+
+def _defined_names(node: ast.stmt) -> list[str]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.Assign):
+        return [target.id for target in node.targets if isinstance(target, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target.id]
+    return []
+
+
+def _dotted(node: ast.AST) -> str | None:
+    """``a.b.c`` for an attribute chain on a name, else ``None``."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else None
+
+
+def _names_the_holdout(text: str) -> bool:
+    return text in (_HOLDOUT_MODULE, _HOLDOUT_NAME) or text.startswith(
+        f"{_HOLDOUT_MODULE}."
+    )
+
+
+def _above_the_holdout(path: str) -> bool:
+    """A package the holdout's module is in."""
+    return _HOLDOUT_MODULE.startswith(f"{path}.")
+
+
+def _placed(tail: str) -> str | None:
+    """A relative import's dotted tail, placed in the holdout's path at the
+    part its first part names, since the guard reads source alone; ``None``
+    when no part of that path starts it."""
+    parts = _HOLDOUT_MODULE.split(".")
+    head = tail.partition(".")[0]
+    if head not in parts:
+        return None
+    return ".".join([*parts[: parts.index(head)], tail])
+
+
+def _import_targets(node: ast.AST) -> list[tuple[str, str | None]]:
+    """``(name, path)`` for each name an import binds, ``path`` being the
+    dotted path of what it names; ``name`` is ``*`` for a star import, whose
+    path is its module's. A relative import's path is placed by
+    :func:`_placed`, and is ``None`` when it cannot be."""
+    if isinstance(node, ast.Import):
+        targets = []
+        for alias in node.names:
+            if alias.asname:
+                targets.append((alias.asname, alias.name))
+            else:
+                top = alias.name.partition(".")[0]
+                targets.append((top, top))
+        return targets
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    targets = []
+    for alias in node.names:
+        star = alias.name == "*"
+        tail = ".".join(
+            part for part in (node.module, None if star else alias.name) if part
+        )
+        path = (_placed(tail) if tail else None) if node.level else tail
+        targets.append(("*" if star else alias.asname or alias.name, path))
+    return targets
+
+
+def _imports_holdout(node: ast.AST) -> bool:
+    """An import of the holdout or of a name in it, in any form but a star."""
+    if isinstance(node, ast.Import):
+        return any(_names_the_holdout(alias.name) for alias in node.names)
+    return any(
+        name != "*" and path is not None and _names_the_holdout(path)
+        for name, path in _import_targets(node)
+    )
+
+
+def _star_reaches_holdout(node: ast.AST) -> bool:
+    """A star import from the holdout or from a package it is in, which could
+    bind any name, the holdout's included."""
+    return any(
+        name == "*"
+        and path is not None
+        and (_names_the_holdout(path) or _above_the_holdout(path))
+        for name, path in _import_targets(node)
+    )
+
+
+def _holdout_reads_outside_qa(source: str) -> list[str]:
+    """Each top-level statement of ``source``, other than its import of the
+    holdout, that reaches the holdout and does not define a QA name
+    (:func:`_is_qa_definition`).
+
+    A statement reaches it by importing it in any form (from the module, from
+    its package, a dotted or a relative import, a star import from it or a
+    package it is in), naming the module in a string (as
+    ``importlib.import_module`` takes it), using a name imported from it or
+    an attribute chain through it, also from a name bound to a package it is
+    in, or using a QA helper whose own definition reaches it. ``do_qa``, the
+    stage the command line runs, is no helper. A star import counts where it
+    stands, since any name may come from it.
+    """
+    tree = ast.parse(source)
+    imported = {
+        name
+        for node in tree.body
+        for name, path in _import_targets(node)
+        if name != "*" and path is not None and _names_the_holdout(path)
+    }
+    # Names bound anywhere to a package the holdout is in: an attribute chain
+    # on one reaches the holdout through that package.
+    above = {
+        name: path
+        for node in ast.walk(tree)
+        for name, path in _import_targets(node)
+        if name != "*" and path is not None and _above_the_holdout(path)
+    }
+
+    def reads(node: ast.AST, helpers: set[str]) -> set[str]:
+        found: set[str] = set()
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and child.id in imported | helpers:
+                found.add(child.id)
+            elif isinstance(child, ast.Attribute):
+                dotted = _dotted(child)
+                if dotted is not None:
+                    head, dot, rest = dotted.partition(".")
+                    if _names_the_holdout(above.get(head, head) + dot + rest):
+                        found.add(_HOLDOUT_MODULE)
+            elif isinstance(child, ast.Constant) and isinstance(child.value, str):
+                if _names_the_holdout(child.value):
+                    found.add(_HOLDOUT_MODULE)
+            elif _star_reaches_holdout(child):
+                found.add("import *")
+            elif _imports_holdout(child):
+                found.add(_HOLDOUT_MODULE)
+        return found
+
+    definitions = {
+        name: node
+        for node in tree.body
+        for name in _defined_names(node)
+        if name != "do_qa" and _is_qa_definition(name)
+    }
+    helpers: set[str] = set()
+    while True:
+        more = {
+            name
+            for name, node in definitions.items()
+            if name not in helpers and reads(node, helpers)
+        }
+        if not more:
+            break
+        helpers |= more
+    outside = []
+    for node in tree.body:
+        if _imports_holdout(node):
+            continue
+        names = _defined_names(node)
+        found = sorted(reads(node, helpers))
+        if found and not (names and all(map(_is_qa_definition, names))):
+            outside.append(f"{names or type(node).__name__}: {found}")
+    return outside
+
+
+def test_only_the_release_tools_import_the_holdout():
+    """No calibration, take-up, registry or gate module can read the shares.
+
+    The two release tools read the report from a calibrated file: the
+    national in its post-export stage, the ACS local release in its QA stage
+    (microcosm#1712). The local release's file also holds its calibration, so
+    only its QA code may use the holdout's names.
+    """
     root = paths_for("microcosm-build").repository
     pattern = re.compile(
         r"snap_caseload_composition_holdout"
@@ -816,4 +1000,98 @@ def test_only_the_release_tool_imports_the_holdout():
         and path.name != module
         and pattern.search(path.read_text(encoding="utf-8"))
     )
-    assert readers == ["tools/build_us_fiscal_refresh_release.py"]
+    assert readers == [
+        "tools/build_us_acs_local_release.py",
+        "tools/build_us_fiscal_refresh_release.py",
+    ]
+    local_release = root / "tools/build_us_acs_local_release.py"
+    assert _holdout_reads_outside_qa(local_release.read_text(encoding="utf-8")) == []
+
+
+def test_the_qa_guard_names_a_read_outside_qa():
+    source = f"""
+from {_HOLDOUT_MODULE} import SNAP_SATURATION_THRESHOLD as THRESHOLD
+_QA_LIMIT = THRESHOLD
+def _qa_report():
+    return THRESHOLD
+def do_calibrate():
+    return THRESHOLD
+def do_finalize():
+    from {_HOLDOUT_MODULE} import snap_caseload_composition_holdout_payload
+    return snap_caseload_composition_holdout_payload
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "['do_calibrate']: ['THRESHOLD']",
+        f"['do_finalize']: ['{_HOLDOUT_MODULE}']",
+    ]
+
+
+def test_the_qa_guard_names_reads_through_other_forms():
+    """An import through the package, a dotted import, the module named in a
+    string and a QA helper used outside QA all reach the holdout; the command
+    line's call of ``do_qa`` does not."""
+    source = f"""
+import importlib
+import {_HOLDOUT_MODULE}
+from {_HOLDOUT_PACKAGE} import {_HOLDOUT_NAME} as holdout
+def _qa_shares():
+    return holdout.SNAP_SATURATION_THRESHOLD
+_QA_SHARES = _qa_shares
+def do_qa():
+    return _QA_SHARES()
+def main():
+    return do_qa()
+def do_calibrate():
+    return holdout.SNAP_SATURATION_THRESHOLD
+def do_materialize():
+    return {_HOLDOUT_MODULE}.SNAP_SATURATION_THRESHOLD
+def do_export():
+    return importlib.import_module("{_HOLDOUT_MODULE}")
+def do_finalize():
+    return _QA_SHARES()
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "['do_calibrate']: ['holdout']",
+        f"['do_materialize']: ['{_HOLDOUT_MODULE}']",
+        f"['do_export']: ['{_HOLDOUT_MODULE}']",
+        "['do_finalize']: ['_QA_SHARES']",
+    ]
+
+
+def test_the_qa_guard_names_reads_through_packages_relative_and_star_imports():
+    """A name bound to a package the holdout is in reaches it through an
+    attribute chain, however the package was imported; a relative import
+    reaches it as an absolute one does; and a star import from it or from a
+    package it is in could bind any name, so it counts where it stands. A
+    chain from such a package to another module reads nothing."""
+    source = f"""
+from microcosm.build import us_runtime
+import microcosm.build.us_runtime as runtime
+from microcosm import build
+from {_HOLDOUT_PACKAGE} import *
+from .{_HOLDOUT_NAME} import SNAP_SATURATION_THRESHOLD as LIMIT
+from .. import us_runtime as nearby
+def do_calibrate():
+    return us_runtime.{_HOLDOUT_NAME}.SNAP_SATURATION_THRESHOLD
+def do_materialize():
+    return runtime.{_HOLDOUT_NAME}.SNAP_SATURATION_THRESHOLD
+def do_export():
+    return build.us_runtime.{_HOLDOUT_NAME}
+def do_finalize():
+    return LIMIT
+def do_stage():
+    from . import {_HOLDOUT_NAME}
+    return nearby.{_HOLDOUT_NAME}
+def do_weights():
+    return us_runtime.target_loss_weights, runtime.fiscal_targets
+def _qa_report():
+    return us_runtime.{_HOLDOUT_NAME}
+"""
+    assert _holdout_reads_outside_qa(source) == [
+        "ImportFrom: ['import *']",
+        f"['do_calibrate']: ['{_HOLDOUT_MODULE}']",
+        f"['do_materialize']: ['{_HOLDOUT_MODULE}']",
+        f"['do_export']: ['{_HOLDOUT_MODULE}']",
+        "['do_finalize']: ['LIMIT']",
+        f"['do_stage']: ['{_HOLDOUT_MODULE}']",
+    ]

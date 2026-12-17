@@ -334,6 +334,13 @@ def _install_stand_ins(
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded ACS SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_resample_like_materialize",
@@ -417,6 +424,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
     frame = module._resample_like_materialize(frame, identity)
     frame = module._with_recorded_ssi_medicaid_take_up(frame, None, None)
     frame = module._with_recorded_aca_take_up(frame, None, None)
+    frame = module._with_recorded_snap_take_up(frame, None, None)
     frame = module.county_surface.apply_recorded_support(
         frame, identity, args.checkpoint_dir
     )
