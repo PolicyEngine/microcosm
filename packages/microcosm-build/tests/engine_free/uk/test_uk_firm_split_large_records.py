@@ -253,25 +253,45 @@ def test_the_guard_stops(changes) -> None:
 
 @pytest.mark.parametrize(
     "changes",
-    [{"headcount_turnover_pairing": False}, {"tax_totals_dir": FIXTURES}],
+    [{"headcount_turnover_pairing": False}, {"tax_totals_dir": "missing"}],
 )
 def test_the_build_stops_before_reading_anything(
     tmp_path, monkeypatch, changes
 ) -> None:
+    """Every input folder named here does not exist: no call with the H1
+    flag on names a real input."""
+
     def refuse(*args, **kwargs):
         raise AssertionError("the build read its inputs")
 
     monkeypatch.setattr(firm_build, "read_uk_firm_source_data", refuse)
     monkeypatch.setattr(firm_build, "split_uk_firm_large_records", refuse)
-    kwargs = {**_recipe(), UK_FIRM_SPLIT_FLAG: True, **changes}
+    missing = tmp_path / "missing"
+    recipe = {
+        name: missing / name if isinstance(value, Path) else value
+        for name, value in _recipe().items()
+    }
+    changes = {
+        name: missing / name if value == "missing" else value
+        for name, value in changes.items()
+    }
+    kwargs = {**recipe, UK_FIRM_SPLIT_FLAG: True, **changes}
+    rules = _Paper()
     try:
-        _build(tmp_path, "x", **kwargs)
+        build_uk_firm_dataset(
+            processed_dir=missing / "processed",
+            attributes_dir=missing / "attributes",
+            output_dir=tmp_path / "x",
+            rules=rules,
+            config=UKFirmGenerationConfig(seed=42, firm_rules=rules),
+            **kwargs,
+        )
     except UKFirmSplitStopError:
         stopped = True
     else:
         stopped = False
     assert stopped, "the build did not stop on the guard"
-    ok = not (tmp_path / "x").exists()
+    ok = not (tmp_path / "x").exists() and not missing.exists()
     assert ok, "a stopped build wrote something"
 
 
@@ -889,7 +909,8 @@ def test_a_rule_stop_is_written_and_sealed(tmp_path, monkeypatch) -> None:
 
 def _sealed(tmp_path: Path):
     code, pins, *_ = _run_stage0(tmp_path)
-    assert code == 0, "stage 0 on made-up rows did not pass"
+    ok = code == 0
+    assert ok, "stage 0 on made-up rows did not pass"
     stage0 = tmp_path / "stage0"
     return pins, stage0, sha256_file(stage0 / "expected.json")
 
@@ -1060,6 +1081,7 @@ def _peuk(tmp_path: Path, builds: Path, pins, *, tamper: bool = False) -> Path:
             "numpy": "2",
             "policyengine_core": "3",
             "interpreter": "/py",
+            "session": "one-process",
         }
         meta = {
             "reference": {**side, "table_sha256": pins[seed][0]},
@@ -1086,6 +1108,68 @@ def test_l4_maps_each_record_to_its_parent(tmp_path, tamper) -> None:
     assert ok, "the control misses on equal baselines"
     ok = (code == 0) is (not tamper)
     assert ok, "L4 does not judge the per-record identity"
+
+
+@pytest.mark.parametrize("field", ["session", "missing session"])
+def test_l4_needs_one_session(tmp_path, field) -> None:
+    pins, stage0, sha = _sealed(tmp_path)
+    builds = _made_up_builds(tmp_path, pins)
+    peuk = _peuk(tmp_path, builds, pins)
+    path = peuk / "seed43" / "meta.json"
+    meta = json.loads(path.read_text())
+    if field == "session":
+        meta["build"]["session"] = "another-process"
+    else:
+        del meta["reference"]["session"]
+    path.write_text(json.dumps(meta))
+    args = _check_args(tmp_path, stage0, sha, builds)
+    args.stage, args.peuk_dir = "full", peuk
+    try:
+        TOOL.run_check(args, pins=pins, t5ph_pin=pins[42], state=STATE)
+    except TOOL.StopError:
+        stopped = True
+    else:
+        stopped = False
+    assert stopped, "two pe-uk sides not in one session were judged"
+
+
+def test_build_and_check_refuse_code_from_elsewhere(tmp_path, monkeypatch) -> None:
+    import argparse
+
+    pins, stage0, sha = _sealed(tmp_path)
+    monkeypatch.setattr(TOOL, "imported_here", lambda: False)
+
+    def fake(**kwargs):
+        raise AssertionError("a build ran")
+
+    for run in (
+        lambda: TOOL.run_build(
+            argparse.Namespace(
+                stage0_dir=stage0,
+                sealed_sha256=sha,
+                builds_dir=tmp_path / "builds",
+                seed=42,
+                variant="h1",
+            ),
+            state=STATE,
+            build=fake,
+        ),
+        lambda: TOOL.run_check(
+            _check_args(tmp_path, stage0, sha, tmp_path / "builds"),
+            pins=pins,
+            t5ph_pin=pins[42],
+            state=STATE,
+        ),
+    ):
+        try:
+            run()
+        except TOOL.StopError:
+            refused = True
+        else:
+            refused = False
+        assert refused, "code imported from elsewhere was not refused"
+    ok = not (tmp_path / "builds").exists() and not (tmp_path / "report").exists()
+    assert ok, "a refusal wrote something"
 
 
 def test_builds_need_the_sealed_stage0_and_one_folder_each(tmp_path) -> None:

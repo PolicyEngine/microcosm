@@ -35,10 +35,10 @@ sha256, ``--sealed-sha256``), one thinned build with T10p-3's own recipe
 - ``--variant h1 --seed {42,43,44}``: T10p-3's ``step`` recipe plus
   ``split_large_records`` into ``--builds-dir/seed{n}``;
 - ``--variant off-h1 --seed 42``: T10p-3's ``step`` recipe, H1 off, into
-  ``--builds-dir/p6/seed42-h1-off`` (P6: must equal T10p-3's ``step`` byte for
+  ``--builds-dir/p6/seed42-off-h1`` (P6: must equal T10p-3's ``step`` byte for
   byte);
 - ``--variant off-both --seed 42``: T10p-3's flags-off recipe, H1 off, into
-  ``--builds-dir/p6/seed42-both-off`` (P6: must equal T5-ph's ``step`` byte
+  ``--builds-dir/p6/seed42-off-both`` (P6: must equal T5-ph's ``step`` byte
   for byte).
 
 Each build's commit, time and sha256 go to ``--builds-dir/provenance.json``.
@@ -335,7 +335,9 @@ FIRM_OUTPUTS = (
 )
 #: What ``meta.json`` records per side; the agreed fields must be equal.
 META_FIELDS = ("policyengine_uk_commit", "peuk_tree", "period", "table_sha256")
-ENVIRONMENT_FIELDS = ("python", "numpy", "policyengine_core", "interpreter")
+#: ``session``: one id per runner process (both sides run in it); the sealed
+#: L4 asks for the base run "in the same session and environment".
+ENVIRONMENT_FIELDS = ("python", "numpy", "policyengine_core", "interpreter", "session")
 AGREED_FIELDS = ("policyengine_uk_commit", "peuk_tree", "period", *ENVIRONMENT_FIELDS)
 
 
@@ -371,7 +373,15 @@ def code_state() -> dict[str, Any]:
 
 
 def imported_here() -> bool:
-    return Path(h1.__file__).resolve().is_relative_to(REPOSITORY)
+    """The rule, the build and the table contract are imported from this
+    worktree (not, say, the main checkout through the venv)."""
+
+    from microcosm.build.uk_runtime import firm_build, firm_table
+
+    return all(
+        Path(module.__file__).resolve().is_relative_to(REPOSITORY)
+        for module in (h1, firm_build, firm_table)
+    )
 
 
 def p7_code(state: dict[str, Any]) -> dict[str, Any]:
@@ -837,6 +847,8 @@ def run_build(
     state: dict[str, Any] | None = None,
     build: Callable[..., Any] = build_uk_firm_dataset,
 ) -> int:
+    if not imported_here():
+        raise StopError("microcosm.build is not imported from this repository.")
     expected = load_sealed(args.stage0_dir, args.sealed_sha256)
     state = code_state() if state is None else state
     check_blobs(state, expected)
@@ -1292,7 +1304,8 @@ def line_l4(
             per_record_miss.append(column)
         a = float(np.dot(w_build, mine.astype(np.float64)))
         b = float(np.dot(w_base, reference[column].to_numpy().astype(np.float64)))
-        if not (a == b or abs(a - b) <= L4_TOTAL_RELATIVE * max(abs(a), abs(b))):
+        # within 1e-9 of the base's total (exact where the base's is 0)
+        if not bool(_relative_ok(a, b, L4_TOTAL_RELATIVE).all()):
             total_miss.append(column)
         scale = float(
             np.abs(w_base * reference[column].to_numpy().astype(np.float64)).sum()
@@ -1403,6 +1416,8 @@ def run_check(
     t5ph_pin: tuple[str, str] = T5PH_PINS_42,
     state: dict[str, Any] | None = None,
 ) -> int:
+    if not imported_here():
+        raise StopError("microcosm.build is not imported from this repository.")
     expected = load_sealed(args.stage0_dir, args.sealed_sha256)
     state = code_state() if state is None else state
     check_blobs(state, expected)
