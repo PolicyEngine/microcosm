@@ -54,7 +54,8 @@ is assumed a charity. ONS does not name limited liability partnerships; they
 most likely sit with companies (status 1), so they are charged corporation
 tax although an LLP is transparent for tax. That is a caveat, not a drawn
 flag. `firm_table.UK_FIRM_POLICYENGINE_UK_INPUT_STATUS` records which of
-policyengine-uk's 95 firm inputs (at `b40cca0f4`) microcosm sets. The build
+policyengine-uk's 165 firm inputs (at `14babd3d8`, the draft firm stack's
+head; 95 at `b40cca0f4` before step N0) microcosm sets. The build
 receipt's `data_years` records the year each input group's source describes,
 apart from the rule period.
 
@@ -195,10 +196,11 @@ Firm tax totals record and rule doubles. Tier 2 step T2 (opt-in,
 `--tax-totals-dir`, `uk_runtime/firm_tax_doubles.py` and
 `uk_runtime/firm_tax_totals.py`, status "assumed", role "check") adds
 `uk_firm_tax_totals` to the receipt. It holds the seven firm taxes under numpy
-copies of policyengine-uk 32c8e0a37's formulas for 2024, computed in its
-stored dtypes, beside official totals copied from held fixtures. On a
-committed fixture of 282 synthetic firms evaluated by policyengine-uk, the
-copies equal it bit for bit. On thinned builds their totals, components and
+copies of policyengine-uk's formulas for 2024 (32c8e0a37 at step T2,
+14babd3d8 since step N0), computed in its stored dtypes, beside official
+totals copied from held fixtures. On a committed fixture of synthetic firms
+evaluated by policyengine-uk (282 at T2, 302 since N0), the copies equal it
+bit for bit. On thinned builds their totals, components and
 section figures equal the policyengine-uk check to 1.2e-8, so later tax
 steps can read the record without running policyengine-uk. No total is a
 target. The step runs: weights equal cell A exactly, and the firm table is
