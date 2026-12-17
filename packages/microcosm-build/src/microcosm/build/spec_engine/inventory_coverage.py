@@ -494,8 +494,8 @@ EXPECTED_HASHES = {
     # microcosm#1712 part B's supplied anchor, draw keys and rates for units
     # outside the domain in the SNAP state stage move both again through its
     # attested bytes; without them no draw changes.
-    "seed_map": "9514fbb06a2696504255fb370fa8375cb3f94b5f5834fb91251577d3e465d868",
-    "seed_protocol": "81e54773e5fb8321a8406b4960a6b57535a44b4367ed7f7beb33a02a8f22aba4",
+    "seed_map": "2cc9d57d6e3e687140aeff48ba5e057ef916d87f87db15dbbee52aa3db38ce34",
+    "seed_protocol": "74302097d71bab006f7f746c7beba13648586c705efc090e79bf9dbcea499998",
     "source_manifest": "d5170ddba0504a598eaea062ac619fc275f10de96bfe7f1156f2059d199e811c",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
