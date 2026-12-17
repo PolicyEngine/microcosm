@@ -153,11 +153,13 @@ def _group(payload: dict, name: str) -> dict:
     [
         (lambda p: p.update(schema_version=2), "schema_version must be 1"),
         (
-            lambda p: _group(p, "salt_refund")["legs"][0].update(gate=[]),
+            lambda p: _group(p, "student_loan_interest")["legs"][0].update(gate=[]),
             "no gate check",
         ),
         (
-            lambda p: _group(p, "salt_refund")["legs"][0].update(carried="cpi"),
+            lambda p: _group(p, "student_loan_interest")["legs"][0].update(
+                carried="cpi"
+            ),
             "unknown carried factor",
         ),
         (

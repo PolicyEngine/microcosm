@@ -33,10 +33,6 @@
       "factor": 1.126162419264,
       "description": "The archived generator's flat 2% a year for six years, TY2015 to TY2021 (its itemized deductions)."
     },
-    "total_social_security_per_return": {
-      "factor": 1.223392200575715,
-      "description": "The archived generator's total Social Security benefits per return growth, TY2015 to TY2021."
-    },
     "not_aged": {
       "factor": 1.0,
       "description": "The archived generator does not age the field: the column holds TY2015 amounts."
@@ -75,8 +71,9 @@
       "name": "tax_exempt_interest",
       "members": ["tax_exempt_interest_income"],
       "legs": [
-        {"leg": "pos", "basis": "anchor", "record_set": "historic_table_2", "amount": "tax_exempt_interest_amount", "returns": "tax_exempt_interest_returns"}
-      ]
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "tax_exempt_interest_amount", "returns": "tax_exempt_interest_returns", "note": "Table 1.4 reads the line since chronicle#474 (ruling R1: Table 1.4 first); before the feed's re-pin to Chronicle b3e7b412 the anchor was the Historic Table 2 US row."}
+      ],
+      "related_measures": [["historic_table_2", "tax_exempt_interest_amount"]]
     },
     {
       "name": "qualified_dividends",
@@ -133,9 +130,7 @@
       "name": "social_security",
       "members": ["social_security_retirement", "social_security_disability", "social_security_dependents", "social_security_survivors"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "total_social_security_per_return", "note": "The feed has no total benefits line (Table 1.4 publishes one: chronicle#492). The release's SSA rescale stays (ruling R8).", "gate": [
-          {"columns": ["social_security_retirement", "social_security_disability", "social_security_dependents", "social_security_survivors"], "field": "E02400"}
-        ]}
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "total_social_security_amount", "returns": "total_social_security_returns", "note": "Table 1.4's total Social Security benefits (Form 1040 line 6a in tax year 2023; chronicle#497), the gross benefits that E02400 holds. The release's SSA rescale stays (ruling R8)."}
       ]
     },
     {
@@ -156,7 +151,7 @@
       "name": "salt_refund",
       "members": ["salt_refund_income"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["salt_refund_income"], "field": "E00700"}]}
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "taxable_state_local_income_tax_refunds_amount", "returns": "taxable_state_local_income_tax_refunds_returns", "note": "Table 1.4's taxable refunds of state and local income taxes (chronicle#497), the line of E00700 (ruling R16). A refund is income only of its carriers in both years, so the published level per carrier applies to the donor's carriers. No target sets how many records carry one, so the donor keeps its TY2015 share of carriers. Fewer returns itemize after 2017, so fewer report a taxable refund: the anchor corrects the level per carrier, not that count."}
       ]
     },
     {
@@ -200,7 +195,7 @@
       "name": "student_loan_interest",
       "members": ["student_loan_interest"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["student_loan_interest"], "field": "E03210"}]}
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "Stays on the AGI index (ruled 17 Dec 2026, an exception to ruling R16): Table 1.4's student loan interest deduction (chronicle#497) is of tax year 2023, in the federal payment pause (interest resumed on 1 September 2023), so an anchor would carry the pause's level into the build year. It anchors when the feed holds a tax year outside the pause.", "gate": [{"columns": ["student_loan_interest"], "field": "E03210"}]}
       ]
     },
     {
@@ -271,7 +266,8 @@
       "name": "miscellaneous_income",
       "members": ["miscellaneous_income"],
       "legs": [
-        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["miscellaneous_income"], "field": "E01200"}]}
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "other_property_sales_net_gain_amount", "returns": "other_property_sales_net_gain_returns", "note": "E01200 is the net gain or loss of Form 4797; Table 1.4 gives the net gain and the net loss of the sales of property other than capital assets (chronicle#497)."},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "other_property_sales_net_loss_amount", "returns": "other_property_sales_net_loss_returns"}
       ]
     },
     {
