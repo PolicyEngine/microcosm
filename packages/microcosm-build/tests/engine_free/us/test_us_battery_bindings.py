@@ -120,13 +120,13 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # and the release checks' sample record (#1585 item 11, PR 3d).
         # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "aa3f584b54d795ca0c35744a5d79bbce8d26f3d1c565cb524177af3198598bfa"
+            "df1b425bd2149b46e1b0416f21511402739117e9df8f730b95a03466f4e8da11"
         ),
         "policy_sha256": (
-            "87027d0a7b75f36ea78de3c16c76deb3b318b6691e8f37b40059be19f0a655b5"
+            "e72f78a5497631ad975835076b1e5ec8b87d481fa276686bb4c14ac9ce643332"
         ),
         "spec_fingerprint": (
-            "877bafd51230200e33d5c4ac6f077238418d73587ee52ca16ae45080c4ba4470"
+            "d7b33b3479cd85fc93d064d927a71f46d1c6203b3b321153fd5c1f43b81d495e"
         ),
     },
     "us_local": {
@@ -707,46 +707,51 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
     # comes from the base frame, so the battery's verdict and details match a
     # direct call only when every argument arrives (review of #1892, round 2).
     tool = vars(load_us_gate_tool("us_national"))
-    shadow = _shadow(tmp_path, "us_national")
+    battery = USGateEnforcement(
+        us_scoped_gate_manifest("us_national"),
+        scope="us_national",
+        release_id="us-national-infant-support",
+        report_path=tmp_path / "us_national.gate_battery_report.json",
+        registry=us_gate_registry("us_national", tool=tool),
+        release_candidate=True,
+        conditions={
+            "frozen_support_selection": False,
+            "exact_k_arm": False,
+            "cps_educational_attainment": False,
+            "scf_education_debt": False,
+        },
+    )
     registry = TargetRegistry(
         [_age_0_target(90.0, 2023), _age_0_target(100.0, 2024)], country="us"
     )
     export = _infant_frame([100.0], infants=1)
     base = _infant_frame([50.0, 50.0], infants=2)
 
-    def direct() -> GateResult:
-        return tool["us_infant_support_signal_gate"](
-            export, target_registry=registry, starting_frame=base, period=period
-        )
-
-    with active_gate_shadow(shadow):
-        result = shadow_gate(
-            "us_national_infant_support",
-            direct,
-            EvidenceContext(
-                frame=export,
-                artifacts={
-                    "target_registry": registry,
-                    "base_frame": base,
-                    "period": period,
-                },
-            ),
-        )
-    expected = direct()
-    assert result.passed is (period == 2024)
-    assert (result.passed, result.failures) == (expected.passed, expected.failures)
-    assert result.details["age_0_target"]["value"] == (
-        90.0 if period == 2023 else 100.0
+    # The terminal batch's path: evaluated without stopping.
+    (outcome,) = battery.evaluate(
+        ("us_national_infant_support",),
+        EvidenceContext(
+            frame=export,
+            artifacts={
+                "target_registry": registry,
+                "base_frame": base,
+                "period": period,
+            },
+        ),
     )
-    assert result.details["starting_age_0_effective_sample_size"] == 2.0
-    outcome = shadow.outcome("us_national_infant_support")
-    assert outcome is not None
+    expected = tool["us_infant_support_signal_gate"](
+        export, target_registry=registry, starting_frame=base, period=period
+    )
+    assert expected.passed is (period == 2024)
     assert outcome.status is (
         GateStatus.PASSED if period == 2024 else GateStatus.FAILED
     )
     assert outcome.result.failures == expected.failures
     assert outcome.result.details == expected.details
-    assert shadow.differences() == ()
+    assert outcome.result.details["age_0_target"]["value"] == (
+        90.0 if period == 2023 else 100.0
+    )
+    assert outcome.result.details["starting_age_0_effective_sample_size"] == 2.0
 
 
 def test_only_a_mapping_gate_takes_a_failure_line_maker() -> None:

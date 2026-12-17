@@ -21172,6 +21172,7 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
+    us_infant_support_signal_gate,
     us_medicaid_take_up_gate,
     us_medicare_take_up_signal_gate,
     us_misc_itemized_signal_gate,
@@ -24669,38 +24670,31 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibrated surface carries the national PEP age-0 target, their count
     # against it; their Kish ESS is recorded, not graded, and the base frame's
     # weights are the starting ESS the details record.
-    try:
-        infant_support_gate = shadow_gate(
-            "us_national_infant_support",
-            lambda: us_infant_support_signal_gate(
-                export_frame,
-                target_registry=registry,
-                starting_frame=base_frame,
-                period=PERIOD,
-            ),
-            lambda: EvidenceContext(
-                frame=export_frame,
-                artifacts={
-                    "target_registry": registry,
-                    "base_frame": base_frame,
-                    "period": PERIOD,
-                },
-            ),
-        )
-    except Exception as error:
-        if not early_terminal_gate_failures:
-            raise
+    infant_support = _national_batched_gate(
+        "us_national_infant_support",
+        EvidenceContext(
+            frame=export_frame,
+            artifacts={
+                "target_registry": registry,
+                "base_frame": base_frame,
+                "period": PERIOD,
+            },
+        ),
+        sample_checks=sample_checks,
+        degraded=bool(early_terminal_gate_failures),
+    )
+    infant_support_gate: GateResult | None = infant_support.verdict
+    if infant_support.error is not None:
         infant_support_gate = None
         early_terminal_gate_failures.append(
             "Infant-support signal evaluation crashed in degraded mode; recorded "
-            f"instead of masking earlier failures: {error}"
+            "instead of masking earlier failures: "
+            f"{infant_support.error_message}"
         )
-    if infant_support_gate is not None and sample_checks.fails(
-        "us_national_infant_support", infant_support_gate
-    ):
+    elif infant_support.blocks:
         early_terminal_gate_failures.extend(
             f"Infant support signal failed on the export frame: {failure}"
-            for failure in infant_support_gate.failures
+            for failure in infant_support.verdict.failures
         )
     if congressional_district_vintage_crosswalk_metadata is not None:
         compilation = {
