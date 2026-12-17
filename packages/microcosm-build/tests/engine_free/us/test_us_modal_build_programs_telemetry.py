@@ -992,11 +992,13 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         lambda *arguments, **options: {},
     )
     monkeypatch.setattr(module, "_audit_fits", lambda result: None)
-    monkeypatch.setattr(
-        module,
+    # Each reads the pooled result and the transfer plan, and returns the
+    # record the summary keeps; microcosm#1712 added the SNAP asset one.
+    for planned_check in (
         "_require_local_tax_scale_predictors",
-        lambda result, *, plan: {},
-    )
+        "_require_local_snap_asset_predictors",
+    ):
+        monkeypatch.setattr(module, planned_check, lambda result, *, plan: {})
     for frame_step in (
         "_with_local_immigration",
         "_with_local_ssi_disability",
