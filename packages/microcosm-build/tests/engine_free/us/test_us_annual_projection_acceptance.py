@@ -29,10 +29,14 @@ from tools import us_household_measures as measures
 
 
 @pytest.fixture(scope="module")
-def sample(tmp_path_factory):
+def sample(tmp_path_factory, request):
     # Build once. Each corruption gets its own files and output paths.
     with pytest.MonkeyPatch.context() as patch:
-        return acceptance_inputs(tmp_path_factory.mktemp("county"), patch)
+        return acceptance_inputs(
+            tmp_path_factory.mktemp("county"),
+            patch,
+            full_support=getattr(request, "param", False),
+        )
 
 
 @pytest.fixture
@@ -117,14 +121,33 @@ def sidecars(inputs, tmp_path):
     return paths
 
 
+@pytest.mark.parametrize("sample", [True], indirect=True, ids=["all-cells"])
 def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, sidecars):
-    inputs["argv"].append("--require-household-measures")
+    inputs["argv"].extend(
+        [
+            "--require-household-measures",
+            "--require-no-skipped-cells",
+            "--max-age-group-relative-error",
+            "0.2",
+            "--min-effective-sample-size-ratio",
+            "0.8",
+            "--max-state-share-relative-change",
+            "0.1",
+            "--max-weight-ratio-ceiling",
+            "5",
+        ]
+    )
     assert runner.main(inputs["argv"]) == 0
     manifest_path = inputs["candidate"] / "annual_manifest.json"
     manifest = read_json(manifest_path)
     report = read_json(inputs["report"])
     evidence = read_json(inputs["evidence"])
     assert report["status"] == "passed"
+    assert (
+        report["require_no_skipped_cells"]
+        is evidence["require_no_skipped_cells"]
+        is True
+    )
     assert (
         report["household_measures"]
         == evidence["household_measures"]
@@ -143,6 +166,10 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, side
             "max_county_share_change": 0.1,
             "max_demographic_relative_error": 0.2,
             "max_total_relative_error": 1e-10,
+            "max_age_group_relative_error": 0.2,
+            "min_effective_sample_size_ratio": 0.8,
+            "max_state_share_relative_change": 0.1,
+            "max_weight_ratio_ceiling": 5,
         }
     )
     assert {"source", "source_files"} <= manifest["model"].keys()
@@ -160,6 +187,22 @@ def test_report_passes_the_assembler_and_annual_validator(inputs, tmp_path, side
         assert record["dataset"] == key
         assert record["sha256"] == manifest["artifacts"][key]["sha256"]
         checks = evidence["years"][year]["checks"]
+        demographics = checks["demographics"]
+        aggregates = checks["input_aggregates"]
+        weights = aggregates["household_weight"]
+        assert demographics["age_groups"]["status"] == "passed"
+        assert aggregates["state_share_relative_change"]["status"] == "passed"
+        projected_check = "not_run" if year == "2024" else "passed"
+        assert demographics["no_skipped_cells"]["status"] == projected_check
+        assert weights["max_weight_ratio_ceiling"]["status"] == projected_check
+        assert weights["min_effective_sample_size_ratio"]["status"] == projected_check
+        if year != "2024":
+            assert (
+                demographics["skipped_cells"] == demographics["zero_source_cells"] == []
+            )
+            assert weights["effective_sample_size_ratio"] == pytest.approx(
+                weights["reported_effective_sample_size_ratio"], rel=1e-9
+            )
         binding = checks["source_identity"]["household_measures"]
         sidecar, receipt = sidecars[int(year)]
         assert binding["sha256"] == sha256(sidecar)
@@ -273,6 +316,25 @@ def test_sidecars_can_only_be_omitted_when_optional(inputs, capsys):
     assert (
         "Missing household measures for [2024, 2026, 2027]" in capsys.readouterr().err
     )
+
+
+def test_unset_optional_limits_leave_a_sparse_projection_eligible(inputs):
+    assert runner.main(inputs["argv"]) == 0
+    evidence = read_json(inputs["evidence"])
+    assert evidence["require_no_skipped_cells"] is False
+    assert set(evidence["tolerances"]) == set(runner._REQUIRED_LIMITS)
+    for year, row in evidence["years"].items():
+        demographics = row["checks"]["demographics"]
+        aggregates = row["checks"]["input_aggregates"]
+        weights = aggregates["household_weight"]
+        assert demographics["age_groups"]["status"] == "not_run"
+        assert demographics["no_skipped_cells"]["status"] == "not_run"
+        assert aggregates["state_share_relative_change"]["status"] == "not_run"
+        assert weights["min_effective_sample_size_ratio"]["status"] == "not_run"
+        assert weights["max_weight_ratio_ceiling"]["status"] == "not_run"
+        if year != "2024":
+            assert demographics["skipped_cells"]
+            assert demographics["zero_source_cells"] == []
 
 
 @pytest.mark.parametrize("field", ["policyengine_us", "policyengine_core"])
@@ -649,9 +711,10 @@ def test_each_missing_limit_stops_argument_parsing(inputs, flag, capsys):
     assert not inputs["report"].exists()
 
 
+@pytest.mark.parametrize("name", ["max_total_relative_error", *runner._OPTIONAL_LIMITS])
 @pytest.mark.parametrize("limit", ["NaN", "inf", "-1"])
-def test_rejects_nonfinite_and_negative_tolerances(inputs, limit):
-    inputs["argv"][-1] = limit
+def test_rejects_nonfinite_and_negative_tolerances(inputs, name, limit):
+    inputs["argv"].extend(["--" + name.replace("_", "-"), limit])
     with pytest.raises(SystemExit) as error:
         runner.main(inputs["argv"])
     assert error.value.code == 2

@@ -17,13 +17,22 @@ def _signed_uprating(columns, years, *, system):
     return totals, indices, mapping
 
 
-def acceptance_inputs(tmp_path: Path, monkeypatch) -> dict:
+def acceptance_inputs(tmp_path: Path, monkeypatch, *, full_support=False) -> dict:
     """Use the assembler fixture's gates and the builder fixture's population."""
     root = tmp_path / "package"
     candidate = tmp_path / "candidate"
     report = tmp_path / "acceptance.json"
     evidence = tmp_path / "evidence.json"
     households = aging.default_households()
+    if full_support:
+        # Let the solver produce empty skipped-cell lists. Keep the original
+        # earners in place for the signed total and index checks.
+        ages = annual.age_cells(pd.Series(range(annual._SSA_AGE_TOP + 1)))
+        households.extend(
+            aging.Household(6, 1, 1.0, ((age, female, False, 0, 0, 0.0, 0.0),))
+            for age in sorted(set(ages))
+            for female in (False, True)
+        )
     frame = aging.local_frame(households)
     ssa = aging.write_ssa_csv(tmp_path / "ssa.csv")
     # Give the household with a gain different growth from the one with a loss.
