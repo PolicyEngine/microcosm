@@ -2,68 +2,68 @@
   "resource": "synthetic-cgt-asset-type.json",
   "resource_sha256": "synthetic",
   "source_commit": "synthetic",
-  "table4_all_gains": 7073417.4131360445,
+  "table4_all_gains": 7101642.879098874,
   "table4_all_tax": 0.0,
   "table4_all_taxpayers": 17.121829786843463,
   "table4_bands": [
     {
-      "gains": 6607.553245784999,
+      "gains": 6546.175265589383,
       "lower_bound": 0,
       "tax": null,
-      "taxpayers": 1.723180842925699,
+      "taxpayers": 1.7027316827113457,
       "upper_bound": 10000
     },
     {
-      "gains": 30094.681373916555,
+      "gains": 29220.92118990696,
       "lower_bound": 10000,
       "tax": null,
-      "taxpayers": 1.896105900288198,
+      "taxpayers": 1.8194268725634948,
       "upper_bound": 25000
     },
     {
-      "gains": 73107.68454941106,
+      "gains": 72579.51346594762,
       "lower_bound": 25000,
       "tax": null,
-      "taxpayers": 2.0892606064728545,
+      "taxpayers": 2.0685613840611836,
       "upper_bound": 50000
     },
     {
-      "gains": 116185.99995952347,
+      "gains": 119052.5333671547,
       "lower_bound": 50000,
       "tax": null,
-      "taxpayers": 1.6875172984919191,
+      "taxpayers": 1.7251475782055499,
       "upper_bound": 100000
     },
     {
-      "gains": 228007.8954957146,
+      "gains": 240636.7299950933,
       "lower_bound": 100000,
       "tax": null,
-      "taxpayers": 1.4502929413411603,
+      "taxpayers": 1.5336123138691176,
       "upper_bound": 250000
     },
     {
-      "gains": 580159.6482349499,
+      "gains": 596811.3305104543,
       "lower_bound": 250000,
       "tax": null,
-      "taxpayers": 1.7134456080848584,
+      "taxpayers": 1.7622045142499947,
       "upper_bound": 500000
     },
     {
-      "gains": 1310994.8594427817,
+      "gains": 1160771.164893979,
       "lower_bound": 500000,
       "tax": null,
-      "taxpayers": 1.833767498404813,
+      "taxpayers": 1.6341209307720277,
       "upper_bound": 1000000
     },
     {
-      "gains": 4728259.090833962,
+      "gains": 4876024.510410748,
       "lower_bound": 1000000,
       "tax": null,
-      "taxpayers": 4.728259090833962,
+      "taxpayers": 4.8760245104107485,
       "upper_bound": null
     }
   ],
-  "table4_individuals_gains": 7073417.4131360445,
+  "table4_individuals_gains": 7101642.879098874,
   "table4_individuals_tax": 0.0,
   "table4_individuals_taxpayers": 17.121829786843463,
   "table4_trusts_gains": 0.0,
@@ -115,11 +115,11 @@
     }
   ],
   "table8a_disposals_total": 32.2868790266191,
-  "table8a_gains_total": 46530396.60864032,
-  "table8a_tax_total": 9306079.321728064,
+  "table8a_gains_total": 47359350.75602858,
+  "table8a_tax_total": 9471870.151205717,
   "table8a_taxpayers_total": 29.35170820601736,
-  "table8b_all_gains": 46530396.60864032,
+  "table8b_all_gains": 47359350.75602858,
   "table8b_all_taxpayers": 29.35170820601736,
-  "table8b_individuals_gains": 46530396.60864032,
+  "table8b_individuals_gains": 47359350.75602858,
   "table8b_individuals_taxpayers": 29.35170820601736
 }

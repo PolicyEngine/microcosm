@@ -9,18 +9,18 @@
     "services_including_wages": 87.73108903121961
   },
   "expenses": {
-    "all": 43473.41353959277,
-    "individual": 43038.679404196846,
-    "partnership": 434.7341353959273
+    "all": 42969.03193984957,
+    "individual": 42539.34162045107,
+    "partnership": 429.6903193984981
   },
   "expenses_by_type": {
-    "legal_management_and_professional_fees": 5204.299289919595,
-    "non_residential_finance_costs": 1663.874532594486,
-    "other_allowable_expenses": 5729.7333528441695,
-    "rent_rates_and_insurance": 4766.437570815784,
-    "repairs_and_maintenance": 8019.124627015531,
-    "residential_finance_costs": 16038.249254031061,
-    "services_including_wages": 2051.6949123721483
+    "legal_management_and_professional_fees": 5143.91864373451,
+    "non_residential_finance_costs": 1644.5701433093504,
+    "other_allowable_expenses": 5663.256583726936,
+    "rent_rates_and_insurance": 4711.1370270741545,
+    "repairs_and_maintenance": 7926.086179408223,
+    "residential_finance_costs": 15852.172358816446,
+    "services_including_wages": 2027.8910037799508
   },
   "landlords": {
     "all": 175.46217806243922,
@@ -28,9 +28,9 @@
     "partnership": 1.7546217806244044
   },
   "receipts": {
-    "all": 69557.46166334844,
-    "individual": 68861.88704671495,
-    "partnership": 695.5746166334866
+    "all": 68750.45110375932,
+    "individual": 68062.94659272172,
+    "partnership": 687.504511037594
   },
   "receipts_bands": [
     {

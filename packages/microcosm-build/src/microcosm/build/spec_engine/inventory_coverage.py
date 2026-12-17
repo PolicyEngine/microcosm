@@ -494,8 +494,12 @@ EXPECTED_HASHES = {
     # microcosm#1712 part B's supplied anchor, draw keys and rates for units
     # outside the domain in the SNAP state stage move both again through its
     # attested bytes; without them no draw changes.
-    "seed_map": '971b02f62a6fd3440d41dfc63438560479646f78045e1a141ddf2f9cf5739b0d',
-    "seed_protocol": '0c053b2f921ba3dfc516a00240bde221ef1761e439323b41e2af9986d9da8c8c',
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf (the shared
+    # classifier's settings, boosting stopped on held-out rows, a leaf minimum
+    # that falls on small donors) moves both again. The gate's probabilities
+    # change, so every gated QRF draw can change.
+    "seed_map": '7ae1f1b49398935bbf8f63b52d3fef37c3e26e2b7ab953365f8ef45f26043f99',
+    "seed_protocol": 'eb753599fcdacc5c6a24d86fa6759d258d03e50c269f27f9194f5ee0f412520e',
     "source_manifest": "d1f361305e1ee562eb861c4ddb61deb7a6a2ddd3673096f1f3add642141adafb",
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
