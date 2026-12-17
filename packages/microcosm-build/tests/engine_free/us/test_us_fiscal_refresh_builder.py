@@ -9024,10 +9024,22 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_feed_mismatches", lambda facts: []
     )
+
+    def fake_compile_registry(facts, **kwargs):
+        captured["source_stage_events"].append("compile_target_registry")
+        return registry
+
     monkeypatch.setattr(
-        builder,
-        "compile_us_fiscal_target_registry",
-        lambda facts, **kwargs: registry,
+        builder, "compile_us_fiscal_target_registry", fake_compile_registry
+    )
+    mark_build_incomplete = builder._mark_build_incomplete
+
+    def recorded_mark_build_incomplete(*args, **kwargs):
+        captured["source_stage_events"].append("mark_build_incomplete")
+        return mark_build_incomplete(*args, **kwargs)
+
+    monkeypatch.setattr(
+        builder, "_mark_build_incomplete", recorded_mark_build_incomplete
     )
     monkeypatch.setattr(
         builder,
@@ -9071,6 +9083,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         def fake_load_pool(path, *, expected_manifest_sha256):
             assert path == pool_manifest
             assert expected_manifest_sha256 == "a" * 64
+            captured["source_stage_events"].append("load_pool")
             return (
                 FakeFrame(),
                 {
@@ -10752,6 +10765,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # further lines after them.
         message = str(exc)
         assert captured["snap_fill_base_check_pooled"] is prepared_pool
+        if prepared_pool:
+            # A prepared pool is checked as it loads, before the target
+            # compilation and before the build marks its output incomplete.
+            assert captured["source_stage_events"][:4] == [
+                "load_pool",
+                "snap_fill_base_check",
+                "compile_target_registry",
+                "mark_build_incomplete",
+            ]
         if terminal_mode == "spm_missing_pool":
             assert message == (
                 "Release gates failed: SPM independence role signal failed: "
@@ -11226,8 +11248,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("voluntary_filing", True, {}),
     ]
     assert captured["sipp_person_rows_alive_at_tip_stage"] is False
-    # A base the SNAP fill can't read stops before any source stage.
-    assert captured["source_stage_events"][:3] == [
+    # A base the SNAP fill can't read stops before any source stage: a legacy
+    # base is checked right after it loads.
+    events = captured["source_stage_events"]
+    loaded = events.index("load_frame")
+    assert set(events[:loaded]) == {"compile_target_registry", "mark_build_incomplete"}
+    assert events[loaded : loaded + 3] == [
         "load_frame",
         "snap_fill_base_check",
         "load_weeks_source",
@@ -17101,6 +17127,44 @@ def test_calibration_runtime_records_the_solve_thread_geometry(monkeypatch) -> N
         "omp_num_threads": "7",
     }
     json.dumps(runtime, allow_nan=False)
+
+
+def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
+    """A prepared pool loads at the top of the build, so its SNAP fill inputs
+    are checked right there, before the target compilation and the build's
+    incomplete mark. A legacy base loads later and is checked right after."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    checks = {
+        ast.unparse(call): call.lineno
+        for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")
+    }
+    assert set(checks) == {
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)",
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)",
+    }
+    pooled = checks[
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)"
+    ]
+    legacy = checks[
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)"
+    ]
+    pool_loads = [
+        call.lineno
+        for name in (
+            "load_simulation_ready_us_multispine_pool",
+            "_load_base_pool_if_identified",
+        )
+        for call in _calls_named(main_fn, name)
+    ]
+    [compiled] = _calls_named(main_fn, "compile_us_fiscal_target_registry")
+    [marked] = _calls_named(main_fn, "_mark_build_incomplete")
+    [loaded] = _calls_named(main_fn, "_load_frame")
+    assert len(pool_loads) == 2
+    assert max(pool_loads) < pooled < min(compiled.lineno, marked.lineno)
+    assert loaded.lineno < legacy
 
 
 def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:

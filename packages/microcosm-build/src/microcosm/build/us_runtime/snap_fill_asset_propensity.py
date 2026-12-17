@@ -460,6 +460,15 @@ def _number(value: object) -> float:
     return number
 
 
+#: The smallest normal float. A positive receipt rate below it has lost
+#: precision, and one that rounds to zero would read as no receipt.
+_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
+_UNDERFLOW = (
+    "SNAP fill propensity's household weights are too far apart: a positive "
+    "receipt rate rounds to zero."
+)
+
+
 def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:
     if type(households) is not int or households < 0:
         raise ValueError(f"households {households!r} is not a count")
@@ -468,12 +477,14 @@ def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:
     # Measurement keeps only households with a positive weight, and gives a
     # rate exactly when a cell holds weight: an empty cell has no rate, and a
     # measured one has a rate from 0 to 1, zero receipt included. A lone
-    # household either received or didn't, so its rate is 0 or 1 exactly.
+    # household either received or didn't, so its rate is 0 or 1 exactly. A
+    # positive rate below the smallest normal float is refused as it's measured.
     if (
         weight < 0
         or (households == 0) != (weight == 0)
         or (rate is None) != (weight == 0)
         or (rate is not None and not 0 <= rate <= 1)
+        or (rate is not None and 0 < rate < _SMALLEST_NORMAL)
         or (households == 1 and rate not in (0.0, 1.0))
     ):
         raise ValueError(
@@ -576,6 +587,18 @@ def _joint_propensity_from_record(
     if min_households < 1:
         raise ValueError(
             "The joint SNAP fill propensity record's min_households must be positive."
+        )
+    # Measurement refuses a sample with no measurement state, or with no small
+    # household below 200% of poverty, and writes its states sorted, once each.
+    if not state_fips or list(state_fips) != sorted(set(state_fips)):
+        raise ValueError(
+            "The joint SNAP fill propensity record's state_fips must name at least "
+            "one state, sorted, each once."
+        )
+    if not any(cell.households for cell in cells[: -len(SNAP_FILL_ASSET_BAND_LABELS)]):
+        raise ValueError(
+            "The joint SNAP fill propensity record measured no small household "
+            "below 200% of poverty."
         )
     provenance = {key: record[key] for key in _JOINT_PROVENANCE_KEYS}
     if not all(isinstance(value, str) for value in provenance.values()):
@@ -821,7 +844,12 @@ def measure_snap_fill_asset_propensity(
         with np.errstate(over="ignore", invalid="ignore"):
             total = float(weight[mask].sum())
             taken = float(received[mask].sum())
-        return _Receipt(int(mask.sum()), total, taken / total if total else None)
+        rate = taken / total if total else None
+        # Weights far enough apart make a positive receipt rate round to zero
+        # (or lose precision below the smallest normal float).
+        if taken > 0 and math.isfinite(total) and not rate >= _SMALLEST_NORMAL:
+            raise ValueError(_UNDERFLOW)
+        return _Receipt(int(mask.sum()), total, rate)
 
     incomes = range(len(SNAP_FILL_INCOME_BAND_LABELS))
     assets = range(len(SNAP_FILL_ASSET_BAND_LABELS))
@@ -830,6 +858,8 @@ def measure_snap_fill_asset_propensity(
     )
     try:
         factors, rate = _factors_and_rate(cells, min_households)
+    except FloatingPointError as error:
+        raise ValueError(_UNDERFLOW) from error
     except ArithmeticError as error:
         raise ValueError(
             "SNAP fill propensity's household weights sum past the float range."
@@ -860,8 +890,9 @@ def _factors_and_rate(
     """The factors and the reference rate the measurement gives for its cells.
 
     The record reader runs this on a stored record's cells too, so a record's
-    factors and rate must be exactly these. Arithmetic past the float range
-    raises an :class:`ArithmeticError`.
+    factors and rate must be exactly these. Weights that sum past the float
+    range raise an :class:`OverflowError`, and a reference rate that rounds
+    to zero under a positive cell rate a :class:`FloatingPointError`.
     """
 
     assets = len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -874,6 +905,10 @@ def _factors_and_rate(
     if not math.isfinite(total):
         raise OverflowError("supported cells' weights sum past the float range")
     rate = sum(cell.weight * cell.rate for cell in supported) / total if total else None
+    # A positive cell rate under a reference rate that rounded to zero (or
+    # below the smallest normal float) would divide by it.
+    if any(cell.rate for cell in supported) and not rate >= _SMALLEST_NORMAL:
+        raise FloatingPointError("the reference rate underflows the float range")
     positive = [cell.rate / rate for cell in supported if cell.rate]
     floor = min([1.0, *positive])
     factors = []
@@ -1050,15 +1085,23 @@ def us_snap_unit_income_ratio(frame: Frame) -> np.ndarray:
         raise ValueError("SNAP fill requires members for every SPM unit.")
 
     # A date or duration column converts its missing values to a finite integer
-    # sentinel, so no later check would see them.
-    temporal = [
-        column
-        for column in (*income_columns, "age", "is_household_head")
-        if person[column].dtype.kind in "mM"
-    ]
+    # sentinel, and a complex one (or Python complex values in an object column)
+    # loses its imaginary part when cast to float, so no later check would see
+    # them.
+    inputs = (*income_columns, "age", "is_household_head")
+    temporal = [column for column in inputs if person[column].dtype.kind in "mM"]
     if temporal:
         raise ValueError(
             f"SNAP fill inputs {temporal} hold dates or durations, not amounts."
+        )
+    complex_inputs = [
+        column
+        for column in inputs
+        if pd.to_numeric(person[column], errors="coerce").dtype.kind == "c"
+    ]
+    if complex_inputs:
+        raise ValueError(
+            f"SNAP fill inputs {complex_inputs} hold complex numbers, not amounts."
         )
     income = np.zeros(len(person))
     unreadable = {}

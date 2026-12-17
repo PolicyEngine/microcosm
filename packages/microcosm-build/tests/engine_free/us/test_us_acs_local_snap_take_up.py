@@ -235,9 +235,10 @@ def _joint_propensity() -> SnapFillAssetPropensity:
     """A joint income-by-asset table, read from the record a donor built with
     it stores. Each cell below 200% has its own receipt rate and factor, so a
     unit's income band moves it; the 200%+ band takes each asset band's lowest
-    lower-income factor. The factors, the reference rate and each income
-    band's small-household receipt are the measurement's arithmetic on the
-    cells, as the reader requires."""
+    lower-income factor. The factors and the reference rate are the
+    measurement's arithmetic on the cells, as the reader requires. Each income
+    band's small-household receipt sums its cells, as the measurement's does;
+    the reader checks only its household count."""
 
     from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
 
@@ -534,6 +535,27 @@ def test_a_joint_donor_orders_acs_units_by_their_income_and_assets() -> None:
 
     with pytest.raises(ValueError, match="person inputs"):
         _assign(_frame(), propensity=joint)
+
+
+def test_a_joint_donor_refuses_complex_acs_income_before_either_engine_pass() -> None:
+    """A complex income value would lose its imaginary part as a float and
+    read as a finite amount. It is refused with the income check, before
+    either engine pass."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs_person = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    rental = person["rental_income"].astype(np.complex128)
+    rental.loc[acs_person[acs_person].index[0]] = complex(0.0, np.inf)
+    person["rental_income"] = rental
+    calls: list = []
+    with pytest.raises(ValueError, match=r"\['rental_income'\] hold complex numbers"):
+        _assign(
+            _with_tables(frame, person=person),
+            propensity=_joint_propensity(),
+            share=_stub(calls),
+        )
+    assert calls == []
 
 
 def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:

@@ -668,6 +668,23 @@ def test_unit_income_refuses_dates_and_durations(column, dtype) -> None:
         us_snap_unit_income_ratio(_frame(person))
 
 
+@pytest.mark.parametrize("column", ["rental_income", "age", "is_household_head"])
+@pytest.mark.parametrize("held", ["complex_dtype", "object_values"])
+def test_unit_income_refuses_complex_numbers(column, held) -> None:
+    """A cast to float drops the imaginary part, so an infinite imaginary
+    part would read as a finite amount or age."""
+
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    value = complex(0.0, math.inf)
+    person[column] = (
+        pd.Series([value], dtype=np.complex128)
+        if held == "complex_dtype"
+        else pd.Series([value], dtype=object)
+    )
+    with pytest.raises(ValueError, match=rf"\['{column}'\] hold complex numbers"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
 def test_a_null_income_input_reads_exactly_as_zero_at_a_band_edge() -> None:
     """Just under 130% of poverty with the null at zero: a null read as even
     a dollar would cross the edge."""
@@ -823,16 +840,17 @@ def _edited_joint(edit) -> dict:
         # households, and numbers that aren't finite.
         (lambda r: r["bands"][3].update(observed_receipt=None), "not one the"),
         (lambda r: r["bands"][0].update(observed_receipt=1.5), "not one the"),
+        # A positive rate that has lost precision below the smallest normal float.
+        (lambda r: r["bands"][0].update(observed_receipt=1e-310), "not one the"),
         # A lone household received or didn't.
         (
             lambda r: r["bands"][0].update(donor_households=1, observed_receipt=0.5),
             "rate 0.5 is not one the",
         ),
-        # Two supported cells whose weights sum past the float range.
-        (
-            lambda r: [r["bands"][i].update(weight=1e308) for i in (0, 12)],
-            "disagree",
-        ),
+        # Measurement names at least one state, sorted, each once.
+        (lambda r: r.update(state_fips=[]), "at least one state"),
+        (lambda r: r.update(state_fips=[6, 6]), "at least one state"),
+        (lambda r: r.update(state_fips=[8, 6]), "at least one state"),
         # Each income band's small households are its cells' households.
         (
             lambda r: r["income_gradients"][0]["one_or_two"].update(
@@ -990,6 +1008,86 @@ def test_measurement_checks_weights_as_the_float64_it_sums() -> None:
     propensity = _measure(rows)
     empty = propensity.cells[1]
     assert (empty.households, empty.weight, empty.rate) == (0, 0.0, None)
+
+
+def test_measurement_refuses_a_receipt_rate_that_rounds_to_zero() -> None:
+    """Each asset cell's recipient weighs 400 orders of magnitude less than its
+    nonrecipient, so both cells' receipt rates round to zero: their factors
+    would read 1 and 1, not 2/3 and 4/3."""
+
+    rows = pd.DataFrame(
+        [
+            _person("a0", 1, weight=1e200),
+            _person("a1", 1, weight=1e-200, snap=1),
+            _person("b0", 1, bank=500.0, weight=1e200),
+            _person("b1", 1, bank=500.0, weight=2e-200, snap=1),
+        ]
+    )
+    with pytest.raises(ValueError, match="too far apart"):
+        _measure(rows, minimum=2)
+
+
+def test_measurement_refuses_a_reference_rate_that_rounds_to_zero() -> None:
+    """Each cell's and band's rate is exact (1 and 0), but the reference rate
+    across them rounds to zero, and the receiving cell's factor would divide
+    by it."""
+
+    rows = pd.DataFrame(
+        [
+            _person("a", 1, weight=1e-200, snap=1),
+            _person("b", 1, ratio=1.3, weight=1e200),
+        ]
+    )
+    with pytest.raises(ValueError, match="too far apart"):
+        _measure(rows, minimum=1)
+
+
+@pytest.mark.parametrize("moved_to_top_band", [False, True])
+def test_a_joint_record_refuses_a_donor_with_no_measurement_sample(
+    moved_to_top_band,
+) -> None:
+    """Measurement refuses a sample with no small household below 200% of
+    poverty, so a record that holds none, or only one at 200% or more, is not
+    one it wrote."""
+
+    record = _stored(_measure(pd.DataFrame([_person("a", 1)])))
+    cell = dict(record["bands"][0])
+    gradient = dict(record["income_gradients"][0]["one_or_two"])
+    record["bands"][0].update(donor_households=0, weight=0.0, observed_receipt=None)
+    record["income_gradients"][0]["one_or_two"].update(
+        households=0, weight=0.0, rate=None
+    )
+    if moved_to_top_band:
+        top = 3 * len(SNAP_FILL_ASSET_BAND_LABELS)
+        record["bands"][top].update(
+            donor_households=cell["donor_households"],
+            weight=cell["weight"],
+            observed_receipt=cell["observed_receipt"],
+        )
+        record["income_gradients"][3]["one_or_two"].update(gradient)
+    with pytest.raises(ValueError, match="measured no small household"):
+        snap_fill_asset_propensity_from_record(record)
+
+
+def test_a_joint_record_refuses_supported_weights_past_the_float_range() -> None:
+    """With no supported cell receiving, the reference rate is zero and every
+    factor 1. Supported weights summing past the float range would give the
+    same zero rate, so the reader must refuse the sum itself."""
+
+    rows = pd.concat(
+        [
+            _households([_person("a", 1)], copies=30),
+            _households([_person("b", 1, ratio=1.3)], copies=30),
+        ],
+        ignore_index=True,
+    )
+    record = _stored(_measure(rows))
+    assert record["reference_rate"] == 0.0
+    assert {band["factor"] for band in record["bands"]} == {1.0}
+    for index in (0, 12):
+        record["bands"][index]["weight"] = 1e308
+    with pytest.raises(ValueError, match="disagree"):
+        snap_fill_asset_propensity_from_record(record)
 
 
 def _asset_only(factors) -> SnapFillAssetOnlyPropensity:

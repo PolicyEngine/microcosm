@@ -22003,6 +22003,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 consumer="builder base dataset identity"
             )
             base_h5 = authenticated_pool_h5.path
+    # A pool is loaded here, before the target compilation and the build's
+    # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
+    # base is checked where it loads, below.
+    if pool_frame is not None:
+        _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
     full_commit = _git_output("rev-parse", "HEAD")
@@ -22382,9 +22387,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"--base-h5 {base_h5} holds {base_frame.n('household')} households, "
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
-    _refuse_base_without_snap_fill_inputs(
-        base_frame, pooled_base=pool_frame is not None
-    )
+    if pool_frame is None:
+        _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _shadow_tail_survival(
         "us_national_capital_gains_tail_presence", base_frame, base_frame
     )
