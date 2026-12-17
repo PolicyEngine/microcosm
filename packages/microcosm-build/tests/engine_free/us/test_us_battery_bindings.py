@@ -107,13 +107,13 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # infant-support entry (#1888), which grades only the age-0 count.
         # Moved by the policy text's rewrite (review of #2023).
         "gates_manifest_sha256": (
-            "16850bacecd662b8b7caf06a76849bad6054682b3d0bd70912ece6e36d89e672"
+            "e671ee7f928d1541a50c7e8c096145a05df07564ce7b18a5f90d4ee45524314f"
         ),
         "policy_sha256": (
             "493021957d247c5dd56ebb6e4d6b368a36730d7af01bc48a59666328dee5bd1f"
         ),
         "spec_fingerprint": (
-            "1c4ad95fb6592f585068b4b7b476591fec4fb9a67b67952682d56002794d76eb"
+            "5bed62604524c97678d38af048dfcda219c09549f946202d5973fab83388b2c4"
         ),
     },
     "us_local": {

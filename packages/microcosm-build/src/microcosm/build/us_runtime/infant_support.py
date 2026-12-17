@@ -64,7 +64,7 @@ US_INFANT_SUPPORT_GATE_NAME = "infant_support_signal"
 #: counts when its metadata says it is the national resident population at
 #: ages [0, 1), whatever its name.
 US_AGE_0_POPULATION_TARGET_NAME_PATTERN = re.compile(
-    r"census_pep\.cy\d{4}\.national_resident_population_age\.age_0\.population"
+    r"census_pep\.cy(?P<year>\d{4})\.national_resident_population_age\.age_0\.population"
 )
 
 #: Infants are persons aged at least 0 and under 1, the bounds the compiled
@@ -93,23 +93,42 @@ def _bound(value: object) -> float | None:
         return None
 
 
-def _is_age_0_population_target(spec: TargetSpec) -> bool:
+def _is_age_0_population_target(spec: TargetSpec, *, period: int | str | None) -> bool:
     """Whether ``spec`` is the national resident population at ages [0, 1)."""
 
-    if US_AGE_0_POPULATION_TARGET_NAME_PATTERN.fullmatch(str(spec.name)):
-        return True
+    named = US_AGE_0_POPULATION_TARGET_NAME_PATTERN.fullmatch(str(spec.name))
+    if not named and spec.family != _TARGET_FAMILY:
+        return False
+
     metadata = spec.metadata or {}
-    return (
-        spec.family == _TARGET_FAMILY
-        and metadata.get("target_role") == _TARGET_ROLE
-        and metadata.get("geography_scope") == "national"
-        and _bound(metadata.get("age_lower_bound")) == _AGE_0_BOUNDS[0]
-        and _bound(metadata.get("age_upper_bound")) == _AGE_0_BOUNDS[1]
-    )
+    checks = {
+        "target_role": metadata.get("target_role") == _TARGET_ROLE,
+        "geography_scope": metadata.get("geography_scope") == "national",
+        "age_lower_bound": _bound(metadata.get("age_lower_bound")) == _AGE_0_BOUNDS[0],
+        "age_upper_bound": _bound(metadata.get("age_upper_bound")) == _AGE_0_BOUNDS[1],
+    }
+    year = str(spec.period) if spec.period not in (0, "", None) else None
+    if named:
+        # The name supplies missing fields, but cannot override explicit ones.
+        conflicts = [key for key, ok in checks.items() if key in metadata and not ok]
+        if spec.family not in (_TARGET_FAMILY, "unspecified"):
+            conflicts.append("family")
+        if year is not None and year != named["year"]:
+            conflicts.append("period")
+        if conflicts:
+            raise ValueError(
+                f"Target {spec.name!r} contradicts its name in {', '.join(conflicts)}."
+            )
+        year = named["year"]
+    elif not all(checks.values()):
+        return False
+    return period is None or year == str(period)
 
 
 def us_age_0_population_target(
     target_specs: Iterable[TargetSpec] | Any | None,
+    *,
+    period: int | str | None = None,
 ) -> TargetSpec | None:
     """The national PEP age-0 population target on a target surface, if any.
 
@@ -117,17 +136,24 @@ def us_age_0_population_target(
         target_specs: The compiled targets: a sequence of
             :class:`~microcosm.calibrate.registry.TargetSpec`, or a registry
             whose ``specs`` holds them. ``None`` is a surface without targets.
+        period: Require this year in the target's name or, for a metadata
+            match, in its period. By default all years are considered.
 
     Returns:
         The one target that is the national resident population at ages
         [0, 1), or ``None`` when the surface carries none.
 
     Raises:
-        ValueError: If the surface carries more than one such target.
+        ValueError: If a target's metadata contradicts its name or more than
+            one target matches.
     """
 
     specs = getattr(target_specs, "specs", target_specs)
-    matches = [spec for spec in (specs or ()) if _is_age_0_population_target(spec)]
+    matches = [
+        spec
+        for spec in (specs or ())
+        if _is_age_0_population_target(spec, period=period)
+    ]
     if len(matches) > 1:
         names = sorted(str(spec.name) for spec in matches)
         raise ValueError(
@@ -143,8 +169,22 @@ def _records_holding_half(weights: np.ndarray) -> int:
     total = float(weights.sum())
     if total <= 0.0:
         return 0
-    cumulative = np.cumsum(np.sort(weights)[::-1])
-    return int(np.searchsorted(cumulative, total / 2.0, side="left")) + 1
+    descending = np.sort(weights)[::-1]
+    cumulative = np.cumsum(descending)
+    k = int(np.searchsorted(cumulative, total / 2.0, side="left")) + 1
+
+    # The cumulative sum can round either way at half. Sum the difference
+    # once so that an exact tie counts, even for fractional weights.
+    def holds_half(count: int) -> bool:
+        return (
+            math.fsum([2 * w for w in descending[:count]] + [-w for w in weights]) >= 0
+        )
+
+    while k > 1 and holds_half(k - 1):
+        k -= 1
+    while not holds_half(k):
+        k += 1
+    return k
 
 
 def _infant_mask(age: np.ndarray) -> np.ndarray:
@@ -159,6 +199,16 @@ def _checked_age(age: object, label: str) -> np.ndarray:
     missing = int((~np.isfinite(values)).sum())
     if missing:
         raise ValueError(f"{label} carries {missing} person row(s) without an age.")
+    return values
+
+
+def _checked_weights(weights: object, label: str) -> np.ndarray:
+    values = np.asarray(weights, dtype=np.float64)
+    invalid = int(np.count_nonzero(~np.isfinite(values) | (values < 0.0)))
+    if invalid:
+        raise ValueError(
+            f"{label} carries {invalid} person row(s) without finite, non-negative weights."
+        )
     return values
 
 
@@ -191,18 +241,23 @@ def us_infant_support_measurement(
     """
 
     ages = _checked_age(age, "the export frame")
-    person_weights = np.asarray(weights, dtype=np.float64)
+    person_weights = _checked_weights(weights, "the export frame")
     if person_weights.shape != ages.shape:
         raise ValueError(
             f"{person_weights.shape} weights do not align with {ages.shape} ages."
         )
+    start_weights = (
+        _checked_weights(starting_weights, "the starting frame")
+        if starting_weights is not None
+        else None
+    )
     infant = _infant_mask(ages)
     infant_weights = person_weights[infant]
     ess = effective_sample_size(infant_weights)
     weighted = float(infant_weights.sum())
 
     starting: dict[str, object]
-    if starting_age is None or starting_weights is None:
+    if starting_age is None or start_weights is None:
         starting = {
             "starting_weights": "absent",
             "starting_age_0_effective_sample_size": None,
@@ -210,7 +265,6 @@ def us_infant_support_measurement(
         }
     else:
         start_ages = _checked_age(starting_age, "the starting frame")
-        start_weights = np.asarray(starting_weights, dtype=np.float64)
         if start_weights.shape != start_ages.shape:
             raise ValueError(
                 f"{start_weights.shape} starting weights do not align with "
@@ -281,6 +335,7 @@ def us_infant_support_summary(
     *,
     target_registry: Iterable[TargetSpec] | Any | None = None,
     starting_frame: Frame | None = None,
+    period: int | str | None = None,
 ) -> dict[str, object]:
     """The infant-support measurement of ``frame`` at its household weights.
 
@@ -291,6 +346,7 @@ def us_infant_support_summary(
             national PEP age-0 target.
         starting_frame: The frame before calibration, whose household
             weights give the starting ESS; ``None`` records it as absent.
+        period: Only grade a target for this year, if supplied.
     """
 
     ages, weights = _person_ages_and_household_weights(frame)
@@ -304,7 +360,7 @@ def us_infant_support_summary(
         weights,
         starting_age=starting_age,
         starting_weights=starting_weights,
-        age_0_target=us_age_0_population_target(target_registry),
+        age_0_target=us_age_0_population_target(target_registry, period=period),
     )
 
 
@@ -320,7 +376,7 @@ def _failures(summary: Mapping[str, Any]) -> list[str]:
                 f"the age-0 population target {target['name']} has value "
                 f"{target['value']!r}; its ratio is undefined."
             )
-        elif abs(ratio - 1.0) > tolerance:
+        elif not 1.0 - tolerance <= ratio <= 1.0 + tolerance:
             failures.append(
                 f"weighted age-0 persons {summary['weighted_age_0_persons']:,.0f} "
                 f"are {ratio:.4f} of the PEP age-0 target "
@@ -335,6 +391,7 @@ def us_infant_support_signal_gate(
     *,
     target_registry: Iterable[TargetSpec] | Any | None = None,
     starting_frame: Frame | None = None,
+    period: int | str | None = None,
 ) -> GateResult:
     """Require the PEP age-0 count, when the target surface carries it.
 
@@ -344,13 +401,16 @@ def us_infant_support_signal_gate(
     age-0 Kish ESS at final and starting weights, their ratio and the records
     holding half the age-0 weight are recorded in the details and do not fail
     it. A frame without ages, with unweighted persons or with an invalid
-    weight, or a surface with more than one age-0 target, fails with the
-    reason.
+    weight, or a surface with contradictory or ambiguous targets, fails
+    with the reason. When supplied, ``period`` selects the release year's target.
     """
 
     try:
         summary = us_infant_support_summary(
-            frame, target_registry=target_registry, starting_frame=starting_frame
+            frame,
+            target_registry=target_registry,
+            starting_frame=starting_frame,
+            period=period,
         )
     except KeyError as missing:
         return GateResult(

@@ -25017,11 +25017,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         infant_support_gate = shadow_gate(
             "us_national_infant_support",
             lambda: us_infant_support_signal_gate(
-                export_frame, target_registry=registry, starting_frame=base_frame
+                export_frame,
+                target_registry=registry,
+                starting_frame=base_frame,
+                period=PERIOD,
             ),
             lambda: EvidenceContext(
                 frame=export_frame,
-                artifacts={"target_registry": registry, "base_frame": base_frame},
+                artifacts={
+                    "target_registry": registry,
+                    "base_frame": base_frame,
+                    "period": PERIOD,
+                },
             ),
         )
     except Exception as error:

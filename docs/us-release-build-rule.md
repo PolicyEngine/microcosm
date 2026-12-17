@@ -373,9 +373,12 @@ the weighted count before certification and records the support beside it.
 
 The build grades it in the terminal batch, on the export frame at the final
 household weights mapped to persons, and records it in the build record
-(`infant_support_gate`, schema 7). Certification writes it to
-`build_manifest.json` (`gates.infant_support_signal`, with failures) and to
-`release_manifest.json` (`infant_support_signal`). Its details are:
+(`infant_support_gate`, schema 7). During certification, `_build_manifests`
+writes `gates.infant_support_signal` in `build_manifest.json` (including
+failures) and `build.infant_support_signal` in `release_manifest.json`.
+The final build-folder layout moves the release manifest's signal to the
+top-level key `infant_support_signal`. Both manifests include the following
+details.
 
 - the age-0 person records, those with a positive weight and those with a
   weight of at least 1;
@@ -393,7 +396,10 @@ surface, the weighted age-0 persons are within 2% of it
 recorded, not graded. The target is the compiled national `census_pep`
 resident-population target at ages [0, 1), found by its metadata or by its
 name (`census_pep.cy2024.national_resident_population_age.age_0.population`).
-A surface with more than one such target fails the signal.
+The build passes the release year as `period`, so the gate requires a match
+on the `cyYYYY` in the name or, for a metadata-only target, on `spec.period`.
+The gate fails if a target's metadata or period contradicts its matching
+name or if more than one target matches the release year.
 
 The ESS figures are recorded as information and do not fail the signal: the
 count check is the one that addresses the weighted count, which is what

@@ -1319,6 +1319,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             arguments={
                 "target_registry": "target_registry",
                 "starting_frame": "base_frame",
+                "period": "period",
             },
             pinned=_pins(
                 "infant_support",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -91,6 +93,46 @@ def _zero_to_four(value: float = 18_599_314.0) -> TargetSpec:
 
 
 class TestPassRule:
+    @pytest.mark.parametrize(
+        ("count", "passes"),
+        [(98.0, True), (102.0, True), (97.99, False), (102.01, False)],
+    )
+    def test_count_tolerance_includes_both_endpoints(self, count, passes) -> None:
+        gate = us_infant_support_signal_gate(
+            _us_frame([count], infants=1), target_registry=[_age_target(100.0)]
+        )
+
+        assert gate.passed is passes
+        if not passes:
+            assert "outside +/-2%" in gate.failures[0]
+
+    @pytest.mark.parametrize("infants", [0, 2], ids=["no-infants", "zero-weights"])
+    @pytest.mark.parametrize("with_target", [False, True])
+    def test_zero_weighted_count_is_graded_only_with_a_target(
+        self, infants, with_target
+    ) -> None:
+        frame = _us_frame([0.0, 0.0, 5.0], infants=infants)
+        gate = us_infant_support_signal_gate(
+            frame,
+            starting_frame=frame,
+            target_registry=[_age_target(100.0)] if with_target else None,
+        )
+
+        assert gate.passed is not with_target
+        details = gate.details
+        assert details["age_0_records"] == infants
+        assert details["age_0_records_positive_weight"] == 0
+        assert details["weighted_age_0_persons"] == 0.0
+        assert details["age_0_effective_sample_size"] == 0.0
+        assert details["starting_age_0_effective_sample_size"] == 0.0
+        assert details["age_0_effective_sample_size_ratio"] is None
+        assert details["age_0_records_holding_half_weight"] == 0
+        if with_target:
+            assert details["age_0_target"]["ratio"] == 0.0
+            assert "outside +/-2%" in gate.failures[0]
+        else:
+            assert details["age_0_target"]["status"] == "absent"
+
     def test_ample_support_without_the_target_passes_and_records_the_count(
         self,
     ) -> None:
@@ -200,6 +242,36 @@ class TestPassRule:
 
 
 class TestMeasurement:
+    @pytest.mark.parametrize(
+        ("weights", "expected"),
+        [
+            ([0.3] * 6, 3),
+            ([0.125, 0.5, 0.375], 1),
+            # The extra weight rounds away in the total, but 0.5 is now
+            # strictly less than half.
+            ([0.125, 0.5, 0.375, 2.0**-54], 2),
+        ],
+    )
+    def test_records_holding_half_of_fractional_weights(
+        self, weights, expected
+    ) -> None:
+        details = us_infant_support_measurement([0.0] * len(weights), weights)
+
+        assert details["age_0_records_holding_half_weight"] == expected
+
+    def test_starting_and_final_frames_use_their_own_infants(self) -> None:
+        starting = _us_frame([1.0, 1.0, 1.0], infants=3)
+        final = _us_frame([1.0, 3.0, 9.0], infants=2)
+
+        details = us_infant_support_summary(final, starting_frame=starting)
+
+        assert details["age_0_records"] == 2
+        assert details["weighted_age_0_persons"] == 4.0
+        assert details["age_0_records_holding_half_weight"] == 1
+        assert details["age_0_effective_sample_size"] == pytest.approx(1.6)
+        assert details["starting_age_0_effective_sample_size"] == pytest.approx(3.0)
+        assert details["age_0_effective_sample_size_ratio"] == pytest.approx(1.6 / 3)
+
     def test_starting_weights_give_the_ess_ratio(self) -> None:
         final = _us_frame([1.0] * 1_200 + [0.0] * 300, infants=1_500)
         starting = _us_frame([1.0] * 1_500, infants=1_500)
@@ -245,6 +317,20 @@ class TestMeasurement:
         with pytest.raises(ValueError, match="do not align"):
             us_infant_support_measurement([0.0, 1.0], [1.0])
 
+    @pytest.mark.parametrize("bad_weights", [[-1.0], [np.nan, np.inf, -np.inf]])
+    def test_invalid_non_infant_weights_are_counted_in_both_frames(
+        self, bad_weights
+    ) -> None:
+        count = len(bad_weights)
+        ages = [0.0] + [35.0] * count
+        weights = [1.0, *bad_weights]
+        with pytest.raises(ValueError, match=f"export frame carries {count} person"):
+            us_infant_support_measurement(ages, weights)
+        with pytest.raises(ValueError, match=f"starting frame carries {count} person"):
+            us_infant_support_measurement(
+                [0.0], [1.0], starting_age=ages, starting_weights=weights
+            )
+
     def test_a_frame_without_ages_fails_naming_the_column(self) -> None:
         frame = _us_frame([1.0, 2.0], infants=1)
         tables = {entity: frame.table(entity) for entity in frame.entities}
@@ -262,6 +348,61 @@ class TestMeasurement:
 
 
 class TestTarget:
+    def test_period_disambiguates_a_mixed_year_registry(self) -> None:
+        previous = replace(
+            _age_target(90.0, name=AGE_0_NAME.replace("cy2024", "cy2023")),
+            period=2023,
+        )
+        current = _age_target(100.0, name=AGE_0_NAME)
+        registry = TargetRegistry([previous, current], country="us")
+
+        assert us_age_0_population_target(registry, period=2024) is current
+        with pytest.raises(ValueError, match="2 national age-0 population targets"):
+            us_age_0_population_target(registry)
+        gate = us_infant_support_signal_gate(
+            _us_frame([100.0], infants=1), target_registry=registry, period="2024"
+        )
+        assert gate.passed, gate.failures
+        assert gate.details["age_0_target"]["name"] == AGE_0_NAME
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("family", "irs_soi"),
+            ("target_role", "population_total"),
+            ("geography_scope", "state"),
+            ("age_lower_bound", "1"),
+            ("age_upper_bound", "5"),
+            ("period", "2023"),
+        ],
+    )
+    def test_named_target_rejects_contradictory_fields(self, field, value) -> None:
+        named = _age_target(100.0, name=AGE_0_NAME)
+        if field in {"family", "period"}:
+            target = replace(named, **{field: value})
+        else:
+            target = replace(named, metadata={**named.metadata, field: value})
+
+        with pytest.raises(ValueError, match=field) as error:
+            us_age_0_population_target([target])
+        assert AGE_0_NAME in str(error.value)
+
+    @pytest.mark.parametrize("unset", [0, "", None])
+    def test_only_a_matching_name_can_supply_a_missing_year(self, unset) -> None:
+        metadata_only = replace(_age_target(100.0), period=unset)
+        named = replace(metadata_only, name=AGE_0_NAME, metadata={})
+
+        assert us_age_0_population_target([metadata_only], period=2024) is None
+        assert us_age_0_population_target([metadata_only]) is metadata_only
+        assert us_age_0_population_target([named], period=2024) is named
+        assert us_age_0_population_target([named], period=2023) is None
+
+    def test_metadata_only_target_must_match_the_requested_period(self) -> None:
+        target = replace(_age_target(100.0), period=2023)
+
+        assert us_age_0_population_target([target], period=2024) is None
+        assert us_age_0_population_target([target], period="2023") is target
+
     def test_the_age_0_target_is_found_by_its_metadata_or_its_name(self) -> None:
         by_metadata = _age_target(3_615_598.0)
         by_name = TargetSpec(
