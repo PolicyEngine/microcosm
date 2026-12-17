@@ -1031,14 +1031,15 @@ def _materialize_county_fixture(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 
@@ -1073,6 +1074,14 @@ def _materialize_county_fixture(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_a: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_a: "stub")
     monkeypatch.setattr(
         module.cd_surface,
         "sample_staging_frame",
@@ -1297,6 +1306,13 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",

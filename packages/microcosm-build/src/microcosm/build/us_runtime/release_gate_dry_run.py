@@ -1688,11 +1688,6 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
         "is built from the solved result's in-sample estimates",
     ),
     (
-        "reform_coverage_smoke",
-        "post-export: scores the written H5 with an engine "
-        "(tools/preflight_us_release_gates.py check 4 previews probe support)",
-    ),
-    (
         "stale_count_calibrated_take_up",
         "post-export: reads take-up diagnostics of the written export",
     ),

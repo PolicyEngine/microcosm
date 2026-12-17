@@ -538,6 +538,9 @@ class TestUKManifest:
                 "property_purchases",
                 "nts_bus_travel",
                 "lcfs_consumption",
+                # The TV licence inputs, drawn from the LCFS gate after
+                # Pension Credit take-up (microcosm#2040).
+                "tv_licence_holding",
                 "etb_vat",
                 "etb_services",
             }

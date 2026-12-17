@@ -54,7 +54,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
     assert posture.epochs == UK_LOCAL_SOLVE_EPOCHS == 2000
     assert posture.learning_rate == 0.15
     assert posture.seed == 42
-    assert posture.target_weight_rule == "nation_grain_family_equal_sqrt_count"
+    assert posture.target_weight_rule == "nation_nested_loss_family_sized_sqrt_count"
     assert posture.allowed_target_weight_rules == (
         "grain_equal",
         "uniform",
@@ -62,6 +62,8 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "grain_family_equal_sqrt_count",
         "nation_grain_family_equal",
         "nation_grain_family_equal_sqrt_count",
+        "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
     )
     assert posture.gate_scope == tuple(UK_LOCAL_GATE_SCOPE)
     assert (posture.gate_posture, posture.gate_policy_suffix) == (
@@ -89,7 +91,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "target_loss_cap": UK_LOCAL_TARGET_LOSS_CAP,
         "max_weight_ratio": UK_LOCAL_MAX_WEIGHT_RATIO,
         "scale_rule": "default_target_loss_scales_with_family_floors",
-        "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+        "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
         "solve_epochs": 2000,
         "clone_count": 5,
         "frs_vintages": ["2022_23", "2023_24", "2024_25"],
@@ -104,8 +106,9 @@ def test_uk_national_posture_is_the_seam_doctrine_with_no_overrides() -> None:
     # One FRS year, so its doctrine block names none (microcosm#1765).
     assert posture.frs_vintages == ("2024_25",)
     assert (posture.epochs, posture.learning_rate, posture.seed) == (1500, 0.02, 0)
-    assert posture.target_weight_rule == "loss_family_equal"
+    assert posture.target_weight_rule == "loss_family_sized"
     assert posture.allowed_target_weight_rules == (
+        "loss_family_sized",
         "loss_family_equal",
         "family_equal",
         "uniform",
@@ -141,13 +144,13 @@ def test_uk_national_posture_is_the_seam_doctrine_with_no_overrides() -> None:
     assert receipt == {}
     _, receipt = uk_doctrine_with_overrides(target_weight_rule="uniform")
     assert receipt == {
-        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"}
+        "target_weight_rule": {"default": "loss_family_sized", "effective": "uniform"}
     }
     assert posture.doctrine_bounds() == {
         "target_loss_cap": 10.0,
         "max_weight_ratio": 10.0,
         "scale_rule": "default_target_loss_scales",
-        "target_weight_rule": "loss_family_equal",
+        "target_weight_rule": "loss_family_sized",
         "solve_epochs": 1500,
         "clone_count": None,
         "learning_rate": 0.02,

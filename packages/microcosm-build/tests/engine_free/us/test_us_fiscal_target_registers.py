@@ -14,9 +14,19 @@ Historic Table 2's QBI ids, the restamp register is empty (no fact of that
 feed is restamped), and ``deferred_district_measures`` is new. The support
 exclusions moved again when the SOI state, US and district rows moved to tax
 year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
-year 2023 cells. microcosm#1228 binds six HT2 and district measures to
-three signed concepts and includes SSTB income in both business legs,
-changing the two measure maps and the SOI variable map. microcosm#1539 binds
+year 2023 cells. ``scored_only_district_measures`` is new with microcosm#1731
+and had no literal before it; the compile does not read it, so no compile pin
+moves with it. With microcosm#1731 ten measures left
+``deferred_district_measures`` (wages, taxable income, the child tax credit,
+real estate taxes and limited state and local taxes, returns and amounts):
+its digest moved, and so do the compiles that bind their district rows.
+The SOI return-measure map gained two entries with microcosm#1731, the
+returns with itemized deductions of Historic Table 2 and the district file
+(column N04470) and the number of returns of Table 2.1: its digest moved,
+and so do the compiles, which bind those rows. microcosm#1228 binds six
+HT2 and district measures to three signed concepts and includes SSTB
+income in both business legs, changing the two measure maps and the SOI
+variable map; the return-measure map carries both changes. microcosm#1539 binds
 SOI's income tax after credits (A06500, N06500) to Form 1040 line 22, which
 the new ``soi_difference_concepts`` register declares as tax before credits
 less the nonrefundable credits: the two measure maps take that concept and
@@ -53,8 +63,13 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
         "a1e3fe73a5cca2f090e133d3518b8b788d92656855e897130d23b8056ea6e298"
     ),
+    # The returns with itemized deductions joined it with microcosm#1731
+    # (7f1b84c2... before), beside the signed measures of microcosm#1228, and
+    # the income tax after credits returns took Form 1040 line 22 with the
+    # merge of main with microcosm#2121 (bb0e67fa... before; ba5b252b... on
+    # main).
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "ba5b252b8a2560007c0bba0c6c5e089cdfe1fcd1fc42725773231734d63124a8"
+        "45fb24e84c8d9d45d04928af37e9763c57ee74613efbc85e14bf5b0cf26427b3"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
         "47ccfc5f5112a7443b0edc87e2587fe3254fa30302e07893d7a0f4b1fcecd50e"
@@ -84,8 +99,20 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS"): (
         "0209724942fcbafcd460630749e066fe46d0efdf2d44f61b18a8ce6279e63ed4"
     ),
+    # Ten measures left it with microcosm#1731, and the premium tax credit's
+    # reason says what the local aca family of microcosm#1994 binds.
     ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
-        "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
+        "1dff447042ae91dfb3a16693fdda31824e93483892484f8e887d8aef60281a07"
+    ),
+    # No literal before it: the district rows that never train (microcosm#1731).
+    # The return count's reason said that its AGI-class rows train
+    # (e6657f2e... before). Eight measures left it when microcosm#1230 and
+    # microcosm#2098 closed their gaps (c4568c3c... before), and the two
+    # income tax liability measures when microcosm#2121 bound their rows to
+    # Form 1040 line 22 (7db81d21... before). The net capital gains returns'
+    # entry names microcosm#2136 beside its document (e383fdd6... before).
+    ("fiscal_targets", "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES"): (
+        "05b000f81483658be0d9764346109652dbefbe7a8891cd29231076230b6004c4"
     ),
     # No literal before it: the register of fix 3 (microcosm#1760).
     ("fiscal_targets", "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS"): (
@@ -148,39 +175,55 @@ PINNED_REGISTERS = {
 #: two Table 4.3 rows) and five more pairs (in place of five Historic Table 2
 #: US rows). No count moves; the state, band and district rows of the seven
 #: quantities take the level of their Table 1.4 rows.
-#: Measured again for the FNS average monthly SNAP persons of microcosm#1850
-#: (27,339 and 27,469 before): its 51 state rows and its US row join under
-#: each flag set, tied by the subset relation that
-#: ``us/cross_grain_declarations.json`` declares for them.
-#: Measured again for microcosm#1228 (the signed net-income rows): the six
-#: measures change bindings and labels on 312 Historic Table 2 rows and
-#: 2,548 district rows. All four compiles keep every target and value
-#: (27,391 targets, or 27,521 with student loans).
-#: Measured again for microcosm#1539 (15 December 2026): the 962 rows of SOI's
-#: income tax after credits under each flag set (A06500 and N06500: 2
-#: national, 102 state and 858 district rows) bind Form 1040 line 22 in place
-#: of ``income_tax``, which changes their metadata and hierarchy. All four
-#: compiles keep every target and value.
+#: Measured again when ten district measures left the deferred register
+#: (microcosm#1731; 27,339 and 27,469 before): the 4,290 district rows of
+#: wages, taxable income, the child tax credit, real estate taxes and limited
+#: state and local taxes (429 each) nest in their Historic Table 2 state rows.
+#: No other target moves.
+#: Measured again on the district feed (microcosm#1731; 31,629 and 31,759
+#: before): the 2,574 rows of the district file's AGI classes from $100,000 up
+#: (three classes in 429 districts, returns and AGI) nest in the state bands.
+#: No other target moves, and the exclusion receipt holds.
+#: Measured again for the returns with itemized deductions (microcosm#1731;
+#: 34,203 and 34,333 before): the Table 2.1 national row, the 51 Historic
+#: Table 2 state rows, which take its level, and the 429 district rows that
+#: nest in them. No other target moves, and the exclusion receipt holds.
+#: Measured again for the merge of main with the SNAP households counted by
+#: average month (microcosm#1713): the 52 SNAP household rows carry
+#: ``indicator_months``, so the versions move. No count or value moves, and
+#: the exclusion receipt holds.
+#: Measured again for the FNS average monthly SNAP persons of microcosm#1850,
+#: with microcosm#1994 merged in (34,684 and 34,814 before): its 51 state
+#: rows and its US row join under each flag set, tied by the subset relation
+#: that ``us/cross_grain_declarations.json`` declares for them.
+#: Measured again for the merge of main with microcosm#1228 (the signed
+#: net-income rows): the six measures bind their signed concepts on 312
+#: Historic Table 2 rows and 2,548 district rows. All four compiles keep their
+#: counts (34,736 targets, or 34,866 with student loans).
+#: Measured again for the merge of main with microcosm#2121 (microcosm#1539):
+#: the rows of SOI's income tax after credits under each flag set (A06500 and
+#: N06500) bind Form 1040 line 22 in place of ``income_tax``, which changes
+#: their metadata and hierarchy. All four compiles keep their counts.
 PINNED_COMPILES = {
     "unaged": (
-        27_391,
-        "437b791a0a51",
-        "eacb749d36847790a285e314d8c75207daf2862f4cb31aeee096a8e5e07c56d3",
+        34_736,
+        "e12119017d20",
+        "56bcc3d2a8d88b033b5b30bf4e57ad43ca3a9ba62df808a58e5d5abd02208188",
     ),
     "aged": (
-        27_391,
-        "ee72996ee253",
-        "05011e5957baf22b73e07bfb28bdad4038fd721f44f7776abc4e0d71ba414f89",
+        34_736,
+        "224b8bf73a59",
+        "3d86383a4a4fa1ed98bab691b2867a2437e0155b5f03a06175f58db2f02bd5ba",
     ),
     "unaged_student_loans": (
-        27_521,
-        "6ef1a2ac1b40",
-        "d878ef4de3c68ab169826e88b154cc9e63c34e74447410bc7fd862c4849cd5e7",
+        34_866,
+        "f0e6f1afad7b",
+        "674eb0794f814ab18e3593b4f140b15ed696cd1272052f3725e518cf8f532f36",
     ),
     "aged_student_loans": (
-        27_521,
-        "d3efbdc0608a",
-        "7ea6d1fe1d71e9f22a3b768492285e8252d557d9f0e83e8c2f16890ea96075d6",
+        34_866,
+        "360838674bfa",
+        "6e68e0d91e1d539730090f389dad0d413dbe7030e61d5da21e0315682e9884e5",
     ),
 }
 COMPILE_FLAGS = {
@@ -196,8 +239,13 @@ COMPILE_FLAGS = {
 #: receipt names the excluded cells and the deferred district rows of tax year
 #: 2023. Measured again for fix 3 of microcosm#1760 (``72920b18…`` before):
 #: the receipt names the filing-season rows that the partial-year rule drops.
+#: Measured again for microcosm#1731 (``2f524a3e…`` before): the receipt names
+#: the deferred district facts of four measures, not fourteen. Measured
+#: again for the merge of microcosm#1994 (``4632475…`` before): the
+#: deferral reason of the premium tax credit says what the local ``aca``
+#: family binds.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "2f524a3e27deb49fd1f2b7ffcc872f7657a4a9a2dfa3ca8e32ca0a928b238e68"
+    "2e3c63c2e0d8dee394a88a8d7250510c6319f43a6f80a2d151346acf3fb3e5c8"
 )
 
 #: The register sections of the file, and the names the code gives them.
@@ -207,6 +255,7 @@ SECTIONS = {
     "exclusion_vintage_bypasses": "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "source_column_exclusions": "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "deferred_district_measures": "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "scored_only_district_measures": "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES",
     "partial_year_record_sets": "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "soi_amount_measure_variables": "SOI_AMOUNT_MEASURE_VARIABLES",
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
@@ -280,6 +329,25 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
     assert sorted(SECTIONS.values()) == sorted(
         name for _module, name in PINNED_REGISTERS
     )
+
+
+def test_each_scored_only_district_measure_compiles_with_its_reason() -> None:
+    """A scored-only measure's district rows compile (microcosm#1731): the
+    measure binds a variable and is not deferred. Each entry says why it never
+    trains and where the question is held."""
+
+    scored_only = fiscal_targets.US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
+    mapped = set(fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES) | set(
+        fiscal_targets.SOI_RETURN_MEASURE_VARIABLES
+    )
+    assert scored_only
+    assert set(scored_only) <= mapped
+    assert not set(scored_only) & set(
+        fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+    )
+    for measure, (reason, references) in scored_only.items():
+        assert reason.strip(), measure
+        assert references and all(reference.strip() for reference in references)
 
 
 def _pinned_feed() -> str:

@@ -1520,7 +1520,6 @@ def test_not_previewable_lists_every_solve_dependent_gate() -> None:
         "critical_target_fit",
         "calibration_loss",
         "ssi_take_up_delivery",
-        "reform_coverage_smoke",
         "exact_k_puf_capital_gains_tail",
         "export_input_mass_nonzero_columns",
     } <= gates

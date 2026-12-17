@@ -24,8 +24,9 @@ failure to download, check or score stops certification before the
 manifests are written.
 
 The scorecard is kept beside the build record, outside the release
-directory a rerun clears, so a rerun reuses it when it names the same two
-builds, feed, crosswalk, target-period options and commit.
+directory a rerun clears. A rerun reuses it only when it records an SOI
+population of ``filers`` and names the same two builds, feed, crosswalk,
+target-period options and commit.
 
 The release's export input-mass check compares the export with the same
 build (microcosm#2088, the UK design of microcosm#1095): route A resolves it
@@ -407,7 +408,8 @@ def checked_crosswalk(recorded: Mapping[str, Any] | None, *, default: Path) -> P
 
 
 def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """What a scorecard scored: the two H5s, the registry's inputs and the code."""
+    """What a scorecard scored: the two H5s, the registry's inputs, the tax units
+    its IRS SOI rows count, and the code."""
 
     registry = payload["yardstick"]["fiscal_registry"]
     artifacts = payload["artifacts"]
@@ -420,6 +422,7 @@ def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "age_targets": registry["age_targets"],
         "allow_unaged_dollar_targets": registry["allow_unaged_dollar_targets"],
+        "soi_population": payload["yardstick"]["soi_population"],
         "microcosm_commit": registry["environment"]["microcosm_commit"],
     }
 

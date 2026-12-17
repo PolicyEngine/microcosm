@@ -2355,13 +2355,15 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 # below the minimum wage may exceed the FRS rows' by this much.
                 "maximum_share_above_frs",
                 # The spine geography checks (microcosm#931): the area home
-                # values' knots level, beside the ranking check's keys above;
-                # the mapping-integrity check's accepted outcomes, validation
+                # values' knots level and, since microcosm#1521, the level of
+                # the cells they read first, beside the ranking check's keys
+                # above; the mapping-integrity check's accepted outcomes, validation
                 # scope and support systems, and the receipt key that holds a
                 # stage's area record where it is not the receipt's top (the
                 # high-value copies' copy_areas); and each copy layer's
                 # columns the copy area check holds to the copy's parent.
                 "knots_level",
+                "cells_level",
                 "accepted_outcomes",
                 "validation_scope",
                 "support_systems",
@@ -2597,9 +2599,11 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.atomic_geography",
     "microcosm.build.atomic_support_conditioning",
     "microcosm.build.bounded_amounts",
+    "microcosm.build.cell_pooling",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
     "microcosm.build.declared_registers",
+    "microcosm.build.derived_resource",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
     "microcosm.build.input_mass",
@@ -2608,6 +2612,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.reviewed_exclusions",
     "microcosm.build.source_lineage",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.uk_runtime.area_home_values",
     "microcosm.build.uk_runtime.atomic_area_conditioning",
     "microcosm.build.uk_runtime.atomic_area_support",
     "microcosm.build.uk_runtime.battery_bindings",
@@ -2654,12 +2659,15 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.spine_council_tax",
     "microcosm.build.uk_runtime.spine_geography",
     "microcosm.build.uk_runtime.stage_health",
+    "microcosm.build.uk_runtime.stock_cell_declarations",
+    "microcosm.build.uk_runtime.stock_cells",
     "microcosm.build.uk_runtime.support_channel_names",
     "microcosm.build.uk_runtime.take_up_contract",
     "microcosm.build.uk_runtime.tenure_constants",
     "microcosm.build.uk_runtime.terminal_gates",
     "microcosm.build.uk_runtime.uc_capital_coherence",
     "microcosm.build.uk_runtime.weighted_integrity",
+    "microcosm.build.weighted_quantiles",
     "microcosm.calibrate.geography_constants",
     "microcosm.calibrate.hierarchy",
     "microcosm.calibrate.registry",

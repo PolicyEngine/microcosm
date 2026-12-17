@@ -295,7 +295,7 @@ def _candidate_dir(
             "skip_holdout": holdout == "skipped",
             "doctrine": {
                 "max_weight_ratio": 10.0,
-                "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+                "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
                 "solve_epochs": 2000,
                 "clone_count": 5,
                 "frs_vintages": ["2022_23", "2023_24", "2024_25"],
@@ -659,7 +659,7 @@ def test_assembler_stages_a_contract_valid_dense_release(
     # The fixture's spine ran frs_spine alone, which reads no SPI tape; the
     # marker is rederived from the stages the provenance names (#1095).
     assert manifest["licensed_data"]["spi_public_use_tape"] == {
-        "study": "SN 9422",
+        "study": "SN 9638",
         "dependent": False,
         "stages": [],
         "conditions": [],

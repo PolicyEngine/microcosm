@@ -75,8 +75,13 @@ def uk_spine_transferred_only_code_hash() -> str:
     two holds on the copies placed again (microcosm#1815): their council tax
     carried to their own authority (``spine_council_tax`` at
     ``council_tax_band_d``'s Band D) and each England and Wales owner's home
-    read off its constituency's knots (``property_localisation`` and the
-    owner tenures of ``tenure_constants``); the float tolerance its exact
+    read off its (MSOA, band) cell, else its constituency, as the area home
+    values read it (``area_home_values``, the value block's loader
+    ``stock_cells`` with the knots check, digest and pooling ladder it
+    computes through, ``weighted_quantiles``, ``derived_resource`` and
+    ``stock_cell_declarations`` through ``cell_pooling``, microcosm#1521; the
+    constituency reader ``property_localisation`` and the owner tenures of
+    ``tenure_constants``); the float tolerance its exact
     identities are held to (``float_tolerance``) and the band donor stage's
     seating names and columns it reads (``support_channel_names``,
     microcosm#1815);
@@ -106,7 +111,7 @@ def uk_spine_transferred_only_code_hash() -> str:
     local-authority stage before ``area_brma`` binds (``local_authority``;
     microcosm#931). So an edit to any of the nine re-keys every spine node
     from the first stage that hashes it onwards, the assembled gate
-    included. No stage before that gate hashes the other twenty-one, so an
+    included. No stage before that gate hashes the other twenty-seven, so an
     edit to one of those re-keys the stages that hash it, those after them and the
     transferred gate, never the assembled gate. Hashed once per process, as
     the assembled phase's own code is.
@@ -115,12 +120,16 @@ def uk_spine_transferred_only_code_hash() -> str:
 
     from .. import (
         bounded_amounts,
+        cell_pooling,
         chronicle_epoch,
         copy_agreement,
+        derived_resource,
         stochastic_assignment,
+        weighted_quantiles,
     )
     from .. import ledger_targets as shared_ledger_targets
     from . import (
+        area_home_values,
         bus_fare_pricing,
         bus_support_pricing,
         bus_use_incidence,
@@ -141,6 +150,8 @@ def uk_spine_transferred_only_code_hash() -> str:
         nts_bus_travel,
         property_localisation,
         spine_council_tax,
+        stock_cell_declarations,
+        stock_cells,
         support_channel_names,
         take_up_contract,
         tenure_constants,
@@ -178,6 +189,12 @@ def uk_spine_transferred_only_code_hash() -> str:
         tenure_constants,
         float_tolerance,
         support_channel_names,
+        area_home_values,
+        stock_cells,
+        stock_cell_declarations,
+        cell_pooling,
+        weighted_quantiles,
+        derived_resource,
     )
 
 

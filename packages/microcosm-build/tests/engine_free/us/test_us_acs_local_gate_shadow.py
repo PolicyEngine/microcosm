@@ -43,6 +43,7 @@ STAGE_ENTRIES = {
         "us_local_self_employment_identity_materialize",
         "us_local_ssi_medicaid_take_up_materialize",
         "us_local_aca_take_up_materialize",
+        "us_local_snap_take_up_materialize",
     ),
     "calibrate": (
         "us_local_hours_calibrate",
@@ -62,6 +63,7 @@ STAGE_ENTRIES = {
         "us_local_receipt_anchors",
         "us_local_esi_premiums_signal",
         "us_local_esi_premiums_anchor",
+        "us_local_spm_units",
         "us_local_reviewed_fill_consumers_finalize",
         "us_local_district_ess_collapse",
     ),

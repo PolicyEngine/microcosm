@@ -136,12 +136,14 @@ def scorecard(**changes: Any) -> dict[str, Any]:
         "crosswalk": "2" * 64,
         "age_targets": True,
         "allow_unaged_dollar_targets": False,
+        "soi_population": "filers",
         "microcosm_commit": "d" * 40,
     }
     identity.update(changes)
     return {
         "schema_version": 3,
         "yardstick": {
+            "soi_population": identity["soi_population"],
             "fiscal_registry": {
                 "ledger_facts": {"sha256": identity["ledger_facts"]},
                 "congressional_district_vintage_crosswalk": {
@@ -150,7 +152,7 @@ def scorecard(**changes: Any) -> dict[str, Any]:
                 "age_targets": identity["age_targets"],
                 "allow_unaged_dollar_targets": identity["allow_unaged_dollar_targets"],
                 "environment": {"microcosm_commit": identity["microcosm_commit"]},
-            }
+            },
         },
         "artifacts": {
             "incumbent": {"identity": {"sha256": identity["incumbent"]}},
@@ -183,6 +185,7 @@ SCORECARD_IDENTITY = {
     "crosswalk_sha256": "2" * 64,
     "age_targets": True,
     "allow_unaged_dollar_targets": False,
+    "soi_population": "filers",
     "microcosm_commit": "d" * 40,
 }
 
