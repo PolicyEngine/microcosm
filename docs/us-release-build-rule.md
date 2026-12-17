@@ -391,10 +391,10 @@ details.
   pre-calibration weights and their ratio, and the number of records holding
   half the age-0 weight.
 
-The pass rule grades the count alone, with one threshold in the module,
-which the entry declares and the battery pins: only when the target is on the
-surface, the weighted age-0 persons are within 2% of it
-(`_AGE_0_TARGET_RELATIVE_TOLERANCE`). Without the target the count is
+The pass rule grades the count alone, with one threshold, which the entry
+declares (`age_0_target_relative_tolerance`) and the battery routes to the
+gate: only when the target is on the surface, the weighted age-0 persons are
+within 2% of it. Without the target the count is
 recorded, not graded. The target is the compiled national `census_pep`
 resident-population target at ages [0, 1), found by its metadata or by its
 name (`census_pep.cy2024.national_resident_population_age.age_0.population`).

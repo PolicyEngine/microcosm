@@ -9746,16 +9746,23 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     def fake_infant_support_signal_gate(
-        frame, *, target_registry, starting_frame, period
+        frame,
+        *,
+        target_registry,
+        starting_frame,
+        period,
+        age_0_target_relative_tolerance,
     ):
         # Called once, on the export frame after the solve, with the
-        # calibrated target surface and the pre-calibration base frame.
+        # calibrated target surface, the pre-calibration base frame and the
+        # tolerance the entry declares.
         captured.setdefault("infant_support_signal_gate_calls", []).append(
             {
                 "target_registry": target_registry,
                 "starting_frame": starting_frame,
                 "export_frame": frame,
                 "period": period,
+                "age_0_target_relative_tolerance": age_0_target_relative_tolerance,
             }
         )
         failed = terminal_mode in {"infant_support", "infant_support_sample"}
@@ -10880,6 +10887,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert call["starting_frame"] is captured["materialize_frame"]
         assert call["export_frame"] is captured["final_ssi_frame"]
         assert call["period"] == 2024
+        assert call["age_0_target_relative_tolerance"] == 0.02
         return
 
     try:

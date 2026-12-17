@@ -742,7 +742,11 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
         ),
     )
     expected = tool["us_infant_support_signal_gate"](
-        export, target_registry=registry, starting_frame=base, period=period
+        export,
+        target_registry=registry,
+        starting_frame=base,
+        period=period,
+        **us_declared_thresholds("us_national_infant_support"),
     )
     assert expected.passed is (period == 2024)
     assert outcome.status is (

@@ -1340,10 +1340,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "starting_frame": "base_frame",
                 "period": "period",
             },
-            pinned=_pins(
-                "infant_support",
-                "_AGE_0_TARGET_RELATIVE_TOLERANCE",
-            ),
+            parameters=frozenset({"age_0_target_relative_tolerance"}),
         ),
         USGateSpec(
             check="export_input_mass_parity",
