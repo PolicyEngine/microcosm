@@ -1028,6 +1028,34 @@ def test_on_varied_weights_t10p3_cancels_more_of_the_national_miss_here() -> Non
     assert total[True] < total[False]
 
 
+#: sha256 of the rows T10p-2's module (commit 4d6b20100) gives on these
+#: made-up tables (int64, little endian), worked out with that module itself.
+_T10P2_ROWS = {
+    ("random", 0): "aee0be291f26130c522cf261bbe08cf5118e3efe77300ba7dae6dd78a5ad63f3",
+    ("random", 1): "508c216b9cd1695eccf89e81b08cfcdc78e842efd6e3107d0cdfef5173d629ec",
+    ("random", 2): "5733bb29ce3dc57563b3ba56fa9df4c5e39e35d5313cb1b903f853db0d320e55",
+    ("lumpy", 0): "439a0280c890820741a1d00dd53cd76660f12786a8c38e11802af71bdf60bf9b",
+    ("lumpy", 1): "bd437ffc565bf5328b26301ab6db4ae75ceb348e05cfec6afc5bfe21e45b18c3",
+    ("heavy", 43): "e4262ad638137bc3a3801c38068b72be621a6bf96266da70a16f744936977251",
+}
+
+
+@pytest.mark.parametrize(("kind", "seed"), list(_T10P2_ROWS))
+def test_the_preference_off_gives_t10p2s_rows(kind, seed) -> None:
+    import hashlib
+
+    make = {"random": _random, "lumpy": _lumpy, "heavy": _heavy_then_light}[kind]
+    groups = ["80-85", "86-88"] if kind == "heavy" else GROUPS
+    new, _ = uk_firm_headcount_turnover_pairing_assignment(
+        _pounds(make(seed)),
+        industry_groups=groups,
+        seed=seed,
+        national_preference=False,
+    )
+    digest = hashlib.sha256(np.ascontiguousarray(new, dtype="<i8").tobytes())
+    assert digest.hexdigest() == _T10P2_ROWS[(kind, seed)]
+
+
 def _build(root: Path, name: str, **kwargs):
     rules = _Paper()
     return build_uk_firm_dataset(

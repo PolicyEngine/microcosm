@@ -1768,6 +1768,11 @@ def render(out: dict[str, Any], title: str) -> str:
     seeds = out["seeds"]
     lines = [f"# {title}", "", f"Commit `{out['commit']}`.", ""]
     lines += [f"- {label}" for label in out["labels"]]
+    lines += [
+        "",
+        "Note (Fable, 17 December, `tier2-T10p3-tie-ruling.md`): a status's first "
+        "group gives the same cuts as T10p-2 only up to float-level ties.",
+    ]
     if out.get("P16") is not None:
         lines += [
             "",
