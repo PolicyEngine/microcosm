@@ -450,9 +450,14 @@ def snap_fill_asset_propensity_from_record(
 def _number(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ValueError(f"{value!r} is not a number")
-    if not math.isfinite(value):
+    try:
+        number = float(value)
+    except OverflowError:
+        # A JSON integer past the float range.
+        number = math.inf
+    if not math.isfinite(number):
         raise ValueError(f"{value!r} is not finite")
-    return float(value)
+    return number
 
 
 def _receipt_from(households: object, weight: object, rate: object) -> _Receipt:

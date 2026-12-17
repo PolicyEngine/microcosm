@@ -80,9 +80,16 @@ def _households(rows: list[dict[str, object]], *, copies: int) -> pd.DataFrame:
 
 
 def _measure(rows, *, minimum=30):
-    return measure_snap_fill_asset_propensity(
+    propensity = measure_snap_fill_asset_propensity(
         rows, measurement_state_fips=[6], min_households=minimum
     )
+    # Every table the measurement gives reads back from its stored record as
+    # itself: the reader's checks refuse nothing the measurement writes.
+    stored = json.loads(json.dumps(propensity.record(), allow_nan=False))
+    rebuilt = snap_fill_asset_propensity_from_record(stored)
+    assert rebuilt == propensity
+    assert rebuilt.record() == stored
+    return propensity
 
 
 def test_joint_receipt_weights_and_sparse_fallback() -> None:
@@ -780,7 +787,8 @@ def _edited_joint(edit) -> dict:
         (lambda r: r["bands"][5].update(factor="1.0"), "incomplete or malformed"),
         (lambda r: r["bands"][5].update(factor=0.0), "positive and finite"),
         (lambda r: r["bands"][5].update(donor_households=30.0), "malformed"),
-        (lambda r: r["bands"][5].update(observed_receipt=True), "malformed"),
+        # On a measured cell, where a rate of 1 would otherwise be a valid one.
+        (lambda r: r["bands"][0].update(observed_receipt=True), "malformed"),
         (lambda r: r.update(reference_rate="0.375"), "malformed"),
         # A cell out of place would give its factor to another cell's units.
         (
@@ -807,6 +815,13 @@ def _edited_joint(edit) -> dict:
         (lambda r: r["bands"][0].update(donor_households=-1), "not a count"),
         (lambda r: r["bands"][0].update(weight=math.nan), "not finite"),
         (lambda r: r["bands"][0].update(weight=math.inf), "not finite"),
+        (lambda r: r["bands"][0].update(weight=10**400), "not finite"),
+        # A count the float can't hold reads as another number, so the table
+        # writes back a record that differs from the stored one.
+        (
+            lambda r: r["bands"][0].update(weight=2**53 + 1),
+            "differs from the one its table writes back",
+        ),
         (
             lambda r: r["income_gradients"][0]["one_or_two"].update(rate=math.nan),
             "not finite",
