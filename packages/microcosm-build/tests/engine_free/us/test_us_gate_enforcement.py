@@ -650,8 +650,12 @@ def test_a_carried_absent_outcome_still_blocks_a_release_candidate(tmp_path) -> 
     assert blocked.value.blocking_gate_ids == ("a_first",)
 
 
-def _saved(tmp_path) -> tuple[dict, object]:
-    first = _battery(tmp_path / "first", waivers={"z_ladder": (_ALLOW,)})
+def _saved(tmp_path, *, release_candidate: bool = True) -> tuple[dict, object]:
+    first = _battery(
+        tmp_path / "first",
+        release_candidate=release_candidate,
+        waivers={"z_ladder": (_ALLOW,)},
+    )
     first.gate(["a_first", "a_second"], _frame())
     first.gate(["z_ladder"], _frame(z_ladder=False))
     path = stage_outcomes_path(tmp_path / "checkpoints", "first_step")
@@ -727,6 +731,9 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
     holds.gate(["a_first"], _frame())
     with pytest.raises(ValueError, match="already have an outcome"):
         holds.load_outcomes(path)
+    # A run that is not a release candidate closes a phase without every
+    # outcome, and loads only outcomes saved under the same settings.
+    _, dev_path = _saved(tmp_path / "dev", release_candidate=False)
     recorded = _battery(
         tmp_path / "recorded",
         release_candidate=False,
@@ -734,7 +741,7 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
     )
     recorded.close_phase("assembled")
     with pytest.raises(ValueError, match="already recorded"):
-        recorded.load_outcomes(path)
+        recorded.load_outcomes(dev_path)
     # Nor are the same outcomes loaded twice.
     twice = _battery(tmp_path / "twice", waivers={"z_ladder": (_ALLOW,)})
     twice.load_outcomes(path)
