@@ -69,6 +69,8 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # again through the module's attested bytes; no draw changes.
     # microcosm#1712 part B's SNAP state stage moves it again through the
     # seed protocol; without its three new arguments no draw changes.
+    # microcosm#453's child-disability stage moves it again: the manifest gains
+    # the stage, and the seed protocol its two draws.
     assert first.spec_sha256 == (
         'a2c435f926b40a2f880aa32b01c3a8aa7b12579f7ed51e507b038f1da448fd3f'
     )

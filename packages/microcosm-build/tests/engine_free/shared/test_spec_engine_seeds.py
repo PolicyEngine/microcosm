@@ -10,6 +10,7 @@ import pytest
 
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     SeedProtocol,
     source_inventory_sha256,
@@ -149,6 +150,10 @@ AUDITED_SOURCE_BY_SITE = {
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
+    **dict.fromkeys(
+        ("child_disability_donor_draw", "child_disability_tie_draw"),
+        "packages/microcosm-build/src/microcosm/build/us_runtime/child_disability_donor.py",
+    ),
     "ssi_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/ssi_take_up.py",
     "medicaid_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/medicaid_take_up.py",
     "snap_state_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/snap_state_take_up.py",
@@ -259,10 +264,16 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
-    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES
-    assert set(AUDITED_SOURCE_BY_SITE) == {site.id for site in LEGACY_V1_PROTOCOL.sites}
+    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES | {
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
+    }
+    assert set(AUDITED_SOURCE_BY_SITE) == {
+        site.id
+        for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL)
+        for site in protocol.sites
+    }
     root = _TEST_PATHS.repository
-    kernel_by_id = {kernel.id: kernel for kernel in LEGACY_V1_PROTOCOL.kernels}
     stochastic_anchors = (
         "default_rng",
         "SeedSequence",
@@ -280,7 +291,13 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         module = (
             relative.split("/src/", maxsplit=1)[1].removesuffix(".py").replace("/", ".")
         )
-        site = LEGACY_V1_PROTOCOL.site(site_id)
+        protocol = (
+            LEGACY_V1_PROTOCOL
+            if site_id in EXPECTED_LEGACY_V1_SITES
+            else LEGACY_V1_1_PROTOCOL
+        )
+        kernel_by_id = {kernel.id: kernel for kernel in protocol.kernels}
+        site = protocol.site(site_id)
         source_modules = kernel_by_id[site.kernel].source_modules
         assert module in source_modules, site_id
         if "stable_identity_uniforms" in source:
@@ -490,18 +507,20 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
-    None
-):
-    from microcosm.build.spec_engine.seeds import (
-        F0_SEED_PROTOCOLS,
-        LEGACY_V1_1_PROTOCOL,
-        LEGACY_V1_PROTOCOL,
-    )
+def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
+    from microcosm.build.spec_engine.seeds import F0_SEED_PROTOCOLS
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 54
+    added = {"child_disability_donor_draw", "child_disability_tie_draw"}
+    assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_PROTOCOL.sites
+    } == added
+    assert {LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in added} == {
+        ("literal_salt=child_disability:donor", "person_source_id"),
+        ("literal_salt=child_disability:tie", "person_source_id"),
+    }
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
@@ -525,7 +544,6 @@ def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]

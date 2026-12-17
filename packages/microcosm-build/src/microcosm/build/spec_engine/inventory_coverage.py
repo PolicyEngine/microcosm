@@ -329,6 +329,8 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
         "snap_discretionary_exemption_assignment",
         "immigration_ead_workers_assignment",
         "immigration_ead_students_assignment",
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
         "ssi_take_up_assignment",
         "medicaid_take_up_assignment",
         "snap_state_take_up_assignment",
@@ -494,8 +496,10 @@ EXPECTED_HASHES = {
     # microcosm#1712 part B's supplied anchor, draw keys and rates for units
     # outside the domain in the SNAP state stage move both again through its
     # attested bytes; without them no draw changes.
-    "seed_map": '68a9a6010fcff33c8484cdf73a092f8ed1eb933c442cdcbacedddc260b1ffac8',
-    "seed_protocol": 'f2023540a5fd674f9f72440fb4ce3420a7f4c73302ef1c59db19e42d9aac51ef',
+    # microcosm#453's child-disability stage moves both again: its donor and
+    # tie draws join the protocol, which attests the module that makes them.
+    "seed_map": '6702c102868a1f7fe997908715c9434f37d24cad451887490de6e9f8ae382794',
+    "seed_protocol": 'c88288c7c8cf47ed60202389c03b0b231959821c1c29a16e0476e7251d424de7',
     "source_manifest": 'cdf1811008ba8097f23781676b2d5bb54c90f60c29829a8cb11f07e1d42184ab',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
@@ -569,9 +573,9 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_virtual_resources": 75,
     "release_rungs": 5,
     "resolved_references": 351,
-    "seed_owner_bindings": 111,
-    "seed_owner_rows": 54,
-    "seed_sites": 52,
+    "seed_owner_bindings": 113,
+    "seed_owner_rows": 55,
+    "seed_sites": 54,
     "seed_streams": 14,
     "source_operators": 16,
     "source_stages": 39,
@@ -1914,7 +1918,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 52,
+            "seed site count differs": len(protocol_sites) == 54,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1922,7 +1926,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 52, "relation": "all site fields preserved exactly"},
+        expected={"sites": 54, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -1937,7 +1941,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 111,
+            == 113,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -1947,7 +1951,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 111, "coverage": "all 52 sites"},
+        expected={"bindings": 113, "coverage": "all 54 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -1971,13 +1975,13 @@ def build_inventory_coverage(
             "seed owner rows differ": _json_equal(
                 compiled_owner_rows, expected_owner_rows
             ),
-            "seed owner row count differs": len(compiled_owner_rows) == 54,
+            "seed owner row count differs": len(compiled_owner_rows) == 55,
         },
         homes=("/spine/seed_site_bindings", "/bundle/seed_protocol"),
         consumers=("compiler_ir.seed_stream_map.owners",),
         observed={"owner_rows": len(compiled_owner_rows)},
         expected={
-            "owner_rows": 54,
+            "owner_rows": 55,
             "relation": "site-order-preserving owner aggregation",
         },
     )
@@ -1991,7 +1995,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 52,
+            "seed group cardinality differs": len(grouped_ids) == 54,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -2001,7 +2005,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 52,
+            "sites": 54,
             "partition": "disjoint and exhaustive",
         },
     )

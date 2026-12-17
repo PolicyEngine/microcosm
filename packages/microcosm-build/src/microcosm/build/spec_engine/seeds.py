@@ -429,7 +429,7 @@ def _stable_site(
     )
 
 
-LEGACY_V1_SITES = (
+_LEGACY_SITES = (
     _site(
         "survey_sample_asec",
         "sampling_asec",
@@ -759,6 +759,18 @@ LEGACY_V1_SITES = (
         candidate_universe="all_person_rows_then_student_candidate_mask",
     ),
     _stable_site(
+        "child_disability_donor_draw",
+        salt="child_disability:donor",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
+        "child_disability_tie_draw",
+        salt="child_disability:tie",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
         "ssi_take_up_assignment",
         salt="takes_up_ssi_if_eligible",
         key_grammar=("person_support_source_id",),
@@ -902,6 +914,14 @@ LEGACY_V1_SITES = (
 )
 
 
+# Historical v1 predates the child-disability stage's two draws.
+LEGACY_V1_SITES = tuple(
+    site
+    for site in _LEGACY_SITES
+    if site.id not in {"child_disability_donor_draw", "child_disability_tie_draw"}
+)
+
+
 def _validated_legacy_v1() -> SeedProtocol:
     protocol = SeedProtocol(
         id="legacy-v1",
@@ -919,9 +939,16 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 # from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` while
 # keeping ``legacy-v1`` and its kernel inventory 100% immutable so historical
 # and non-US bundles carrying ``seed_protocol: legacy-v1`` preserve their exact
-# digest and lock identity.
+# digest and lock identity. It also holds the child-disability stage's two draws
+# and attests the module that makes them (microcosm#453).
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
-    sorted((*_DIRECT_KERNEL_MODULES, "microcosm.build.us_runtime.aca_take_up"))
+    sorted(
+        (
+            *_DIRECT_KERNEL_MODULES,
+            "microcosm.build.us_runtime.aca_take_up",
+            "microcosm.build.us_runtime.child_disability_donor",
+        )
+    )
 )
 LEGACY_V1_1_KERNELS = (
     KernelAttestation(
@@ -936,7 +963,7 @@ LEGACY_V1_1_KERNELS = (
     ),
 )
 LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
-    site for site in LEGACY_V1_SITES if site.id != "source_joint_count_calibration"
+    site for site in _LEGACY_SITES if site.id != "source_joint_count_calibration"
 )
 
 
