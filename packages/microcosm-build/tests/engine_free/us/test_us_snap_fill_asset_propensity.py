@@ -279,8 +279,14 @@ def test_measurement_reads_no_amount_from_a_date_or_duration_column(
     missing one reads as missing, and a present one is refused in a household
     the measurement reads, and nowhere else."""
 
+    # The stocks put a household in the second asset band, so a sentinel read
+    # from its missing bank balance would move it to the first.
     sample = _households(
-        [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
+        [
+            _person("a", 1, snap=1),
+            _person("b", 1, stocks=500.0),
+            _person("c", 1, ratio=1.1),
+        ],
         copies=30,
     )
     missing = sample.assign(**{column: np.nan})
@@ -298,6 +304,48 @@ def test_measurement_reads_no_amount_from_a_date_or_duration_column(
         else:
             with pytest.raises(ValueError, match="present but not finite numbers"):
                 _measure(rows)
+
+
+@pytest.mark.parametrize("column", ["THTOTINC", "RHPOV", "WPFINWGT"])
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        ("datetime64[ns]", pd.Timestamp("2023-12-01")),
+        ("datetime64[ns, UTC]", pd.Timestamp("2023-12-01", tz="UTC")),
+        ("timedelta64[ns]", pd.Timedelta(days=1)),
+        ("timedelta64[ns]", pd.NaT),
+        ("datetime64[ns]", pd.NaT),
+        (object, pd.Timestamp("2023-12-01")),
+        (object, pd.Timedelta(days=1)),
+        (object, pd.NaT),
+        (object, None),
+        (object, "unknown"),
+        (object, math.inf),
+        (object, complex(1.0, 1.0)),
+    ],
+    ids=str,
+)
+def test_measurement_leaves_out_a_household_it_cannot_place(
+    column, dtype, value
+) -> None:
+    """A household's income, poverty threshold or weight that isn't a finite
+    real number leaves the household out, as a missing one does. A date or
+    duration column would otherwise convert to a count of time units, its
+    missing values to a large negative sentinel, and put the household in an
+    end band."""
+
+    sample = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
+    if dtype is object:
+        extra = pd.DataFrame([_person("x", 1)]).astype({column: object})
+        extra.loc[0, column] = value
+        rows = pd.concat([sample.astype({column: object}), extra], ignore_index=True)
+        assert _measure(rows) == _measure(sample)
+    else:
+        rows = sample.assign(
+            **{column: pd.Series(value, index=sample.index, dtype=dtype)}
+        )
+        with pytest.raises(ValueError, match="no SIPP household"):
+            _measure(rows)
 
 
 @pytest.mark.parametrize("threshold", [0.001, 0.0, -1.0, 1e307, math.inf, math.nan])

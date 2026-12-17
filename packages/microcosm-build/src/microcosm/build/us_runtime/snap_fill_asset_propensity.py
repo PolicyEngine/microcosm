@@ -130,6 +130,7 @@ _LIQUID_SIPP_COLUMNS = ("TVAL_BANK", "TVAL_STMF", "TVAL_BOND")
 #: SIPP amounts the measurement adds up by household. A missing one reads as
 #: zero; a present one must be a finite number.
 _SIPP_AMOUNT_COLUMNS = ("TPTRNINC", *_LIQUID_SIPP_COLUMNS)
+_SIPP_HOUSEHOLD_COLUMNS = ("THTOTINC", "RHPOV", "WPFINWGT")
 _LIQUID_FRAME_COLUMNS = ("bank_account_assets", "stock_assets", "bond_assets")
 
 
@@ -737,7 +738,8 @@ def _sipp_amount(values: pd.Series) -> tuple[pd.Series, pd.Series]:
     """A SIPP amount as float64, and where a value is present but isn't a
     finite real number: text, a date or duration, an infinity, or a complex
     number with an imaginary part, which a cast to float would drop. Those
-    read as missing here, and the measurement refuses them."""
+    read as missing here. The measurement refuses a member's amount like that,
+    and leaves out a household whose income, threshold or weight is one."""
     present = values.notna().to_numpy(dtype=bool)
     if values.dtype.kind in "mM":
         # A date or duration column converts to a count of time units, and its
@@ -831,11 +833,12 @@ def measure_snap_fill_asset_propensity(
     for column in SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS:
         if column in _SIPP_AMOUNT_COLUMNS:
             rows[column], unreadable_columns[column] = _sipp_amount(rows[column])
+        elif column in _SIPP_HOUSEHOLD_COLUMNS:
+            # The weights are summed as float64, so they're checked as float64:
+            # a wider weight that rounds to zero is not a positive weight.
+            rows[column], _ = _sipp_amount(rows[column])
         elif column != "SSUID":
             rows[column] = pd.to_numeric(rows[column], errors="coerce")
-    # The weights are summed as float64, so they're checked as float64: a wider
-    # weight that rounds to zero is not a positive weight.
-    rows["WPFINWGT"] = rows["WPFINWGT"].to_numpy(dtype=np.float64, na_value=np.nan)
     rows["unreadable"] = pd.DataFrame(unreadable_columns).any(axis=1)
     rows = rows.loc[rows["MONTHCODE"].eq(12)]
     with np.errstate(over="ignore", invalid="ignore"):
@@ -869,8 +872,7 @@ def measure_snap_fill_asset_propensity(
         & (threshold_cents > 0)
         & np.isfinite(threshold_cents)
         & households["WPFINWGT"].gt(0)
-        & np.isfinite(households["WPFINWGT"])
-        & np.isfinite(households["THTOTINC"])
+        & households["THTOTINC"].notna()
     ]
     # A member's amount that is present but not a finite real number would
     # read as zero, or move its household to an end band. It's refused where
