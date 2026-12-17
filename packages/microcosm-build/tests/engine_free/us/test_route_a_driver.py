@@ -58,6 +58,7 @@ def _release_result(
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
         "REL_OUT": "/fixture/release-out",
         "RID": "fixture-release",
         "REL_CKPT": "/fixture/checkpoints",
@@ -105,7 +106,7 @@ def _example_extra_args() -> str:
         [
             "bash",
             "-c",
-            "PE=/fixture; EXPORT_MASS_REF_H5=/fixture/mass.h5; unset RELEASE_EXTRA_ARGS; "
+            "PE=/fixture; unset RELEASE_EXTRA_ARGS; "
             f". {source}; "
             'printf "%s" "$RELEASE_EXTRA_ARGS"',
         ],
@@ -2142,11 +2143,8 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     assert '"inputs=$INPUTS_KEY"' in source
 
 
-def _inputs_key(tmp_path: Path, **changes: str) -> str:
+def _inputs_key_result(tmp_path: Path, **changes: str):
     """release_inputs_key over a fixture's inputs, with ``changes`` applied."""
-    reference = tmp_path / "reference.h5"
-    if not reference.exists():
-        reference.write_bytes(b"reference")
     settings = {
         "STORAGE": "/fixture/storage",
         "EDU": "/fixture/edu",
@@ -2164,7 +2162,8 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         "SSI_SHA": "d" * 64,
         "SCF": "/fixture/scf.dta",
         "BASE_SHA": "e" * 64,
-        "EXPORT_MASS_REF_H5": str(reference),
+        # resolve_export_mass_reference sets it from the run's record.
+        "EXPORT_MASS_REF_SHA": hashlib.sha256(b"reference").hexdigest(),
     }
     for name in (
         "ASEC_2025_SHA",
@@ -2176,11 +2175,15 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
     ):
         settings[name] = "f" * 64
     settings.update(changes)
-    result = _run_functions(
+    return _run_functions(
         ["input_rows", "sha_of", "release_inputs_key"],
         settings,
         "release_inputs_key\n",
     )
+
+
+def _inputs_key(tmp_path: Path, **changes: str) -> str:
+    result = _inputs_key_result(tmp_path, **changes)
     assert result.returncode == 0, result.stderr
     key = result.stdout.strip()
     assert re.fullmatch(r"[0-9a-f]{64}", key), key
@@ -2190,9 +2193,10 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
 def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> None:
     """The rerun guard compares the digests of what the release reads by
     path beside its command: a QRF tail register edited in place with a new
-    QRF_TAIL_EXCLUSIONS_SHA, an export reference replaced in place or a
+    QRF_TAIL_EXCLUSIONS_SHA, another export input-mass reference record or a
     rebuilt base changes the key; a base-only input does not (review of
-    #1676)."""
+    #1676). Without the run's resolved record there is no key, so no release
+    starts (microcosm#2088)."""
     same = _inputs_key(tmp_path)
     assert _inputs_key(tmp_path) == same
     assert _inputs_key(tmp_path, QRF_TAIL_EXCLUSIONS_SHA="9" * 64) != same
@@ -2200,8 +2204,9 @@ def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> Non
     assert _inputs_key(tmp_path, SSI_SHA="7" * 64) != same
     # The base's own inputs belong to the base, which --rebuild keeps.
     assert _inputs_key(tmp_path, LADDER_SHA="6" * 64) == same
-    (tmp_path / "reference.h5").write_bytes(b"replaced in place")
-    assert _inputs_key(tmp_path) != same
+    other = hashlib.sha256(b"another reference").hexdigest()
+    assert _inputs_key(tmp_path, EXPORT_MASS_REF_SHA=other) != same
+    assert _inputs_key_result(tmp_path, EXPORT_MASS_REF_SHA="").returncode != 0
 
 
 def _rebuild(
@@ -2575,47 +2580,227 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
     )
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_the_export_reference_is_read_before_any_stage(
-    tmp_path: Path, present: bool
-) -> None:
-    """The rerun key hashes the export input-mass reference, so the input
-    check reads it first, at --resolve and before the base, with no pin to
-    match: a file it cannot read stops the run in minutes, not after the
-    base (review of #1676)."""
-    reference = tmp_path / "reference.h5"
-    if present:
-        reference.write_bytes(b"reference")
-    # RUN_ROOT under tmp_path: the driver writes inputs.resolved.json there.
-    run_root = tmp_path / "root"
-    result = run_driver_settings(
-        tmp_path,
-        {"EXPORT_MASS_REF_H5": str(reference), "RUN_ROOT": str(run_root)},
-        "\nverify_inputs\n"
-        'for x in ${INPUT_PROBLEMS[@]+"${INPUT_PROBLEMS[@]}"}; do printf \'PROBLEM %s\\n\' "$x"; done\n'
-        'cat "$RUN_ROOT/inputs.resolved.json"\n',
+#: A stand-in for the build worktree's interpreter running
+#: tools/resolve_us_reference.py: it records its working directory and
+#: arguments, then writes the two records the resolver writes.
+_RESOLVER_STUB = r"""
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path(os.environ["RESOLVER_CALLS"]).open("a").write(json.dumps([os.getcwd(), *args]) + "\n")
+out = Path(args[args.index("--output-dir") + 1])
+build = args[args.index("--build") + 1] if "--build" in args else "current-build"
+out.mkdir(parents=True, exist_ok=True)
+record = out / "input_mass_reference.json"
+record.write_text(json.dumps({"label": f"line@{build}"}))
+(out / "reference.json").write_text(json.dumps({
+    "reference": {"build": build, "selection": "pinned" if "--build" in args else "current"},
+    "input_mass_reference": {
+        "label": f"line@{build}",
+        "sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
+    },
+}))
+"""
+
+
+def _resolve_reference(
+    tmp_path: Path, **settings: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """Run resolve_export_mass_reference on its own, with a stub resolver."""
+    stub = tmp_path / "resolver_stub.py"
+    stub.write_text(_RESOLVER_STUB)
+    python = write_executable(
+        tmp_path / "python",
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {stub} "$@"\n',
     )
-    assert result.returncode == 0, result.stderr.decode()
-    out = result.stdout.decode()
-    problems = [
-        line
-        for line in out.splitlines()
-        if line.startswith("PROBLEM export_input_mass_reference")
+    worktree = tmp_path / "worktree"
+    worktree.mkdir(exist_ok=True)
+    calls = tmp_path / "resolver-calls.jsonl"
+    reference = tmp_path / "root" / "reference"
+    values = {
+        "W": str(worktree),
+        "PY": str(python),
+        "PYTHON": sys.executable,
+        "LOG": str(tmp_path / "route_a.log"),
+        "REFERENCE_DIR": str(reference),
+        "EXPORT_MASS_REF_RECORD": str(reference / "input_mass_reference.json"),
+        "EXPORT_MASS_REF_SHA": "",
+        "REFERENCE_RESOLVER": "tools/resolve_us_reference.py",
+        "REFERENCE_BUILD": "",
+        "CERTIFY_ONLY": "0",
+        "RESOLVER_CALLS": str(calls),
+        **settings,
+    }
+    result = _run_functions(
+        ["sha_of", "reference_record_field", "resolve_export_mass_reference"],
+        values,
+        "export RESOLVER_CALLS\n"
+        "log() { printf 'LOG %s\\n' \"$*\"; }\n"
+        "PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN)\n"
+        "resolve_export_mass_reference\n"
+        'printf "SHA %s\\n" "$EXPORT_MASS_REF_SHA"\n',
+    )
+    made = (
+        [json.loads(line) for line in calls.read_text().splitlines()]
+        if calls.exists()
+        else []
+    )
+    return result, made
+
+
+def test_a_run_resolves_its_export_reference_once_and_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The run resolves the national line's current build with the build
+    worktree's resolver, and a rerun keeps the reference it started with
+    (microcosm#2088): the resolver runs once, and the rerun key reads the
+    record's sha256."""
+    first, calls = _resolve_reference(tmp_path)
+    assert first.returncode == 0, first.stderr
+    worktree = str(tmp_path / "worktree")
+    reference = str(tmp_path / "root" / "reference")
+    assert calls == [
+        [worktree, "-B", "tools/resolve_us_reference.py", "--output-dir", reference]
     ]
-    resolved = json.loads(out[out.index("{") :])
-    [row] = [
-        row
-        for row in resolved["inputs"]
-        if row["role"] == "export_input_mass_reference"
-    ]
-    assert row["expected_sha256"] == "-"
-    if present:
-        assert problems == []
-        assert row["status"] == "ok"
-        assert row["observed_sha256"] == hashlib.sha256(b"reference").hexdigest()
-    else:
-        assert problems == [f"PROBLEM export_input_mass_reference missing: {reference}"]
-        assert row["status"] == "missing"
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    sha = hashlib.sha256(record.read_bytes()).hexdigest()
+    assert f"SHA {sha}" in first.stdout.splitlines()
+
+    again, calls = _resolve_reference(tmp_path)
+    assert again.returncode == 0, again.stderr
+    assert len(calls) == 1
+    assert f"SHA {sha}" in again.stdout.splitlines()
+
+
+def test_a_named_reference_build_is_passed_and_then_kept(tmp_path: Path) -> None:
+    first, calls = _resolve_reference(tmp_path, REFERENCE_BUILD="listed-build")
+    assert first.returncode == 0, first.stderr
+    assert calls[0][-2:] == ["--build", "listed-build"]
+    assert "listed-build (pinned)" in first.stdout
+
+    changed, _ = _resolve_reference(tmp_path, REFERENCE_BUILD="another-build")
+    assert changed.returncode != 0
+    assert "a run keeps its reference" in changed.stderr
+    unset, _ = _resolve_reference(tmp_path)
+    assert unset.returncode != 0
+    assert "resolved the pinned build listed-build" in unset.stderr
+
+
+def test_a_reference_record_changed_after_resolution_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    assert _resolve_reference(tmp_path)[0].returncode == 0
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    record.write_text('{"label": "edited"}')
+
+    result, calls = _resolve_reference(tmp_path)
+
+    assert result.returncode != 0
+    assert "changed after the run resolved it" in result.stderr
+    assert len(calls) == 1
+
+
+def test_certifying_an_accepted_build_resolves_no_reference(tmp_path: Path) -> None:
+    """A run that only certifies or probes an accepted build compares the
+    record its build read, so it never resolves another one."""
+    result, calls = _resolve_reference(tmp_path, CERTIFY_ONLY="1")
+
+    assert result.returncode != 0
+    assert "holds none" in result.stderr
+    assert calls == []
+
+
+def test_the_export_reference_is_resolved_before_any_stage_reads_it() -> None:
+    """The run resolves its reference before the base, so a Hub failure
+    stops it in minutes; the preflight, the dry run and the release read the
+    record; and --resolve reports it."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    call = source.index("\nresolve_export_mass_reference\n")
+    assert call < source.index("# --- 3. Prefetch")
+    assert call < source.index("# --- 4. Base stage")
+    assert call < source.index("INPUTS_KEY=$(release_inputs_key)")
+    assert call < source.index("PF_COMMON=(")
+    assert '--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD"' in (
+        _function("release_command")
+    )
+    assert (
+        'PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")'
+        in source
+    )
+    resolve = source[source.index('if [ "$MODE" = resolve ]; then') :]
+    assert "\n  report_reference\n" in resolve[: resolve.index("\nfi\n")]
+
+
+def test_a_settings_file_naming_the_retired_reference_is_refused(
+    tmp_path: Path,
+) -> None:
+    result = run_driver_settings(
+        tmp_path, {"EXPORT_MASS_REF_H5": str(tmp_path / "mass.h5")}, "\nexit 0\n"
+    )
+
+    assert result.returncode == 64
+    assert "EXPORT_MASS_REF_H5 is retired" in result.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["--export-input-mass-reference-h5=/x.h5", "--export-input-mass-reference-record"],
+)
+def test_release_extra_arguments_may_not_name_the_export_reference(
+    tmp_path: Path, extra: str
+) -> None:
+    result = _run_functions(
+        ["refuse_bad_release_args"],
+        {"RELEASE_EXTRA_ARGS": extra},
+        "refuse_bad_release_args\n",
+    )
+
+    assert result.returncode != 0
+    assert "set by the driver" in result.stderr
+
+
+def test_check_commit_requires_the_reference_resolver(tmp_path: Path) -> None:
+    shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    cases = itertools.count()
+    resolver = (
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.add_argument('--build')\n"
+        "parser.add_argument('--output-dir')\n"
+    )
+
+    def lines(files: dict[str, str], **overrides: str) -> list[str]:
+        main, sha = _tiny_main(tmp_path / f"case-{next(cases)}", files)
+        result = run_driver_settings(
+            tmp_path,
+            {"MAIN": str(main), **overrides},
+            _report_lines(f"\ncheck_commit {sha} {sha}\n"),
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        return [
+            line
+            for line in result.stdout.decode().splitlines()
+            if "resolve_us_reference" in line
+        ]
+
+    [absent] = lines({"x.txt": "x\n"})
+    assert absent.startswith("BLOCKER") and "is absent" in absent
+    [declared] = lines({"tools/resolve_us_reference.py": resolver})
+    assert declared.startswith("NOTE")
+    [pinned] = lines(
+        {"tools/resolve_us_reference.py": resolver}, REFERENCE_BUILD="listed-build"
+    )
+    assert pinned.startswith("NOTE")
+    without_build = resolver.replace("parser.add_argument('--build')\n", "")
+    [undeclared] = lines(
+        {"tools/resolve_us_reference.py": without_build},
+        REFERENCE_BUILD="listed-build",
+    )
+    assert undeclared.startswith("BLOCKER") and "--build" in undeclared
 
 
 def _rerun_guard(

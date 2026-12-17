@@ -15,7 +15,7 @@ weights, so US and UK callers share one implementation instead of forking it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -27,6 +27,7 @@ __all__ = [
     "PERSON_REFERENCE_COLUMNS",
     "input_mass_structural_columns",
     "input_mass_totals",
+    "without_structural_columns",
 ]
 
 #: Person columns whose values name another person (a co-resident parent's
@@ -64,6 +65,26 @@ def input_mass_structural_columns(
         structural.add(schema.membership_column(group))
     structural.update(str(name) for name in identifiers)
     return frozenset(structural)
+
+
+def without_structural_columns[Value](
+    values: Mapping[str, Value],
+    structural_columns: Iterable[str],
+) -> dict[str, Value]:
+    """``values`` less the structural columns, keyed by column name.
+
+    Input-mass totals and carriers map each column to a figure. A comparison
+    of two sides drops the same structural columns from both with this one
+    rule (:func:`microcosm.build.gates.input_mass_parity_gate`). So a side
+    written before a column was declared structural, such as a reference that
+    still totals a country's lineage identifiers (microcosm#931), compares on
+    the same columns as the other side.
+    """
+
+    skipped = frozenset(str(name) for name in structural_columns)
+    return {
+        str(name): value for name, value in values.items() if str(name) not in skipped
+    }
 
 
 def input_mass_totals(
