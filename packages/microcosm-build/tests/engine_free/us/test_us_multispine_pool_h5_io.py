@@ -1427,13 +1427,20 @@ def _rewrite_as_legacy_relocated_worker_pool(
                 "person",
                 "@effective:person_output_allocation_basis:taxable_public_pension_income",
             ),
+            (
+                "person",
+                "@effective:person_output_allocation_basis:taxable_federal_pension_income",
+            ),
         }
     ]
     primary["output_surface"] = [
         output
         for output in primary["output_surface"]
         if (output["entity"], output["column"])
-        != ("person", "taxable_public_pension_income")
+        not in {
+            ("person", "taxable_public_pension_income"),
+            ("person", "taxable_federal_pension_income"),
+        }
     ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]

@@ -3,7 +3,7 @@
 The frozen ``census_cps_*.h5`` inputs carry ``PNSN_VAL``, ``ANN_VAL``,
 ``PEN_SC1``, and ``PEN_SC2``, but not the per-source dollar amounts
 ``PEN_VAL1`` and ``PEN_VAL2`` needed when a person reports both a public and
-a private pension (``PolicyEngine/microcosm#1068``).
+a private pension or a federal and another public pension.
 
 Per the official Census ASEC dictionary (``cpsmar24.pdf``), ``PEN_SC1`` and
 ``PEN_SC2`` encode:
@@ -60,6 +60,7 @@ __all__ = [
     "fill_asec_pension_source",
     "load_asec_pension_sources",
     "split_asec_pensions_public_private",
+    "validate_federal_pension",
 ]
 
 _AUDIT_WEIGHT_COLUMN = "A_FNLWGT"
@@ -597,12 +598,32 @@ def _validated_pension_codes(person: pd.DataFrame, column: str) -> np.ndarray:
     return raw.astype(np.int64)
 
 
+def validate_federal_pension(public: np.ndarray, federal: np.ndarray) -> None:
+    """Refuse inconsistent pension pairs at producer boundaries."""
+    valid = (
+        np.isfinite(public)
+        & np.isfinite(federal)
+        & (federal >= 0)
+        & (federal <= public)
+    )
+    if not valid.all():
+        rows = np.flatnonzero(~valid)[:5].tolist()
+        raise ValueError(
+            "Expected finite 0 <= taxable_federal_pension_income <= "
+            f"taxable_public_pension_income at row(s): {rows}."
+        )
+
+
 def split_asec_pensions_public_private(
     person: pd.DataFrame,
     *,
     pension_source: pd.DataFrame | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
+    include_federal: bool = False,
+) -> tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Split CPS ``PNSN_VAL + ANN_VAL`` into ``(private_pensions, public_pensions)``.
+
+    With ``include_federal``, also return code 3 dollars as a subset of public
+    pensions. Only this finer split needs slot amounts for two public sources.
 
     Annuities (``ANN_VAL``) always belong to private pensions. ``PNSN_VAL`` is
     split by ``PEN_SC1`` / ``PEN_SC2``:
@@ -655,6 +676,16 @@ def split_asec_pensions_public_private(
         sc2 = _validated_pension_codes(source_frame, _SC2)
         val1 = _numeric(source_frame, _VAL1)
         val2 = _numeric(source_frame, _VAL2)
+        if include_federal:
+            mixed = (sc1 != 0) & (sc2 != 0) & ((sc1 == 3) != (sc2 == 3))
+            mixed &= (pnsn > 0) | (val1 + val2 > 0)
+            if (
+                mixed.any()
+                and source_frame.loc[mixed, [_VAL1, _VAL2]].isna().any().any()
+            ):
+                raise ValueError(
+                    "ASEC pension split requires PEN_VAL1/PEN_VAL2 for mixed federal pensions."
+                )
         if _TOTAL in source_frame.columns and not np.allclose(
             val1 + val2,
             pnsn,
@@ -674,10 +705,16 @@ def split_asec_pensions_public_private(
         private_pensions = (
             np.where(~is_pub1, val1, 0.0) + np.where(~is_pub2, val2, 0.0) + ann
         )
+        if include_federal:
+            federal = np.where(sc1 == 3, val1, 0.0) + np.where(sc2 == 3, val2, 0.0)
+            return private_pensions, public_pensions, federal
         return private_pensions, public_pensions
 
     if not has_any_codes:
-        return pnsn + ann, np.zeros(len(person), dtype=np.float64)
+        public = np.zeros(len(person), dtype=np.float64)
+        if include_federal:
+            return pnsn + ann, public, public.copy()
+        return pnsn + ann, public
 
     sc1 = _validated_pension_codes(person, _SC1)
     sc2 = _validated_pension_codes(person, _SC2)
@@ -685,7 +722,7 @@ def split_asec_pensions_public_private(
     pub1 = np.isin(sc1, public_codes)
     pub2 = np.isin(sc2, public_codes)
     has_sc2 = sc2 != 0
-    mixed = pos & has_sc2 & (pub1 != pub2)
+    mixed = pos & (sc1 != 0) & has_sc2 & (pub1 != pub2)
     if mixed.any():
         rows = np.flatnonzero(mixed)[:5].tolist()
         raise ValueError(
@@ -696,4 +733,17 @@ def split_asec_pensions_public_private(
     is_public = pos & (pub1 | (has_sc2 & pub2))
     public_pensions = np.where(is_public, pnsn, 0.0)
     private_pensions = np.where(is_public, 0.0, pnsn) + ann
+    if include_federal:
+        mixed_public = pos & pub1 & pub2 & ((sc1 == 3) != (sc2 == 3))
+        if mixed_public.any():
+            rows = np.flatnonzero(mixed_public)[:5].tolist()
+            raise ValueError(
+                "ASEC pension split requires PEN_VAL1/PEN_VAL2 or pension_source "
+                f"for mixed federal and other public pensions (first rows: {rows})."
+            )
+        return (
+            private_pensions,
+            public_pensions,
+            np.where((sc1 == 3) | (sc2 == 3), public_pensions, 0.0),
+        )
     return private_pensions, public_pensions

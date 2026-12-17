@@ -2063,18 +2063,18 @@ def _split_after() -> list[dict[str, object]]:
         for name, family in families.items()
         if entity == "person" and name == "puf_tax_itemization"
     )
-    result.insert(
-        0,
+    width = DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT
+    return [
         {
             "family": "early/asec_survey_to_acs/person/puf_tax_itemization",
-            "after_target": early_puf[DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT - 1],
+            "after_target": early_puf[boundary - 1],
             "reason": (
                 "Declared eight-target QRF memory boundary matching the "
                 "constants-era ACS transfer maximum."
             ),
-        },
-    )
-    return result
+        }
+        for boundary in range(width, len(early_puf), width)
+    ] + result
 
 
 def _assert_invariants(
@@ -2090,17 +2090,16 @@ def _assert_invariants(
     for family in families:
         by_stage.setdefault(str(family["stage"]), []).append(family)
     expected = {
-        # microcosm#1068 adds taxable_public_pension_income and
-        # tax_exempt_public_pension_income to the early gap-fill surface and
-        # taxable_public_pension_income to primary_puf_qrf.
-        "gap_fill_stacked_spine": (13, 50),
+        # The federal pension subset travels with taxable public pensions.
+        # The primary producer derives it outside the QRF chain (#2173).
+        "gap_fill_stacked_spine": (13, 51),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
         "primary_puf_qrf": (1, 65),
         "late_producer_dag": (19, 71),
     }
     expected_dtypes = {
-        "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
+        "gap_fill_stacked_spine": {"bool": 20, "float": 30, "int": 1},
         "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
         "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
     }
@@ -2156,14 +2155,9 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
-    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
-    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
-    # microcosm#1068 added taxable_public_pension_income and
-    # tax_exempt_public_pension_income to the late optional retirement inputs
-    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
-    # +1 compiled output, +1 optional-absence receipt).
-    expected_graph_counts = (2767, 92, 228, 35, 0, 215)
+    # The federal share adds one optional allocation input and one authored
+    # primary output. It contributes nothing to retirement predictors.
+    expected_graph_counts = (2768, 93, 229, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

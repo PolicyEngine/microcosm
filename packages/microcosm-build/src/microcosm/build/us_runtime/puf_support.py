@@ -27,6 +27,7 @@ from microcosm.build.us_runtime.acs_income_universe import (
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
+from microcosm.build.us_runtime.pension_source import validate_federal_pension
 from microcosm.build.us_runtime.puf_e01000_reconciliation import (
     PUF_SCHEDULE_D_JOINT_COLUMNS,
     puf_capital_gains_joint_metrics,
@@ -92,6 +93,7 @@ __all__ = [
     "PUF_TAX_DETAIL_EARNINGS_COMPONENTS",
     "PUF_TAX_DETAIL_EARNINGS_INDICATOR_SOURCE",
     "PUF_TAX_DETAIL_INCOME_RANK_SOURCE",
+    "PUF_TAX_DETAIL_PERSON_LEAVES",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
     "PufTaxDetailChainInputs",
     "PUF_ABSENT_CELLS_LEGACY_ZERO_FILL",
@@ -348,6 +350,12 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     "passive_partnership_s_corp_income",
     "partnership_self_employment_net_earnings",
     *US_QBI_OUTPUT_COLUMNS,
+)
+
+# The finalizer derives the federal subset after allocating the QRF outputs.
+PUF_TAX_DETAIL_PERSON_LEAVES = (
+    *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    "taxable_federal_pension_income",
 )
 
 PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS = (
@@ -2357,7 +2365,7 @@ def finalize_us_puf_tax_detail_predictions(
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
     )
-    _reconcile_puf_pension_components(
+    federal_shares = _reconcile_puf_pension_components(
         predictions,
         tables["person"],
         person_clone_index=person_clone_index,
@@ -2490,6 +2498,25 @@ def finalize_us_puf_tax_detail_predictions(
                     column in _PERSON_OUTPUT_SIGNED_SUBSET_DISTRIBUTION_OUTPUTS
                 ),
             )
+    if federal_shares is not None:
+        # Only the allocated person amount can be split by that person's
+        # federal share. A third QRF target would count these dollars twice.
+        person = tables["person"]
+        public = person.loc[person_puf_mask, "taxable_public_pension_income"].to_numpy(
+            dtype=np.float64
+        )
+        federal = public * federal_shares
+        validate_federal_pension(public, federal)
+        if "taxable_federal_pension_income" not in person:
+            # Synthetic sources without codes have no measured federal basis.
+            person["taxable_federal_pension_income"] = np.where(
+                person["taxable_public_pension_income"].notna(), 0.0, np.nan
+            )
+        else:
+            _ensure_float_output_column(
+                person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
+            )
+        person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
     for column in person_outputs:
         if column in _PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS:
             _sparsify_tax_unit_person_output_to_donor_positive_rate(
@@ -5074,8 +5101,8 @@ def _reconcile_puf_pension_components(
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
     person_weights: np.ndarray | None = None,
-) -> None:
-    """Split predicted PUF total taxable pensions across private/public leaves.
+) -> np.ndarray | None:
+    """Split taxable pensions and return each detail person's federal share.
 
     The PUF reports only total taxable pensions (``E01700``). When both
     ``taxable_private_pension_income`` and ``taxable_public_pension_income``
@@ -5093,14 +5120,14 @@ def _reconcile_puf_pension_components(
         if component in requested_components
     )
     if not components:
-        return
+        return None
     if components == ("taxable_public_pension_income",):
         raise ValueError(
             "PUF pension reconciliation requires taxable_private_pension_income "
             "whenever taxable_public_pension_income is requested."
         )
     if set(components) != set(PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS):
-        return
+        return None
     missing = [component for component in components if component not in predictions]
     if missing:
         raise ValueError(
@@ -5172,6 +5199,28 @@ def _reconcile_puf_pension_components(
     )
     for index, component in enumerate(components):
         predictions[component] = shares[:, index] * total
+
+    # The federal amount is already in public pensions. Keep the source
+    # ratio per person, even for two recipients in the same tax unit.
+    public = puf_person["taxable_public_pension_income"].to_numpy(dtype=np.float64)
+    if "taxable_federal_pension_income" not in person:
+        return np.zeros_like(public)
+    federal = person.loc[puf_clone_mask, "taxable_federal_pension_income"]
+    if "taxable_public_pension_income" in person:
+        # Before ACS transfer, both amounts can be absent on ACS clones.
+        absent = person.loc[puf_clone_mask, "taxable_public_pension_income"].isna()
+        federal = federal.mask(absent & federal.isna(), 0.0)
+    federal_values = federal.to_numpy(dtype=np.float64)
+    validate_federal_pension(public, federal_values)
+    weighted_public = (public * clone_weights).sum()
+    fallback = (
+        (federal_values * clone_weights).sum() / weighted_public
+        if weighted_public > 0.0
+        else 0.0
+    )
+    return np.divide(
+        federal_values, public, out=np.full_like(public, fallback), where=public > 0.0
+    )
 
 
 # Schedule E line 28 column fields by entity (2014 SOI PUF General Description

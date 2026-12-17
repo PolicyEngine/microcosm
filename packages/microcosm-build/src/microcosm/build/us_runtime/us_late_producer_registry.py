@@ -55,8 +55,8 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS,
 )
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
 )
 from microcosm.build.us_runtime.us_late_overlap_ownership import (
     US_LATE_OVERLAP_OWNERSHIP_TARGETS,
@@ -1106,7 +1106,7 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
             optional=True,
             value_kind="finite_numeric",
         )
-        for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+        for column in PUF_TAX_DETAIL_PERSON_LEAVES
     ),
     *(
         _single(
@@ -1546,7 +1546,7 @@ def _assert_exhaustive_late_overlap_ownership() -> None:
         *(("tax_unit", column) for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS),
     }
     recipient_owned = {
-        *(("person", column) for column in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+        *(("person", column) for column in PUF_TAX_DETAIL_PERSON_LEAVES),
         *(("tax_unit", column) for column in PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
@@ -2073,11 +2073,13 @@ _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
         "housing_tenure_household",
         "housing_tenure_spm_unit",
         "person_output_allocation_basis:taxable_public_pension_income",
+        "person_output_allocation_basis:taxable_federal_pension_income",
     }
 )
 _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS = frozenset(
     {
         ("person", "taxable_public_pension_income"),
+        ("person", "taxable_federal_pension_income"),
     }
 )
 _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS = frozenset(

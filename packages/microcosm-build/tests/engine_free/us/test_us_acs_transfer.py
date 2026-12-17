@@ -3785,3 +3785,98 @@ def test_transfer_reconciles_imputed_passive_subsets_and_records_it(
         "cleared_subset_without_line_32": 4,
         "remaining_nonzero_subset_rows": 1,
     }
+
+
+def test_acs_federal_share_scales_the_actual_public_draw(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            public: [0.0, 0.0, 100.0, 300.0, 100.0, 300.0, 100.0, 300.0],
+            federal: [0.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0],
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            public: [0.0, 800.0, 40.0, np.nan, np.nan, np.nan],
+            federal: [np.nan, np.nan, 12.0, np.nan, np.nan, np.nan],
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    plan = declared_acs_transfer_target_families()["person"]["puf_tax_itemization"]
+    pension_targets = tuple(name for name in plan if name in {public, federal})
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"puf_tax_itemization": pension_targets}},
+    )
+    person = result.frame.table("person")
+    # The two rows with missing employment data have no public pension.
+    # The other six donors average $200 public and a one-half federal share.
+    np.testing.assert_array_equal(person[public], [0, 800, 40, 200, 200, 200])
+    np.testing.assert_array_equal(person[federal], [0, 400, 12, 100, 100, 100])
+    assert np.isfinite(person[federal]).all()
+    assert person[federal].between(0, person[public]).all()
+    for call in _MeanQRF.calls:
+        assert federal not in call["predictors"]
+        if federal in call["targets"]:
+            assert list(call["targets"]) == [federal]
+            assert set(call["targets"][federal]) == {0, 1}
+
+
+def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
+    monkeypatch,
+) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    private = "taxable_private_pension_income"
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {public: [400.0] * 8, federal: [100.0] * 8, private: [700.0] * 8},
+    )
+    recipient = _recipient_frame()
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+
+    def transfer(targets):
+        return transfer_acs_inputs(
+            recipient,
+            donor,
+            target_families={"person": {"puf_tax_itemization": targets}},
+            max_targets_per_fit=2,
+        ).frame.table("person")
+
+    old = transfer((private, public))
+    np.testing.assert_array_equal(old[federal], np.full(6, 100.0))
+    old_seeds = [call["seed"] for call in _MeanQRF.calls if public in call["targets"]]
+    assert set(old_seeds) == {
+        acs_transfer_module._pattern_seed(
+            0,
+            entity="person",
+            family="puf_tax_itemization",
+            observed_optional=tuple(
+                name
+                for name in call["predictors"]
+                if name in ACS_OPTIONAL_PERSON_TRANSFER_PREDICTORS
+            ),
+        )
+        for call in _MeanQRF.calls
+        if public in call["targets"]
+    }
+    _MeanQRF.calls.clear()
+    new = transfer((private, public, federal))
+    assert [
+        call["seed"] for call in _MeanQRF.calls if public in call["targets"]
+    ] == old_seeds
+    for name in (public, private):
+        assert old[name].to_numpy().tobytes() == new[name].to_numpy().tobytes()
+    np.testing.assert_array_equal(new[federal], np.full(6, 100.0))
+    donor.table("person")[federal] = 401.0
+    with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+        transfer((public, federal))

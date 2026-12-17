@@ -646,3 +646,125 @@ def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() ->
     person_with_codes = person_without_codes.assign(PEN_SC1=[4], PEN_SC2=[0])
     with pytest.raises(ValueError, match="non-integer PEN_SC1"):
         fill_asec_pension_source(person_with_codes, bad_sidecar)
+
+
+def test_federal_subset_preserves_original_pension_bytes() -> None:
+    # Each source appears in both positions, including mixed public sources,
+    # mixed public/private pensions, and a double federal pension.
+    first = np.array([3, 4, 5, 6, 7, 1, 3, 3])
+    second = np.array([4, 3, 6, 7, 5, 3, 1, 3])
+    val1 = np.arange(101.0, 109.0)
+    val2 = np.arange(301.0, 309.0)
+    annuity = np.arange(8.0)
+    raw = pd.DataFrame(
+        dict(
+            PEN_SC1=first,
+            PEN_SC2=second,
+            PEN_VAL1=val1,
+            PEN_VAL2=val2,
+            PNSN_VAL=val1 + val2,
+            ANN_VAL=annuity,
+        )
+    )
+    result = derive_us_cps_carried_inputs(_minimal_us_frame(raw)).table("person")
+    # Reproduce the pre-2173 formulas independently, including addition order.
+    pub1 = np.isin(first, [3, 4, 5, 6, 7])
+    pub2 = np.isin(second, [3, 4, 5, 6, 7])
+    public = np.where(pub1, val1, 0.0) + np.where(pub2, val2, 0.0)
+    private = np.where(~pub1, val1, 0.0) + np.where(~pub2, val2, 0.0) + annuity
+    for source, gross in (("public", public), ("private", private)):
+        for kind, fraction in (
+            ("taxable", TAXABLE_PENSION_FRACTION),
+            ("tax_exempt", 1 - TAXABLE_PENSION_FRACTION),
+        ):
+            column = f"{kind}_{source}_pension_income"
+            assert result[column].to_numpy().tobytes() == (gross * fraction).tobytes()
+
+    leaf = "taxable_federal_pension_income"
+    assert leaf in CPS_CARRIED_PERSON_INPUTS
+    assert {
+        "csrs_retirement_pay",
+        "military_retirement_pay",
+        "railroad_benefits",
+    }.isdisjoint(result.columns)
+    expected = np.array([101, 302, 0, 0, 0, 306, 107, 416]) * TAXABLE_PENSION_FRACTION
+    np.testing.assert_array_equal(result[leaf], expected)
+    # A four-leaf checkpoint needs only the new subset on re-entry.
+    legacy = result.drop(columns=leaf)
+    restored = derive_us_cps_carried_inputs(_minimal_us_frame(legacy)).table("person")
+    np.testing.assert_array_equal(restored[leaf], expected)
+    pd.testing.assert_frame_equal(restored[legacy.columns], legacy, check_exact=True)
+
+
+def test_mixed_public_sources_require_dollars_for_federal_subset() -> None:
+    raw = pd.DataFrame({"PEN_SC1": [4], "PEN_SC2": [3], "PNSN_VAL": [1000.0]})
+    incomplete = raw.assign(PEN_VAL1=1000.0, PEN_VAL2=np.nan)
+    for frame in (raw, incomplete):
+        with pytest.raises(ValueError, match="PEN_VAL1/PEN_VAL2"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(frame))
+
+
+def test_federal_subset_uses_the_same_restored_slots() -> None:
+    raw = pd.DataFrame(
+        {
+            "source_year": [2024],
+            "PERIDNUM": ["1".zfill(22)],
+            "PEN_SC1": [3],
+            "PEN_SC2": [4],
+            "PNSN_VAL": [1000.0],
+        }
+    )
+    sidecar = raw.assign(PH_SEQ=1, P_SEQ=1, A_LINENO=1, PEN_VAL1=400.0, PEN_VAL2=600.0)
+    person = derive_us_cps_carried_inputs(
+        _minimal_us_frame(raw), pension_source=sidecar
+    ).table("person")
+    assert person["taxable_federal_pension_income"].item() == 236.0
+    assert person["taxable_public_pension_income"].item() == 590.0
+
+
+def test_unambiguous_federal_sources_and_missing_codes() -> None:
+    raw = pd.DataFrame(
+        {
+            "PEN_SC1": [3, 3, 4, 3, 0],
+            "PEN_SC2": [0, 3, 5, 4, 3],
+            "PNSN_VAL": [100, 200, 300, 0, 100],
+        }
+    )
+    person = derive_us_cps_carried_inputs(_minimal_us_frame(raw)).table("person")
+    np.testing.assert_array_equal(
+        person["taxable_federal_pension_income"], [59, 118, 0, 0, 59]
+    )
+    minimal = _minimal_us_frame(raw[["PNSN_VAL"]])
+    person = derive_us_cps_carried_inputs(minimal).table("person")
+    np.testing.assert_array_equal(person["taxable_federal_pension_income"], np.zeros(5))
+
+
+def test_federal_pension_is_excluded_from_income_and_predictors() -> None:
+    from microcosm.build.us_runtime import (
+        acs_transfer,
+        housing_inputs,
+        input_mass,
+        puf_support,
+        scf_auto_loans,
+        scf_education_debt,
+        scf_wealth,
+        sipp_financial_assets,
+    )
+
+    leaf = "taxable_federal_pension_income"
+    for columns in (
+        *acs_transfer._DONOR_COMBINED_COMPONENTS.values(),
+        acs_transfer.ACS_PERSON_TRANSFER_PREDICTORS,
+        acs_transfer.ACS_OPTIONAL_PERSON_TRANSFER_PREDICTORS,
+        acs_transfer.ACS_GROUP_TRANSFER_PREDICTORS,
+        housing_inputs.US_HOUSING_REQUIRED_PERSON_SOURCE_COLUMNS,
+        *input_mass.US_PENSION_SPLIT_PAIRS,
+        puf_support.PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
+        puf_support.PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
+        scf_auto_loans._RECIPIENT_SS_PENSION_COLUMNS,
+        scf_education_debt._RECIPIENT_HOUSEHOLD_INCOME_COLUMNS,
+        scf_education_debt._RECIPIENT_SS_PENSION_COLUMNS,
+        scf_wealth._RECIPIENT_SS_PENSION_COLUMNS,
+        sipp_financial_assets._RECIPIENT_PENSION_COLUMNS,
+    ):
+        assert leaf not in columns

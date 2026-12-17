@@ -860,7 +860,7 @@ def build_inventory_coverage(
         "early_gap_fill_plan_exact",
         clauses={
             "early family count differs": len(early) == 13,
-            "early target count differs": early_targets == 50,
+            "early target count differs": early_targets == 51,
             "early family content digest differs": sha256_json(early)
             == EXPECTED_HASHES["early_families"],
             "compiled gap-fill plan differs": _json_equal(
@@ -877,7 +877,7 @@ def build_inventory_coverage(
         },
         expected={
             "families": 13,
-            "targets": 50,
+            "targets": 51,
             "sha256": EXPECTED_HASHES["early_families"],
         },
     )
@@ -1148,7 +1148,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2767,
+            "input row count differs": input_count == 2768,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1156,7 +1156,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2767, "relation": "source rows preserved exactly"},
+        expected={"rows": 2768, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1172,9 +1172,9 @@ def build_inventory_coverage(
         "producer_outputs_exact",
         clauses={
             "compiled outputs differ from typed closure": outputs_exact,
-            "authored output count differs": authored_output_count == 92,
+            "authored output count differs": authored_output_count == 93,
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 228,
+            == 229,
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1189,8 +1189,8 @@ def build_inventory_coverage(
             "compiled_rows": compiled.producer_graph.compiled_output_count,
         },
         expected={
-            "authored_rows": 92,
-            "compiled_rows": 228,
+            "authored_rows": 93,
+            "compiled_rows": 229,
             "relation": "typed closure exact",
         },
     )

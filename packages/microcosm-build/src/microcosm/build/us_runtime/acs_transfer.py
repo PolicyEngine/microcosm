@@ -34,9 +34,10 @@ from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtype
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
 )
+from microcosm.build.us_runtime.pension_source import validate_federal_pension
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
     resolve_formula_owned_outputs,
 )
@@ -233,6 +234,8 @@ _EMPLOYMENT_FEATURE = "__acs_transfer_employment_income"
 _SELF_EMPLOYMENT_FEATURE = "__acs_transfer_self_employment_income"
 _SOCIAL_SECURITY_FEATURE = "__acs_transfer_social_security_income"
 _RETIREMENT_FEATURE = "__acs_transfer_retirement_income"
+_PUBLIC_PENSION = "taxable_public_pension_income"
+_FEDERAL_PENSION = "taxable_federal_pension_income"
 _INVESTMENT_FEATURE = "__acs_transfer_interest_dividend_rental_income"
 _HEAD_FEATURE = "__acs_transfer_is_household_head"
 _TENURE_FEATURE = "__acs_transfer_tenure_code"
@@ -592,7 +595,7 @@ _DECLARED_ACS_TRANSFER_TARGET_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = 
         # exact-zero universe that the transfer must leave alone.
         "puf_tax_itemization": tuple(
             target
-            for target in PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS
+            for target in PUF_TAX_DETAIL_PERSON_LEAVES
             if target not in ACS_NATIVE_PERSON_INPUTS
         ),
         # The Schedule D capital-gain-distributions memo leg is deliberately
@@ -1343,6 +1346,10 @@ def acs_transfer_donor_requirements(
         entity_required = required.setdefault(entity, set())
         for targets in entity_families.values():
             entity_required.update(targets)
+            if _FEDERAL_PENSION in targets:
+                entity_required.add(_PUBLIC_PENSION)
+            if _PUBLIC_PENSION in targets and _FEDERAL_PENSION in donor.person:
+                entity_required.add(_FEDERAL_PENSION)
             target_names.update(targets)
 
     person = donor.table(donor.schema.person_entity)
@@ -1866,6 +1873,25 @@ def transfer_acs_inputs(
         else default_acs_transfer_target_families(donor),
         recipient=recipient,
     )
+    # Narrow transfer plans can request just the public parent. Keep the
+    # companion in the same family, including its local predictor extensions.
+    requested_names = {name for _, _, names in requested for name in names}
+    if _PUBLIC_PENSION in requested_names and _FEDERAL_PENSION not in requested_names:
+        if _FEDERAL_PENSION not in donor.person:
+            # Only donor-observed/custom plans can omit this declared target.
+            # Synthetic frames without a source carry a zero subset.
+            donor = donor.with_columns(
+                donor.schema.person_entity,
+                taxable_federal_pension_income=np.zeros(len(donor.person)),
+            )
+        requested = [
+            (
+                entity,
+                family,
+                (*names, _FEDERAL_PENSION) if _PUBLIC_PENSION in names else names,
+            )
+            for entity, family, names in requested
+        ]
     extension_scope = _person_predictor_extension_scope(
         requested,
         extensions,
@@ -2009,6 +2035,12 @@ def transfer_acs_inputs(
             )
 
     if not active:
+        if _FEDERAL_PENSION in all_targets:
+            person = recipient.table(recipient.schema.person_entity)
+            validate_federal_pension(
+                _as_float_array(person[_PUBLIC_PENSION]),
+                _as_float_array(person[_FEDERAL_PENSION]),
+            )
         return AcsTransferResult(
             frame=canonicalize_frame_string_dtypes(
                 recipient,
@@ -2132,6 +2164,11 @@ def transfer_acs_inputs(
             )
             if predicted is None:  # pragma: no cover - structural invariant
                 raise AssertionError("ACS transfer target has no prediction values.")
+            if target == _FEDERAL_PENSION:
+                # QRF interpolates a conditional quantile, with no donor ID.
+                # Its share draw scales the actual public amount on this row.
+                public = _as_float_array(output_tables[entity][_PUBLIC_PENSION])
+                predicted = public * predicted
             merged, imputed = _fill_recipient_nulls(
                 output_tables[entity],
                 target=target,
@@ -2198,6 +2235,12 @@ def transfer_acs_inputs(
         ),
     )
 
+    if _FEDERAL_PENSION in all_targets:
+        person = output_tables[recipient.schema.person_entity]
+        validate_federal_pension(
+            _as_float_array(person[_PUBLIC_PENSION]),
+            _as_float_array(person[_FEDERAL_PENSION]),
+        )
     frame = recipient.replace_tables(**output_tables)
     frame = canonicalize_frame_string_dtypes(
         frame,
@@ -4150,6 +4193,8 @@ def _split_large_target_families(
         atoms: list[tuple[str, ...]] = []
         pair_added = False
         for target in targets:
+            if target == _FEDERAL_PENSION:
+                continue
             if target in immigration_pair and immigration_pair.issubset(targets):
                 if not pair_added:
                     atoms.append(_IMMIGRATION_STATUS_TARGETS)
@@ -4173,18 +4218,17 @@ def _split_large_target_families(
         if current:
             batches.append(tuple(current))
 
-        if len(batches) == 1:
-            bounded.append((entity, family, batches[0]))
-            continue
         width = len(str(len(batches)))
-        bounded.extend(
-            (
-                entity,
-                f"{family}__batch_{position:0{width}d}",
-                batch,
+        for position, batch in enumerate(batches, start=1):
+            name = (
+                family if len(batches) == 1 else f"{family}__batch_{position:0{width}d}"
             )
-            for position, batch in enumerate(batches, start=1)
-        )
+            bounded.append((entity, name, batch))
+        if _FEDERAL_PENSION in targets:
+            # Fit the share separately, after all previous batches. Keep their
+            # complete cases, chain predictors, batch names and seeds identical.
+            name = f"{family}__batch_{len(batches) + 1}" if batches else family
+            bounded.append((entity, name, (_FEDERAL_PENSION,)))
     return bounded
 
 
@@ -4420,6 +4464,13 @@ def _complete_target_mask(
         if _is_numeric_or_bool(values):
             observed &= np.isfinite(_as_float_array(values))
         complete &= observed
+    if _FEDERAL_PENSION in targets:
+        # A zero public pension has no observed share. If the whole donor
+        # frame is zero, train the degenerate zero target.
+        public = _as_float_array(table[_PUBLIC_PENSION])
+        validate_federal_pension(public, _as_float_array(table[_FEDERAL_PENSION]))
+        if (public > 0).any():
+            complete &= public > 0
     return complete
 
 
@@ -4526,7 +4577,11 @@ def _target_encodings(
     for target in targets:
         if target in result:
             continue
-        result[target] = _target_encoding(table[target], target=target)
+        values = table[target]
+        if target == _FEDERAL_PENSION:
+            public = table[_PUBLIC_PENSION]
+            values = values / public.where(public > 0, 1.0)
+        result[target] = _target_encoding(values, target=target)
     return result
 
 

@@ -1063,7 +1063,7 @@ def build_vintages() -> dict[str, Any]:
 def build_catalogs() -> dict[str, Any]:
     """Build the complete physical column contract catalog.
 
-    PolicyEngine metadata covers the 142 modeled inputs.  The producer graph
+    PolicyEngine metadata covers the pool inputs.  The producer graph
     additionally emits generation-0 Frame structure, linkage, support
     provenance, and resolved weights which are deliberately outside the engine
     variable index; those contracts are derived from the canonical producer
@@ -1136,11 +1136,9 @@ def build_catalogs() -> dict[str, Any]:
         or output["column"] == "@resolved_weight"
     }
     missing_graph_contracts = graph_physical_keys - seen
-    # 133 since policyengine-us removed the PUF QRF's two tax-unit
-    # first/second_home_mortgage_interest outputs (policyengine-us#9605);
-    # 134 since PUF QRF splits taxable pensions into private and public
-    # leaves (microcosm#1068).
-    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
+    # The primary producer also writes the federal share of public pensions
+    # (microcosm#2173). The early transfer already declares its pool input.
+    if len(graph_physical_keys) != 135 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1222,9 +1220,10 @@ def build_catalogs() -> dict[str, Any]:
     # taxable_public_pension_income and tax_exempt_public_pension_income
     # (microcosm#1068); 182 adds takes_up_unsubsidized_aca_marketplace on
     # policyengine-us 2.180.7 (the two new state formula-owned flags are
-    # model_simulated and never enter the pool input surface).
-    if len(seen) != 182:
-        raise ValueError(f"Closed US catalog must contain 182 keys, got {len(seen)}.")
+    # model_simulated and never enter the pool input surface). 183 adds the
+    # federal pension subset (microcosm#2173).
+    if len(seen) != 183:
+        raise ValueError(f"Closed US catalog must contain 183 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

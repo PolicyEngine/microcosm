@@ -603,7 +603,7 @@ def test_pool_transfer_plan_extends_legacy_except_receipted_asset_deferrals() ->
     assert "has_marketplace_health_coverage" not in owners
 
     target_names = sorted(owners)
-    assert len(target_names) == 121
+    assert len(target_names) == 122
     assert (
         hashlib.sha256(("\n".join(target_names) + "\n").encode()).hexdigest()
         == "0fc17b5b726e09798e597cf5e660ee72d88a6dc9b6286420aa6245cb5c368f95"
@@ -625,7 +625,7 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     puf_producers = keys(pool_post_puf_puf_producer_target_families())
     source_producers = keys(pool_post_puf_source_producer_target_families())
 
-    assert len(early) == 50
+    assert len(early) == 51
     assert len(late) == 71
     assert early.isdisjoint(late)
     assert early | late == full
@@ -634,6 +634,7 @@ def test_pool_transfer_plan_partitions_at_the_declared_producer_boundary() -> No
     assert len(puf_producers & source_producers) == 2
     assert puf_producers | source_producers == late
     assert ("person", "source_operator_cps_carried", "strike_benefits") in early
+    assert ("person", "puf_tax_itemization", "taxable_federal_pension_income") in early
     assert ("person", "model_required_boolean", "is_pregnant") in late
     assert (
         "tax_unit",
@@ -661,13 +662,13 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 148
+    assert len(surface) == len(by_name) == 149
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
     ) == Counter(
         {
-            "pool_transfer_target_families": 121,
+            "pool_transfer_target_families": 122,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
             "load_take_up_contract": 22,
@@ -987,10 +988,10 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     assert Counter(entry.provision for entry in leaves) == Counter(
         {
             "assembled_native_person_input": 1,
-            "materialized_pool_input_surface": 109,
+            "materialized_pool_input_surface": 110,
             "seed_stage_program_contract": 6,
             "declared_deferred_null_input": 3,
-            "declared_absent_engine_input": 574,
+            "declared_absent_engine_input": 573,
         }
     )
     transferred_complete = sum(
@@ -1012,8 +1013,8 @@ def test_remaining_stage_manifest_provisions_every_ssi_leaf_by_seed() -> None:
     # left the SSI closure. is_disabled remains an engine input elsewhere.
     # 108/114 since policyengine-us 2.145.3 computes SSI deeming month by
     # month: the closure reads 689 input leaves, most at their engine default.
-    assert (transferred_complete, deferred, transferred_absent) == (110, 3, 580)
-    assert (seeded_complete, deferred, seeded_absent) == (116, 3, 574)
+    assert (transferred_complete, deferred, transferred_absent) == (111, 3, 579)
+    assert (seeded_complete, deferred, seeded_absent) == (117, 3, 573)
     assert all(
         entry.fallback is not None
         for entry in leaves
@@ -1042,7 +1043,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     }
     assert Counter(entry.provision for entry in projection) == Counter(
         {
-            "materialized_pool_input_surface": 123,
+            "materialized_pool_input_surface": 124,
             "seed_stage_program_contract": 22,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
@@ -1050,7 +1051,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1247,
+            "declared_absent_engine_input": 1246,
             "unprovisioned_source_input": 1,
         }
     )
@@ -1147,7 +1148,7 @@ def test_every_pool_transfer_target_is_an_installed_engine_input_leaf() -> None:
         for columns in families.values()
         for target in columns
     }
-    assert len(targets) == 121
+    assert len(targets) == 122
     acs_transfer_module.assert_acs_transfer_targets_are_input_leaves(
         targets,
         require_known=True,
@@ -1172,7 +1173,7 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
         )
     )
 
-    assert len(targets) == 121
+    assert len(targets) == 122
     assert len(predictors) == 32
     assert len(primary_predictor_sets) == 65
     primary_targets = tuple(
@@ -1189,7 +1190,7 @@ def test_every_pool_transfer_family_accepts_its_produced_physical_dtype(
     assert len(primary_predictor_sets[0][1]) == 8
     assert len(primary_predictor_sets[-1][1]) == 72
     assert len(POOL_DEFERRED_TRANSFER_INPUTS) == 3
-    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 124
+    assert len(targets) + len(POOL_DEFERRED_TRANSFER_INPUTS) == 125
     assert set(POOL_SOURCE_OPERATOR_ORDER) <= set(calls)
     assert all(calls[name] > 0 for name in POOL_SOURCE_OPERATOR_ORDER)
     assert calls["with_us_prior_year_income_inputs"] == 2
