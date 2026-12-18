@@ -81,8 +81,9 @@ FROM_RUN=${SPARSE_CUT_FROM_RUN:-${SETTINGS_RUN_ROOT:+${SETTINGS_RUN_ROOT%/}/$DEN
 [ -n "$FROM_RUN" ] || die "$SETTINGS sets no RUN_ROOT: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME)"
 case "$FROM_RUN" in /*) ;; *) die "the dense run's directory must be an absolute path, not $FROM_RUN" ;; esac
 FROM_RUN=${FROM_RUN%/}
-[ -f "$FROM_RUN/base-sup/ACCEPTED" ] && [ -f "$FROM_RUN/base.sha256" ] \
-  || die "no accepted base at $FROM_RUN: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME, which holds base-sup/ACCEPTED)"
+if [ ! -f "$FROM_RUN/base-sup/ACCEPTED" ] || [ ! -f "$FROM_RUN/base.sha256" ]; then
+  die "no accepted base at $FROM_RUN: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME, which holds base-sup/ACCEPTED)"
+fi
 [ -f "$FROM_RUN/release-config.json" ] \
   || die "$FROM_RUN has no release-config.json, the dense release's recorded arguments"
 HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-57240}
@@ -90,8 +91,9 @@ HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-57240}
 # The weight cap: unset, the release tool's default (5) holds.
 RATIO=${SPARSE_CUT_MAX_WEIGHT_RATIO:-}
 if [ -n "$RATIO" ]; then
-  [[ "$RATIO" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v r="$RATIO" 'BEGIN { exit !(r + 0 > 1) }' \
-    || die "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1, not $RATIO"
+  if ! [[ "$RATIO" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v r="$RATIO" 'BEGIN { exit !(r + 0 > 1) }'; then
+    die "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1, not $RATIO"
+  fi
 fi
 # Per-target loss weights (--target-loss-multiplier). Checks the entries and
 # their names, then prints the first 8 hex digits of the sha256 of the sorted
@@ -137,7 +139,7 @@ EOF
 }
 TARGET_WEIGHTS=()
 read -r -a TARGET_WEIGHTS <<< "${SPARSE_CUT_TARGET_LOSS_MULTIPLIERS:-}"
-TW_LIST= TW_DIGEST= TW_CHECKED=
+TW_LIST='' TW_DIGEST='' TW_CHECKED=''
 if [ ${#TARGET_WEIGHTS[@]} -gt 0 ]; then
   TW_LIST="${TARGET_WEIGHTS[*]}"
   TW_CHECK=$(check_target_weights "$FROM_RUN" "${TARGET_WEIGHTS[@]}") \
@@ -246,7 +248,8 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   echo "ROUTE_A_CERTIFY=1"
   echo "ROUTE_A_CERTIFY_TIER=certified"
   echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS="
-} > "$OVERLAY.tmp" && mv "$OVERLAY.tmp" "$OVERLAY" || die "cannot write $OVERLAY"
+} > "$OVERLAY.tmp" || die "cannot write $OVERLAY"
+mv "$OVERLAY.tmp" "$OVERLAY" || die "cannot write $OVERLAY"
 
 say "build commit ${COMMIT:0:12}; the dense run $FROM_RUN (build commit ${DENSE_COMMIT:-unrecorded})"
 say "RUN_ROOT $NEW_ROOT; settings $OVERLAY"
