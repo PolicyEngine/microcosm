@@ -162,10 +162,6 @@ _OFF_DOMAIN_SHARE_BASIS = (
     "unit's draw is divided by its fill propensity before it is held against "
     "the full rate, so the share need not equal the rate"
 )
-#: A receipt's residual must be its count minus the donor part; the two are
-#: written from the same floats, so only a changed formula differs.
-_RESIDUAL_RELATIVE_TOLERANCE = 1e-9
-
 #: SPM-unit-aligned month shares over a view of whole households.
 SnapMonthShare = Callable[[Frame], np.ndarray]
 
@@ -764,7 +760,9 @@ def with_recorded_acs_local_snap_take_up(
     return frame.replace_tables(spm_unit=updated)
 
 
-def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
+def _receipt_failures(
+    receipt: Mapping[str, Any], *, residual_relative_tolerance: float
+) -> list[str]:
     """What the receipt's own numbers contradict."""
 
     failures: list[str] = []
@@ -775,7 +773,7 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
         expected = max(0.0, count - donor)
         if not np.isfinite([count, donor, residual]).all() or abs(
             residual - expected
-        ) > _RESIDUAL_RELATIVE_TOLERANCE * max(1.0, abs(expected)):
+        ) > residual_relative_tolerance * max(1.0, abs(expected)):
             failures.append(
                 f"state {row.get('state_fips')}: residual {residual} is not the FNS "
                 f"count {count} minus the donor part {donor}, floored at 0."
@@ -791,7 +789,7 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
         rate = float(row.get("full_state_rate", np.nan))
         if (
             not np.isfinite([count, domain, rate]).all()
-            or abs(rate - _full_rate(count, domain)) > _RESIDUAL_RELATIVE_TOLERANCE
+            or abs(rate - _full_rate(count, domain)) > residual_relative_tolerance
         ):
             failures.append(
                 f"state {row.get('state_fips')}: full_state_rate {rate} is not "
@@ -802,7 +800,10 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
 
 
 def acs_local_snap_take_up_signal_gate(
-    frame: Frame, *, receipt: Mapping[str, Any] | None
+    frame: Frame,
+    *,
+    receipt: Mapping[str, Any] | None,
+    residual_relative_tolerance: float,
 ) -> GateResult:
     """Require the ACS SNAP take-up this stage recorded, count-faithful.
 
@@ -814,6 +815,13 @@ def acs_local_snap_take_up_signal_gate(
     gate (``us_snap_state_take_up_gate`` at ``US_SNAP_CASELOAD_TOLERANCE``)
     fails on the stage's diagnostics at the residuals. The share of all ACS
     units that take up is reported, not graded.
+
+    ``residual_relative_tolerance`` is the entry's in ``us/gates.json``, its
+    only source (microcosm#1585 item 11): a receipt's residual may differ
+    from its count minus the donor part by that share of the count, and its
+    full rate from its count over the domain by that much, since each pair is
+    written from the same floats and only a changed formula differs. The
+    state re-grade runs at the national stage's own tolerance.
     """
 
     failures: list[str] = []
@@ -858,7 +866,9 @@ def acs_local_snap_take_up_signal_gate(
                 )
         else:
             failures.append(f"missing spm_unit.{_REPORTED}.")
-    failures += _receipt_failures(receipt)
+    failures += _receipt_failures(
+        receipt, residual_relative_tolerance=residual_relative_tolerance
+    )
     diagnostics = receipt.get("diagnostics")
     if isinstance(diagnostics, Mapping):
         national = us_snap_state_take_up_gate(
