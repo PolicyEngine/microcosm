@@ -17605,19 +17605,29 @@ def _telemetry_run_id(args: argparse.Namespace, *, timestamp: datetime) -> str:
     is already stable enough to identify the attempt. Builds that derive their
     release id from the input digest need a separate attempt id so telemetry can
     start before downloading or hashing that input.
+
+    A dry run (``--dry-run-gates-report``) takes the same options as the
+    release it checks, so it adds ``-dry-run`` to the id they give. The
+    telemetry collector refuses a run id that is already registered with
+    another run kind or release id: under one id, the release that follows
+    its dry run would never reach the collector.
     """
 
     if args.staging_run_id:
-        return str(args.staging_run_id)
-    if args.release_id:
-        return str(args.release_id)
-    instant = timestamp.astimezone(UTC)
-    # A sample build's attempts say so, as its build ID does.
-    kind = "sample-build" if getattr(args, "sample_receipt", None) else "build"
-    return (
-        f"populace-us-{kind}-{instant.strftime('%Y%m%dT%H%M%SZ')}-"
-        f"{uuid.uuid4().hex[:8]}"
-    )
+        run_id = str(args.staging_run_id)
+    elif args.release_id:
+        run_id = str(args.release_id)
+    else:
+        instant = timestamp.astimezone(UTC)
+        # A sample build's attempts say so, as its build ID does.
+        kind = "sample-build" if getattr(args, "sample_receipt", None) else "build"
+        run_id = (
+            f"populace-us-{kind}-{instant.strftime('%Y%m%dT%H%M%SZ')}-"
+            f"{uuid.uuid4().hex[:8]}"
+        )
+    if getattr(args, "dry_run_gates_report", None) is not None:
+        return f"{run_id}-dry-run"
+    return run_id
 
 
 #: The releases certification places a national build in (microcosm#1570):
