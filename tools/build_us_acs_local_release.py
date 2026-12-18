@@ -4971,8 +4971,10 @@ class _TakeUpEngineRuns:
       unit, as the batch loop places them.
 
     A context manager: leaving it removes the last view's batch directory,
-    also when the step fails. (``do_materialize`` removes the directories a
-    killed run left before its first step.) ``records`` holds, as run
+    also when the step fails. ``do_materialize`` removes the directories a
+    killed run left before its first step, so ``batch_directory_prefix`` must
+    be one of :data:`MATERIALIZE_BATCH_DIRECTORY_PREFIXES`, the names it
+    removes; any other is refused with ``ValueError``. ``records`` holds, as run
     metadata, each run's variable, households, persons, plan and wall time,
     and for a pooled run its batch count, whether it wrote or reused the
     batch files, its pool's worker count and the pool's report.
@@ -4992,6 +4994,12 @@ class _TakeUpEngineRuns:
             raise ValueError(
                 "Pooled take-up engine runs need a batch_parent for the "
                 "directories of their batch files."
+            )
+        if batch_directory_prefix not in MATERIALIZE_BATCH_DIRECTORY_PREFIXES:
+            raise ValueError(
+                f"batch_directory_prefix {batch_directory_prefix!r} isn't in "
+                "MATERIALIZE_BATCH_DIRECTORY_PREFIXES, so materialize would "
+                "never remove the batch directories a killed run left."
             )
         self._summary_path = summary_path
         self._hh_chunk = hh_chunk

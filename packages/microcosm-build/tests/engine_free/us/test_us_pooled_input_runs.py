@@ -24,8 +24,8 @@ worker (``test_support.microcosm_build.us_pooled_input_runs``), and require:
   whole-frame rerun's with ``_after_calibration``) and reported at the run's
   telemetry stage, and to reach ``build.input_run_workers`` in the
   calibration diagnostics;
-- the pooled runner, which the local-area release's SSI and Medicaid take-up
-  runs share (tracker task 3.1 · 4a), to run the units it is handed on the
+- the pooled runner, which the local-area release's SSI, Medicaid and SNAP
+  take-up runs share (tracker task 3.1 · 4a), to run the units it is handed on the
   batch files it is handed and leave the files to their writer, and a worker
   to set each unit's cells on its batch before the run.
 """
