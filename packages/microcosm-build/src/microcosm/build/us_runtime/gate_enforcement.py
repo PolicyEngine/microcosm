@@ -25,10 +25,11 @@ conditions and waivers. Moving an entry between ``release_blocking`` and
   them without stopping, then blocks on them as a stage gate would have.
 - **The carry between processes**. A tool whose stages run as separate
   processes saves each stage's outcomes (:meth:`USGateEnforcement.save_outcomes`)
-  in the format a phase payload carries them in. Every later process loads
-  them (:meth:`USGateEnforcement.load_outcomes`), so the one that stops or
-  finishes the build records each phase whole. The run holds each loaded
-  outcome as its own stage's
+  in the format a phase payload carries them in, with the run's
+  release-candidate and reduction settings. Every later process with the
+  same settings loads them (:meth:`USGateEnforcement.load_outcomes`), so the
+  one that stops or finishes the build records each phase whole. The run
+  holds each loaded outcome as its own stage's
   (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`), so
   the report shows it with the status its stage recorded, even when a later
   process stops the build in an earlier phase.
@@ -69,6 +70,7 @@ from microcosm.build.gate_battery import (
     GateOutcome,
     GatePhaseReport,
     GateStatus,
+    ReducedBuild,
     _exemption,
     _outcome_record,
     assemble_phase_report,
@@ -96,7 +98,10 @@ GATE_BATTERY_DIRECTORY = "gate_battery"
 GATE_BATTERY_REPORT_SUFFIX = ".gate_battery_report.json"
 #: ``<stage><suffix>``: the outcomes one stage process evaluated.
 GATE_BATTERY_OUTCOMES_SUFFIX = ".outcomes.json"
-GATE_BATTERY_OUTCOMES_SCHEMA_VERSION = 1
+#: Schema 2 records the saving run's ``release_candidate`` and
+#: ``reduced_build``, which decide whether an outcome blocks; schema 1 did
+#: not, so a file of schema 1 is refused, not read.
+GATE_BATTERY_OUTCOMES_SCHEMA_VERSION = 2
 _OUTCOMES_KIND = "us_gate_battery_stage_outcomes"
 
 
@@ -174,6 +179,10 @@ class USGateEnforcement:
         synthetic_smoke: A synthetic smoke build, never a release candidate.
         enforcing: ``False`` for a run that records every phase without
             blocking (a dry run).
+        reduced_build: The run's reduction when it holds fewer households
+            than a full build (a sample build), or ``None``; never on a
+            release candidate. A measured failure of an entry declaring
+            ``size_dependent`` is then recorded and does not block.
     """
 
     def __init__(
@@ -189,6 +198,7 @@ class USGateEnforcement:
         waivers: Mapping[str, Sequence[str]] | None = None,
         synthetic_smoke: bool = False,
         enforcing: bool = True,
+        reduced_build: ReducedBuild | None = None,
     ) -> None:
         self._scope = _plain_name(scope, "scope")
         self._gates = gates
@@ -207,6 +217,7 @@ class USGateEnforcement:
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
             waivers=waivers,
+            reduced_build=reduced_build,
         )
         self._lock = threading.RLock()
         # The entries evaluated in this process, in order: what it saves. The
@@ -238,6 +249,12 @@ class USGateEnforcement:
     @property
     def release_candidate(self) -> bool:
         return self._release_candidate
+
+    @property
+    def reduced_build(self) -> ReducedBuild | None:
+        """The run's reduction, or ``None`` for a full-size run."""
+
+        return self._run.reduced_build
 
     @property
     def enforcing(self) -> bool:
@@ -441,6 +458,7 @@ class USGateEnforcement:
             synthetic_smoke=self._synthetic_smoke,
             conditions=conditions,
             waived=tuple(self._run.waivers),
+            reduced_build=self._run.reduced_build,
         )
 
     def _record(self, phase: str) -> None:
@@ -512,8 +530,9 @@ class USGateEnforcement:
 
         A stage process saves before it marks its stage complete, so every
         completed stage has its outcomes on disk. The file is bound to the
-        scope and its manifest digest; each outcome is a phase payload's row
-        (``gate_phase_report_payload``).
+        scope, its manifest digest and the run's ``release_candidate`` and
+        ``reduced_build``, which decide whether an outcome blocks; each
+        outcome is a phase payload's row (``gate_phase_report_payload``).
         """
 
         with self._lock:
@@ -523,6 +542,7 @@ class USGateEnforcement:
                 "producer": GATE_BATTERY_ENFORCEMENT_PRODUCER,
                 "scope": self._scope,
                 "gates_manifest_sha256": self._run.gates_manifest_sha256,
+                **self._saved_settings(),
                 "outcomes": [
                     _outcome_record(self._run.stage_outcomes[entry_id])
                     for entry_id in self._evaluated
@@ -530,11 +550,23 @@ class USGateEnforcement:
             }
         _atomic_write_json(Path(path), payload)
 
+    def _saved_settings(self) -> dict[str, object]:
+        """The run settings a saved outcomes file records, both always."""
+
+        reduced_build = self._run.reduced_build
+        return {
+            "release_candidate": self._release_candidate,
+            "reduced_build": (
+                reduced_build.to_payload() if reduced_build is not None else None
+            ),
+        }
+
     def load_outcomes(self, path: Path | str) -> tuple[GateOutcome, ...]:
         """Add the outcomes an earlier stage process saved.
 
         The file's form is checked here: its kind and schema, its scope and
-        manifest digest, each row rebuilding exactly, and no entry twice. The
+        manifest digest, the release-candidate and reduction settings of the
+        run that saved it, each row rebuilding exactly, and no entry twice. The
         run then holds the outcomes as its own stage's
         (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`),
         which checks what belongs to the run, so its report shows each one
@@ -543,11 +575,12 @@ class USGateEnforcement:
 
         Raises:
             ValueError: The file cannot be read, is not this scope's saved
-                outcomes under this manifest, holds an outcome that does not
-                rebuild exactly, an unreached one or one entry twice, or the
-                run refuses to carry its outcomes in: one for an entry that
-                already has an outcome or whose phase is recorded, or one
-                that disagrees with the run's conditions.
+                outcomes of schema 2 under this manifest, was saved by a run
+                with other release-candidate or reduction settings, holds an
+                outcome that does not rebuild exactly, an unreached one or one
+                entry twice, or the run refuses to carry its outcomes in: one
+                for an entry that already has an outcome or whose phase is
+                recorded, or one that disagrees with the run's conditions.
         """
 
         source = Path(path)
@@ -562,7 +595,8 @@ class USGateEnforcement:
         ):
             raise ValueError(
                 f"{source} is not a {_OUTCOMES_KIND!r} file of schema "
-                f"{GATE_BATTERY_OUTCOMES_SCHEMA_VERSION}."
+                f"{GATE_BATTERY_OUTCOMES_SCHEMA_VERSION}; start a new checkpoint "
+                "directory."
             )
         if payload.get("scope") != self._scope:
             raise ValueError(
@@ -573,6 +607,16 @@ class USGateEnforcement:
             raise ValueError(
                 f"{source} was saved under another {self._scope!r} gate "
                 "manifest; start a new checkpoint directory."
+            )
+        expected = self._saved_settings()
+        saved = {key: payload.get(key) for key in expected if key in payload}
+        # Compared as JSON text, so a 1 is not taken for true or a 1000.0 for
+        # a cap of 1000.
+        if _canonical(saved) != _canonical(expected):
+            raise ValueError(
+                f"{source} was saved by a run with other release-candidate or "
+                f"reduction settings ({_canonical(saved)}, not "
+                f"{_canonical(expected)}); start a new checkpoint directory."
             )
         rows = payload.get("outcomes")
         if not isinstance(rows, list):

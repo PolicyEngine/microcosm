@@ -1374,16 +1374,32 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     ``income_tax_after_nonrefundable_credits`` in place of ``income_tax``,
     which changes their metadata and hierarchy. Every value holds, as do the
     counts of 34,737 (full 9e4ba7540017) and 6,457 (national_state
-    76f12da6ac4f)."""
+    76f12da6ac4f).
+
+    Measured again for microcosm#1248 (16 December 2026): aging model 1.3.0
+    ages the four TY2023 Table 1.4 partnership and S corporation rows
+    (income and loss of each) by net business income, the series of the
+    Historic Table 2 total of the same income, in place of AGI (ruling R6).
+    Those four values move; every other value holds. The model's version
+    stamp changes the metadata of every aged row. The counts hold: 34,737
+    (full f849da149439) and 6,457 (national_state cd15957e187c).
+
+    Measured again for the re-pin to Chronicle b3e7b412 (microcosm#2147):
+    tax-exempt interest takes the level of its Table 1.4 rows (chronicle#474),
+    so its 2 Historic Table 2 US rows stop binding beside the 2 Table 1.4
+    rows, and its 102 state rows and, in full, 858 district rows move by the
+    pair's factor. The age 0 population row (chronicle#464, microcosm#1888)
+    joins both surfaces: 34,738 (full bea881165cf3) and 6,458 (national_state
+    0e77d160e04c)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 34_737
+    assert len(registry.specs) == 34_738
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "9e4ba7540017"
-    assert len(surface.specs) == 6_457
-    assert surface.version == "76f12da6ac4f"
+    assert TargetRegistry(full, country="us").version == "bea881165cf3"
+    assert len(surface.specs) == 6_458
+    assert surface.version == "0e77d160e04c"
     chip = [
         spec
         for spec in surface.specs

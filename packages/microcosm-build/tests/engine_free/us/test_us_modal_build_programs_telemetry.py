@@ -150,8 +150,11 @@ def _run_puf_support_base_compatibility_path(
         checkpoint_dir=None,
         out=tmp_path / "base-out",
         asec_max_households=household_limit,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # The feed check that starts a build has its own tests.
+    monkeypatch.setattr(module, "_verify_puf_donor_aging_feed", lambda parsed: None)
     monkeypatch.setattr(module, "_run_all", lambda parsed: ran.append("all"))
     return (lambda: module.main([])), ran
 
@@ -702,8 +705,11 @@ def _arrange_staged_parent(
         checkpoint_dir=tmp_path / "checkpoints",
         out=tmp_path / "base-out",
         asec_max_households=None,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # The feed check that starts a build has its own tests.
+    monkeypatch.setattr(module, "_verify_puf_donor_aging_feed", lambda parsed: None)
 
     class FreshRuntime:
         def __init__(self, *runtime_args, **runtime_options) -> None:

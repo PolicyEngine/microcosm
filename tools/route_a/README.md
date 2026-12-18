@@ -267,8 +267,7 @@ release ID are replaced by placeholders before comparing; for a run with no
 side record, any path to a worktree route_a.sh made becomes `<worktree>`. A
 SHA-256 equal to the digest of a file in the side's build folder becomes
 `<sha256 of PATH>`, naming that file, which is compared itself: the release
-records digests of files that hold its release ID, such as the report of its
-release checks evaluated a second way in `gate_battery_shadow/`. The fields that hold run metadata or fingerprints of how
+records digests of files that hold its release ID. The fields that hold run metadata or fingerprints of how
 the build works (run IDs, times, commits, code digests, the full target-set
 digest, the target caches under `build.target_compilation`, and the
 target-frame code versions in a failed build's `final_household_weights.json`)
@@ -474,10 +473,12 @@ first and set what its blockers name:
     district drawn from SOI return counts, then a block within it.
   - `block_v1` draws one 2020 census block per household within its CPS ASEC
     source geography, and takes every other geography from that block. The
-    base then drops `--ledger-facts`, `--assign-congressional-districts` and
+    base then drops `--assign-congressional-districts` and
     `--congressional-district-seed`, and passes
     `--location-rule block_v1 --location-seed 0`. `--resolve` also checks that
-    the base tool at the commit declares those two flags.
+    the base tool at the commit declares those two flags. It keeps
+    `--ledger-facts`: under both rules the base ages the PUF donor to the
+    target year from the feed (microcosm#1248).
   - The driver refuses any other value. `block_v1` needs a block ladder that
     carries each block's PUMA (see **Block ladder**).
   - `block_v1` is for a base that the driver builds itself. The Modal base
@@ -860,4 +861,6 @@ For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
 commit. Historical defaults remain unchanged. `BASE_LEDGER_FACTS` and its SHA
 can intentionally retain the old base-only feed while the release uses main's
-new pin. An actual machine-local `route_a.env` must stay outside Git.
+new pin. Since microcosm#1248 the base ages the PUF donor from that feed, so a
+base feed other than the release's gives the donor other anchors than the
+targets. An actual machine-local `route_a.env` must stay outside Git.

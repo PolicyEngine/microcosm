@@ -820,14 +820,14 @@ import json
 
 import numpy as np
 
-from microcosm.fit.qrf import _make_gate
+from microcosm.fit.qrf import _fit_gate_classifier
 
 generator = np.random.default_rng(0)
 features = generator.lognormal(0.0, 1.5, size=(30_000, 6))
 latent = features[:, 0] * generator.lognormal(0.0, 1.0, 30_000) - features[:, 1]
 labels = np.sign(np.where(np.abs(latent) < 0.3, 0.0, latent)).astype(int)
 weights = generator.lognormal(0.0, 2.0, 30_000)
-classifier = _make_gate(1).fit(features, labels, sample_weight=weights)
+classifier = _fit_gate_classifier(1, features, labels, weights)
 probabilities = classifier.predict_proba(features[:10_000])
 print()
 print(json.dumps({"digest": hashlib.sha256(probabilities.tobytes()).hexdigest()}))

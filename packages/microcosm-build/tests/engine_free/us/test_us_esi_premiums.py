@@ -1178,6 +1178,11 @@ _LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] =
         "experiments/us-feed-00151520-district-targets/anchor_rows.json",
         None,
     ),
+    # microcosm#2147: the re-pin to Chronicle b3e7b412 (chronicle#464, #474,
+    # #497) adds seven Table 1.4 all-returns lines of tax years 2020 to 2023
+    # and the national age 0 row, and moves the record-set hash of the Table
+    # 1.4 and national age rows.
+    (_CHANGES_ROWS, "experiments/us-feed-b3e7b412/anchor_rows.json", None),
 )
 #: The row fields a re-pin that keeps rows may change: labels, and the
 #: record-set hash that covers the labels.

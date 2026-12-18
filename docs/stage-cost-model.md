@@ -30,8 +30,9 @@ planner plans (below), keyed by:
   `build`, and the UK builds' `spine` and `calibration` (a UK `dry_run` runs
   no graph and reports no `nodes_reused`, so it is skipped);
 - the stage ID: the telemetry stage's, or the pool's planner stage name
-  (`post_export_scoring`, `pooled_target_compilation`, or an input run's
-  name);
+  (`post_export_scoring`, `pooled_target_compilation`, an input run's name,
+  or, in the local-area release, `materialize_chunks` and the take-up runs'
+  names);
 - the sample fraction the run built at (1.0 for a full-size run);
 - `survey_years` and `household_copies`: for a UK build, the number of survey
   years and the number of copies of each household its households were made
@@ -54,12 +55,23 @@ architecture, CPU model, logical CPUs, total memory), the run's
   stage ran;
 - `main_process_peak`: the largest memory of the build's own process;
 - `worker_peak`: for a pooled stage, the largest memory any one worker reached;
+- `one_worker_peak`: the largest total, at one reading of the process tree,
+  of the build's own process and its largest child process at that reading:
+  what the build process and one worker held at the same moment (tracker task
+  3.1 · 2). It is never `main_process_peak` and `worker_peak` added up, which
+  may come from different moments. A stage with no child process counts the
+  build process alone. Pooled and other stages both have it;
 - `cpu_seconds`: user and system CPU time;
 - `wall_seconds`: elapsed time.
 
 A figure the run did not measure is `null`. The planner reads each figure as
 the largest over the kept readings, with the run it came from
 (`StageCost.figure`). Readings from every machine go into the same entry.
+
+The file's `schema_version` is 3: version 2 added `survey_years` and
+`household_copies` to each entry's key (tracker task 3.2 · 1), version 3
+added `one_worker_peak` to every reading (tracker task 3.1 · 2), and the
+loader refuses an earlier version.
 
 An entry that no run has measured keeps no readings. Its `unmeasured` field
 says why. A stage the model has no entry for has not been measured either.
@@ -104,7 +116,14 @@ first of these that the run sent:
 One more source is not one of these fallbacks: `pool_report`, a worker
 pool's own report of the largest footprint it read from any worker
 (`peak_worker_memory_bytes`). It is the only source of the worker peak of
-the release build's target compilation and input-run pools (below).
+the release build's target compilation and input-run pools and of the
+local-area release build's pools (below).
+
+`one_worker_peak` has one source only, `stage_end_figures`: the figure
+`main_and_largest_child_peak_footprint_bytes`, which the build sends from
+tracker task 3.1 · 2 on. A stage whose figures predate it, or that sent no
+stage-end figures, has none. Heartbeats and events record the tree's total
+only, so they cannot give it.
 
 The tree holds the build's own process, so when the two peaks have the same
 measure the tree's peak is at least the process's. This matters for a base
@@ -163,14 +182,20 @@ input run under the run's name (`december_ssi_amounts`, `aca_source_inputs`,
 as before.
 
 Each pool reports its plan and, once it has closed, its plan, units and the
-pool's report, as progress within its telemetry stage: target compilation
-under the detail `target_compilation_workers` (stages `target_compilation`
+pool's report, as progress within its telemetry stage, under the detail
+`pool_records` by its stage's name in the pooled-stage planner, the one
+detail every US pool planned when it starts reports under (tracker task
+3.1 · 2): target
+compilation as `pooled_target_compilation` (stages `target_compilation`
 and, for the export audit's compilation, `post_export_audit`), and each
-input run under `input_run_workers`, by its record name (stages
-`ssi_take_up`, `source_inputs`, `medicaid_take_up`, `snap_state_take_up`,
-`other_health_insurance_inputs`, and the reruns after calibration in
-`take_up_final_diagnostics` and `medicaid_final_diagnostics`). A rerun after
-calibration counts as its run. For every pool whose report reached
+input run by its record name (stages `ssi_take_up`, `source_inputs`,
+`medicaid_take_up`, `snap_state_take_up`, `other_health_insurance_inputs`,
+and the reruns after calibration in `take_up_final_diagnostics` and
+`medicaid_final_diagnostics`). A rerun after calibration counts as its run.
+The keys the release build's pools reported under before,
+`target_compilation_workers` and `input_run_workers`, are not read: the
+packaged model held no reading of those pools when the key changed. The
+build's manifests keep their own records under those names. For every pool whose report reached
 telemetry and whose telemetry stage completed, the reading takes:
 
 - the largest worker peak the pools' reports read (source `pool_report`);
@@ -189,6 +214,53 @@ reported no worker peak, a stage that failed or did not end, and a
 certification run give none. A pool's report travels in one telemetry event,
 whose details the emitter drops above 8 KiB (`MAX_TELEMETRY_DETAILS_BYTES`),
 so a pool with many failed attempts listed may give none either.
+
+### The local-area release build's pools
+
+The local-area release build (`us_acs_local_release` / `build`) runs two
+steps of its `materialize` stage in worker pools (tracker tasks 2.5 · 1 and
+2.5 · 2), and the SNAP take-up step (microcosm#1712 part B) runs its engine
+passes in the same way. From tracker task 3.1 · 2 on, the pooled-stage
+planner plans each of its pools when the pool starts, from the planner's
+local-area stages (`LOCAL_AREA_STAGES` in `microcosm.build.pool_planner`),
+and each reports as the release build's pools report:
+
+- `materialize_chunks`: the engine pass over the matrix's household chunks,
+  one unit per chunk, whose largest engine batch is `--batch` households (or
+  the largest chunk, when smaller). Until a build measures it, one worker is
+  planned at post-export scoring's interim figures: 6 GiB for batches of up
+  to 2,000 households, 8 GiB above.
+- `december_ssi_amounts` and `medicaid_eligibility`: the SSI and Medicaid
+  take-up step's engine runs, over the donor households and then the ACS
+  households, one unit per batch of up to `--hh-chunk` households, under the
+  names the release build gives the run of the same pass. Until a build
+  measures them, one worker is planned at 6 GiB for batches of up to 2,000
+  households and 16 GiB above.
+- `snap_eligibility`: the SNAP take-up step's engine runs, each SPM unit's
+  share of the year's months with a positive `snap_if_takes_up`, over the
+  donor households and then the ACS households, in batches as above, under
+  the name the release build gives its SNAP eligibility run, with the
+  take-up runs' interim figures.
+
+All of them read `MICROCOSM_LOCAL_MATERIALIZE_WORKERS` (`auto`, a count or
+`serial`). Each plans from the build process's footprint when the pool
+starts and 1 GiB for the pool's results, as the release build's input runs
+do; a worker is replaced after two units. One unit, no room for one worker,
+or a footprint that cannot be read runs the pool's units in the build
+process, and the plan says why.
+
+Each sends its plan before any batch file is written, and its plan and the
+pool's report once the pool has closed, as progress of the `materialize`
+stage under `pool_records`, by its stage's name. A plan that ran in the
+build process sends its plan only. Each pool gets pooled entries under the
+local-area release build, one per batch band, read as the release build's
+pools are read: the largest worker peak the pool's reports read, and the
+build process's, the tree's and `one_worker_peak` from the figures
+`materialize` sent when it ended, which cover all of the stage's work.
+
+A pool's stage name is looked up among the stages planned for the run's own
+pipeline and run kind, so the local-area take-up runs and the release
+build's input runs of the same name never share an entry.
 
 ### Sample runs and household limits
 
@@ -295,18 +367,27 @@ These entries are unmeasured, with their reasons:
   and reported it since. Until one does, the pooled-stage planner (tracker
   task 2.6 · 2) plans post-export scoring with its interim figures (tracker
   decision 1.4 · 6).
-- the local-area release's five stages (`materialize`, `calibrate`, `qa`,
-  `finalize`, `package`): its only run, on 4 December 2026, stopped reporting
-  during `materialize`.
 - target compilation's and the five input runs' pools
   (`pooled_target_compilation` and the runs' names), in both batch bands,
   added with tracker task 2.6 · 5, after the model was last refreshed.
-  Target compilation sends its pool's report from that task on; the input
-  runs have sent theirs since tracker task 2.3 · 2, so the next refresh
-  reads any full-size release build since then that ran them in the pool.
-  Until a refresh reads one, the pooled-stage planner plans their workers
-  with post-export scoring's interim figure (tracker decision 1.4 · 6), and
-  the build process from its footprint when the stage starts.
+  Builds before tracker task 3.1 · 2 sent these pools' reports under keys
+  the reader no longer reads (`target_compilation_workers`,
+  `input_run_workers`); from that task on they send them under
+  `pool_records`, so the first refresh after a full-size release build at
+  that commit or later that ran them in the pool reads them. Until a
+  refresh reads one, the pooled-stage planner plans their workers with
+  post-export scoring's interim figure (tracker decision 1.4 · 6), and the
+  build process from its footprint when the stage starts.
+
+Tracker task 3.1 · 2 (16 December 2026) moved the file to version 3,
+after tracker task 3.2 · 1 moved it to version 2, with `one_worker_peak`
+`null` in every reading already held, and read the five
+local-area release runs of 4 and 5 December 2026, saved from the collector:
+one run of each of `materialize`, `calibrate`, `qa`, `finalize` and
+`package`, at commit `5e8944bfa`, on the same Mac. They sent heartbeats
+only, so their peaks are the tree's, from heartbeats, and none has a
+main-process peak or `one_worker_peak`. The collector held no US release or
+staging run newer than the seed's.
 
 The model has no entries for:
 
@@ -314,7 +395,8 @@ The model has no entries for:
 - 5% runs: no sample build has reported yet;
 - Route A's steps that send no telemetry (prefetch, the preflight checks, the
   publisher's dry run);
-- the QRF targets inside the base's `primary_qrf_chain`.
+- the QRF targets inside the base's `primary_qrf_chain`;
+- the local-area release build's pools: no run has reported them yet.
 
 ## Refreshing it
 
@@ -323,6 +405,37 @@ reading. Each entry keeps its three newest runs, a run's new reading replaces
 its old one, and no entry is ever removed. The tool prints each figure that
 moved, then rewrites the model file in place for review and a commit. It only
 reads the collector.
+
+After the figures that moved, and in a dry run too, it prints which steps
+need more than 28 GiB with one worker, the US build memory project's limit
+for a step to fit a 32 GB machine (tracker task 3.1 · 2). For the model as refreshed, it lists
+each full-size step whose newest reading is above 28 GiB, largest first,
+with how the figure was counted, its run and its commit, and then how many
+steps are above 28 GiB, within it and unmeasured. The figure is:
+
+- the reading's `one_worker_peak`, the build process and its largest child
+  at one reading;
+- for a pooled step's reading without it, its `main_process_peak` plus its
+  `worker_peak`, marked as at most that much, since the two peaks may come
+  from different moments;
+- for any other reading without it, its `tree_peak`, marked as the whole
+  process tree.
+
+It judges each step's newest reading, not the largest of the three kept, so
+a step that a change brought under 28 GiB counts as within once a run after
+the change has measured it. A pooled step's entries for its two batch bands
+count as one step, at the larger; a UK step's entries of other survey years
+or household copies are steps of their own. Dry runs' entries are left out,
+since a dry run runs a release's steps, and so are reduced-size runs'
+entries.
+
+A pool planned when it starts has no telemetry stage of its own: its
+`one_worker_peak`, like its main-process and tree peaks, is the figure of
+the telemetry stage it runs in, which covers all of that stage's work. So
+the list can show one measurement more than once, under the stage and
+under each pool in it (for the local-area build, `materialize` and its
+four pools), and a pool's figure can count another pool's worker as the
+largest child.
 
 ```bash
 export MICROCOSM_TELEMETRY_URL=https://<collector host>

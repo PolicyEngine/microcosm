@@ -195,7 +195,6 @@ from microcosm.build.us_runtime.cps_carried import (
     CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN,
     CPS_REPORTED_WIC_RAW_COLUMN,
     US_REPORTED_COVERAGE_PERSON_INPUTS,
-    US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS,
     WIC_CARRIER_ADJUDICATION_URL,
     derive_us_cps_carried_inputs,
     reported_subsidized_marketplace_coverage_at_interview,
@@ -1239,7 +1238,6 @@ __all__ = [
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
     "US_REPORTED_COVERAGE_PERSON_INPUTS",
-    "US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS",
     "WIC_CARRIER_ADJUDICATION_URL",
     "SimpleTaxExpenditureReform",
     "ReformValidationSpec",
@@ -2629,7 +2627,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "includes a Forbes-backed 3,900-record open tail; this runtime "
             "reconstructs the bounded-record AGI lineage and anchors every "
             "Forbes-tail record in the final published AGI band without rerunning "
-            "Forbes synthesis. Support is clipped to the PUF's realized ranges."
+            "Forbes synthesis. That uprating reached TY2021 levels only; the "
+            "donor build ages every dollar column to the build year by "
+            "puf_donor_aging.json (microcosm#1248). Support is clipped to the "
+            "PUF's realized ranges."
         ),
     ),
     US_EDUCATION_INPUTS_STAGE_NAME: DonorSpec(

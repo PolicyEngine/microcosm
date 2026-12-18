@@ -117,6 +117,7 @@ def _model(worker_bytes: int | None = None, sample_fraction: float = 1.0):
                         "tree_peak": None,
                         "main_process_peak": None,
                         "worker_peak": peak,
+                        "one_worker_peak": None,
                         "cpu_seconds": None,
                         "wall_seconds": None,
                     }
