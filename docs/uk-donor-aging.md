@@ -33,7 +33,12 @@ re-keys the stage's cache entry. A plan has:
   group, so a negative amount takes the same factor as a positive one);
 - follow rules, for a total whose parts take different indices;
 - the columns it leaves unaged, each with a kind (`structural`, `replaced`
-  or `held`) and a reason.
+  or `held`) and a reason;
+- optionally, a `recipient_deflation`, for a predictor that no one factor
+  can age: one amount of several parts that the engine ages on different
+  indices. The donor holds the column, and the recipient reads it as the
+  engine's parts instead, each taken back to the donor's placement by its
+  own index (`resolve_recipient_deflation`).
 
 The shared reader, `microcosm.build.donor_aging_declaration`, reads the plan.
 `microcosm.build.uk_runtime.donor_aging` resolves each leg's factor, and
@@ -87,12 +92,25 @@ The factors quoted are to calendar 2024 on policyengine-uk 2.180.0.
   predictors move as well (María's ruling of 17 December 2026): employment and
   household income on average earnings (1.201), self-employment on mixed
   income (1.071), private pensions on the private pension index (1.152),
-  rental income on GDP per head, and capital income on household interest
-  income (4.634). `property_wealth` follows its parts, which take two
-  indices; the other totals move with their parts. Counts, fractions,
-  tenure and region are structural. Council tax is held: the engine declares
-  no uprating for `council_tax`, and its OBR council-tax indices hold a
-  placeholder 1.0 through 2023.
+  and rental income on GDP per head. `property_wealth` follows its parts,
+  which take two indices; the other totals move with their parts. Counts,
+  fractions, tenure and region are structural. Council tax is held: the
+  engine declares no uprating for `council_tax`, and its OBR council-tax
+  indices hold a placeholder 1.0 through 2023.
+
+  Capital income is held on the donor and deflated on the recipient
+  (María's ruling of 18 December 2026). WAS records investment income as
+  one amount, interest and dividends together, and the engine ages those
+  parts on indices about four times apart, so no one factor ages the
+  donor's amount: the interest index would age a household living on
+  dividends far too much, and GDP per head would barely move a household
+  living on interest. The recipient's capital income comes split, so the
+  stage reads it as the engine's five parts and takes each back to the
+  round's centre by its own index: savings and ISA interest on household
+  interest income (4.634), dividends inside and outside ISAs and other
+  investment income on GDP per head (1.226). The pair then meets on
+  round-8 terms, each recipient with its own mix. The stage refuses a run
+  in which the parts do not sum to the engine's `capital_income`.
 - **WAS Lifetime ISA (`was_lisa`).** Aged after the credibility rule, whose
   ceiling screens round-8 balances. The balance takes the engine's index for
   `lifetime_isa_balance` (GDP per head), earnings and household income take
@@ -133,9 +151,15 @@ calendar-2024 reference by the draw's mean, which now sits at 2024 levels
 too. Their land and buildings move by about 1.09, GDP per head over house
 prices. Non-owners' property and every Northern Ireland row move to
 calendar 2024. Every household's financial wealth and debts move by GDP per
-head, and with them Universal Credit and Pension Credit capital. Aging the
-predictors lowers the draw for a given income. The net effect shows in a
-build.
+head, and with them Universal Credit and Pension Credit capital. Every
+predictor pair meets on one basis, so a recipient is matched to the donors
+in its own position; the net effect on the draws shows in a build.
+
+Universal Credit's tariff income threshold (£6,000) and capital limit
+(£16,000) and Pension Credit's deemed income threshold (£10,000) are fixed
+in cash, so moving financial wealth to 2024 levels moves some households
+across them, and the Universal Credit and Pension Credit caseloads with
+them. The stage's receipt counts these households (below).
 
 ## The support gate
 
@@ -154,6 +178,32 @@ before and after, with each leg's lineage (the index, its placements and
 levels, and any level cast back). The receipt carries aggregates only.
 Levels resting on fewer than ten donor records are withheld, and record
 counts below ten are written `<3` or `3-9`.
+
+The WAS wealth stage writes two more blocks:
+
+- `capital_income_deflation`: each part's engine variables, factor and
+  lineage; then, over all recipients and in each decile of equivalised HBAI
+  net income, `implied_factor`, the weighted capital income over that income
+  on round-8 terms (the single factor that the parts' factors amount to over
+  the mix), and each part's share of the weighted capital income. A cell's
+  figures are withheld where one or two source households carry its capital
+  income or any one part of it.
+- `capital_thresholds`: for each threshold, read from the engine at the
+  plan's destination, the recipient households whose drawn financial capital
+  (savings, cash ISAs and share-like holdings, the capital that Universal
+  Credit counts) is above it as drawn, above it with the aging taken off
+  (each column over its factor), and the households that cross it. The
+  difference is the aging of the drawn values alone, not of the predictors.
+  The unit is the household, before the engine splits capital between
+  benefit units; property is left out, since the regional property
+  uprating sets owners' levels after the stage. Each figure gives its
+  weighted households and the band of distinct source households behind it.
+  The figures differ by the households between two cut points, so where any
+  such group rests on one or two source households, every figure but an
+  exact zero reads `<3`.
+
+Both count support over every row a figure sums, so a household's
+geographic clones count once.
 
 ## Adding a donor column
 
