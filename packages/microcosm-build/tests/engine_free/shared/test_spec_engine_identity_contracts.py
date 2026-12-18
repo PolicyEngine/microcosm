@@ -185,13 +185,13 @@ def test_bedroom_semantic_components_are_required(
         load_schema_registry().validate(mutated, "spine.schema.json")
 
 
-def test_all_52_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
+def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     identity_documents: tuple[dict[str, object], list[dict[str, object]]],
 ) -> None:
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 53
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]
@@ -255,6 +255,11 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
 ) -> None:
     spine, source_stages = identity_documents
     historical = copy.deepcopy(spine)
+    historical["seed_site_bindings"] = [
+        binding
+        for binding in historical["seed_site_bindings"]
+        if binding["site"] != "immigration_arrival_year_draw"
+    ]
     historical["seed_site_bindings"].append(
         {
             "site": "source_joint_count_calibration",

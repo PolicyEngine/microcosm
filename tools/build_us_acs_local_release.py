@@ -405,6 +405,8 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
 )
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_NULL_AS_DEFAULT_COLUMNS,
+    SnapFillAssetPropensity,
     snap_fill_asset_propensity_from_record,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
@@ -1558,8 +1560,9 @@ def acs_local_snap_take_up_targets(
       exactly as the fiscal lane's SNAP stage reads them
       (``_snap_state_target_table``: the ``snap_households`` rows at state
       level, the rows the release calibrates to);
-    - the liquid-asset propensity the donor release's SNAP stage divided its
-      draws by: the ``fill_propensity`` record of the donor's
+    - the fill propensity the donor release's SNAP stage divided its draws
+      by (its joint income-by-asset table, or the asset-only factors of a
+      donor built before it): the ``fill_propensity`` record of the donor's
       ``us_snap_state_take_up.json`` (``--donor-snap-take-up``), with the
       file's name and sha256 for the receipt.
 
@@ -1574,7 +1577,7 @@ def acs_local_snap_take_up_targets(
         raise SystemExit(
             "--donor-snap-take-up is required for materialize "
             f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the ACS rows' SNAP take-up "
-            "divides its draws by the liquid-asset factors the donor release "
+            "divides its draws by the fill factors the donor release "
             "measured, from the fill_propensity record of its "
             "us_snap_state_take_up.json."
         )
@@ -2262,6 +2265,15 @@ def _reviewed_null_outcome(
 def _filled_values(values, fill_value, value_type):
     """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
 
+    if (
+        isinstance(fill_value, bool | np.bool_)
+        and isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind in "iuf"
+    ):
+        # A nullable integer or float column refuses a fill with False or True,
+        # so the default fills as the number it equals. The cast to the
+        # variable's type below then gives what a NumPy float column gets.
+        fill_value = int(fill_value)
     filled = values.fillna(fill_value)
     if value_type is bool:
         filled = filled.astype(bool)
@@ -5386,6 +5398,66 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _snap_fill_reviewed_income_nulls(
+    summary_path: Path, *, dtypes: Mapping | None = None, engine=None, system=None
+) -> tuple[str, ...]:
+    """Person columns the engine pass fills with what the joint SNAP fill reads
+    for a null: zero, or False for ``is_household_head``.
+
+    The fill's income ratio reads a null input that way; the released file
+    holds the engine default there only for a column :func:`fill_reviewed_nulls`
+    fills. So a column is listed only if the fill reads it as a default
+    (:data:`SNAP_FILL_NULL_AS_DEFAULT_COLUMNS`) and that pass fills it: an
+    engine input the register names, neither a declared dataset source input
+    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, filled and cast
+    as that fill does it into a null of the column's type in ``dtypes`` (the
+    person table's; a float column without them), is zero (False for the head
+    flag).
+    """
+
+    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    columns = []
+    for entity, column in sorted(context.register):
+        if (
+            entity != "person"
+            or column not in SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
+            or column not in context.input_names
+            or column in context.declared
+            or (entity, column) in NEVER_DEFAULT_FILLED
+            or column not in context.system.variables
+        ):
+            continue
+        fill_value, _kind = _resolve_engine_default(context.system, column)
+        value_type = getattr(context.system.variables[column], "value_type", None)
+        # A null as the column holds it (an empty column of its type, extended
+        # by one row), filled as the pass fills it.
+        dtype = (dtypes or {}).get(column, np.float64)
+        null = pd.Series([], dtype=dtype).reindex([0])
+        if _fill_reads_as_snap_null(column, null, fill_value, value_type):
+            columns.append(column)
+    return tuple(columns)
+
+
+def _fill_reads_as_snap_null(column: str, null, fill_value, value_type) -> bool:
+    """Whether the engine pass fills ``null`` with what the joint SNAP fill
+    reads for a null: False for ``is_household_head``, zero for an income
+    column."""
+
+    try:
+        filled = _filled_values(null, fill_value, value_type).iloc[0]
+    except (TypeError, ValueError):
+        # A null the pass can't fill this way isn't one it fills with that.
+        return False
+    is_bool = isinstance(filled, bool | np.bool_)
+    if column == "is_household_head":
+        return is_bool and not filled
+    return (
+        not is_bool
+        and isinstance(filled, int | float | np.integer | np.floating)
+        and filled == 0
+    )
+
+
 def _with_local_snap_take_up(
     frame,
     *,
@@ -5402,7 +5474,7 @@ def _with_local_snap_take_up(
     Runs the national ``snap_state_take_up`` stage on the ACS rows
     (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`):
     reporters anchor, the others draw at the state's rate, ordered by the
-    donor's liquid-asset factors, and are count-calibrated to what the donor
+    donor's fill factors, and are count-calibrated to what the donor
     rows leave of each state's FNS households on the pooled weights. Each
     SPM unit counts by its share of 2024's months with a positive
     ``snap_if_takes_up``, from two engine pre-passes: over the donor
@@ -5420,6 +5492,15 @@ def _with_local_snap_take_up(
     """
 
     started = time.time()
+    # A joint donor's fill reads the ACS persons' income: a null there reads as
+    # zero only where the staging register fills it with that default.
+    reviewed_income_nulls = (
+        _snap_fill_reviewed_income_nulls(
+            summary_path, dtypes=frame.table("person").dtypes.to_dict()
+        )
+        if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
+        else ()
+    )
     with _TakeUpEngineRuns(
         summary_path=summary_path,
         hh_chunk=hh_chunk,
@@ -5437,6 +5518,7 @@ def _with_local_snap_take_up(
                 ),
                 fill_propensity=targets["fill_propensity"],
                 fill_propensity_source=targets["fill_propensity_source"],
+                reviewed_income_nulls=reviewed_income_nulls,
             )
         except ValueError as exc:
             raise SystemExit(
@@ -5734,7 +5816,7 @@ def do_materialize(args) -> None:
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
     # microcosm#1712 part B: and the FNS state households the ACS SNAP
-    # take-up stage scales, with the donor's liquid-asset factors.
+    # take-up stage scales, with the donor's fill factors.
     snap_targets = acs_local_snap_take_up_targets(
         args.feed,
         compiled=compiled,
@@ -10177,9 +10259,11 @@ def finalize_reviewed_limitations(
                 "acs_snap_receipt_anchor) always takes up, as a floor even "
                 "above the residual. Every other unit draws at the state's "
                 "rate (a unit outside the domain keeps that draw, as on the "
-                "donor), its draw divided by the liquid-asset "
-                "propensity the donor release measured for its household's "
-                "bank, stock and bond assets (the fill_propensity record of "
+                "donor), its draw divided by the fill propensity the donor "
+                "release measured for the unit's income over its poverty "
+                "threshold and its household's bank, stock and bond assets "
+                "(the assets alone for a donor built before the joint "
+                "table; the fill_propensity record of "
                 "the donor's us_snap_state_take_up.json, read through "
                 "--donor-snap-take-up and recorded by sha256), and the "
                 "manifest's greedy calibration meets the residual among the "
@@ -13390,7 +13474,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "The donor release's us_snap_state_take_up.json, required by "
             "materialize: the ACS rows' SNAP take-up divides its draws by the "
-            "liquid-asset factors of its fill_propensity record, and the "
+            "fill factors of its fill_propensity record, and the "
             "receipt records the file's sha256 (microcosm#1712 part B)."
         ),
     )
