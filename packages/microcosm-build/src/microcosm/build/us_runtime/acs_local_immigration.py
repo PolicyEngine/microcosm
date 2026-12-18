@@ -54,18 +54,15 @@ donor-spine immigration values and any stored ACS value are kept unchanged.
   ``acs_2024_1yr:SERIALNO:SPORDER``. ``SPORDER`` alone (the ACS
   ``source_person_id``) repeats in every household.
 
-``years_since_us_entry`` is filled on both spines. It is an **arrival-based
-status-duration proxy**. For the foreign-born it is the time period minus the
-measured arrival year (the exact ACS ``YOEP``, or the ASEC ``PEINUSYR`` bin
-year the immigration stage itself uses,
-:func:`~microcosm.build.us_runtime.immigration._asec_arrival_year`), clipped
-at zero. For the US-born (``CIT`` / ``PRCITSHP`` 1-3) it is their age: years in
-the US since birth. The engine reads it as the five-year-bar clock, which
-8 U.S.C. 1613(a) starts at entry *with qualified status*. Since
-microcosm#776 the immigration stage stores the donor clock itself, with the
-arrival year drawn within the person's ``PEINUSYR`` band; this stage keeps
-any stored clock, so the bin-year fallback applies only to donor rows
-labelled before #776.
+``years_since_us_entry`` is an **arrival-based status-duration proxy**.
+For foreign-born people it is the time period minus the arrival year,
+clipped at zero. ACS rows use the exact ``YOEP`` year. This stage keeps
+stored ASEC clocks, for which the immigration stage draws an arrival year
+within each person's ``PEINUSYR`` interval (microcosm#776). Only donor rows
+missing a clock use the bin year from :func:`_asec_entry_year`. For the
+US-born (``CIT`` / ``PRCITSHP`` 1-3) the clock is their age. The engine reads
+it as the five-year-bar clock, which 8 U.S.C. 1613(a) starts at entry
+*with qualified status*.
 
 **Known limitation: the clock runs from arrival.** Neither the ACS nor the
 ASEC donor records the date qualified status was granted. The proxy therefore
@@ -354,9 +351,10 @@ _CONTROLS_DECISION = (
 _ENTRY_CLOCK = {
     "label": "arrival-based status-duration proxy",
     "foreign_born": (
-        "time period minus the measured arrival year: the ACS YOEP year, or "
-        "the ASEC PEINUSYR bin year of immigration._asec_arrival_year; "
-        "clipped at 0"
+        "Time period minus arrival year, clipped at 0. ACS rows use YOEP. "
+        "We keep stored ASEC clocks based on an arrival year drawn within "
+        "the person's PEINUSYR interval. Only donor rows missing a clock "
+        "use the PEINUSYR bin year from _asec_entry_year."
     ),
     "us_born": "age (years in the US since birth)",
     "caveat": (

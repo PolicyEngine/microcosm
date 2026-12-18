@@ -1198,6 +1198,9 @@ def test_entry_clock_is_an_arrival_proxy_with_a_lag_sensitivity() -> None:
     )
     clock = receipt["entry_clock"]
     assert clock["label"] == "arrival-based status-duration proxy"
+    assert "ACS rows use YOEP" in clock["foreign_born"]
+    assert "drawn within the person's PEINUSYR interval" in clock["foreign_born"]
+    assert "Only donor rows missing a clock" in clock["foreign_born"]
     assert "1613(a)" in clock["caveat"]
     assert "clear the bar early" in clock["caveat"]
     for text in (

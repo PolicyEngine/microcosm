@@ -17,8 +17,10 @@ The stage writes three PolicyEngine-US person input columns:
 - ``years_since_us_entry`` (microcosm#776): the entry clock used by the
   five-year bar and Washington RCA window. For the foreign-born
   (``PRCITSHP`` 4/5) it is the time period minus an arrival year drawn
-  inside the person's ``PEINUSYR`` band, clipped at zero. For the
-  US-born (``PRCITSHP`` 1-3) it is their age. See
+  within the person's ``PEINUSYR`` interval using ``immigration:arrival_year``,
+  clipped at zero. ACS local keeps this stored clock and uses the bin year
+  only for missing donor clocks. For the US-born (``PRCITSHP`` 1-3) it is
+  their age. See
   :func:`_asec_years_since_us_entry` for the band rule.
 
 Method — survey measurement first, published residual method second, and one
@@ -1007,8 +1009,10 @@ def _source_aware_immigration_profile(
     A stacked recipient carries the union of both raw survey schemas, with the
     non-owning source null on each row. Exactly one citizenship source must be
     present. Relevant POBP country codes share the Census country codebook with
-    PENATVTY, so the normalized origin is lossless; ACS YOEP retains its exact
-    year while ASEC necessarily uses the documented interval midpoint.
+    PENATVTY, so the normalized origin is lossless. For status cohorts, ACS
+    uses the exact YOEP year and ASEC uses the PEINUSYR bin code and its
+    representative year. The ASEC entry clock draws its own year within
+    the interval in :func:`_asec_years_since_us_entry`.
 
     ``arrival_year`` (one exact year per row, NaN where there is none)
     replaces both survey arrival fields: every row then reads as exact-year
@@ -1290,12 +1294,13 @@ def _select_weight_to_target(
 
 
 def _asec_arrival_year(person: pd.DataFrame, *, time_period: int) -> np.ndarray:
-    """Arrival year per person from the ASEC ``PEINUSYR`` bins.
+    """ASEC bin year for status cohorts and missing ACS-local donor clocks.
 
     Each code maps to its :data:`_ARRIVAL_YEAR_MIDPOINTS` value: the later
     year of a two-year bin (code 8, 1982-1983, maps to 1983) and the middle of
     the wider pre-1980 bins. Code 0 (native-born) or any unknown code maps to
-    ``time_period``, i.e. zero years in the US.
+    ``time_period``. The ASEC stage draws the stored entry clock separately
+    in :func:`_asec_years_since_us_entry`.
     """
 
     arrival_code = _integer_column(person, "PEINUSYR")
