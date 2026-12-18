@@ -284,3 +284,18 @@ def test_both_loaders_refuse_a_package_declaring_the_old_check_file(
     for loader in (load_country_spec, load_gates_manifest):
         with pytest.raises(ValueError, match="gates.json.*renamed checks.json"):
             loader(root)
+
+
+def test_no_packaged_check_file_declares_size_dependent_entries() -> None:
+    # Tracker task 1.1 · 1 adds the key and declares no entry with it, so no
+    # build's result changes; the national release tool's entries declare it
+    # in their own change.
+    declaring = {
+        country: [
+            entry.id
+            for entry in load_gates_manifest(country).gates
+            if entry.size_dependent is not None
+        ]
+        for country in _COUNTRIES
+    }
+    assert declaring == {country: [] for country in _COUNTRIES}

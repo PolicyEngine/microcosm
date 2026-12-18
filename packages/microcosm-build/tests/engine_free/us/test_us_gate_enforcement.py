@@ -1,6 +1,6 @@
 """The gate battery deciding a US tool's gates (microcosm#1585 item 11, PR 3).
 
-``us_runtime.gate_enforcement`` holds one tool scope's battery run: each gate
+``us_runtime.gate_enforcement`` holds one part's battery run: each gate
 site evaluates its entries where today's gate ran, and the build stops only
 where the battery's rule blocks, under the run's posture, conditions and
 waivers. These tests drive it over a small manifest of their own, with one
@@ -20,6 +20,7 @@ from microcosm.build.gate_battery import (
     FunctionBinding,
     GateBatteryBlockedError,
     GateStatus,
+    ReducedBuild,
 )
 from microcosm.build.us_runtime.gate_enforcement import (
     USGateEnforcement,
@@ -32,6 +33,11 @@ from microcosm.build.us_runtime.gate_enforcement import (
 _STAGES = ["xx.assembled", "xx.transferred", "xx.end"]
 _LADDER_REASON = "the run assigns no ladder"
 _ALLOW = "--allow-ladder-failures"
+_SIZE_DEPENDENT = {
+    "classification": "size_dependent",
+    "reason": "Fewer households fill fewer of its cells.",
+}
+_SAMPLE = ReducedBuild(household_cap=1_000)
 
 
 def _entry(entry_id: str, stage: str, **overrides) -> dict:
@@ -45,7 +51,16 @@ def _entry(entry_id: str, stage: str, **overrides) -> dict:
     }
 
 
-def _manifest(*, report_criticality: str = "diagnostic") -> GatesManifest:
+def _manifest(
+    *, report_criticality: str = "diagnostic", size_dependent: tuple[str, ...] = ()
+) -> GatesManifest:
+    """The test battery; the entries named in ``size_dependent`` declare it."""
+
+    def entry(entry_id: str, stage: str) -> dict:
+        if entry_id in size_dependent:
+            return _entry(entry_id, stage, size_dependent=_SIZE_DEPENDENT)
+        return _entry(entry_id, stage)
+
     return GatesManifest.from_mapping(
         {
             "version": 1,
@@ -53,10 +68,10 @@ def _manifest(*, report_criticality: str = "diagnostic") -> GatesManifest:
             "policy": "gate enforcement test battery",
             "stages": [{"name": stage} for stage in _STAGES],
             "checks": [
-                _entry("a_first", "xx.assembled"),
-                _entry("a_second", "xx.assembled"),
-                _entry("t_first", "xx.transferred"),
-                _entry("t_second", "xx.transferred"),
+                entry("a_first", "xx.assembled"),
+                entry("a_second", "xx.assembled"),
+                entry("t_first", "xx.transferred"),
+                entry("t_second", "xx.transferred"),
                 _entry(
                     "z_ladder",
                     "xx.end",
@@ -104,9 +119,11 @@ def _battery(
     waivers=None,
     enforcing: bool = True,
     report_criticality: str = "diagnostic",
+    reduced_build: ReducedBuild | None = None,
+    size_dependent: tuple[str, ...] = (),
 ) -> USGateEnforcement:
     return USGateEnforcement(
-        _manifest(report_criticality=report_criticality),
+        _manifest(report_criticality=report_criticality, size_dependent=size_dependent),
         part=part,
         release_id="xx-gate-enforcement-test",
         report_path=gate_battery_report_path(tmp_path, part),
@@ -115,6 +132,7 @@ def _battery(
         conditions={"ladder": ladder},
         waivers=waivers,
         enforcing=enforcing,
+        reduced_build=reduced_build,
     )
 
 
@@ -384,6 +402,182 @@ def test_the_run_states_each_condition_its_entries_use(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Reduced builds
+# ---------------------------------------------------------------------------
+
+
+def _reduced(tmp_path, **kwargs) -> USGateEnforcement:
+    kwargs.setdefault("release_candidate", False)
+    kwargs.setdefault("reduced_build", _SAMPLE)
+    return _battery(tmp_path, size_dependent=("t_first",), **kwargs)
+
+
+def test_a_reduced_build_records_a_size_dependent_failure_and_goes_on(
+    tmp_path,
+) -> None:
+    battery = _reduced(tmp_path)
+    assert battery.reduced_build == _SAMPLE
+    _gate_all(battery, t_first=False)
+    payload = battery.finish()
+    assert payload["blocked_at_phase"] is None
+    assert payload["phases_evaluated"] == _STAGES
+    assert payload["reduced_build"] == {"sample_fraction": None, "household_cap": 1_000}
+    row = payload["gates"]["t_first"]
+    assert row["status"] == "failed"
+    assert row["reduced_build_record"] == _SIZE_DEPENDENT
+    assert payload["shippable"] is False
+    # The same build at full size stops at the failure.
+    full = _reduced(tmp_path / "full", reduced_build=None)
+    assert full.reduced_build is None
+    full.gate(["a_first", "a_second"], _frame())
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        full.gate(["t_first"], _frame(t_first=False))
+    assert blocked.value.blocking_gate_ids == ("t_first",)
+
+
+def test_a_reduced_build_still_stops_on_another_entrys_failure(tmp_path) -> None:
+    battery = _reduced(tmp_path)
+    battery.gate(["a_first", "a_second"], _frame())
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        battery.gate(["t_first", "t_second"], _frame(t_first=False, t_second=False))
+    assert blocked.value.blocking_gate_ids == ("t_second",)
+    report = _report(battery)
+    assert report["blocked_at_phase"] == "xx.transferred"
+    assert report["gates"]["t_first"]["reduced_build_record"] == _SIZE_DEPENDENT
+    assert "reduced_build_record" not in report["gates"]["t_second"]
+
+
+def test_a_reduced_build_still_stops_on_a_check_that_could_not_measure(
+    tmp_path,
+) -> None:
+    battery = _reduced(tmp_path)
+    battery.gate(["a_first", "a_second"], _frame())
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        battery.gate(["t_first"], _frame(t_first="crash"))
+    assert blocked.value.blocking_gate_ids == ("t_first",)
+
+
+def test_the_batched_path_lets_the_same_failure_through(tmp_path) -> None:
+    battery = _reduced(tmp_path)
+    battery.gate(["a_first", "a_second"], _frame())
+    battery.evaluate(["t_first", "t_second"], _frame(t_first=False))
+    battery.close_phase("xx.transferred")
+    assert battery.blocked_at_phase is None
+
+
+def test_a_batched_stage_lets_the_same_failure_through(tmp_path) -> None:
+    battery = _reduced(tmp_path)
+    battery.gate(["a_first", "a_second"], _frame())
+    battery.enforce_stage(battery.evaluate(["t_first"], _frame(t_first=False)))
+    assert battery.blocked_at_phase is None
+    # The same stage at full size stops at the failure.
+    full = _reduced(tmp_path / "full", reduced_build=None)
+    full.gate(["a_first", "a_second"], _frame())
+    outcomes = full.evaluate(["t_first"], _frame(t_first=False))
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        full.enforce_stage(outcomes)
+    assert blocked.value.blocking_gate_ids == ("t_first",)
+
+
+def test_a_reduced_build_cannot_be_a_release_candidate(tmp_path) -> None:
+    with pytest.raises(ValueError, match="cannot be a release candidate"):
+        _reduced(tmp_path, release_candidate=True)
+
+
+def _settings(path) -> tuple[object, object, object]:
+    saved = json.loads(path.read_text())
+    return (
+        saved["schema_version"],
+        saved["release_candidate"],
+        saved["reduced_build"],
+    )
+
+
+def test_saved_outcomes_record_the_runs_release_candidate_and_reduction(
+    tmp_path,
+) -> None:
+    checkpoints = tmp_path / "checkpoints"
+    reduced = _reduced(tmp_path / "reduced")
+    reduced.gate(["a_first", "a_second"], _frame())
+    reduced_path = stage_outcomes_path(checkpoints, "reduced_step")
+    reduced.save_outcomes(reduced_path)
+    full = _battery(tmp_path / "full", size_dependent=("t_first",))
+    full.gate(["a_first", "a_second"], _frame())
+    full_path = stage_outcomes_path(checkpoints, "full_step")
+    full.save_outcomes(full_path)
+
+    assert _settings(reduced_path) == (
+        2,
+        False,
+        {"sample_fraction": None, "household_cap": 1_000},
+    )
+    assert _settings(full_path) == (2, True, None)
+    # A run with the same settings loads each file.
+    assert len(_reduced(tmp_path / "later").load_outcomes(reduced_path)) == 2
+    later_full = _battery(tmp_path / "later_full", size_dependent=("t_first",))
+    assert len(later_full.load_outcomes(full_path)) == 2
+
+
+@pytest.mark.parametrize(
+    ("release_candidate", "reduced_build"),
+    [
+        pytest.param(True, None, id="a_full_build"),
+        pytest.param(False, None, id="a_build_that_is_not_reduced"),
+        pytest.param(False, ReducedBuild(household_cap=2_000), id="another_cap"),
+        pytest.param(False, ReducedBuild(sample_fraction=0.05), id="a_fraction"),
+    ],
+)
+def test_saved_outcomes_of_a_run_with_other_settings_are_refused(
+    tmp_path, release_candidate, reduced_build
+) -> None:
+    saving = _reduced(tmp_path / "saving")
+    saving.gate(["a_first", "a_second"], _frame())
+    path = stage_outcomes_path(tmp_path / "checkpoints", "first_step")
+    saving.save_outcomes(path)
+    loading = _battery(
+        tmp_path / "loading",
+        release_candidate=release_candidate,
+        reduced_build=reduced_build,
+        size_dependent=("t_first",),
+    )
+    with pytest.raises(
+        ValueError,
+        match="saved by a run with other release-candidate or reduction "
+        "settings.*start a new checkpoint directory",
+    ):
+        loading.load_outcomes(path)
+    assert loading.outcome("a_first") is None
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        pytest.param(lambda payload: payload.pop("release_candidate"), id="no_flag"),
+        pytest.param(lambda payload: payload.pop("reduced_build"), id="no_reduction"),
+        pytest.param(
+            lambda payload: payload.update(release_candidate=0), id="a_number_for_false"
+        ),
+        pytest.param(
+            lambda payload: payload["reduced_build"].update(household_cap=1_000.0),
+            id="a_cap_that_is_not_whole",
+        ),
+    ],
+)
+def test_saved_settings_must_be_the_ones_a_run_writes(tmp_path, tamper) -> None:
+    saving = _reduced(tmp_path / "saving")
+    saving.gate(["a_first", "a_second"], _frame())
+    path = stage_outcomes_path(tmp_path / "checkpoints", "first_step")
+    saving.save_outcomes(path)
+    payload = json.loads(path.read_text())
+    tamper(payload)
+    path.write_text(json.dumps(payload))
+    loading = _reduced(tmp_path / "loading")
+    with pytest.raises(ValueError, match="other release-candidate or reduction"):
+        loading.load_outcomes(path)
+    assert loading.outcome("a_first") is None
+
+
+# ---------------------------------------------------------------------------
 # One evaluation per entry, and the run's lifecycle
 # ---------------------------------------------------------------------------
 
@@ -485,7 +679,7 @@ def test_a_carried_outcome_keeps_its_status_when_a_later_process_stops_earlier(
 
     second = _battery(tmp_path / "second")
     loaded = second.load_outcomes(path)
-    # The scope's run holds them, and the runtime reads them from it.
+    # The part's run holds them, and the runtime reads them from it.
     for outcome in loaded:
         assert second.run.stage_outcomes[outcome.entry.id] is outcome
         assert second.outcome(outcome.entry.id) is outcome
@@ -523,8 +717,12 @@ def test_a_carried_absent_outcome_still_blocks_a_release_candidate(tmp_path) -> 
     assert blocked.value.blocking_gate_ids == ("a_first",)
 
 
-def _saved(tmp_path) -> tuple[dict, object]:
-    first = _battery(tmp_path / "first", waivers={"z_ladder": (_ALLOW,)})
+def _saved(tmp_path, *, release_candidate: bool = True) -> tuple[dict, object]:
+    first = _battery(
+        tmp_path / "first",
+        release_candidate=release_candidate,
+        waivers={"z_ladder": (_ALLOW,)},
+    )
     first.gate(["a_first", "a_second"], _frame())
     first.gate(["z_ladder"], _frame(z_ladder=False))
     path = stage_outcomes_path(tmp_path / "checkpoints", "first_step")
@@ -536,7 +734,11 @@ def _saved(tmp_path) -> tuple[dict, object]:
     ("tamper", "message"),
     [
         (lambda payload: payload.update(kind="other"), "is not a"),
-        (lambda payload: payload.update(schema_version=2), "is not a"),
+        (
+            lambda payload: payload.update(schema_version=1),
+            "is not a 'us_gate_battery_stage_outcomes' file of schema 2; start a "
+            "new checkpoint directory",
+        ),
         (lambda payload: payload.update(scope="yy_tool"), "of part 'yy_tool'"),
         (
             lambda payload: payload.update(gates_manifest_sha256="0" * 64),
@@ -596,6 +798,9 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
     holds.gate(["a_first"], _frame())
     with pytest.raises(ValueError, match="already have an outcome"):
         holds.load_outcomes(path)
+    # A run that is not a release candidate closes a phase without every
+    # outcome, and loads only outcomes saved under the same settings.
+    _, dev_path = _saved(tmp_path / "dev", release_candidate=False)
     recorded = _battery(
         tmp_path / "recorded",
         release_candidate=False,
@@ -603,7 +808,7 @@ def test_saved_outcomes_never_replace_or_follow_this_runs_own(tmp_path) -> None:
     )
     recorded.close_phase("xx.assembled")
     with pytest.raises(ValueError, match="already recorded"):
-        recorded.load_outcomes(path)
+        recorded.load_outcomes(dev_path)
     # Nor are the same outcomes loaded twice.
     twice = _battery(tmp_path / "twice", waivers={"z_ladder": (_ALLOW,)})
     twice.load_outcomes(path)
@@ -643,7 +848,7 @@ def test_a_process_whose_outcomes_are_missing_leaves_its_entries_absent(
 # ---------------------------------------------------------------------------
 
 
-def test_a_gate_site_finds_the_innermost_armed_run_of_its_scope(tmp_path) -> None:
+def test_a_gate_site_finds_the_innermost_armed_run_of_its_part(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="no 'xx_tool' gate battery is armed"):
         current_gate_enforcement("xx_tool")
     outer = _battery(tmp_path / "outer")
