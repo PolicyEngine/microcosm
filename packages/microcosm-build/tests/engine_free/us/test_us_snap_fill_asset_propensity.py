@@ -284,6 +284,7 @@ _NOT_AMOUNT_COLUMNS = {
 _COMPLEX_FILLS = {
     "floats": pd.SparseDtype(float, complex(math.nan, 500.0)),
     "integers": pd.SparseDtype(np.int64, complex(math.nan, 500.0)),
+    "numpy_complex": pd.SparseDtype(float, np.complex64(complex(math.nan, 500.0))),
 }
 
 
@@ -357,6 +358,7 @@ def test_measurement_refuses_a_column_type_that_holds_no_amounts(
         _measure(rows)
 
 
+@pytest.mark.filterwarnings("error::numpy.exceptions.ComplexWarning")
 @pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
 def test_measurement_refuses_a_sipp_column_with_a_complex_fill(dtype) -> None:
     rows = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
@@ -950,8 +952,10 @@ def test_unit_income_refuses_an_object_that_is_no_amount(column, match, value) -
         us_snap_unit_income_ratio(_frame(person))
 
 
+@pytest.mark.filterwarnings("error::numpy.exceptions.ComplexWarning")
 @pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
 def test_unit_income_refuses_a_numeric_sparse_column_with_a_complex_fill(dtype) -> None:
+    """Read as floats, the fill would lose its imaginary part."""
     person = _one_person(employment_income_before_lsr=12_000.0)
     person["rental_income"] = _complex_fill(dtype)
     with pytest.raises(ValueError, match=r"not finite numbers.*'rental_income': 1"):
@@ -1781,6 +1785,7 @@ def test_the_joint_table_refuses_an_asset_column_type_that_holds_no_amounts(
         us_snap_unit_fill_propensity(_frame(person), _joint_sample())
 
 
+@pytest.mark.filterwarnings("error::numpy.exceptions.ComplexWarning")
 @pytest.mark.parametrize("dtype", _COMPLEX_FILLS.values(), ids=_COMPLEX_FILLS)
 def test_the_joint_table_refuses_an_asset_column_with_a_complex_fill(dtype) -> None:
     person = _household_with_assets(bank_account_assets=_complex_fill(dtype))
