@@ -34,10 +34,12 @@ its US adapter:
   copies of the rows give the same weights. The loss cap is 10, the local
   release's county-mode cap (``COUNTY_TARGET_LOSS_CAP``) and the UK scorers';
   each other cap a build calibrated with (1.0 for a state-mode build) is
-  reported as a sensitivity line.
+  reported as a sensitivity line. A build whose county rows had their own cap
+  (``--county-target-loss-cap-scope county_rows``) is read under the caps it
+  declared, not under the solver's one-cap equivalent of them.
 - **Own weights.** As a check on the reading, the tool recomputes each build's
   weights over its own whole surface under the mapping it recorded, and
-  compares their digest with the one the build recorded.
+  compares their digest with the one the build recorded, if it recorded one.
 - **Blocking subset.** Each row is marked with the clause of the local
   product's declared mode that keeps it (``compiled:<clause>``): the
   candidate's recorded ``--soi-mode`` unless ``--blocking-mode`` names
@@ -204,7 +206,30 @@ class LoadedBuild:
         return (self.build_manifest.get("calibration") or {}).get("target_loss") or {}
 
     @property
+    def declared_caps(self) -> Mapping[str, Any]:
+        """The caps a build declared by level, or nothing for a one-cap build.
+
+        With a cap of their own for some rows
+        (``tools/build_us_acs_local_release.py`` ``target_loss_caps_receipt``),
+        the build's other cap fields hold the solver's one-cap equivalent, a
+        weighted mean that no row was capped at.
+        """
+
+        return (self.diagnostics.get("build") or {}).get("target_loss_caps") or {}
+
+    @property
+    def loss_caps_by_level(self) -> dict[str, float]:
+        """The cap of each level that does not take :attr:`loss_cap`."""
+
+        by_level = self.declared_caps.get("by_level") or {}
+        return {str(level): float(cap) for level, cap in sorted(by_level.items())}
+
+    @property
     def loss_cap(self) -> float | None:
+        """The cap of every row, but for the levels of :attr:`loss_caps_by_level`."""
+
+        if self.declared_caps:
+            return float(self.declared_caps["default"])
         recorded = (self.diagnostics.get("target_loss_basis") or {}).get("cap")
         if recorded is None:
             recorded = (self.diagnostics.get("build") or {}).get("target_loss_cap")
@@ -543,7 +568,11 @@ def recorded_weight_rule(target_loss: Mapping[str, Any]) -> str | None:
 
 
 def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
-    """Recompute a build's weights over its whole surface and compare digests."""
+    """Recompute a build's weights over its whole surface and compare digests.
+
+    ``reproduced`` is ``None`` for a build that recorded no digest: there is
+    nothing to compare with.
+    """
 
     from microcosm.build.us_runtime import target_loss_weights as weighting
 
@@ -561,7 +590,11 @@ def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
             family_multipliers=target_loss.get("family_multipliers") or None,
         )
     except ValueError as error:
-        return {"reproduced": False, **rule_entries, "error": str(error)}
+        return {
+            "reproduced": None if recorded_digest is None else False,
+            **rule_entries,
+            "error": str(error),
+        }
     digest = weighting.target_loss_weights_sha256(names, weights)
     stored = np.asarray(
         [row.get("target_loss_weight", math.nan) for row in build.rows],
@@ -573,10 +606,12 @@ def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
         "row_mapping": mapping_id,
         "recorded_weights_sha256": recorded_digest,
         "weights_sha256": digest,
-        "reproduced": digest == recorded_digest,
+        "reproduced": None if recorded_digest is None else digest == recorded_digest,
+        # With caps by level the rows store the weights of the solver's one-cap
+        # equivalent, which are not the release rule's.
         "max_abs_difference_from_stored_row_weights": (
             float(np.max(np.abs(weights - stored)))
-            if np.isfinite(stored).all()
+            if np.isfinite(stored).all() and not build.loss_caps_by_level
             else None
         ),
     }
@@ -894,6 +929,7 @@ def build_identity(
         "households": surface.get("n_records"),
         "targets": len(build.specs),
         "own_loss_cap": build.loss_cap,
+        "own_loss_caps_by_level": build.loss_caps_by_level,
         "own_row_mapping": build.target_loss.get("row_mapping"),
         "own_weights_sha256": build.target_loss.get("weights_sha256"),
         "own_final_loss": build.diagnostics.get("final_loss"),
@@ -919,6 +955,7 @@ _IDENTITY_FIELDS = (
     "geographies",
     "families",
     "own_loss_cap",
+    "own_loss_caps_by_level",
     "own_row_mapping",
 )
 
@@ -958,10 +995,14 @@ def identity_comparison(
     }
 
 
-def _cap_text(cap: float | None) -> str:
-    """A build's own loss cap for a sentence; a build may record none."""
+def _cap_text(build: LoadedBuild) -> str:
+    """A build's own loss caps for a sentence; a build may record none."""
 
-    return "not recorded" if cap is None else f"{cap:g}"
+    cap = "not recorded" if build.loss_cap is None else f"{build.loss_cap:g}"
+    return cap + "".join(
+        f", with {level_cap:g} for {level} rows"
+        for level, level_cap in build.loss_caps_by_level.items()
+    )
 
 
 def adapter_limits(
@@ -1008,18 +1049,24 @@ def adapter_limits(
             "Neither build has district rows other than the population totals, so "
             "the district comparison is of population totals only."
         )
-    if candidate.loss_cap != reference.loss_cap or (
-        candidate.target_loss.get("row_mapping")
-        != reference.target_loss.get("row_mapping")
+    differences = []
+    if (candidate.loss_cap, candidate.loss_caps_by_level) != (
+        reference.loss_cap,
+        reference.loss_caps_by_level,
     ):
+        differences.append(
+            f"loss caps ({_cap_text(reference)} and {_cap_text(candidate)})"
+        )
+    mappings = [
+        build.target_loss.get("row_mapping") for build in (reference, candidate)
+    ]
+    if mappings[0] != mappings[1]:
+        differences.append(f"row mappings ({mappings[0]} and {mappings[1]})")
+    if differences:
         limits.append(
-            "The builds calibrated under different loss caps "
-            f"({_cap_text(reference.loss_cap)} and {_cap_text(candidate.loss_cap)}) "
-            "and row mappings "
-            f"({reference.target_loss.get('row_mapping')} and "
-            f"{candidate.target_loss.get('row_mapping')}), so their own recorded "
-            "losses are not comparable; the yardstick scores both under one cap "
-            "and one weighting."
+            f"The builds calibrated under different {' and '.join(differences)}, so "
+            "their own recorded losses are not comparable; the yardstick scores "
+            "both under one cap and one weighting."
         )
     if record is not None and not record["reference_is_current"]:
         limits.append(
@@ -1116,10 +1163,12 @@ def _run_lines(metadata: Mapping[str, Any], weighting: Mapping[str, Any]) -> lis
             f"- {side.capitalize()}'s own weights recomputed over its own surface "
             f"{rule}: "
             + (
-                f"digest reproduced: {check['reproduced']} (mapping "
+                f"not recomputed ({check['error']})."
+                if "error" in check
+                else "the build recorded no digest to compare with."
+                if check["reproduced"] is None
+                else f"digest reproduced: {check['reproduced']} (mapping "
                 f"`{check.get('row_mapping')}`)."
-                if "error" not in check
-                else f"not recomputed ({check['error']})."
             )
         )
     lines.append(
@@ -1234,7 +1283,8 @@ def compare_builds(
         sensitivity_caps = sorted(
             {
                 cap
-                for cap in (reference.loss_cap, candidate.loss_cap)
+                for build in (reference, candidate)
+                for cap in (build.loss_cap, *build.loss_caps_by_level.values())
                 if cap is not None and cap != loss_cap
             }
         )

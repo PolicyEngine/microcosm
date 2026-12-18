@@ -1380,6 +1380,12 @@ def _signed(value: Any, digits: int = 6) -> str:
     return f"{float(value):+.{digits}f}"
 
 
+def _cell(value: Any) -> str:
+    """``value`` as one table cell: Markdown ends a cell at a bare ``|``."""
+
+    return str(value).replace("|", "\\|")
+
+
 def _group_table(
     groups: Mapping[str, Mapping[str, Any]],
     *,
@@ -1395,7 +1401,7 @@ def _group_table(
     ]
     for key, value in groups.items():
         lines.append(
-            f"| {labels.get(key, key)} | {value['target_count']:,} | "
+            f"| {_cell(labels.get(key, key))} | {value['target_count']:,} | "
             f"{_pct(value['weight_share'])} | {_num(value['candidate_loss'])} | "
             f"{_num(value['reference_loss'])} | "
             f"{_signed(value['candidate_minus_reference_loss'])} | "
@@ -1629,7 +1635,7 @@ def render_markdown(
         ]
         for row in shown:
             lines.append(
-                f"| {row['group']} | {row['target_count']:,} | "
+                f"| {_cell(row['group'])} | {row['target_count']:,} | "
                 f"{_num(row['candidate_loss'])} | {_num(row['reference_loss'])} | "
                 f"{_signed(row['loss_contribution_delta'])} | "
                 f"{row['candidate_lower_count']:,} | {row['reference_lower_count']:,} |"
