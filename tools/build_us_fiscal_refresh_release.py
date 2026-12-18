@@ -3149,8 +3149,8 @@ def _failed_build_holding(path: Path) -> str | None:
     A build whose release gates fail still writes its H5, its calibration
     weights and its record, so it can be evaluated (microcosm#1585 item 11,
     PR 4a), and its files may start a later build. No gate judges against
-    it: a later build refuses its files as an input-mass reference or as the
-    incumbent diagnostics (:data:`_REFERENCE_OPTIONS`), and its H5 as its
+    it: a later build refuses its files as the incumbent diagnostics
+    (:data:`_REFERENCE_OPTIONS`), and its H5 as its
     --base-h5 without an export input-mass reference, the release-gate
     preflight refuses them as its export input-mass reference, and the
     post-export probe refuses its directories as the reference. A path

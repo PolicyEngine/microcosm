@@ -297,7 +297,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
   no gate judges against it: a later build refuses any file under its
-  `--out` as an input-mass reference or as its `--incumbent-diagnostics`,
+  `--out` as its `--incumbent-diagnostics`,
   and the post-export probe refuses its directories as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
@@ -1435,9 +1435,8 @@ It differs from a full build in these ways:
   its reason. Every other check fails a sample build as it fails a full one.
   Each recorded check's verdict and failure lines go to the build record,
   not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The second evaluation of the checks from `us/gates.json` still
-  evaluates every entry, and its files name `--sample-receipt` beside each
-  entry a recorded check belongs to, as they name an `--allow-*` option.
+  the build. The battery still evaluates every entry, and its report's
+  `waivers` names `--sample-receipt` beside each entry the receipt waives.
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
