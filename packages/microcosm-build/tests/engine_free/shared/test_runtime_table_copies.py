@@ -46,7 +46,6 @@ _US_CALLING_FRAME = {
         "builds a frame of the few columns the premium rule reads"
     ),
     "acs_transfer._model_frame": "builds a small new frame to fit a model on",
-    "base_pool.with_optional_acs_spine": "joins the ASEC and ACS rows into new tables",
     "block_location.clone_frame_for_location": (
         "repeats every row once per location, so every table is new"
     ),
@@ -250,6 +249,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
     ),
     "calibration, its reports and the UK tools": frozenset(
         {
+            "council_tax_collection_check.with_council_tax_after_reduction",
             "full_build_cli._materialize_size_checkpoint",
             "full_measure._engine_block_frames",
             "graph_calibration.restore_uk_graph_result",

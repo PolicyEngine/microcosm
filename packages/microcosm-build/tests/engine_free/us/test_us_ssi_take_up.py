@@ -597,6 +597,86 @@ def test_release_artifact_basis_drives_the_band_priors() -> None:
     assert us_ssi_take_up_gate(diagnostics, targets=_TARGETS).passed
 
 
+def _assign_at_child_boundary(*, reverse: bool, retry: bool, floor_at_target: bool):
+    # Only A's native row reports, but its two support copies count toward
+    # the floor too. Grouping by source first can turn 4.3 + 1.7 into a
+    # value one ulp above 6 in just one of the two orders.
+    rows = [
+        ("A", 12, 0, 100, 0.7),
+        ("A", 12, 1, 0, 2.0),
+        ("A", 12, 2, 0, 1.6),
+    ]
+    if reverse:
+        rows.reverse()
+    rows.append(("B", 12, 0, 100 if floor_at_target else 0, 1.7))
+    if floor_at_target:
+        rows.append(("C", 12, 0, 0, 5.0))
+    rows.extend([("adult", 40, 0, 0, 100.0), ("senior", 72, 0, 0, 80.0)])
+    person = pd.DataFrame(
+        rows,
+        columns=[
+            "person_source_id",
+            "age",
+            "person_support_clone_index",
+            US_SSI_TAKE_UP_ANCHOR,
+            "weight",
+        ],
+    )
+    weights = Weights(person.pop("weight").to_numpy(), WeightKind.DESIGN)
+    person["person_support_channel"] = np.where(
+        person["person_support_clone_index"].eq(0), "asec", "puf_tax_detail"
+    )
+    person["person_id"] = person.index
+    tables = {"person": person}
+    for group in US_SCHEMA.group_entities:
+        person[f"person_{group}_id"] = person.index
+        tables[group] = pd.DataFrame({f"{group}_id": person.index})
+    frame = Frame(tables, US_SCHEMA, {"household": weights})
+    basis = None
+    if retry:
+        basis = _artifact_basis(
+            capacities={"under_18": 1.0, "18_64": 200.0, "65_plus": 500.0},
+            floors={"under_18": 0.0, "18_64": 10.0, "65_plus": 20.0},
+        )
+    _, diagnostics = with_us_ssi_take_up(
+        frame,
+        uncapped_ssi=np.ones(len(person)),
+        seed=17,
+        targets={**_TARGETS, "under_18": 6.0},
+        prior_basis=basis,
+        under_18_current_frame=True,
+    )
+    return basis, diagnostics
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["initial", "retry"])
+def test_child_floor_at_target_draws_zero_in_both_copy_orders(retry: bool) -> None:
+    for reverse in (False, True):
+        basis, diagnostics = _assign_at_child_boundary(
+            reverse=reverse, retry=retry, floor_at_target=True
+        )
+        child = diagnostics["age_bands"][0]
+        assert child["candidate_capacity"] == 11.0
+        assert child["reporter_candidate_floor"] == 6.0
+        assert child["assignment_prior"] == 0.0
+        assert child["prior_recomputed_from_current_weights"] == 0.0
+        assert diagnostics["bernoulli_law_violation_count"] == 0
+        recovered = ssi_take_up_prior_basis_from_diagnostics(diagnostics)
+        assert recovered.band("under_18") == SSITakeUpBandPriorBasis("under_18", 11, 6)
+        if basis is not None:
+            assert recovered.provenance() == basis.provenance()
+            assert recovered.bands[1:] == basis.bands[1:]
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["initial", "retry"])
+def test_child_capacity_at_target_refused_in_both_copy_orders(retry: bool) -> None:
+    for reverse in (False, True):
+        with pytest.raises(ValueError, match=r"candidate capacity 6\.0 is not above"):
+            _assign_at_child_boundary(
+                reverse=reverse, retry=retry, floor_at_target=False
+            )
+
+
 def test_saturated_artifact_basis_falls_back_to_the_basis_reporter_rate() -> None:
     basis = _artifact_basis(
         capacities={"under_18": 40.0, "18_64": 100.0, "65_plus": 100.0}

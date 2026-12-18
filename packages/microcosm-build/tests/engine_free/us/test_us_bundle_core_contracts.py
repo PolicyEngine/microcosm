@@ -25,7 +25,7 @@ def test_source_surface_classification_is_complete() -> None:
     }
     assert normative["stage_asset"] == {
         "id": "source_stages",
-        "sha256": '777e26837669bf33f043eac4b70153794a655391b4085091a7c1047a606c9911',
+        "sha256": '37aa9e92003c3f5ba12fe34cd05628296bc5f45da53762462fbe3c36f40e2528',
     }
     assert operational["stage_asset"] == {
         "path": "microcosm.build.us/source_stages.json"

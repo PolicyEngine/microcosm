@@ -762,6 +762,18 @@ _LEGACY_SITES = (
         candidate_universe="all_person_rows_then_student_candidate_mask",
     ),
     _stable_site(
+        "child_disability_donor_draw",
+        salt="child_disability:donor",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
+        "child_disability_tie_draw",
+        salt="child_disability:tie",
+        key_grammar=("person_source_id",),
+        candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
+    ),
+    _stable_site(
         "immigration_arrival_year_draw",
         salt="immigration:arrival_year",
         key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
@@ -911,9 +923,17 @@ _LEGACY_SITES = (
 )
 
 
-# Historical v1 predates the immigration stage's arrival-year draw.
+# Historical v1 predates the child-disability stage's two draws and the
+# immigration stage's arrival-year draw.
 LEGACY_V1_SITES = tuple(
-    site for site in _LEGACY_SITES if site.id != "immigration_arrival_year_draw"
+    site
+    for site in _LEGACY_SITES
+    if site.id
+    not in {
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
+        "immigration_arrival_year_draw",
+    }
 )
 
 
@@ -934,9 +954,16 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 # from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` while
 # keeping ``legacy-v1`` and its kernel inventory 100% immutable so historical
 # and non-US bundles carrying ``seed_protocol: legacy-v1`` preserve their exact
-# digest and lock identity.
+# digest and lock identity. It also holds the child-disability stage's two draws
+# and attests the module that makes them (microcosm#453).
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
-    sorted((*_DIRECT_KERNEL_MODULES, "microcosm.build.us_runtime.aca_take_up"))
+    sorted(
+        (
+            *_DIRECT_KERNEL_MODULES,
+            "microcosm.build.us_runtime.aca_take_up",
+            "microcosm.build.us_runtime.child_disability_donor",
+        )
+    )
 )
 LEGACY_V1_1_KERNELS = (
     KernelAttestation(
