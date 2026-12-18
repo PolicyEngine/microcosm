@@ -1562,7 +1562,10 @@ def _rewrite_as_legacy_relocated_worker_pool(
     for row in dag["execution"]:
         if row.get("kind") != "post_clone_source":
             continue
-        if row.get("producer") == "source:impute_us_housing_assistance_to_puf_support":
+        if (
+            row.get("producer")
+            == "source:impute_us_housing_assistance_to_puf_support"
+        ):
             row["declared_inputs"] = [
                 declared_input
                 for declared_input in row["declared_inputs"]

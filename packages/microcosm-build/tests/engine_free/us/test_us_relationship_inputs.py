@@ -347,7 +347,8 @@ class TestFrameAndGate:
 
         categorical_bad = pd.Series(
             pd.Categorical(
-                [False, "invalid", pd.NA] + [False] * (len(person) - 3),
+                [False, "invalid", pd.NA]
+                + [False] * (len(person) - 3),
                 categories=[False, "invalid"],
             ),
             index=person.index,
@@ -395,26 +396,19 @@ class TestFrameAndGate:
         person["person_source_id"] = np.arange(1, len(person) + 1, dtype=np.int64)
         person["person_support_channel"] = np.where(gq_mask, "acs", "asec")
         person["person_support_clone_index"] = np.zeros(len(person), dtype=np.int64)
-        person["PERIDNUM"] = np.where(
-            gq_mask, np.nan, np.arange(1, len(person) + 1, dtype=float)
-        )
+        person["PERIDNUM"] = np.where(gq_mask, np.nan, np.arange(1, len(person) + 1, dtype=float))
         person.loc[gq_mask, _HEAD] = False
         person.loc[gq_mask, "RELSHIPP"] = 37
         person.loc[gq_mask, "A_EXPRRP"] = 14
         household_table = base.table("household").copy()
         household_table["TYPEHUGQ"] = np.where(
-            household_table["household_id"]
-            == person.loc[gq_mask, "person_household_id"].iloc[0],
+            household_table["household_id"] == person.loc[gq_mask, "person_household_id"].iloc[0],
             2.0,
             np.nan,
         )
         gq_frame = Frame(
             {
-                **{
-                    e: base.table(e)
-                    for e in base.entities
-                    if e not in {"person", "household"}
-                },
+                **{e: base.table(e) for e in base.entities if e not in {"person", "household"}},
                 "person": person,
                 "household": household_table,
             },
@@ -432,10 +426,7 @@ class TestFrameAndGate:
         asec_channel_person = person.copy()
         asec_channel_person["person_support_channel"] = "asec"
         bad_channel = Frame(
-            {
-                **{e: gq_frame.table(e) for e in gq_frame.entities},
-                "person": asec_channel_person,
-            },
+            {**{e: gq_frame.table(e) for e in gq_frame.entities}, "person": asec_channel_person},
             gq_frame.schema,
             {e: gq_frame.weights_for(e) for e in gq_frame.weighted_entities},
             gq_frame.strata,
@@ -446,10 +437,7 @@ class TestFrameAndGate:
         non_gq_hh = household_table.copy()
         non_gq_hh["TYPEHUGQ"] = 1.0
         bad_type = Frame(
-            {
-                **{e: gq_frame.table(e) for e in gq_frame.entities},
-                "household": non_gq_hh,
-            },
+            {**{e: gq_frame.table(e) for e in gq_frame.entities}, "household": non_gq_hh},
             gq_frame.schema,
             {e: gq_frame.weights_for(e) for e in gq_frame.weighted_entities},
             gq_frame.strata,
@@ -467,10 +455,7 @@ class TestFrameAndGate:
         )
         bad_partner_gate = us_relationship_inputs_signal_gate(bad_partner)
         assert not bad_partner_gate.passed
-        assert any(
-            "group-quarters household(s) carry an unmarried" in f
-            for f in bad_partner_gate.failures
-        )
+        assert any("group-quarters household(s) carry an unmarried" in f for f in bad_partner_gate.failures)
 
 
 def test_shipped_household_head_neutralization_probe() -> None:
