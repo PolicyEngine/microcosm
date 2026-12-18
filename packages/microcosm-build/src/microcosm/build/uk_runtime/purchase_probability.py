@@ -36,9 +36,12 @@ A household's age band is its reference person's, its region its own, and
 its price band its ``main_residence_value``'s. An age band or a region that
 fewer than :data:`MINIMUM_SOURCE_HOUSEHOLDS` distinct source households carry
 in a price band is pooled, as ``margin_rates`` describes. A probability above
-:data:`PROBABILITY_CAP` is cut to it. Households in Wales and Scotland, where
-SDLT does not apply, renters, and owners whose home is below HMRC's
-GBP 40,000 floor take 0.
+:data:`PROBABILITY_CAP` is cut to it. Renters, owners whose home is below
+HMRC's GBP 40,000 floor and households with no reference person take 0. An
+owner in Wales or Scotland, which HMRC's tables do not cover, takes the mean
+of the fitted owners of its price band and age band
+(:data:`OUTSIDE_SDLT_REGIONS`): the engine's LBTT and LTT read the same
+purchase flag as its SDLT.
 
 **The first purchase share.** Tables 9d and 9a give First Time Buyers'
 Relief claims by age band and by region. In 2024-25 a first-time buyer owed
@@ -115,14 +118,18 @@ __all__ = [
     "PROBABILITY_CAP",
     "PROBABILITY_COLUMN",
     "PURCHASER_FACTS_RESOURCE",
+    "OUTSIDE_SDLT_REGIONS",
     "MainHomeCharges",
     "MainResidencePurchases",
+    "MainResidenceRates",
     "PurchaseCheckThresholds",
     "PurchaseColumns",
     "PurchaserFacts",
     "age_band_codes",
     "load_purchaser_facts",
+    "main_residence_purchase_report",
     "main_residence_purchases",
+    "main_residence_rates",
     "price_band_codes",
     "purchaser_facts_from_rows",
     "reference_person_ages",
@@ -196,6 +203,15 @@ PROBABILITY_CAP = 1.0
 #: ``excluded`` takes them out, so the probability is the main home's.
 ADDITIONAL_DWELLINGS = "excluded"
 _ADDITIONAL_DWELLINGS_MODES = ("excluded", "included")
+#: What an owner outside England and Northern Ireland takes. HMRC's tables stop
+#: at the border, and the engine's LBTT and LTT read the same purchase flag as
+#: its SDLT, so a zero there would leave Scotland and Wales with no purchase.
+#: Such an owner takes the weighted mean probability of the
+#: England-and-Northern-Ireland owners of its price band and age band (of its
+#: price band where no such owner has its age band), and the first purchase
+#: share of its age band likewise. The stage's other purchase kinds also apply
+#: the rule fitted in England and Northern Ireland everywhere.
+OUTSIDE_SDLT_REGIONS = "england_and_northern_ireland_mean_of_price_band_and_age_band"
 #: The prices at which a 2024-25 purchase needed the relief claim to be a
 #: first-time buyer's: above the nil-rate band of GBP 250,000 and at or below
 #: the relief's cap of GBP 625,000 (23 September 2022 to 31 March 2025).
@@ -215,24 +231,34 @@ class PurchaseCheckThresholds:
     """The checks' stated thresholds. None measures and judges nothing.
 
     ``margin_gap``: the largest relative gap between expected and published
-    purchases over the age bands and regions that keep their own factor.
-    ``receipts_cell_gap`` and ``receipts_total_gap``: the same for expected
-    main-home receipts, by cell and in total.
+    purchases at the weights the rates were fitted on, by price band and over
+    the age bands and regions that keep their own factor. ``drift_gap``: the
+    same by price band at any other weights (the solved ones), where the
+    purchases no longer hold by construction; the age and region cells are
+    then measured only. ``receipts_cell_gap`` and ``receipts_total_gap``: the
+    gap of expected main-home receipts, by cell and in total.
     """
 
     margin_gap: float | None = 0.001
+    drift_gap: float | None = 0.10
     receipts_cell_gap: float | None = 0.25
     receipts_total_gap: float | None = 0.10
 
     def __post_init__(self) -> None:
-        for name in ("margin_gap", "receipts_cell_gap", "receipts_total_gap"):
+        for name in (
+            "margin_gap",
+            "drift_gap",
+            "receipts_cell_gap",
+            "receipts_total_gap",
+        ):
             value = getattr(self, name)
             if value is not None and not (math.isfinite(value) and value >= 0):
                 raise ValueError(f"{name} must be finite and nonnegative, or None.")
 
 
-#: The thresholds stated before any run. The purchases hold by construction
-#: where nothing is pooled or capped. The receipts do not: they test the top
+#: The thresholds stated before any run. At the weights of the fit the
+#: purchases hold by construction where nothing is pooled or capped; at the
+#: solved weights they drift. The receipts hold at neither: they test the top
 #: of the home value distribution and the first purchase share.
 CHECK_THRESHOLDS = PurchaseCheckThresholds()
 
@@ -553,12 +579,123 @@ def reference_person_ages(
 
 
 @dataclass(frozen=True)
+class MainResidenceRates:
+    """The two columns, in the households' row order, and what the fit did.
+
+    ``kept_ages`` and ``kept_regions`` mark, by price band, the age bands and
+    the regions that keep a factor of their own. ``summary`` holds the banded
+    counts of the households pooled and capped and each price band's
+    pooling, for the report."""
+
+    probability: np.ndarray
+    first_purchase_share: np.ndarray
+    kept_ages: np.ndarray
+    kept_regions: np.ndarray
+    summary: dict[str, object]
+
+
+@dataclass(frozen=True)
 class MainResidencePurchases:
     """The two columns, in the households' row order, and the report."""
 
     probability: np.ndarray
     first_purchase_share: np.ndarray
     report: dict[str, object]
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """The households as the rule reads them, row by row."""
+
+    weights: np.ndarray
+    ages: np.ndarray
+    sources: np.ndarray
+    source_code: np.ndarray
+    value: np.ndarray
+    in_area: np.ndarray
+    #: Owners of a home at or above HMRC's floor, with or without an age.
+    candidate: np.ndarray
+    #: Candidates with a reference person, in England and Northern Ireland
+    #: (the rows HMRC's tables cover) and outside them.
+    fitted: np.ndarray
+    outside: np.ndarray
+    band: np.ndarray
+    age: np.ndarray
+    region_code: np.ndarray
+
+
+def _layout(
+    households: pd.DataFrame,
+    reference_ages: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    columns: PurchaseColumns,
+) -> _Layout:
+    count = len(households)
+    weights = np.asarray(weights, dtype=float)
+    ages = np.asarray(reference_ages, dtype=float)
+    sources = np.asarray(sources)
+    if not (len(weights) == len(ages) == len(sources) == count):
+        raise ValueError(
+            "The ages, weights and sources do not align with the households."
+        )
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0):
+        raise ValueError("Household weights must be finite and nonnegative.")
+    if pd.isna(sources).any():
+        raise ValueError("A household has no source household to count it by.")
+    region = households[columns.region].astype(str)
+    in_area = sdlt_region_mask(region)
+    value = pd.to_numeric(households[columns.value], errors="coerce").to_numpy(
+        dtype=float
+    )
+    value = np.where(np.isfinite(value), value, 0.0)
+    owner = owner_mask(households[columns.tenure].to_numpy())
+    candidate = owner & (value >= HMRC_SDLT_MINIMUM_CONSIDERATION)
+    eligible = candidate & np.isfinite(ages)
+    region_code = np.zeros(count, dtype=np.int64)
+    region_index = {name: index for index, name in enumerate(PURCHASE_REGIONS)}
+    region_code[in_area] = region[in_area].map(region_index).to_numpy(dtype=np.int64)
+    return _Layout(
+        weights=weights,
+        ages=ages,
+        sources=sources,
+        source_code=pd.factorize(sources)[0],
+        value=value,
+        in_area=in_area,
+        candidate=candidate,
+        fitted=eligible & in_area,
+        outside=eligible & ~in_area,
+        band=price_band_codes(value),
+        age=age_band_codes(np.where(eligible, ages, 0.0)),
+        region_code=region_code,
+    )
+
+
+def _published_shares(facts: PurchaserFacts) -> tuple[np.ndarray, np.ndarray]:
+    """Each price band's published shares by age band and by region."""
+
+    return (
+        facts.purchases_by_age
+        / np.nansum(facts.purchases_by_age, axis=1, keepdims=True),
+        facts.transactions_by_region / facts.transactions_all_regions[:, None],
+    )
+
+
+def _claim_window(claim_window: tuple[float, float]) -> tuple[float, float]:
+    low, high = (float(bound) for bound in claim_window)
+    if not 0 <= low < high:
+        raise ValueError("The claim window must be an increasing pair of prices.")
+    return low, high
+
+
+def _weighted_means(
+    codes: np.ndarray, size: int, values: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
+    """``values``' weighted mean by code; NaN for a code of no weight."""
+
+    total = np.bincount(codes, weights=weights, minlength=size)
+    summed = np.bincount(codes, weights=weights * values, minlength=size)
+    return np.where(total > 0, summed / np.where(total > 0, total, 1.0), np.nan)
 
 
 def _reported_rows(
@@ -724,7 +861,7 @@ def _receipts_check(
     }
 
 
-def main_residence_purchases(
+def main_residence_rates(
     households: pd.DataFrame,
     reference_ages: np.ndarray,
     weights: np.ndarray,
@@ -736,89 +873,57 @@ def main_residence_purchases(
     cap: float = PROBABILITY_CAP,
     additional_dwellings: str = ADDITIONAL_DWELLINGS,
     claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
-    charges: MainHomeCharges | None = None,
-    thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
-) -> MainResidencePurchases:
-    """Each household's purchase probability and first purchase share.
+) -> MainResidenceRates:
+    """Each household's purchase probability and first purchase share, fitted
+    at ``weights``.
 
-    ``households`` holds the region, tenure and home value ``columns`` names
-    (the two purchase draws are read only where present, for the report);
+    ``households`` holds the region, tenure and home value ``columns`` names;
     ``reference_ages``, ``weights`` and ``sources`` align with its rows: the
-    reference person's age, the solved household weight and the source
-    household, one spelling per source. ``charges`` gives the two main-home
-    charges at :data:`CHARGES_PERIOD`'s schedule; without it the receipts
-    checks are not evaluated.
+    reference person's age, the household weight and the source household,
+    one spelling per source.
     """
 
-    count = len(households)
-    weights = np.asarray(weights, dtype=float)
-    ages = np.asarray(reference_ages, dtype=float)
-    sources = np.asarray(sources)
-    if not (len(weights) == len(ages) == len(sources) == count):
-        raise ValueError(
-            "The ages, weights and sources do not align with the households."
-        )
-    if not np.all(np.isfinite(weights)) or np.any(weights < 0):
-        raise ValueError("Household weights must be finite and nonnegative.")
-    if pd.isna(sources).any():
-        raise ValueError("A household has no source household to count it by.")
     if not 0 < cap <= 1:
         raise ValueError("The probability cap must lie in (0, 1].")
-    low, high = (float(bound) for bound in claim_window)
-    if not 0 <= low < high:
-        raise ValueError("The claim window must be an increasing pair of prices.")
-
-    region = households[columns.region].astype(str)
-    in_area = sdlt_region_mask(region)
-    value = pd.to_numeric(households[columns.value], errors="coerce").to_numpy(
-        dtype=float
+    low, high = _claim_window(claim_window)
+    rows = _layout(households, reference_ages, weights, sources, columns)
+    weights, band, age, region_code = (
+        rows.weights,
+        rows.band,
+        rows.age,
+        rows.region_code,
     )
-    value = np.where(np.isfinite(value), value, 0.0)
-    owner = owner_mask(households[columns.tenure].to_numpy())
-    candidate = in_area & owner & (value >= HMRC_SDLT_MINIMUM_CONSIDERATION)
-    eligible = candidate & np.isfinite(ages)
-
-    region_code = np.zeros(count, dtype=np.int64)
-    region_index = {name: index for index, name in enumerate(PURCHASE_REGIONS)}
-    region_code[in_area] = region[in_area].map(region_index).to_numpy(dtype=np.int64)
-    band = price_band_codes(value)
-    age = age_band_codes(np.where(eligible, ages, 0.0))
-    source_code = pd.factorize(sources)[0]
-    carrying = eligible & (weights > 0)
-    one_stratum = np.zeros(count, dtype=np.int64)
+    carrying = rows.fitted & (weights > 0)
+    bands, ages = len(PRICE_BAND_IDS), len(AGE_BANDS)
 
     # The probability: an age factor × a region factor in each price band.
     purchases = facts.main_home_purchases(additional_dwellings)
-    age_share = facts.purchases_by_age / np.nansum(
-        facts.purchases_by_age, axis=1, keepdims=True
-    )
-    region_share = (
-        facts.transactions_by_region / facts.transactions_all_regions[:, None]
-    )
+    age_share, region_share = _published_shares(facts)
     fit = fit_margin_rates(
         band[carrying],
         age[carrying],
         region_code[carrying],
         weights[carrying],
-        source_code[carrying],
+        rows.source_code[carrying],
         row_shares=age_share,
         column_shares=region_share,
         totals=purchases,
         minimum_sources=minimum_sources,
     )
-    uncapped = np.where(eligible, fit.rates(band, age, region_code), 0.0)
-    probability = np.minimum(uncapped, cap)
-    expected = weights * probability
+    uncapped = np.where(rows.fitted, fit.rates(band, age, region_code), 0.0)
+    fitted_probability = np.minimum(uncapped, cap)
+    expected = weights * fitted_probability
 
     # The first purchase share: an age factor × a region factor, fitted on
     # the expected purchases of the homes a relief claim was needed for.
-    in_window = carrying & (value > low) & (value <= high)
+    in_window = carrying & (rows.value > low) & (rows.value <= high)
+    one_stratum = np.zeros(len(weights), dtype=np.int64)
     first_fit = fit_margin_rates(
         one_stratum[in_window],
         age[in_window],
         region_code[in_window],
         expected[in_window],
-        source_code[in_window],
+        rows.source_code[in_window],
         row_shares=(facts.first_claims_by_age / np.nansum(facts.first_claims_by_age))[
             None, :
         ],
@@ -829,21 +934,127 @@ def main_residence_purchases(
         minimum_sources=minimum_sources,
     )
     first_uncapped = np.where(
-        eligible, first_fit.rates(one_stratum, age, region_code), 0.0
+        rows.fitted, first_fit.rates(one_stratum, age, region_code), 0.0
     )
-    first_share = np.minimum(first_uncapped, 1.0)
+    fitted_share = np.minimum(first_uncapped, 1.0)
+
+    # An owner outside England and Northern Ireland: the mean of the fitted
+    # owners of its price band and age band (:data:`OUTSIDE_SDLT_REGIONS`).
+    cell = band * ages + age
+    by_cell = _weighted_means(
+        cell[carrying], bands * ages, fitted_probability[carrying], weights[carrying]
+    )
+    by_band = _weighted_means(
+        band[carrying], bands, fitted_probability[carrying], weights[carrying]
+    )
+    outside_probability = np.nan_to_num(
+        np.where(np.isnan(by_cell[cell]), by_band[band], by_cell[cell])
+    )
+    share_by_age = _weighted_means(
+        age[in_window], ages, fitted_share[in_window], expected[in_window]
+    )
+    share_overall = _weighted_means(
+        one_stratum[in_window], 1, fitted_share[in_window], expected[in_window]
+    )[0]
+    outside_share = np.nan_to_num(
+        np.where(np.isnan(share_by_age[age]), share_overall, share_by_age[age])
+    )
+
+    def households_in(mask: np.ndarray) -> int | str:
+        return rounded_count(distinct_count(rows.sources, mask, weights))
+
+    summary: dict[str, object] = {
+        "parameters": {
+            "minimum_source_households": int(minimum_sources),
+            "probability_cap": float(cap),
+            "outside_sdlt_regions": OUTSIDE_SDLT_REGIONS,
+        },
+        "households": {
+            "age_band_pooled": households_in(carrying & fit.row_pooled[band, age]),
+            "region_pooled": households_in(
+                carrying & fit.column_pooled[band, region_code]
+            ),
+            "probability_capped": households_in(carrying & (uncapped > cap)),
+            "first_purchase_share_capped": households_in(
+                carrying & (first_uncapped > 1.0)
+            ),
+        },
+        "by_price_band": [_fit_payload(fit, index) for index in range(bands)],
+        "first_purchase_share": _fit_payload(first_fit, 0),
+    }
+    return MainResidenceRates(
+        probability=np.where(rows.outside, outside_probability, fitted_probability),
+        first_purchase_share=np.where(rows.outside, outside_share, fitted_share),
+        kept_ages=~fit.row_pooled,
+        kept_regions=~fit.column_pooled,
+        summary=summary,
+    )
+
+
+def main_residence_purchase_report(
+    households: pd.DataFrame,
+    reference_ages: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    facts: PurchaserFacts,
+    probability: np.ndarray,
+    first_purchase_share: np.ndarray,
+    *,
+    columns: PurchaseColumns = DEFAULT_COLUMNS,
+    additional_dwellings: str = ADDITIONAL_DWELLINGS,
+    claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
+    charges: MainHomeCharges | None = None,
+    thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
+    rates: MainResidenceRates | None = None,
+) -> dict[str, object]:
+    """The two columns against HMRC's tables, at ``weights``.
+
+    ``probability`` and ``first_purchase_share`` are the households' two
+    columns, however they were made. With ``rates``, the fit that made them
+    at these ``weights``, the purchases are held to ``margin_gap`` over what
+    the fit kept, and the report says what it pooled and capped. Without it
+    (other weights, the solved ones) the price band totals are held to
+    ``drift_gap`` and the age and region cells are measured. ``charges``
+    gives the two main-home charges at :data:`CHARGES_PERIOD`'s schedule;
+    without it the receipts checks are not evaluated. The two purchase draws
+    are read only where ``households`` carries them.
+    """
+
+    low, high = _claim_window(claim_window)
+    rows = _layout(households, reference_ages, weights, sources, columns)
+    weights, band, age, region_code = (
+        rows.weights,
+        rows.band,
+        rows.age,
+        rows.region_code,
+    )
+    sources, source_code, value = rows.sources, rows.source_code, rows.value
+    probability = np.asarray(probability, dtype=float)
+    first_share = np.asarray(first_purchase_share, dtype=float)
+    if not (len(probability) == len(first_share) == len(weights)):
+        raise ValueError("The two columns do not align with the households.")
+    for name, column in (
+        ("purchase probability", probability),
+        ("first purchase share", first_share),
+    ):
+        if not np.all(np.isfinite(column)) or np.any((column < 0) | (column > 1)):
+            raise ValueError(f"The {name} must lie in [0, 1].")
+    carrying = rows.fitted & (weights > 0)
+    expected = weights * probability
     first_expected = expected * first_share
+    purchases = facts.main_home_purchases(additional_dwellings)
+    age_share, region_share = _published_shares(facts)
 
     def households_in(mask: np.ndarray) -> int | str:
         return rounded_count(distinct_count(sources, mask, weights))
 
-    def carriers(rows: np.ndarray, shape: tuple[int, ...], *codes: np.ndarray):
-        """Distinct source households of ``rows`` in each cell of ``shape``."""
+    def carriers(selected: np.ndarray, shape: tuple[int, ...], *codes: np.ndarray):
+        """Distinct source households of ``selected`` in each cell of ``shape``."""
 
         pairs = pd.DataFrame(
             {
-                "cell": np.ravel_multi_index(tuple(c[rows] for c in codes), shape),
-                "source": source_code[rows],
+                "cell": np.ravel_multi_index(tuple(c[selected] for c in codes), shape),
+                "source": source_code[selected],
             }
         ).drop_duplicates()
         return np.bincount(
@@ -851,40 +1062,54 @@ def main_residence_purchases(
         ).reshape(shape)
 
     def totals(
-        rows: np.ndarray,
+        selected: np.ndarray,
         shape: tuple[int, ...],
         amounts: np.ndarray,
         *codes: np.ndarray,
     ) -> np.ndarray:
         return np.bincount(
-            np.ravel_multi_index(tuple(c[rows] for c in codes), shape),
-            weights=amounts[rows],
+            np.ravel_multi_index(tuple(c[selected] for c in codes), shape),
+            weights=amounts[selected],
             minlength=int(np.prod(shape)),
         ).reshape(shape)
 
     bands, regions = len(PRICE_BAND_IDS), len(PURCHASE_REGIONS)
     by_age, by_region = (bands, len(AGE_BANDS)), (bands, regions)
 
-    # The purchases hold by construction on every carrying row, so the two
-    # margin checks read them all. They give a count of cells and the largest
-    # gap, and no cell's figure.
-    region_target = purchases[:, None] * region_share
+    # The purchases, over every carrying row of England and Northern Ireland.
+    # The checks give a count of cells and the largest gap, and no cell's
+    # figure. At the fit's weights they read what the fit kept; at other
+    # weights the price band totals are judged and the cells measured.
+    fitted_here = rates is not None
+    everything = np.ones(by_age, dtype=bool), np.ones(by_region, dtype=bool)
+    kept_ages, kept_regions = (
+        (rates.kept_ages, rates.kept_regions) if fitted_here else everything
+    )
+    cell_threshold = thresholds.margin_gap if fitted_here else None
     checks: dict[str, object] = {
+        "purchases_by_price_band": _margin_check(
+            "expected purchases against HMRC's main-home purchases",
+            totals(carrying, (bands,), expected, band),
+            purchases,
+            np.ones(bands, dtype=bool),
+            carriers(carrying, (bands,), band),
+            thresholds.margin_gap if fitted_here else thresholds.drift_gap,
+        ),
         "purchases_by_price_band_and_age": _margin_check(
             "expected purchases against Table 7's, without the additional dwellings",
             totals(carrying, by_age, expected, band, age),
             purchases[:, None] * np.nan_to_num(age_share),
-            ~fit.row_pooled,
+            kept_ages,
             carriers(carrying, by_age, band, age),
-            thresholds.margin_gap,
+            cell_threshold,
         ),
         "purchases_by_price_band_and_region": _margin_check(
             "expected purchases against Table 5a's shares of the same purchases",
             totals(carrying, by_region, expected, band, region_code),
-            np.nan_to_num(region_target),
-            ~fit.column_pooled,
+            np.nan_to_num(purchases[:, None] * region_share),
+            kept_regions,
             carriers(carrying, by_region, band, region_code),
-            thresholds.margin_gap,
+            cell_threshold,
         ),
     }
 
@@ -915,6 +1140,7 @@ def main_residence_purchases(
         "expected_receipts_by_region",
         "expected_against_realised_draw",
     )
+    drawn = {columns.purchased, columns.first_home} <= set(households.columns)
     if charges is None:
         for name in receipts_checks:
             checks[name] = {
@@ -951,19 +1177,19 @@ def main_residence_purchases(
             carriers(within, (regions,), region_code),
             thresholds,
         )
-        if {columns.purchased, columns.first_home} <= set(households.columns):
-            bought = households[columns.purchased].to_numpy(dtype=bool) & in_area
+        if drawn:
+            bought = households[columns.purchased].to_numpy(dtype=bool) & rows.in_area
             first_home = households[columns.first_home].to_numpy(dtype=bool)
-            drawn = weights * np.where(
+            paid = weights * np.where(
                 bought, np.where(first_home, first_charge, other_charge), 0.0
             )
-            payers = distinct_count(sources, drawn > 0)
-            realised = float(drawn.sum())
+            payers = distinct_count(sources, paid > 0)
+            realised = float(paid.sum())
             total = float(receipts[reported].sum())
             checks["expected_against_realised_draw"] = {
                 "compares": (
-                    "total expected main-home SDLT against the flat draw's, at "
-                    "the same weights and schedule"
+                    "total expected main-home SDLT against the purchase draw's, "
+                    "at the same weights and schedule"
                 ),
                 "threshold": None,
                 "expected": round(total, -3),
@@ -979,10 +1205,34 @@ def main_residence_purchases(
                 "reason": "the households carry no purchase draw",
             }
 
+    # The purchase draw's buyers beside the expected ones, in England and
+    # Northern Ireland, where the households carry the draw.
+    realised_purchases: object = None
+    if drawn:
+        buyers = (
+            households[columns.purchased].to_numpy(dtype=bool)
+            & rows.in_area
+            & (weights > 0)
+        )
+        realised_purchases = _guarded(
+            float(weights[buyers].sum()), distinct_count(sources, buyers)
+        )
+
+    outside = rows.outside & (weights > 0)
     reported_weight = float(weights[reported].sum())
-    in_window = in_window & reported
+    in_window = reported & (value > low) & (value <= high)
     window_carriers = len(np.unique(source_code[in_window]))
     window_expected = float(expected[in_window].sum())
+    by_price_band = [
+        {
+            "price_band": PRICE_BAND_IDS[index],
+            "published_purchases": round(float(purchases[index])),
+            "expected_purchases": UK_WITHHELD
+            if held_bands[index] and not band_shown[index]
+            else round(float(expected_by_band[index])),
+        }
+        for index in range(bands)
+    ]
     report: dict[str, object] = {
         "schema_version": 1,
         "kind": "uk_main_residence_purchase_report",
@@ -995,31 +1245,26 @@ def main_residence_purchases(
         },
         "parameters": {
             "purchaser_age": "household_reference_person",
-            "minimum_source_households": int(minimum_sources),
-            "probability_cap": float(cap),
             "additional_dwellings": additional_dwellings,
             "first_purchase_claim_window": [low, high],
             "minimum_consideration": HMRC_SDLT_MINIMUM_CONSIDERATION,
             "charges_period": CHARGES_PERIOD if charges is not None else None,
         },
+        "weights": "the_fit's" if fitted_here else "other_than_the_fit's",
         "counted_in": "distinct_source_households",
         "counted_among": "every_row_of_positive_weight",
         "disclosure_floor": UK_DISCLOSURE_FLOOR,
         "households": {
             "eligible": households_in(carrying),
-            "without_reference_person": households_in(candidate & ~np.isfinite(ages)),
-            "age_band_pooled": households_in(carrying & fit.row_pooled[band, age]),
-            "region_pooled": households_in(
-                carrying & fit.column_pooled[band, region_code]
-            ),
-            "probability_capped": households_in(carrying & (uncapped > cap)),
-            "first_purchase_share_capped": households_in(
-                carrying & (first_uncapped > 1.0)
+            "without_reference_person": households_in(
+                rows.candidate & ~np.isfinite(rows.ages)
             ),
             # Eligible households no weighted figure below covers.
             "not_reported": households_in(carrying & ~reported),
+            "outside_sdlt_regions": households_in(outside),
         },
-        # Every weighted figure from here on covers the reported rows.
+        # Every weighted figure of England and Northern Ireland from here on
+        # covers the reported rows.
         "probability": {
             "weighted_households": round(reported_weight),
             "mean_probability": round(
@@ -1029,17 +1274,13 @@ def main_residence_purchases(
             else None,
             "published_purchases": round(float(purchases[band_shown].sum())),
             "expected_purchases": round(float(expected_by_band.sum())),
-            "by_price_band": [
-                {
-                    "price_band": PRICE_BAND_IDS[index],
-                    "published_purchases": round(float(purchases[index])),
-                    "expected_purchases": UK_WITHHELD
-                    if held_bands[index] and not band_shown[index]
-                    else round(float(expected_by_band[index])),
-                    **_fit_payload(fit, index),
-                }
-                for index in range(bands)
-            ],
+            "realised_purchases": realised_purchases,
+            "by_price_band": by_price_band,
+            # Outside HMRC's tables, so beside no published figure.
+            "expected_purchases_outside_sdlt_regions": _guarded(
+                float(expected[outside].sum()),
+                len(np.unique(source_code[outside])),
+            ),
         },
         "first_purchase_share": {
             "published_claims": round(float(facts.first_claims_all_regions)),
@@ -1054,11 +1295,68 @@ def main_residence_purchases(
             )
             if window_expected > 0
             else None,
-            **_fit_payload(first_fit, 0),
         },
         "checks": checks,
         "report_only": True,
     }
+    if rates is not None:
+        summary = rates.summary
+        report["parameters"].update(summary["parameters"])
+        report["households"].update(summary["households"])
+        for entry, fitted in zip(by_price_band, summary["by_price_band"], strict=True):
+            entry.update(fitted)
+        report["first_purchase_share"].update(summary["first_purchase_share"])
+    return report
+
+
+def main_residence_purchases(
+    households: pd.DataFrame,
+    reference_ages: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    facts: PurchaserFacts,
+    *,
+    columns: PurchaseColumns = DEFAULT_COLUMNS,
+    minimum_sources: int = MINIMUM_SOURCE_HOUSEHOLDS,
+    cap: float = PROBABILITY_CAP,
+    additional_dwellings: str = ADDITIONAL_DWELLINGS,
+    claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
+    charges: MainHomeCharges | None = None,
+    thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
+) -> MainResidencePurchases:
+    """The two columns fitted at ``weights`` and their report at the same
+    weights: :func:`main_residence_rates`, then
+    :func:`main_residence_purchase_report` with the fit."""
+
+    rates = main_residence_rates(
+        households,
+        reference_ages,
+        weights,
+        sources,
+        facts,
+        columns=columns,
+        minimum_sources=minimum_sources,
+        cap=cap,
+        additional_dwellings=additional_dwellings,
+        claim_window=claim_window,
+    )
+    report = main_residence_purchase_report(
+        households,
+        reference_ages,
+        weights,
+        sources,
+        facts,
+        rates.probability,
+        rates.first_purchase_share,
+        columns=columns,
+        additional_dwellings=additional_dwellings,
+        claim_window=claim_window,
+        charges=charges,
+        thresholds=thresholds,
+        rates=rates,
+    )
     return MainResidencePurchases(
-        probability=probability, first_purchase_share=first_share, report=report
+        probability=rates.probability,
+        first_purchase_share=rates.first_purchase_share,
+        report=report,
     )

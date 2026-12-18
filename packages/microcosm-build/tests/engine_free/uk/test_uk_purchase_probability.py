@@ -2,9 +2,10 @@
 synthetic data.
 
 The properties: both columns are rates in [0, 1], zero for every household
-outside the eligible owners (Wales and Scotland, renters, a home below HMRC's
-floor, no reference person), and one value per price band, age band and
-region; the frame's expected purchases never exceed HMRC's and meet them
+that is no eligible owner (renters, a home below HMRC's floor, no reference
+person), and one value per price band, age band and region; an owner in Wales
+or Scotland, whom HMRC's tables do not cover, takes a mean of the fitted
+owners of its price band; the frame's expected purchases never exceed HMRC's and meet them
 where nothing is capped; a household's copies add no support and move no
 rate; every count in the report is of distinct source households and banded,
 and its weighted figures cover one set of rows, in which no price band,
@@ -171,9 +172,14 @@ def _frames(draw, *, max_rows: int = 60):
     return households, ages, weights, sources
 
 
-def _eligible(households: pd.DataFrame, ages: np.ndarray) -> np.ndarray:
+def _eligible(
+    households: pd.DataFrame, ages: np.ndarray, *, in_sdlt_regions: bool = True
+) -> np.ndarray:
+    """Owners of a home at or above HMRC's floor with a reference person, in
+    England and Northern Ireland or, with ``in_sdlt_regions`` off, outside."""
+
     return (
-        households["region"].isin(pp.PURCHASE_REGIONS).to_numpy()
+        (households["region"].isin(pp.PURCHASE_REGIONS).to_numpy() == in_sdlt_regions)
         & households["tenure_type"].isin(_OWNERS).to_numpy()
         & (households["main_residence_value"].to_numpy() >= 40_000.0)
         & np.isfinite(ages)
@@ -207,8 +213,29 @@ def test_the_columns_are_rates_of_the_eligible_owners_only(frame, minimum, cap) 
     assert np.all(np.isfinite(probability)) and np.all(np.isfinite(share))
     assert np.all((probability >= 0) & (probability <= cap))
     assert np.all((share >= 0) & (share <= 1))
+    # ``eligible`` are the owners HMRC's tables cover; ``outside`` the same
+    # owners in Wales and Scotland. No other household takes a rate.
     eligible = _eligible(households, ages)
-    assert not probability[~eligible].any() and not share[~eligible].any()
+    outside = _eligible(households, ages, in_sdlt_regions=False)
+    assert not probability[~(eligible | outside)].any()
+    assert not share[~(eligible | outside)].any()
+
+    # An owner outside the SDLT regions takes a mean of the fitted owners of
+    # its price band (of its age band there, where one has it): one value per
+    # price band and age band, never above the band's largest fitted rate,
+    # and nothing where the band has no fitted owner of positive weight.
+    band_of = pp.price_band_codes(households["main_residence_value"])
+    age_of = pp.age_band_codes(np.where(eligible | outside, ages, 0.0))
+    fitted = eligible & (weights > 0)
+    for row in np.flatnonzero(outside):
+        peers = fitted & (band_of == band_of[row])
+        same = outside & (band_of == band_of[row]) & (age_of == age_of[row])
+        assert np.ptp(probability[same]) <= 1e-12
+        if not peers.any():
+            assert probability[row] == 0
+        else:
+            assert probability[row] <= probability[peers].max() * (1 + 1e-9)
+            assert probability[row] >= probability[peers].min() * (1 - 1e-9)
 
     # One probability per price band, age band and region, and one share per
     # age band and region: no other household detail enters.
@@ -511,7 +538,7 @@ def test_the_checks_judge_nothing(frame, minimum, gap) -> None:
         facts,
         minimum_sources=minimum,
         charges=_SCHEDULE.charges,
-        thresholds=pp.PurchaseCheckThresholds(gap, gap, gap),
+        thresholds=pp.PurchaseCheckThresholds(gap, gap, gap, gap),
     )
     assert np.array_equal(judged.probability, plain.probability)
     assert np.array_equal(judged.first_purchase_share, plain.first_purchase_share)
@@ -974,11 +1001,12 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
         table[pp.FIRST_PURCHASE_SHARE_COLUMN].to_numpy(), expected.first_purchase_share
     )
     assert table[pp.PROBABILITY_COLUMN].dtype == np.float64
-    # The copy takes its source household's rates, and the renter and the
-    # Welsh owner take none.
+    # The copy takes its source household's rates and the renter takes none.
+    # The Welsh owner, whom HMRC's tables do not cover, takes the mean of the
+    # fitted owners of its price band and age band.
     assert expected.probability[12] == expected.probability[0] > 0
-    assert not expected.probability[13:].any()
-    assert not expected.first_purchase_share[13:].any()
+    assert expected.probability[13] == expected.first_purchase_share[13] == 0
+    assert expected.probability[14] == pytest.approx(expected.probability[2])
 
     out = tmp_path / "out"
     full_build_cli._materialize_evidence(manifest, store, out)
@@ -1022,7 +1050,7 @@ def test_the_node_binds_the_facts_and_the_engine_and_the_kernel_refuses_other_fa
         pp.CHARGES_PERIOD
     )
     assert (
-        node(thresholds=pp.PurchaseCheckThresholds(None, None, None)).params
+        node(thresholds=pp.PurchaseCheckThresholds(None, None, None, None)).params
         != plain.params
     )
     households, people, weights = _fixed_tables()

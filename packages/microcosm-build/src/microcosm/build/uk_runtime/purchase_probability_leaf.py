@@ -287,6 +287,7 @@ def add_uk_purchase_probability_leaf(
             "first_purchase_claim_window": FIRST_PURCHASE_CLAIM_WINDOW,
             "disclosure_floor": UK_DISCLOSURE_FLOOR,
             "margin_gap": thresholds.margin_gap,
+            "drift_gap": thresholds.drift_gap,
             "receipts_cell_gap": thresholds.receipts_cell_gap,
             "receipts_total_gap": thresholds.receipts_total_gap,
             "engine_identity": engine_identity,
@@ -447,6 +448,7 @@ class UKPurchaseProbabilityKernel(KernelBase):
             charge_schedule=schedule,
             thresholds=PurchaseCheckThresholds(
                 margin_gap=params["margin_gap"],
+                drift_gap=params["drift_gap"],
                 receipts_cell_gap=params["receipts_cell_gap"],
                 receipts_total_gap=params["receipts_total_gap"],
             ),
