@@ -547,35 +547,6 @@ def test_only_a_full_build_cannot_go_on_without_an_entrys_outcome(
     assert report["shippable"] is False
 
 
-def test_an_entry_whose_reference_never_loaded_has_no_outcome(
-    tmp_path, monkeypatch, release
-) -> None:
-    # Under earlier failures the input-mass reference that does not load is
-    # one more line, and the entry is left without an outcome, which the
-    # terminal batch reports as absent evidence on a full build.
-    stand_in_gates(monkeypatch, _SCOPE, release)
-    args = _args(tmp_path)
-    _arm(release, args)
-    failures = ["an earlier gate failed"]
-    assert (
-        release._record_export_input_mass_gate(
-            object(),
-            object(),
-            reference_h5=tmp_path / "missing.h5",
-            reference_name="missing.h5",
-            reference_record={},
-            terminal_gate_failures=failures,
-        )
-        is None
-    )
-    assert failures[-1].startswith(
-        "Input mass parity failed: evaluation error under earlier gate failures:"
-    )
-    mass = "us_national_export_input_mass"
-    assert release._national_gate_battery_in_use().outcome(mass) is None
-    assert f"[{mass}] no outcome" in " ".join(release._national_absent_evidence_lines())
-
-
 def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
     tmp_path, monkeypatch, release
 ) -> None:
@@ -1182,26 +1153,24 @@ def test_a_stage_stop_closes_the_staging_run_as_a_stop_in_code_did(
 # ---------------------------------------------------------------------------
 
 
+_EXPORT_FRAME, _REFERENCE_RECORD, _RECEIPTS = object(), object(), {"x": object()}
+
+
 def _input_mass_context() -> EvidenceContext:
     return EvidenceContext(
-        frame=object(),
+        frame=_EXPORT_FRAME,
         artifacts={
-            "base_frame": object(),
-            "export_input_mass_reference_frame": None,
-            "export_input_mass_reference_name": "base_frame",
-            "export_input_mass_reviewed_exclusions": {},
+            "export_input_mass_reference": _REFERENCE_RECORD,
+            "export_input_mass_reviewed_exclusions": _RECEIPTS,
         },
     )
 
 
-def _recording_input_mass_gate(monkeypatch, release) -> dict[str, float]:
-    seen: dict[str, float] = {}
+def _recording_input_mass_gate(monkeypatch, release) -> list[tuple]:
+    seen: list[tuple] = []
 
-    def gate(export_frame, base_frame, **kwargs):
-        seen.update(
-            relative_tolerance=kwargs["relative_tolerance"],
-            minimum_reference_total=kwargs["minimum_reference_total"],
-        )
+    def gate(export_frame, reference, **kwargs):
+        seen.append((export_frame, reference, kwargs))
         return GateResult(
             name=_SPECS["export_input_mass_parity"].legacy_name, passed=True
         )
@@ -1241,10 +1210,15 @@ def test_a_gate_outside_a_build_runs_through_its_binding(
     assert verdict == failing
     with pytest.raises(RuntimeError, match=_NOT_ARMED):
         current_gate_enforcement(_SCOPE)
+    # The export input-mass entry's values are pinned to the constants its
+    # gate reads (microcosm#2088), so its binding passes the evidence alone:
+    # the export frame, the run's reference record and its receipts.
     seen = _recording_input_mass_gate(monkeypatch, release)
     mass = "us_national_export_input_mass"
     release._national_gate_verdict(mass, _input_mass_context())
-    assert seen == {"relative_tolerance": 0.5, "minimum_reference_total": 1e9}
+    assert seen == [
+        (_EXPORT_FRAME, _REFERENCE_RECORD, {"reviewed_exclusions": _RECEIPTS})
+    ]
 
 
 def test_outside_a_build_a_gate_that_raises_raises(monkeypatch, release) -> None:

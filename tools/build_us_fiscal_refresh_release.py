@@ -2988,9 +2988,7 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 #: The export input-mass check compares the export with the national line's
 #: current build, which releases.json names (microcosm#2088), so a failed
 #: build is never its reference.
-_REFERENCE_OPTIONS = (
-    ("incumbent_diagnostics", "--incumbent-diagnostics"),
-)
+_REFERENCE_OPTIONS = (("incumbent_diagnostics", "--incumbent-diagnostics"),)
 
 #: The options whose file starts a build. A failed build's files are allowed
 #: there (:data:`_REFERENCE_OPTIONS`), and a sample build's never are
@@ -18859,7 +18857,8 @@ def _release_dry_run_checks(
 
     def export_input_mass() -> CheckResult:
         # microcosm#2088: the preview judges the staged frame against the
-        # run's current-build record, when the dry run was given one.
+        # run's current-build record, when the dry run was given one, through
+        # the entry's binding, as a build's battery does.
         reference, receipts, _evidence = _load_export_input_mass_reference(
             args.export_input_mass_reference_record, required=False
         )
@@ -18868,8 +18867,15 @@ def _release_dry_run_checks(
         candidate_totals: dict[str, float] = {}
         reference_totals: dict[str, float] = {}
         if reference is not None:
-            gate = _export_input_mass_gate(
-                base_frame, reference, reviewed_exclusions=receipts
+            gate = _national_gate_verdict(
+                "us_national_export_input_mass",
+                EvidenceContext(
+                    frame=base_frame,
+                    artifacts={
+                        "export_input_mass_reference": reference,
+                        "export_input_mass_reviewed_exclusions": receipts,
+                    },
+                ),
             )
             candidate_totals, reference_totals = us_totals_on_terms(
                 us_input_mass_totals(base_frame, columns=input_variables),
