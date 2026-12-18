@@ -404,9 +404,7 @@ def test_puf_housing_assistance_never_leaks_to_homeowners(
     is_renter = spm["spm_unit_tenure_type"] == "RENTER"
     assert spm.loc[puf & is_renter, "receives_housing_assistance"].all()
     assert not spm.loc[puf & ~is_renter, "receives_housing_assistance"].any()
-    assert not spm.loc[
-        puf & ~is_renter, "takes_up_housing_assistance_if_eligible"
-    ].any()
+    assert not spm.loc[puf & ~is_renter, "takes_up_housing_assistance_if_eligible"].any()
     assert us_housing_inputs_summary(result)["housing_assistance_nonrenter"] == 0
 
 
@@ -520,9 +518,7 @@ def test_puf_housing_assistance_rejects_mixed_person_spm_support_roles(
     )
     # Add a second member in that PUF renter unit and mislabel the first member
     # as ASEC so person and SPM-unit support channels disagree.
-    puf_member = (
-        person.loc[person["person_spm_unit_id"] == puf_renter_unit].iloc[[0]].copy()
-    )
+    puf_member = person.loc[person["person_spm_unit_id"] == puf_renter_unit].iloc[[0]].copy()
     mislabeled_first = puf_member.copy()
     mislabeled_first["person_id"] = int(person["person_id"].max()) + 1
     mislabeled_first[support_channel_column("person")] = BASE_ASEC_SUPPORT_CHANNEL
@@ -655,7 +651,9 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
         assert not null_spm_gate.passed
         assert null_spm_gate.details["missing_spm_tenure"] == 1
         assert null_spm_gate.details["unknown_spm_tenure_values"] == []
-        assert any("missing SPM tenure values: 1." in f for f in null_spm_gate.failures)
+        assert any(
+            "missing SPM tenure values: 1." in f for f in null_spm_gate.failures
+        )
         expanded_null = clone_us_frame_for_puf_support(null_spm)
         with pytest.raises(ValueError, match="non-null spm_unit_tenure_type"):
             impute_us_housing_assistance_to_puf_support(expanded_null, seed=7)
@@ -711,7 +709,9 @@ def test_puf_housing_assistance_ignores_nonfinite_predictors_on_excluded_owners(
     expanded = clone_us_frame_for_puf_support(direct)
     person = expanded.table("person")
     spm = expanded.table("spm_unit")
-    owner_units = set(spm.loc[spm["spm_unit_tenure_type"] != "RENTER", "spm_unit_id"])
+    owner_units = set(
+        spm.loc[spm["spm_unit_tenure_type"] != "RENTER", "spm_unit_id"]
+    )
     # Put NaN age on excluded owner rows in both ASEC and PUF channels; fit and
     # predict must still succeed on renter rows without aborting.
     owner_people = person["person_spm_unit_id"].isin(owner_units)

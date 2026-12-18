@@ -76,7 +76,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Taking the national gates' thresholds from us/gates.json alone
     # (microcosm#1585 item 11) moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        "26ceb78454d706a460634ce1327acdf480f8fffc2cf98a828ff8e624bb05c577"
+        '26ceb78454d706a460634ce1327acdf480f8fffc2cf98a828ff8e624bb05c577'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
