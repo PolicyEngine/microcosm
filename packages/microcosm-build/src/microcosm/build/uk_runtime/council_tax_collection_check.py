@@ -44,8 +44,11 @@ on its published rows for that year. A measure published only for other
 years is not compared (:data:`PUBLISHED_YEAR_DIFFERS`) unless the caller
 passes a :class:`YearCarry`, a factor for the whole nation or for each
 authority, with its reason. The published year and the carry then go
-beside that measure's rows. The dwelling counts are the ones each nation's
-councils set that year's tax on (:data:`UK_COUNCIL_TAX_DWELLING_PERIODS`).
+beside that measure's rows. :func:`uk_council_tax_year_carries` builds
+each carry from each authority's Band D times its tax base in the two
+years (:data:`UK_COUNCIL_TAX_CARRY_BASES`). The dwelling counts and the
+tax bases are the ones each nation's councils set that year's tax on
+(:data:`UK_COUNCIL_TAX_DWELLING_PERIODS`).
 
 **Per authority.** For each compared nation and basis the check reports every
 authority that has household rows or a published total: the modelled total
@@ -95,7 +98,9 @@ this check reads. It fetches nothing, and refuses a file that holds no row of
 a registered measure. :func:`published_totals_from_rows` turns the rows
 :func:`~microcosm.build.uk_runtime.ledger_fact_vendoring.vendored_rows`
 returns into the same table. :func:`load_council_tax_dwelling_counts` and
-:func:`dwelling_counts_from_rows` read the dwelling counts the same ways.
+:func:`dwelling_counts_from_rows` read the dwelling counts the same ways,
+and :func:`load_council_tax_carry_facts` and :func:`carry_facts_from_rows`
+the Band D and tax base facts the carries read.
 :func:`council_tax_collection_gate` reads the summary as a report-only gate,
 and fails when nothing was compared.
 """
@@ -134,6 +139,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
 __all__ = [
     "AFTER_REDUCTION",
     "BEFORE_REDUCTION",
+    "CARRY_FACTS_COLUMNS",
     "CHARGEABLE",
     "COUNCIL_TAX_AFTER_REDUCTION_COLUMN",
     "DWELLING_COUNTS_COLUMNS",
@@ -159,6 +165,7 @@ __all__ = [
     "SUMMARY_SCOPE",
     "UK_BILLING_AUTHORITY_PREFIXES",
     "UK_COUNCIL_TAX_BASES",
+    "UK_COUNCIL_TAX_CARRY_BASES",
     "UK_COUNCIL_TAX_CODE_CHANGES",
     "UK_COUNCIL_TAX_COLLECTION_CHECK",
     "UK_COUNCIL_TAX_COLLECTION_METHOD",
@@ -170,22 +177,27 @@ __all__ = [
     "UK_COUNCIL_TAX_PUBLISHED_MEASURES",
     "WALES",
     "WITHIN",
+    "CarryBasis",
     "CollectionCheckThresholds",
     "CouncilTaxCollectionCheck",
     "DwellingCountMeasure",
     "DwellingCountPeriod",
     "PublishedCouncilTaxMeasure",
     "YearCarry",
+    "carry_facts_from_rows",
+    "carry_facts_table",
     "collection_status",
     "council_tax_collection_gate",
     "dwelling_counts_from_rows",
     "dwelling_counts_table",
     "fold_gap",
+    "load_council_tax_carry_facts",
     "load_council_tax_dwelling_counts",
     "load_published_council_tax_totals",
     "published_totals_from_rows",
     "published_totals_table",
     "uk_council_tax_collection_check",
+    "uk_council_tax_year_carries",
     "with_council_tax_after_reduction",
 ]
 
@@ -397,6 +409,7 @@ _AUTHORITY_COLUMNS: tuple[str, ...] = (
 _LOCAL_AUTHORITY_LEVEL = "local_authority"
 _FISCAL_YEAR = "fiscal_year"
 _MONTH = "month"
+_CALENDAR_YEAR = "calendar_year"
 
 
 @dataclass(frozen=True)
@@ -408,8 +421,8 @@ class YearCarry:
     the opening year of the published rows it reads. ``factor`` multiplies
     them: one positive number for every authority, or a mapping from each
     authority's code, as compared (after code changes), to its own, such as
-    each Scottish council's Band D change. ``reason`` says where the factor
-    comes from. A carry for a measure published for the bills' year answers
+    :func:`uk_council_tax_year_carries` builds from each authority's Band D
+    and tax base. ``reason`` says where the factor comes from. A carry for a measure published for the bills' year answers
     no gap and is refused.
     """
 
@@ -552,6 +565,110 @@ UK_COUNCIL_TAX_DWELLING_PERIODS: Mapping[str, DwellingCountPeriod] = MappingProx
 
 #: The dwelling-counts table this check reads; a loader returns it.
 DWELLING_COUNTS_COLUMNS: tuple[str, ...] = (
+    "authority_code",
+    "measure",
+    "value",
+    "source",
+    "period",
+)
+
+
+@dataclass(frozen=True)
+class CarryBasis:
+    """How one published measure is carried to the bills' fiscal year.
+
+    Each authority's published total moves with the yield its councils set
+    each year's tax to raise: its average Band D times its tax base in Band D
+    equivalents. From the published year ``p`` to the bills' year ``t`` the
+    factor is ``band_d(t) * base(t) / (band_d(p) * base(p))``.
+
+    ``measure`` is the registered published measure it carries. ``band_d``
+    is the concept of each authority's average Band D, a mean in GBP stamped
+    by fiscal year. ``base`` is the concept of its tax base, a count summed
+    over dwellings and stamped by ``base_period_type``, less ``base_less``
+    when given: Scotland's council tax reduction in Band D equivalents is the
+    count before the reduction less the count after it. A fiscal year reads
+    the count its councils set that year's tax on, the rule
+    :data:`UK_COUNCIL_TAX_DWELLING_PERIODS` follows: the count stamped
+    ``base_year_offset`` years from the fiscal year's opening year.
+    ``base_basis`` is the basis the base counts on; when it is not the
+    measure's, the carry's reason says so. ``source`` names the tables.
+    """
+
+    measure: str
+    band_d: str
+    base: str
+    base_basis: str
+    source: str
+    base_less: str | None = None
+    base_period_type: str = _FISCAL_YEAR
+    base_year_offset: int = 0
+
+
+#: The carry basis of each registered published measure (PolicyEngine/
+#: chronicle#493): England's and Wales's Band D for the billing authority's
+#: area with the tax base each year's tax was set on, and Scotland's Band D
+#: with CTAXBASE's September count before the year, after the council tax
+#: reduction or of the reduction itself. England's Table 10 line 4 is after
+#: the council tax reduction scheme and before the estimated collection
+#: rate (PolicyEngine/chronicle#498); Wales's line E1 is before both.
+UK_COUNCIL_TAX_CARRY_BASES: tuple[CarryBasis, ...] = (
+    CarryBasis(
+        measure="mhclg.council_tax.net_collectable_debit",
+        band_d="mhclg.council_tax.average_band_d_billing_authority_area",
+        base="mhclg.council_tax.band_d_equivalents_after_council_tax_reduction",
+        base_basis=AFTER_REDUCTION,
+        source=(
+            "MHCLG, Council Tax levels set by local authorities in England, "
+            "Table 10: line 17, average Band D council tax for the area of the "
+            "billing authority, and line 4, the council tax base after the "
+            "council tax reduction scheme"
+        ),
+    ),
+    CarryBasis(
+        measure="welshgov.council_tax.net_collectable_debit",
+        band_d="welshgov.council_tax.average_band_d",
+        base="welshgov.council_tax.band_d_equivalents_after_discounts",
+        base_basis=BEFORE_REDUCTION,
+        source=(
+            "Welsh Government, Band D council tax for the billing authority "
+            "area, and council tax dwellings (CT1) line E1: total Band D "
+            "equivalent dwellings"
+        ),
+    ),
+    CarryBasis(
+        measure="scotgov.council_tax.income_after_ctr",
+        band_d="scotgov.council_tax.average_band_d",
+        base="scotgov.council_tax.band_d_equivalents_after_council_tax_reduction",
+        base_basis=AFTER_REDUCTION,
+        base_period_type=_CALENDAR_YEAR,
+        base_year_offset=-1,
+        source=(
+            "Scottish Government, CTAS: average Band D council tax, and "
+            "CTAXBASE: Band D equivalents after council tax reduction, counted "
+            "in the September before the year"
+        ),
+    ),
+    CarryBasis(
+        measure="scotgov.council_tax_reduction.reduction_in_liability",
+        band_d="scotgov.council_tax.average_band_d",
+        base="scotgov.council_tax.band_d_equivalents",
+        base_less="scotgov.council_tax.band_d_equivalents_after_council_tax_reduction",
+        base_basis=REDUCTION,
+        base_period_type=_CALENDAR_YEAR,
+        base_year_offset=-1,
+        source=(
+            "Scottish Government, CTAS: average Band D council tax, and "
+            "CTAXBASE: Band D equivalents before less after council tax "
+            "reduction, counted in the September before the year"
+        ),
+    ),
+)
+
+#: The carry-facts table :func:`uk_council_tax_year_carries` reads; a loader
+#: returns it. ``period`` is the year a fact is stamped by: a fiscal year's
+#: opening year, or a calendar year where its basis reads one.
+CARRY_FACTS_COLUMNS: tuple[str, ...] = (
     "authority_code",
     "measure",
     "value",
@@ -1352,6 +1469,499 @@ def _carry_record(carry: YearCarry | None) -> dict[str, Any] | None:
         ),
         "reason": carry.reason.strip(),
     }
+
+
+@dataclass(frozen=True)
+class _CarryConcept:
+    """What a carry basis reads one concept's facts as."""
+
+    nation: str
+    unit: str
+    aggregation: str
+    period_type: str
+
+
+_CARRY_PERIOD_TYPES: tuple[str, ...] = (_FISCAL_YEAR, _CALENDAR_YEAR)
+#: Two record sets restate one figure when they agree to one part in a
+#: million: StatsWales's Band D series prints six decimals where the Welsh
+#: levels table keeps full precision, a difference far below a penny.
+_RESTATED_TOLERANCE = 1e-6
+_BASIS_WORDS: Mapping[str, str] = MappingProxyType(
+    {
+        BEFORE_REDUCTION: "before the council tax reduction",
+        AFTER_REDUCTION: "after the council tax reduction",
+        REDUCTION: "the council tax reduction itself",
+    }
+)
+
+
+def _carry_basis_register(
+    bases: Sequence[CarryBasis],
+    register: Mapping[str, PublishedCouncilTaxMeasure],
+) -> dict[str, CarryBasis]:
+    """The carry bases by measure, each checked on its own terms.
+
+    Refused: a basis for a measure ``register`` does not hold, two for one
+    measure, a basis outside :data:`UK_COUNCIL_TAX_BASES`, a base stamped by
+    other than a fiscal or a calendar year, an offset that is not an integer,
+    a blank or repeated concept, and a blank source.
+    """
+
+    by_measure: dict[str, CarryBasis] = {}
+    for basis in bases:
+        if not isinstance(basis, CarryBasis):
+            raise TypeError(
+                f"A carry basis is a CarryBasis, not {type(basis).__name__}."
+            )
+        if basis.measure not in register:
+            raise ValueError(
+                f"A carry basis names {basis.measure!r}, which is not a registered "
+                "measure; pass bases for the measures you register."
+            )
+        if basis.measure in by_measure:
+            raise ValueError(f"{basis.measure} has two carry bases.")
+        if basis.base_basis not in UK_COUNCIL_TAX_BASES:
+            raise ValueError(
+                f"The carry basis of {basis.measure}: basis {basis.base_basis!r} is "
+                f"not one of {UK_COUNCIL_TAX_BASES}."
+            )
+        if basis.base_period_type not in _CARRY_PERIOD_TYPES:
+            raise ValueError(
+                f"The carry basis of {basis.measure}: a base is stamped by one of "
+                f"{_CARRY_PERIOD_TYPES}, not {basis.base_period_type!r}."
+            )
+        if not _is_integer_year(basis.base_year_offset):
+            raise ValueError(
+                f"The carry basis of {basis.measure}: base_year_offset must be an "
+                f"integer, not {basis.base_year_offset!r}."
+            )
+        concepts = [basis.band_d, basis.base]
+        if basis.base_less is not None:
+            concepts.append(basis.base_less)
+        if len(set(concepts)) != len(concepts) or any(
+            not isinstance(concept, str) or not concept.strip() for concept in concepts
+        ):
+            raise ValueError(
+                f"The carry basis of {basis.measure} needs distinct, nonblank "
+                f"concepts, not {concepts}."
+            )
+        if not isinstance(basis.source, str) or not basis.source.strip():
+            raise ValueError(f"The carry basis of {basis.measure} needs a source.")
+        by_measure[basis.measure] = basis
+    return by_measure
+
+
+def _carry_concepts(
+    bases: Mapping[str, CarryBasis],
+    register: Mapping[str, PublishedCouncilTaxMeasure],
+) -> dict[str, _CarryConcept]:
+    """Each concept the carry bases read, as they read it; one concept, one way.
+
+    A Band D is a mean in GBP stamped by fiscal year; a base, or what is taken
+    from it, a count summed over dwellings, stamped as its basis says.
+    """
+
+    concepts: dict[str, _CarryConcept] = {}
+    for basis in bases.values():
+        nation = register[basis.measure].nation
+        reads = [(basis.band_d, _CarryConcept(nation, "gbp", "mean", _FISCAL_YEAR))]
+        reads.extend(
+            (concept, _CarryConcept(nation, "count", "sum", basis.base_period_type))
+            for concept in (basis.base, basis.base_less)
+            if concept is not None
+        )
+        for concept, reading in reads:
+            held = concepts.setdefault(concept, reading)
+            if held != reading:
+                raise ValueError(
+                    f"The carry bases read {concept} two ways: {held} and {reading}."
+                )
+    return concepts
+
+
+def _carry_reads(
+    bases: Sequence[CarryBasis],
+    measures: Sequence[PublishedCouncilTaxMeasure],
+) -> tuple[
+    dict[str, PublishedCouncilTaxMeasure],
+    dict[str, CarryBasis],
+    dict[str, _CarryConcept],
+]:
+    register = _measure_register(measures)
+    basis_of = _carry_basis_register(bases, register)
+    return register, basis_of, _carry_concepts(basis_of, register)
+
+
+def carry_facts_table(
+    table: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    bases: Sequence[CarryBasis] = UK_COUNCIL_TAX_CARRY_BASES,
+    measures: Sequence[PublishedCouncilTaxMeasure] = UK_COUNCIL_TAX_PUBLISHED_MEASURES,
+) -> pd.DataFrame:
+    """Validate a carry-facts table and return it in canonical form.
+
+    Columns ``authority_code``, ``measure`` (a concept a carry basis reads),
+    ``value``, ``source`` and ``period`` (:data:`CARRY_FACTS_COLUMNS`); others
+    are kept. Refused, beyond the published totals' code, measure, nation and
+    value checks: a period that is not an integer, and two rows for one
+    authority, measure and period.
+    """
+
+    _, _, concepts = _carry_reads(bases, measures)
+    frame = _checked_rows(
+        table,
+        CARRY_FACTS_COLUMNS,
+        {concept: reading.nation for concept, reading in concepts.items()},
+        plural="Carry facts",
+        singular="carry fact",
+        unregistered="that no carry basis reads",
+    )
+    if not all(
+        _is_integer_year(period) or (isinstance(period, str) and period.isdecimal())
+        for period in frame["period"]
+    ):
+        raise ValueError("Every carry fact needs an integer period.")
+    frame["period"] = frame["period"].astype("int64")
+    return _canonical(frame, CARRY_FACTS_COLUMNS, "period", "Carry facts")
+
+
+def _carry_fact_row(
+    row: Mapping[str, Any], concepts: Mapping[str, _CarryConcept]
+) -> dict[str, Any] | None:
+    """A vendored-shape Chronicle fact as a carry-facts row, or None.
+
+    Only an authority's figure for its whole area is kept: a row split by band
+    or any other dimension is one part of it.
+    """
+
+    concept = str(row.get("concept") or "")
+    geography = row.get("geography") or {}
+    if (
+        concept not in concepts
+        or geography.get("level") != _LOCAL_AUTHORITY_LEVEL
+        or row.get("dimensions")
+    ):
+        return None
+    reading = concepts[concept]
+    period = row.get("period") or {}
+    layout = row.get("layout") or {}
+    where = f"{concept} for {geography.get('id')!r}"
+    if row.get("unit") != reading.unit or row.get("aggregation") != reading.aggregation:
+        raise ValueError(
+            f"{where} is a {row.get('aggregation')!r} in {row.get('unit')!r}, not a "
+            f"{reading.aggregation!r} in {reading.unit!r}."
+        )
+    if period.get("type") != reading.period_type:
+        raise ValueError(
+            f"{where} is stamped by {period.get('type')!r}, not by "
+            f"{reading.period_type!r}."
+        )
+    value = row.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where} has a non-numeric value.")
+    return {
+        "authority_code": geography.get("id"),
+        "measure": concept,
+        "value": float(value),
+        "source": layout.get("record_set_id"),
+        "period": period.get("value"),
+        "geography_vintage": geography.get("vintage"),
+    }
+
+
+def _restated_once(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per authority, concept and period.
+
+    Two record sets may restate one figure, such as a Band D in a levels
+    table and in a longer series. The figure is kept once, naming both, when
+    they agree to :data:`_RESTATED_TOLERANCE`, with the value of the record
+    set whose name sorts first; it is refused when they do not.
+    """
+
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        key = (str(row["authority_code"]), str(row["measure"]), str(row["period"]))
+        grouped.setdefault(key, []).append(dict(row))
+    kept: list[dict[str, Any]] = []
+    clashes: list[str] = []
+    for key, group in grouped.items():
+        if len(group) == 1:
+            kept.append(group[0])
+            continue
+        if not all(
+            isinstance(row["source"], str) and row["source"].strip() for row in group
+        ):
+            raise ValueError("Every carry fact needs a nonblank source.")
+        group.sort(key=lambda row: row["source"])
+        first = group[0]
+        if not all(
+            math.isclose(row["value"], first["value"], rel_tol=_RESTATED_TOLERANCE)
+            for row in group[1:]
+        ):
+            clashes.append(
+                f"{key[0]} ({key[1]}, {key[2]}): "
+                + ", ".join(f"{row['value']:g} in {row['source']}" for row in group)
+            )
+            continue
+        first["source"] = ",".join(row["source"] for row in group)
+        kept.append(first)
+    if clashes:
+        raise ValueError(f"Record sets restate carry facts differently: {clashes}.")
+    return kept
+
+
+def carry_facts_from_rows(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    bases: Sequence[CarryBasis] = UK_COUNCIL_TAX_CARRY_BASES,
+    measures: Sequence[PublishedCouncilTaxMeasure] = UK_COUNCIL_TAX_PUBLISHED_MEASURES,
+) -> pd.DataFrame:
+    """The carry-facts table from vendored-shape Chronicle rows.
+
+    As :func:`published_totals_from_rows`: the local-authority rows of the
+    concepts the carry bases read are kept, and each must be what its basis
+    reads it as (:class:`CarryBasis`). A figure two record sets restate is
+    kept once if they agree and refused if they do not. Rows holding no such
+    fact are refused.
+    """
+
+    _, _, concepts = _carry_reads(bases, measures)
+    kept = [
+        row
+        for row in (_carry_fact_row(fact, concepts) for fact in rows)
+        if row is not None
+    ]
+    if not kept:
+        raise ValueError(
+            "The rows hold no local-authority fact a carry basis reads "
+            f"({sorted(concepts)})."
+        )
+    return carry_facts_table(_restated_once(kept), bases=bases, measures=measures)
+
+
+def load_council_tax_carry_facts(
+    path: str | Path,
+    *,
+    bases: Sequence[CarryBasis] = UK_COUNCIL_TAX_CARRY_BASES,
+    measures: Sequence[PublishedCouncilTaxMeasure] = UK_COUNCIL_TAX_PUBLISHED_MEASURES,
+    expected_sha256: str | None = None,
+    pin: UKChronicleFeed | None = None,
+) -> pd.DataFrame:
+    """Read each authority's Band D and tax base facts from a local file.
+
+    The three forms :func:`load_published_council_tax_totals` reads: a
+    vendored Chronicle facts resource checked against ``pin``, Chronicle
+    consumer facts (the pinned feed's artifact holds every concept the
+    default bases read), or a CSV of the carry-facts table itself.
+    """
+
+    path = Path(path)
+    _check_digest(path, expected_sha256)
+    if path.suffix.lower() == ".csv":
+        table = pd.read_csv(
+            path, dtype={"authority_code": str, "measure": str, "source": str}
+        )
+        table = carry_facts_table(table, bases=bases, measures=measures)
+        if table.empty:
+            raise ValueError(f"{path.name} holds no carry fact.")
+        return table
+    _, _, concepts = _carry_reads(bases, measures)
+    facts = _chronicle_facts(path, frozenset(concepts), pin=pin)
+    try:
+        return carry_facts_from_rows(facts, bases=bases, measures=measures)
+    except ValueError as error:
+        raise ValueError(f"{path.name}: {error}") from error
+
+
+def _fiscal_label(year: int) -> str:
+    """A fiscal year as its publishers print it: 2026 is ``2026-27``."""
+
+    return f"{year}-{(year + 1) % 100:02d}"
+
+
+def _nearest_year(years: Sequence[int], fiscal_year: int) -> int:
+    """The published year nearest the bills' year, the later one on a tie."""
+
+    return min(years, key=lambda year: (abs(year - fiscal_year), -year))
+
+
+def _yields(
+    facts: pd.DataFrame,
+    basis: CarryBasis,
+    fiscal_year: int,
+    codes: Sequence[str],
+    changes: Mapping[str, str],
+) -> tuple[dict[str, float], list[str]]:
+    """Each compared authority's Band D times its tax base for bills of
+    ``fiscal_year``, and what is missing or not positive.
+
+    The base is read at the count the year's tax was set on. Yields add where
+    Band D does not, so the codes a change merges are summed after each is
+    priced on its own Band D.
+    """
+
+    base_period = fiscal_year + int(basis.base_year_offset)
+    parts = [(basis.band_d, fiscal_year), (basis.base, base_period)]
+    if basis.base_less is not None:
+        parts.append((basis.base_less, base_period))
+    wanted = set(codes)
+    held: list[dict[str, float]] = []
+    for concept, period in parts:
+        rows = facts.loc[(facts["measure"] == concept) & (facts["period"] == period)]
+        held.append(
+            {
+                str(code): float(value)
+                for code, value in zip(
+                    rows["authority_code"], rows["value"], strict=True
+                )
+                if changes.get(str(code), str(code)) in wanted
+            }
+        )
+    sources = set().union(*held)
+    problems = [
+        f"{code} has no {concept} at {period}"
+        for (concept, period), values in zip(parts, held, strict=True)
+        for code in sorted(sources - set(values))
+    ]
+    problems.extend(
+        f"{code} has no Band D or base for {_fiscal_label(fiscal_year)}"
+        for code in sorted(wanted - {changes.get(source, source) for source in sources})
+    )
+    yields: dict[str, float] = {}
+    for code in sorted(sources):
+        if any(code not in values for values in held):
+            continue
+        band_d = held[0][code]
+        base = held[1][code] - (held[2][code] if len(held) == 3 else 0.0)
+        if not (band_d > 0 and base > 0):
+            problems.append(
+                f"{code} has a Band D of {band_d:g} and a base of {base:g} for "
+                f"{_fiscal_label(fiscal_year)}; a yield must be positive"
+            )
+            continue
+        target = changes.get(code, code)
+        yields[target] = yields.get(target, 0.0) + band_d * base
+    return yields, problems
+
+
+def _carry_reason(
+    basis: CarryBasis,
+    measure: PublishedCouncilTaxMeasure,
+    published_year: int,
+    fiscal_year: int,
+) -> str:
+    """The carry's rule, years and tables, and the basis it crosses, if any."""
+
+    reason = (
+        "Each authority's Band D times its tax base, "
+        f"{_fiscal_label(fiscal_year)} over {_fiscal_label(published_year)}: "
+        f"{basis.source}."
+    )
+    if basis.base_basis != measure.basis:
+        reason += (
+            f" The base counts {_BASIS_WORDS[basis.base_basis]} and the published "
+            f"total {_BASIS_WORDS[measure.basis]}, so the carry keeps the share "
+            f"between them at its {_fiscal_label(published_year)} level."
+        )
+    return reason
+
+
+def uk_council_tax_year_carries(
+    carry_facts: pd.DataFrame | Iterable[Mapping[str, Any]],
+    published: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    fiscal_year: int,
+    bases: Sequence[CarryBasis] = UK_COUNCIL_TAX_CARRY_BASES,
+    measures: Sequence[PublishedCouncilTaxMeasure] = UK_COUNCIL_TAX_PUBLISHED_MEASURES,
+    code_changes: Mapping[str, str] = UK_COUNCIL_TAX_CODE_CHANGES,
+    published_years: Mapping[str, int] | None = None,
+) -> tuple[YearCarry, ...]:
+    """The carries that bring each published measure to the bills' year.
+
+    A measure is carried when it has a carry basis and published rows, none
+    of them for ``fiscal_year``. A measure published for the bills' year, or
+    not at all, gets no carry; the check reports the second. The carry reads
+    the published year nearest ``fiscal_year`` (the later one on a tie), or
+    ``published_years[measure]``. Each authority the measure is compared on
+    that year, after ``code_changes``, gets the factor
+    ``band_d(t) * base(t) / (band_d(p) * base(p))`` from ``carry_facts``
+    (:func:`load_council_tax_carry_facts`), with the base read at the count
+    each year's tax was set on (:class:`CarryBasis`).
+
+    Refused, all at once: an authority missing a Band D or a base it needs,
+    and a yield that is not positive. Pass the result to
+    :func:`uk_council_tax_collection_check` as ``carries``, with the same
+    ``fiscal_year``, ``measures`` and ``code_changes``.
+    """
+
+    if not _is_integer_year(fiscal_year):
+        raise ValueError(
+            "fiscal_year must name the bills' fiscal year by its opening year as "
+            f"an integer, not {fiscal_year!r}."
+        )
+    fiscal_year = int(fiscal_year)
+    register, basis_of, _ = _carry_reads(bases, measures)
+    changes = _code_changes(code_changes)
+    published = published_totals_table(published, measures=measures)
+    facts = carry_facts_table(carry_facts, bases=bases, measures=measures)
+    _refuse_clashes(published, changes, "year", "Published totals")
+    _refuse_clashes(facts, changes, "period", "Carry facts")
+    chosen = dict(published_years or {})
+    unknown = sorted(set(chosen) - set(basis_of))
+    if unknown:
+        raise ValueError(
+            f"published_years names measures with no carry basis: {unknown}."
+        )
+    carries: list[YearCarry] = []
+    problems: list[str] = []
+    for concept in sorted(basis_of):
+        rows = published.loc[published["measure"] == concept]
+        years = sorted({int(year) for year in rows["year"]})
+        if not years or fiscal_year in years:
+            if concept in chosen:
+                raise ValueError(
+                    f"published_years names {concept}, which needs no carry to "
+                    f"{fiscal_year}: it is published for {years}."
+                )
+            continue
+        year = chosen.get(concept, _nearest_year(years, fiscal_year))
+        if not _is_integer_year(year) or int(year) not in years:
+            raise ValueError(
+                f"The carry for {concept} cannot read {year!r}: it is published "
+                f"for {years}."
+            )
+        year = int(year)
+        codes = sorted(
+            {
+                changes.get(str(code), str(code))
+                for code in rows.loc[rows["year"] == year, "authority_code"]
+            }
+        )
+        before, before_problems = _yields(
+            facts, basis_of[concept], year, codes, changes
+        )
+        after, after_problems = _yields(
+            facts, basis_of[concept], fiscal_year, codes, changes
+        )
+        if before_problems or after_problems:
+            problems.extend(
+                f"{concept}: {problem}"
+                for problem in (*before_problems, *after_problems)
+            )
+            continue
+        carries.append(
+            YearCarry(
+                measure=concept,
+                published_year=year,
+                factor={code: after[code] / before[code] for code in codes},
+                reason=_carry_reason(
+                    basis_of[concept], register[concept], year, fiscal_year
+                ),
+            )
+        )
+    if problems:
+        raise ValueError(f"The carry facts cannot carry every measure: {problems}.")
+    return tuple(carries)
 
 
 def _dwelling_shares(

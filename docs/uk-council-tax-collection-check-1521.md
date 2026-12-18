@@ -100,7 +100,9 @@ for the nation, or one per authority under the codes the check compares
 factor and the total before the carry. The nation rows and the summary print
 the published year and the reason. England and Wales have 2024-25 and
 2025-26. Scotland has only 2024-25 in these record sets, so bills for a later
-year need a carry, such as each council's Band D change, from the caller.
+year need a carry. `uk_council_tax_year_carries` builds one for every
+measure that needs it, from each authority's Band D and tax base (see
+"Carrying a total to the bills' year" below).
 
 **Disclosure.** Keep `.authorities` and `.nations` in the run directory.
 With `household_id` and `source_household_id`, the check counts each distinct
@@ -150,13 +152,74 @@ every authority: England's for October 2023 to 2025, Wales's returns for
 and its second and empty homes for September 2024 and 2025. None of these
 record sets is vendored into the country package yet.
 
+## Carrying a total to the bills' year
+
+`uk_council_tax_year_carries(carry_facts, published, fiscal_year=...)` builds
+the carries the check needs. A measure gets one when it has published rows
+but none for the bills' year. The carry reads the published year nearest
+the bills' year (the later one on a tie), or the year that
+`published_years` names. Each authority the check compares the measure on
+gets the factor
+
+    band_d(t) * base(t) / (band_d(p) * base(p))
+
+from the published year `p` to the bills' year `t`. Band D times the tax base
+is what the councils set each year's tax to raise. Each year reads the tax
+base its councils set that year's tax on, the same rule as the dwelling
+counts. `UK_COUNCIL_TAX_CARRY_BASES` registers the bases:
+
+| Measure | Band D | Tax base |
+| --- | --- | --- |
+| England, net collectable debit | MHCLG levels, Table 10 line 17: average Band D for the area of the billing authority | MHCLG levels, Table 10 line 4: council tax base after the council tax reduction scheme, for the year |
+| Wales, net collectable debit | Band D composition: total for the billing authority area | CT1 line E1, total Band D equivalent dwellings, for the year |
+| Scotland, income after CTR | CTAS: average Band D | CTAXBASE: Band D equivalents after CTR, September before the year |
+| Scotland, CTR | CTAS: average Band D | CTAXBASE: Band D equivalents before less after CTR, September before the year |
+
+Read the factors this way:
+
+- **The carry follows rates and bases, not collection.** England's line 4
+  and Wales's line E1 both come before the estimated collection rate, so a
+  change in that rate does not move the factor. England's line 7, the base
+  for tax-setting purposes, is line 4 times the collection rate plus
+  contributions in lieu of class O exempt dwellings
+  (PolicyEngine/chronicle#498). Scotland's income measure records receipts
+  in the year, and the carry does not adjust their timing.
+- **Wales crosses a basis.** CT1 deducts no council tax reduction, and the
+  published debit is net of it, so the carry holds the reduction's share at
+  its published-year level. The carry's reason says so. The notes of
+  PolicyEngine/chronicle#494 found the Welsh debit at 0.881 of E1 times the
+  average Band D in both 2024-25 and 2025-26.
+- **Code changes.** The facts take the same `code_changes` as the check.
+  MHCLG's levels table prints Barnsley and Sheffield under their 2025 codes,
+  and the carry names the code the check compares. When a change merges two
+  authorities, their yields add. Band D, a mean, does not.
+
+`load_council_tax_carry_facts(path)` reads the Band D and tax base facts in
+the loaders' three forms. A `.csv` supplies `authority_code`, `measure`,
+`value`, `source` and `period`, the year the fact is stamped by. When two
+record sets restate a figure, the loader keeps it once if the two agree to
+one part in a million, and refuses it otherwise. Wales's 2026-27 Band D is
+such a figure: the levels table keeps full precision, and the series prints
+six decimals.
+
+Refused, all at once: an authority missing a Band D or base it needs, a
+yield that is not positive, a fact its basis cannot read (a Band D that is not
+a mean in GBP, or a base that is not a count stamped as its basis says), and
+a chosen published year that is not published or not needed. The pinned
+feed holds every fact the bases read for bills of 2025-26 and 2026-27:
+England's lines 17 and 4 for 2025-26 and 2026-27 (line 4 and the 2025-26
+line 17 come from PolicyEngine/chronicle#498), Wales's Band D series to 2026-27 and CT1 lines for 2023-24 to 2026-27
+(PolicyEngine/chronicle#494), and Scotland's Band D series to 2026-27 and
+September counts to 2025.
+
 ## Wiring it into the dense build's reports
 
 The following steps remain for build integration.
 
 1. **Vendor the totals and the dwelling counts.** Add a resource to
    `uk/ledger_fact_vendor_selections.json` with one selection per concept in
-   the two tables above, at `geography_level: local_authority`. Select
+   the two tables above and the carry bases, at
+   `geography_level: local_authority`. Select
    `period_type: fiscal_year` for the totals and the Welsh counts and
    `month` for the English and Scottish counts, for the years listed above.
    Check the expected row counts against the source record sets and
@@ -170,8 +233,9 @@ The following steps remain for build integration.
    `published_totals_from_rows(vendored_rows(resource_name))` so the packaged
    reader checks the feed pin, and `dwelling_counts_from_rows` the same way.
    Run `with_council_tax_after_reduction`, then
-   `uk_council_tax_collection_check` with the bills' fiscal year, any carries,
-   the dwelling counts and `count_source_households=True`. Put only the
+   `uk_council_tax_collection_check` with the bills' fiscal year, the carries
+   `uk_council_tax_year_carries` builds from `carry_facts_from_rows`, the
+   dwelling counts and `count_source_households=True`. Put only the
    checked summary in `supporting["uk_council_tax_collection_evidence"]`; it
    stays in the run directory until workstream 10's pass.
 4. **Register the gate.** Bind `council_tax_collection_gate` in
@@ -189,7 +253,7 @@ The following steps remain for build integration.
    merged 30 November 2026). The dense line's localise stage applies each
    household's own band and its assigned authority's Band D, and the national
    H5 now carries each household's authority as `la_code_oa`. What stays
-   provisional: the thresholds (step 5), Scotland's year and its carry, the
+   provisional: the thresholds (step 5), what each carry assumes (above), the
    timing of Scotland's income measure, and what the dwelling shares mean for
    D8.
 
@@ -209,3 +273,15 @@ the run directory. Fixed examples cover the review's Scotland case (2024-25
 totals, 2026-27 bills) and a second homes authority. Unit tests cover the
 measures, the dwelling counts, code changes, the gate and all three file
 types for both loaders.
+
+`tests/engine_free/uk/test_uk_council_tax_year_carries.py` tests the
+carries on synthetic Band D and base facts. Hypothesis checks that each
+factor is the change in Band D times the base, and that the check compares
+each carried total at it. It also checks that carries chain through a
+middle year and reverse, and that a factor moves with its own years' Band D
+and base only, and that the builder carries only measures with no rows for
+the bills' year, from the nearest year. Fixed examples cover the review's
+case (2026-27
+bills, Scotland published for 2024-25) with decoy counts, Barnsley's two
+codes, a merger, restated figures, the refusals and the three file forms.
+A feed-gated test carries every measure in the pinned feed to 2026-27.
