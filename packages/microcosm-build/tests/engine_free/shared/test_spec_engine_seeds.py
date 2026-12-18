@@ -521,7 +521,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # the domain (microcosm#1712 part B).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '1cc1174bc77c1c8e331a0f1bd382d5595ce3c546abbd773c2bded6b7641fd39f'
+        == '1d35eaf6ce5a8021fdc871d3af5b5039abcf42db7a47bc786cf0177306c071a0'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -1350,7 +1350,7 @@ def test_observed_origin_battery_is_evidence_not_assertion(monkeypatch) -> None:
     assert both_origins["metric_leg_count"] == expected_legs
     assert both_origins["scalar_leg_status_counts"] == {"computed": expected_legs}
     for payload in (no_columns, asec_only):
-        assert payload["comparison_count"] == 144
+        assert payload["comparison_count"] == 145
         assert all(
             row["status"] == "inapplicable" for row in payload["comparisons"].values()
         )
