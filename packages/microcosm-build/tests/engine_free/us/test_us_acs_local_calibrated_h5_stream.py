@@ -1373,11 +1373,13 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # Frames are built without copying every table (2.2 · 5).
 
-#: Digests of the fixture's frames and files, measured before the release
-#: tool stopped copying every table: ``frame_contents_sha256`` of the
-#: projection that drops the formula-owned columns, of the lean checkpoint
-#: load and of the staging frame the calibrated write loads, and
-#: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
+#: Digests of the fixture's frames and files: ``frame_contents_sha256`` of
+#: the projection that drops the formula-owned columns, of the lean
+#: checkpoint load and of the staging frame the calibrated write loads, and
+#: ``h5_datasets_sha256`` of the calibrated H5 it writes. They were first
+#: measured before the release tool stopped copying every table, then
+#: re-measured on the current tool when microcosm#2173 added the two pension
+#: columns to the fixture, so they now pin the current output. The fixture's
 #: floats and calibrated weights are rounded with
 #: ``platform_independent_floats``, so the digests hold on macOS and Linux.
 _PROJECTED_SHA256 = "395950376457a9b9ad7b0a89330cbd3a4355e0c8aa5aca3d9ad240b868e58c02"
