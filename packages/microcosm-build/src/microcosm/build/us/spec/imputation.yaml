@@ -434,6 +434,16 @@ transfer_execution:
       final_domain_violations: refuse
       final_clone_disagreement: refuse
       sha256: 3290b2dde9a077d1c42834b22e8b7c383afbd00748012fbea52ccf803a356f3a
+    taxable_federal_pension_income:
+      enabled: false
+      target: taxable_federal_pension_income
+      parent: taxable_public_pension_income
+      encoding: federal_dollars_divided_by_public_dollars
+      donor_filter: observed_pair_with_positive_public_dollars
+      zero_public_recipient: zero_without_draw
+      positive_public_recipient: drawn_share_times_resolved_public_dollars
+      invalid_pairs: refuse
+      sha256: 5026f90b4a53eb2bd904495921b22fd8de607c6d38453b9681d6aa1e90287ec1
   predictor_bindings:
     person_required: acs_person_required
     person_optional:

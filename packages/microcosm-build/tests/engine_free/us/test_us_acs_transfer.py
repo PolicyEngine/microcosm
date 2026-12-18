@@ -4210,13 +4210,17 @@ def test_acs_contract_binds_federal_share_only_when_requested(monkeypatch) -> No
     federal = "taxable_federal_pension_income"
     identity = acs_transfer_module.acs_transfer_execution_contract_identity
     baseline = identity(targets=("qualified_dividend_income",))
-    assert federal not in baseline["structural_target_policies"]
+    assert baseline["structural_target_policies"][federal]["enabled"] is False
     requested = identity(targets=(public,))
     assert requested == identity(targets=(public, federal))
     assert requested == identity(targets=(federal,))
-    assert federal not in identity()["structural_target_policies"]
+    assert identity()["structural_target_policies"][federal]["enabled"] is False
     assert requested["sha256"] != baseline["sha256"]
-    assert requested["structural_target_policies"][federal] == {
+    policy = dict(requested["structural_target_policies"][federal])
+    assert len(policy.pop("sha256")) == 64
+    assert policy == {
+        "enabled": True,
+        "target": federal,
         "parent": public,
         "encoding": "federal_dollars_divided_by_public_dollars",
         "donor_filter": "observed_pair_with_positive_public_dollars",

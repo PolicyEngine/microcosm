@@ -232,6 +232,30 @@ def _pregnancy_structural_policy_identity(*, enabled: bool) -> dict[str, object]
     return payload
 
 
+
+def _federal_pension_structural_policy_identity(*, enabled: bool) -> dict[str, object]:
+    """Return the federal pension share policy, bound like the pregnancy policy."""
+
+    payload: dict[str, object] = {
+        "enabled": enabled,
+        "target": _FEDERAL_PENSION,
+        "parent": _PUBLIC_PENSION,
+        "encoding": "federal_dollars_divided_by_public_dollars",
+        "donor_filter": "observed_pair_with_positive_public_dollars",
+        "zero_public_recipient": "zero_without_draw",
+        "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
+        "invalid_pairs": "refuse",
+    }
+    payload["sha256"] = hashlib.sha256(
+        json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    return payload
+
 _IMMIGRATION_STATUS_TARGETS = (
     "ssn_card_type",
     "immigration_status_str",
@@ -503,7 +527,12 @@ def acs_transfer_execution_contract_identity(
         "structural_target_policies": {
             _PREGNANCY_TARGET: _pregnancy_structural_policy_identity(
                 enabled=_PREGNANCY_TARGET in requested_targets,
-            )
+            ),
+            # A public pension request always draws the federal companion,
+            # even when the caller names only the parent.
+            _FEDERAL_PENSION: _federal_pension_structural_policy_identity(
+                enabled=bool(requested_targets & {_PUBLIC_PENSION, _FEDERAL_PENSION}),
+            ),
         },
         "post_transfer_structure": {
             "schedule_d_capital_gain_distributions": {
@@ -552,19 +581,6 @@ def acs_transfer_execution_contract_identity(
             },
         },
     }
-    # A public pension request always draws the federal companion, even when
-    # the caller names only the parent. The empty default plan stays unchanged.
-    if requested_targets & {_PUBLIC_PENSION, _FEDERAL_PENSION}:
-        policies = payload["structural_target_policies"]
-        assert isinstance(policies, dict)
-        policies[_FEDERAL_PENSION] = {
-            "parent": _PUBLIC_PENSION,
-            "encoding": "federal_dollars_divided_by_public_dollars",
-            "donor_filter": "observed_pair_with_positive_public_dollars",
-            "zero_public_recipient": "zero_without_draw",
-            "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
-            "invalid_pairs": "refuse",
-        }
     if extensions:
         # Opt-in only: an empty extension list must not change the payload.
         payload["person_predictor_extensions"] = [
