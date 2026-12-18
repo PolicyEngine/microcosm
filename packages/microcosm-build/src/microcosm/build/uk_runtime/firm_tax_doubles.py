@@ -1,7 +1,9 @@
-"""Rule doubles for the seven UK firm taxes (policyengine-uk 32c8e0a37, period 2024).
+"""Rule doubles for the seven UK firm taxes (policyengine-uk 14babd3d8, period 2024).
 
-Tier 2 step T2. Pure numpy copies of policyengine-uk's firm tax formulas at
-commit 32c8e0a37 (PR PolicyEngine/policyengine-uk#2940), for period 2024
+Tier 2 step T2, re-pinned in step N0. Pure numpy copies of policyengine-uk's
+firm tax formulas at commit 14babd3d8 (branch firm-pillar-two, the top of the
+draft firm stack, PRs PolicyEngine/policyengine-uk#2940 and #3042-#3091;
+unmerged, so the pin is repeated when the stack merges), for period 2024
 (tax year 2024-25): VAT, employer Class 1 NIC with the Employment Allowance,
 the apprenticeship levy, business rates in England, corporation tax with the
 R&D expenditure credit, and the bank surcharge. They read the exported firm
@@ -24,8 +26,18 @@ A table that sets an input the doubles do not model (any row different from
 policyengine-uk's default) is refused with a ``ValueError`` naming the
 column. So is a head count above int32 range (2**31 - 1), which policyengine-uk
 cannot store. Head-count products are float64, as in policyengine-uk
-32c8e0a37, which casts head counts to float before multiplying by the
+(from 32c8e0a37), which casts head counts to float before multiplying by the
 threshold.
+
+Step N0 (17 December 2026) follows two rule changes between 32c8e0a37 and
+14babd3d8. The VAT partial exemption de minimis tests (SI 1995/2518 regs 106
+and 105A) apply by default, and ``firm_applies_partial_exemption_de_minimis``
+is a modelled input; reg 106ZA is not modelled, as in policyengine-uk. The
+previous year's secondary Class 1 liabilities, which the Employment Allowance
+limit reads, are estimated from this year's payroll at the previous year's
+rate and threshold (policyengine-uk's C10). Inputs added to policyengine-uk
+after 32c8e0a37 that reach a doubled output are refused unless at their
+default.
 
 Parity with policyengine-uk is shown by the committed fixture
 ``tests/fixtures/uk/firm_tax_parity_2024`` (synthetic rows evaluated by
@@ -45,19 +57,20 @@ F = np.float32
 D = np.float64
 I = np.int32  # noqa: E741 - int32, policyengine-uk's int dtype
 
-UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT = "32c8e0a37"
+UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT = "14babd3d8"
 UK_FIRM_TAX_DOUBLES_PERIOD = 2024
 #: sha256 of the parity fixture's inputs (``tests/fixtures/uk/firm_tax_parity_2024``),
 #: frozen before any policyengine-uk output existed (re-frozen on 8 December with
-#: three rows above int32 head-count range); the doubles equal policyengine-uk
-#: on its rows.
+#: three rows above int32 head-count range, and on 17 December, step N0, with
+#: the de minimis column and the de minimis and prior-year edge rows); the
+#: doubles equal policyengine-uk on its rows.
 UK_FIRM_TAX_DOUBLES_PARITY_INPUTS_SHA256 = (
-    "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09"
+    "f9a62b60dcc571f40f0ffaf645810a9cb5be1cb86a640031628962e1ceec744e"
 )
-#: sha256 of the policyengine-uk outputs on those rows (hand-off H1, pe-uk
-#: 32c8e0a37, policyengine-core 3.34.9, numpy 2.5.4).
+#: sha256 of the policyengine-uk outputs on those rows (pe-uk 14babd3d8,
+#: policyengine-core 3.43.0, numpy 2.5.4).
 UK_FIRM_TAX_DOUBLES_PARITY_OUTPUTS_SHA256 = (
-    "bd48be5149f14d73eaf3d8f67014c4ea8d9a29e704aa320936904876ccd30880"
+    "4de29405c677f71bbcce1c33f0928368298fea1d455616217afc57beee7914bd"
 )
 
 # --- parameters at period 2024, as the formulas receive them (Python scalars) ---
@@ -66,11 +79,22 @@ VAT_REGISTRATION_THRESHOLD = 90_000  # registration.threshold
 VAT_STANDARD_RATE = 0.2  # standard_rate
 VAT_REDUCED_RATE = 0.05  # reduced_rate
 VAT_ROUNDING_THRESHOLD = 400_000  # partial_exemption.rounding_threshold (monthly)
+# partial_exemption.de_minimis (reg 106) and its simplified test (reg 105A)
+VAT_DE_MINIMIS_MONTHLY_LIMIT = 625  # monthly_limit
+VAT_DE_MINIMIS_INPUT_TAX_SHARE = 0.5  # input_tax_share
+VAT_DE_MINIMIS_SIMPLIFIED_IN_EFFECT = True  # simplified.in_effect (from 1 April 2010)
+VAT_DE_MINIMIS_SIMPLIFIED_MONTHLY_LIMIT = 625  # simplified.monthly_limit
+VAT_DE_MINIMIS_SIMPLIFIED_EXEMPT_SUPPLIES_SHARE = 0.5  # simplified share
 MONTHS_IN_YEAR = 12  # policyengine_core.commons.formulas
 WEEKS_IN_YEAR = 52
 # gov.hmrc.national_insurance
 NIC_SECONDARY_THRESHOLD_WEEKLY = 175  # class_1.employer_scale.components[1].threshold
 NIC_SECONDARY_RATE = 0.138  # class_1.employer_scale.components[1].rate
+# The same two at the previous year (period 2023, as
+# firm_prior_year_secondary_class_1_liabilities reads them with
+# parameters(period.last_year)).
+NIC_PREVIOUS_YEAR_SECONDARY_THRESHOLD_WEEKLY = 175
+NIC_PREVIOUS_YEAR_SECONDARY_RATE = 0.138
 EA_AMOUNT = 5_000  # employment_allowance.amount
 EA_PRIOR_YEAR_LIMIT = 100_000  # employment_allowance.prior_year_liabilities_limit
 EA_EXCLUDES_SINGLE_DIRECTOR = (
@@ -118,10 +142,29 @@ UK_FIRM_TAX_DOUBLES_PARAMETERS: Mapping[str, object] = MappingProxyType(
         "vat.standard_rate": VAT_STANDARD_RATE,
         "vat.reduced_rate": VAT_REDUCED_RATE,
         "vat.partial_exemption.rounding_threshold": VAT_ROUNDING_THRESHOLD,
+        "vat.partial_exemption.de_minimis.monthly_limit": VAT_DE_MINIMIS_MONTHLY_LIMIT,
+        "vat.partial_exemption.de_minimis.input_tax_share": (
+            VAT_DE_MINIMIS_INPUT_TAX_SHARE
+        ),
+        "vat.partial_exemption.de_minimis.simplified.in_effect": (
+            VAT_DE_MINIMIS_SIMPLIFIED_IN_EFFECT
+        ),
+        "vat.partial_exemption.de_minimis.simplified.monthly_limit": (
+            VAT_DE_MINIMIS_SIMPLIFIED_MONTHLY_LIMIT
+        ),
+        "vat.partial_exemption.de_minimis.simplified.exempt_supplies_share": (
+            VAT_DE_MINIMIS_SIMPLIFIED_EXEMPT_SUPPLIES_SHARE
+        ),
         "national_insurance.class_1.employer_scale.components[1].threshold": (
             NIC_SECONDARY_THRESHOLD_WEEKLY
         ),
         "national_insurance.class_1.employer_scale.components[1].rate": NIC_SECONDARY_RATE,
+        "previous_year.national_insurance.class_1.employer_scale.components[1].threshold": (
+            NIC_PREVIOUS_YEAR_SECONDARY_THRESHOLD_WEEKLY
+        ),
+        "previous_year.national_insurance.class_1.employer_scale.components[1].rate": (
+            NIC_PREVIOUS_YEAR_SECONDARY_RATE
+        ),
         "national_insurance.employment_allowance.amount": EA_AMOUNT,
         "national_insurance.employment_allowance.prior_year_liabilities_limit": (
             EA_PRIOR_YEAR_LIMIT
@@ -192,19 +235,31 @@ _BOOL_INPUTS = {
     "firm_is_sme": False,
     "firm_is_bank": False,
     "firm_vat_voluntarily_registered": False,
+    # Step N0: modelled (regs 106 and 105A), on by default as in policyengine-uk.
+    "firm_applies_partial_exemption_de_minimis": True,
 }
 _ENUM_INPUTS = {"firm_legal_form": "COMPANY", "firm_region": "LONDON"}
 
 #: Inputs the doubles do not model, by tax, with policyengine-uk's default. A
-#: table whose column differs from the default on any row is refused.
+#: table whose column differs from the default on any row is refused. The
+#: inputs added to policyengine-uk after 32c8e0a37 (step N0) are listed with
+#: the outputs they reach at 14babd3d8.
 UK_FIRM_TAX_DOUBLES_NOT_MODELLED: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "vat": (
             "firm_uses_flat_rate_scheme",
             "firm_is_limited_cost_trader",
-            "firm_applies_partial_exemption_de_minimis",
             "firm_input_vat_attributable_to_taxable_supplies",
             "firm_input_vat_attributable_to_exempt_supplies",
+            # Flat rate scheme (step N0): firm_vat and its liability if
+            # registered.
+            "firm_excluded_from_flat_rate_scheme",
+            "firm_flat_rate_capital_goods_input_vat",
+            "firm_flat_rate_category",
+            "firm_flat_rate_first_year_share",
+            "firm_flat_rate_relevant_goods_expenditure",
+            "firm_flat_rate_relevant_goods_supplied",
+            "firm_flat_rate_scheme_continuing_member",
         ),
         "nic_and_levy": (
             "firm_zero_rated_class_1_earnings",
@@ -214,6 +269,13 @@ UK_FIRM_TAX_DOUBLES_NOT_MODELLED: Mapping[str, tuple[str, ...]] = MappingProxyTy
             "firm_off_payroll_deemed_payments",
             "firm_off_payroll_deemed_workers",
             "firm_apprenticeship_levy_allowance_share",
+            # Special tax sites (step N0): employer NI before the allowance,
+            # the prior-year liabilities and so the Employment Allowance.
+            # firm_special_tax_site also reaches business rates and
+            # corporation tax.
+            "firm_special_tax_site",
+            "firm_special_tax_site_employees",
+            "firm_special_tax_site_paybill",
         ),
         "rates": (
             "firm_property_occupied",
@@ -225,6 +287,22 @@ UK_FIRM_TAX_DOUBLES_NOT_MODELLED: Mapping[str, tuple[str, ...]] = MappingProxyTy
             "firm_is_wales_retail_property",
             "firm_is_wales_higher_multiplier_excluded",
             "firm_northern_ireland_district",
+            # Step N0. Several properties: the multiplier, gross rates and
+            # every relief.
+            "firm_largest_property_rateable_value",
+            "firm_second_largest_property_rateable_value",
+            "firm_n_local_authorities",
+            "firm_rates_on_scottish_island",
+            "firm_rates_relief_property_class",
+            # Transitional relief: the reliefs and net rates.
+            "firm_rateable_value_march_2023",
+            "firm_rateable_value_march_2026",
+            # The retail, hospitality and leisure relief cap.
+            "firm_retail_hospitality_leisure_cap_share",
+            # Film studio and special tax site reliefs: the reliefs and net
+            # rates.
+            "firm_is_film_studio",
+            "firm_special_tax_site_rates_relief_share",
         ),
         "ct_and_surcharge": (
             "firm_aia_share",
@@ -253,14 +331,55 @@ UK_FIRM_TAX_DOUBLES_NOT_MODELLED: Mapping[str, tuple[str, ...]] = MappingProxyTy
             "firm_rdec_paye_nic_cap_supplied",
             "firm_bank_surcharge_allowance_share",
             "firm_deductions_allowance_share",
+            # Step N0. Each reaches taxable profit and so corporation tax,
+            # marginal relief, the R&D credit and its excess, and the bank
+            # surcharge: capital allowances and special tax sites ...
+            "firm_aia_transition_restricted_share",
+            "firm_main_rate_first_year_allowance_share_from_1_january",
+            "firm_sba_first_year_use_share",
+            "firm_sba_special_tax_site_cost_brought_forward",
+            "firm_sba_special_tax_site_share",
+            "firm_special_tax_site_special_rate_share",
+            # ... R&D intensity and the ring fence R&D rate ...
+            "firm_connected_companies_rd_expenditure",
+            "firm_connected_companies_total_relevant_expenditure",
+            "firm_rd_in_ring_fence_trade",
+            # ... creative industry reliefs ...
+            "firm_creative_core_expenditure",
+            "firm_creative_relief_type",
+            "firm_creative_uk_core_expenditure",
+            "firm_creative_uk_vfx_expenditure",
+            # ... and ring fence profits.
+            "firm_ring_fence_activated_allowance_brought_forward",
+            "firm_ring_fence_financing_costs",
+            "firm_ring_fence_investment_expenditure",
+            "firm_ring_fence_profits",
+            "firm_ring_fence_profits_supplied",
+            "firm_ring_fence_relevant_income",
+            "firm_ring_fence_unactivated_allowance_brought_forward",
         ),
     }
 )
+#: policyengine-uk's default where it is not 0 (enum members by name). From
+#: the input snapshot ``tests/fixtures/uk/policyengine_uk_firm_inputs.json``.
 _NOT_MODELLED_DEFAULTS: Mapping[str, object] = MappingProxyType(
     {
         "firm_uses_flat_rate_scheme": False,
         "firm_is_limited_cost_trader": False,
-        "firm_applies_partial_exemption_de_minimis": False,
+        "firm_excluded_from_flat_rate_scheme": False,
+        "firm_flat_rate_category": "UNSET",
+        "firm_flat_rate_relevant_goods_supplied": False,
+        "firm_flat_rate_scheme_continuing_member": False,
+        "firm_special_tax_site": "NONE",
+        "firm_n_local_authorities": 1,
+        "firm_rates_on_scottish_island": False,
+        "firm_rates_relief_property_class": "NONE",
+        "firm_retail_hospitality_leisure_cap_share": 1.0,
+        "firm_is_film_studio": False,
+        "firm_sba_first_year_use_share": 1.0,
+        "firm_rd_in_ring_fence_trade": False,
+        "firm_creative_relief_type": "NONE",
+        "firm_ring_fence_profits_supplied": False,
         "firm_property_occupied": True,
         "firm_n_properties": 1,
         "firm_northern_ireland_district": "UNKNOWN",
@@ -421,10 +540,57 @@ def _vat(x: dict) -> dict[str, np.ndarray]:
     rounded = np.ceil(share * scale - D(1e-6)) / scale
     recovery_share = (np.clip(rounded, D(0), D(1)) + D(0.0)).astype(F)
 
-    # firm_recoverable_input_vat (standard method; de minimis is refused).
-    recoverable = np.add(
+    # firm_recoverable_input_vat: the standard method (float32) ...
+    standard_method = np.add(
         taxable_direct, np.multiply(residual, recovery_share, dtype=F), dtype=F
     )
+    # ... unless a de minimis test is met over the year (14babd3d8). Where the
+    # stored share is that of a six-decimal one, that one is used; the tests
+    # compare to the penny in double precision. float64 in pe-uk.
+    six = np.round(recovery_share.astype(D), 6)
+    exact = np.where(six.astype(F) == recovery_share, six, recovery_share.astype(D))
+    exempt_input = np.round(
+        np.add(
+            exempt_direct.astype(D),
+            np.multiply(residual.astype(D), np.subtract(D(1), exact), dtype=D),
+            dtype=D,
+        ),
+        2,
+    )
+    input_tax_limit = np.round(
+        np.multiply(D(VAT_DE_MINIMIS_INPUT_TAX_SHARE), input_vat.astype(D), dtype=D), 2
+    )
+    original_test = (
+        exempt_input <= D(VAT_DE_MINIMIS_MONTHLY_LIMIT * MONTHS_IN_YEAR)
+    ) & (exempt_input <= input_tax_limit)
+    if VAT_DE_MINIMIS_SIMPLIFIED_IN_EFFECT:
+        # Reg 105A. On the inputs the doubles accept (no supplied recovery
+        # share or direct attribution) it is implied by reg 106, since the
+        # share comes from the supplies and is rounded up; it is kept so the
+        # doubles follow policyengine-uk when those inputs are accepted.
+        # firm_vat_taxable_turnover + exempt supplies: float32.
+        all_supplies = np.add(taxable, exempt, dtype=F)
+        not_taxable = np.round(
+            np.subtract(input_vat.astype(D), taxable_direct.astype(D), dtype=D), 2
+        )
+        simplified_test = (
+            not_taxable <= D(VAT_DE_MINIMIS_SIMPLIFIED_MONTHLY_LIMIT * MONTHS_IN_YEAR)
+        ) & (
+            exempt
+            <= np.multiply(
+                F(VAT_DE_MINIMIS_SIMPLIFIED_EXEMPT_SUPPLIES_SHARE),
+                all_supplies,
+                dtype=F,
+            )
+        )
+    else:
+        simplified_test = np.zeros(input_vat.shape, dtype=bool)
+    de_minimis = (
+        x["firm_applies_partial_exemption_de_minimis"]
+        & (input_vat > F(0))
+        & (original_test | simplified_test)
+    )
+    recoverable = np.where(de_minimis, input_vat, standard_method).astype(F)
     # firm_vat_normal_liability: adds output, subtracts recoverable.
     normal = np.subtract(output, recoverable, dtype=F)
     liability = normal  # the flat rate scheme is refused
@@ -443,18 +609,12 @@ def _vat(x: dict) -> dict[str, np.ndarray]:
 # --- employer NIC, Employment Allowance, apprenticeship levy ---------------------------
 
 
-def _labour(x: dict) -> dict[str, np.ndarray]:
-    paybill = x["firm_paybill"]
-    employees = x["firm_employees"]
-    zeros = np.zeros_like(paybill, dtype=F)
-    # firm_minimum_wage_cost is 0 with the low-paid inputs at their defaults,
-    # so firm_paybill_after_minimum_wage (adds) is paybill + 0 in float32.
-    paybill_after = np.add(paybill, zeros, dtype=F)
-
-    # firm_class_1_earnings_above_secondary_threshold (32c8e0a37): head counts
-    # are cast to float64 before anything multiplies them by the threshold.
-    threshold = NIC_SECONDARY_THRESHOLD_WEEKLY * WEEKS_IN_YEAR  # Python int 9,100
-    heads = employees.astype(D)  # float64 in pe-uk
+def _earnings_above_secondary_threshold(
+    x: dict, paybill: np.ndarray, threshold: int
+) -> np.ndarray:
+    """policyengine-uk's ``earnings_above_secondary_threshold`` before it is
+    stored: float64 throughout (head counts cast first)."""
+    heads = x["firm_employees"].astype(D)  # float64 in pe-uk
     below_n = np.minimum(
         np.maximum(x["firm_employees_below_secondary_threshold"].astype(D), D(0)),
         heads,
@@ -463,19 +623,35 @@ def _labour(x: dict) -> dict[str, np.ndarray]:
     # float64 in pe-uk: the float32 paybills meet float64 head terms.
     paybill_below = np.minimum(
         np.maximum(x["firm_paybill_below_secondary_threshold"], F(0)).astype(D),
-        np.minimum(paybill_after.astype(D), below_cap),
+        np.minimum(paybill.astype(D), below_cap),
     )
     head_term = np.multiply(
         np.subtract(heads, below_n, dtype=D), D(threshold), dtype=D
     )  # float64 in pe-uk
-    above = np.maximum(
+    return np.maximum(
         np.subtract(
-            np.subtract(paybill_after.astype(D), paybill_below, dtype=D),
+            np.subtract(paybill.astype(D), paybill_below, dtype=D),
             head_term,
             dtype=D,
         ),
         D(0),
-    ).astype(F)  # float64 in pe-uk, then stored
+    )
+
+
+def _labour(x: dict) -> dict[str, np.ndarray]:
+    paybill = x["firm_paybill"]
+    zeros = np.zeros_like(paybill, dtype=F)
+    # firm_minimum_wage_cost is 0 with the low-paid inputs at their defaults,
+    # so firm_paybill_after_minimum_wage (adds) is paybill + 0 in float32.
+    paybill_after = np.add(paybill, zeros, dtype=F)
+
+    # firm_class_1_earnings_above_secondary_threshold (from 32c8e0a37): head
+    # counts are cast to float64 before anything multiplies them by the
+    # threshold.
+    threshold = NIC_SECONDARY_THRESHOLD_WEEKLY * WEEKS_IN_YEAR  # Python int 9,100
+    above = _earnings_above_secondary_threshold(x, paybill_after, threshold).astype(
+        F
+    )  # float64 in pe-uk, then stored
 
     # firm_employer_ni_before_allowance: rate * max_(above - zero_rated, 0).
     before = np.multiply(
@@ -483,7 +659,21 @@ def _labour(x: dict) -> dict[str, np.ndarray]:
         np.maximum(np.subtract(above, zeros, dtype=F), F(0)),
         dtype=F,
     )
-    prior_year = before  # firm_prior_year_secondary_class_1_liabilities
+    # firm_prior_year_secondary_class_1_liabilities (14babd3d8, C10): no
+    # earlier year is supplied, so it is this year's payroll (paybill plus the
+    # minimum wage cost, 0 with the low-paid inputs at their defaults) at the
+    # previous year's threshold and rate. The earnings are not stored on the
+    # way, so the whole estimate is float64 in pe-uk until it is stored.
+    # Zero-rated and special tax site earnings are 0 (refused otherwise).
+    previous_threshold = NIC_PREVIOUS_YEAR_SECONDARY_THRESHOLD_WEEKLY * WEEKS_IN_YEAR
+    estimated = _earnings_above_secondary_threshold(
+        x, paybill_after, previous_threshold
+    )
+    prior_year = np.multiply(
+        D(NIC_PREVIOUS_YEAR_SECONDARY_RATE),
+        np.maximum(np.subtract(estimated, D(0), dtype=D), D(0)),
+        dtype=D,
+    ).astype(F)
 
     excluded_public = x["firm_is_public_body"] & ~x["firm_is_charity"]
     excluded_single = x["firm_is_single_director_company"] & EA_EXCLUDES_SINGLE_DIRECTOR
@@ -631,8 +821,12 @@ def _corporation_tax(x: dict) -> dict[str, np.ndarray]:
     # intensive and none claims SME relief after April 2024.
     claims_sme = np.zeros_like(company)
     # firm_rd_expenditure_credit: where(company & ~claims, rate * R&D, 0).
+    # From 14babd3d8 the rate is where(firm_rd_in_ring_fence_trade, ring fence
+    # rate, rate), a float64 array (the ring fence trade is refused), so the
+    # product is float64 in pe-uk until it is stored.
+    rate_array = np.full(rd.shape, D(RDEC_RATE))
     credit = np.where(
-        company & ~claims_sme, np.multiply(F(RDEC_RATE), rd, dtype=F), F(0)
+        company & ~claims_sme, np.multiply(rate_array, rd.astype(D), dtype=D), D(0)
     ).astype(F)
 
     # firm_profits_before_patent_box: add(profit, credit, non-trading (0))
@@ -700,9 +894,13 @@ def _corporation_tax(x: dict) -> dict[str, np.ndarray]:
     # firm_rdec_excess_payable: float32 up to step 1; rate and
     # credit * (1 - rate) are float64 in pe-uk; the PAYE/NIC cap is refused.
     after_step_1 = np.maximum(np.subtract(credit, before_credits, dtype=F), F(0))
+    # 14babd3d8: profits outside the ring fence (all of them, the ring fence
+    # inputs being refused) less the credit; augmented profits ex credit are
+    # added up from it, ring fence profits (0) and exempt distributions (0),
+    # not taken off the total.
     taxable_ex_credit = np.maximum(np.subtract(taxable, credit, dtype=F), F(0))
-    augmented_ex_credit = np.subtract(
-        augmented, np.subtract(taxable, taxable_ex_credit, dtype=F), dtype=F
+    augmented_ex_credit = np.add(
+        np.add(taxable_ex_credit, zeros, dtype=F), zeros, dtype=F
     )
     main_rate_profits = (taxable_ex_credit > F(0)) & (augmented_ex_credit > lower)
     rate = np.where(main_rate_profits, D(CT_MAIN_RATE), D(CT_SMALL_PROFITS_RATE))

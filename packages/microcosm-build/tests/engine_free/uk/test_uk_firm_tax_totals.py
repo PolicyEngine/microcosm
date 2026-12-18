@@ -57,9 +57,43 @@ TAX_TOTALS = FIXTURES / "firm_tax_totals_2024_25"
 PARITY = FIXTURES / "firm_tax_parity_2024"
 KEY = "uk_firm_tax_totals"
 #: Frozen before any policyengine-uk output existed; re-frozen with three rows
-#: appended for pe-uk 32c8e0a37 (notes, 8 December).
+#: appended for pe-uk 32c8e0a37 (notes, 8 December); re-frozen for pe-uk
+#: 14babd3d8 (step N0, 17 December) with the de minimis column and 14 edge
+#: rows appended, its sha256 recorded before policyengine-uk evaluated them;
+#: re-frozen the same day with 6 R&D credit rounding rows appended (Fable's
+#: second N0 ruling), again recorded before evaluation.
 PARITY_INPUTS_SHA256 = (
-    "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09"
+    "f9a62b60dcc571f40f0ffaf645810a9cb5be1cb86a640031628962e1ceec744e"
+)
+#: The R&D credit rows appended in step N0, and which of them pe-uk
+#: 14babd3d8's float64 credit moves off the float32 product (all but the
+#: control and the non-company row).
+N0_CREDIT_ROWS = (
+    "rd_credit_ct_moves",
+    "rd_credit_mr_moves",
+    "rd_credit_excess_moves",
+    "rd_credit_augmented_band",
+    "rd_credit_non_company",
+    "rd_credit_control",
+)
+N0_CREDIT_ROWS_THAT_MOVE = N0_CREDIT_ROWS[:4]
+#: The rows appended in step N0, which must be bit-equal (the prior-year rows
+#: are ulp rows by the writer's kink rule, so they are checked here).
+N0_EDGE_ROWS = (
+    "dm_monthly_limit_exact",
+    "dm_monthly_limit_plus_penny",
+    "dm_monthly_limit_exact_90",
+    "dm_half_exact",
+    "dm_half_pass",
+    "dm_flag_false",
+    "dm_half_fail",
+    "dm_simplified_exact",
+    "dm_input_zero",
+    "dm_input_negative",
+    "prior_year_below_100000",
+    "prior_year_at_100000",
+    "prior_year_above_100000",
+    "prior_year_differs_from_this_year",
 )
 PARITY_META = ("row_id", "family", "role", "edge", "note")
 #: The doubles' multiplier is England's; pe-uk's on these rows is the
@@ -236,8 +270,8 @@ def test_the_doubles_refuse_inputs_they_do_not_model() -> None:
         uk_firm_tax_doubles(
             pd.DataFrame({"firm_region": ["WALES"], "firm_rateable_value": [10.0]})
         )
-    # pe-uk 32c8e0a37 multiplies head counts in float64, so the only bound is
-    # int32 storage itself.
+    # pe-uk (from 32c8e0a37) multiplies head counts in float64, so the only
+    # bound is int32 storage itself.
     bound = UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES
     assert bound == 2**31 - 1
     uk_firm_tax_doubles(pd.DataFrame({"firm_employees": [235_988]}))
@@ -254,6 +288,32 @@ def test_the_doubles_refuse_inputs_they_do_not_model() -> None:
         )
     with pytest.raises(ValueError, match="sets computed variables"):
         uk_firm_tax_doubles(pd.DataFrame({"corporation_tax": [1.0]}))
+    # Step N0: inputs added after 32c8e0a37 are refused off their default and
+    # pass at it, including defaults other than 0; the de minimis flag is
+    # modelled, so False passes.
+    for column, value in (
+        ("firm_special_tax_site_paybill", 1_000.0),
+        ("firm_special_tax_site", "ENGLAND_FREEPORT"),
+        ("firm_n_local_authorities", 2),
+        ("firm_sba_first_year_use_share", 0.5),
+        ("firm_ring_fence_profits", 1_000.0),
+        ("firm_flat_rate_category", "CATERING"),
+    ):
+        with pytest.raises(ValueError, match=rf"do not model {column} "):
+            uk_firm_tax_doubles(pd.DataFrame({column: [value]}))
+    check_uk_firm_tax_doubles_inputs(
+        pd.DataFrame(
+            {
+                "firm_n_local_authorities": [1],
+                "firm_sba_first_year_use_share": [1.0],
+                "firm_retail_hospitality_leisure_cap_share": [1.0],
+                "firm_special_tax_site": ["NONE"],
+                "firm_creative_relief_type": ["NONE"],
+                "firm_flat_rate_category": ["UNSET"],
+                "firm_applies_partial_exemption_de_minimis": [False],
+            }
+        )
+    )
 
 
 def test_nothing_else_moves(pair) -> None:
@@ -321,7 +381,7 @@ def test_the_record_adds_up(pair) -> None:
         "check",
         "none",
     )
-    assert record["rules"]["policyengine_uk_commit"] == "32c8e0a37"
+    assert record["rules"]["policyengine_uk_commit"] == "14babd3d8"
     assert record["rules"]["period"] == 2024
     assert record["rules"]["parity_inputs_sha256"] == PARITY_INPUTS_SHA256
     assert record["rules"]["parity_outputs_sha256"] == sha256_file(
@@ -459,7 +519,8 @@ def test_labour_kinks_by_hand() -> None:
         out["firm_class_1_earnings_above_secondary_threshold"],
         (50_000 - 9_100) - 2 * 9_100,
     )
-    # Head counts above int32 range for heads x 9,100 (float64 in pe-uk 32c8e0a37).
+    # Head counts above int32 range for heads x 9,100 (float64 in pe-uk from
+    # 32c8e0a37).
     out = _row(firm_employees=235_988, firm_paybill=8_000_000_000.0)
     above = 8_000_000_000 - 235_988 * 9_100
     assert _within(out["firm_class_1_earnings_above_secondary_threshold"], above)
@@ -576,12 +637,15 @@ def test_vat_kinks_by_hand() -> None:
         firm_standard_rated_supplies=50_000.0, firm_vat_voluntarily_registered=True
     )
     assert _within(out["firm_vat"], 10_000.0)
-    # Recovery share rounded up to a whole percent ...
+    # Recovery share rounded up to a whole percent (the de minimis tests,
+    # which this firm meets, switched off: pe-uk 14babd3d8 applies them by
+    # default) ...
     out = _row(
         firm_standard_rated_supplies=61_234.0,
         firm_exempt_supplies=38_766.0,
         firm_input_vat=10_000.0,
         firm_vat_voluntarily_registered=True,
+        firm_applies_partial_exemption_de_minimis=False,
     )
     assert _within(out["firm_partial_exemption_recovery_share"], 0.62, share=True)
     assert _within(out["firm_vat"], 0.2 * 61_234 - 0.62 * 10_000)
@@ -612,6 +676,47 @@ def test_vat_kinks_by_hand() -> None:
     out = _row(firm_input_vat=1_000.0, firm_vat_voluntarily_registered=True)
     assert _within(out["firm_partial_exemption_recovery_share"], 1.0, share=True)
     assert _within(out["firm_vat"], -1_000.0)
+
+
+def test_vat_de_minimis_by_hand() -> None:
+    # Step N0 (pe-uk 14babd3d8): regs 106 and 105A over the year, inclusive.
+    def recoverable(**inputs):
+        return _row(firm_vat_voluntarily_registered=True, **inputs)[
+            "firm_recoverable_input_vat"
+        ]
+
+    # 84% share: exempt input VAT 16% x 46,875 = 7,500 passes reg 106 ...
+    split = {
+        "firm_standard_rated_supplies": 100_000.0,
+        "firm_exempt_supplies": 20_000.0,
+    }
+    assert _within(recoverable(**split, firm_input_vat=46_875.0), 46_875.0)
+    # ... and 7,504 does not: the standard method recovers 84%.
+    assert _within(recoverable(**split, firm_input_vat=46_900.0), 0.84 * 46_900)
+    # Exactly half of input VAT passes; 51% does not (reg 105A fails too).
+    half = {
+        "firm_standard_rated_supplies": 100_000.0,
+        "firm_exempt_supplies": 100_000.0,
+    }
+    assert _within(recoverable(**half, firm_input_vat=13_999.46), 13_999.46)
+    over = {"firm_standard_rated_supplies": 98_000.0, "firm_exempt_supplies": 102_000.0}
+    assert _within(recoverable(**over, firm_input_vat=13_999.46), 0.49 * 13_999.46)
+    # The flag False keeps the standard method; no test at input VAT <= 0.
+    assert _within(
+        recoverable(
+            **half,
+            firm_input_vat=13_999.46,
+            firm_applies_partial_exemption_de_minimis=False,
+        ),
+        0.5 * 13_999.46,
+    )
+    assert _within(recoverable(**half, firm_input_vat=-1_000.0), -500.0)
+    # A wholly exempt firm fails both tests; a wholly taxable one recovers all
+    # by its share alone.
+    exempt = {"firm_exempt_supplies": 100_000.0, "firm_input_vat": 1_000.0}
+    assert _within(recoverable(**exempt), 0.0)
+    taxable = {"firm_standard_rated_supplies": 100_000.0, "firm_input_vat": 1_000.0}
+    assert _within(recoverable(**taxable), 1_000.0)
 
 
 # --- R7: layer 2, the committed policyengine-uk fixture ---------------------------
@@ -658,6 +763,65 @@ def test_the_doubles_equal_policyengine_uk_on_the_fixture() -> None:
     assert not misses, misses[:20]
 
 
+def test_the_n0_edge_rows_are_bit_equal() -> None:
+    # Step N0: the appended de minimis and prior-year rows, ulp rows
+    # included, equal policyengine-uk 14babd3d8 bit for bit, and Employment
+    # Allowance eligibility flips exactly at 100,000.
+    expected, _ = _parity_outputs()
+    inputs = _parity_inputs()
+    rows = inputs["edge"].isin(N0_EDGE_ROWS).to_numpy()
+    assert sorted(inputs.loc[rows, "edge"]) == sorted(N0_EDGE_ROWS)
+    got = uk_firm_tax_doubles(inputs.drop(columns=list(PARITY_META)))
+    for name in UK_FIRM_TAX_DOUBLES_OUTPUTS:
+        mine = got[name][rows]
+        if mine.dtype == bool:
+            theirs = expected.loc[rows, name].map({"True": True, "False": False})
+            assert (mine == theirs.to_numpy()).all(), name
+        else:
+            theirs = expected.loc[rows, name].astype(np.float64).to_numpy()
+            assert (mine.astype(np.float64) == theirs).all(), name
+    by_edge = dict(zip(inputs["edge"], range(len(inputs)), strict=False))
+    eligible = got["employment_allowance_eligible"]
+    prior = got["firm_prior_year_secondary_class_1_liabilities"]
+    assert prior[by_edge["prior_year_at_100000"]] == np.float32(100_000)
+    assert eligible[by_edge["prior_year_below_100000"]]
+    assert not eligible[by_edge["prior_year_at_100000"]]
+    assert not eligible[by_edge["prior_year_above_100000"]]
+    i = by_edge["prior_year_differs_from_this_year"]
+    assert prior[i] != got["firm_employer_ni_before_allowance"][i]
+
+
+def test_the_n0_credit_rows_are_bit_equal_and_test_the_rounding() -> None:
+    # Fable's second N0 ruling: on the credit rows the doubles equal
+    # policyengine-uk 14babd3d8 bit for bit, and on the rows meant to move the
+    # float32 product (32c8e0a37's path) differs from the stored credit.
+    expected, _ = _parity_outputs()
+    inputs = _parity_inputs()
+    rows = inputs["edge"].isin(N0_CREDIT_ROWS).to_numpy()
+    assert sorted(inputs.loc[rows, "edge"]) == sorted(N0_CREDIT_ROWS)
+    got = uk_firm_tax_doubles(inputs.drop(columns=list(PARITY_META)))
+    for name in UK_FIRM_TAX_DOUBLES_OUTPUTS:
+        mine = got[name][rows]
+        if mine.dtype == bool:
+            theirs = expected.loc[rows, name].map({"True": True, "False": False})
+            assert (mine == theirs.to_numpy()).all(), name
+        else:
+            theirs = expected.loc[rows, name].astype(np.float64).to_numpy()
+            assert (mine.astype(np.float64) == theirs).all(), name
+    rd = inputs["firm_qualifying_rd_expenditure"].to_numpy(np.float32)
+    float32_credit = np.multiply(np.float32(0.2), rd, dtype=np.float32)
+    stored = expected["firm_rd_expenditure_credit"].astype(np.float32).to_numpy()
+    by_edge = dict(zip(inputs["edge"], range(len(inputs)), strict=False))
+    for edge in N0_CREDIT_ROWS_THAT_MOVE:
+        i = by_edge[edge]
+        assert float32_credit[i] != stored[i], edge
+    assert (
+        float32_credit[by_edge["rd_credit_control"]]
+        == stored[by_edge["rd_credit_control"]]
+    )
+    assert stored[by_edge["rd_credit_non_company"]] == 0
+
+
 def test_the_doubles_constants_equal_policyengine_uk_parameters() -> None:
     _, parameters = _parity_outputs()
     assert set(parameters) == set(UK_FIRM_TAX_DOUBLES_PARAMETERS)
@@ -667,7 +831,7 @@ def test_the_doubles_constants_equal_policyengine_uk_parameters() -> None:
         # The Python type decides float32 arithmetic; a mismatch is S1.
         assert entry["type"] == f"builtins.{type(value).__name__}", name
     provenance = json.loads((PARITY / "provenance.json").read_text())
-    assert provenance["policyengine_uk"]["commit"].startswith("32c8e0a37")
+    assert provenance["policyengine_uk"]["commit"].startswith("14babd3d8")
     assert provenance["inputs"]["sha256"] == PARITY_INPUTS_SHA256
     assert provenance["parity_outputs.csv"]["sha256"] == sha256_file(
         PARITY / "parity_outputs.csv"
@@ -731,3 +895,30 @@ def test_the_vat_double_equals_the_solve_side_double(pair) -> None:
     assert len(table) > 1_000
     assert (table["firm_standard_rated_supplies"] > 0).sum() > 1_000
     assert np.all(np.abs(mine - solve) <= tolerance)
+
+
+def test_the_de_minimis_tests_move_no_build(pair) -> None:
+    # Step N0, ruling 1e: on the test builds' written tables, the doubles give
+    # the same VAT with the de minimis flag True (policyengine-uk's default,
+    # which the table leaves) and False, because no firm is partly exempt.
+    for result in pair:
+        table = _written(result)
+        assert "firm_applies_partial_exemption_de_minimis" not in table.columns
+        standard = table["firm_standard_rated_supplies"].to_numpy(np.float64)
+        exempt = table["firm_exempt_supplies"].to_numpy(np.float64)
+        assert not np.any((standard > 0) & (exempt > 0))
+        for column in ("firm_reduced_rated_supplies", "firm_zero_rated_supplies"):
+            if column in table.columns:
+                assert not np.any(
+                    (table[column].to_numpy(np.float64) > 0) & (exempt > 0)
+                )
+        on = uk_firm_tax_doubles(table)
+        off = uk_firm_tax_doubles(
+            table.assign(firm_applies_partial_exemption_de_minimis=False)
+        )
+        for name in (
+            "firm_recoverable_input_vat",
+            "firm_vat_liability_if_registered",
+            "firm_vat",
+        ):
+            assert np.array_equal(on[name], off[name]), name
