@@ -5,9 +5,10 @@ runtime validation, and the only atomic JSON writer for current documents.
 Solver adapters assemble a typed schema-8 model, but they do not write the
 artifact directly: the writer publishes it as schema 9. Release assemblers
 validate and copy current documents without rewriting them; compatibility code
-may still adapt historical schema-6 and schema-7 documents. This package
-deliberately does not depend on the calibration solver or distribution
-packages.
+may still adapt historical schema-6 and schema-7 documents. The package also
+owns the check results and verification report models and the check values that
+every package shares. It deliberately does not depend on the calibration solver
+or distribution packages.
 
 ## Schemas 8 and 9
 

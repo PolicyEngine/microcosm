@@ -129,6 +129,18 @@ def _fail(path: tuple[object, ...], *, blocking: bool) -> DocumentMutation:
     )
 
 
+def _without_evidence(path: tuple[object, ...], *, blocking: bool) -> DocumentMutation:
+    """Turn the passed outcome at ``path`` into one whose evidence is absent."""
+
+    return all_of(
+        set_value((*path, "status"), "evidence_absent"),
+        set_value((*path, "reason"), "The build wrote no share table."),
+        set_value((*path, "details"), {}),
+        set_value((*path, "evidence_sha256"), None),
+        set_value((*path, "blocking"), blocking),
+    )
+
+
 def _stopped_uk_national_part(document: dict) -> None:
     """The national part stopped at its preflight: the later stage is
     unreached."""
@@ -149,6 +161,23 @@ def _stopped_uk_national_part(document: dict) -> None:
     national["stopped_at"] = "national.preflight"
 
 
+def _unreached_stage_with_not_applicable(document: dict) -> None:
+    """The unreached stage holds an entry that doesn't apply to the run."""
+
+    _stopped_uk_national_part(document)
+    outcome = document["parts"][2]["stages"][1]["outcomes"][0]
+    outcome["status"] = "not_applicable"
+    outcome["reason"] = "The run has no administrative totals."
+
+
+def _stopped_by_absent_evidence(document: dict) -> None:
+    """A release candidate whose last stage lacks an entry's evidence."""
+
+    _without_evidence((*LOCAL_LAST_STAGE, "outcomes", 0), blocking=True)(document)
+    document["parts"][0]["stages"][1]["status"] = "failed"
+    document["parts"][0]["stopped_at"] = "local.end"
+
+
 def _stopped_by_a_later_call(document: dict) -> None:
     """The first stage, decided by the last stage's call, failed: the run
     stopped at the stage whose call decided it."""
@@ -166,6 +195,13 @@ def _pending_first_process(document: dict) -> None:
     local["stages"] = local["stages"][:1]
     local["stages"][0]["status"] = "pending"
     local["finished"] = False
+
+
+#: A pending stage whose failure will block once a later call decides it.
+_pending_stage_that_would_block = all_of(
+    _pending_first_process,
+    _fail((*LOCAL_FIRST_STAGE, "outcomes", 0), blocking=True),
+)
 
 
 #: The file a process saves when its step ran no stage.
@@ -204,8 +240,19 @@ def _waived_and_let_through(document: dict) -> None:
 
 VALID_VARIANTS = [
     pytest.param(UK_NATIONAL, _stopped_uk_national_part, id="stopped-with-unreached"),
+    pytest.param(
+        UK_NATIONAL,
+        _unreached_stage_with_not_applicable,
+        id="unreached-stage-with-not-applicable",
+    ),
+    pytest.param(
+        US_LOCAL, _stopped_by_absent_evidence, id="stopped-by-absent-evidence"
+    ),
     pytest.param(US_LOCAL, _stopped_by_a_later_call, id="stopped-by-a-later-call"),
     pytest.param(US_LOCAL, _pending_first_process, id="pending-unfinished-part"),
+    pytest.param(
+        US_LOCAL, _pending_stage_that_would_block, id="pending-stage-that-would-block"
+    ),
     pytest.param(
         US_LOCAL, _unfinished_part_without_stages, id="unfinished-part-without-stages"
     ),
@@ -585,6 +632,13 @@ GAP_CASES = [
         set_value((*BASE_NOT_APPLICABLE, "reason"), None),
         "a not_applicable outcome needs a reason",
         id="not-applicable-without-reason",
+    ),
+    pytest.param(
+        "outcome-result",
+        US_NATIONAL,
+        set_value((*NATIONAL_EVIDENCE_ABSENT, "reason"), None),
+        "a evidence_absent outcome needs a reason",
+        id="evidence-absent-without-reason",
     ),
     pytest.param(
         "outcome-result",
