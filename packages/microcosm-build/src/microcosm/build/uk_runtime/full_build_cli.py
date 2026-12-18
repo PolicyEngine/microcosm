@@ -1064,7 +1064,14 @@ def _spine_rung_token(args: argparse.Namespace) -> str:
                 fraction = float(
                     parse_uk_spine_args(_spine_request_arguments(args)).sample_fraction
                 )
-    except (OSError, TypeError, ValueError, SystemExit):
+    except (
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+        SystemExit,
+    ):
         fraction = 1.0
     return UK_SAMPLE_RUNG_TOKENS.get(fraction, UK_SAMPLE_RUNG_TOKENS[1.0])
 
@@ -1141,7 +1148,14 @@ def _early_spine_binding(args: argparse.Namespace) -> dict[str, object] | None:
                 Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
             )
         )
-    except (AttributeError, OSError, TypeError, ValueError):
+    except (
+        AttributeError,
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ):
         return None
 
 
@@ -2271,6 +2285,8 @@ def execute_full_build(
         telemetry, sample_fraction=prepared.full.config.effective_sample_fraction
     )
     output, graph_store = _output_locations(prepared, args)
+    if attempt is not None:
+        _keep_stage_resource_file(args, attempt, prepared=prepared)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Operational attempt identity never enters a scientific node/cache key.
     args.attempt_evidence = graph_store / "uk-full-attempts" / uuid.uuid4().hex
@@ -4131,9 +4147,6 @@ def _national_attempt(
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)
-        # Once every check has passed: a refused attempt writes nothing into
-        # --out. The file takes the steps that ended before it was opened.
-        _keep_stage_resource_file(args, build_id=state.build_id)
     except BaseException as error:
         fail_staging_run_bundle(None, error)
         raise
@@ -4145,6 +4158,9 @@ def _national_attempt(
         "predecessor": predecessor,
     }
     try:
+        # Before the input is loaded: this role's output check reads the
+        # arguments alone.
+        _keep_stage_resource_file(args, attempt)
         prepared = prepare_national_build(args, telemetry=telemetry, attempt=attempt)
         return execute_national_build(
             prepared, args, telemetry=telemetry, attempt=attempt
@@ -4177,16 +4193,33 @@ def _national_attempt(
         return 1
 
 
-def _keep_stage_resource_file(args: argparse.Namespace, *, build_id: str) -> None:
+def _keep_stage_resource_file(
+    args: argparse.Namespace,
+    attempt: dict,
+    *,
+    prepared: PreparedUKFullBuild | None = None,
+) -> None:
     """Keep each step's figures in ``stage-resource-use/<build ID>.json`` in
     the files folder of the real ``--out``, not the temporary folder the
     build runs in, as each step ends: a build stopped for lack of memory
     writes no record, but leaves this file. The published bundle does not
-    hold it."""
-    files = build_files_directory(
-        Path(args.out).expanduser().resolve(), posture=posture_of(args)
+    hold it.
+
+    The attempt opens it once, after every check that can refuse to write
+    into ``--out``, and it takes the steps that ended before. An ``--out``
+    that :func:`_output_locations` refuses gets no file: one inside a
+    declared source folder would change that folder's content key.
+    """
+    if attempt.get("stage_resource_file") is not None:
+        return
+    try:
+        output, _ = _output_locations(prepared, args)
+    except ValueError:
+        return
+    files = build_files_directory(output, posture=posture_of(args))
+    attempt["stage_resource_file"] = keep_stage_resource_file(
+        files / STAGE_RESOURCE_USE_DIRECTORY / f"{attempt['state'].build_id}.json"
     )
-    keep_stage_resource_file(files / STAGE_RESOURCE_USE_DIRECTORY / f"{build_id}.json")
 
 
 def _with_stage_resources(args: argparse.Namespace, record: dict) -> dict:
@@ -4221,6 +4254,9 @@ def _record_failure(
         _output_locations(prepared, args)
     except ValueError:
         return
+    # A build that failed while it prepared: the step open now ends after
+    # this.
+    _keep_stage_resource_file(args, attempt, prepared=prepared)
     # The national role's failure files are in its build folder's build/.
     files = _build_files(args)
     materialize_bytes(
@@ -4353,8 +4389,6 @@ def _dense_attempt(
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)
-        # Once every check has passed, as on the national role.
-        _keep_stage_resource_file(args, build_id=state.build_id)
     except BaseException as error:
         fail_staging_run_bundle(None, error)
         raise
