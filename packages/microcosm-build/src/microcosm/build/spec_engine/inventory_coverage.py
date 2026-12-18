@@ -514,8 +514,8 @@ EXPECTED_HASHES = {
     # tie draws join the protocol, which attests the module that makes them.
     # microcosm#2173's federal pension leaf moves both again: the ACS
     # transfer's attested module changes; no draw does.
-    "seed_map": 'f7e9041e7f311883808de824e9612845ef20db0b7bbbdcb575c85b7f39ddba41',
-    "seed_protocol": '01cac3abec0578df897c231f4bad3725c66e99d4defdc2d62a0317f01d25394a',
+    "seed_map": 'e1df6a4350c1e7edd700551390d0f6eda9871151e2a60e2355683d623070daeb',
+    "seed_protocol": 'fe129b5ce0e05f0f411f64548616f75887edee4ce7690239b8f3d3a5003fc1cd',
     "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

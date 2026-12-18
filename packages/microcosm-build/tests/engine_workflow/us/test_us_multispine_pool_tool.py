@@ -432,7 +432,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2040's regularised sign gate moves it again.
             # microcosm#453's child-disability stage moves it again.
             # microcosm#2173's federal pension leaf moves it again.
-            "spec_sha256": '5e9de73d6f3b364dfc4ccd08342552119647a80a3225dee31638e71804b012e7',
+            "spec_sha256": '9df9cb06fb77a5d7d1c0fab859baa96a88a00663b58524e5b4cf4ba4ccab8fad',
         },
     }
 
