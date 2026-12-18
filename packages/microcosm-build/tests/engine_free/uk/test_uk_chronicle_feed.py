@@ -15,14 +15,14 @@ def test_national_feed_records_the_complete_merged_source_artifact():
     pin = load_uk_chronicle_feed()
     resource = files("microcosm.build.uk").joinpath("chronicle_feed.json")
     raw = resource.read_bytes()
-    assert pin.source_commit == "0aba8c73c6b45342dd311ed6c0a1209f8a9f0495"
+    assert pin.source_commit == "5eae9a7bede9ad74341cf53f9c64d5e145391904"
     assert pin.source_repo == "PolicyEngine/chronicle"
-    assert pin.fact_row_count == 2163991
+    assert pin.fact_row_count == 2164583
     assert pin.facts_sha256 == (
-        "2283b53478d2e848003cb82c44d0f413cd3d4cd7e954895221f09fc0bdb7e244"
+        "e34c84290687986acc2148a47326a44cfe8c11f7b511764c6e974915eff57fda"
     )
     assert pin.manifest_sha256 == (
-        "d1ef841d32d9b5f49208fdd1ffc3f5f09da8113ee26b7c40b3940f37bc2abc81"
+        "79177b88641ddbbf7ca524d3b35e90425bd60f2c0ef7f6adb399133243e2f30f"
     )
     assert pin.artifact_schema_version == "policyengine_ledger.consumer_artifact.v2"
     assert pin.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
