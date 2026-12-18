@@ -492,6 +492,9 @@ def _read_checkpoint(path: Path) -> tuple[dict[str, object], np.ndarray]:
     return metadata, raw_bits
 
 
+_FEDERAL_PENSION_TARGET = "taxable_federal_pension_income"
+
+
 def _validate_metadata_envelope(
     metadata: Mapping[str, object],
     *,
@@ -513,6 +516,15 @@ def _validate_metadata_envelope(
         "pattern_steps",
         "content_metadata_sha256",
     }
+    if federal_pension_policy is None and list(
+        descriptor.get("family_targets") or ()
+    ) == [_FEDERAL_PENSION_TARGET]:
+        # A federal share draw is replayable only against the policy it was
+        # drawn under, so a load that names no policy rebuilds it.
+        raise ValueError(
+            "ACS transfer bank federal pension share policy is missing or "
+            "differs from the execution contract."
+        )
     if federal_pension_policy is not None:
         expected_keys.add("federal_pension_policy")
         if metadata.get("federal_pension_policy") != federal_pension_policy:

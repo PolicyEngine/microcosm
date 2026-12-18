@@ -4033,6 +4033,31 @@ def test_acs_federal_share_bank_rebuilds_missing_or_changed_policy(
     _assert_transfer_results_exact(transfer(warm), cold)
     assert warm.receipt()["targets"]["1"]["source"] == "checkpoint"
 
+    # A direct load that names no policy must not replay the federal draw.
+    probe = _bank_store(tmp_path)
+    load = probe.load_target
+    calls = []
+
+    def record(**kwargs):
+        calls.append(kwargs)
+        return load(**kwargs)
+
+    monkeypatch.setattr(probe, "load_target", record)
+    _assert_transfer_results_exact(transfer(probe), cold)
+    (federal_call,) = [call for call in calls if "federal_pension_policy" in call]
+    assert _bank_store(tmp_path).load_target(**federal_call) is not None
+    unnamed = {
+        key: value
+        for key, value in federal_call.items()
+        if key != "federal_pension_policy"
+    }
+    direct = _bank_store(tmp_path)
+    assert direct.load_target(**unnamed) is None
+    assert (
+        "federal pension share policy"
+        in (direct.receipt()["targets"]["1"]["invalid_checkpoint"]["message"])
+    )
+
     # Re-serialize so the metadata digest is valid even for the stale policy.
     for stale in (None, {**policy, "zero_public_recipient": "draw"}):
         write(replace(entry, federal_pension_policy=stale))
@@ -4041,9 +4066,55 @@ def test_acs_federal_share_bank_rebuilds_missing_or_changed_policy(
         record = rebuilt_bank.receipt()["targets"]["1"]
         assert record["source"] == "rebuilt"
         assert record["load_status"] == "invalid_rebuild"
-        assert "federal pension share policy" in (
-            record["invalid_checkpoint"]["message"]
+        assert (
+            "federal pension share policy" in (record["invalid_checkpoint"]["message"])
         )
+
+
+def test_acs_transfer_bank_with_the_earlier_load_signature_serves_other_targets(
+    tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    store = _bank_store(tmp_path / "earlier-bank")
+
+    class EarlierSignatureBank:
+        """A bank written before load_target took a federal pension policy."""
+
+        def load_target(
+            self,
+            *,
+            target_index,
+            total_targets,
+            entity,
+            family,
+            family_targets,
+            model_targets,
+            model_target,
+            exported_targets,
+            recipient_rows,
+            expected_states,
+        ):
+            return store.load_target(
+                target_index=target_index,
+                total_targets=total_targets,
+                entity=entity,
+                family=family,
+                family_targets=family_targets,
+                model_targets=model_targets,
+                model_target=model_target,
+                exported_targets=exported_targets,
+                recipient_rows=recipient_rows,
+                expected_states=expected_states,
+            )
+
+        def write_target(self, checkpoint) -> None:
+            store.write_target(checkpoint)
+
+    unbanked = _run_bank_fixture()
+    cold = _run_bank_fixture(EarlierSignatureBank())
+    _assert_transfer_results_exact(cold, unbanked)
+    warm = _run_bank_fixture(EarlierSignatureBank())
+    _assert_transfer_results_exact(warm, unbanked)
 
 
 @pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])

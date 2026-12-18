@@ -232,7 +232,6 @@ def _pregnancy_structural_policy_identity(*, enabled: bool) -> dict[str, object]
     return payload
 
 
-
 def _federal_pension_structural_policy_identity(*, enabled: bool) -> dict[str, object]:
     """Return the federal pension share policy, bound like the pregnancy policy."""
 
@@ -255,6 +254,7 @@ def _federal_pension_structural_policy_identity(*, enabled: bool) -> dict[str, o
         ).encode("utf-8")
     ).hexdigest()
     return payload
+
 
 _IMMIGRATION_STATUS_TARGETS = (
     "ssn_card_type",
@@ -3370,7 +3370,13 @@ def _fit_family_patterns_banked(
             exported_targets=exported_targets,
             recipient_rows=n_recipient,
             expected_states=expected_states,
-            federal_pension_policy=federal_pension_policy,
+            # Only federal share draws pass a policy, so a bank written to the
+            # earlier load_target signature still serves every other target.
+            **(
+                {}
+                if federal_pension_policy is None
+                else {"federal_pension_policy": federal_pension_policy}
+            ),
         )
         if checkpoint is None:
             raw_draw = np.full(n_recipient, np.nan, dtype=np.float64)
@@ -4606,7 +4612,13 @@ def _positive_public_donors(table: pd.DataFrame) -> np.ndarray:
     )
     public = _as_float_array(table[_PUBLIC_PENSION])
     federal = _as_float_array(table[_FEDERAL_PENSION])
-    validate_federal_pension(public, federal, allow_absent_pairs=True)
+    try:
+        validate_federal_pension(public, federal, allow_absent_pairs=True)
+    except ValueError as error:
+        raise ValueError(
+            f"{error} Rows are positions among the donor rows of the selected "
+            "support role."
+        ) from error
     return public > 0
 
 
