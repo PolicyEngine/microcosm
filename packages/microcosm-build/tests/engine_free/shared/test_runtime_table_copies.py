@@ -120,10 +120,11 @@ _US_COPYING_A_TABLE = {
     ),
 }
 
-#: Parameters that hold a frame's whole table under a name that says nothing about
-#: an entity. The scan can't tell them from a raw survey table, so they are named here.
-_UK_TABLE_PARAMETERS = {
+#: Parameters and local names that hold a frame's whole table and that the scan
+#: can't tell from a raw survey table, so they are named here.
+_UK_TABLE_NAMES = {
     "frs_aging._lend_household_keys": "table",
+    "rowwise_geography.assign_household_geography": "households",
     "rowwise_geography.clone_entity_frame": "frame",
     "spi_support._clone_support_frame": "frame",
     "spi_support.fill_support_channel_from_source": "frame",
@@ -231,6 +232,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "high_value_home_support._with_tables",
             "high_value_home_support.split_high_value_support_households",
             "rowwise_geography._prepare_households",
+            "rowwise_geography.assign_household_geography",
             "rowwise_geography.clone_entity_frame",
             "spi_band_donors.stack_spi_income_band_donors",
             "spine_council_tax.localise_uk_spine_council_tax",
@@ -313,9 +315,7 @@ def test_us_runtime_copies_a_whole_table_only_where_listed() -> None:
 
 
 def test_uk_runtime_copies_whole_tables_only_where_listed() -> None:
-    found = scan_package(
-        _RUNTIME_PARENT / "uk_runtime", table_parameters=_UK_TABLE_PARAMETERS
-    )
+    found = scan_package(_RUNTIME_PARENT / "uk_runtime", table_names=_UK_TABLE_NAMES)
     copying = (found.calling_frame - set(_UK_KEPT)) | found.copying_a_table
     waiting = set().union(*_UK_WAITING.values())
 
@@ -479,6 +479,31 @@ _TABLE_COPIES = {
                 for entity in frame.entities
             }
     """,
+    "every_entity_renumbered": """
+        def step(frame, ready):
+            return {
+                entity: ready[entity].reset_index(drop=True).copy()
+                for entity in frame.entities
+            }
+    """,
+    "every_entity_without_its_working_columns": """
+        def step(frame, ready):
+            return {
+                entity: ready[entity].drop(columns="order").copy()
+                for entity in frame.entities
+            }
+    """,
+    "every_entity_from_either_source": """
+        def step(frame, person, ready):
+            return {
+                entity: (person if entity == "person" else ready[entity]).copy()
+                for entity in frame.entities
+            }
+    """,
+    "entry_by_get": """
+        def step(frame):
+            return engine_tables(frame).get("person").copy()
+    """,
     "household_attribute": """
         def step(result):
             return result.household.copy()
@@ -611,25 +636,27 @@ def test_the_scan_leaves_out_code_that_copies_no_whole_table(form: str) -> None:
     assert _scan(_SHARING_SOURCES[form]) == CopyingFunctions()
 
 
-def test_the_scan_reads_a_parameter_named_as_a_table_by_its_caller() -> None:
-    source = """
-        def step(frame: pd.DataFrame, donor: pd.DataFrame):
-            return frame.copy(), donor
+@pytest.mark.parametrize("table_name", ["frame", "prepared"])
+def test_the_scan_reads_a_name_its_caller_says_holds_a_table(table_name: str) -> None:
+    source = f"""
+        def step(frame: pd.DataFrame):
+            prepared = _prepared(frame)
+            return {table_name}.copy()
     """
     tree = ast.parse(textwrap.dedent(source))
 
     assert scan_module(tree, "module") == CopyingFunctions()
     assert scan_module(
-        tree, "module", table_parameters={"module.step": "frame"}
+        tree, "module", table_names={"module.step": table_name}
     ) == CopyingFunctions(copying_a_table={"module.step"})
 
 
 @pytest.mark.parametrize("function", ["steps.step", "steps.gone"])
-def test_the_scan_refuses_a_table_parameter_no_function_has(tmp_path, function) -> None:
-    (tmp_path / "steps.py").write_text("def step(frame):\n    return frame\n")
+def test_the_scan_refuses_a_table_name_no_function_binds(tmp_path, function) -> None:
+    (tmp_path / "steps.py").write_text("def step(frame):\n    return table(frame)\n")
 
     with pytest.raises(ValueError, match=f"{function}: table"):
-        scan_package(tmp_path, table_parameters={function: "table"})
+        scan_package(tmp_path, table_names={function: "table"})
 
 
 def test_the_scan_names_methods_nested_functions_and_module_code() -> None:

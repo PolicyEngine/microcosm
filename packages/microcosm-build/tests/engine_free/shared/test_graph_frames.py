@@ -44,7 +44,8 @@ _SCHEMA = EntitySchema(group_entities=("benunit", "household"))
 
 def _frame() -> Frame:
     """Four people in two households, with a column of each dtype a node may
-    declare and one added after the table was built, in a block of its own."""
+    declare and one added after the table was built, in a block of its own. The
+    person table has an index, attributes and a name for its columns."""
 
     person = pd.DataFrame(
         {
@@ -59,6 +60,9 @@ def _frame() -> Frame:
         }
     )
     person["rent"] = np.array([10.0, 20.0, 0.0, 5.0])
+    person.index = pd.Index([7, 5, 3, 1], name="row")
+    person.columns.name = "person_column"
+    person.attrs["survey"] = "invented"
     return Frame(
         {
             "person": person,
@@ -74,7 +78,7 @@ def _frame() -> Frame:
         },
         _SCHEMA,
         {"household": Weights(np.array([1.5, 2.5]), WeightKind.DESIGN)},
-        pd.Series(["a", "a", "b", "b"], dtype=object, name="stratum"),
+        pd.Series(["a", "a", "b", "b"], person.index, dtype=object, name="stratum"),
         mass_log=(
             MassChangeRecord(
                 entity="household",
