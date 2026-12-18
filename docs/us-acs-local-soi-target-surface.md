@@ -806,9 +806,9 @@ is `serial` (tracker task 2.5 · 1):
   enters the prepared chunks, and their directory is removed when it leaves
   them, also when it fails. Before its first step, `do_materialize` removes
   every directory in the checkpoint directory whose name starts with
-  `materialize_chunks` or `ssi_medicaid_take_up_batches` (those a killed run
-  left, and the fixed directories of runs before tracker task 3.1 · 4a), and
-  prints each.
+  `materialize_chunks`, `ssi_medicaid_take_up_batches` or
+  `snap_take_up_batches` (those a killed run left, and the fixed directories
+  of runs before tracker task 3.1 · 4a), and prints each.
 - **Workers.** Each worker loads policyengine-us and the release tools itself,
   with the release tools' shared worker loader (`start_release_tool_worker`
   in `microcosm.build.us_runtime.target_compilation_pool`, which refuses a

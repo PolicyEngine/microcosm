@@ -4857,6 +4857,14 @@ _TAKE_UP_ENGINE_FUNCTIONS = {
 TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
 #: Likewise for the SNAP take-up step's runs (microcosm#1712 part B).
 SNAP_TAKE_UP_BATCH_DIRECTORY = "snap_take_up_batches"
+#: The start of the name of every batch directory materialize's steps make in
+#: the checkpoint directory: ``do_materialize`` removes the directories with
+#: these names that a killed run left. A step with a name of its own adds it.
+MATERIALIZE_BATCH_DIRECTORY_PREFIXES = (
+    TAKE_UP_BATCH_DIRECTORY,
+    SNAP_TAKE_UP_BATCH_DIRECTORY,
+    MATERIALIZE_CHUNK_DIRECTORY_PREFIX,
+)
 
 
 class _WrittenTakeUpView:
@@ -6134,7 +6142,7 @@ def do_materialize(args) -> None:
     # removed here, before the first step writes any, with the fixed
     # directories that runs before that task wrote, whose names the same
     # prefixes match. Only directories are removed.
-    for prefix in (TAKE_UP_BATCH_DIRECTORY, MATERIALIZE_CHUNK_DIRECTORY_PREFIX):
+    for prefix in MATERIALIZE_BATCH_DIRECTORY_PREFIXES:
         for leftover in remove_leftover_batch_directories(
             args.checkpoint_dir, prefix=prefix
         ):
