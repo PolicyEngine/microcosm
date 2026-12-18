@@ -117,7 +117,10 @@ from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankSt
 from microcosm.build.us_runtime.asec_checkpoint import (
     load_asec_raw_stage_checkpoint,
 )
-from microcosm.build.us_runtime.battery_bindings import us_gate_registry
+from microcosm.build.us_runtime.battery_bindings import (
+    us_gate_registry,
+    us_part_manifest,
+)
 from microcosm.build.us_runtime.block_location import (
     US_BLOCK_LOCATION_RULE_ID,
     US_LOCATION_RULE_BLOCK_V1,
@@ -148,7 +151,6 @@ from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.gate_shadow import (
     GATE_BATTERY_SHADOW_DIRECTORY,
     GateBatteryShadow,
@@ -7128,10 +7130,10 @@ def main(argv: list[str] | None = None) -> int:
         return _main_stacked(args)
 
 
-#: This tool's scope of us/gates.json, evaluated in shadow beside the stacked
+#: This tool's part of us/checks.json, evaluated in shadow beside the stacked
 #: path's gates (microcosm#1585 item 11, PR 2 of 4). The legacy two-spine path
 #: runs without it.
-US_POOL_GATE_SCOPE = "us_pool"
+US_POOL_PART = "pool"
 
 
 def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
@@ -7143,15 +7145,15 @@ def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
 
 def _pool_gate_shadow(args: argparse.Namespace) -> GateBatteryShadow:
     report_path, comparison_path = shadow_file_paths(
-        _pool_gate_shadow_directory(args), US_POOL_GATE_SCOPE
+        _pool_gate_shadow_directory(args), US_POOL_PART
     )
     return GateBatteryShadow(
-        us_scoped_gate_manifest(US_POOL_GATE_SCOPE),
-        scope=US_POOL_GATE_SCOPE,
+        us_part_manifest(US_POOL_PART),
+        part=US_POOL_PART,
         release_id=f"us-multispine-pool:{Path(args.out).name}",
         report_path=report_path,
         comparison_path=comparison_path,
-        registry=us_gate_registry(US_POOL_GATE_SCOPE, tool=globals()),
+        registry=us_gate_registry(US_POOL_PART, tool=globals()),
     )
 
 

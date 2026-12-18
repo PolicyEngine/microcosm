@@ -16,8 +16,7 @@ saves the stages it recorded (:meth:`CheckRun.save`), and each later process
 carries the files of the steps before it (``carry_from``), so the process
 that finishes or stops records the part whole.
 
-The rules a run follows are those of the US runner this module replaces
-(``USGateEnforcement``, removed in 1.1 · 7), over
+The rules a run follows, over
 :class:`~microcosm.build.gate_battery.GateBatteryRun`'s methods:
 
 - A stage is decided when its own call evaluates it, or, when the call names
@@ -54,6 +53,7 @@ from typing import Any
 from microcosm.build.country_spec import (
     GateSelectionSpec,
     GatesManifest,
+    SizeDependence,
     _country_resource_path,
 )
 
@@ -221,6 +221,15 @@ class StageBlockedError(GateBatteryBlockedError):
             f"(results: {results_path}):\n{lines}",
         )
 
+    def message_at(self, stage: str, hint: str | None) -> str:
+        """The message for a tool to exit with at ``stage``'s place: the
+        stop's, followed by ``hint`` when ``stage`` itself blocked."""
+
+        own_block = any(
+            result.stage == stage and result.blocking for result in self.results
+        )
+        return f"{self}\n{hint}" if hint is not None and own_block else str(self)
+
 
 def _verdict(outcome: GateOutcome) -> GateResult:
     """The outcome's result, or, for an entry nothing evaluated, a failed one
@@ -363,6 +372,14 @@ class CheckRun:
         with self._lock:
             return self._run.stage_outcomes.get(entry_id)
 
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run goes on past a measured failure of ``entry_id``, or
+        ``None`` where it does not: the entry's ``size_dependent`` class and
+        reason, on a reduced build
+        (:meth:`~microcosm.build.gate_battery.GateBatteryRun.size_dependence`)."""
+
+        return self._run.size_dependence(entry_id)
+
     # -- the open run, for run_stage to find ----------------------------------
 
     def __enter__(self) -> CheckRun:
@@ -389,7 +406,9 @@ class CheckRun:
         """Hold the stages one earlier step process saved, or note the step."""
 
         if not source.is_file():
-            self._missing.append(f"the {step} step saved no check results")
+            self._missing.append(
+                f"the {step} step saved no check results: run that step again"
+            )
             return
         try:
             stages, outcomes = self._read_saved(source)
@@ -641,8 +660,8 @@ class CheckRun:
                     )
                     if self._run.blocking_outcomes((absent,)):
                         lines.append(
-                            f"[{entry.id}] evidence_absent: stage {name!r} has no "
-                            "outcome for it"
+                            f"[{entry.id}] no outcome: the build reached stage "
+                            f"{before!r} without running stage {name!r}"
                         )
             return lines
 
@@ -749,12 +768,12 @@ class CheckRun:
             blocking=blocking,
         )
 
-    def save(self) -> dict[str, object] | None:
+    def save(self) -> dict[str, object]:
         """Write the stages this process recorded to ``save_path``, for the
         step processes after it, and return the document.
 
-        A process that recorded no stage writes nothing and removes any file
-        an earlier run left at ``save_path``.
+        A process that recorded no stage writes a file without stages, so the
+        processes after it can tell it from a step that saved nothing.
 
         Raises:
             RuntimeError: The run has no ``save_path``, or has closed.
@@ -772,9 +791,6 @@ class CheckRun:
                 for name in self._manifest.phases
                 if name in self._stages and not self._stages[name].carried
             ]
-            if not own:
-                self._save_path.unlink(missing_ok=True)
-                return None
             stages = []
             for name in own:
                 stage = self._stages[name]
@@ -842,7 +858,7 @@ class CheckRun:
                     else self._reduced_build.to_payload()
                 ),
                 "synthetic_smoke": self._synthetic_smoke,
-                "enforcing": self._enforcing,
+                "mode": "enforce" if self._enforcing else "report",
                 "conditions": dict(self._run.conditions),
                 "waivers": {
                     entry_id: list(flags)
@@ -973,6 +989,7 @@ def open_check_run(
     registry: Mapping[str, GateBinding] | None = None,
     save_path: Path | str | None = None,
     carry_from: Iterable[tuple[str, Path | str]] = (),
+    discard: Iterable[Path | str] = (),
     tool: Mapping[str, Any] | None = None,
     reduced_build: ReducedBuild | None = None,
     synthetic_smoke: bool = False,
@@ -996,13 +1013,17 @@ def open_check_run(
             its own; by default ``check_bindings(manifest.country,
             checks=<the part's check names>, tool=tool)``.
         save_path: Where :meth:`CheckRun.save` writes this step process's
-            stages, for a tool whose steps run as separate processes.
+            stages, for a tool whose steps run as separate processes. Any
+            earlier file there is removed now, so a step that runs again and
+            stops leaves none that reads as this run's.
         carry_from: ``(step, path)`` pairs, in run order: the file each
             earlier step process of the part saved. A file that is missing,
             unreadable, or saved under another part, check file, entry policy,
             set of conditions, release-candidate status or reduction is noted
             with its step's name instead, and its entries have no outcome
             here.
+        discard: Files that steps after this one saved on an earlier run,
+            removed now: what they hold came from this step's earlier result.
         tool: The namespace a US ``tool:`` check reference resolves against.
         reduced_build: The run's reduction, for a run on fewer households
             than a full build.
@@ -1012,7 +1033,8 @@ def open_check_run(
         waivers: The entries the run waives, each with the options that
             waive it; each must be declared ``waivable``.
         enforcing: ``False`` for a run that records every stage without
-            stopping (a dry run or an evidence build).
+            stopping (a dry run or an evidence build). The results file
+            records it as the part's ``run.mode``: ``enforce`` or ``report``.
 
     Raises:
         ValueError: As :class:`~microcosm.build.gate_battery.GateBatteryRun`
@@ -1043,6 +1065,10 @@ def open_check_run(
         enforcing=enforcing,
     )
     run.results_path.unlink(missing_ok=True)
+    if save_path is not None:
+        Path(save_path).unlink(missing_ok=True)
+    for stale in discard:
+        Path(stale).unlink(missing_ok=True)
     for step, source in carry_from:
         run._carry(str(step), Path(source))
     return run

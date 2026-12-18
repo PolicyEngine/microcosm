@@ -4,14 +4,15 @@ microcosm#1585 item 11 moves every US gate onto the country-agnostic battery
 (:mod:`microcosm.build.gate_battery`, microcosm#611) in four pull requests.
 This module is the second one's runtime. Each US build tool keeps gating
 exactly as it does today, and beside each gate it evaluates the gate's
-declared ``us/gates.json`` entry through one
-:class:`~microcosm.build.gate_battery.GateBatteryRun` per tool scope, on the
+declared ``us/checks.json`` entry through one
+:class:`~microcosm.build.gate_battery.GateBatteryRun` per part of the check
+file, on the
 same evidence, then compares the two verdicts.
 
 Today's code stays authoritative. Its raises, written files, manifest keys
 and exit do not change, and the shadow never fails a build: a difference, or
 a fault in the shadow itself, is recorded. When the tool finishes, the
-scope's battery report and the comparison are written beside its outputs as
+part's battery report and the comparison are written beside its outputs as
 shadow files. A verdict difference is then flagged in the comparison
 (``verdict_difference``) and printed as a warning, so each build records on
 its own inputs whether the battery agrees, while today's gates go on
@@ -105,18 +106,18 @@ GATE_BATTERY_SHADOW_PRODUCER = "microcosm.build.us_runtime.gate_shadow"
 #: checksum ledgers may pick up.
 GATE_BATTERY_SHADOW_DIRECTORY = "gate_battery_shadow"
 _OBSERVATIONS_KIND = "us_gate_battery_shadow_observations"
-#: ``<scope><suffix>``: the battery's own schema-4 report for the scope.
+#: ``us_<part><suffix>``: the battery's own report for the part.
 GATE_BATTERY_SHADOW_REPORT_SUFFIX = ".gate_battery_shadow_report.json"
-#: ``<scope><suffix>``: the comparison with today's verdicts.
+#: ``us_<part><suffix>``: the comparison with today's verdicts.
 GATE_BATTERY_SHADOW_COMPARISON_SUFFIX = ".gate_battery_shadow_comparison.json"
-#: Set to ``off`` and a build tool runs without its scope's shadow. Real
+#: Set to ``off`` and a build tool runs without its part's shadow. Real
 #: builds never set it; ``packages/microcosm-build/tests/conftest.py`` sets it
 #: for every test.
 US_GATE_SHADOW_SWITCH = "MICROCOSM_US_GATE_SHADOW"
 
 
 def tool_gate_shadows_enabled() -> bool:
-    """Whether a build tool arms its scope's shadow: unless the switch is ``off``.
+    """Whether a build tool arms its part's shadow: unless the switch is ``off``.
 
     Only the tools ask; a shadow built and armed directly behaves the same
     either way.
@@ -125,15 +126,16 @@ def tool_gate_shadows_enabled() -> bool:
     return os.environ.get(US_GATE_SHADOW_SWITCH, "").strip().lower() != "off"
 
 
-def shadow_file_paths(directory: Path | str, scope: str) -> tuple[Path, Path]:
-    """The scope's shadow report and comparison paths inside ``directory``."""
+def shadow_file_paths(directory: Path | str, part: str) -> tuple[Path, Path]:
+    """The part's shadow report and comparison paths inside ``directory``:
+    ``us_<part>`` and each file's suffix."""
 
-    if not scope or not scope.replace("_", "").isalnum():
-        raise ValueError(f"scope must be a plain identifier, got {scope!r}.")
+    if not part or not part.replace("_", "").isalnum():
+        raise ValueError(f"part must be a plain identifier, got {part!r}.")
     root = Path(directory)
     return (
-        root / f"{scope}{GATE_BATTERY_SHADOW_REPORT_SUFFIX}",
-        root / f"{scope}{GATE_BATTERY_SHADOW_COMPARISON_SUFFIX}",
+        root / f"us_{part}{GATE_BATTERY_SHADOW_REPORT_SUFFIX}",
+        root / f"us_{part}{GATE_BATTERY_SHADOW_COMPARISON_SUFFIX}",
     )
 
 
@@ -370,7 +372,7 @@ class _Observation:
 
 
 def _disagreement_warning(
-    scope: str, differences: Sequence[str], path: Path, *, written: bool = True
+    part: str, differences: Sequence[str], path: Path, *, written: bool = True
 ) -> str:
     """The warning a finished run prints when the battery disagrees.
 
@@ -387,7 +389,7 @@ def _disagreement_warning(
         else f"its comparison could not be written to {path}"
     )
     return (
-        f"warning: US gate battery shadow for scope {scope!r} disagrees with "
+        f"warning: US gate battery shadow for part {part!r} disagrees with "
         f"today's gates ({where}). Today's gates still decide, so "
         f"the build's exit is unchanged:\n{lines}"
     )
@@ -411,7 +413,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
 
 
 class GateBatteryShadow:
-    """One tool scope's battery, evaluated beside today's gates.
+    """One part's battery, evaluated beside today's gates.
 
     Construct it before the tool's first gate, observe each gate where it
     runs today (:meth:`gate`, :meth:`failures`, :meth:`check`,
@@ -426,12 +428,14 @@ class GateBatteryShadow:
     shadow report is never shippable: it is evidence, not an authority.
 
     Args:
-        gates: The scope's manifest (``us_scoped_gate_manifest``).
-        scope: The scope's name, written into both files.
+        gates: The part's manifest
+            (:func:`~microcosm.build.us_runtime.battery_bindings.us_part_manifest`).
+        part: The part's name, written into both files (their ``scope``
+            field).
         release_id: The build the report describes.
-        report_path: Where the battery writes its schema-4 report.
+        report_path: Where the battery writes its schema-5 report.
         comparison_path: Where the comparison is written.
-        registry: The scope's bindings.
+        registry: The part's bindings.
         waivers: Entry id to the ``--allow-*`` flags this build used that
             waive it today.
         overrides: Entry id to the declared parameters this build's flags
@@ -447,7 +451,7 @@ class GateBatteryShadow:
         self,
         gates: GatesManifest,
         *,
-        scope: str,
+        part: str,
         release_id: str,
         report_path: Path | str,
         comparison_path: Path | str,
@@ -457,7 +461,7 @@ class GateBatteryShadow:
         hold_files: bool = False,
     ) -> None:
         declared = {entry.id for entry in gates.gates}
-        self._scope = str(scope)
+        self._part = str(part)
         self._release_id = release_id
         self._gates = gates
         self._comparison_path = Path(comparison_path)
@@ -483,7 +487,7 @@ class GateBatteryShadow:
         unknown = sorted((set(self._waivers) | set(self._overrides)) - declared)
         if unknown:
             raise ValueError(
-                f"waivers or overrides name entries outside scope {scope!r}: {unknown}."
+                f"waivers or overrides name entries outside part {part!r}: {unknown}."
             )
         self._declared = frozenset(declared)
         self._lock = threading.RLock()
@@ -492,7 +496,7 @@ class GateBatteryShadow:
         # observations were loaded, whatever the shadow made of them: a
         # stopped phase never marks one of them unreached.
         self._reached: set[str] = set()
-        # Observations of this scope that are missing: a saved file that could
+        # Observations of this part that are missing: a saved file that could
         # not be read, or a stage that ran and saved none.
         self._observations_missing: list[str] = []
         self._shadow_errors: list[str] = []
@@ -530,8 +534,8 @@ class GateBatteryShadow:
     # -- properties ---------------------------------------------------------
 
     @property
-    def scope(self) -> str:
-        return self._scope
+    def part(self) -> str:
+        return self._part
 
     @property
     def gates(self) -> GatesManifest:
@@ -550,7 +554,7 @@ class GateBatteryShadow:
         return self._comparison_path
 
     def declares(self, entry_id: str) -> bool:
-        """Whether ``entry_id`` belongs to this scope."""
+        """Whether ``entry_id`` belongs to this part."""
 
         return entry_id in self._declared
 
@@ -765,8 +769,8 @@ class GateBatteryShadow:
         A tool whose stages run as separate processes (the base builder's
         checkpointed stages, ACS local's ``--stage`` runs) observes each
         stage's gates in its own process and leaves them here; the process
-        that finishes the scope loads every stage's file. The file is bound
-        to the scope's manifest digest, so a later process with another
+        that finishes the part loads every stage's file. The file is bound
+        to the part's manifest digest, so a later process with another
         policy refuses it instead of mixing two. It also names every entry
         today's code reached here, including those the shadow could not
         evaluate, so a later process never marks one of them unreached.
@@ -777,7 +781,7 @@ class GateBatteryShadow:
                 "kind": _OBSERVATIONS_KIND,
                 "schema_version": GATE_BATTERY_SHADOW_SCHEMA_VERSION,
                 "producer": GATE_BATTERY_SHADOW_PRODUCER,
-                "scope": self._scope,
+                "scope": self._part,
                 "gates_manifest_sha256": self._run.gates_manifest_sha256,
                 "reached": sorted(self._reached),
                 "observations": [
@@ -801,7 +805,7 @@ class GateBatteryShadow:
         """Add the observations another process saved. Never raises.
 
         Each stored observation is compared again under this shadow's own
-        rule and overrides. A file for another scope or manifest, an entry
+        rule and overrides. A file for another part or manifest, an entry
         already observed, or an unreadable file is a shadow error; a file
         not read whole also counts as missing observations (see
         :meth:`note_missing_observations`).
@@ -817,8 +821,8 @@ class GateBatteryShadow:
                     != GATE_BATTERY_SHADOW_SCHEMA_VERSION
                 ):
                     raise ValueError("not a shadow observations file.")
-                if payload.get("scope") != self._scope:
-                    raise ValueError(f"observations of scope {payload.get('scope')!r}.")
+                if payload.get("scope") != self._part:
+                    raise ValueError(f"observations of part {payload.get('scope')!r}.")
                 if (
                     payload.get("gates_manifest_sha256")
                     != self._run.gates_manifest_sha256
@@ -845,7 +849,7 @@ class GateBatteryShadow:
                 self._observations_missing.append(f"{source.name} was not read whole")
 
     def note_missing_observations(self, source: str) -> None:
-        """Note that a process which may have reached this scope's entries left
+        """Note that a process which may have reached this part's entries left
         no observations here, such as a stage that ran and saved none.
 
         It is not a difference by itself: an entry that process observed is
@@ -923,7 +927,7 @@ class GateBatteryShadow:
             self.finish(stopped_by=error)
         except Exception as fault:  # noqa: BLE001 - never replace today's error
             print(
-                f"warning: US gate battery shadow for scope {self._scope!r} "
+                f"warning: US gate battery shadow for part {self._part!r} "
                 f"could not finish: {type(fault).__name__}: {fault}",
                 file=sys.stderr,
             )
@@ -939,7 +943,7 @@ class GateBatteryShadow:
         It never fails the tool: today's gates decide until the flip, so the
         tool's own exit stands whatever the battery found. A finished run
         (``stopped_by`` and ``stopped_at`` both ``None``) must have observed
-        every entry of its scope. An unexplained difference, an unobserved
+        every entry of its part. An unexplained difference, an unobserved
         entry or a shadow error is flagged in the comparison
         (``verdict_difference``) and printed as a warning after the files are
         written. A run today's code stopped early (``stopped_by``: its
@@ -977,7 +981,7 @@ class GateBatteryShadow:
                 # refusal ahead of its first side effect: an earlier run's
                 # files stay exactly as they were.
                 print(
-                    f"note: US gate battery shadow for scope {self._scope!r} wrote "
+                    f"note: US gate battery shadow for part {self._part!r} wrote "
                     "no files: the run stopped before the tool let it write.",
                     file=sys.stderr,
                 )
@@ -1027,7 +1031,7 @@ class GateBatteryShadow:
             # warning is their only record.
             written = False
             print(
-                f"warning: US gate battery shadow for scope {self._scope!r} "
+                f"warning: US gate battery shadow for part {self._part!r} "
                 f"could not write {self._comparison_path}: "
                 f"{type(exc).__name__}: {exc}",
                 file=sys.stderr,
@@ -1036,7 +1040,7 @@ class GateBatteryShadow:
         if completed and differences:
             print(
                 _disagreement_warning(
-                    self._scope, differences, self._comparison_path, written=written
+                    self._part, differences, self._comparison_path, written=written
                 ),
                 file=sys.stderr,
             )
@@ -1172,7 +1176,7 @@ class GateBatteryShadow:
             "schema_version": GATE_BATTERY_SHADOW_SCHEMA_VERSION,
             "producer": GATE_BATTERY_SHADOW_PRODUCER,
             "country": self._gates.country,
-            "scope": self._scope,
+            "scope": self._part,
             "authority": "legacy",
             "release_id": self._release_id,
             "gates_manifest_sha256": self._run.gates_manifest_sha256,

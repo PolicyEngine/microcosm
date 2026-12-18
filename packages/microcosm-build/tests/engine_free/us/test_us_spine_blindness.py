@@ -4273,8 +4273,8 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # (microcosm#1248), and target_aging.py, whose projection factors the
         # donor shares with the targets.
         # 90: gate_scopes.py went when each tool selected its part of
-        # us/checks.json, and gate_enforcement.py when the tools' checks ran
-        # one stage at a time (microcosm#2172).
+        # us/checks.json, and the US runtime's own enforcement module went when
+        # the tools' checks ran one stage at a time (microcosm#2172).
         assert len(runtime_graph) == 90, (
             f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
