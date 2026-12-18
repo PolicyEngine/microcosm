@@ -148,8 +148,8 @@ def disaggregate_uk_age_top_code(
     band_populations: Mapping[tuple[str, str], float],
     seed: int = 0,
     top_code: int = UK_AGE_TOP_CODE,
-) -> dict[str, Any]:
-    """Reassign top-coded ages in place and return the receipt.
+) -> tuple[Any, dict[str, Any]]:
+    """Return a frame with the top-coded ages reassigned, and the receipt.
 
     ``band_populations`` maps ``(gender, band)`` — gender in MALE/FEMALE,
     band in 80_84/85_89/90_plus — to the ONS mid-year population. All six
@@ -210,9 +210,9 @@ def disaggregate_uk_age_top_code(
     # float input (synthetic frames) stays float.
     age_dtype = person["age"].dtype
     if np.issubdtype(age_dtype, np.integer):
-        person["age"] = new_ages.astype(age_dtype)
+        frame = frame.with_columns("person", age=new_ages.astype(age_dtype))
     else:
-        person["age"] = new_ages
+        frame = frame.with_columns("person", age=new_ages)
     check = pd.to_numeric(frame.table("person")["age"], errors="raise")
     if int((check == float(top_code)).sum()) >= int(piled.sum()):
         raise RuntimeError("age disaggregation did not persist on the frame.")
@@ -237,7 +237,7 @@ def disaggregate_uk_age_top_code(
             gender_rows[band] = float(person_weights[mask].sum())
         achieved[gender] = gender_rows
 
-    return {
+    receipt = {
         "stage": "uk_age_tail_disaggregation",
         "seed": seed,
         "top_code": top_code,
@@ -253,6 +253,7 @@ def disaggregate_uk_age_top_code(
         },
         "draw_key": "person_id (base rows only; clones copy the donor age)",
     }
+    return frame, receipt
 
 
 def _assert_age_tail_stage_parameters(stage: SourceStageSpec) -> None:
@@ -307,7 +308,7 @@ class UKAgeTailStageTransform:
             if self.band_populations is not None
             else load_uk_age_tail_band_populations()
         )
-        receipt = disaggregate_uk_age_top_code(
+        frame, receipt = disaggregate_uk_age_top_code(
             frame,
             band_populations=populations,
             seed=UK_AGE_TAIL_DECLARED_SEEDS["age"],

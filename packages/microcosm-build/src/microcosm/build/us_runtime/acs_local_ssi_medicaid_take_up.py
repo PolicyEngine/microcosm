@@ -827,18 +827,22 @@ def with_acs_local_ssi_medicaid_take_up(
         medicaid_eligibility=medicaid_eligibility,
     )
 
-    # Engine pre-pass over the ACS households only. ``select`` gives the view
-    # its own DataFrame objects, so columns assigned here stay on it: its
-    # missing take-up cells read True, as the engine default would. From
-    # policyengine-us 2.180.7 is_medicaid_eligible reads the children's
-    # Medicaid flags through the adult group's child-coverage test, so this
-    # pass can count a caretaker the final pass drops (module docstring).
+    # Engine pre-pass over the ACS households only. Columns set on the view
+    # stay on it: its missing take-up cells read True, as the engine default
+    # would. From policyengine-us 2.180.7 is_medicaid_eligible reads the
+    # children's Medicaid flags through the adult group's child-coverage test,
+    # so this pass can count a caretaker the final pass drops (module
+    # docstring).
     view = frame.select(acs)
-    view_person = view.table("person")
-    if not np.array_equal(view_person["person_id"].to_numpy(), person_ids):
+    if not np.array_equal(view.table("person")["person_id"].to_numpy(), person_ids):
         raise ValueError("The ACS engine view does not preserve the ACS person order.")
-    view_person[_SSI] = np.where(ssi_present, ssi_flags, True)
-    view_person[_MEDICAID] = np.where(medicaid_present, medicaid_flags, True)
+    view = view.with_columns(
+        "person",
+        **{
+            _SSI: np.where(ssi_present, ssi_flags, True),
+            _MEDICAID: np.where(medicaid_present, medicaid_flags, True),
+        },
+    )
     uncapped = _engine_values(
         uncapped_ssi, view, rows=len(rows), label="uncapped_ssi"
     ).astype(np.float64)
@@ -857,11 +861,11 @@ def with_acs_local_ssi_medicaid_take_up(
     )
     # SSI receipt is a Medicaid eligibility category: evaluate it with the
     # SSI flags this stage just assigned.
-    view_person[_SSI] = ssi_assigned
+    view = view.with_columns("person", **{_SSI: ssi_assigned})
     eligible = _engine_values(
         medicaid_eligibility, view, rows=len(rows), label="is_medicaid_eligible"
     ).astype(bool)
-    del view, view_person
+    del view
     medicaid_assigned, medicaid = _medicaid_assignment(
         person_ids=person_ids,
         keys=keys,

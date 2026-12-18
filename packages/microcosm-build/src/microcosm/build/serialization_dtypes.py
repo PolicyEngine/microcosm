@@ -132,9 +132,12 @@ def canonicalize_frame_string_dtypes(
 ) -> Frame:
     """Canonicalize string columns across every registered entity and link.
 
-    ``in_place`` is reserved for newly produced or freshly loaded frames whose
-    tables are exclusively owned by the active boundary. It avoids duplicating
-    every unchanged numeric block in a wide frame.
+    ``frame`` itself is never changed, so use the frame this returns: ``frame``
+    when no column needs converting, and otherwise a new frame. ``in_place`` is
+    reserved for newly produced or freshly loaded frames whose tables are
+    exclusively owned by the active boundary. The new frame then shares the
+    columns that need no conversion with ``frame`` instead of copying them,
+    which avoids duplicating every unchanged numeric block in a wide frame.
     """
 
     if not isinstance(frame, Frame):
@@ -153,18 +156,10 @@ def canonicalize_frame_string_dtypes(
         )
         tables[name] = canonical
         changed |= canonical is not source
-    if in_place:
-        for name, canonical in tables.items():
-            source = frame.table(name) if name in frame.entities else frame.link(name)
-            if canonical is source:
-                continue
-            for column in source.columns:
-                if canonical[column].dtype != source[column].dtype:
-                    source[column] = canonical[column]
-        return frame
     if not changed:
         return frame
-    return Frame(
+    new_frame = Frame.adopt if in_place else Frame
+    return new_frame(
         tables,
         frame.schema,
         {entity: frame.weights_for(entity) for entity in frame.weighted_entities},

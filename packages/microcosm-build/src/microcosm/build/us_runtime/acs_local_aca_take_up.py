@@ -1202,16 +1202,20 @@ def with_acs_local_aca_take_up(
         for name, table in tables.items()
     }
 
-    # Engine pre-pass over the ACS households only. ``select`` copied every
-    # table, so the view is this stage's own: its missing cells read the
-    # engine defaults, as the reviewed fill gave them before this stage.
+    # Engine pre-pass over the ACS households only. The view's missing cells
+    # read the engine defaults, as the reviewed fill gave them before this
+    # stage.
     view = frame.select(acs_persons)
-    view_units = view.table("tax_unit")
-    at = position.reindex(view_units[_ID].to_numpy()).to_numpy()
-    for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
-        view_units[column] = stored_or_default(column, at)
+    at = position.reindex(view.table("tax_unit")[_ID].to_numpy()).to_numpy()
+    view = view.with_columns(
+        "tax_unit",
+        **{
+            column: stored_or_default(column, at)
+            for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+        },
+    )
     engine = _engine_table(aca_tax_units, view, residual_tables, label="ACS")
-    del view, view_units
+    del view
     engine = engine.set_index(_ID).reindex(acs_ids).reset_index()
     acs = {
         column: (values[acs_units], present[acs_units])

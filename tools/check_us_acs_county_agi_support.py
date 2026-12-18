@@ -397,7 +397,7 @@ def household_agi(
         stage_filled=reviewed_fills.stage_filled_never_default(release),
         agi_inputs=agi_inputs,
     )
-    fills, drift = release.fill_reviewed_nulls(
+    projected, fills, drift = release.fill_reviewed_nulls(
         projected, summary_path, manifest_path=None, period=period, system=system
     )
     agi = release._chunked_soi_agi(

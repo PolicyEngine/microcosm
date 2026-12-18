@@ -30,6 +30,11 @@ What still gets through:
 - A change to an object that a column of ``object`` dtype refers to, for example
   appending to a list. A deep copy made by pandas refers to the same objects.
 - The ``name`` of a column's categories, which every copy of one view shares.
+
+One pandas read is refused: ``cumsum``, ``cumprod``, ``cummax`` and ``cummin``
+on a nullable column (``Int64``, ``Float64``, ``boolean``) raise ``ValueError``,
+because pandas writes a fill value under the mask of the column it is given.
+``.copy()`` the column first.
 """
 
 from __future__ import annotations
