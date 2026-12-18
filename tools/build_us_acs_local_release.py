@@ -4842,13 +4842,14 @@ def _acs_engine_values(
 class _TakeUpEngineFunction:
     """One take-up engine run of the national release tool.
 
-    ``loop`` is its batch loop over a whole view; ``input_run`` names the
-    national input run (``input_run_pool``) whose per-batch function, which
-    returns the batch's ids and their values, a pooled run's workers call,
-    and the stage of the pooled-stage planner that plans the run's pool and
-    that its records name (``LOCAL_AREA_STAGES`` in
-    ``microcosm.build.pool_planner``, tracker task 3.1 · 2); ``pass_name``
-    names the pass in refusals; ``dtype`` is the values' dtype. The values are for each row of ``entity``: each person, or each
+    ``loop`` is its batch loop over a whole view. ``input_run`` names the
+    national input run (``input_run_pool``) whose per-batch function a pooled
+    run's workers call; it returns the batch's ids and their values. The
+    pooled-stage planner's local-area stage of the same name plans the run's
+    pool (``LOCAL_AREA_STAGES`` in ``microcosm.build.pool_planner``, tracker
+    task 3.1 · 2), and ``report_pool`` receives the run's records under that
+    name. ``pass_name`` names the pass in refusals; ``dtype`` is the values'
+    dtype. The values are for each row of ``entity``: each person, or each
     SPM unit for the SNAP month share (microcosm#1712 part B), in the view's
     order of that table. ``options`` are the keyword arguments both the loop
     and the per-batch function take. (A plain class: the tests load this

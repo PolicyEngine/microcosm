@@ -193,8 +193,9 @@ def test_a_view_with_no_households_plans_no_pool(monkeypatch, tmp_path) -> None:
 #: (tracker task 3.1 · 2), so each view has more than one.
 _HH_CHUNK = 100
 _DONOR_HOUSEHOLDS, _ACS_HOUSEHOLDS = 200, 600
-#: The national input run each variable's batches run as, and how the
-#: national runner names it in its lines.
+#: The national input run each variable's batches run as, which is also the
+#: planner stage that plans the run, and how the national runner names it in
+#: its lines.
 _RUNS = {
     "uncapped_ssi": "december_ssi_amounts",
     "is_medicaid_eligible": "medicaid_eligibility",
@@ -210,7 +211,8 @@ _SNAP_BATCH_DIRECTORY_PREFIX = "snap_take_up_batches"
 
 class _RecordedNationalRunner:
     """Records what a step hands the national release tool's pooled runner,
-    and the options each of its pools is started with, and runs them."""
+    and the settings and options each of its pools is started with, and runs
+    them."""
 
     def __init__(self, release, monkeypatch) -> None:
         self.runs: list[tuple] = []
@@ -225,7 +227,7 @@ class _RecordedNationalRunner:
             return own_runner(files, units, place, **options)
 
         def recorded_pool(settings, **options):
-            self.pools.append(options)
+            self.pools.append({"settings": settings, **options})
             return own_pool(settings, **options)
 
         monkeypatch.setattr(release, "_run_input_batches_in_pool", recorded_runner)
@@ -419,13 +421,9 @@ def test_each_run_is_planned_by_the_shared_planner_when_it_starts(
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     _result, receipt, _engines = runs.pooled(2, label="two")
     engine_runs = receipt["engine_prepass"]["engine_runs"]
-    stages = {
-        "uncapped_ssi": "december_ssi_amounts",
-        "is_medicaid_eligible": "medicaid_eligibility",
-    }
     for entry in engine_runs:
         plan = entry["plan"]
-        assert plan["stage"] == stages[entry["variable"]]
+        assert plan["stage"] == _RUNS[entry["variable"]]
         assert plan["mode"] == "pooled"
         assert plan["chosen_by"] == f"{SETTING}=2"
         assert plan["workers"] == 2
@@ -535,12 +533,20 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
     built by the shared worker loader, and the local-area tool has no worker
     of its own. The Medicaid runs, which read the files their view's SSI run
     wrote, carry each batch's SSI take-up cells in their units' ``columns``,
-    in the batch's person order; the SSI runs carry none."""
+    in the batch's person order; the SSI runs carry none. Each pool is
+    started with its run's planned limits and this process's
+    policyengine-us lock-check record."""
 
+    import microcosm.build.us_runtime.take_up_contract as take_up_contract
+
+    lock_check = {"MICROCOSM_TEST_LOCK_CHECK": "checked"}
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: lock_check
+    )
     runs = _TakeUpRuns(monkeypatch, tmp_path)
     release = runs.release
     recorded = _RecordedNationalRunner(release, monkeypatch)
-    result, _receipt, _engines = runs.pooled(2, label="two")
+    result, receipt, _engines = runs.pooled(2, label="two")
     handed, pools = recorded.runs, recorded.pools
 
     variables = ["uncapped_ssi", "is_medicaid_eligible"] * 2
@@ -557,6 +563,15 @@ def test_each_run_s_batches_run_in_the_national_runner_and_its_workers(
     assert [options["initargs"][6] for options in pools] == [
         _RUNS[variable] for variable in variables
     ]
+    for options, entry in zip(
+        pools, receipt["engine_prepass"]["engine_runs"], strict=True
+    ):
+        settings, plan = options["settings"], entry["plan"]
+        assert settings.workers == plan["workers"] == 2
+        assert settings.memory_cap_bytes == plan["memory_cap_bytes"] > 0
+        assert settings.max_units_per_worker == plan["max_units_per_worker"] == 2
+        assert settings.planned_worker_peak_bytes == plan["worker_peak_bytes"]
+        assert settings.worker_environment == lock_check
     assert not hasattr(runs.module, "_TakeUpEngineWorker")
 
     person = result.table("person")
@@ -723,14 +738,10 @@ def test_each_run_reports_its_plan_then_its_pool_under_its_pool_s_name(
     _result, receipt, _engines = runs.pooled(2, label="two", report_pool=report_pool)
 
     engine_runs = receipt["engine_prepass"]["engine_runs"]
-    names = {
-        "uncapped_ssi": "december_ssi_amounts",
-        "is_medicaid_eligible": "medicaid_eligibility",
-    }
-    assert set(names.values()) <= set(LOCAL_AREA_STAGES)
+    assert set(_RUNS.values()) <= set(LOCAL_AREA_STAGES)
     expected_names = []
     for entry in engine_runs:
-        expected_names += [names[entry["variable"]]] * 2
+        expected_names += [_RUNS[entry["variable"]]] * 2
     assert [name for name, _record, _files in reports] == expected_names
     report_keys = set(pool_report_record(_a_pool_report()))
     for index, entry in enumerate(engine_runs):
