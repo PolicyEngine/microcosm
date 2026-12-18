@@ -417,6 +417,9 @@ def arguments(
     preparation would both accept them; the Ledger pins are synthetic
     because these tests never compile targets. ``staging=None`` passes no
     staging switch at all, which is the remote (``local_and_remote``) mode.
+    The stand-in spine has no WAS stage, so a dense request allows a build
+    without the household land leaf (microcosm#1521); the national role
+    refuses that leave, so it never gets it.
     """
     spine = tmp_path / "spine.h5"
     ladder = tmp_path / "ladder.npz"
@@ -424,6 +427,7 @@ def arguments(
         [
             "--release-role",
             role,
+            *(("--allow-no-household-land",) if role == "dense" else ()),
             "--input-h5",
             str(spine),
             "--input-sha256",

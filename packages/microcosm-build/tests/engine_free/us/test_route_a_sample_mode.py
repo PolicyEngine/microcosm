@@ -295,6 +295,7 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/run/reference/input_mass_reference.json",
         "REL_OUT": "/fixture/release-out",
         "RID": "fixture-release",
         "REL_CKPT": "/fixture/checkpoints",
@@ -309,6 +310,10 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
     assert result.returncode == 0, result.stderr
     argv = result.stdout.rstrip("\0").split("\0")
     assert argv[_position(argv, "--base-h5") + 1] == "/fixture/run/sample/base.h5"
+    # A sample run compares its export with the reference its run resolved, as
+    # a full run does (microcosm#2133).
+    reference = _position(argv, "--export-input-mass-reference-record")
+    assert argv[reference + 1] == "/fixture/run/reference/input_mass_reference.json"
     assert "--no-staging" in argv
     if mode == "sample":
         receipt = _position(argv, "--sample-receipt")
@@ -413,7 +418,8 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
         "--qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis "
-        "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out "
+        "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract "
+        "--export-input-mass-reference-record --out "
         "--release-id --checkpoint-root --seed --no-staging"
     ).split()
 

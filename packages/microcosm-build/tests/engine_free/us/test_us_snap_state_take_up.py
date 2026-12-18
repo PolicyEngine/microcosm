@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime import (
     US_SNAP_HOUSEHOLDS_TARGET_TABLE,
     US_SNAP_STATE_TAKE_UP_ANCHOR,
@@ -76,6 +77,17 @@ def _us_frame(
                 kind=WeightKind.DESIGN,
             )
         },
+    )
+
+
+def _without_snapsub(frame: Frame) -> Frame:
+    """The frame without the raw ASEC subsidy, as ACS local rows come."""
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"] = tables["person"].drop(columns=["SPM_SNAPSUB"])
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
     )
 
 
@@ -233,6 +245,127 @@ class TestSourceTable:
                 seed=0,
             )
 
+    def test_without_a_supplied_anchor_or_keys_the_table_is_todays(self) -> None:
+        # microcosm#1712 part B: the national tool passes neither argument.
+        # The anchor is read from SPM_SNAPSUB and a unit without source
+        # identity draws on its id, as before.
+        frame = _us_frame([{"SPM_SNAPSUB": 2_400.0}, {}, {"SPM_SNAPSUB": 600.0}])
+        arguments = {
+            "is_snap_eligible": np.asarray([True, True, False]),
+            "state_fips": np.asarray(["06", "06", "36"]),
+            "seed": 7,
+        }
+        table = us_snap_source_spm_unit_table(frame, **arguments)
+        explicit = us_snap_source_spm_unit_table(
+            frame, **arguments, reported_receipt=None, draw_keys=None
+        )
+        pd.testing.assert_frame_equal(explicit, table)
+        assert table[US_SNAP_STATE_TAKE_UP_ANCHOR].tolist() == [True, False, True]
+        np.testing.assert_array_equal(
+            table["stable_spm_unit_draw"],
+            stable_identity_uniforms(
+                ["1", "2", "3"], seed=7, salt=US_SNAP_TAKE_UP_OUTPUT_COLUMN
+            ),
+        )
+
+    def test_a_supplied_anchor_replaces_the_reported_subsidy(self) -> None:
+        table = us_snap_source_spm_unit_table(
+            _without_snapsub(_us_frame([{}, {}, {}])),
+            is_snap_eligible=np.asarray([True, True, False]),
+            state_fips=np.asarray(["06", "06", "06"]),
+            seed=0,
+            reported_receipt=np.asarray([False, True, True]),
+        )
+        assert table[US_SNAP_STATE_TAKE_UP_ANCHOR].tolist() == [False, True, True]
+
+    def test_a_supplied_anchor_equal_to_the_subsidy_gives_the_same_table(
+        self,
+    ) -> None:
+        frame = _us_frame([{"SPM_SNAPSUB": 2_400.0}, {}, {}])
+        arguments = {
+            "is_snap_eligible": np.asarray([True, True, False]),
+            "state_fips": np.asarray(["06", "06", "06"]),
+            "seed": 3,
+            "benefit_month_share": np.asarray([0.5, 1.0, 0.0]),
+        }
+        pd.testing.assert_frame_equal(
+            us_snap_source_spm_unit_table(
+                frame, **arguments, reported_receipt=np.asarray([True, False, False])
+            ),
+            us_snap_source_spm_unit_table(frame, **arguments),
+        )
+
+    @pytest.mark.parametrize(
+        ("anchor", "message"),
+        [
+            (np.asarray([True]), "must align with the spm_unit table"),
+            (np.asarray([1, 0]), "must be boolean"),
+            (np.asarray([True, None], dtype=object), "must be boolean"),
+        ],
+    )
+    def test_bad_supplied_anchors_are_refused(self, anchor, message) -> None:
+        with pytest.raises(ValueError, match=message):
+            us_snap_source_spm_unit_table(
+                _without_snapsub(_us_frame([{}, {}])),
+                is_snap_eligible=np.asarray([True, True]),
+                state_fips=np.asarray(["06", "06"]),
+                seed=0,
+                reported_receipt=anchor,
+            )
+
+    def test_a_unit_with_a_supplied_key_draws_on_its_key(self) -> None:
+        keys = ["acs_2024_1yr:A:1", "acs_2024_1yr:B:1", "acs_2024_1yr:B:3"]
+        arguments = {
+            "is_snap_eligible": np.asarray([True, True, True]),
+            "state_fips": np.asarray(["06", "06", "06"]),
+            "seed": 5,
+        }
+        table = us_snap_source_spm_unit_table(
+            _us_frame([{}, {}, {}]),
+            **arguments,
+            draw_keys=np.asarray(keys, dtype=object),
+        )
+        np.testing.assert_array_equal(
+            table["stable_spm_unit_draw"],
+            stable_identity_uniforms(keys, seed=5, salt=US_SNAP_TAKE_UP_OUTPUT_COLUMN),
+        )
+        # The same units in another order and with other ids draw the same
+        # values: the draw follows the key, not the row or the id.
+        moved = [keys[2], keys[0], keys[1]]
+        reordered = us_snap_source_spm_unit_table(
+            _us_frame(
+                [
+                    {"person_spm_unit_id": 10},
+                    {"person_spm_unit_id": 20},
+                    {"person_spm_unit_id": 30},
+                ]
+            ),
+            **arguments,
+            draw_keys=np.asarray(moved, dtype=object),
+        )
+        by_key = dict(zip(keys, table["stable_spm_unit_draw"], strict=True))
+        assert reordered["stable_spm_unit_draw"].tolist() == [
+            by_key[key] for key in moved
+        ]
+
+    @pytest.mark.parametrize(
+        ("keys", "message"),
+        [
+            (["a"], "must align with the spm_unit table"),
+            (["a", None], "missing keys"),
+            (["a", "a"], "repeat"),
+        ],
+    )
+    def test_bad_draw_keys_are_refused(self, keys, message) -> None:
+        with pytest.raises(ValueError, match=message):
+            us_snap_source_spm_unit_table(
+                _us_frame([{}, {}]),
+                is_snap_eligible=np.asarray([True, True]),
+                state_fips=np.asarray(["06", "06"]),
+                seed=0,
+                draw_keys=np.asarray(keys, dtype=object),
+            )
+
 
 class TestRatePrior:
     def test_rate_is_target_over_weighted_eligibles(self) -> None:
@@ -306,6 +439,102 @@ class TestAssignment:
         assert takes_up.tolist() == [False, True, False, False, True, False]
         assert diagnostics["fill_propensity"] == {"basis": "test"}
         assert us_snap_state_take_up_gate(diagnostics).passed
+
+    def test_without_a_supplied_anchor_or_keys_the_assignment_is_todays(
+        self,
+    ) -> None:
+        frame = _us_frame([{"SPM_SNAPSUB": 1_200.0}] + [{}] * 5)
+        arguments = {
+            "is_snap_eligible": np.ones(6, dtype=bool),
+            "state_fips": np.asarray(["06"] * 6),
+            "state_targets": _state_targets([("06", 3.0)]),
+            "seed": 0,
+        }
+        result, diagnostics = with_us_snap_state_take_up(frame, **arguments)
+        explicit, explicit_diagnostics = with_us_snap_state_take_up(
+            frame, **arguments, reported_receipt=None, draw_keys=None
+        )
+        pd.testing.assert_frame_equal(
+            explicit.table("spm_unit"), result.table("spm_unit")
+        )
+        assert explicit_diagnostics == diagnostics
+
+    def test_supplied_anchors_take_up_through_downward_calibration(self) -> None:
+        # Rows without SPM_SNAPSUB, as the ACS local lane passes them
+        # (microcosm#1712 part B): both supplied anchors keep the flag though
+        # the count is one, and no other unit is added.
+        result, diagnostics = with_us_snap_state_take_up(
+            _without_snapsub(_us_frame([{}] * 4)),
+            is_snap_eligible=np.ones(4, dtype=bool),
+            state_fips=np.asarray(["06"] * 4),
+            state_targets=_state_targets([("06", 1.0)]),
+            seed=0,
+            reported_receipt=np.asarray([True, True, False, False]),
+            draw_keys=np.asarray(["k1", "k2", "k3", "k4"], dtype=object),
+        )
+        takes_up = result.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
+        assert takes_up.tolist() == [True, True, False, False]
+        assert diagnostics["states"][0]["anchored_not_taking_up_count"] == 0
+        assert us_snap_state_take_up_gate(diagnostics).passed
+
+    def test_off_domain_units_draw_at_the_supplied_state_rate(self) -> None:
+        # microcosm#1712 part B: a residual count of 0 makes the in-build
+        # rate 0, so without supplied rates no unit outside the domain takes
+        # up. With them each draws at its state's rate; the units in the
+        # domain and the diagnostics do not move.
+        n = 40
+        eligible = np.arange(n) < 10
+        keys = np.asarray([f"k{i}" for i in range(n)], dtype=object)
+        arguments = {
+            "is_snap_eligible": eligible,
+            "state_fips": np.asarray(["06"] * 20 + ["36"] * 20),
+            "state_targets": _state_targets([("06", 0.0), ("36", 0.0)]),
+            "seed": 0,
+            "reported_receipt": np.zeros(n, dtype=bool),
+            "draw_keys": keys,
+        }
+        frame = _without_snapsub(_us_frame([{}] * n))
+        residual, residual_diagnostics = with_us_snap_state_take_up(frame, **arguments)
+        assert not residual.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN].any()
+
+        rates = pd.DataFrame({"state_fips": [6, "36"], "rate": [0.5, 1.0]})
+        result, diagnostics = with_us_snap_state_take_up(
+            frame, **arguments, off_domain_state_rates=rates
+        )
+        takes_up = result.table("spm_unit")[US_SNAP_TAKE_UP_OUTPUT_COLUMN]
+        takes_up = takes_up.to_numpy(dtype=bool)
+        draws = stable_identity_uniforms(
+            pd.Series(keys).astype(str), seed=0, salt=US_SNAP_TAKE_UP_OUTPUT_COLUMN
+        )
+        expected = np.where(np.arange(n) < 20, draws < 0.5, True)
+        assert np.array_equal(takes_up[~eligible], expected[~eligible])
+        assert 0 < takes_up[10:20].sum() < 10
+        assert not takes_up[eligible].any()
+        assert diagnostics == residual_diagnostics
+
+    @pytest.mark.parametrize(
+        ("rates", "message"),
+        [
+            (pd.DataFrame({"state_fips": ["06"]}), "require columns"),
+            (
+                pd.DataFrame({"state_fips": ["06", "6"], "rate": [0.5, 0.5]}),
+                "repeat state",
+            ),
+            (pd.DataFrame({"state_fips": ["06"], "rate": [1.5]}), r"\[0, 1\]"),
+            (pd.DataFrame({"state_fips": ["06"], "rate": [np.nan]}), r"\[0, 1\]"),
+            (pd.DataFrame({"state_fips": ["36"], "rate": [0.5]}), "no rate"),
+        ],
+    )
+    def test_bad_off_domain_rates_are_refused(self, rates, message) -> None:
+        with pytest.raises(ValueError, match=message):
+            with_us_snap_state_take_up(
+                _us_frame([{}] * 2),
+                is_snap_eligible=np.asarray([True, False]),
+                state_fips=np.asarray(["06", "06"]),
+                state_targets=_state_targets([("06", 1.0)]),
+                seed=0,
+                off_domain_state_rates=rates,
+            )
 
     def test_diagnostics_record_no_propensity_by_default(self) -> None:
         frame = _us_frame([{}, {}])

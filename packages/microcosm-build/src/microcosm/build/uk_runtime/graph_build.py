@@ -282,7 +282,7 @@ class UKBoundSpineKernel(KernelBase):
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, trace
+        from .. import gate_battery, gates, input_mass, trace
         from . import (
             content_identity,
             gate_scopes,
@@ -296,7 +296,9 @@ class UKBoundSpineKernel(KernelBase):
         # and pinned engine (content_identity, hmrc_uprating), the frame's
         # geographic clone count it holds the sidecar's to (geographic_clones),
         # the gate digests it derives through a battery run (gate_battery,
-        # gates, trace) over the spine gate scope and its scoped manifest
+        # gates, with the structural columns the shared input-mass check
+        # skips, input_mass, and trace) over the spine gate scope and its
+        # scoped manifest
         # (gate_scopes), the create-frame normalisation it shares with the
         # spine's root (graph_frames, not the spine's kernel module, so an
         # edit there does not re-key the national line) and the canonical
@@ -314,6 +316,7 @@ class UKBoundSpineKernel(KernelBase):
             hmrc_uprating,
             gate_battery,
             gates,
+            input_mass,
             trace,
             graph_frames,
             canonical_json,

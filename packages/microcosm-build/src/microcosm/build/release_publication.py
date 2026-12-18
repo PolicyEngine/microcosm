@@ -1034,6 +1034,13 @@ def _check_promotion(
     one, and the registry names no BE release.
     """
     spec = _registry_spec(repository, release)
+    # The load check reads the promoted build's dataset file three times: the
+    # loader hashes it, the engine's dataset class reads every table into
+    # memory, and download_certified hashes it again to name the build. A US
+    # local-area file is 9.8 GB to 13.3 GB (the build current on 2026-12-16
+    # and the build published on 2026-12-07). It still runs for every release
+    # the registry names, so that a build the loader cannot load never stays
+    # current unnoticed (Anthony, 2026-12-16).
     if spec is not None and environment is not None:
         call = f"microcosm.data.load({spec.country!r}, {spec.year}, variant={spec.variant!r})"
         try:

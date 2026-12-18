@@ -901,6 +901,72 @@ def test_explicit_transfer_adds_requested_model_inputs(
     )
 
 
+def test_transferred_entry_clock_never_exceeds_the_recipients_life() -> None:
+    """The chained transfer caps the clock it draws at floor(age) + 1.
+
+    Every donor's clock equals age, so the clock's donor support is
+    {8, 17, 30, 39, 43, 45, 66, 68}. Without the cap every 3-year-old
+    recipient draws one of those, past the five-year bar; with it each one
+    carries 4, the longest a 3-year-old can have been in the US. The first
+    recipient already holds a clock of 66, above that bound; the transfer
+    fills only the other five, so the cap leaves the 66 alone.
+    """
+
+    donor_frame = _donor_frame()
+    donor = _with_columns(
+        donor_frame,
+        "person",
+        {
+            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "immigration_status_str": ["CITIZEN"] * 6
+            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            "years_since_us_entry": donor_frame.person["age"].to_numpy(copy=True),
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "age": [3.0] * 6,
+            "years_since_us_entry": [66.0] + [np.nan] * 5,
+        },
+    )
+    family = ("immigration_status_str", "ssn_card_type", "years_since_us_entry")
+
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"source_operator_immigration": family}},
+        seed=0,
+        n_estimators=5,
+    )
+
+    clock = result.frame.person["years_since_us_entry"]
+    assert clock.tolist() == [66.0] + [4.0] * 5
+    receipts = [
+        (entry.imputed_recipient_rows, entry.reconciliation)
+        for entry in result.imputed_inputs
+        if entry.column == "years_since_us_entry"
+    ]
+    assert receipts == [(5, {"cells_checked": 5, "cells_capped_at_age_plus_one": 5})]
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=family
+    )["post_transfer_structure"]["immigration_clock_age_bound"]
+    assert contract == {
+        "enabled": True,
+        "target": "years_since_us_entry",
+        "age": "age",
+        "rule": "cap_at_floor_age_plus_one",
+        "mutable_rows": "newly_imputed_clock_cells_only",
+    }
+    assert (
+        acs_transfer_module.acs_transfer_execution_contract_identity(
+            targets=family[:2]
+        )["post_transfer_structure"]["immigration_clock_age_bound"]["enabled"]
+        is False
+    )
+
+
 def test_large_target_family_is_split_into_bounded_chained_batches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3084,14 +3150,18 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The execution contract's SHA-256 before person predictor extensions
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
+#: microcosm#776 moves all three: the contract carries the discrete
+#: numeric targets, which gain years_since_us_entry, and the
+#: post_transfer_structure entry immigration_clock_age_bound (enabled
+#: only when the clock is a target).
 _DEFAULT_CONTRACT_SHA256 = (
-    "a9032eba97420ea9eb5c217bde1f6ce320a49b8f05658cf5f4c3e341df410805"
+    "8b7050ba6b33e77ac7cecbf95047e677cda812174e3e08782b2273928fde8039"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e22a1cd59f976224a044664296d6597af9f732a9a70f5258f21d854815395821"
+    "6c431faf165266a90ca6eee3c70659d9a388098813d3c31d9fc358ae02014096"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "0172898e4bc7411f475b6961256f6ca5999d3ce80d905fcf6430909ef59e9ee2"
+    "ff303e556547d919f57d30fa486e925c40d5698073ccd86dd4c031e49c7e15ba"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {
