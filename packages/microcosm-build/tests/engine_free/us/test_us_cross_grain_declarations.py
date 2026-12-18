@@ -458,7 +458,9 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 32
+    # 32 until the re-pin to Chronicle b3e7b412 (microcosm#2147) paired
+    # tax-exempt interest, amount and returns, under Table 1.4.
+    assert len(lowers) == len(set(lowers)) == 34
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",

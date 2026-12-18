@@ -20,6 +20,7 @@ from microcosm.build.us_runtime import (
     US_PUF_SUPPORT_FIT_NAME,
     clone_us_frame_for_puf_support,
 )
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
     PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
@@ -1224,7 +1225,9 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     monkeypatch.setattr(
         builder,
         "us_relationship_inputs_signal_gate",
-        lambda _frame: SimpleNamespace(passed=True, failures=(), details={}),
+        lambda _frame, **_thresholds: SimpleNamespace(
+            passed=True, failures=(), details={}
+        ),
     )
     calls = []
 
@@ -1280,7 +1283,9 @@ def test_real_spm_gate_payload_serializes_through_stage_completion(
             }
         },
     )
-    gate = builder.us_spm_independence_role_signal_gate(frame)
+    gate = builder.us_spm_independence_role_signal_gate(
+        frame, **us_declared_thresholds("us_base_spm_independence_role")
+    )
     assert gate.passed, gate.failures
     payload = builder._checked_gate_payload(gate)
     assert json.loads(json.dumps(payload)) == payload
@@ -1366,7 +1371,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
         "us_wic_claim_signal_gate",
         "us_esi_premiums_signal_gate",
     ):
-        monkeypatch.setattr(builder, name, lambda _frame: passing_gate)
+        monkeypatch.setattr(builder, name, lambda _frame, **_thresholds: passing_gate)
 
     builder._run_outer_stage(args)
     runtime = builder.StageRuntime(
@@ -1550,7 +1555,7 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
         "us_wic_claim_signal_gate",
         "us_esi_premiums_signal_gate",
     ):
-        monkeypatch.setattr(builder, name, lambda _frame: passing_gate)
+        monkeypatch.setattr(builder, name, lambda _frame, **_thresholds: passing_gate)
     monkeypatch.setattr(builder, "_sha256", lambda _path: "fixture-sha256")
 
     builder._run_outer_stage(args)
@@ -1756,6 +1761,9 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
     builder = _load_support_builder_module()
     path = tmp_path / "puf.h5"
     source_path = tmp_path / "puf_2015.csv"
+    feed_path = tmp_path / "consumer_facts.jsonl"
+    facts = ("fact",)
+    donor_aging = object()
     arrays = {
         "tax_unit_id": np.asarray([10.0, 20.0]),
         "household_weight": np.asarray([1.0, 2.0]),
@@ -1787,17 +1795,27 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
         receipt["weighted_line_32"] = 30.0
         return schedule_e
 
+    def fake_feed(actual_feed_path):
+        captured["feed_path"] = actual_feed_path
+        return SimpleNamespace(facts=facts)
+
+    def fake_aging(*, facts, build_year, arrays, source_year_puf_csv):
+        captured["aging"] = (facts, build_year, arrays, source_year_puf_csv)
+        return donor_aging
+
     def fake_donor(
         actual_arrays,
         *,
         adjusted_gross_income,
         schedule_e_partnership_s_corp,
         donor_build_summary,
+        donor_aging,
     ):
         captured["arrays"] = actual_arrays
         captured["adjusted_gross_income"] = adjusted_gross_income
         captured["schedule_e"] = schedule_e_partnership_s_corp
         captured["donor_build_summary"] = donor_build_summary
+        captured["donor_aging"] = donor_aging
         donor_build_summary["mortgage_field_quarantine"] = {"screened_record_count": 2}
         return "donor"
 
@@ -1805,6 +1823,8 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
     monkeypatch.setattr(
         builder, "_source_year_puf_partnership_s_corp_income", fake_schedule_e
     )
+    monkeypatch.setattr(builder, "load_ledger_consumer_artifact", fake_feed)
+    monkeypatch.setattr(builder, "prepare_us_puf_donor_aging", fake_aging)
     monkeypatch.setattr(builder, "puf_tax_unit_donor_from_arrays", fake_donor)
 
     donor_build_summary: dict[str, object] = {}
@@ -1812,10 +1832,16 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
         builder._puf_tax_unit_donor_from_h5(
             path,
             source_puf_csv=source_path,
+            ledger_facts=feed_path,
+            build_year=2024,
             donor_build_summary=donor_build_summary,
         )
         == "donor"
     )
+    # The donor ages to the build year from the feed (microcosm#1248).
+    assert captured["feed_path"] == feed_path
+    assert captured["aging"] == (facts, 2024, arrays, source_path)
+    assert captured["donor_aging"] is donor_aging
     assert captured["source_path"] == source_path
     assert captured["processed_tax_unit_ids"] is arrays["tax_unit_id"]
     assert captured["processed_tax_unit_weights"] is arrays["household_weight"]
@@ -2018,10 +2044,15 @@ def test_main_legacy_all_has_no_checkpoint_side_effects(
         checkpoint_dir=None,
         out=tmp_path / "out",
         asec_max_households=None,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
+    # The feed check has its own tests below.
+    monkeypatch.setattr(
+        builder, "_verify_puf_donor_aging_feed", lambda actual: calls.append(actual)
+    )
     monkeypatch.setattr(
         builder,
         "_run_all",
@@ -2035,7 +2066,8 @@ def test_main_legacy_all_has_no_checkpoint_side_effects(
 
     builder.main([])
 
-    assert calls == [args]
+    # The feed is checked before the pipeline starts.
+    assert calls == [args, args]
 
 
 def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
@@ -2050,9 +2082,14 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         out=tmp_path / "out",
         # The parser's default: no household limit.
         asec_max_households=None,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
+    # The feed check has its own tests below.
+    monkeypatch.setattr(
+        builder, "_verify_puf_donor_aging_feed", lambda actual: calls.append(actual)
+    )
     monkeypatch.setattr(
         builder,
         "_run_all",
@@ -2072,7 +2109,33 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
 
     builder.main([])
 
-    assert calls == [args]
+    # The feed is checked before the first step process starts.
+    assert calls == [args, args]
+
+
+def test_build_refuses_a_missing_feed_before_any_step(tmp_path: Path) -> None:
+    builder = _load_support_builder_module()
+    args = SimpleNamespace(ledger_facts=None, target_year=2024)
+
+    with pytest.raises(SystemExit, match="--ledger-facts is required"):
+        builder._verify_puf_donor_aging_feed(args)
+    with pytest.raises(ValueError, match="--ledger-facts is required"):
+        builder._puf_tax_unit_donor_from_h5(
+            tmp_path / "puf.h5",
+            source_puf_csv=tmp_path / "puf_2015.csv",
+            ledger_facts=None,
+            build_year=2024,
+        )
+
+
+def test_build_refuses_a_feed_that_cannot_age_the_donor(tmp_path: Path) -> None:
+    builder = _load_support_builder_module()
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_text("")
+    args = SimpleNamespace(ledger_facts=feed, target_year=2024)
+
+    with pytest.raises(SystemExit, match="cannot age the PUF donor to 2024"):
+        builder._verify_puf_donor_aging_feed(args)
 
 
 def test_staged_all_defaults_fresh_children_to_fixed_python_hash_seed(
@@ -3037,9 +3100,12 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
                 "asec_2023_weeks_unemployed_source": (tmp_path / "asecpub23csv.zip"),
                 # The parser's default: no household limit.
                 "asec_max_households": None,
+                "ledger_facts": tmp_path / "consumer_facts.jsonl",
             },
         )(),
     )
+    # The feed check has its own tests.
+    monkeypatch.setattr(builder, "_verify_puf_donor_aging_feed", lambda args: None)
     monkeypatch.setattr(
         builder,
         "_load_base_frame_from_args",
@@ -3068,7 +3134,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     monkeypatch.setattr(
         builder,
         "us_relationship_inputs_signal_gate",
-        lambda frame: type(
+        lambda frame, **_thresholds: type(
             "Gate", (), {"passed": True, "failures": (), "details": {}}
         )(),
     )
@@ -3080,7 +3146,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     monkeypatch.setattr(
         builder,
         "us_spm_independence_role_signal_gate",
-        lambda frame: type(
+        lambda frame, **_thresholds: type(
             "Gate", (), {"passed": True, "failures": (), "details": {}}
         )(),
     )
@@ -3092,7 +3158,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     monkeypatch.setattr(
         builder,
         "us_medicare_take_up_signal_gate",
-        lambda frame: type(
+        lambda frame, **_thresholds: type(
             "Gate", (), {"passed": True, "failures": (), "details": {}}
         )(),
     )
@@ -3150,7 +3216,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         monkeypatch.setattr(
             builder,
             gate_name,
-            lambda frame: type(
+            lambda frame, **_thresholds: type(
                 "Gate", (), {"passed": True, "failures": (), "details": {}}
             )(),
         )
@@ -3283,7 +3349,9 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     monkeypatch.setattr(
         builder,
         "_puf_tax_unit_donor_from_h5",
-        lambda path, *, source_puf_csv, donor_build_summary: None,
+        lambda path, *, source_puf_csv, ledger_facts, build_year, donor_build_summary: (
+            None
+        ),
     )
     monkeypatch.setattr(
         builder,
@@ -3341,7 +3409,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         {"passed": True, "failures": (), "details": {}},
     )()
 
-    def fake_prior_year_income_gate(frame):
+    def fake_prior_year_income_gate(frame, **_thresholds):
         prior_year_income_gate_frames.append(frame)
         return passing_gate
 
@@ -3361,17 +3429,17 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         fake_prior_year_income_reconciliation_gate,
     )
     monkeypatch.setattr(
-        builder, "us_qbi_inputs_signal_gate", lambda frame: passing_gate
+        builder, "us_qbi_inputs_signal_gate", lambda frame, **_thresholds: passing_gate
     )
     monkeypatch.setattr(
         builder,
         "us_farm_business_income_signal_gate",
-        lambda frame: passing_gate,
+        lambda frame, **_thresholds: passing_gate,
     )
     monkeypatch.setattr(
         builder,
         "us_domestic_production_ald_signal_gate",
-        lambda frame: passing_gate,
+        lambda frame, **_thresholds: passing_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -3415,7 +3483,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         )(),
     )
 
-    def fake_weeks_unemployed_signal_gate(frame):
+    def fake_weeks_unemployed_signal_gate(frame, **_thresholds):
         weeks_unemployed_gate_frames.append(frame)
         return type(
             "Gate",
@@ -3437,7 +3505,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         fake_weeks_unemployed_signal_gate,
     )
 
-    def fake_educator_expense_signal_gate(frame):
+    def fake_educator_expense_signal_gate(frame, **_thresholds):
         educator_expense_gate_frames.append(frame)
         return type(
             "Gate",
@@ -3459,7 +3527,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         fake_educator_expense_signal_gate,
     )
 
-    def fake_form_4952_election_signal_gate(frame):
+    def fake_form_4952_election_signal_gate(frame, **_thresholds):
         form_4952_gate_frames.append(frame)
         return type(
             "Gate",
@@ -3481,7 +3549,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         fake_form_4952_election_signal_gate,
     )
 
-    def fake_salt_refund_income_signal_gate(frame):
+    def fake_salt_refund_income_signal_gate(frame, **_thresholds):
         salt_refund_gate_frames.append(frame)
         return type(
             "Gate",
@@ -3505,7 +3573,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     monkeypatch.setattr(
         builder,
         "us_capital_gain_details_signal_gate",
-        lambda frame: passing_gate,
+        lambda frame, **_thresholds: passing_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -3556,16 +3624,18 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         "us_energy_subsidy_signal_gate",
         fake_energy_subsidy_signal_gate,
     )
-    monkeypatch.setattr(builder, "us_alimony_signal_gate", lambda frame: passing_gate)
+    monkeypatch.setattr(
+        builder, "us_alimony_signal_gate", lambda frame, **_thresholds: passing_gate
+    )
     monkeypatch.setattr(
         builder,
         "us_casualty_loss_signal_gate",
-        lambda frame: passing_gate,
+        lambda frame, **_thresholds: passing_gate,
     )
     monkeypatch.setattr(
         builder,
         "us_misc_itemized_signal_gate",
-        lambda frame: passing_gate,
+        lambda frame, **_thresholds: passing_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -3573,7 +3643,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         lambda frame: passing_gate,
     )
 
-    def fake_retirement_distributions_signal_gate(frame):
+    def fake_retirement_distributions_signal_gate(frame, **_thresholds):
         retirement_distribution_gate_frames.append(frame)
         return type(
             "Gate",

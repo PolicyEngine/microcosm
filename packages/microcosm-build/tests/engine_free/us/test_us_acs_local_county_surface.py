@@ -21,9 +21,6 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build import us_county_tier as tier
 from test_support.microcosm_build.frame_contents import (
@@ -39,6 +36,10 @@ from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 
 @lru_cache
@@ -1126,7 +1127,7 @@ def _materialize_county_fixture(
         "prepare_materialize_chunks",
         materialize_stand_in(module, fake_materialize),
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;

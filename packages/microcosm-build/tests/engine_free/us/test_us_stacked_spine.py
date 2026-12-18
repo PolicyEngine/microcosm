@@ -613,7 +613,18 @@ def test_finalize_legacy_zero_fill_reproduces_the_audited_defect() -> None:
     )
 
 
-def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
+@pytest.mark.parametrize(
+    ("donor_level_pin_outputs", "digest"),
+    [
+        # Run 7's bytes: everything before the donor-level pin.
+        ((), "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"),
+        # The donor-level pin (microcosm#1248, R13) is the one later change.
+        (None, "014f11d4d535e05ab70f7258fd86f3e55fe6c7274e793d0800f2bd90b92a9de9"),
+    ],
+)
+def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin(
+    donor_level_pin_outputs: tuple[str, ...] | None, digest: str
+) -> None:
     """Pin every legacy run-7 output byte, not only its zero-region meaning."""
 
     cloned = _cloned_stacked_fixture()
@@ -625,6 +636,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
         tail_bound_diagnostics=[],
+        donor_level_pin_outputs=donor_level_pin_outputs,
     )
 
     actual = (
@@ -633,9 +645,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
     )
     actual_bytes = pickle.dumps(actual, protocol=5)
     assert actual_bytes[:2] == b"\x80\x05"
-    assert hashlib.sha256(actual_bytes).hexdigest() == (
-        "f2dc86f630a41c7b0eb060d7cd630bfadda423ae26c4311403116e3e6cb7720e"
-    )
+    assert hashlib.sha256(actual_bytes).hexdigest() == digest
 
 
 def test_preserve_nulls_sparsification_never_rewrites_native_rows() -> None:
@@ -4117,7 +4127,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 6
+    assert execution["schema_version"] == 7
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4135,6 +4145,11 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
     assert execution["qrf"]["recipient_share_bound"]["rule"] == (
         "recipient_share_slice_mass"
     )
+    # microcosm#1248: schema 7 binds the donor-level pin.
+    assert execution["qrf"]["donor_level_pin"] == (
+        stacked_spine_module.puf_tax_detail_donor_level_pin_identity()
+    )
+    assert execution["qrf"]["donor_level_pin"]["rule"] == "donor_level_per_carrier"
     # microcosm#1258: the S-corp universe-zero doctrine is retired.
     assert execution["doctrines"] == {
         "require_complete_recipient_predictors": True,
@@ -9277,5 +9292,22 @@ def test_primary_execution_binding_carries_the_recipient_share_bound() -> None:
 
     missing = deepcopy(binding)
     missing["qrf"].pop("recipient_share_bound")
+    with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
+        _validate_primary_execution_binding(missing)
+
+
+def test_primary_execution_binding_carries_the_donor_level_pin() -> None:
+    # microcosm#1248: a pool finalized without the pin, or with another pin,
+    # does not pass the late-resource check.
+    binding = _primary_execution_binding()
+    _validate_primary_execution_binding(binding)
+
+    changed = deepcopy(binding)
+    changed["qrf"]["donor_level_pin"]["level"] = "weighted_amount_per_weight"
+    with pytest.raises(ValueError, match="donor-level pin changed"):
+        _validate_primary_execution_binding(changed)
+
+    missing = deepcopy(binding)
+    missing["qrf"].pop("donor_level_pin")
     with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
         _validate_primary_execution_binding(missing)

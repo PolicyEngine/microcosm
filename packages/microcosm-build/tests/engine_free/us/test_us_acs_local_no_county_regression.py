@@ -15,9 +15,6 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build import us_population_tier
@@ -30,6 +27,10 @@ from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
 from test_support.microcosm_build.us_local_materialize_pool import (
     materialize_stand_in,
 )
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
 _CD = "irs_soi.congressional_district_2022.all_returns.v1"
@@ -427,7 +428,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):

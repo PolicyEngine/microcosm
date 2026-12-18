@@ -83,6 +83,8 @@ declared SHA-256 values:
   operator;
 - the processed PUF H5 and source-year PUF CSV used by the existing donor
   loader;
+- the ledger consumer facts (`--ledger-facts`), from which the donor loader
+  ages the PUF donor to the pool period ([PUF donor aging](us-puf-donor-aging.md));
 - the canonical 2020-PUMA population-overlap ladder used by the post-assembly
   household-geography operator; and
 - the packaged 117th-to-119th-Congress crosswalk that authenticates the
