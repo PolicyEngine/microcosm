@@ -353,8 +353,18 @@ A US national build and its certification are two steps (microcosm#1585 item
   after what they write, so their figures are in telemetry only. The
   local-area tool (`tools/build_us_acs_local_release.py`) records its stages
   the same way, keeps them in its checkpoint's `stage_resource_use.json`, and
-  `package` writes them to both manifests. They are run metadata, like
-  `timing`: no data output and no digest of one changes with them.
+  `package` writes them to both manifests. The ACS staging tool
+  (`tools/build_us_acs_multispine_base.py`) records its six steps the same
+  way, and its summary's `stage_resource_use` block lists the five that end
+  before the summary is written. Its last step, `export`, is open while the
+  summary is written, so its figures are in telemetry only. The local-area
+  tool's `finalize` copies the staging summary into its finalized summary
+  (`--out-summary`), so that file holds the staging run's block too; the
+  local-area run's own stages are in its manifests. They are run metadata,
+  like `timing`: no data output and no digest of one changes with them. The
+  staging summary's own bytes and sha256 therefore differ between two runs
+  with the same inputs, so compare two staging summaries with
+  `stage_resource_use` left out.
   `microcosm.build.stage_resource_use` says how each figure is read on macOS
   and Linux.
 - **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with

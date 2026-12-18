@@ -266,6 +266,59 @@ def test_the_batched_path_blocks_when_its_phase_closes(tmp_path) -> None:
         _battery(tmp_path / "other").close_phase("exported")
 
 
+def test_a_batched_stage_blocks_where_a_stage_gate_would_have(tmp_path) -> None:
+    # The stage gathers t_first's verdict, then stops on it; t_second belongs
+    # to a later stage of the same phase.
+    battery = _battery(tmp_path)
+    battery.gate(["a_first", "a_second"], _frame())
+    outcomes = battery.evaluate(["t_first"], _frame(t_first=False))
+    assert battery.run.phases_evaluated == ()
+    with pytest.raises(GateBatteryBlockedError) as blocked:
+        battery.enforce_stage(outcomes)
+    assert blocked.value.phase == "transferred"
+    assert blocked.value.blocking_gate_ids == ("t_first",)
+    assert blocked.value.failures == ("[t_first] t_first failed",)
+    report = _report(battery)
+    assert report["blocked_at_phase"] == "transferred"
+    statuses = _statuses(report)
+    assert statuses["a_first"] == statuses["a_second"] == "passed"
+    assert statuses["t_first"] == "failed"
+    assert statuses["t_second"] == "unreached"
+
+
+def test_a_batched_stage_that_does_not_block_leaves_its_phase_open(
+    tmp_path,
+) -> None:
+    battery = _battery(tmp_path, waivers={"z_ladder": (_ALLOW,)})
+    battery.gate(["a_first", "a_second"], _frame())
+    battery.enforce_stage(battery.evaluate(["t_first"], _frame()))
+    # Nothing is recorded, so a later stage goes on with the phase.
+    assert battery.run.phases_evaluated == ()
+    battery.gate(["t_second"], _frame())
+    # A waived failure the gate measured does not stop the stage either.
+    battery.enforce_stage(
+        battery.evaluate(["z_ladder", "z_report"], _frame(z_ladder=False))
+    )
+    payload = battery.finish()
+    assert payload["gates"]["z_ladder"]["status"] == "failed"
+    assert payload["shippable"] is True
+
+
+def test_a_batched_stage_blocks_only_on_its_runs_own_outcomes(tmp_path) -> None:
+    other = _battery(tmp_path / "other")
+    (foreign,) = other.evaluate(["a_first"], _frame(a_first=False))
+    battery = _battery(tmp_path)
+    with pytest.raises(ValueError, match=r"\['a_first'\] are not the outcomes"):
+        battery.enforce_stage([foreign])
+    dry = _battery(tmp_path / "dry", enforcing=False)
+    dry.enforce_stage(dry.evaluate(["a_first"], _frame(a_first=False)))
+    assert dry.blocked_at_phase is None
+    _gate_all(battery)
+    battery.finish()
+    with pytest.raises(RuntimeError, match="has finished"):
+        battery.enforce_stage([battery.outcome("a_first")])
+
+
 # ---------------------------------------------------------------------------
 # Waivers and run conditions
 # ---------------------------------------------------------------------------
