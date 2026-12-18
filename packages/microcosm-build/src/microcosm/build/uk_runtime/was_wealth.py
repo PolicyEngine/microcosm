@@ -25,12 +25,22 @@ from microcosm.build.uk_runtime.area_home_values import (
     load_committed_area_home_values_resources,
     support_clip_exemptions,
 )
+from microcosm.build.uk_runtime.donor_aging import (
+    RecipientDeflation,
+    age_uk_donor,
+    declared_plan_name,
+    plan_column_factors,
+    resolve_recipient_deflation,
+    resolve_uk_donor_aging_plan,
+    uk_donor_aging_declaration,
+)
 from microcosm.build.uk_runtime.frs_brma import _benunit_household_map
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.household_income import (
     UK_HBAI_NET_INCOME_PREDICTOR,
     UK_HBAI_NET_INCOME_VARIABLE,
+    income_tenths,
 )
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_mass_conservation_receipt,
@@ -50,9 +60,12 @@ from microcosm.build.uk_runtime.qrf_gates import (
     gate_outcomes,
 )
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    UK_WITHHELD,
     distinct_count,
     extreme_count,
     record_source_households,
+    support_band,
 )
 from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
@@ -116,6 +129,54 @@ UK_WAS_ENGINE_PREDICTORS = (
     "employment_income",
     "self_employment_income",
     "capital_income",
+)
+#: The engine's parts of ``capital_income``, which the WAS plan's recipient
+#: deflation names (``uk/donor_aging.json``, plan ``was_wealth``). WAS records
+#: investment income as one amount, interest and dividends together, and the
+#: engine ages those parts on different indices, so the donor keeps its
+#: round-8 amount and the recipient's parts are each taken back to the round's
+#: centre by their own index (María's ruling of 18 Dec 2026). The stage checks
+#: that they sum to the engine's ``capital_income`` on every recipient.
+UK_WAS_CAPITAL_INCOME_PARTS = (
+    "savings_interest_income",
+    "tax_free_savings_income",
+    "dividend_income",
+    "individual_savings_account_dividend_income",
+    "other_investment_income",
+)
+#: The engine's HBAI equivalence scale, by which the capital income receipt
+#: ranks its deciles, as the LCFS and TV licence receipts rank theirs.
+UK_WAS_DECILE_EQUIVALISATION_VARIABLE = "household_equivalisation_bhc"
+#: What this stage materializes and its ``materialize_rules_engine_predictors``
+#: declares: the household predictors the LISA stage also reads, then the
+#: capital-income parts and the receipt's equivalence scale.
+UK_WAS_WEALTH_ENGINE_PREDICTORS = (
+    *UK_WAS_ENGINE_PREDICTORS,
+    *UK_WAS_CAPITAL_INCOME_PARTS,
+    UK_WAS_DECILE_EQUIVALISATION_VARIABLE,
+)
+#: The household financial capital that the engine counts for Universal
+#: Credit (``gov.dwp.universal_credit.means_test.capital.sources``: savings,
+#: cash ISAs and share-like capital, which is ``corporate_wealth`` as this
+#: stage writes it), and Pension Credit counts beside property. Property is
+#: left out: the regional property uprating sets owners' levels after this
+#: stage.
+UK_WAS_COUNTABLE_CAPITAL_COLUMNS = ("savings", "cash_isa", "corporate_wealth")
+#: Capital thresholds fixed in cash, so aging the donor's financial wealth
+#: moves households across them (the review of microcosm#2179): Universal
+#: Credit's tariff income threshold and capital limit (UC Regs 2013 regs 72
+#: and 18) and Pension Credit's deemed income threshold (SPC Regs 2002 reg
+#: 15(6)). The receipt reads each from the engine at the plan's destination.
+UK_WAS_CAPITAL_THRESHOLDS: Mapping[str, str] = MappingProxyType(
+    {
+        "uc_tariff_income": (
+            "gov.dwp.universal_credit.means_test.capital.tariff_income.threshold"
+        ),
+        "pension_credit_deemed_income": (
+            "gov.dwp.pension_credit.income.capital.lower_threshold"
+        ),
+        "uc_capital_limit": "gov.dwp.universal_credit.means_test.capital.limit",
+    }
 )
 #: Engine variables read under another predictor name. The donor's income is
 #: WAS ``DVTotinc_bhcR8``, net regular household income before housing costs
@@ -195,6 +256,9 @@ UK_WAS_DERIVED_TOTALS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 #: student_loan_balance`` (the liabilities are subtracted, so it is declared
 #: apart from the sums above).
 UK_WAS_NET_FINANCIAL_LIABILITIES = ("consumer_debt", "student_loan_balance")
+#: The donor aging helper holding property wealth less its four named parts,
+#: before the clip at zero (``uk/donor_aging.json``, plan ``was_wealth``).
+UK_WAS_PROPERTY_REMAINDER_HELPER = "property_remainder"
 #: Absolute tolerance, in pounds, of the donor identity checks.
 UK_WAS_IDENTITY_TOLERANCE_GBP = 1.0
 #: The share-like holdings outside ISAs, split as policyengine-uk reads them
@@ -232,18 +296,38 @@ UK_WAS_PROPERTY_SECURED_DEBT: Mapping[str, str] = MappingProxyType(
     }
 )
 UK_WAS_SECURED_DEBT_WITHIN = UK_WAS_OTHER_MORTGAGE_COLUMN
+#: The buy-to-let part of other residential property (microcosm#1521): WAS
+#: buy-to-let property (DVBltValR8_sum) inside
+#: ``other_residential_property_value``, which also holds the houses other
+#: than the main residence (DVHseValR8_sum), second homes among them. The
+#: chain draws the buy-to-let fraction of the total last, from the donors
+#: holding other residential property, so no earlier draw moves; the part is
+#: written on the final total, so it is never above it, and the regional
+#: property uprating scales the two together.
+UK_WAS_BUY_TO_LET_COLUMN = "buy_to_let_property_value"
+UK_WAS_BUY_TO_LET_FRACTION_COLUMN = "buy_to_let_property_fraction"
+UK_WAS_BUY_TO_LET_OF_COLUMN = "other_residential_property_value"
+#: The fraction a household takes where the chain drew none but the final
+#: total is positive (a support clip that lifted a zero total, which a donor
+#: with any household holding no other residential property rules out): none
+#: of it is buy-to-let, so the part never holds property the chain did not
+#: draw as let. The receipt counts such rows.
+UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION = 0.0
 #: The draws appended after consumer debt, each from the donors (and for the
 #: recipients) holding the column it names, in chain order.
 UK_WAS_HOLDER_STRATA: Mapping[str, str] = MappingProxyType(
     {
         UK_WAS_DIRECT_SHARE_FRACTION_COLUMN: "corporate_wealth_excl_isa",
         **UK_WAS_PROPERTY_SECURED_DEBT,
+        UK_WAS_BUY_TO_LET_FRACTION_COLUMN: UK_WAS_BUY_TO_LET_OF_COLUMN,
     }
 )
-#: The appended outputs: the share split and the secured debts.
+#: The appended outputs: the share split, the secured debts and the
+#: buy-to-let part.
 UK_WAS_APPENDED_OUTPUT_COLUMNS = (
     *UK_WAS_SHARE_SPLIT_COLUMNS,
     *UK_WAS_PROPERTY_SECURED_DEBT,
+    UK_WAS_BUY_TO_LET_COLUMN,
 )
 UK_WAS_WEALTH_OUTPUT_COLUMNS = (
     "owned_land",
@@ -268,8 +352,8 @@ UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS = tuple(
     for column in UK_WAS_WEALTH_OUTPUT_COLUMNS
     if column != "student_loan_balance"
 )
-#: Every column the stage emits: the chain's outputs, then the appended split
-#: and debts (all household columns, all nonnegative).
+#: Every column the stage emits: the chain's outputs, then the appended split,
+#: debts and buy-to-let part (all household columns, all nonnegative).
 UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS = (
     *UK_WAS_WEALTH_OUTPUT_COLUMNS,
     *UK_WAS_APPENDED_OUTPUT_COLUMNS,
@@ -331,6 +415,8 @@ UK_WAS_ENGINE_PREDICTOR_ENTITIES: Mapping[str, str] = {
     "employment_income": "person",
     "self_employment_income": "person",
     "capital_income": "person",
+    **{part: "person" for part in UK_WAS_CAPITAL_INCOME_PARTS},
+    UK_WAS_DECILE_EQUIVALISATION_VARIABLE: "household",
 }
 
 #: WAS round-8 ``Ten1R8`` owner codes onto the shared tenure categories: 1 owns
@@ -417,6 +503,7 @@ _RAW_TO_CLEAN = {
     # Houses other than the main residence and buy-to-let property together
     # are the engine's other residential property; the buy-to-let value sat
     # in the undrawn other-property remainder (uk-data#501, microcosm#1095).
+    # The stage also writes the buy-to-let part on its own (microcosm#1521).
     "DVHseValR8_sum": "other_houses_value",
     "DVBltValR8_sum": "buy_to_let_property_value",
     "DVBlDValR8_sum": "non_residential_property_value",
@@ -453,6 +540,14 @@ class UKWASWealthResult:
     #: The area home values' evidence block, where the stage declares them
     #: (``area_home_values``, microcosm#931).
     area_home_values: Mapping[str, object] | None = None
+    #: The donor's aging to calendar 2024, where the stage declares it.
+    donor_aging: Mapping[str, object] | None = None
+    #: The recipient's capital income taken back to the round's centre part
+    #: by part, where the stage's plan declares it.
+    capital_income_deflation: Mapping[str, object] | None = None
+    #: The households whose drawn financial capital is above each cash
+    #: threshold, with and without the donor's aging, where the stage ages it.
+    capital_thresholds: Mapping[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
@@ -461,6 +556,12 @@ class UKWASWealthResult:
             "tenure_coherence": dict(self.tenure_coherence),
             "identities": dict(self.identities),
         }
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
+        if self.capital_income_deflation is not None:
+            evidence["capital_income_deflation"] = dict(self.capital_income_deflation)
+        if self.capital_thresholds is not None:
+            evidence["capital_thresholds"] = dict(self.capital_thresholds)
         if self.gate_outcomes:
             evidence[UK_GATE_OUTCOMES_EVIDENCE] = dict(self.gate_outcomes)
         if self.area_home_values is not None:
@@ -519,6 +620,13 @@ class UKWASWealthStageTransform:
                 )
             )
         )
+        # Every later step reads the donor at calendar-2024 levels: the chain
+        # and its sign gates, the clip ranges, the derived-total caps, and the
+        # regional property factor's draw mean.
+        donor, donor_aging = age_was_wealth_donor(donor, self.stage)
+        # The donor holds its round-8 capital income, so the recipient's is
+        # taken back to the round's centre part by part instead.
+        capital_income_deflation = was_capital_income_deflation(self.stage)
         _assert_chain_declaration(self.stage)
         # The area home values run inside the chain only where the stage
         # declares them, so a stage without them draws as before
@@ -530,7 +638,16 @@ class UKWASWealthStageTransform:
             if area_home_values_declared(self.stage)
             else None
         )
-        household_predictors = recipient_predictors(frame, self.engine)
+        household_predictors, deflation_receipt = recipient_predictors_with_receipt(
+            frame, self.engine, capital_income_deflation=capital_income_deflation
+        )
+        sources = record_source_households(
+            {"household": frame.table("household")},
+            "household",
+            stage="The WAS wealth stage",
+            before_copies=True,
+        )
+        counted = clone_zero_rows(frame.table("household"))
         imputation = impute_was_wealth(
             donor,
             household_predictors,
@@ -548,13 +665,8 @@ class UKWASWealthStageTransform:
             imputation.draws,
             donor,
             localised=None if localisation is None else localisation.rewritten,
-            sources=record_source_households(
-                {"household": frame.table("household")},
-                "household",
-                stage="The WAS wealth stage",
-                before_copies=True,
-            ),
-            counted=clone_zero_rows(frame.table("household")),
+            sources=sources,
+            counted=counted,
         )
         clip_result = support_clip_to_donor(
             capped,
@@ -567,10 +679,20 @@ class UKWASWealthStageTransform:
         household_draws, appended_rows = write_share_split_and_secured_debt(
             clip_result.clipped
         )
+        # The chain drew the buy-to-let fraction for the holders of its own
+        # draw of the total, before the cap and the clip (microcosm#1521).
+        household_draws, buy_to_let_rows = write_buy_to_let_split(
+            household_draws,
+            drawn=pd.to_numeric(
+                imputation.draws[UK_WAS_BUY_TO_LET_OF_COLUMN], errors="coerce"
+            ).to_numpy()
+            > 0.0,
+        )
         identities = {
             **wealth_identity_violations(household_draws),
             **capped_rows,
             **appended_rows,
+            **buy_to_let_rows,
         }
         household_draws["num_vehicles"] = (
             np.rint(household_draws["num_vehicles"]).clip(lower=0).astype("int64")
@@ -580,6 +702,21 @@ class UKWASWealthStageTransform:
             recipient_category=household_predictors[UK_WAS_TENURE_CATEGORY_COLUMN],
             recipient_draws=household_draws,
             recipient_weights=frame.weights_for("household").values,
+        )
+        # The engine's capital thresholds are fixed in cash, so the donor's
+        # aging moves some households across them (the review of
+        # microcosm#2179): count them as drawn and without the aging.
+        threshold_inputs = was_capital_threshold_inputs(self.stage)
+        capital_thresholds = (
+            None
+            if threshold_inputs is None
+            else capital_threshold_receipt(
+                household_draws,
+                factors=threshold_inputs[0],
+                thresholds=threshold_inputs[1],
+                weights=frame.weights_for("household").values,
+                sources=sources,
+            )
         )
         person = frame.table("person").copy()
         household = frame.table("household").copy()
@@ -623,6 +760,9 @@ class UKWASWealthStageTransform:
             area_home_values=(
                 None if localisation is None else localisation.evidence()
             ),
+            donor_aging=donor_aging,
+            capital_income_deflation=deflation_receipt,
+            capital_thresholds=capital_thresholds,
         )
         return result
 
@@ -640,6 +780,36 @@ class UKWASWealthStageTransform:
         if self.last_result is None:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
         return {"evidence": self.last_result.evidence()}
+
+
+def age_was_wealth_donor(
+    donor: pd.DataFrame, stage: SourceStageSpec
+) -> tuple[pd.DataFrame, dict[str, Any] | None]:
+    """Age the cleaned donor by the stage's declared plan; return it and its receipt.
+
+    Every column of the cleaned donor but its weight must be declared. The
+    property total follows its parts, which take two indices: the helpers
+    are the four named parts and the total less them before the clip at zero,
+    so the parts sum to the total on every row.
+    """
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        return donor, None
+    named = UK_WAS_DERIVED_TOTALS["property_wealth"][:-1]
+    helpers: dict[str, np.ndarray] = {
+        column: donor[column].to_numpy(dtype=float) for column in named
+    }
+    helpers[UK_WAS_PROPERTY_REMAINDER_HELPER] = (
+        donor["property_wealth"] - donor[list(named)].sum(axis=1)
+    ).to_numpy(dtype=float)
+    return age_uk_donor(
+        donor,
+        plan=plan,
+        weights=donor["weight"].to_numpy(dtype=float),
+        columns=[column for column in donor.columns if column != "weight"],
+        helpers=helpers,
+    )
 
 
 def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
@@ -706,6 +876,13 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
         cleaned[UK_WAS_DIRECT_SHARES_COLUMN]
         / cleaned["corporate_wealth_excl_isa"].where(holders, 1.0)
     ).where(holders, 0.0)
+    # The buy-to-let fraction of other residential property, which the chain
+    # draws last for its holders (microcosm#1521).
+    residential = cleaned[UK_WAS_BUY_TO_LET_OF_COLUMN] > 0.0
+    cleaned[UK_WAS_BUY_TO_LET_FRACTION_COLUMN] = (
+        cleaned[UK_WAS_BUY_TO_LET_COLUMN]
+        / cleaned[UK_WAS_BUY_TO_LET_OF_COLUMN].where(residential, 1.0)
+    ).where(residential, 0.0)
     cleaned["other_residential_property_secured_debt"] = (
         cleaned["other_houses_secured_debt"] + cleaned["buy_to_let_secured_debt"]
     )
@@ -717,6 +894,10 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
             "uk_shares",
             "emp_shares_options",
             "unit_investment_trusts",
+            # The two parts of other residential property, so that the
+            # buy-to-let fraction lies in [0, 1] (microcosm#1521).
+            "other_houses_value",
+            UK_WAS_BUY_TO_LET_COLUMN,
             "other_houses_secured_debt",
             "buy_to_let_secured_debt",
             "non_residential_property_secured_debt",
@@ -785,6 +966,7 @@ def clean_was_household_table(raw: pd.DataFrame) -> pd.DataFrame:
             *UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS,
             "student_loan_balance",
             UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,
+            UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
             *UK_WAS_APPENDED_OUTPUT_COLUMNS,
         ]
     ]
@@ -856,26 +1038,59 @@ def _assert_donor_net_financial_identity(cleaned: pd.DataFrame) -> None:
         )
 
 
-def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
+def recipient_predictors(
+    frame: Frame,
+    engine: object,
+    *,
+    capital_income_deflation: RecipientDeflation | None = None,
+) -> pd.DataFrame:
     """Materialize the WAS predictor surface on recipient households.
 
     Engine variables live at their native entity; person- and benunit-level
     predictors are summed to household grain, reproducing the incumbent's
     ``map_to="household"`` semantics. Each takes its predictor name from
     ``UK_WAS_ENGINE_PREDICTOR_NAMES``, so the HBAI net income before the reset
-    to zero is the household income predictor.
+    to zero is the household income predictor. With the WAS plan's
+    ``capital_income_deflation``, capital income is read in its parts, each
+    taken back to the round's centre by its own index
+    (:func:`recipient_predictors_with_receipt`).
     """
 
-    materialized = engine.materialize(
-        frame, UK_WAS_ENGINE_PREDICTORS, uk_time_period(frame)
+    predictors, _ = recipient_predictors_with_receipt(
+        frame, engine, capital_income_deflation=capital_income_deflation
     )
+    return predictors
+
+
+def recipient_predictors_with_receipt(
+    frame: Frame,
+    engine: object,
+    *,
+    capital_income_deflation: RecipientDeflation | None = None,
+) -> tuple[pd.DataFrame, dict[str, object] | None]:
+    """The recipient predictors and, where capital income is deflated, its
+    receipt.
+
+    The donor holds its round-8 capital income, one amount of interest and
+    dividends together, so the recipient's is read as the engine's parts and
+    each part divided by the factor its index moves from the round's centre to
+    the build year; the parts must sum to the engine's ``capital_income`` on
+    every household (María's ruling of 18 Dec 2026). Without a deflation the
+    predictor is the engine's ``capital_income``, as before.
+    """
+
+    variables = (
+        UK_WAS_ENGINE_PREDICTORS
+        if capital_income_deflation is None
+        else UK_WAS_WEALTH_ENGINE_PREDICTORS
+    )
+    materialized = engine.materialize(frame, variables, uk_time_period(frame))
     household = frame.table("household")
     person = frame.table("person")
     benunit = frame.table("benunit")
     household_ids = pd.Index(household["household_id"])
-    result = pd.DataFrame(index=household.index)
-    for variable in UK_WAS_ENGINE_PREDICTORS:
-        predictor = UK_WAS_ENGINE_PREDICTOR_NAMES.get(variable, variable)
+    household_values: dict[str, np.ndarray] = {}
+    for variable in variables:
         entity = UK_WAS_ENGINE_PREDICTOR_ENTITIES[variable]
         declared = str(engine.variable_metadata(variable).entity)
         if declared != entity:
@@ -890,7 +1105,7 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
                     f"materialized {variable!r} has shape {values.shape}; "
                     f"expected ({len(household)},)."
                 )
-            result[predictor] = values
+            household_values[variable] = values
         elif entity == "benunit":
             if values.shape != (len(benunit),):
                 raise ValueError(
@@ -899,7 +1114,9 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
                 )
             groups = benunit["benunit_id"].map(_benunit_household_map(person))
             summed = pd.Series(values.astype(float)).groupby(groups.to_numpy()).sum()
-            result[predictor] = summed.reindex(household_ids).fillna(0.0).to_numpy()
+            household_values[variable] = (
+                summed.reindex(household_ids).fillna(0.0).to_numpy()
+            )
         else:
             if values.shape != (len(person),):
                 raise ValueError(
@@ -911,7 +1128,18 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
                 .groupby(person["person_household_id"].to_numpy())
                 .sum()
             )
-            result[predictor] = summed.reindex(household_ids).fillna(0.0).to_numpy()
+            household_values[variable] = (
+                summed.reindex(household_ids).fillna(0.0).to_numpy()
+            )
+    result = pd.DataFrame(index=household.index)
+    for variable in UK_WAS_ENGINE_PREDICTORS:
+        predictor = UK_WAS_ENGINE_PREDICTOR_NAMES.get(variable, variable)
+        result[predictor] = household_values[variable]
+    receipt: dict[str, object] | None = None
+    if capital_income_deflation is not None:
+        result["capital_income"], receipt = _deflated_capital_income(
+            frame, household_values, capital_income_deflation
+        )
     adults, children = household_family_role_counts(person, household)
     result["num_adults"] = adults
     result["num_children"] = children
@@ -945,7 +1173,277 @@ def recipient_predictors(frame: Frame, engine: object) -> pd.DataFrame:
     for predictor in UK_WAS_TENURE_PREDICTORS:
         result[predictor] = (category == predictor.removeprefix("tenure_")).to_numpy()
     result[UK_WAS_TENURE_CATEGORY_COLUMN] = category.to_numpy()
-    return result.loc[:, (*UK_WAS_WEALTH_PREDICTORS, UK_WAS_TENURE_CATEGORY_COLUMN)]
+    columns = (*UK_WAS_WEALTH_PREDICTORS, UK_WAS_TENURE_CATEGORY_COLUMN)
+    return result.loc[:, columns], receipt
+
+
+def was_capital_income_deflation(stage: SourceStageSpec) -> RecipientDeflation | None:
+    """The stage plan's deflation of the recipient's capital income.
+
+    ``None`` where the stage declares no aging plan, so that its donor and
+    recipient both stay as they were. A plan that deflates another column or
+    other parts than the ones this stage materializes is refused.
+    """
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        return None
+    deflation = resolve_recipient_deflation(plan)
+    if (deflation.column, deflation.total) != ("capital_income", "capital_income") or (
+        sorted(deflation.variables) != sorted(UK_WAS_CAPITAL_INCOME_PARTS)
+    ):
+        raise ValueError(
+            f"Plan {plan!r} deflates {deflation.column!r} from "
+            f"{list(deflation.variables)}; the WAS wealth stage reads "
+            f"capital_income as {list(UK_WAS_CAPITAL_INCOME_PARTS)}."
+        )
+    return deflation
+
+
+def _deflated_capital_income(
+    frame: Frame,
+    household_values: Mapping[str, np.ndarray],
+    deflation: RecipientDeflation,
+) -> tuple[np.ndarray, dict[str, object]]:
+    """The recipients' capital income on round-8 terms, and its receipt."""
+
+    total = np.asarray(household_values[deflation.total], dtype=float)
+    parts = {
+        variable: np.asarray(household_values[variable], dtype=float)
+        for variable in deflation.variables
+    }
+    summed = np.sum([parts[variable] for variable in deflation.variables], axis=0)
+    if not np.allclose(summed, total, rtol=1e-6, atol=0.01):
+        raise ValueError(
+            f"The engine's {deflation.total!r} is not the sum of "
+            f"{list(deflation.variables)} on every recipient household, so "
+            "deflating those parts would drop or double one. Bring the change "
+            "to the UK build's lead."
+        )
+    receipt = capital_income_deflation_receipt(
+        deflation,
+        parts,
+        income=household_values[UK_HBAI_NET_INCOME_VARIABLE],
+        equivalisation=household_values[UK_WAS_DECILE_EQUIVALISATION_VARIABLE],
+        weights=frame.weights_for("household").values,
+        sources=record_source_households(
+            {"household": frame.table("household")},
+            "household",
+            stage="The WAS wealth stage",
+            before_copies=True,
+        ),
+    )
+    return deflation.deflate(parts), receipt
+
+
+def capital_income_deflation_receipt(
+    deflation: RecipientDeflation,
+    parts: Mapping[str, Sequence[float] | np.ndarray],
+    *,
+    income: Sequence[float] | np.ndarray,
+    equivalisation: Sequence[float] | np.ndarray,
+    weights: Sequence[float] | np.ndarray,
+    sources: Sequence[object] | np.ndarray,
+) -> dict[str, object]:
+    """What the deflation's parts come to, over the recipients and by decile.
+
+    Each cell gives ``implied_factor``, its weighted capital income over that
+    income on round-8 terms (the one factor the parts' own factors come to
+    over the cell's mix), each part's ``shares`` of its weighted capital
+    income, and the band of distinct source households with capital income
+    behind it, counted over every row the figures sum. The factor and the
+    shares each give back a part's amount beside the others, so a cell's
+    figures are withheld ("<3") where one or two source households carry its
+    capital income or any one part of it. The deciles rank households by
+    equivalised HBAI net income, as the LCFS and TV licence receipts do.
+    """
+
+    weights = np.asarray(weights, dtype=float)
+    source_ids = np.asarray(sources)
+    rows = len(weights)
+    values = {
+        variable: np.asarray(parts[variable], dtype=float)
+        for variable in deflation.variables
+    }
+    if source_ids.shape != (rows,) or any(
+        value.shape != (rows,) for value in values.values()
+    ):
+        raise ValueError(
+            "The capital income receipt reads one weight, one source and one "
+            "value of each part per household."
+        )
+    by_part = {
+        part.name: np.sum([values[variable] for variable in part.variables], axis=0)
+        for part in deflation.parts
+    }
+    factors = {part.name: float(part.factor) for part in deflation.parts}
+    total = np.sum(list(by_part.values()), axis=0)
+    deflated = np.sum([by_part[name] / factors[name] for name in by_part], axis=0)
+    holds = {name: amount != 0.0 for name, amount in by_part.items()}
+    holders = np.any(list(holds.values()), axis=0)
+
+    def cell(members: np.ndarray) -> dict[str, object]:
+        support = distinct_count(source_ids, members & holders, weights)
+        counts = (
+            support,
+            *(
+                distinct_count(source_ids, members & held, weights)
+                for held in holds.values()
+            ),
+        )
+        weighted_total = float(np.sum(weights[members] * total[members]))
+        weighted_deflated = float(np.sum(weights[members] * deflated[members]))
+        implied: float | str | None
+        shares: dict[str, float | str | None]
+        if any(0 < count < UK_DISCLOSURE_FLOOR for count in counts):
+            implied = UK_WITHHELD
+            shares = {name: UK_WITHHELD for name in by_part}
+        elif not (weighted_total > 0.0 and weighted_deflated > 0.0):
+            implied = None
+            shares = {name: None for name in by_part}
+        else:
+            implied = weighted_total / weighted_deflated
+            shares = {
+                name: float(np.sum(weights[members] * amount[members])) / weighted_total
+                for name, amount in by_part.items()
+            }
+        return {
+            "implied_factor": implied,
+            "shares": shares,
+            "support": support_band(support),
+        }
+
+    deciles: dict[str, dict[str, object]] = {}
+    if rows and float(weights.sum()) > 0.0:
+        tenths = income_tenths(income, equivalisation, weights)
+        deciles = {str(decile): cell(tenths == decile) for decile in range(1, 11)}
+    return {
+        **deflation.evidence(),
+        "unit": "recipient household",
+        "all": cell(np.ones(rows, dtype=bool)),
+        "by_income_decile": deciles,
+    }
+
+
+def was_capital_threshold_inputs(
+    stage: SourceStageSpec,
+) -> tuple[dict[str, float], dict[str, tuple[str, float]]] | None:
+    """The countable capital columns' factors and the engine's thresholds.
+
+    ``None`` where the stage declares no aging plan. Each column takes the
+    factor its donor column took; each threshold is the engine's at the
+    plan's destination year.
+    """
+
+    # Through the module, as the resolver reads it, so a test's stand-in
+    # indices reach the thresholds too.
+    from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        return None
+    factors = plan_column_factors(resolve_uk_donor_aging_plan(plan))
+    missing = [
+        column for column in UK_WAS_COUNTABLE_CAPITAL_COLUMNS if column not in factors
+    ]
+    if missing:
+        raise ValueError(f"Plan {plan!r} ages none of the capital columns {missing}.")
+    year = int(uk_donor_aging_declaration()["to_period"])
+    read = uk_donor_aging.engine_indices().read
+    thresholds = {
+        name: (path, float(read(path, year)))
+        for name, path in UK_WAS_CAPITAL_THRESHOLDS.items()
+    }
+    return (
+        {column: float(factors[column]) for column in UK_WAS_COUNTABLE_CAPITAL_COLUMNS},
+        thresholds,
+    )
+
+
+def capital_threshold_receipt(
+    draws: pd.DataFrame,
+    *,
+    factors: Mapping[str, float],
+    thresholds: Mapping[str, tuple[str, float]],
+    weights: Sequence[float] | np.ndarray,
+    sources: Sequence[object] | np.ndarray,
+) -> dict[str, object]:
+    """Households whose drawn financial capital is above each cash threshold,
+    as drawn and without the donor's aging.
+
+    The capital is the sum of the columns in ``factors``: as drawn, and
+    without the aging each column over the factor its donor column took, so
+    the two differ by the aging of the drawn values alone, not of the
+    predictors. For each threshold the receipt gives the weighted households
+    above it each way and those that cross it (above it only as drawn), each
+    with the band of distinct source households behind it, counted over every
+    row the figure sums. The figures differ from one another by the
+    households that sit between two of the cut points, as drawn or without
+    aging, so where any such group rests on one or two source households,
+    every weighted figure but an exact zero is withheld ("<3"). The unit is the
+    recipient household, before the engine splits capital between benefit
+    units.
+    """
+
+    rows = len(draws)
+    weights = np.asarray(weights, dtype=float)
+    source_ids = np.asarray(sources)
+    if weights.shape != (rows,) or source_ids.shape != (rows,):
+        raise ValueError(
+            "The capital threshold receipt reads one weight and one source per "
+            "draw row."
+        )
+    drawn = np.zeros(rows)
+    unaged = np.zeros(rows)
+    for column, factor in factors.items():
+        if not np.isfinite(factor) or factor <= 0.0:
+            raise ValueError(f"{column!r} has factor {factor!r}; it must be positive.")
+        values = (
+            pd.to_numeric(draws[column], errors="coerce")
+            .fillna(0.0)
+            .to_numpy(dtype=float)
+        )
+        drawn += values
+        unaged += values / float(factor)
+    sides = {
+        name: (drawn > float(value), unaged > float(value))
+        for name, (_path, value) in thresholds.items()
+    }
+    # Each household's side of every cut point, as drawn and without aging.
+    # Every figure is a sum over these groups, so differences between figures
+    # can give back any one group.
+    group = np.zeros(rows, dtype=np.int64)
+    for bit, side in enumerate(side for pair in sides.values() for side in pair):
+        group |= side.astype(np.int64) << bit
+    small_group = any(
+        0 < distinct_count(source_ids, group == code, weights) < UK_DISCLOSURE_FLOOR
+        for code in np.unique(group[group != 0])
+    )
+
+    def figure(mask: np.ndarray) -> dict[str, object]:
+        count = distinct_count(source_ids, mask, weights)
+        weighted: float | str = float(weights[mask].sum())
+        if count > 0 and (small_group or count < UK_DISCLOSURE_FLOOR):
+            weighted = UK_WITHHELD
+        return {"weighted": weighted, "support": support_band(count)}
+
+    cells: dict[str, object] = {}
+    for name, (path, value) in thresholds.items():
+        above, before = sides[name]
+        cells[name] = {
+            "parameter": path,
+            "value": float(value),
+            "above": figure(above),
+            "above_without_aging": figure(before),
+            "crossing": figure(above & ~before),
+        }
+    return {
+        "unit": "recipient household",
+        "capital": list(factors),
+        "factors": {column: float(factor) for column, factor in factors.items()},
+        "withheld_for_a_small_group": bool(small_group),
+        "thresholds": cells,
+    }
 
 
 @dataclass(frozen=True)
@@ -970,10 +1468,12 @@ class UKWASWealthImputationResult:
 #: stratum); 7 the mortgages on other property; 8 consumer debt; then, each
 #: from the holders of its column (``UK_WAS_HOLDER_STRATA``), 9 the directly
 #: held fraction of the non-ISA share-like total, 10 the debt secured on other
-#: residential property and 11 on non-residential property. Totals are
+#: residential property, 11 on non-residential property and 12 the buy-to-let
+#: fraction of other residential property (microcosm#1521). Totals are
 #: derived between segments from the components drawn so far. The appended
-#: segments come last, so the first eight draw as they did before them.
-UK_WAS_CHAIN_SEGMENTS = 11
+#: segments come last, so the first eight draw as they did before them, and
+#: the twelfth leaves the first eleven as they were.
+UK_WAS_CHAIN_SEGMENTS = 12
 
 
 def was_wealth_segment_seeds(
@@ -1035,7 +1535,7 @@ def impute_was_wealth(
     ``main_residence_localiser``, where given, is called with segment 2's
     draw of ``main_residence_value`` in recipient row order, after segment 2
     and before segment 3 (the area home values, microcosm#931): segments 3 to
-    11 condition on the values it returns, the draw is kept as
+    12 condition on the values it returns, the draw is kept as
     ``main_residence_value_rank_basis`` and the result carries what it
     returned. Segments 1 and 2 draw bit for bit as without it. Without one,
     the chain is as before.
@@ -1313,6 +1813,17 @@ def impute_was_wealth(
         (non_residential,),
         holders=UK_WAS_HOLDER_STRATA[non_residential],
     )
+    if segments == 11:
+        return _partial_result(raw, fit_records, segment_seeds, outcomes, localisation)
+    # The buy-to-let fraction of other residential property (microcosm#1521),
+    # last so that no earlier draw moves: from the holders of other
+    # residential property, conditioned on everything the chain drew.
+    recipient_encoded[non_residential] = raw[non_residential]
+    run_segment(
+        (*debt_predictors, residential, non_residential),
+        (UK_WAS_BUY_TO_LET_FRACTION_COLUMN,),
+        holders=UK_WAS_HOLDER_STRATA[UK_WAS_BUY_TO_LET_FRACTION_COLUMN],
+    )
     return UKWASWealthImputationResult(
         draws=raw.loc[
             :,
@@ -1565,6 +2076,13 @@ def wealth_identity_violations(table: pd.DataFrame) -> dict[str, int]:
                 > tolerance
             )
         violations["secured_debt_violation_rows"] = int(off.sum())
+    if {UK_WAS_BUY_TO_LET_COLUMN, UK_WAS_BUY_TO_LET_OF_COLUMN} <= set(table.columns):
+        # The buy-to-let part lies in [0, other residential property], exactly:
+        # it is written as a fraction of it (microcosm#1521).
+        part = table[UK_WAS_BUY_TO_LET_COLUMN]
+        violations["buy_to_let_violation_rows"] = int(
+            ((part < 0.0) | (part > table[UK_WAS_BUY_TO_LET_OF_COLUMN])).sum()
+        )
     return violations
 
 
@@ -1615,6 +2133,44 @@ def write_share_split_and_secured_debt(
         "secured_debt_zeroed_without_asset_rows": zeroed,
         f"secured_debt_scaled_to_{UK_WAS_SECURED_DEBT_WITHIN}_rows": int(above.sum()),
     }
+
+
+def write_buy_to_let_split(
+    draws: pd.DataFrame,
+    *,
+    drawn: np.ndarray,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Write the buy-to-let part of other residential property on the final draws.
+
+    The part is the drawn buy-to-let fraction, clipped to [0, 1], of the final
+    ``other_residential_property_value`` floored at zero, so it is never below
+    zero or above the total (microcosm#1521). ``drawn`` marks, in row order,
+    the households the chain drew the fraction for: those holding other
+    residential property in its own draw, before the donor-range cap and the
+    support clip. A household outside them whose final total is positive takes
+    ``UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION``. Run after the cap and the clip,
+    which may move the total. Returns the draws with the part and the rows the
+    undrawn rule touched.
+    """
+
+    held = np.asarray(drawn, dtype=bool)
+    if held.shape != (len(draws),):
+        raise ValueError(
+            "The buy-to-let draw marks name every household once, in row order."
+        )
+    out = draws.copy()
+    held_rows = pd.Series(held, index=out.index)
+    total = pd.to_numeric(out[UK_WAS_BUY_TO_LET_OF_COLUMN], errors="coerce").clip(
+        lower=0.0
+    )
+    fraction = (
+        pd.to_numeric(out[UK_WAS_BUY_TO_LET_FRACTION_COLUMN], errors="coerce")
+        .where(held_rows, UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION)
+        .clip(0.0, 1.0)
+    )
+    undrawn = (total > 0.0) & ~held_rows
+    out[UK_WAS_BUY_TO_LET_COLUMN] = fraction * total
+    return out, {"buy_to_let_undrawn_fraction_rows": int(undrawn.sum())}
 
 
 def encode_qrf_predictor_pair(
@@ -1952,10 +2508,11 @@ def _assert_chain_declaration(stage: SourceStageSpec) -> None:
         if op.kind == "materialize_rules_engine_predictors"
     )
     declared_engine = tuple(materialized.parameters.get("predictors", ()))
-    if declared_engine != UK_WAS_ENGINE_PREDICTORS:
+    if declared_engine != UK_WAS_WEALTH_ENGINE_PREDICTORS:
         raise ValueError(
             "was_wealth engine predictors drifted: manifest declares "
-            f"{declared_engine!r}, runtime materializes {UK_WAS_ENGINE_PREDICTORS!r}."
+            f"{declared_engine!r}, runtime materializes "
+            f"{UK_WAS_WEALTH_ENGINE_PREDICTORS!r}."
         )
     # Every donor column the cleaning step declares is one the cleaning reads
     # under that name (matched in lower case, as the cleaning matches them),
@@ -2001,6 +2558,7 @@ def _assert_chain_declaration(stage: SourceStageSpec) -> None:
         },
         "share_split": dict(operation.parameters.get("share_split", {})),
         "secured_debt_within": operation.parameters.get("secured_debt_within"),
+        "buy_to_let_split": dict(operation.parameters.get("buy_to_let_split", {})),
     }
     runtime_appended = {
         "holder_strata": dict(UK_WAS_HOLDER_STRATA),
@@ -2010,6 +2568,12 @@ def _assert_chain_declaration(stage: SourceStageSpec) -> None:
             "undrawn_fraction": UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
         },
         "secured_debt_within": UK_WAS_SECURED_DEBT_WITHIN,
+        "buy_to_let_split": {
+            "fraction": UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+            "of": UK_WAS_BUY_TO_LET_OF_COLUMN,
+            "output": UK_WAS_BUY_TO_LET_COLUMN,
+            "undrawn_fraction": UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
+        },
     }
     if appended != runtime_appended:
         raise ValueError(

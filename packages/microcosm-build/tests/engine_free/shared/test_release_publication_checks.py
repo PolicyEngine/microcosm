@@ -44,7 +44,9 @@ REPOSITORY = "policyengine/populace-us"
 #: A US release the dataset registry names, so promotion checks it by loading.
 REGISTRY_RELEASE = "microcosm-us-2024-national"
 #: A US release the registry does not name, so promotion reads releases.json.
-OTHER_RELEASE = "microcosm-us-2024-local"
+OTHER_RELEASE = "microcosm-us-2024-evidence"
+#: The US local-area release, which the registry names, so promotion loads it.
+US_LOCAL_RELEASE = "microcosm-us-2024-local"
 BE_RELEASE = "microcosm-be-2025-national"
 BUILD = "populace-us-2024-20261208T000000Z"
 PREVIOUS_BUILD = "populace-us-2024-20261101T000000Z"
@@ -672,6 +674,37 @@ def test_a_promoted_registry_release_is_checked_by_loading_it(
     assert check["passed"] is True
 
 
+def test_a_promoted_us_local_area_build_is_checked_by_loading_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The registry names the US local-area release, so its promotion is
+    checked by loading it with variant ``local``, after the hand-over, not
+    by reading releases.json."""
+    client, _ = _promotion(
+        tmp_path,
+        monkeypatch,
+        US_LOCAL_RELEASE,
+        dataset_role="non_default_local_area",
+        default_datasets={},
+    )
+    environment = FakeEnvironment(loaded=BUILD).install(monkeypatch, client)
+
+    exit_code = release_publication.promote_main([REPOSITORY, US_LOCAL_RELEASE, BUILD])
+
+    output = capsys.readouterr()
+    assert exit_code == 0
+    [load] = environment.loads()
+    assert environment.handed_over_before[-1] == 1
+    arguments = load[load.index(str(release_simulation.SCRIPT)) + 1 :]
+    assert arguments[arguments.index("--country") + 1] == "us"
+    assert arguments[arguments.index("--year") + 1] == "2024"
+    assert arguments[arguments.index("--variant") + 1] == "local"
+    check = json.loads(output.out)["check_after_hand_over"]
+    assert check["check"] == "load"
+    assert check["passed"] is True
+    assert "variant='local'" in check["detail"]
+
+
 def test_a_promotion_load_does_not_return_exits_1_and_says_what_to_do(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -827,7 +860,7 @@ def test_a_releases_json_that_cannot_be_parsed_after_a_promotion_is_a_difference
 def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
     tmp_path, monkeypatch
 ) -> None:
-    """A US local-area build's dataset is about 10 GB."""
+    """A dataset can be large: about 10 GB for a US local-area build."""
     client, hub = _promotion(tmp_path, monkeypatch, OTHER_RELEASE)
     FakeEnvironment().install(monkeypatch, client)
 
@@ -845,13 +878,14 @@ def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
     assert client.release_requests == []
 
 
+@pytest.mark.parametrize("release", [REGISTRY_RELEASE, US_LOCAL_RELEASE])
 def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release
 ) -> None:
     """The load check needs this checkout's project folders and uv; a
     promotion without them is refused before its simulation, which can take
     an hour."""
-    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    client, _ = _promotion(tmp_path, monkeypatch, release)
     environment = FakeEnvironment().install(monkeypatch, client)
 
     def no_projects():
@@ -860,9 +894,7 @@ def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
     monkeypatch.setattr(release_simulation, "microcosm_data_projects", no_projects)
 
     with pytest.raises(ValueError, match="project folder"):
-        release_publication.promote_build(
-            REPOSITORY, REGISTRY_RELEASE, BUILD, client=client
-        )
+        release_publication.promote_build(REPOSITORY, release, BUILD, client=client)
 
     assert environment.calls == []
     assert client.release_requests == []

@@ -409,10 +409,12 @@ candidate. A later graph release can supply a new base only after passing its
 own qualification, followed by a fresh annual build and acceptance.
 
 **Loading a year's file.** `microcosm.data.load` and `microcosm.data.download`
-do not load annual files. They select a dataset through the registry by country
-and year, the US has only a 2024 entry, which reads
-`microcosm-us-2024-national`, and they always load a build's
-`default_datasets.national` file, which in an annual build is the base year's.
+do not load annual files. They select a dataset through the registry by country,
+year and variant. The US has two 2024 entries, which read
+`microcosm-us-2024-national` and, with `variant="local"`,
+`microcosm-us-2024-local`; no entry reads an annual release. From a national
+build they load its `default_datasets.national` file, which in an annual build
+is the base year's.
 Read a projected year from the build's folder instead: download
 `releases/microcosm-us-2024-annual/<build>/microcosm_us_<year>.h5` from
 `policyengine/populace-us` at `main`, check its SHA-256 against that folder's

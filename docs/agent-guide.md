@@ -668,6 +668,19 @@ Both samplers' tests must stay off `microcosm.build.us_runtime`:
 importing that package builds the policyengine-us tax-benefit system wherever
 the engine is installed.
 
+The US PUF donor ages to the build year by one declared plan,
+`us/puf_donor_aging.json`, before any step reads its levels. A new donor
+output needs an entry there (an anchor, an index, a follow rule, or unaged
+with a reason), or the donor build refuses the donor. The base and pool tools
+read the release's feed with `--ledger-facts` to age it. See
+[the PUF donor aging page](us-puf-donor-aging.md).
+
+The UK survey donors (WAS, LCFS, ETB) age to calendar 2024 on the same kernel,
+by plans in `uk/donor_aging.json` that each stage names with an
+`age_donor_columns` operation and lists as an artifact. A new donor column
+needs a group there, or an unaged entry with its reason, or the stage refuses
+the donor. See [the UK donor aging page](uk-donor-aging.md).
+
 The US native-SPM-role source-enrichment lane is a separate release type:
 `tools/build_us_spm_role_enrichment.py` creates a local candidate from the exact
 reviewed BuildP parent, preserving original variables and inherited schema-5

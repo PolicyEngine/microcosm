@@ -195,7 +195,6 @@ from microcosm.build.us_runtime.cps_carried import (
     CPS_REPORTED_UNSUBSIDIZED_MARKETPLACE_RAW_COLUMN,
     CPS_REPORTED_WIC_RAW_COLUMN,
     US_REPORTED_COVERAGE_PERSON_INPUTS,
-    US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS,
     WIC_CARRIER_ADJUDICATION_URL,
     derive_us_cps_carried_inputs,
     reported_subsidized_marketplace_coverage_at_interview,
@@ -431,9 +430,12 @@ from microcosm.build.us_runtime.immigration import (
     SSN_CARD_TYPE_VALUES,
     US_IMMIGRATION_NONCONSTANT_PERSON_COLUMNS,
     US_IMMIGRATION_OUTPUT_COLUMNS,
+    US_IMMIGRATION_OWNED_PERSON_COLUMNS,
     US_IMMIGRATION_REQUIRED_SOURCE_COLUMNS,
     US_IMMIGRATION_STAGE_NAME,
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     UndocumentedControls,
+    bound_transferred_us_entry_clock,
     derive_us_immigration_status_from_manifest,
     us_immigration_composition_gate,
     us_immigration_composition_summary,
@@ -1236,7 +1238,6 @@ __all__ = [
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
     "US_REPORTED_COVERAGE_PERSON_INPUTS",
-    "US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS",
     "WIC_CARRIER_ADJUDICATION_URL",
     "SimpleTaxExpenditureReform",
     "ReformValidationSpec",
@@ -1294,8 +1295,10 @@ __all__ = [
     "SSN_CARD_TYPE_VALUES",
     "US_IMMIGRATION_NONCONSTANT_PERSON_COLUMNS",
     "US_IMMIGRATION_OUTPUT_COLUMNS",
+    "US_IMMIGRATION_OWNED_PERSON_COLUMNS",
     "US_IMMIGRATION_REQUIRED_SOURCE_COLUMNS",
     "US_IMMIGRATION_STAGE_NAME",
+    "US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN",
     "UndocumentedControls",
     "US_HOURS_WORKED_NONCONSTANT_PERSON_COLUMNS",
     "US_HOURS_WORKED_OUTPUT_COLUMNS",
@@ -1985,6 +1988,7 @@ __all__ = [
     "us_prior_year_income_stage_spec",
     "us_prior_year_income_summary",
     "with_us_prior_year_income_inputs",
+    "bound_transferred_us_entry_clock",
     "derive_us_immigration_status_from_manifest",
     "us_immigration_composition_gate",
     "us_immigration_composition_summary",
@@ -2623,7 +2627,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "includes a Forbes-backed 3,900-record open tail; this runtime "
             "reconstructs the bounded-record AGI lineage and anchors every "
             "Forbes-tail record in the final published AGI band without rerunning "
-            "Forbes synthesis. Support is clipped to the PUF's realized ranges."
+            "Forbes synthesis. That uprating reached TY2021 levels only; the "
+            "donor build ages every dollar column to the build year by "
+            "puf_donor_aging.json (microcosm#1248). Support is clipped to the "
+            "PUF's realized ranges."
         ),
     ),
     US_EDUCATION_INPUTS_STAGE_NAME: DonorSpec(

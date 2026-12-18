@@ -241,6 +241,11 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1888: the us_runtime package imports the infant-support
         # release signal.
         "microcosm.build.us_runtime.infant_support",
+        # microcosm#2133: uk_runtime.weighted_integrity and us_runtime.input_mass
+        # import the shared input-mass rule, input_mass_policy, which imports
+        # the shared receipts, reviewed_exclusions.
+        "microcosm.build.input_mass_policy",
+        "microcosm.build.reviewed_exclusions",
         # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
         # state rows of 14 SOI quantities the level of the newer national
         # control in the compile. It reads the declared pass from
@@ -285,6 +290,14 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#1248: us_runtime.puf_support imports the shared donor
+        # aging kernel, and us_runtime.puf_donor_io the PUF donor's declared
+        # aging, which imports the kernel too.
+        "microcosm.build.donor_aging",
+        "microcosm.build.us_runtime.puf_donor_aging",
+        # microcosm#2158: us_runtime.worker_identity reads the QRF thread
+        # counts from the shared module the resource plan reads them from.
+        "microcosm.build.qrf_thread_controls",
     ]
 )
 BATTERY = "toy.gates.terminal"

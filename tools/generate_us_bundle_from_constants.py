@@ -130,7 +130,7 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        '37fdb0428c270dfd6d953efafee7760f708cc701f3473b998ebdd38545307829'
+        '777e26837669bf33f043eac4b70153794a655391b4085091a7c1047a606c9911'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
@@ -160,10 +160,15 @@ LEGACY_RESOURCE_PATHS = (
     # The reviewed registers of the US fiscal target compile (microcosm#1728).
     "fiscal_target_registers.json",
     "gates.json",
+    # The reviewed receipts of the national export input-mass check, keyed to
+    # the current build it compares with (microcosm#2088).
+    "input_mass_reviewed_exclusions.json",
     # The ACS local release's declared target construction (microcosm#1728).
     "local_target_construction.json",
     "obbba_reforms.json",
     "puf_aggregate_record_disaggregation.json",
+    # The PUF donor's declared aging to the build year (microcosm#1248).
+    "puf_donor_aging.json",
     "release_input_coverage_manifest.json",
     "soca_capital_gain_distribution_shares.json",
     "soi_baseline_levels.json",

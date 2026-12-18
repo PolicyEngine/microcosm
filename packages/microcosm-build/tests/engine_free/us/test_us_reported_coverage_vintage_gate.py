@@ -8,11 +8,19 @@ import pandas as pd
 from microcosm.build.us_runtime import (
     CPS_CARRIED_PERSON_INPUTS,
     US_REPORTED_COVERAGE_PERSON_INPUTS,
-    US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS,
     us_reported_coverage_vintage_signal_gate,
 )
 from microcosm.build.us_runtime.cps_carried import _fill_health_coverage_inputs
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_declared_thresholds import (
+    at_declared_thresholds,
+    us_declared_thresholds,
+)
+
+# The battery calls these at the thresholds us/gates.json declares.
+us_reported_coverage_vintage_signal_gate = at_declared_thresholds(
+    us_reported_coverage_vintage_signal_gate, "us_national_reported_coverage_vintage"
+)
 
 _ALL_FALSE = {column: False for column in US_REPORTED_COVERAGE_PERSON_INPUTS}
 
@@ -98,14 +106,22 @@ class TestContract:
         derived = {column for column in person.columns if column.startswith("has_")}
         assert derived == set(US_REPORTED_COVERAGE_PERSON_INPUTS)
 
-    def test_default_threshold_is_a_release_pool_scale(self) -> None:
-        assert US_REPORTED_COVERAGE_VINTAGE_GATE_MIN_ROWS == 5_000
+    def test_the_declared_threshold_is_a_release_pool_scale(self) -> None:
+        for entry in (
+            "us_national_reported_coverage_vintage",
+            "us_national_reported_coverage_vintage_export",
+        ):
+            assert us_declared_thresholds(entry) == {
+                "us_reported_coverage_vintage_gate_min_rows": 5_000
+            }
 
 
 class TestGate:
     def test_every_vintage_with_signal_passes(self) -> None:
         frame = _us_frame(_vintage_rows(2023) + _vintage_rows(2024))
-        gate = us_reported_coverage_vintage_signal_gate(frame, min_vintage_rows=3)
+        gate = us_reported_coverage_vintage_signal_gate(
+            frame, us_reported_coverage_vintage_gate_min_rows=3
+        )
         assert gate.passed, gate.failures
         assert gate.name == "reported_coverage_vintage_signal"
         vintages = gate.details["vintages"]
@@ -127,7 +143,9 @@ class TestGate:
         frame = _us_frame(
             _vintage_rows(2022, reporters=without_medicaid) + _vintage_rows(2024)
         )
-        gate = us_reported_coverage_vintage_signal_gate(frame, min_vintage_rows=3)
+        gate = us_reported_coverage_vintage_signal_gate(
+            frame, us_reported_coverage_vintage_gate_min_rows=3
+        )
         assert not gate.passed
         assert len(gate.failures) == 1
         assert "has_medicaid_health_coverage_at_interview" in gate.failures[0]
@@ -143,7 +161,9 @@ class TestGate:
             + _vintage_rows(2023, reporters=carried)
             + _vintage_rows(2024)
         )
-        gate = us_reported_coverage_vintage_signal_gate(frame, min_vintage_rows=3)
+        gate = us_reported_coverage_vintage_signal_gate(
+            frame, us_reported_coverage_vintage_gate_min_rows=3
+        )
         assert not gate.passed
         assert len(gate.failures) == 14
         failed_vintages = {
@@ -168,13 +188,15 @@ class TestGate:
         frame = _us_frame(
             _vintage_rows(2022, reporters=(), rows=2) + _vintage_rows(2024)
         )
-        gate = us_reported_coverage_vintage_signal_gate(frame, min_vintage_rows=3)
+        gate = us_reported_coverage_vintage_signal_gate(
+            frame, us_reported_coverage_vintage_gate_min_rows=3
+        )
         assert gate.passed, gate.failures
         assert gate.details["vintages"]["2022"]["enforced"] is False
         assert gate.details["vintages"]["2024"]["enforced"] is True
         assert gate.details["min_vintage_rows"] == 3
 
-    def test_default_threshold_skips_unit_sized_frames(self) -> None:
+    def test_the_declared_threshold_skips_unit_sized_frames(self) -> None:
         frame = _us_frame(_vintage_rows(2022, reporters=()))
         gate = us_reported_coverage_vintage_signal_gate(frame)
         assert gate.passed, gate.failures
@@ -185,7 +207,7 @@ class TestGate:
         for row in rows:
             del row["source_year"]
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame(rows), min_vintage_rows=3
+            _us_frame(rows), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert gate.failures == ("person column missing: source_year.",)
@@ -193,7 +215,7 @@ class TestGate:
     def test_null_source_year_rows_fail(self) -> None:
         rows = _vintage_rows(2024) + [{**_vintage_rows(2024)[0], "source_year": None}]
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame(rows), min_vintage_rows=3
+            _us_frame(rows), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert any("1 person rows have no source year" in f for f in gate.failures)
@@ -210,7 +232,7 @@ class TestGate:
         ]
         acs = [{**row, "person_support_channel": "acs"} for row in _vintage_rows(2024)]
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame(asec + acs), min_vintage_rows=3
+            _us_frame(asec + acs), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert gate.details["grouping"] == ["person_support_channel", "source_year"]
@@ -224,7 +246,7 @@ class TestGate:
             [True, None, False], dtype="boolean"
         )
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame_from_person(person), min_vintage_rows=3
+            _us_frame_from_person(person), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert len(gate.failures) == 1
@@ -240,7 +262,7 @@ class TestGate:
         person = _person_table(_vintage_rows(2024))
         person["has_esi"] = ["True", "False", "False"]
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame_from_person(person), min_vintage_rows=3
+            _us_frame_from_person(person), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert len(gate.failures) == 1
@@ -251,7 +273,7 @@ class TestGate:
         for row in rows:
             del row["has_esi"]
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame(rows), min_vintage_rows=3
+            _us_frame(rows), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         assert gate.failures == ("person column missing: has_esi.",)
@@ -290,7 +312,7 @@ class TestMechanism:
         assert person["has_esi"].sum() == 4  # NOW_GRP carried for both vintages
 
         gate = us_reported_coverage_vintage_signal_gate(
-            _us_frame_from_person(person), min_vintage_rows=3
+            _us_frame_from_person(person), us_reported_coverage_vintage_gate_min_rows=3
         )
         assert not gate.passed
         failed = {failure.split(":")[0] for failure in gate.failures}

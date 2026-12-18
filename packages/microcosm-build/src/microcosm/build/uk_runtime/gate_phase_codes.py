@@ -63,7 +63,7 @@ def uk_spine_transferred_only_code_hash() -> str:
     consumption basis and gambling checks' published facts and pricing
     (``nts_bus_travel``, ``bus_use_incidence``, ``bus_fare_pricing``,
     ``bus_support_pricing``, ``etb_services``, ``lcfs_consumption``,
-    ``donor_uprating``, ``gambling_participation``, the shared ledger's
+    ``donor_aging``, ``gambling_participation``, the shared ledger's
     calendar-year weights, and the vendored-fact reader with the chronicle
     feed and its schema epochs); the annual income spells check
     (``frs_annual_income``); the apprentice draw's take-up contract
@@ -137,7 +137,7 @@ def uk_spine_transferred_only_code_hash() -> str:
         chronicle_feed,
         copy_id_table,
         council_tax_band_d,
-        donor_uprating,
+        donor_aging,
         energy_pricing,
         etb_services,
         float_tolerance,
@@ -167,7 +167,7 @@ def uk_spine_transferred_only_code_hash() -> str:
         nts_bus_travel,
         etb_services,
         gambling_participation,
-        donor_uprating,
+        donor_aging,
         frs_annual_income,
         take_up_contract,
         cgt_asset_type,
@@ -229,15 +229,17 @@ def uk_terminal_only_code_hash() -> str:
     or the dense solve itself does for most of them. Nine never re-solve, on
     any line: ``high_value_home_gates``, ``microcosm.diagnostics``' catalogs
     and schema, ``calibrate.hierarchy_labels``, the target loss attribution,
-    ``input_mass``, ``cgt_projection``, ``source_runtime`` and
+    ``input_mass_policy``, ``cgt_projection``, ``source_runtime`` and
     ``cut_reference``. ``uk_runtime.diagnostics`` re-solves only the national
     line, whose problem kernel hashes it. ``calibration_run`` and
     ``release_certification`` re-solve only on a bound spine, whose kernel
-    hashes both, and nine that upstream of the solve only the spine's stage
+    hashes both, and eleven that upstream of the solve only the spine's stage
     and gate nodes hash re-solve only in the in-graph build
-    (``donor_uprating``, ``etb_services``, ``etb_vat``, ``frs_take_up``,
-    ``hmrc_capital_gains``, ``household_lineage``, ``source_lineage``,
-    ``take_up_contract``, ``uc_capital_coherence``). That is the terminal
+    (``donor_aging``, the shared ``microcosm.build.donor_aging`` and
+    ``donor_aging_declaration``, ``etb_services``, ``etb_vat``,
+    ``frs_take_up``, ``hmrc_capital_gains``, ``household_lineage``,
+    ``source_lineage``, ``take_up_contract``, ``uc_capital_coherence``).
+    That is the terminal
     branch of the full gate kernel's run, and what the terminal gates compute
     through beyond the preflight's:
 
@@ -264,8 +266,11 @@ def uk_terminal_only_code_hash() -> str:
       (``graph_population``), the area-support summary (``local_rowwise``),
       the support floors, admin anchors and CGT projection it builds the
       gate context with (``support_floor``, ``etb_services``,
-      ``cgt_projection``, ``donor_uprating``, and the runner's admin totals
-      and projection artifact, ``calibration_run``), the input-mass reference
+      ``cgt_projection``, ``donor_aging``, and the runner's admin totals
+      and projection artifact, ``calibration_run``), the WAS support bounds'
+      aging on their donors' declared plans (``donor_aging``'s resolver, on
+      the shared plan reader and kernel, ``donor_aging_declaration`` and
+      ``microcosm.build.donor_aging``), the input-mass reference
       (``weighted_integrity``), whose candidate carriers it counts in true
       source households through the shared lineage reader on the UK's copy
       lineage (``source_lineage``, ``household_lineage``) and whose signed
@@ -274,8 +279,13 @@ def uk_terminal_only_code_hash() -> str:
       review core's strict reader and review windows
       (``microcosm.build.declared_registers``; microcosm#1759), and the
       fit-weight records it rehydrates (``release_certification``);
-    - the terminal gates' evaluators: the input-mass parity
-      (``input_mass``), the CGT projection fence's conditioning facts
+    - the terminal gates' evaluators: the input-mass parity on the shared
+      rule (``input_mass_policy``, with its receipts' date and staleness
+      rules in ``microcosm.build.reviewed_exclusions``, which the target
+      kernels hash too, so an edit there re-solves; microcosm#2088; the
+      structural skip it applies, ``input_mass``, is in the kernel's hash,
+      since both phases' gates compute through it), the CGT projection
+      fence's conditioning facts
       (``hmrc_capital_gains``, read through the vendored-fact reader, the
       chronicle feed and its schema epochs), the take-up signal
       (``frs_take_up``, ``take_up_contract``, ``dfe_spring_term``), the
@@ -297,7 +307,15 @@ def uk_terminal_only_code_hash() -> str:
     import microcosm.diagnostics.schema as diagnostics_schema
     from microcosm.frame import table_copies as frame_table_copies
 
-    from .. import chronicle_epoch, declared_registers, input_mass, source_lineage
+    from .. import (
+        chronicle_epoch,
+        declared_registers,
+        donor_aging_declaration,
+        input_mass_policy,
+        reviewed_exclusions,
+        source_lineage,
+    )
+    from .. import donor_aging as shared_donor_aging
     from . import (
         calibration_run,
         cgt_projection,
@@ -306,7 +324,7 @@ def uk_terminal_only_code_hash() -> str:
         dfe_spring_term,
         diagnostics,
         domestic_energy_targets,
-        donor_uprating,
+        donor_aging,
         energy_pricing,
         etb_services,
         etb_vat,
@@ -352,7 +370,8 @@ def uk_terminal_only_code_hash() -> str:
         source_lineage,
         household_lineage,
         cut_reference,
-        input_mass,
+        input_mass_policy,
+        reviewed_exclusions,
         calibration_run,
         etb_services,
         etb_vat,
@@ -360,7 +379,9 @@ def uk_terminal_only_code_hash() -> str:
         energy_pricing,
         lcfs_consumption,
         cgt_projection,
-        donor_uprating,
+        donor_aging,
+        donor_aging_declaration,
+        shared_donor_aging,
         hmrc_capital_gains,
         frs_take_up,
         take_up_contract,

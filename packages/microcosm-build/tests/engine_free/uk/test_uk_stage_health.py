@@ -1103,6 +1103,7 @@ def _wealth_coherence_evidence() -> dict:
             "mortgage_debt_violation_rows": 0,
             "share_split_violation_rows": 0,
             "secured_debt_violation_rows": 0,
+            "buy_to_let_violation_rows": 0,
             # The cap's counts print as receipt_counts.extreme_count bands
             # (C-40, microcosm#931): a band, and a zero exact.
             "property_wealth_capped_rows": "3-9",
@@ -1158,6 +1159,7 @@ def test_wealth_coherence_gate_passes_a_coherent_receipt() -> None:
         ("identities", "mortgage_debt_violation_rows"),
         ("identities", "share_split_violation_rows"),
         ("identities", "secured_debt_violation_rows"),
+        ("identities", "buy_to_let_violation_rows"),
     ],
 )
 def test_wealth_coherence_gate_requires_every_count_and_requires_it_zero(
@@ -1963,15 +1965,7 @@ def test_consumption_basis_gate_holds_every_spend_level_to_calendar_2024() -> No
 
     evidence = {
         "stage": "lcfs_consumption",
-        "donor_uprating": {
-            "from_period": 2023,
-            "to_period": 2024,
-            "fiscal_year_bridge": {"start_year_weight": 0.75, "next_year_weight": 0.25},
-            "columns": {
-                column: {"basis": "engine_parameter", "from_window": "fiscal_year"}
-                for column in UK_LCFS_DIARY_PRICE_COLUMNS
-            },
-        },
+        "donor_aging": _diary_aging_receipt(UK_LCFS_DIARY_PRICE_COLUMNS),
         "energy_pricing": {
             "period_type": "calendar_year",
             "period_value": 2024,
@@ -2001,28 +1995,39 @@ def test_consumption_basis_gate_holds_every_spend_level_to_calendar_2024() -> No
     passed = run(evidence)
     assert passed.passed, passed.failures
     assert passed.details["steps"]["energy_level"] == ("calendar_year", 2024)
-    assert passed.details["steps"]["donor_uprating"] == ("calendar_year", 2024)
-    failing(lambda e: e["donor_uprating"].update(to_period=2025), "donor uprating")
+    assert passed.details["steps"]["donor_aging"] == ("calendar_year", 2024)
+    failing(lambda e: e["donor_aging"].update(to_period=2025), "donor aging moves")
     # A diary column moved by a full year's step lands a quarter past the
     # calendar year, whatever the receipt's target year says.
     failing(
-        lambda e: e["donor_uprating"]["columns"]["health_consumption"].pop(
-            "from_window"
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"].update(
+            {"from": {"calendar_year": 2024, "level": 1.5}}
         ),
         "a quarter past calendar 2024",
     )
     failing(
-        lambda e: e["donor_uprating"]["columns"].pop("bus_fare_spending"),
+        lambda e: e["donor_aging"]["groups"].pop(
+            UK_LCFS_DIARY_PRICE_COLUMNS.index("bus_fare_spending")
+        ),
         "a quarter past calendar 2024",
     )
     failing(
-        lambda e: e["donor_uprating"]["fiscal_year_bridge"].update(
-            start_year_weight=1.0
-        ),
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"]["from"][
+            "fiscal_year_bridge"
+        ].update(start_year_weight=1.0),
         "calendar-year index",
     )
     failing(
-        lambda e: e["donor_uprating"].pop("fiscal_year_bridge"), "calendar-year index"
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"][
+            "from"
+        ].pop("fiscal_year_bridge"),
+        "calendar-year index",
+    )
+    failing(
+        lambda e: e["donor_aging"]["lineage"]["health_consumption"]["signed"][
+            "to"
+        ].update(calendar_year=2025),
+        "to another year than calendar 2024",
     )
     failing(
         lambda e: e["energy_pricing"].update(period_type="fiscal_year"), "energy prices"
@@ -3706,33 +3711,53 @@ def test_property_components_gate_scales_its_row_maxima_by_the_clone_count() -> 
         _property_rows_gate(0, 0, clone_count=0)
 
 
+def _diary_aging_receipt(columns, *, placed=1.525, destination=1.6) -> dict:
+    """A donor aging receipt of the kernel's shape: one group per diary column."""
+
+    def leg() -> dict:
+        return {
+            "basis": "engine_parameter",
+            "parameter_path": "gov.economic_assumptions.indices.obr.consumer_price_index",
+            "from": {
+                "fiscal_years": [2024],
+                "fiscal_year_bridge": {
+                    "start_year_weight": 0.75,
+                    "next_year_weight": 0.25,
+                },
+                "levels": {"2024": {"level": 1.5}, "2025": {"level": 1.6}},
+                "level": placed,
+            },
+            "to": {
+                "calendar_year": 2024,
+                "levels": {"2024": {"level": destination}},
+                "level": destination,
+            },
+            "factor": destination / placed,
+        }
+
+    return {
+        "plan": "uk:lcfs_consumption",
+        "to_period": 2024,
+        "groups": [
+            {"group": column, "members": [column], "legs": [{"leg": "signed"}]}
+            for column in columns
+        ],
+        "lineage": {column: {"signed": leg()} for column in columns},
+    }
+
+
 def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
-    # The receipt records before, after, base and factor for each bridged
-    # column; the gate holds factor to after / base (the #1167 re-review's nit).
+    # The receipt records each diary column's placed level, destination level
+    # and factor; the gate holds factor to after / base (the #1167
+    # re-review's nit).
     from microcosm.build.uk_runtime.lcfs_consumption import (
         UK_LCFS_DIARY_PRICE_COLUMNS,
     )
 
     parameters = _gate_parameters("uk_stage_lcfs_consumption_basis")
-    columns = {
-        column: {
-            "basis": "engine_parameter",
-            "from_window": "fiscal_year",
-            "before": 1.5,
-            "after": 1.6,
-            "base": 1.525,
-            "factor": 1.6 / 1.525,
-        }
-        for column in UK_LCFS_DIARY_PRICE_COLUMNS
-    }
     evidence = {
         "stage": "lcfs_consumption",
-        "donor_uprating": {
-            "from_period": 2023,
-            "to_period": 2024,
-            "fiscal_year_bridge": {"start_year_weight": 0.75, "next_year_weight": 0.25},
-            "columns": columns,
-        },
+        "donor_aging": _diary_aging_receipt(UK_LCFS_DIARY_PRICE_COLUMNS),
         "energy_pricing": {
             "period_type": "calendar_year",
             "period_value": 2024,
@@ -3752,7 +3777,7 @@ def test_consumption_basis_gate_checks_the_recorded_bridge_factor() -> None:
 
     assert run(evidence).passed
     first = UK_LCFS_DIARY_PRICE_COLUMNS[0]
-    evidence["donor_uprating"]["columns"][first]["factor"] = 1.6 / 1.5
+    evidence["donor_aging"]["lineage"][first]["signed"]["factor"] = 1.6 / 1.5
     result = run(evidence)
     assert not result.passed
     assert any("not after / base" in f and first in f for f in result.failures)

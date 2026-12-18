@@ -17,7 +17,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["DEFAULT_VARIANT", "DatasetSpec", "REGISTRY", "register"]
+__all__ = [
+    "DEFAULT_VARIANT",
+    "DatasetSpec",
+    "REGISTRY",
+    "register",
+    "spec_for_release",
+]
 
 DEFAULT_VARIANT = "compact"
 
@@ -61,6 +67,14 @@ class DatasetSpec:
             switch moved into a folder. The loader reads the release's
             current build there (or a listed build that ``build=`` pins) and
             loads ``filename`` from that build's folder.
+        staged_bundle_repo: The Hugging Face dataset repository that
+            receives staged bundles of this release's builds, each under
+            ``staged/<run ID>/``: a build's files, inspectable without being
+            published, since staging never writes ``releases/`` or
+            ``releases.json``. ``microcosm-stage-release-build``, the UK
+            build command and the UK re-stage command stage there unless
+            told another repository, and ``tools/fetch_staged_bundle.py
+            --release`` reads from it.
     """
 
     country: str
@@ -74,6 +88,7 @@ class DatasetSpec:
     # Keyword-only, so ``variant`` stays the eighth positional argument now
     # that every entry must name its release.
     release: str = field(kw_only=True)
+    staged_bundle_repo: str = field(kw_only=True)
     build_folder_filename: str | None = None
 
     @property
@@ -122,9 +137,36 @@ def register(spec: DatasetSpec) -> DatasetSpec:
     return spec
 
 
+def spec_for_release(release: str) -> DatasetSpec:
+    """The one :data:`REGISTRY` entry whose ``release`` is ``release``.
+
+    Raises:
+        ValueError: If no entry, or more than one, names ``release``.
+    """
+    matches = [spec for spec in REGISTRY.values() if spec.release == release]
+    if len(matches) != 1:
+        found = "no entry" if not matches else f"{len(matches)} entries"
+        raise ValueError(
+            f"The dataset registry has {found} for release {release!r}; "
+            "exactly one entry must name it."
+        )
+    return matches[0]
+
+
 # ---------------------------------------------------------------------------
 # Published datasets. One entry per (country, year). Artifacts live on the Hub.
 # ---------------------------------------------------------------------------
+
+#: Where staged bundles of the US releases' builds go: the US staging
+#: repository, which also holds the US builds' staging run files under
+#: ``runs/<run ID>/``.
+_US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
+
+# The UK entries stage their builds' bundles in their own release
+# repository, where UK builds staged them before this registry named a
+# destination. Whether they move to the UK staging repository is decided
+# separately, once the collector and the calibration dashboard read staged
+# bundles from staging repositories.
 
 register(
     DatasetSpec(
@@ -141,6 +183,7 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="populace-uk-2023",
+        staged_bundle_repo="policyengine/populace-uk-private",
     )
 )
 
@@ -161,6 +204,7 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="microcosm-uk-2024-25-national",
+        staged_bundle_repo="policyengine/populace-uk-private",
     )
 )
 
@@ -180,13 +224,16 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="microcosm-uk-2024-25-dense",
+        staged_bundle_repo="policyengine/populace-uk-private",
     )
 )
 
-# microcosm#898 reserves the UK local-area releases as variant "local", with
-# artifact microcosm_uk_2024_25_local_k<N>.h5 and release
-# microcosm-uk-2024-25-local-k<N>. The pull request that authorizes a k's
-# first publication adds its registry entry (docs/release-contract.md, C5).
+# Each UK local-area release, microcosm-uk-2024-25-local-k<N> with artifact
+# microcosm_uk_2024_25_local_k<N>.h5 (microcosm#898), gets its own entry,
+# keyed ("uk", 2025, "local-k<N>"), as test_support's uk_local_release_spec
+# builds it; the US local-area release below is the separate key
+# ("us", 2024, "local"). The pull request that authorizes a k's first
+# publication adds its registry entry (docs/release-contract.md, C5).
 # microcosm.data.contract.publishes_to_build_folder admits the release only
 # once an entry here names it, and microcosm-publish-release-build refuses it
 # before then.
@@ -205,6 +252,29 @@ register(
         # New builds declare the new file name; the builds the switch moved
         # keep populace_us_2024.h5.
         release="microcosm-us-2024-national",
+        staged_bundle_repo=_US_STAGING_REPOSITORY,
         build_folder_filename="microcosm_us_2024.h5",
+    )
+)
+
+register(
+    DatasetSpec(
+        country="us",
+        year=2024,
+        variant="local",
+        hf_repo="policyengine/populace-us",
+        filename="populace_us_2024_acs_local.h5",
+        engine_module="policyengine_us.data",
+        engine_class="USSingleYearDataset",
+        engine_package="policyengine-us",
+        # The ACS local-area builds. Their release manifests declare no
+        # compatibility lists, which the local-area contract does not ask
+        # for, so the loader certifies each for exactly the policyengine-us
+        # and policyengine-core it was built with. The builds published
+        # before December 2026 declare populace_us_2024_acs_local.h5, and
+        # the build published on 2026-12-07 microcosm_us_2024_acs_local.h5.
+        release="microcosm-us-2024-local",
+        staged_bundle_repo=_US_STAGING_REPOSITORY,
+        build_folder_filename="microcosm_us_2024_acs_local.h5",
     )
 )

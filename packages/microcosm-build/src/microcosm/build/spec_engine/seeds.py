@@ -360,6 +360,9 @@ _QRF_KERNEL_MODULES = (
     "microcosm.build.us_runtime.sipp_financial_assets",
     "microcosm.build.us_runtime.sipp_vehicles",
     "microcosm.build.us_runtime.ssi_disability_criteria",
+    # The sign gate boosts with this module's shared classifier settings
+    # (microcosm#2180).
+    "microcosm.fit.categorical",
     "microcosm.fit.qrf",
 )
 
@@ -429,7 +432,7 @@ def _stable_site(
     )
 
 
-LEGACY_V1_SITES = (
+_LEGACY_SITES = (
     _site(
         "survey_sample_asec",
         "sampling_asec",
@@ -759,6 +762,12 @@ LEGACY_V1_SITES = (
         candidate_universe="all_person_rows_then_student_candidate_mask",
     ),
     _stable_site(
+        "immigration_arrival_year_draw",
+        salt="immigration:arrival_year",
+        key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
+        candidate_universe="foreign_born_person_rows_prcitshp_4_or_5",
+    ),
+    _stable_site(
         "ssi_take_up_assignment",
         salt="takes_up_ssi_if_eligible",
         key_grammar=("person_support_source_id",),
@@ -902,6 +911,12 @@ LEGACY_V1_SITES = (
 )
 
 
+# Historical v1 predates the immigration stage's arrival-year draw.
+LEGACY_V1_SITES = tuple(
+    site for site in _LEGACY_SITES if site.id != "immigration_arrival_year_draw"
+)
+
+
 def _validated_legacy_v1() -> SeedProtocol:
     protocol = SeedProtocol(
         id="legacy-v1",
@@ -936,7 +951,7 @@ LEGACY_V1_1_KERNELS = (
     ),
 )
 LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
-    site for site in LEGACY_V1_SITES if site.id != "source_joint_count_calibration"
+    site for site in _LEGACY_SITES if site.id != "source_joint_count_calibration"
 )
 
 

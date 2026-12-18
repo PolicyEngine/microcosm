@@ -143,7 +143,7 @@ def test_compiler_adapter_binds_pool_bedroom_semantics(
     legacy_payload: dict[str, object],
 ) -> None:
     identity = legacy_payload["stacked_checkpoint_static_components"]
-    assert identity["materializer_version"] == 14
+    assert identity["materializer_version"] == 15
     assert_legacy_payload_equal(
         acs_bedroom_contract_identity(), identity["pool_code"]["acs_bedroom_contract"]
     )
@@ -210,10 +210,10 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
+        '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248'
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
+        'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
     )
     assert imputation["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
