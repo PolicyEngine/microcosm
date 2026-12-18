@@ -4582,7 +4582,8 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
-    tmp_path, monkeypatch
+    tmp_path,
+    monkeypatch,
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
     income nulls, probed in the frame's own column types, so a null it reads
