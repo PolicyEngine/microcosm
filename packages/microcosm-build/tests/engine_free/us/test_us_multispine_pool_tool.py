@@ -871,7 +871,7 @@ def test_stacked_resume_rejects_noncanonical_post_puf_transfer_receipt(
             geography_assignment_receipt=None,
             geography_target_districts=(601,),
             release_id=(
-                "populace-us-2024-stacked-f010-s578-asec4-acs1-"
+                "populace-us-2024-stacked-f010-s578-asec1-acs12-"
                 "20260807T000000Z-deadbeef"
             ),
             puf_donor=None,

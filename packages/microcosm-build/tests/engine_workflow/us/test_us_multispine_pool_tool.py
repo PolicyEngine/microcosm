@@ -44,7 +44,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
     assert row.seed == 578
     assert row.pipeline == "us-stacked-pool"
     assert len(row.input_pins_digest) == len(row.identity_digest) == 64
-    assert "f001-s578-asec1-acs1" in row.build_id
+    assert "-f001-s578-asec1-acs12-" in row.build_id
     assert full_puf_rows == 7
     if terminal == "error":
         assert order == [
@@ -622,7 +622,7 @@ def test_constants_adapter_fixture_checkpoints_are_byte_identical_and_only_recei
                 pool_tool,
                 "_new_stacked_release_id",
                 lambda **_kwargs: (
-                    "populace-us-2024-stacked-f001-s578-asec1-acs1-"
+                    "populace-us-2024-stacked-f001-s578-asec1-acs12-"
                     "20260817T000000Z-deadbeef"
                 ),
             )
@@ -1558,7 +1558,7 @@ def test_stacked_resume_error_uses_realized_stack_identity(
     failed_row = next(
         row for row in rows if row.prev_row_digest == first_row.row_digest
     )
-    assert "f001-s578-asec1-acs1" in failed_row.build_id
+    assert "-f001-s578-asec1-acs12-" in failed_row.build_id
     assert failed_row.identity_digest == first_row.identity_digest
     assert "checkpoint_loaded" in failed_row.phases_reached
     assert "resume_donors_loaded" not in failed_row.phases_reached
