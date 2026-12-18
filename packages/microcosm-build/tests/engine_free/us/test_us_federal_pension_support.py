@@ -50,6 +50,7 @@ def _finalize(
         person_outputs=(PRIVATE, PUBLIC),
         tax_unit_outputs=(),
         recipient_share_bound_outputs=(),
+        donor_level_pin_outputs=(),
         absent_cells=policy,
     )
     person = result.table("person")
