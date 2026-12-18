@@ -67,12 +67,19 @@ _UNSEEN_CATEGORY_RULES = ("refuse", "ignore")
 
 @dataclass(frozen=True)
 class BoostedClassifierSettings:
-    """Settings of the histogram gradient-boosted classifier (scikit-learn's)."""
+    """Settings of the histogram gradient-boosted classifier (scikit-learn's).
+
+    No L2 penalty by default. The fits take grossing weights as they are, and
+    scikit-learn does not rescale sample weights, so on grossing weights a
+    penalty of 1 is a negligible share of a leaf's hessian, yet it makes the
+    fit depend on the weights' scale: multiplying every weight by one factor
+    would change the draws (microcosm#2180).
+    """
 
     learning_rate: float = 0.05
     max_leaf_nodes: int = 15
     min_samples_leaf: int = 40
-    l2_regularization: float = 1.0
+    l2_regularization: float = 0.0
     early_stopping: bool = True
     validation_fraction: float = 0.2
     n_iter_no_change: int = 20
