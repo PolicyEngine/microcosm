@@ -70,10 +70,11 @@ class BoostedClassifierSettings:
     """Settings of the histogram gradient-boosted classifier (scikit-learn's).
 
     No L2 penalty by default. The fits take grossing weights as they are, and
-    scikit-learn does not rescale sample weights, so on grossing weights a
-    penalty of 1 is a negligible share of a leaf's hessian, yet it makes the
-    fit depend on the weights' scale: multiplying every weight by one factor
-    would change the draws (microcosm#2180).
+    scikit-learn does not rescale sample weights. On grossing weights a
+    penalty of 1 is a small share of most leaves' hessians, though more on
+    the rarest classes, whose leaves have small hessians. Any positive penalty
+    makes the fit depend on the weights' scale: multiplying every weight by
+    one factor would change the draws (microcosm#2180).
     """
 
     learning_rate: float = 0.05
