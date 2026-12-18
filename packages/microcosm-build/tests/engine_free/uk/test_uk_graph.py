@@ -2100,7 +2100,8 @@ def _uk_graph_kernels() -> MappingProxyType:
     """Every kernel the UK registries register, by ref: the spine's (the
     hermetic registry, whose stage kernels the production spine also uses)
     with its gate battery, the full build's, its gate batteries and terminal,
-    certification and inspection kernels, and the national line's."""
+    household land, certification and inspection kernels, and the national
+    line's."""
 
     from microcosm.build.uk_runtime.full_certification import (
         register_uk_full_certification_kernel,
@@ -2111,6 +2112,9 @@ def _uk_graph_kernels() -> MappingProxyType:
     from microcosm.build.uk_runtime.graph_terminal import (
         register_uk_full_gate_kernels,
         register_uk_terminal_kernels,
+    )
+    from microcosm.build.uk_runtime.household_land_leaf import (
+        register_uk_household_land_kernel,
     )
     from microcosm.build.uk_runtime.inspection_export import (
         register_uk_inspection_export_kernel,
@@ -2128,6 +2132,7 @@ def _uk_graph_kernels() -> MappingProxyType:
         registry, coverage_engine=object(), engine_identity="declaration-only"
     )
     register_uk_terminal_kernels(registry)
+    register_uk_household_land_kernel(registry)
     register_uk_full_certification_kernel(registry)
     register_uk_inspection_export_kernel(registry)
     register_uk_national_kernels(registry, resolver_factory=None)

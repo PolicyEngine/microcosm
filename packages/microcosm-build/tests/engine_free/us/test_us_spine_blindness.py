@@ -505,7 +505,17 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # no population treatment.
         "household_batches.py",
         "immigration.py",
+        # Infant-support release signal (microcosm#1888): grades the age-0
+        # persons' count and records their effective sample size on the
+        # export frame at release weights; reads no spine or support-channel
+        # column and applies no population treatment.
+        "infant_support.py",
         "input_mass.py",
+        # The national export input-mass check's declarations, its current-
+        # build reference record and receipts on the shared rule
+        # (microcosm#2088): weighted totals of input columns, and a count of
+        # nonzero records per column; no population treatment.
+        "input_mass_reference.py",
         # The units and worker plan of the release's population-wide input
         # runs in the shared worker pool; reads no frame and treats no
         # population.

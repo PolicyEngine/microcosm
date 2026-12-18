@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.us_runtime import acs_local_snap_take_up as snap_stage
 from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_DRAW_KEY,
     ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
@@ -16,19 +18,36 @@ from microcosm.build.us_runtime.acs_local_snap_take_up import (
     ACS_LOCAL_SNAP_TAKE_UP_METHOD,
     _acs_draw_keys,
     acs_local_snap_take_up_assignment,
-    acs_local_snap_take_up_signal_gate,
     with_acs_local_snap_take_up,
     with_recorded_acs_local_snap_take_up,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.population_structure_holdout import (
+    SOCIAL_SECURITY_COMPONENTS,
+)
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SNAP_FILL_ASSET_BAND_LABELS,
+    SNAP_FILL_ASSET_ONLY_SHAPE,
+    SNAP_FILL_INCOME_BAND_LABELS,
+    SNAP_FILL_INCOME_COLUMNS,
+    SNAP_FILL_JOINT_SHAPE,
+    SnapFillAssetOnlyPropensity,
     SnapFillAssetPropensity,
+    snap_fill_asset_propensity_from_record,
     us_snap_unit_fill_propensity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The gate at the threshold its entry of us/gates.json declares, its only
+#: source.
+acs_local_snap_take_up_signal_gate = with_declared_thresholds(
+    snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"
+)
 
 SNAP = "takes_up_snap_if_eligible"
 #: The stub engine's month shares ride the frame, so every view carries them.
@@ -200,9 +219,10 @@ def _targets(frame: Frame, fill: float = 0.5, **counts: float) -> pd.DataFrame:
     return pd.DataFrame({"state_fips": target.index, "target": target.to_numpy()})
 
 
-def _propensity() -> SnapFillAssetPropensity:
+def _propensity() -> SnapFillAssetOnlyPropensity:
+    """Asset-only factors, as a donor built before the joint table records."""
     n = len(SNAP_FILL_ASSET_BAND_LABELS)
-    return SnapFillAssetPropensity(
+    return SnapFillAssetOnlyPropensity(
         factors=tuple(float(value) for value in np.linspace(1.6, 0.4, n)),
         donor_households=(120,) * n,
         observed_receipt=(0.3,) * n,
@@ -220,28 +240,107 @@ def _stub(calls: list | None = None):
     return share
 
 
-def _assign(frame: Frame, *, seed: int = 5, targets=None, calls=None, share=None):
+def _joint_propensity() -> SnapFillAssetPropensity:
+    """A joint income-by-asset table, read from the record a donor built with
+    it stores. Each cell below 200% has its own receipt rate and factor, so a
+    unit's income band moves it; the 200%+ band takes each asset band's lowest
+    lower-income factor. The factors and the reference rate are the
+    measurement's arithmetic on the cells, as the reader requires. Each income
+    band's small-household receipt sums its cells, as the measurement's does;
+    the reader checks only its household count."""
+
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    # Income bands step by more than the asset bands span, so no two lower
+    # cells share a rate. 100-130% is the lowest, so the top band, which takes
+    # each asset band's lowest lower-income factor, matches that band.
+    base = (0.41, 0.17, 0.29, 0.55)
+    cells = tuple(
+        fill._Receipt(100, 1_000.0, base[i] + 0.011 * a)
+        for i in range(len(SNAP_FILL_INCOME_BAND_LABELS))
+        for a in range(len(SNAP_FILL_ASSET_BAND_LABELS))
+    )
+    factors, rate = fill._factors_and_rate(cells, 30)
+    assets = len(SNAP_FILL_ASSET_BAND_LABELS)
+    small = tuple(
+        fill._Receipt(
+            600,
+            6_000.0,
+            sum(
+                cell.weight * cell.rate for cell in cells[i * assets : (i + 1) * assets]
+            )
+            / 6_000.0,
+        )
+        for i in range(len(SNAP_FILL_INCOME_BAND_LABELS))
+    )
+    table = SnapFillAssetPropensity(
+        factors=factors,
+        cells=cells,
+        small=small,
+        large=(fill._Receipt(600, 6_000.0, 0.3),) * len(SNAP_FILL_INCOME_BAND_LABELS),
+        state_fips=(4, 8),
+        min_households=30,
+        reference_rate=rate,
+    )
+    record = json.loads(json.dumps(table.record(), allow_nan=False))
+    # The measurement's descriptions, which the reader keeps as the donor wrote
+    # them.
+    record.update(
+        basis="invented joint factors for the ACS stage's tests",
+        income="invented",
+        weight="invented",
+        receipt="invented",
+    )
+    return snap_fill_asset_propensity_from_record(record)
+
+
+def _with_income(frame: Frame, *, seed: int = 11) -> Frame:
+    """Every income input the joint table reads, on donor and ACS rows: adults
+    of 40 with wages from none to $40,000, the first member the head."""
+
+    rng = np.random.default_rng(seed)
+    person = frame.table("person").copy()
+    for column in (*SNAP_FILL_INCOME_COLUMNS, *SOCIAL_SECURITY_COMPONENTS):
+        person[column] = 0.0
+    person["employment_income_before_lsr"] = rng.choice(
+        [0.0, 8_000.0, 15_000.0, 25_000.0, 40_000.0], len(person)
+    )
+    person["age"] = 40
+    person["is_household_head"] = ~person["person_household_id"].duplicated()
+    return _with_tables(frame, person=person)
+
+
+def _assign(
+    frame: Frame,
+    *,
+    seed: int = 5,
+    targets=None,
+    calls=None,
+    share=None,
+    propensity=None,
+):
     return with_acs_local_snap_take_up(
         frame,
         seed=seed,
         state_targets=_targets(frame) if targets is None else targets,
         benefit_month_share=_stub(calls) if share is None else share,
-        fill_propensity=_propensity(),
+        fill_propensity=_propensity() if propensity is None else propensity,
         fill_propensity_source=SOURCE,
     )
 
 
-def _fill_draws(frame: Frame, *, seed: int = 5) -> np.ndarray:
+def _fill_draws(frame: Frame, *, seed: int = 5, propensity=None) -> np.ndarray:
     """Each ACS unit's fill draw as the stage holds it against a rate: the
-    stable draw on its key over its liquid-asset propensity, clipped to
-    [0, 1]."""
+    stable draw on its key over its fill propensity, clipped to [0, 1]."""
 
     acs = frame.table("spm_unit")[UNIT_TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
     draws = stable_identity_uniforms(
         pd.Series(_acs_draw_keys(frame, acs)).astype(str), seed=seed, salt=SNAP
     )
-    propensity = us_snap_unit_fill_propensity(frame, _propensity())[acs]
-    return np.clip(draws / propensity, 0.0, 1.0)
+    factors = us_snap_unit_fill_propensity(
+        frame, _propensity() if propensity is None else propensity
+    )[acs]
+    return np.clip(draws / factors, 0.0, 1.0)
 
 
 def _full_rates(frame: Frame, targets: pd.DataFrame) -> pd.Series:
@@ -253,7 +352,9 @@ def _full_rates(frame: Frame, targets: pd.DataFrame) -> pd.Series:
     return (counts / (parts["donor_domain"] + parts["domain"])).clip(upper=1.0)
 
 
-def _off_domain(frame: Frame, result: Frame, receipt: dict, *, seed: int = 5):
+def _off_domain(
+    frame: Frame, result: Frame, receipt: dict, *, seed: int = 5, propensity=None
+):
     """The ACS non-reporters outside the domain: their flags, the flags their
     draws give at their state's full rate in the receipt, and their
     states."""
@@ -264,7 +365,9 @@ def _off_domain(frame: Frame, result: Frame, receipt: dict, *, seed: int = 5):
     rates = acs_units["state"].map(
         {row["state_fips"]: row["full_state_rate"] for row in receipt["states"]}
     )
-    drawn = _fill_draws(frame, seed=seed) < rates.to_numpy(dtype=float)
+    drawn = _fill_draws(frame, seed=seed, propensity=propensity) < rates.to_numpy(
+        dtype=float
+    )
     return (
         acs_units["flag"].to_numpy()[off],
         drawn[off],
@@ -327,6 +430,8 @@ def test_acs_units_meet_their_state_residuals_and_donor_rows_are_kept(
     assert receipt["residual_floored_states"] == []
     assert receipt["fill_propensity"] == {
         "source": SOURCE,
+        "shape": SNAP_FILL_ASSET_ONLY_SHAPE,
+        "acs_income_nulls_read_as_engine_default": None,
         "record": _propensity().record(),
     }
     assert receipt["diagnostics"]["fill_propensity"] == _propensity().record()
@@ -404,6 +509,272 @@ def test_units_outside_the_domain_draw_at_their_state_full_rate(assigned) -> Non
         weights[off & taking].sum() / weights[off].sum()
     )
     assert "propensity" in receipt["off_domain_take_up_share_basis"]
+
+
+def test_a_joint_donor_orders_acs_units_by_their_income_and_assets() -> None:
+    """A donor built with the joint table orders each ACS unit by its own
+    income ratio and its household's liquid assets. A frame without the
+    income inputs is refused, not read as zero income."""
+
+    frame = _with_income(_frame())
+    joint = _joint_propensity()
+    targets = _targets(frame)
+    result, receipt = _assign(frame, targets=targets, propensity=joint)
+    assert receipt["fill_propensity"] == {
+        "source": SOURCE,
+        "shape": SNAP_FILL_JOINT_SHAPE,
+        "acs_income_nulls_read_as_engine_default": {},
+        "record": joint.record(),
+    }
+    assert receipt["diagnostics"]["fill_propensity"] == joint.record()
+
+    # Units of one asset band take different factors by income.
+    acs = frame.table("spm_unit")[UNIT_TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
+    by_assets = pd.DataFrame(
+        {
+            "asset_factor": us_snap_unit_fill_propensity(frame, _propensity())[acs],
+            "joint_factor": us_snap_unit_fill_propensity(frame, joint)[acs],
+        }
+    )
+    assert (by_assets.groupby("asset_factor")["joint_factor"].nunique() > 1).all()
+
+    flags, drawn, _states = _off_domain(frame, result, receipt, propensity=joint)
+    assert 0 < flags.sum() < len(flags)
+    assert np.array_equal(flags, drawn)
+
+    with pytest.raises(ValueError, match="person inputs"):
+        _assign(_frame(), propensity=joint)
+
+
+def test_a_joint_donor_refuses_complex_acs_income_before_either_engine_pass() -> None:
+    """A complex income value would lose its imaginary part as a float and
+    read as a finite amount. It is refused with the income check, before
+    either engine pass."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs_person = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    rental = person["rental_income"].astype(np.complex128)
+    rental.loc[acs_person[acs_person].index[0]] = complex(0.0, np.inf)
+    person["rental_income"] = rental
+    calls: list = []
+    with pytest.raises(
+        ValueError, match=r"\['rental_income'\] hold dates, durations, or"
+    ):
+        _assign(
+            _with_tables(frame, person=person),
+            propensity=_joint_propensity(),
+            share=_stub(calls),
+        )
+    assert calls == []
+
+
+def test_a_joint_donor_reads_only_reviewed_acs_income_nulls_as_zero() -> None:
+    """An ACS person's null income input reads as zero only where the build's
+    reviewed-null register gives that column the engine default of zero, as
+    the released file holds it. Any other null is refused. Nulls on donor rows
+    don't count."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs_person = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    earner = acs_person & person["employment_income_before_lsr"].gt(0)
+    holes = earner[earner].index[:3]
+    person.loc[holes, "employment_income_before_lsr"] = np.nan
+    person.loc[acs_person[acs_person].index[:2], "s_corp_income"] = np.nan
+    person.loc[acs_person[~acs_person].index[:4], "rental_income"] = np.nan
+    with_nulls = _with_tables(frame, person=person)
+    joint = _joint_propensity()
+
+    unreviewed = (
+        r"False for is_household_head\): "
+        r"\{'employment_income_before_lsr': 3, 's_corp_income': 2\}"
+    )
+    calls: list = []
+    with pytest.raises(ValueError, match=unreviewed):
+        _assign(with_nulls, propensity=joint, share=_stub(calls))
+    # Refused before either engine pass: neither the donor's nor the ACS rows'.
+    assert calls == []
+
+    reviewed = ["employment_income_before_lsr", "s_corp_income"]
+    targets = _targets(frame)
+    result, receipt = with_acs_local_snap_take_up(
+        with_nulls,
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "employment_income_before_lsr": 3,
+        "s_corp_income": 2,
+    }
+    # Read as zero: the same assignment as the frame with zeros there.
+    zeroed = person.copy()
+    zeroed.loc[holes, "employment_income_before_lsr"] = 0.0
+    zeroed.loc[acs_person[acs_person].index[:2], "s_corp_income"] = 0.0
+    expected, _ = with_acs_local_snap_take_up(
+        _with_tables(frame, person=zeroed),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert np.array_equal(
+        result.table("spm_unit")[SNAP].to_numpy(),
+        expected.table("spm_unit")[SNAP].to_numpy(),
+    )
+
+    # The head flag picks the reference person: a null one is read as False
+    # and needs the register's False default behind it too.
+    headless = person.copy()
+    headless["is_household_head"] = headless["is_household_head"].astype(object)
+    headless.loc[acs_person[acs_person].index[0], "is_household_head"] = None
+    with pytest.raises(
+        ValueError, match=r"False for is_household_head\): \{'is_household_head': 1"
+    ):
+        with_acs_local_snap_take_up(
+            _with_tables(frame, person=headless),
+            seed=5,
+            state_targets=targets,
+            benefit_month_share=_stub(),
+            fill_propensity=joint,
+            fill_propensity_source=SOURCE,
+            reviewed_income_nulls=reviewed,
+        )
+
+    # An asset-only donor reads no income, so it records nothing and refuses
+    # nothing.
+    _result, asset_only = _assign(with_nulls)
+    assert (
+        asset_only["fill_propensity"]["acs_income_nulls_read_as_engine_default"] is None
+    )
+
+
+def test_a_joint_donors_reviewed_nulls_read_as_the_default_in_the_factors() -> None:
+    """Checked on the factors, where a wrong reading would cross a band edge:
+    a null wage in a unit just under 130% of poverty, and a null head flag in
+    a unit whose reference person sets its threshold."""
+
+    from microcosm.build.us_runtime import snap_fill_asset_propensity as fill
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    person["is_household_head"] = person["is_household_head"].astype(object)
+    acs = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    groups = person.loc[acs].groupby("person_spm_unit_id").groups
+    (unit_1, (a, b)), (unit_2, (c, d)) = [
+        (unit, list(index)) for unit, index in groups.items() if len(index) == 2
+    ][:2]
+    young = fill._POVERTY_THRESHOLDS_2024[1, 0]
+    older = fill._POVERTY_THRESHOLDS_2024[10, 0]
+    assert older < young
+    # Unit 1: adults of 40, just under 130% with b's wage at zero.
+    person.loc[[a, b], "employment_income_before_lsr"] = [1.3 * young - 0.5, np.nan]
+    # Unit 2: c (40) comes first and d (70) holds the head flag. With d as the
+    # reference person the older threshold puts the unit over 100%; with no
+    # head, c is the reference person and the unit is under 100%.
+    person.loc[[c, d], "age"] = [40, 70]
+    person.loc[[c, d], "employment_income_before_lsr"] = [(young + older) / 2, 0.0]
+    person.loc[c, "is_household_head"] = False
+    person.loc[d, "is_household_head"] = None
+
+    def factors(cells: dict | None = None) -> np.ndarray:
+        edited = person.copy()
+        for (row, column), value in (cells or {}).items():
+            edited.loc[row, column] = value
+        return fill.us_snap_unit_fill_propensity(
+            _with_tables(frame, person=edited), joint
+        )
+
+    joint = _joint_propensity()
+    units = frame.table("spm_unit")["spm_unit_id"].tolist()
+    i_1, i_2 = units.index(unit_1), units.index(unit_2)
+    as_nulls = factors()
+    as_default = factors(
+        {(b, "employment_income_before_lsr"): 0.0, (d, "is_household_head"): False}
+    )
+    assert np.array_equal(as_nulls, as_default)
+    # A dollar for the null wage, or a head for the null flag, moves the factor.
+    a_dollar = factors(
+        {(b, "employment_income_before_lsr"): 1.0, (d, "is_household_head"): False}
+    )
+    a_head = factors(
+        {(b, "employment_income_before_lsr"): 0.0, (d, "is_household_head"): True}
+    )
+    assert a_dollar[i_1] != as_default[i_1]
+    assert a_head[i_2] != as_default[i_2]
+
+    # The stage reads them so and records them, by column.
+    targets = _targets(frame)
+    reviewed = ["employment_income_before_lsr", "is_household_head"]
+    result, receipt = with_acs_local_snap_take_up(
+        _with_tables(frame, person=person),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "employment_income_before_lsr": 1,
+        "is_household_head": 1,
+    }
+    defaulted = person.copy()
+    defaulted.loc[b, "employment_income_before_lsr"] = 0.0
+    defaulted.loc[d, "is_household_head"] = False
+    expected, _ = with_acs_local_snap_take_up(
+        _with_tables(frame, person=defaulted),
+        seed=5,
+        state_targets=targets,
+        benefit_month_share=_stub(),
+        fill_propensity=joint,
+        fill_propensity_source=SOURCE,
+        reviewed_income_nulls=reviewed,
+    )
+    assert np.array_equal(
+        result.table("spm_unit")[SNAP].to_numpy(),
+        expected.table("spm_unit")[SNAP].to_numpy(),
+    )
+
+
+def test_a_joint_donor_reads_a_null_head_flag_in_a_nullable_integer_column() -> None:
+    """ACS head flags held as nullable integers, with a reviewed null: the
+    stage reads the null as False, as with plain Booleans, rather than
+    failing on a fill with False."""
+
+    frame = _with_income(_frame())
+    person = frame.table("person").copy()
+    acs = person[spine_column("person")].eq(ACS_2024_1YR_SPINE)
+    row = acs[acs].index[0]
+    flags = person["is_household_head"].astype(bool)
+    flags.loc[row] = False
+    as_integers = flags.astype("Int64")
+    as_integers.loc[row] = pd.NA
+    targets = _targets(frame)
+
+    def assigned(heads: pd.Series) -> tuple[np.ndarray, dict]:
+        result, receipt = with_acs_local_snap_take_up(
+            _with_tables(frame, person=person.assign(is_household_head=heads)),
+            seed=5,
+            state_targets=targets,
+            benefit_month_share=_stub(),
+            fill_propensity=_joint_propensity(),
+            fill_propensity_source=SOURCE,
+            reviewed_income_nulls=["is_household_head"],
+        )
+        return result.table("spm_unit")[SNAP].to_numpy(), receipt
+
+    draws, receipt = assigned(as_integers)
+    assert receipt["fill_propensity"]["acs_income_nulls_read_as_engine_default"] == {
+        "is_household_head": 1
+    }
+    assert np.array_equal(draws, assigned(flags)[0])
 
 
 def test_anchors_above_the_residual_still_take_up_and_nothing_else_does() -> None:

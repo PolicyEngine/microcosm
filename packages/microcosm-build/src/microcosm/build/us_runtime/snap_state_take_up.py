@@ -41,14 +41,15 @@ weight-calibration target (``snap_persons``, microcosm#1843) over the
 SNAP-unit members of these units, so it moves weight between taker units
 rather than choosing them.
 
-**Fill order by liquid assets** (microcosm#1712 part 2). Where the builder
-passes ``fill_propensity``, each unit's stable draw is divided by its
-relative take-up propensity for its household's liquid-asset band
-(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`, measured from
-the build's SIPP rows). The rate prior and the count calibration both read
-the divided draw (``snap_fill_draw``), so a low-asset unit is assigned and
-added before a high-asset one at the same raw draw. Without it every
-propensity is 1 and the fill draw is the stable draw.
+**Fill order by income and assets.** Both the rate prior and count
+calibration use ``snap_fill_draw``, the stable draw divided by the joint
+propensity for the SPM unit's carried income relative to its 2024 Census
+poverty threshold and its household's imputed liquid assets. A unit with a
+higher factor comes forward at the same draw. The builder measures the
+factors once on small December SIPP households
+(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`). Eligibility
+and month weights set each state's rate and counts but no unit's factor.
+Without a propensity the fill uses the stable draw unchanged.
 
 **A supplied anchor and supplied draw keys** (microcosm#1712 part B). The
 ACS local lane runs this stage on its ACS rows
