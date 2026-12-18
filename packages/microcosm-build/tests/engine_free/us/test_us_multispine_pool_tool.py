@@ -1116,7 +1116,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#776 moves it again: the immigration family's entry clock
         # re-derives the pool engine contracts and late registry identities;
         # pool_h5 and agreement are still unchanged.
-        "manifest": "ca45590af19d84e5596176b25999876dd5edb234784c6fd8379e785f32f2b819",
+        # microcosm#2180 moves it again: the ACS bedroom draw contract the
+        # checkpoints bind takes the shared classifier's L2 penalty, now 0.
+        # pool_h5 and agreement remain unchanged.
+        "manifest": "0f92ec1b4d83e9e4a8fb86066d5aa936a8d70eb69b3f986d81b2cd2e17d3b764",
     }
 
 
