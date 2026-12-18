@@ -1011,10 +1011,10 @@ def test_lines_the_tool_writes_follow_their_entrys_declaration(
 # ---------------------------------------------------------------------------
 
 
-def _failing_release_evidence() -> EvidenceContext:
-    """A solve that fails every release check: a rising loss, a target no
-    household supports and a critical target and SOI Table 1.4 rows its
-    diagnostics lack."""
+def _failing_release_evidence(target: float | None = 5.0) -> EvidenceContext:
+    """A solve that fails every release check: a rising loss, a target of
+    ``target`` no household supports, and a critical target and SOI Table 1.4
+    rows its diagnostics lack."""
 
     result = SimpleNamespace(
         initial_loss=1.0,
@@ -1022,7 +1022,7 @@ def _failing_release_evidence() -> EvidenceContext:
         diagnostics=[
             SimpleNamespace(
                 name="snap_ak@2024",
-                target=5.0,
+                target=target,
                 initial_estimate=0.0,
                 final_estimate=0.0,
                 relative_error=-1.0,
@@ -1053,6 +1053,17 @@ _ZERO_SUPPORT = (
 )
 
 
+def _stand_in_all_but_the_release_checks(monkeypatch, release) -> None:
+    names = [
+        _SPECS[_ENTRIES[entry_id].parameters["check"]].gate.removeprefix("tool:")
+        for entry_id in _RELEASE_CHECKS
+    ]
+    gates = {name: vars(release)[name] for name in names}
+    stand_in_gates(monkeypatch, _PART, release)
+    for name, gate in gates.items():
+        monkeypatch.setitem(vars(release), name, gate)
+
+
 @pytest.mark.parametrize("sample", [False, True])
 def test_the_release_checks_are_decided_as_four_entries(
     tmp_path, monkeypatch, release, sample
@@ -1063,10 +1074,7 @@ def test_the_release_checks_are_decided_as_four_entries(
     blocks on the rest."""
 
     context = _failing_release_evidence()
-    gates = {name: vars(release)[name] for name in _release_check_gates()}
-    stand_in_gates(monkeypatch, _PART, release)
-    for name, gate in gates.items():
-        monkeypatch.setitem(vars(release), name, gate)
+    _stand_in_all_but_the_release_checks(monkeypatch, release)
     args = _args(tmp_path, **(_sample(tmp_path) if sample else {}))
     _arm(release, args)
     _pass_entries(release, args, skip=_RELEASE_CHECKS)
@@ -1100,48 +1108,35 @@ def test_the_release_checks_are_decided_as_four_entries(
     ]
 
 
-def _release_check_gates() -> list[str]:
-    return [
-        _SPECS[_ENTRIES[entry_id].parameters["check"]].gate.removeprefix("tool:")
-        for entry_id in _RELEASE_CHECKS
-    ]
-
-
 def test_a_release_check_that_crashes_is_one_more_line_under_earlier_failures(
     tmp_path, monkeypatch, release
 ) -> None:
-    # Degraded mode (microcosm#547): the crashed check adds its line, the
-    # other three keep theirs, and the record carries no summary. With no
-    # earlier failure on record, the build stops on the crash.
-    stand_in_gates(
-        monkeypatch,
-        _PART,
-        release,
-        failing={"release_gate_failures", "release_zero_support_targets"},
-    )
-
-    def crashes(*args, **kwargs):
-        raise KeyError("critical-target register")
-
-    monkeypatch.setitem(vars(release), "_release_critical_target_fit_failures", crashes)
+    # Degraded mode (microcosm#547): a target that is no number crashes the
+    # zero-support check alone. It adds its line, the other three keep
+    # theirs, and the record carries no summary. With no earlier failure on
+    # record, the build stops on the crash.
+    _stand_in_all_but_the_release_checks(monkeypatch, release)
     _arm(release, _args(tmp_path))
-    context = _failing_release_evidence()
+    context = _failing_release_evidence(target=None)
 
     summary, failures, crash_lines = release._evaluate_release_checks(
         context, degraded=True
     )
 
     assert summary is None
-    assert failures == [
-        "release_gate_failures: stand-in.",
-        "release_zero_support_targets: stand-in.",
-    ]
-    assert crash_lines == [
+    assert len(crash_lines) == 1
+    assert crash_lines[0].startswith(
         "Release gate evaluation crashed in degraded mode; recorded instead of "
-        "masking earlier failures: 'critical-target register'"
-    ]
+        "masking earlier failures: float()"
+    )
+    assert failures[0] == _RISING_LOSS
+    assert any(line.startswith("Critical fiscal target ") for line in failures)
+    assert any(
+        line.startswith("SOI Table 1.4 national dollar fit failed: ")
+        for line in failures
+    )
     _arm(release, _args(tmp_path))
-    with pytest.raises(RuntimeError, match=re.escape(f"[{_RELEASE_CHECKS[2]}]")):
+    with pytest.raises(RuntimeError, match=re.escape(f"[{_RELEASE_CHECKS[1]}]")):
         release._evaluate_release_checks(context, degraded=False)
 
 
