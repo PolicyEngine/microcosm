@@ -4410,11 +4410,11 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
     Every check finalize runs reads only these columns, ids and memberships
-    (always loaded) and the household weights; the second evaluation of the
-    same checks through the check registry calls the same functions. Some
-    columns are read only when the file stores them (``weeks_worked``,
-    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
-    loaded when stored, absent otherwise, as in the whole load. The
+    (always loaded) and the household weights. The loader includes
+    ``weeks_worked``, ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``,
+    ``state_fips`` and the survey evidence (``PRCITSHP``, ``PENATVTY``,
+    ``PEINUSYR``, ``A_AGE``, ``CIT``, ``POBP``, ``YOEP``) when stored,
+    leaving them absent otherwise, as in the whole load. The
     block-location columns are listed whether or not the staging run used the
     block rule, so the list does not depend on the ladder.
     """
@@ -4448,9 +4448,15 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
             if entity == "person"
         ),
         "HINS3",
-        # Immigration labels, entry clock and measured citizenship.
+        # Immigration labels, entry clock and ASEC and ACS cohort evidence.
         *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "PRCITSHP",
+        "PENATVTY",
+        "PEINUSYR",
+        "A_AGE",
         "CIT",
+        "POBP",
+        "YOEP",
         # Work disability: flags, ACS difficulty items and SSI amounts.
         *ACS_LOCAL_DISABILITY_COLUMNS,
         *ACS_DISABILITY_ITEMS,

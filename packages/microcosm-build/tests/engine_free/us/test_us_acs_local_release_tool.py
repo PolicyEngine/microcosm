@@ -11816,6 +11816,11 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
     persons = len(person_households)
     person_spines = [household_spines[household - 1] for household in person_households]
     acs = np.asarray([spine == "acs_2024_1yr" for spine in person_spines])
+    # The first donor entered in 2007 (PEINUSYR 20) at age 15. Using the
+    # mapped age instead of A_AGE puts that donor outside the DACA cohort.
+    ages = np.array([33, 35, 8, 16, 35, 70] * 2)
+    citizenship = np.array([5, 1, 1, 1, 1, 1] * 2)
+    birthplace = np.where(citizenship == 5, 200, 6)
 
     def strings(values):
         return pd.array(values, dtype=pd.StringDtype("python", na_value=np.nan))
@@ -11837,7 +11842,7 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "weekly_hours_worked_before_lsr": generator.choice([0.0, 20.0, 40.0], persons),
         "hours_worked_last_week": generator.choice([0.0, 18.0, 41.0], persons),
         "weeks_worked": generator.choice([0.0, 26.0, 52.0], persons),
-        "age": generator.choice([8.0, 16.0, 35.0, 70.0], persons),
+        "age": ages,
         "AGEP": np.where(
             acs, generator.choice([8.0, 16.0, 35.0, 70.0], persons), np.nan
         ),
@@ -11847,15 +11852,19 @@ def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = F
         "takes_up_wic_if_eligible": np.arange(persons) % 3 == 0,
         "HINS3": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
         "ssn_card_type": strings(
-            generator.choice(["CITIZEN", "NONE", "OTHER_NON_CITIZEN"], persons)
+            ["NON_CITIZEN_VALID_EAD"] + ["CITIZEN"] * 5 + ["NONE"] + ["CITIZEN"] * 5
         ),
         "immigration_status_str": strings(
-            generator.choice(
-                ["CITIZEN", "LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"], persons
-            )
+            ["DACA"] + ["CITIZEN"] * 5 + ["UNDOCUMENTED"] + ["CITIZEN"] * 5
         ),
-        "years_since_us_entry": generator.choice([2.0, 5.0, 30.0], persons),
-        "CIT": np.where(acs, generator.choice([1.0, 4.0, 5.0], persons), np.nan),
+        "years_since_us_entry": np.where(citizenship == 5, 17.0, ages),
+        "PRCITSHP": np.where(acs, np.nan, citizenship),
+        "PENATVTY": np.where(acs, np.nan, birthplace),
+        "PEINUSYR": np.where(acs, np.nan, np.where(citizenship == 5, 20, 0)),
+        "A_AGE": np.where(acs, np.nan, [32, *ages[1:]]),
+        "CIT": np.where(acs, citizenship, np.nan),
+        "POBP": np.where(acs, birthplace, np.nan),
+        "YOEP": np.where(acs & (citizenship == 5), 2007.0, np.nan),
         "is_disabled": flags(0.2),
         "is_blind": flags(0.05),
         **{
@@ -12127,7 +12136,15 @@ def test_finalize_and_package_checks_give_the_whole_loads_results(
     assert set(loaded.table("person").columns) < set(whole.table("person").columns)
     assert "employment_income" not in set(loaded.table("person").columns)
     for name, check in checks.items():
-        assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+        actual = _check_outcome(check, loaded)
+        assert actual == _check_outcome(check, whole), name
+        if name == "immigration":
+            # Two identical evidence failures would also compare equal.
+            details = json.loads(actual)["details"]["file"]["details"]
+            cohort = details["evidence_derived_status_compatibility"]
+            assert cohort["daca_rows"] == 1
+            assert cohort["invalid_rows"] == 0
+            assert details["humanitarian_draw_achieved"]
 
 
 #: Listed columns whose absence no check's result on the comparison fixture
