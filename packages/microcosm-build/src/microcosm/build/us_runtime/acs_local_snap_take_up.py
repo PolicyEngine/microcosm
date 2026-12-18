@@ -8,10 +8,10 @@ national file assigns the flag with the ``snap_state_take_up`` stage instead
 (:mod:`~microcosm.build.us_runtime.snap_state_take_up`, microcosm#372):
 anchored on reported receipt, drawn at a rate per state and count-calibrated
 to FNS's average-monthly households, with each unit counted by the months it
-would receive a benefit (microcosm#1713) and the fill ordered by household
-liquid assets (microcosm#1712 part 2). This stage runs that stage on the ACS
-rows, after an engine pre-pass, and owns the final value of the flag on every
-ACS SPM unit. Donor rows keep the take-up the national gave them.
+would receive a benefit (microcosm#1713) and the fill ordered by SPM-unit
+income and household liquid assets (microcosm#1712 part 2). This stage runs
+that stage on the ACS rows, after an engine pre-pass, and owns the final value
+of the flag on every ACS SPM unit. Donor rows keep the take-up the national gave them.
 
 - **Engine pre-pass.** The domain is the national stage's: an SPM unit with a
   positive share of 2024's twelve months with ``snap_if_takes_up > 0``, which
@@ -46,10 +46,13 @@ ACS SPM unit. Donor rows keep the take-up the national gave them.
   0 where the donor rows already deliver the count and 1 where the residual
   exceeds the ACS domain, a reform that widens eligibility would enroll
   those states' newly eligible units at 0 or 1. Each unit's
-  draw is divided by its liquid-asset propensity, the donor release's
-  measured factors (its ``us_snap_state_take_up.json``) for the liquid assets
-  of the unit's household (``bank_account_assets + stock_assets +
-  bond_assets`` of its members).
+  draw is divided by its fill propensity, the factor the donor release
+  measured (the ``fill_propensity`` record of its
+  ``us_snap_state_take_up.json``). The joint table reads the unit's income
+  over its poverty threshold, from the income inputs its members carry, and
+  its household's liquid assets (``bank_account_assets + stock_assets +
+  bond_assets`` of its members). A donor built before that table recorded
+  factors for the liquid assets alone, and those read the assets alone.
 - **Draw keys.** ACS units carry no ASEC source identity, and pool assembly
   offsets their ``spm_unit_id`` by the donor's ids, so a draw keyed on the id
   would move with the donor and the pool's order. Each ACS unit draws on
@@ -58,15 +61,15 @@ ACS SPM unit. Donor rows keep the take-up the national gave them.
 
 Every step is by SPM unit, and a housing unit may hold several SPM units
 (microcosm#1061): each draws on its own key, counts by its own month share and
-takes its household's liquid-asset band, as SPM units of one household do on
-the donor.
+takes its household's liquid-asset band, with a joint donor its own income
+ratio too, as SPM units of one household do on the donor.
 
 The receipt records, by state, the FNS count, the donor rows' part and
 their domain households, the residual, the full rate, the ACS rows' domain
 and anchored households, the households the stage assigns, saturation, the
 anchored and filled units, the take-up share among units in the domain and
 the take-up share among the non-reporters outside it, whose draws at the
-full rate are divided by their liquid-asset propensity. It also records
+full rate are divided by their fill propensity. It also records
 the share of all ACS units that take up, which finalize's take-up gate
 reports without grading (the band it held that share to was set for the
 engine-free stage's national-rate draw; this stage's gate grades the
@@ -76,7 +79,7 @@ counts), and how many ACS units the stage moved from that draw.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 import numpy as np
@@ -87,7 +90,10 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SnapFillAssetOnlyPropensity,
     SnapFillAssetPropensity,
+    snap_fill_propensity_shape,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.snap_state_take_up import (
@@ -152,14 +158,10 @@ _OFF_DOMAIN_RATE_BASIS = (
 )
 _OFF_DOMAIN_SHARE_BASIS = (
     "share of the ACS units outside the domain, other than receives_snap "
-    "reporters, that take up, by pre-calibration SPM-unit weight: each draws "
-    "at the full rate divided by its liquid-asset propensity, so the share "
-    "differs from the rate"
+    "reporters, that take up, by pre-calibration SPM-unit weight: each "
+    "unit's draw is divided by its fill propensity before it is held against "
+    "the full rate, so the share need not equal the rate"
 )
-#: A receipt's residual must be its count minus the donor part; the two are
-#: written from the same floats, so only a changed formula differs.
-_RESIDUAL_RELATIVE_TOLERANCE = 1e-9
-
 #: SPM-unit-aligned month shares over a view of whole households.
 SnapMonthShare = Callable[[Frame], np.ndarray]
 
@@ -359,14 +361,49 @@ def _origin_masks(frame: Frame) -> tuple[np.ndarray, np.ndarray]:
     return units, persons
 
 
+def _acs_income_nulls(
+    frame: Frame,
+    acs_persons: np.ndarray,
+    propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
+    reviewed: Collection[str],
+) -> dict[str, int] | None:
+    """The ACS persons' nulls in what the joint income ratio reads, by column.
+
+    The ratio reads a null income input as zero and a null head flag as False.
+    That matches the released file only where the build's reviewed-null
+    register fills the column with that engine default, so any other null is
+    refused. An asset-only propensity reads no income: None.
+    """
+    if not isinstance(propensity, SnapFillAssetPropensity):
+        return None
+    person = frame.table("person")
+    columns = [*us_snap_fill_income_columns(person.columns), "is_household_head"]
+    missing = person.loc[acs_persons, columns].isna().sum()
+    nulls = {str(column): int(count) for column, count in missing.items() if count}
+    allowed = set(reviewed)
+    unreviewed = {
+        column: n for column, n in sorted(nulls.items()) if column not in allowed
+    }
+    if unreviewed:
+        raise ValueError(
+            "ACS persons carry nulls in SNAP fill inputs that the build's "
+            "reviewed-null register does not fill with what the joint fill reads "
+            "for a null (zero income, or False for is_household_head): "
+            f"{unreviewed}. The fill would read them that way with no reviewed "
+            "default behind it."
+        )
+    return dict(sorted(nulls.items()))
+
+
 def with_acs_local_snap_take_up(
     frame: Frame,
     *,
     seed: int,
     state_targets: pd.DataFrame,
     benefit_month_share: SnapMonthShare,
-    fill_propensity: SnapFillAssetPropensity,
+    fill_propensity: SnapFillAssetPropensity | SnapFillAssetOnlyPropensity,
     fill_propensity_source: Mapping[str, object] | None = None,
+    reviewed_income_nulls: Collection[str] = (),
 ) -> tuple[Frame, dict[str, Any]]:
     """Assign the ACS SPM units' SNAP take-up with the national state stage.
 
@@ -376,7 +413,9 @@ def with_acs_local_snap_take_up(
             and the SSI, Medicaid and ACA take-up stages. Its spm_unit table
             must carry complete origin tags, a complete
             ``takes_up_snap_if_eligible`` and ``receives_snap``; its person
-            table ``SPORDER`` and the three imputed liquid-asset columns; its
+            table ``SPORDER``, the three imputed liquid-asset columns and,
+            for a joint propensity, the income inputs, ``age`` and
+            ``is_household_head``; its
             household table ``SERIALNO`` and ``state_fips``. ACS persons must
             fill whole households and SPM units.
         seed: The build seed for the draws.
@@ -387,10 +426,18 @@ def with_acs_local_snap_take_up(
             given, in the view's SPM-unit order, the share of 2024's twelve
             months with a positive ``snap_if_takes_up``: first for the donor
             households (their stored flags), then for the ACS households.
-        fill_propensity: The donor release's liquid-asset propensity
-            (:func:`~microcosm.build.us_runtime.snap_fill_asset_propensity.snap_fill_asset_propensity_from_record`).
+        fill_propensity: The donor release's fill propensity
+            (:func:`~microcosm.build.us_runtime.snap_fill_asset_propensity.snap_fill_asset_propensity_from_record`):
+            the joint income-by-asset table, or the asset-only factors of a
+            donor built before it.
         fill_propensity_source: Where the propensity was read from (a file's
             name and sha256), for the receipt.
+        reviewed_income_nulls: Person columns the joint table's income ratio
+            reads that the build's reviewed-null register fills with an engine
+            default equal to what the ratio reads for a null (zero, or False
+            for ``is_household_head``). With a joint propensity, a null on an
+            ACS person in any other such column is refused, and the receipt
+            records the nulls read as that default, by column.
 
     Returns:
         The frame with the ACS units' flags assigned, and a JSON-ready
@@ -400,7 +447,9 @@ def with_acs_local_snap_take_up(
         ValueError: If the frame is not US-schema, a tag or column is missing,
             a flag is incomplete, an ACS household or SPM unit holds a donor
             person, an ACS unit lacks what its draw key reads, the targets
-            are malformed, or the engine callable returns misaligned values.
+            are malformed, the engine callable returns misaligned values, or,
+            with a joint propensity, an ACS person carries a null income input
+            outside ``reviewed_income_nulls``.
     """
 
     if frame.schema != US_SCHEMA:
@@ -438,6 +487,12 @@ def with_acs_local_snap_take_up(
     weights = np.asarray(frame.resolve_weights("spm_unit").values, dtype=np.float64)
     state = _unit_states(frame)
     donor = ~acs
+    # The ACS rows' income and factors are checked before either engine pass
+    # runs, so a refusal here costs no pass and no pass failure hides it.
+    income_nulls = _acs_income_nulls(
+        frame, acs_persons, fill_propensity, reviewed_income_nulls
+    )
+    propensity = us_snap_unit_fill_propensity(frame, fill_propensity)[acs]
 
     # The donor rows' pooled part of each state's count (microcosm#1060
     # review): their stored flag times their month share times their weight.
@@ -459,7 +514,6 @@ def with_acs_local_snap_take_up(
     # ACS inputs read from the frame before the engine pre-pass edits its view.
     reported, reported_present = _flags(spm_unit.loc[acs, _REPORTED])
     keys = _acs_draw_keys(frame, acs)
-    propensity = us_snap_unit_fill_propensity(frame, fill_propensity)[acs]
     acs_state = state[acs]
     acs_weights = weights[acs]
     engine_free = flags[acs]
@@ -605,6 +659,10 @@ def with_acs_local_snap_take_up(
             "source": None
             if fill_propensity_source is None
             else dict(fill_propensity_source),
+            # Which stored shape the donor's record had: the joint table, or
+            # the asset-only factors of a donor built before it.
+            "shape": snap_fill_propensity_shape(fill_propensity),
+            "acs_income_nulls_read_as_engine_default": income_nulls,
             "record": fill_propensity.record(),
         },
         "states": states,
@@ -702,7 +760,9 @@ def with_recorded_acs_local_snap_take_up(
     return frame.replace_tables(spm_unit=updated)
 
 
-def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
+def _receipt_failures(
+    receipt: Mapping[str, Any], *, residual_relative_tolerance: float
+) -> list[str]:
     """What the receipt's own numbers contradict."""
 
     failures: list[str] = []
@@ -713,7 +773,7 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
         expected = max(0.0, count - donor)
         if not np.isfinite([count, donor, residual]).all() or abs(
             residual - expected
-        ) > _RESIDUAL_RELATIVE_TOLERANCE * max(1.0, abs(expected)):
+        ) > residual_relative_tolerance * max(1.0, abs(expected)):
             failures.append(
                 f"state {row.get('state_fips')}: residual {residual} is not the FNS "
                 f"count {count} minus the donor part {donor}, floored at 0."
@@ -729,7 +789,7 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
         rate = float(row.get("full_state_rate", np.nan))
         if (
             not np.isfinite([count, domain, rate]).all()
-            or abs(rate - _full_rate(count, domain)) > _RESIDUAL_RELATIVE_TOLERANCE
+            or abs(rate - _full_rate(count, domain)) > residual_relative_tolerance
         ):
             failures.append(
                 f"state {row.get('state_fips')}: full_state_rate {rate} is not "
@@ -740,7 +800,10 @@ def _receipt_failures(receipt: Mapping[str, Any]) -> list[str]:
 
 
 def acs_local_snap_take_up_signal_gate(
-    frame: Frame, *, receipt: Mapping[str, Any] | None
+    frame: Frame,
+    *,
+    receipt: Mapping[str, Any] | None,
+    residual_relative_tolerance: float,
 ) -> GateResult:
     """Require the ACS SNAP take-up this stage recorded, count-faithful.
 
@@ -752,6 +815,13 @@ def acs_local_snap_take_up_signal_gate(
     gate (``us_snap_state_take_up_gate`` at ``US_SNAP_CASELOAD_TOLERANCE``)
     fails on the stage's diagnostics at the residuals. The share of all ACS
     units that take up is reported, not graded.
+
+    ``residual_relative_tolerance`` is the entry's in ``us/gates.json``, its
+    only source (microcosm#1585 item 11): a receipt's residual may differ
+    from its count minus the donor part by that share of the count, and its
+    full rate from its count over the domain by that much, since each pair is
+    written from the same floats and only a changed formula differs. The
+    state re-grade runs at the national stage's own tolerance.
     """
 
     failures: list[str] = []
@@ -796,7 +866,9 @@ def acs_local_snap_take_up_signal_gate(
                 )
         else:
             failures.append(f"missing spm_unit.{_REPORTED}.")
-    failures += _receipt_failures(receipt)
+    failures += _receipt_failures(
+        receipt, residual_relative_tolerance=residual_relative_tolerance
+    )
     diagnostics = receipt.get("diagnostics")
     if isinstance(diagnostics, Mapping):
         national = us_snap_state_take_up_gate(

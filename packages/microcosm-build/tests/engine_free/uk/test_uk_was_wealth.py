@@ -8,6 +8,11 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime.donor_aging import (
+    RecipientDeflation,
+    RecipientDeflationPart,
+    resolve_recipient_deflation,
+)
 from microcosm.build.uk_runtime.household_income import (
     UK_HBAI_NET_INCOME_PREDICTOR,
     UK_HBAI_NET_INCOME_VARIABLE,
@@ -21,6 +26,9 @@ from microcosm.build.uk_runtime.was_wealth import (
     UK_WAS_BUY_TO_LET_COLUMN,
     UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
     UK_WAS_BUY_TO_LET_OF_COLUMN,
+    UK_WAS_CAPITAL_INCOME_PARTS,
+    UK_WAS_CAPITAL_THRESHOLDS,
+    UK_WAS_DECILE_EQUIVALISATION_VARIABLE,
     UK_WAS_DERIVED_TOTALS,
     UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,
     UK_WAS_DRAWN_ONLY_COLUMNS,
@@ -36,6 +44,7 @@ from microcosm.build.uk_runtime.was_wealth import (
     UK_WAS_TENURE_PREDICTORS,
     UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
     UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
+    UK_WAS_WEALTH_ENGINE_PREDICTORS,
     UK_WAS_WEALTH_OUTPUT_COLUMNS,
     UK_WAS_WEALTH_PREDICTORS,
     UK_WAS_WEALTH_STAGE_NAME,
@@ -43,16 +52,25 @@ from microcosm.build.uk_runtime.was_wealth import (
     UKWASWealthStageTransform,
     allocate_student_loan_balance_to_people,
     cap_derived_totals_to_donor_range,
+    capital_income_deflation_receipt,
+    capital_threshold_receipt,
     clean_was_household_table,
     impute_was_wealth,
     recipient_predictors,
+    recipient_predictors_with_receipt,
     recipient_tenure_category,
     support_clip_to_donor,
     tenure_coherence_receipt,
+    was_capital_income_deflation,
+    was_capital_threshold_inputs,
     was_tenure_category,
     wealth_identity_violations,
     write_buy_to_let_split,
     write_share_split_and_secured_debt,
+)
+from test_support.microcosm_build.uk_donor_aging import (
+    install_invented_engine_indices,
+    invented_engine_indices,
 )
 
 _DRAW_COLUMNS = [
@@ -109,7 +127,7 @@ def _chain_operation(n_estimators: int = 2) -> dict[str, object]:
 def _materialize_operation() -> dict[str, object]:
     return {
         "kind": "materialize_rules_engine_predictors",
-        "predictors": list(UK_WAS_ENGINE_PREDICTORS),
+        "predictors": list(UK_WAS_WEALTH_ENGINE_PREDICTORS),
         "consumed_only": True,
     }
 
@@ -583,7 +601,7 @@ def test_household_income_is_the_engine_hbai_income_under_one_name() -> None:
     direct_maps = declared["derive"]["direct_maps"]
     assert direct_maps[UK_HBAI_NET_INCOME_PREDICTOR] == "DVTotinc_bhcR8"
     engine_reads = declared["materialize_rules_engine_predictors"]["predictors"]
-    assert tuple(engine_reads) == UK_WAS_ENGINE_PREDICTORS
+    assert tuple(engine_reads) == UK_WAS_WEALTH_ENGINE_PREDICTORS
     chain_predictors = declared["fit_weighted_qrf_chain"]["predictors"]
     assert tuple(chain_predictors) == UK_WAS_WEALTH_PREDICTORS
     module._assert_chain_declaration(stage)
@@ -1091,7 +1109,7 @@ def test_chain_declaration_drift_is_refused() -> None:
     materialize = _materialize_operation()
     materialize["predictors"] = [
         "household_net_income",
-        *UK_WAS_ENGINE_PREDICTORS[1:],
+        *UK_WAS_WEALTH_ENGINE_PREDICTORS[1:],
     ]
     with pytest.raises(ValueError, match="engine predictors drifted"):
         module._assert_chain_declaration(stage_with(materialize, _chain_operation()))
@@ -2417,3 +2435,325 @@ def test_a_declared_stage_on_a_frame_without_areas_refuses_before_drawing(
     )
     with pytest.raises(ValueError, match="constituency_code"):
         transform(_frame())
+
+
+def _parts_frame(capital_shift: float = 0.0) -> object:
+    """The test frame with the engine's capital-income parts and HBAI
+    equivalence scale. Household 1 holds interest, household 2 dividends and
+    other investment income; each person's parts sum to their capital_income
+    unless ``capital_shift`` moves the second person's."""
+
+    frame = _frame()
+    person = frame.table("person").copy()
+    parts = {
+        "savings_interest_income": [0.5, 2.0, 0.0, 0.0],
+        "tax_free_savings_income": [0.5, 0.0, 0.0, 0.0],
+        "dividend_income": [0.0, 0.0, 2.5, 0.0],
+        "individual_savings_account_dividend_income": [0.0, 0.0, 1.0, 0.0],
+        "other_investment_income": [0.0, 0.0, 0.5, 0.0],
+    }
+    for variable, values in parts.items():
+        person[variable] = values
+    person["capital_income"] = person["capital_income"] + [0.0, capital_shift, 0, 0]
+    household = frame.table("household").copy()
+    household[UK_WAS_DECILE_EQUIVALISATION_VARIABLE] = [1.5, 1.2]
+    return uk_national_frame(
+        person=person,
+        benunit=frame.table("benunit"),
+        household=household,
+        time_period="2023",
+        household_weights=frame.weights_for("household").values,
+    )
+
+
+def _deflation(interest: float = 4.0, other: float = 1.25) -> RecipientDeflation:
+    return RecipientDeflation(
+        plan="was_wealth",
+        column="capital_income",
+        total="capital_income",
+        parts=(
+            RecipientDeflationPart(
+                name="interest",
+                variables=("savings_interest_income", "tax_free_savings_income"),
+                factor=interest,
+                lineage={"basis": "engine_parameter"},
+            ),
+            RecipientDeflationPart(
+                name="dividends_and_other",
+                variables=(
+                    "dividend_income",
+                    "individual_savings_account_dividend_income",
+                    "other_investment_income",
+                ),
+                factor=other,
+                lineage={"basis": "engine_variable"},
+            ),
+        ),
+    )
+
+
+def test_the_recipients_capital_income_is_its_parts_each_taken_back() -> None:
+    frame = _parts_frame()
+    predictors, receipt = recipient_predictors_with_receipt(
+        frame, _FakeEngine(), capital_income_deflation=_deflation()
+    )
+    # Household 1's interest of 3 comes back by 4, household 2's dividends and
+    # other investment income of 4 by 1.25.
+    assert predictors["capital_income"].tolist() == pytest.approx([0.75, 3.2])
+    plain, none = recipient_predictors_with_receipt(frame, _FakeEngine())
+    assert none is None
+    assert plain["capital_income"].tolist() == [3.0, 4.0]
+    pd.testing.assert_frame_equal(
+        predictors.drop(columns="capital_income"),
+        plain.drop(columns="capital_income"),
+    )
+    # The receipt records the parts and withholds what two households carry.
+    assert set(receipt["parts"]) == {"interest", "dividends_and_other"}
+    assert receipt["parts"]["interest"]["factor"] == 4.0
+    assert receipt["all"] == {
+        "implied_factor": "<3",
+        "shares": {"interest": "<3", "dividends_and_other": "<3"},
+        "support": "<3",
+    }
+
+
+def test_parts_that_miss_the_engines_capital_income_stop_the_stage() -> None:
+    with pytest.raises(ValueError, match="is not the sum of"):
+        recipient_predictors_with_receipt(
+            _parts_frame(capital_shift=1.0),
+            _FakeEngine(),
+            capital_income_deflation=_deflation(),
+        )
+
+
+def _deflation_receipt(interest, dividends, *, sources=None, weights=None) -> dict:
+    rows = len(interest)
+    zeros = np.zeros(rows)
+    return capital_income_deflation_receipt(
+        _deflation(),
+        {
+            "savings_interest_income": np.asarray(interest, dtype=float),
+            "tax_free_savings_income": zeros,
+            "dividend_income": np.asarray(dividends, dtype=float),
+            "individual_savings_account_dividend_income": zeros,
+            "other_investment_income": zeros,
+        },
+        income=np.arange(rows, dtype=float),
+        equivalisation=np.ones(rows),
+        weights=np.ones(rows) if weights is None else np.asarray(weights, float),
+        sources=np.arange(rows) if sources is None else np.asarray(sources),
+    )
+
+
+def test_the_capital_income_receipt_gives_the_factor_the_parts_come_to() -> None:
+    # Six households live on interest of 4 and six on dividends of 1.25: on
+    # round-8 terms each holds 1.
+    receipt = _deflation_receipt([4.0] * 6 + [0.0] * 6, [0.0] * 6 + [1.25] * 6)
+    assert receipt["all"]["implied_factor"] == pytest.approx(31.5 / 12.0)
+    assert receipt["all"]["shares"] == pytest.approx(
+        {"interest": 24.0 / 31.5, "dividends_and_other": 7.5 / 31.5}
+    )
+    assert receipt["all"]["support"] == "10-29"
+    assert receipt["unit"] == "recipient household"
+    # Twelve households over ten deciles leave one or two in each.
+    deciles = receipt["by_income_decile"]
+    assert set(deciles) == {str(decile) for decile in range(1, 11)}
+    assert {cell["implied_factor"] for cell in deciles.values()} == {"<3"}
+
+
+def test_the_capital_income_receipt_withholds_what_one_or_two_carry() -> None:
+    # Ten households on interest and two on dividends: the factor and either
+    # share would give the two households' dividends back.
+    receipt = _deflation_receipt([4.0] * 10 + [0.0] * 2, [0.0] * 10 + [1.25] * 2)
+    assert receipt["all"]["implied_factor"] == "<3"
+    assert receipt["all"]["shares"] == {
+        "interest": "<3",
+        "dividends_and_other": "<3",
+    }
+    assert receipt["all"]["support"] == "10-29"
+    # A household's clones count once, and a row of zero weight carries nothing.
+    clones = _deflation_receipt(
+        [4.0] * 6,
+        [0.0] * 6,
+        sources=[1, 1, 1, 2, 2, 3],
+        weights=[1.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    )
+    assert clones["all"]["support"] == "<3"
+    assert clones["all"]["implied_factor"] == "<3"
+    # Without capital income there is no factor to give.
+    empty = _deflation_receipt([0.0] * 4, [0.0] * 4)
+    assert empty["all"] == {
+        "implied_factor": None,
+        "shares": {"interest": None, "dividends_and_other": None},
+        "support": 0,
+    }
+
+
+def _capital_draws(capital) -> pd.DataFrame:
+    """Draws whose financial capital is ``capital``, over the three columns."""
+
+    capital = np.asarray(capital, dtype=float)
+    return pd.DataFrame(
+        {
+            "savings": capital / 2.0,
+            "cash_isa": capital / 4.0,
+            "corporate_wealth": capital / 4.0,
+        }
+    )
+
+
+_CAPITAL_FACTORS = {"savings": 2.0, "cash_isa": 2.0, "corporate_wealth": 2.0}
+
+
+def test_the_threshold_receipt_counts_households_each_side_of_the_aging() -> None:
+    # Ten households below the threshold either way, ten above it only as
+    # drawn (half that without the aging) and ten above it both ways.
+    receipt = capital_threshold_receipt(
+        _capital_draws([50.0] * 10 + [150.0] * 10 + [300.0] * 10),
+        factors=_CAPITAL_FACTORS,
+        thresholds={"limit": ("gov.invented.limit", 100.0)},
+        weights=np.full(30, 2.0),
+        sources=np.arange(30),
+    )
+    assert receipt["withheld_for_a_small_group"] is False
+    assert receipt["capital"] == ["savings", "cash_isa", "corporate_wealth"]
+    assert receipt["thresholds"]["limit"] == {
+        "parameter": "gov.invented.limit",
+        "value": 100.0,
+        "above": {"weighted": 40.0, "support": "10-29"},
+        "above_without_aging": {"weighted": 20.0, "support": "10-29"},
+        "crossing": {"weighted": 20.0, "support": "10-29"},
+    }
+
+
+def test_the_threshold_receipt_withholds_what_differences_could_give_back() -> None:
+    # One household sits between two cut points, so the two thresholds'
+    # counts would give it back by difference: every figure but an exact zero
+    # is withheld.
+    receipt = capital_threshold_receipt(
+        _capital_draws([50.0] * 10 + [150.0] * 10 + [300.0] * 10 + [110.0]),
+        factors=_CAPITAL_FACTORS,
+        thresholds={
+            "low": ("gov.invented.low", 100.0),
+            "high": ("gov.invented.high", 120.0),
+            "top": ("gov.invented.top", 1000.0),
+        },
+        weights=np.ones(31),
+        sources=np.arange(31),
+    )
+    assert receipt["withheld_for_a_small_group"] is True
+    weighted = {
+        key: cell[key]["weighted"]
+        for cell in receipt["thresholds"].values()
+        for key in ("above", "above_without_aging", "crossing")
+        if cell[key]["support"] != 0
+    }
+    assert set(weighted.values()) == {"<3"}
+    assert receipt["thresholds"]["low"]["above"]["support"] == "10-29"
+    assert receipt["thresholds"]["top"]["above"] == {"weighted": 0.0, "support": 0}
+    # The clones of two households count as two.
+    receipt = capital_threshold_receipt(
+        _capital_draws([300.0] * 10 + [150.0] * 4),
+        factors=_CAPITAL_FACTORS,
+        thresholds={"limit": ("gov.invented.limit", 100.0)},
+        weights=np.ones(14),
+        sources=np.array([*range(10), 50, 50, 51, 51]),
+    )
+    cell = receipt["thresholds"]["limit"]
+    assert cell["crossing"] == {"weighted": "<3", "support": "<3"}
+    assert cell["above_without_aging"]["weighted"] == "<3"
+    assert cell["above"] == {"weighted": "<3", "support": "10-29"}
+
+
+def test_a_stage_without_a_plan_neither_deflates_nor_counts_thresholds() -> None:
+    assert was_capital_income_deflation(_stage()) is None
+    assert was_capital_threshold_inputs(_stage()) is None
+
+
+def test_the_packaged_stage_deflates_the_engines_parts_and_reads_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import microcosm.build.uk_runtime.was_wealth as module
+
+    indices = install_invented_engine_indices(monkeypatch)
+    stage = load_country_spec("uk").sources.stage_map()["was_wealth"]
+    deflation = was_capital_income_deflation(stage)
+    assert deflation is not None
+    assert sorted(deflation.variables) == sorted(UK_WAS_CAPITAL_INCOME_PARTS)
+    inputs = was_capital_threshold_inputs(stage)
+    assert inputs is not None
+    factors, thresholds = inputs
+    assert set(factors) == {"savings", "cash_isa", "corporate_wealth"}
+    assert set(thresholds) == set(UK_WAS_CAPITAL_THRESHOLDS)
+    for name, path in UK_WAS_CAPITAL_THRESHOLDS.items():
+        assert thresholds[name][0] == path
+        assert thresholds[name][1] == pytest.approx(indices.read(path, 2024))
+    # A plan that deflates other parts than the stage reads is refused.
+    drifted = RecipientDeflation(
+        plan="was_wealth",
+        column="capital_income",
+        total="capital_income",
+        parts=_deflation().parts[:1],
+    )
+    monkeypatch.setattr(module, "resolve_recipient_deflation", lambda plan: drifted)
+    with pytest.raises(ValueError, match="reads capital_income as"):
+        was_capital_income_deflation(stage)
+
+
+def test_a_planned_stage_deflates_its_recipients_and_writes_both_receipts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import microcosm.build.uk_runtime.was_wealth as module
+
+    install_invented_engine_indices(monkeypatch)
+    seen: dict[str, pd.DataFrame] = {}
+
+    def fake_impute(donor, predictors, *args, **kwargs):
+        seen["predictors"] = predictors.copy()
+        return module.UKWASWealthImputationResult(
+            draws=donor.loc[:, _DRAW_COLUMNS].reset_index(drop=True),
+            fit_weight_records=(),
+        )
+
+    monkeypatch.setattr(module, "impute_was_wealth", fake_impute)
+    stage = SourceStageSpec.from_mapping(
+        {
+            "stage": "was_wealth",
+            "survey": "test",
+            "source": "test",
+            "grain": "household",
+            "artifacts": [],
+            "operations": [
+                {
+                    "kind": "age_donor_columns",
+                    "spec": "donor_aging.json",
+                    "plan": "was_wealth",
+                },
+                _materialize_operation(),
+                _chain_operation(),
+            ],
+            "outputs": list(UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS),
+            "nonnegative_outputs": [
+                name
+                for name in UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS
+                if name != "net_financial_wealth"
+            ],
+        }
+    )
+    transform = UKWASWealthStageTransform(
+        stage=stage, engine=_FakeEngine(), donor=_raw_was()
+    )
+    transform(_parts_frame())
+    deflation = resolve_recipient_deflation(
+        "was_wealth", indices=invented_engine_indices()
+    )
+    factor = {part.name: part.factor for part in deflation.parts}
+    assert seen["predictors"]["capital_income"].tolist() == pytest.approx(
+        [3.0 / factor["interest"], 4.0 / factor["dividends_and_other"]]
+    )
+    evidence = transform.checkpoint_metadata()["evidence"]
+    assert evidence["donor_aging"] is not None
+    assert evidence["capital_income_deflation"]["all"]["support"] == "<3"
+    thresholds = evidence["capital_thresholds"]
+    assert set(thresholds["thresholds"]) == set(UK_WAS_CAPITAL_THRESHOLDS)
+    assert thresholds["unit"] == "recipient household"

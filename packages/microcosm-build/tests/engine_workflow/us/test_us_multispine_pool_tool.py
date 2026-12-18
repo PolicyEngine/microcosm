@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -423,7 +423,14 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # changes.
             # microcosm#2133's export input-mass receipt register joins the
             # package's declared resources, which moves it again.
-            "spec_sha256": 'a107d577122a2732684b7d31f4f47c6f085975b8b79ac0a1496a5dcf198d4ded',
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            # Taking the national gates' thresholds from us/gates.json alone
+            # (microcosm#1585 item 11) moves it again through the seed protocol.
+            # microcosm#2040's regularised sign gate moves it again.
+            "spec_sha256": 'ff998659fa6516533192940816388885a9488b475b56b6891166437ce080079c',
         },
     }
 
@@ -963,7 +970,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
 
     current = identity()
     pool_code = current["pool_code"]
-    assert current["materializer_version"] == 14
+    assert current["materializer_version"] == 15
     assert current["stacked_authority"]["version"] == 12
     assert current["geography_assignment"] == (
         pool_tool._stacked_geography_assignment_contract()
@@ -1191,7 +1198,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
         )
     )
 
-    assert current["materializer_version"] == stale_qrf["materializer_version"] == 14
+    assert current["materializer_version"] == stale_qrf["materializer_version"] == 15
     assert stale_qrf["pool_code"]["primary_qrf_checkpoint_schema_version"] == 5
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
@@ -1293,7 +1300,7 @@ def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 9
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,
@@ -1304,7 +1311,9 @@ def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
     assert "unsupported binding" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
+@pytest.mark.parametrize(
+    "legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+)
 def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1358,7 +1367,7 @@ def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
             )
         )
 
-    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 14
+    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 15
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
             checkpoint_root,
