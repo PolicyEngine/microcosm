@@ -432,7 +432,9 @@ district measures left the deferred register (microcosm#1731), 31,630 and
 $100,000 up (microcosm#1731), 34,204 and 6,353; and with the returns with
 itemized deductions (microcosm#1731), 34,685 and 6,405; and with the SNAP
 persons rows of microcosm#1850 (see "The invariant check at the end of
-the compile"), 34,737 and 6,457. The district file
+the compile"), 34,737 and 6,457; and since the re-pin to Chronicle
+`b3e7b412` (microcosm#2147), with the tax-exempt interest pair and the age 0
+population row, 34,738 and 6,458. The district file
 of tax year 2023 is on the 118th Congress's plan,
 and the compile binds 60 of its measures (no EITC amount; 49 before
 microcosm#1731, and 59 before the returns with itemized deductions).
@@ -674,6 +676,8 @@ keeps no nesting receipts, so a national build has the metadata only.
 | `ordinary_dividends_returns` | Table 1.4 | 1.0069 | 0.9951 | 0.9932 | 0.9914 |
 | `qualified_dividends_amount` | Table 1.4 | 1.0168 | 0.9876 | 0.9835 | 0.9860 |
 | `qualified_dividends_returns` | Table 1.4 | 1.0089 | 0.9959 | 0.9912 | 0.9923 |
+| `tax_exempt_interest_amount` | Table 1.4 | 1.0251 | 0.9914 | 0.9755 | 0.9956 |
+| `tax_exempt_interest_returns` | Table 1.4 | 1.0222 | 0.9919 | 0.9783 | 0.9949 |
 | `charitable_amount` | Table 2.1 | 1.0050 | 0.9937 | 0.9950 | 0.9966 |
 | `charitable_returns` | Table 2.1 | 1.0161 | 0.9931 | 0.9842 | 0.9988 |
 | `limited_state_local_taxes_amount` | Table 2.1 | 1.0035 | 1.0079 | 0.9966 | 0.9990 |
@@ -683,8 +687,8 @@ keeps no nesting receipts, so a national build has the metadata only.
 
 The factor is on the published values of one tax year: the control's value
 over the Historic Table 2 US total, both of tax year 2023. So the fifth
-column is one over the factor, and each factor is within 2% of 1 (0.9955 to
-1.0189). On the feed of tax year 2022 the state rows were of tax year 2022,
+column is one over the factor, and each factor is within 2.6% of 1 (0.9955 to
+1.0251). On the feed of tax year 2022 the state rows were of tax year 2022,
 so the factor also held the change between the two tax years (0.959 to
 1.156). At the move to tax year 2023, a paired state row moved at the build
 year by its state's change from tax year 2022 to 2023, over the change of the
@@ -703,7 +707,7 @@ estate taxes claims) to 1.092 (Tennessee's).
   Table 2.1 counts itemized returns, and both rows carry the itemizer mask
   (see "Three Schedule A items under Table 2.1" below);
 - in one tax year the two tables agree within 2.7% for every pair in tax
-  year 2022, and within 1.9% in tax year 2023. The rows of tax year 2023 are
+  year 2022, and within 2.5% in tax year 2023. The rows of tax year 2023 are
   all in the pinned feed. Of tax year 2022, twelve pairs came from the feed
   before the move (Historic Table 2, and Tables 1.1 and 1.4). The two
   Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle pins it
@@ -716,17 +720,27 @@ estate taxes claims) to 1.092 (Tennessee's).
   in tax year 2022 and within 1.7% in tax year 2023. Their Table 1.4 rows
   of both years are in the pinned feed (the IRS files `22in14ar.xls` and
   `23in14ar.xls`); the Historic Table 2 US rows of tax year 2022 come from
-  the feed of the re-pin to `e24e290e`.
+  the feed of the re-pin to `e24e290e`. The tax-exempt interest pair of the
+  re-pin to Chronicle `b3e7b412` (microcosm#2147) agrees within 0.9% in tax
+  year 2022 and within 2.5% in tax year 2023, from the same files and feeds.
 
-**On the pinned feed** (Chronicle `00151520`, tax year 2023): 1,275 state
-rows take a factor (25 quantities, 51 states); the 25 Historic Table 2 US
-rows of the pairs and the second copy of the US return count stop binding;
-408 state AGI band rows follow; and 7,293 district-file rows of 17 measures
-nest in the state rows after them (429 of each measure). The compile holds
-27,340 targets and `national_state` 6,353, as on `e24e290e`: the 7 Table
-1.4 rows of the re-pin bind in place of 5 Historic Table 2 US rows and the
-2 Table 4.3 rows of taxable interest. Since the SNAP persons rows of
-microcosm#1850 it holds 27,392 and 6,405, and with the rows of
+**On the pinned feed** (Chronicle `b3e7b412`, tax year 2023): the
+tax-exempt interest pair of microcosm#2147 joins the pass. Its 102 state
+rows take a factor (1,734 all-returns state rows of 34 quantities take one,
+1,632 of 32 before); its 2 Historic Table 2 US rows stop binding beside the
+2 Table 1.4 rows; and its 858 district rows nest in the state rows after
+them. With the age 0 population row of chronicle#464, a new national
+target, the compile holds 34,738 targets and `national_state` 6,458.
+
+**On the feed of the re-pin to `00151520`** (tax year 2023): 1,275 state
+rows took a factor (25 quantities, 51 states); the 25 Historic Table 2 US
+rows of the pairs and the second copy of the US return count stopped
+binding; 408 state AGI band rows followed; and 7,293 district-file rows of
+17 measures nested in the state rows after them (429 of each measure). The
+compile held 27,340 targets and `national_state` 6,353, as on `e24e290e`:
+the 7 Table 1.4 rows of the re-pin bound in place of 5 Historic Table 2 US
+rows and the 2 Table 4.3 rows of taxable interest. Since the SNAP persons
+rows of microcosm#1850 it held 27,392 and 6,405, and with the rows of
 microcosm#1731 on the district feed 34,737 and 6,457.
 
 **On the feed of the re-pin to `e24e290e`** (tax year 2023): 1,020 state
@@ -1625,7 +1639,7 @@ name the pinned files, and they skip in CI:
   (`test_us_target_nesting_county.py`);
 - the coverage of the pinned feed's compiled registry
   (`test_us_cross_grain_coverage.py`);
-- the thirty-two pairs of the national-to-state pass on the pinned feed, with
+- the thirty-four pairs of the national-to-state pass on the pinned feed, with
   their factors (`test_us_national_soi_nesting.py`);
 - the counts and the versions of the compiled registry and of each target set
   (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,

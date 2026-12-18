@@ -6018,6 +6018,30 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "anchor_facts_from_build_config": {
+       "type": "boolean"
+      },
+      "kind": {
+       "const": "age_donor_columns"
+      },
+      "spec": {
+       "type": "string"
+      },
+      "to_year_from_build_config": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "anchor_facts_from_build_config",
+      "kind",
+      "spec",
+      "to_year_from_build_config"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
       "artifact": {
        "type": "string"
       },

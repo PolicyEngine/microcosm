@@ -204,26 +204,37 @@ PINNED_REGISTERS = {
 #: the rows of SOI's income tax after credits under each flag set (A06500 and
 #: N06500) bind Form 1040 line 22 in place of ``income_tax``, which changes
 #: their metadata and hierarchy. All four compiles keep their counts.
+#: Measured again for microcosm#1248 (16 December 2026): aging model 1.3.0
+#: ages the four TY2023 Table 1.4 partnership and S corporation rows on CBO
+#: net business income (ruling R6), and its version stamps the metadata of
+#: every aged row. The two aged compiles move; the two unaged ones keep their
+#: bytes. All four keep their counts.
+#: Measured again for the re-pin to Chronicle b3e7b412 (microcosm#2147; 34,736
+#: and 34,866 before): tax-exempt interest takes the level of its Table 1.4
+#: rows, so its 2 Historic Table 2 US rows stop binding beside the 2 Table 1.4
+#: rows, and its 102 state rows and 858 district rows move by the pair's
+#: factor; the age 0 population row joins. One target more under each flag
+#: set.
 PINNED_COMPILES = {
     "unaged": (
-        34_736,
-        "e12119017d20",
-        "56bcc3d2a8d88b033b5b30bf4e57ad43ca3a9ba62df808a58e5d5abd02208188",
+        34_737,
+        "6e8028c39fbc",
+        "d82c5a79b33ce40d2cd1ac1671a073f23eee4d6ffd875ccae7cdd21064a6ddd3",
     ),
     "aged": (
-        34_736,
-        "224b8bf73a59",
-        "3d86383a4a4fa1ed98bab691b2867a2437e0155b5f03a06175f58db2f02bd5ba",
+        34_737,
+        "53b06a6265a0",
+        "6e32c5b0942089e6b7fd73229254464ad5f55012b188b61805bb1481f8002a38",
     ),
     "unaged_student_loans": (
-        34_866,
-        "f0e6f1afad7b",
-        "674eb0794f814ab18e3593b4f140b15ed696cd1272052f3725e518cf8f532f36",
+        34_867,
+        "d90cbd748b4a",
+        "db3c8da1c83b8556bb8c89966bc42876f00c5337f4c196e1cf502d36b305c614",
     ),
     "aged_student_loans": (
-        34_866,
-        "360838674bfa",
-        "6e68e0d91e1d539730090f389dad0d413dbe7030e61d5da21e0315682e9884e5",
+        34_867,
+        "8d620b4dcf81",
+        "deed8dacd8e88f0c2d2e04cc851c45ef7e78da0bcf24b994e19837e349e0b19b",
     ),
 }
 COMPILE_FLAGS = {

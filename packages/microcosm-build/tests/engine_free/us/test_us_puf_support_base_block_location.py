@@ -299,7 +299,6 @@ def test_legacy_rule_refuses_location_seed_and_clones(
     (
         (("--without-block-ladder",), "contradictory"),
         (("--assign-congressional-districts",), "replaces the SOI return-count"),
-        (("--ledger-facts", "facts.jsonl"), "replaces the SOI return-count"),
         (("--congressional-district-seed", "4"), "--location-seed"),
         (("--geography-ladder-seed", "4"), "--location-seed"),
         (("--location-seed", "-1"), "non-negative"),
@@ -309,6 +308,18 @@ def test_block_v1_refuses_legacy_location_inputs(
     builder, tmp_path: Path, capsys, extra: tuple[str, ...], message: str
 ) -> None:
     assert message in _parse_error(builder, _block_v1_argv(tmp_path, *extra), capsys)
+
+
+def test_block_v1_keeps_the_feed_that_ages_the_puf_donor(
+    builder, tmp_path: Path
+) -> None:
+    # The feed no longer serves only the district draw: under both rules the
+    # base ages the PUF donor from it (microcosm#1248).
+    feed = tmp_path / "facts.jsonl"
+    args = builder._parse_args(_block_v1_argv(tmp_path, "--ledger-facts", str(feed)))
+    assert args.ledger_facts == feed
+    assert not args.assign_congressional_districts
+    assert "--ledger-facts" in builder._stage_cli_args(args, "all")
 
 
 def test_block_v1_requires_ladder_crosswalk_and_asec_sources(
