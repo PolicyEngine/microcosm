@@ -366,6 +366,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
+    # This geography fixture has no pension columns.
     monkeypatch.setattr(module, "_require_local_pensions", lambda *_: None)
     # Nor does it record the staging's engine, which materialize refuses
     # (microcosm#1661); the release-tool tests cover that refusal.

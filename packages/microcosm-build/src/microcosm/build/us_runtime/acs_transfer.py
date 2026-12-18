@@ -536,7 +536,9 @@ def acs_transfer_execution_contract_identity(
             },
         },
     }
-    if _FEDERAL_PENSION in requested_targets:
+    # A public pension request always draws the federal companion, even when
+    # the caller names only the parent. The empty default plan stays unchanged.
+    if requested_targets & {_PUBLIC_PENSION, _FEDERAL_PENSION}:
         policies = payload["structural_target_policies"]
         assert isinstance(policies, dict)
         policies[_FEDERAL_PENSION] = {
@@ -770,6 +772,7 @@ class AcsTransferTargetCheckpoint:
     exported_targets: tuple[str, ...]
     raw_draw: np.ndarray
     pattern_steps: tuple[AcsTransferBankPatternStep, ...]
+    federal_pension_policy: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         raw_draw = np.asarray(self.raw_draw)
@@ -799,6 +802,7 @@ class AcsTransferTargetBank(Protocol):
         exported_targets: tuple[str, ...],
         recipient_rows: int,
         expected_states: Mapping[str, QRFChainState],
+        federal_pension_policy: Mapping[str, object] | None = None,
     ) -> AcsTransferTargetCheckpoint | None:
         """Load one valid target or return ``None`` so it is rebuilt."""
 
@@ -1792,7 +1796,8 @@ def _finalize_pregnancy_structural_receipt(
 def normalize_acs_pension_donor(donor: Frame) -> Frame:
     """Supply the synthetic subset only on frames without ASEC source codes."""
 
-    person = donor.table("person")
+    person_entity = donor.schema.person_entity
+    person = donor.table(person_entity)
     if _PUBLIC_PENSION not in person or _FEDERAL_PENSION in person:
         return donor
     if any(column in person for column in ASEC_PENSION_CODE_COLUMNS):
@@ -1801,7 +1806,7 @@ def normalize_acs_pension_donor(donor: Frame) -> Frame:
             "Rebuild the donor with the federal pension subset."
         )
     federal = np.where(person[_PUBLIC_PENSION].isna(), np.nan, 0.0)
-    return donor.with_columns("person", taxable_federal_pension_income=federal)
+    return donor.with_columns(person_entity, taxable_federal_pension_income=federal)
 
 
 @fragmentation_warnings_silenced()
@@ -2154,6 +2159,8 @@ def transfer_acs_inputs(
                 extensions=family_extensions,
             )
         else:
+            policies = resolved_execution_contract["structural_target_policies"]
+            assert isinstance(policies, dict)
             fitted = _fit_family_patterns_banked(
                 fit_donor,
                 recipient,
@@ -2164,6 +2171,11 @@ def transfer_acs_inputs(
                 seed=seed,
                 n_estimators=n_estimators,
                 target_bank=target_bank,
+                federal_pension_policy=(
+                    policies[_FEDERAL_PENSION]
+                    if targets == (_FEDERAL_PENSION,)
+                    else None
+                ),
                 target_indexes={
                     model_target: bank_target_indexes[(entity, family, model_target)]
                     for model_target in _model_target_names(targets)
@@ -3130,6 +3142,7 @@ def _fit_family_patterns_banked(
     seed: int,
     n_estimators: int,
     target_bank: AcsTransferTargetBank,
+    federal_pension_policy: Mapping[str, object] | None,
     target_indexes: Mapping[str, int],
     total_targets: int,
     regime_evidence_targets: tuple[str, ...],
@@ -3300,6 +3313,7 @@ def _fit_family_patterns_banked(
             exported_targets=exported_targets,
             recipient_rows=n_recipient,
             expected_states=expected_states,
+            federal_pension_policy=federal_pension_policy,
         )
         if checkpoint is None:
             raw_draw = np.full(n_recipient, np.nan, dtype=np.float64)
@@ -3351,8 +3365,14 @@ def _fit_family_patterns_banked(
                 exported_targets=exported_targets,
                 raw_draw=raw_draw,
                 pattern_steps=tuple(steps),
+                federal_pension_policy=federal_pension_policy,
             )
             target_bank.write_target(checkpoint)
+        elif checkpoint.federal_pension_policy != federal_pension_policy:
+            raise ValueError(
+                "ACS transfer bank returned an incompatible federal pension share "
+                "policy. Rebuild the federal pension checkpoint."
+            )
 
         _validate_banked_target_checkpoint(
             checkpoint,
@@ -4293,6 +4313,13 @@ def _split_large_target_families(
             # complete cases, chain predictors, batch names and seeds identical.
             name = f"{family}__batch_{len(batches) + 1}" if batches else family
             bounded.append((entity, name, (_FEDERAL_PENSION,)))
+    seen: set[tuple[str, str]] = set()
+    for entity, name, _ in bounded:
+        if (entity, name) in seen:
+            raise ValueError(
+                f"Duplicate ACS transfer batch name {name!r} on entity {entity!r}."
+            )
+        seen.add((entity, name))
     return bounded
 
 
@@ -4522,8 +4549,7 @@ def _positive_public_donors(table: pd.DataFrame) -> np.ndarray:
     )
     public = _as_float_array(table[_PUBLIC_PENSION])
     federal = _as_float_array(table[_FEDERAL_PENSION])
-    observed = ~(np.isnan(public) & np.isnan(federal))
-    validate_federal_pension(public[observed], federal[observed])
+    validate_federal_pension(public, federal, allow_absent_pairs=True)
     return public > 0
 
 

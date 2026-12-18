@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -3924,6 +3925,57 @@ def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
         transfer((public, federal))
 
 
+def test_acs_federal_share_bank_rebuilds_missing_or_changed_policy(
+    tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    recipient = _with_columns(_recipient_frame(), "person", {public: 800.0})
+
+    def transfer(bank):
+        return transfer_acs_inputs(
+            recipient,
+            donor,
+            target_families={"person": {"pensions": (public,)}},
+            n_estimators=1,
+            target_bank=bank,
+        )
+
+    bank = _bank_store(tmp_path)
+    write = bank.write_target
+    entries = []
+
+    def capture(checkpoint):
+        entries.append(checkpoint)
+        write(checkpoint)
+
+    monkeypatch.setattr(bank, "write_target", capture)
+    cold = transfer(bank)
+    (entry,) = entries
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=(public, federal)
+    )
+    policy = contract["structural_target_policies"][federal]
+    assert entry.federal_pension_policy == policy
+    warm = _bank_store(tmp_path)
+    _assert_transfer_results_exact(transfer(warm), cold)
+    assert warm.receipt()["targets"]["1"]["source"] == "checkpoint"
+
+    # Re-serialize so the metadata digest is valid even for the stale policy.
+    for stale in (None, {**policy, "zero_public_recipient": "draw"}):
+        write(replace(entry, federal_pension_policy=stale))
+        rebuilt_bank = _bank_store(tmp_path)
+        _assert_transfer_results_exact(transfer(rebuilt_bank), cold)
+        record = rebuilt_bank.receipt()["targets"]["1"]
+        assert record["source"] == "rebuilt"
+        assert record["load_status"] == "invalid_rebuild"
+        assert "federal pension share policy" in (
+            record["invalid_checkpoint"]["message"]
+        )
+
+
 @pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
 def test_acs_federal_share_skips_zero_public_patterns(
     banked, tmp_path, monkeypatch
@@ -4028,6 +4080,18 @@ def test_acs_federal_share_refuses_partial_donor_pairs() -> None:
             )
 
 
+def test_acs_federal_share_reports_original_donor_row() -> None:
+    donor = pd.DataFrame(
+        {
+            "taxable_public_pension_income": [np.nan, 100.0],
+            "taxable_federal_pension_income": [np.nan, 101.0],
+        },
+        index=[101, 102],
+    )
+    with pytest.raises(ValueError, match=r"row\(s\): \[1\]"):
+        acs_transfer_module._positive_public_donors(donor)
+
+
 def test_acs_pension_source_codes_require_rebuilt_donor() -> None:
     public = "taxable_public_pension_income"
     for code_column in ("PEN_SC1", "PEN_SC2"):
@@ -4053,14 +4117,34 @@ def test_acs_federal_share_requires_same_family_before_fit(monkeypatch) -> None:
         )
 
 
-def test_acs_contract_binds_federal_share_only_when_requested() -> None:
+def test_acs_federal_batch_rejects_custom_family_name_collision() -> None:
+    public = "taxable_public_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0})
+    with pytest.raises(
+        ValueError, match="Duplicate ACS transfer batch name 'pensions__batch_2'"
+    ):
+        transfer_acs_inputs(
+            _recipient_frame(),
+            donor,
+            target_families={
+                "person": {
+                    "pensions": (public,),
+                    "pensions__batch_2": ("qualified_dividend_income",),
+                }
+            },
+        )
+
+
+def test_acs_contract_binds_federal_share_only_when_requested(monkeypatch) -> None:
     public = "taxable_public_pension_income"
     federal = "taxable_federal_pension_income"
     identity = acs_transfer_module.acs_transfer_execution_contract_identity
-    baseline = identity(targets=(public,))
-    assert baseline == identity()
+    baseline = identity(targets=("qualified_dividend_income",))
     assert federal not in baseline["structural_target_policies"]
-    requested = identity(targets=(public, federal))
+    requested = identity(targets=(public,))
+    assert requested == identity(targets=(public, federal))
+    assert requested == identity(targets=(federal,))
+    assert federal not in identity()["structural_target_policies"]
     assert requested["sha256"] != baseline["sha256"]
     assert requested["structural_target_policies"][federal] == {
         "parent": public,
@@ -4070,6 +4154,16 @@ def test_acs_contract_binds_federal_share_only_when_requested() -> None:
         "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
         "invalid_pairs": "refuse",
     }
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        execution_contract=requested,
+    )
+    np.testing.assert_array_equal(result.frame.person[federal], np.full(6, 200.0))
 
 
 def test_acs_federal_share_refuses_out_of_bounds_recipient(monkeypatch) -> None:

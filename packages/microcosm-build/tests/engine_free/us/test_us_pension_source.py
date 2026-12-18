@@ -760,12 +760,14 @@ def test_reentry_with_another_public_source_requires_slot_dollars() -> None:
             "tax_exempt_private_pension_income": [0.0],
         }
     )
-    with pytest.raises(ValueError, match="mixed federal"):
-        derive_us_cps_carried_inputs(_minimal_us_frame(legacy))
+    empty = legacy.assign(PEN_VAL1=np.nan, PEN_VAL2=np.nan)
+    for frame in (legacy, empty):
+        with pytest.raises(ValueError, match="PEN_VAL1/PEN_VAL2 or pension_source"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(frame))
 
     measured = legacy.assign(PEN_VAL1=400.0, PEN_VAL2=600.0)
     sidecar = measured.assign(PH_SEQ=1, P_SEQ=1, A_LINENO=1, PNSN_VAL=1000.0)
-    for frame, source in ((measured, None), (legacy, sidecar)):
+    for frame, source in ((measured, None), (legacy, sidecar), (empty, sidecar)):
         result = derive_us_cps_carried_inputs(
             _minimal_us_frame(frame), pension_source=source
         ).table("person")

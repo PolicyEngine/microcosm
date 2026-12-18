@@ -10915,6 +10915,7 @@ def _write_calibrated(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This block location fixture has no pension columns.
         "_require_local_pensions",
         "_require_acs_self_employment_identity",
     ):

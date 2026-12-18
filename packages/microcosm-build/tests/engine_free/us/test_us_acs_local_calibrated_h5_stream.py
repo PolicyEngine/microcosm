@@ -59,6 +59,8 @@ class _MaritalStatus(enum.Enum):
 _INPUTS = {
     "age": (0, int),
     "employment_income": (0.0, float),
+    "taxable_public_pension_income": (0.0, float),
+    "taxable_federal_pension_income": (0.0, float),
     "rental_income": (0.0, float),
     "own_children_in_household": (0, int),
     "has_marketplace_health_coverage": (False, bool),
@@ -105,6 +107,8 @@ def _staging_frame(
     acs_household = household_ids % 3 != 0
     acs_person = np.repeat(acs_household, members)
     spine = np.where(acs_person, "acs_2024_1yr", "asec_puf")
+    # The first person in household 2 survives the development sample.
+    pensioner = np.arange(persons) == members[0]
 
     def with_nulls(values, rate):
         values = np.asarray(values, dtype=np.float64).copy()
@@ -128,6 +132,8 @@ def _staging_frame(
         "person_spine": pd.array(spine, dtype=_STRINGS),
         "age": generator.integers(0, 90, persons),
         "employment_income": generator.normal(30_000, 9_000, persons),
+        "taxable_public_pension_income": np.where(pensioner, 800.0, 0.0),
+        "taxable_federal_pension_income": np.where(pensioner, 200.0, 0.0),
         "rental_income": with_nulls(generator.normal(500, 100, persons), 0.4),
         "own_children_in_household": with_nulls(generator.integers(0, 3, persons), 0.3),
         "has_marketplace_health_coverage": nullable_flags(0.5),
@@ -311,7 +317,6 @@ def _install_stand_ins(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
-        "_require_local_pensions",
         "_require_local_hours",
         "_require_acs_self_employment_identity",
     ):
@@ -369,12 +374,26 @@ def _run_inputs(
         period=module.PERIOD,
         artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     )
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     (tmp_path / "staging.summary.json").write_text(
         json.dumps(
             {
                 "reviewed_limitations": [],
                 "reviewed_engine_input_nulls": _register(frame, registered),
-                "orchestration": {"max_households": None},
+                "transfer_coverage": {"registered_inputs": pensions},
+                "orchestration": {
+                    "max_households": None,
+                    "provenance": {
+                        "imputed_inputs": [
+                            {
+                                "entity": "person",
+                                "column": column,
+                                "unmodeled_recipient_rows": 0,
+                            }
+                            for column in pensions
+                        ]
+                    },
+                },
             }
         )
     )
@@ -513,6 +532,10 @@ def test_streamed_calibrated_h5_decodes_as_the_whole_frame_write(
         pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference,
     ):
         assert sorted(streamed.keys()) == sorted(reference.keys())
+        person = read_frame_table(streamed, "person")
+        pensioner = person.loc[person["person_household_id"] == 2].iloc[0]
+        assert pensioner["taxable_public_pension_income"] == 800.0
+        assert pensioner["taxable_federal_pension_income"] == 200.0
         for entity in (
             "person",
             "household",

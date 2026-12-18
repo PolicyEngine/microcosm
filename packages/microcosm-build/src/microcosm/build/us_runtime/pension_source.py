@@ -607,7 +607,9 @@ def _validated_pension_codes(
     return raw.astype(np.int64)
 
 
-def validate_federal_pension(public: np.ndarray, federal: np.ndarray) -> None:
+def validate_federal_pension(
+    public: np.ndarray, federal: np.ndarray, *, allow_absent_pairs: bool = False
+) -> None:
     """Refuse inconsistent pension pairs at producer boundaries."""
     valid = (
         np.isfinite(public)
@@ -615,6 +617,9 @@ def validate_federal_pension(public: np.ndarray, federal: np.ndarray) -> None:
         & (federal >= 0)
         & (federal <= public)
     )
+    if allow_absent_pairs:
+        # Keep donor positions intact for the error below.
+        valid |= np.isnan(public) & np.isnan(federal)
     if not valid.all():
         rows = np.flatnonzero(~valid)[:5].tolist()
         raise ValueError(
@@ -672,18 +677,18 @@ def asec_federal_pension_from_public(
 
     # Only a second public source can make the federal share ambiguous.
     # A checkpoint can retain its leaves and codes without the raw total.
-    if _VAL1 in person and _VAL2 in person:
-        slots = person.loc[mixed]
-    else:
-        mixed &= public > 0
-        if not mixed.any():
-            return federal
+    rows = person.loc[mixed]
+    slots = rows.reindex(columns=[_VAL1, _VAL2])
+    needs_source = slots.isna().all(axis=1).to_numpy() & (public[mixed] > 0)
+    if needs_source.any():
         if pension_source is None or pension_source.empty:
             raise ValueError(
                 "ASEC pension split requires PEN_VAL1/PEN_VAL2 or pension_source "
                 "for mixed federal and other public pensions."
             )
-        slots = fill_asec_pension_source(person.loc[mixed], pension_source)
+        filled = fill_asec_pension_source(rows.loc[needs_source], pension_source)
+        slots = slots.astype(object)
+        slots.loc[needs_source] = filled[[_VAL1, _VAL2]].to_numpy()
     val1, val2 = _pension_slot_amounts(slots, public[mixed], mixed_public=True)
     federal[mixed] = np.where(sc1[mixed] == 3, val1, val2) * taxable_fraction
     return federal
