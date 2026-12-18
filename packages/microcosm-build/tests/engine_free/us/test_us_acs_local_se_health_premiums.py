@@ -259,6 +259,12 @@ def test_the_seam_attributes_after_the_transfer_and_before_pooling(
     attributed = object()
     pooled = object()
     base = SimpleNamespace(table=lambda entity: pd.DataFrame())
+    # microcosm#2173's pension step reads the donor's person table first.
+    # This test checks the order of the later steps, so the step passes
+    # the base through.
+    monkeypatch.setattr(
+        acs_multispine, "normalize_acs_pension_donor", lambda frame: frame
+    )
 
     monkeypatch.setattr(
         acs_multispine,
