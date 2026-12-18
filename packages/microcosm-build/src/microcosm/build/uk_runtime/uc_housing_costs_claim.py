@@ -81,7 +81,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     source_household_ids,
     support_band,
 )
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import Frame, MassChangeRecord, copy_for_pandas_writes
 
 __all__ = [
     "UC_HOUSING_COSTS_CLAIM_OUTPUTS",
@@ -213,9 +213,9 @@ def assign_uc_housing_costs_claim(
     """
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = frame.table("person")
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
+    household = frame.table("household")
     if UC_HOUSING_COSTS_CLAIM in benunit.columns:
         raise ValueError(
             f"{UC_HOUSING_COSTS_CLAIM!r} is already stored: this stage is its only writer."
