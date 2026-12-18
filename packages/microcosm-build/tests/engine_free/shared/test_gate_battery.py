@@ -2079,6 +2079,27 @@ class TestReducedBuilds:
             is None
         )
 
+    def test_a_run_says_which_entries_failures_it_lets_through(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("t_small_states", size_dependent=_SIZE_DEPENDENT),
+                _entry("t_enforced", gate="fit"),
+            ]
+        )
+
+        reduced = self._run(
+            manifest, tmp_path, "reduced.json", registry={}, reduced_build=_SAMPLE
+        )
+        full = self._run(manifest, tmp_path, "full.json", registry={})
+
+        # Before any outcome: a tool asks it for what it writes beside an
+        # entry's own failures.
+        assert reduced.size_dependence("t_small_states").to_payload() == _SIZE_DEPENDENT
+        assert reduced.size_dependence("t_enforced") is None
+        assert full.size_dependence("t_small_states") is None
+        with pytest.raises(KeyError, match="t_missing"):
+            reduced.size_dependence("t_missing")
+
     def test_only_measured_failures_of_size_dependent_entries_are_let_through(self):
         manifest = _manifest(
             [

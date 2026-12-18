@@ -435,6 +435,14 @@ def test_a_reduced_build_records_a_size_dependent_failure_and_goes_on(
     assert blocked.value.blocking_gate_ids == ("t_first",)
 
 
+def test_a_build_says_which_entries_failures_it_lets_through(tmp_path) -> None:
+    reduced = _reduced(tmp_path)
+    assert reduced.size_dependence("t_first").to_payload() == _SIZE_DEPENDENT
+    assert reduced.size_dependence("t_second") is None
+    full = _reduced(tmp_path / "full", reduced_build=None)
+    assert full.size_dependence("t_first") is None
+
+
 def test_a_reduced_build_still_stops_on_another_entrys_failure(tmp_path) -> None:
     battery = _reduced(tmp_path)
     battery.gate(["a_first", "a_second"], _frame())

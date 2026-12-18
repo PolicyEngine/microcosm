@@ -657,7 +657,6 @@ def test_main_loads_the_export_reference_record_before_any_compute(builder) -> N
         "reference": "export_mass_reference",
         "reviewed_exclusions": "export_mass_receipts",
         "terminal_gate_failures": "terminal_gate_failures",
-        "sample_checks": "sample_checks",
     }
 
 
@@ -961,7 +960,12 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
     battery_gates = _national_battery_gates(
         [*later_statements, *(node for name in reached for node in definitions[name])]
     )
-    assert "_release_gate_failures" in battery_gates
+    assert {
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    } <= battery_gates
     reached |= _tool_definitions_reached(
         definitions, battery_gates & definitions.keys()
     )

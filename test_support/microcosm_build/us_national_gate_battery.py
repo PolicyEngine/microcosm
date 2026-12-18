@@ -86,7 +86,6 @@ def pass_national_phases_before(
                         frame=object() if spec.needs_frame else None,
                         artifacts={key: object() for key in spec.artifact_keys},
                     ),
-                    sample_checks=None,
                 )
                 evaluated.append(entry.id)
     return evaluated

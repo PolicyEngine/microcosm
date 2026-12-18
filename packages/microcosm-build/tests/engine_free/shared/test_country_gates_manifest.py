@@ -286,16 +286,51 @@ def test_both_loaders_refuse_a_package_declaring_the_old_check_file(
             loader(root)
 
 
-def test_no_packaged_check_file_declares_size_dependent_entries() -> None:
-    # Tracker task 1.1 · 1 adds the key and declares no entry with it, so no
-    # build's result changes; the national release tool's entries declare it
-    # in their own change.
+def test_only_the_us_national_part_declares_size_dependent_entries() -> None:
+    # The national release's sample build is the one reduced build whose tool
+    # lets through what depends on the number of households. Which entries
+    # those are: test_us_fiscal_refresh_builder.py.
     declaring = {
-        country: [
-            entry.id
+        country: {
+            entry.phase.partition(".")[0]
             for entry in load_gates_manifest(country).gates
             if entry.size_dependent is not None
-        ]
+        }
         for country in _COUNTRIES
     }
-    assert declaring == {country: [] for country in _COUNTRIES}
+    assert declaring == {
+        country: {"national"} if country == "us" else set() for country in _COUNTRIES
+    }
+
+
+def test_the_us_release_checks_are_four_entries_evaluated_in_turn() -> None:
+    # The target-fit parts of the release checks depend on the number of
+    # households and the rest do not, so each part is an entry of its own.
+    entries = load_gates_manifest("us").gates
+    start = [entry.id for entry in entries].index("us_national_release_gates")
+    group = entries[start : start + 4]
+    assert [(entry.id, entry.parameters["check"]) for entry in group] == [
+        ("us_national_release_gates", "release_gate_failures"),
+        (
+            "us_national_release_zero_support_targets",
+            "release_zero_support_targets",
+        ),
+        ("us_national_release_critical_target_fit", "release_critical_target_fit"),
+        (
+            "us_national_release_soi_table_1_4_national_dollar_fit",
+            "release_soi_table_1_4_national_dollar_fit",
+        ),
+    ]
+    assert {(entry.gate, entry.phase, entry.criticality) for entry in group} == {
+        ("stage_health", "national.end", "release_blocking")
+    }
+    assert [entry.size_dependent is not None for entry in group] == [
+        False,
+        True,
+        True,
+        True,
+    ]
+    # The cap on a critical target that improves on the incumbent is the
+    # critical targets' alone.
+    cap = "us_critical_target_improvement_max_abs_relative_error"
+    assert [entry.parameters.get(cap) for entry in group] == [None, None, 0.25, None]

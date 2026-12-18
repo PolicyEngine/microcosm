@@ -26,6 +26,7 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     GateBatteryBlockedError,
     GateStatus,
+    ReducedBuild,
 )
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
@@ -57,6 +58,20 @@ _EVERY_CONDITION = {
     "cps_educational_attainment": True,
     "scf_education_debt": True,
 }
+#: The entries a sample build lets fail: those that declare why their
+#: verdict can depend on the number of households.
+_SIZE_DEPENDENT = {
+    entry_id: entry.size_dependent
+    for entry_id, entry in _ENTRIES.items()
+    if entry.size_dependent is not None
+}
+#: The four entries of the release checks, in the order they are evaluated.
+_RELEASE_CHECKS = (
+    "us_national_release_gates",
+    "us_national_release_zero_support_targets",
+    "us_national_release_critical_target_fit",
+    "us_national_release_soi_table_1_4_national_dollar_fit",
+)
 #: The entries that apply only when the run's arguments run their stage.
 _CONDITIONAL = {
     "us_national_capital_gains_tail_retention": "frozen_support_selection",
@@ -113,7 +128,7 @@ def _args(tmp_path, **overrides):
 
 def _sample(tmp_path) -> dict[str, object]:
     return {
-        "sample": {"sampled_h5_sha256": "0" * 64},
+        "sample": {"sampled_h5_sha256": "0" * 64, "fraction": 0.05},
         "sample_receipt": tmp_path / "receipt.json",
     }
 
@@ -163,7 +178,7 @@ def _pass_entries(release, args, *, before=None, skip=()) -> list[str]:
             break
         if entry.id in skip or not _applies(release, args, entry):
             continue
-        release._national_gate(entry.id, _evidence(entry), sample_checks=None)
+        release._national_gate(entry.id, _evidence(entry))
         evaluated.append(entry.id)
     return evaluated
 
@@ -249,7 +264,7 @@ def test_every_terminal_entry_joins_the_batch_and_no_other_does(release) -> None
 
 def test_a_gate_site_outside_an_armed_run_raises(release) -> None:
     with pytest.raises(RuntimeError, match=_NOT_ARMED):
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
 
 
 def test_the_tool_reads_no_shadow_switch(tmp_path, monkeypatch, release) -> None:
@@ -261,7 +276,7 @@ def test_the_tool_reads_no_shadow_switch(tmp_path, monkeypatch, release) -> None
     _arm(release, args)
     _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
     with pytest.raises(GateBatteryBlockedError) as stopped:
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
     assert stopped.value.blocking_gate_ids == (_PREGNANCY,)
 
 
@@ -375,7 +390,7 @@ def test_an_injected_fault_blocks_the_build_at_its_entry(
         reached = _pass_entries(release, args, before=entry)
         monkeypatch.setitem(target, name, _injected(spec, entry_id, fault, line))
         with pytest.raises(GateBatteryBlockedError) as stopped:
-            release._national_gate(entry_id, _evidence(entry), sample_checks=None)
+            release._national_gate(entry_id, _evidence(entry))
         blocked = stopped.value
     else:
         # The terminal batch: the entry stops nothing at its site, and the
@@ -387,11 +402,11 @@ def test_an_injected_fault_blocks_the_build_at_its_entry(
             # build at its site, as before the battery decided.
             with pytest.raises(RuntimeError, match=re.escape(f"[{entry_id}]")):
                 release._national_batched_gate(
-                    entry_id, _evidence(entry), sample_checks=None, degraded=False
+                    entry_id, _evidence(entry), degraded=False
                 )
         else:
             checked = release._national_batched_gate(
-                entry_id, _evidence(entry), sample_checks=None, degraded=False
+                entry_id, _evidence(entry), degraded=False
             )
             assert checked.blocks is True
             assert checked.verdict.passed is False
@@ -432,7 +447,6 @@ def test_a_blocked_stage_writes_what_its_site_writes_then_stops(
         release._national_frame_gate(
             _PREGNANCY,
             object(),
-            sample_checks=None,
             telemetry=telemetry,
             telemetry_stage="pregnancy_gate",
             telemetry_message="Pregnancy signal gate failed.",
@@ -469,7 +483,7 @@ def test_a_terminal_failure_joins_the_batch_and_blocks_when_the_battery_finishes
     _arm(release, args)
     _pass_entries(release, args, skip=(coverage,))
     checked = release._national_batched_gate(
-        coverage, _coverage_context(), sample_checks=None, degraded=False
+        coverage, _coverage_context(), degraded=False
     )
     assert checked.blocks is True
     assert checked.error is None and checked.error_text == ""
@@ -512,7 +526,7 @@ def test_under_earlier_failures_a_terminal_crash_is_one_more_line(
     args = _args(tmp_path)
     _arm(release, args)
     checked = release._national_batched_gate(
-        coverage, _coverage_context(), sample_checks=None, degraded=True
+        coverage, _coverage_context(), degraded=True
     )
     assert checked.error == ("KeyError", "'coverage manifest'")
     assert checked.error_text == "KeyError: 'coverage manifest'"
@@ -523,9 +537,7 @@ def test_under_earlier_failures_a_terminal_crash_is_one_more_line(
     )
     _arm(release, args)
     with pytest.raises(RuntimeError, match=re.escape(f"[{coverage}]")):
-        release._national_batched_gate(
-            coverage, _coverage_context(), sample_checks=None, degraded=False
-        )
+        release._national_batched_gate(coverage, _coverage_context(), degraded=False)
 
 
 @pytest.mark.parametrize("sample", [False, True])
@@ -574,6 +586,7 @@ def test_a_tail_register_that_never_loads_leaves_its_entry_without_an_outcome(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=None,
+            size_dependent_lines=[],
         )
         == []
     )
@@ -815,7 +828,6 @@ def test_every_waiver_flag_waives_only_entries_declared_waivable(
         allow_esi_premium_gaps=True,
         allow_unpinned_feed=True,
         allow_qrf_tail_concentration=True,
-        **_sample(tmp_path),
     )
     waivers = release._national_gate_waivers(every_flag)
     assert set(waivers) == {
@@ -825,26 +837,9 @@ def test_every_waiver_flag_waives_only_entries_declared_waivable(
         "--allow-esi-premium-gaps",
         "--allow-unpinned-feed",
     ]
-    # A sample build also records the export's input mass as information.
-    assert waivers["us_national_export_input_mass"] == [
-        "--allow-input-mass-drift",
-        "--sample-receipt",
-    ]
     assert release._national_gate_waivers(_args(tmp_path)) == {}
-
-
-def test_the_sample_receipt_waives_its_informational_entries_but_the_release_checks(
-    tmp_path, release
-) -> None:
-    waivers = release._national_gate_waivers(_args(tmp_path, **_sample(tmp_path)))
-    informational = {
-        check.entry
-        for check in release.US_SAMPLE_INFORMATIONAL_CHECKS.values()
-        if check.entry is not None
-    }
-    assert "us_national_release_gates" in informational
-    assert set(waivers) == informational - {"us_national_release_gates"}
-    assert all(flags == ["--sample-receipt"] for flags in waivers.values())
+    # A sample build waives nothing: what it lets through, its entries declare.
+    assert release._national_gate_waivers(_args(tmp_path, **_sample(tmp_path))) == {}
 
 
 @pytest.mark.parametrize("allowed", [False, True])
@@ -858,9 +853,9 @@ def test_an_allow_flag_waives_a_failure_its_gate_measured(
     reached = _pass_entries(release, args, before=_ENTRIES[parity])
     if not allowed:
         with pytest.raises(GateBatteryBlockedError, match=re.escape(f"[{parity}]")):
-            release._national_frame_gate(parity, object(), sample_checks=None)
+            release._national_frame_gate(parity, object())
         return
-    verdict = release._national_frame_gate(parity, object(), sample_checks=None)
+    verdict = release._national_frame_gate(parity, object())
     # The gate's own verdict, as the build records it.
     assert verdict == GateResult(
         name=_SPECS["ecps_parity"].legacy_name,
@@ -891,7 +886,7 @@ def test_an_allow_flag_does_not_excuse_a_gate_that_could_not_measure(
     _arm(release, args)
     _pass_entries(release, args, before=_ENTRIES[parity])
     with pytest.raises(GateBatteryBlockedError) as stopped:
-        release._national_frame_gate(parity, object(), sample_checks=None)
+        release._national_frame_gate(parity, object())
     assert stopped.value.blocking_gate_ids == (parity,)
     assert "evaluation_error" in _report(release, args)["gates"][parity]["details"]
 
@@ -901,39 +896,281 @@ def test_an_allow_flag_does_not_excuse_a_gate_that_could_not_measure(
 # ---------------------------------------------------------------------------
 
 
-def test_a_sample_build_records_its_informational_checks_and_goes_on(
+def test_a_sample_builds_run_states_its_reduction(tmp_path, release) -> None:
+    battery = _arm(release, _args(tmp_path, **_sample(tmp_path)))
+    assert battery.reduced_build == ReducedBuild(sample_fraction=0.05)
+    assert battery.release_candidate is False
+    # A sample that holds every household is still a sample build.
+    whole = {**_sample(tmp_path), "sample": {"fraction": 1}}
+    battery = _arm(release, _args(tmp_path, **whole))
+    assert battery.reduced_build == ReducedBuild(sample_fraction=1.0)
+    assert _arm(release, _args(tmp_path)).reduced_build is None
+
+
+def test_a_sample_build_lets_through_what_its_entries_declare_and_nothing_else(
+    tmp_path, monkeypatch, release
+) -> None:
+    """Every check fails. Each entry that declares ``size_dependent`` is
+    recorded with its class and reason, and every other entry blocks."""
+
+    stand_in_gates(
+        monkeypatch,
+        _PART,
+        release,
+        failing={entry.parameters["check"] for entry in _ENTRIES.values()},
+    )
+    args = _args(tmp_path, **_sample(tmp_path))
+    battery = _arm(release, args)
+    applying = [entry for entry in _ENTRIES.values() if _applies(release, args, entry)]
+    for entry in applying:
+        checked = release._national_batched_gate(
+            entry.id, _evidence(entry), degraded=True
+        )
+        assert checked.verdict.passed is False, entry.id
+        assert checked.blocks is (entry.id not in _SIZE_DEPENDENT), entry.id
+        assert release._national_blocks(entry.id) is checked.blocks, entry.id
+    assert set(_SIZE_DEPENDENT) <= {entry.id for entry in applying}
+    assert _PREGNANCY not in _SIZE_DEPENDENT
+    blocked = release._finish_national_gate_battery()
+    assert blocked is not None
+    assert not set(blocked.blocking_gate_ids) & set(_SIZE_DEPENDENT)
+    report = _report(release, args)
+    assert report["reduced_build"] == {"sample_fraction": 0.05, "household_cap": None}
+    assert "waivers" not in report
+    recorded = {
+        entry_id: row["reduced_build_record"]
+        for entry_id, row in report["gates"].items()
+        if "reduced_build_record" in row
+    }
+    assert recorded == {
+        entry_id: declared.to_payload()
+        for entry_id, declared in _SIZE_DEPENDENT.items()
+    }
+    assert battery.size_dependence(_PREGNANCY) is None
+
+
+def test_a_sample_build_goes_on_past_a_let_through_failure_at_its_site(
     tmp_path, monkeypatch, release
 ) -> None:
     farm = "us_national_farm_business_income"
     stand_in_gates(monkeypatch, _PART, release, failing={"farm_business_income_signal"})
-    args = _args(tmp_path, **_sample(tmp_path))
-    sample_checks = release._SampleInformationalChecks(enabled=True)
-    _arm(release, args)
-    verdict = release._national_frame_gate(farm, object(), sample_checks=sample_checks)
+    _arm(release, _args(tmp_path, **_sample(tmp_path)))
+    verdict = release._national_frame_gate(farm, object())
     assert verdict.passed is False
-    record = sample_checks.record()
-    assert record["checks"][farm]["passed"] is False
-    assert record["checks"][farm]["failures"] == [
-        "farm_business_income_signal: stand-in."
-    ]
+    assert verdict.failures == ("farm_business_income_signal: stand-in.",)
     assert release._national_blocks(farm) is False
 
 
-def test_a_sample_build_still_stops_on_a_check_it_does_not_record(
+def test_a_sample_build_still_stops_on_a_check_that_declares_nothing(
     tmp_path, monkeypatch, release
 ) -> None:
-    assert _PREGNANCY not in {
-        check.entry for check in release.US_SAMPLE_INFORMATIONAL_CHECKS.values()
-    }
+    assert _PREGNANCY not in _SIZE_DEPENDENT
     stand_in_gates(monkeypatch, _PART, release, failing={"pregnancy_signal"})
-    args = _args(tmp_path, **_sample(tmp_path))
-    _arm(release, args)
+    _arm(release, _args(tmp_path, **_sample(tmp_path)))
     with pytest.raises(GateBatteryBlockedError, match=re.escape(f"[{_PREGNANCY}]")):
-        release._national_frame_gate(
-            _PREGNANCY,
-            object(),
-            sample_checks=release._SampleInformationalChecks(enabled=True),
+        release._national_frame_gate(_PREGNANCY, object())
+
+
+def test_lines_the_tool_writes_follow_their_entrys_declaration(
+    tmp_path, release
+) -> None:
+    """The Medicaid quarantine line follows the final SSI take-up law, and the
+    QRF register lines the tail check: a sample build lets them through with
+    their entry's reason, and a full build fails on them."""
+
+    for entry_id in (
+        "us_national_ssi_take_up_final",
+        "us_national_qrf_tail_concentration",
+    ):
+        lines = [f"{entry_id}: first line.", f"{entry_id}: second line."]
+        _arm(release, _args(tmp_path, **_sample(tmp_path)))
+        let_through: list[dict] = []
+        assert (
+            release._enforced_lines_of(entry_id, lines, let_through=let_through) == []
         )
+        assert let_through == [
+            {"line": line, "entry": entry_id, **_SIZE_DEPENDENT[entry_id].to_payload()}
+            for line in lines
+        ]
+        _arm(release, _args(tmp_path))
+        let_through = []
+        assert (
+            release._enforced_lines_of(entry_id, lines, let_through=let_through)
+            == lines
+        )
+        assert let_through == []
+    # A line that follows an entry declaring nothing fails a sample build too.
+    _arm(release, _args(tmp_path, **_sample(tmp_path)))
+    assert release._enforced_lines_of(_PREGNANCY, ["a line"], let_through=[]) == [
+        "a line"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# The release checks: four entries at one place
+# ---------------------------------------------------------------------------
+
+
+def _failing_release_evidence() -> EvidenceContext:
+    """A solve that fails every release check: a rising loss, a target no
+    household supports and a critical target and SOI Table 1.4 rows its
+    diagnostics lack."""
+
+    result = SimpleNamespace(
+        initial_loss=1.0,
+        final_loss=2.0,
+        diagnostics=[
+            SimpleNamespace(
+                name="snap_ak@2024",
+                target=5.0,
+                initial_estimate=0.0,
+                final_estimate=0.0,
+                relative_error=-1.0,
+            )
+        ],
+        problem=None,
+        skipped=(),
+    )
+    spec = _SPECS["release_gate_failures"]
+    return EvidenceContext(
+        artifacts={
+            **{key: None for key in spec.artifact_keys},
+            "release_gates_incumbent_diagnostics": {},
+            "release_gates_target_registry": None,
+            "calibration_result": result,
+            "target_compilation": {
+                "dropped_target_names": [],
+                "gate_congressional_district_targets": False,
+                "diagnostic_only_dropped_target_names": [],
+            },
+        }
+    )
+
+
+_RISING_LOSS = "Calibration final loss is worse than the initial loss (2.0 > 1.0)."
+_ZERO_SUPPORT = (
+    "1 positive fiscal targets have zero materialized support (examples: snap_ak@2024)."
+)
+
+
+@pytest.mark.parametrize("sample", [False, True])
+def test_the_release_checks_are_decided_as_four_entries(
+    tmp_path, monkeypatch, release, sample
+) -> None:
+    """Every release check fails. A full build fails on each with the lines
+    it had when they were one entry, and blocks at the same place, on four
+    entries; a sample build lets the three target-fit parts through and
+    blocks on the rest."""
+
+    context = _failing_release_evidence()
+    gates = {name: vars(release)[name] for name in _release_check_gates()}
+    stand_in_gates(monkeypatch, _PART, release)
+    for name, gate in gates.items():
+        monkeypatch.setitem(vars(release), name, gate)
+    args = _args(tmp_path, **(_sample(tmp_path) if sample else {}))
+    _arm(release, args)
+    _pass_entries(release, args, skip=_RELEASE_CHECKS)
+
+    summary, failures, crashes = release._evaluate_release_checks(
+        context, degraded=False
+    )
+
+    parts = release._release_gate_target_fit_failures(
+        context.artifacts["calibration_result"],
+        context.artifacts["target_compilation"],
+        incumbent_diagnostics={},
+    )
+    assert parts["zero_support_targets"] == [_ZERO_SUPPORT]
+    assert all(parts.values())
+    part_lines = [line for lines in parts.values() for line in lines]
+    expected = [_RISING_LOSS, *(() if sample else part_lines)]
+    assert summary == failures == expected
+    assert crashes == []
+    blocked = release._finish_national_gate_battery()
+    assert blocked is not None
+    assert blocked.phase == "national.end"
+    assert blocked.blocking_gate_ids == _RELEASE_CHECKS[: 1 if sample else 4]
+    rows = _report(release, args)["gates"]
+    assert [rows[entry_id]["status"] for entry_id in _RELEASE_CHECKS] == ["failed"] * 4
+    assert [
+        "reduced_build_record" in rows[entry_id] for entry_id in _RELEASE_CHECKS
+    ] == [False, *([sample] * 3)]
+    assert rows["us_national_release_zero_support_targets"]["failures"] == [
+        _ZERO_SUPPORT
+    ]
+
+
+def _release_check_gates() -> list[str]:
+    return [
+        _SPECS[_ENTRIES[entry_id].parameters["check"]].gate.removeprefix("tool:")
+        for entry_id in _RELEASE_CHECKS
+    ]
+
+
+def test_a_release_check_that_crashes_is_one_more_line_under_earlier_failures(
+    tmp_path, monkeypatch, release
+) -> None:
+    # Degraded mode (microcosm#547): the crashed check adds its line, the
+    # other three keep theirs, and the record carries no summary. With no
+    # earlier failure on record, the build stops on the crash.
+    stand_in_gates(
+        monkeypatch,
+        _PART,
+        release,
+        failing={"release_gate_failures", "release_zero_support_targets"},
+    )
+
+    def crashes(*args, **kwargs):
+        raise KeyError("critical-target register")
+
+    monkeypatch.setitem(vars(release), "_release_critical_target_fit_failures", crashes)
+    _arm(release, _args(tmp_path))
+    context = _failing_release_evidence()
+
+    summary, failures, crash_lines = release._evaluate_release_checks(
+        context, degraded=True
+    )
+
+    assert summary is None
+    assert failures == [
+        "release_gate_failures: stand-in.",
+        "release_zero_support_targets: stand-in.",
+    ]
+    assert crash_lines == [
+        "Release gate evaluation crashed in degraded mode; recorded instead of "
+        "masking earlier failures: 'critical-target register'"
+    ]
+    _arm(release, _args(tmp_path))
+    with pytest.raises(RuntimeError, match=re.escape(f"[{_RELEASE_CHECKS[2]}]")):
+        release._evaluate_release_checks(context, degraded=False)
+
+
+def test_main_evaluates_the_release_checks_once_and_keeps_every_line(release) -> None:
+    tree = ast.parse(Path(release.__file__).read_text(encoding="utf-8"))
+    (main_fn,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    (assign,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and ast.unparse(node.value.func) == "_evaluate_release_checks"
+    ]
+    assert ast.unparse(assign.targets[0]) == (
+        "(release_gate_summary, gate_failures, release_gate_crashes)"
+    )
+    (degraded,) = [
+        ast.unparse(keyword.value)
+        for keyword in assign.value.keywords
+        if keyword.arg == "degraded"
+    ]
+    assert degraded == "bool(early_terminal_gate_failures)"
+    assert "early_terminal_gate_failures.extend(release_gate_crashes)" in [
+        ast.unparse(statement) for statement in main_fn.body
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -956,7 +1193,7 @@ def test_a_dry_run_stops_where_a_build_would_with_the_builds_block(
     assert battery.enforcing is False
     _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
     with pytest.raises(GateBatteryBlockedError) as stopped:
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
     assert stopped.value.blocking_gate_ids == (_PREGNANCY,)
     assert str(stopped.value).startswith(
         "Gate battery blocked at phase 'national.assembled'"
@@ -1023,7 +1260,7 @@ def test_a_dry_run_the_release_refuses_still_writes_its_report(
         )
         _arm(release, args)
         _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
 
     monkeypatch.setattr(release, "_main", dry_run)
     with pytest.raises(SystemExit) as stopped:
@@ -1104,7 +1341,7 @@ def test_a_build_the_battery_stops_fails_its_staging_run_once(
         _arm(release, args)
         release._ACTIVE_PROGRESS = progress
         _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
 
     monkeypatch.setattr(release, "_main", build)
     with pytest.raises(GateBatteryBlockedError, match=re.escape(f"[{_PREGNANCY}]")):
@@ -1141,7 +1378,7 @@ def test_a_stage_stop_closes_the_staging_run_as_a_stop_in_code_did(
     _arm(release, args)
     _pass_entries(release, args, before=_ENTRIES[_PREGNANCY])
     with pytest.raises(GateBatteryBlockedError) as stopped:
-        release._national_frame_gate(_PREGNANCY, object(), sample_checks=None)
+        release._national_frame_gate(_PREGNANCY, object())
     hinted = RuntimeError(f"{stopped.value}\nA hint.")
     hinted.__cause__ = stopped.value
     closed = {}
@@ -1277,7 +1514,6 @@ def test_a_site_keeps_what_its_gate_returned(tmp_path, monkeypatch, release) -> 
             "us_national_capital_gains_tail_presence",
             object(),
             object(),
-            sample_checks=None,
         )
         == receipt
     )
