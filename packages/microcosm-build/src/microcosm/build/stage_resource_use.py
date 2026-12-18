@@ -15,10 +15,16 @@ figures, named the same everywhere:
   footprint;
 - ``largest_child_peak_footprint_bytes``: the largest footprint any single
   descendant reached, ``None`` when no descendant was read;
+- ``main_and_largest_child_peak_footprint_bytes``: the largest total, at any
+  one reading, of the build process's footprint and its largest descendant's
+  at that reading (the build process alone at a reading with no descendant
+  read); ``None`` when the build process was never read. It is what the build
+  process and one worker held at the same moment, never the two peaks above
+  added up;
 - ``tree_cpu_user_seconds`` and ``tree_cpu_system_seconds``: the tree's CPU
   time at the stage's end (or now, for a report) minus at its start, never
   below 0;
-- ``footprint_readings``: how many readings the three peaks come from; the
+- ``footprint_readings``: how many readings the four peaks come from; the
   peaks are ``None`` when there were none;
 - ``wall_seconds``: the stage's elapsed time.
 
@@ -95,6 +101,7 @@ FIGURE_NAMES: Final = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",
     "largest_child_peak_footprint_bytes",
+    "main_and_largest_child_peak_footprint_bytes",
     "tree_cpu_user_seconds",
     "tree_cpu_system_seconds",
     "footprint_readings",
@@ -134,6 +141,15 @@ class TreeFootprints:
     def largest_child_bytes(self) -> int | None:
         """The largest descendant's footprint, ``None`` with none read."""
         return max(self.child_bytes) if self.child_bytes else None
+
+    @property
+    def main_and_largest_child_bytes(self) -> int | None:
+        """The main process's footprint plus its largest descendant's at this
+        reading, the main process's alone with no descendant read; ``None``
+        when the main process was not read."""
+        if self.main_process_bytes is None:
+            return None
+        return self.main_process_bytes + (self.largest_child_bytes or 0)
 
 
 def linux_descendant_pids(pid: int, *, proc_root: Path = _PROC) -> list[int]:
@@ -403,6 +419,7 @@ class _OpenStage:
     tree_peak: int | None = None
     main_process_peak: int | None = None
     largest_child_peak: int | None = None
+    main_and_largest_child_peak: int | None = None
     readings: int = 0
 
     def add(self, reading: TreeFootprints) -> None:
@@ -416,12 +433,18 @@ class _OpenStage:
         self.largest_child_peak = _larger(
             self.largest_child_peak, reading.largest_child_bytes
         )
+        self.main_and_largest_child_peak = _larger(
+            self.main_and_largest_child_peak, reading.main_and_largest_child_bytes
+        )
 
     def figures(self, cpu: tuple[float, float], now: float) -> dict[str, Any]:
         return {
             "tree_peak_footprint_bytes": self.tree_peak,
             "main_process_peak_footprint_bytes": self.main_process_peak,
             "largest_child_peak_footprint_bytes": self.largest_child_peak,
+            "main_and_largest_child_peak_footprint_bytes": (
+                self.main_and_largest_child_peak
+            ),
             "tree_cpu_user_seconds": _seconds(cpu[0] - self.cpu_at_start[0]),
             "tree_cpu_system_seconds": _seconds(cpu[1] - self.cpu_at_start[1]),
             "footprint_readings": self.readings,
