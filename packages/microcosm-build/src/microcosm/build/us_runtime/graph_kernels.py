@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import microcosm.build.graph_frames as graph_frames_module
 import microcosm.build.us_runtime.capital_gain_distributions as distributions_module
 import microcosm.build.us_runtime.multispine_pool as multispine_pool_module
 import microcosm.build.us_runtime.qbi_inputs as qbi_inputs_module
@@ -18,6 +19,8 @@ import microcosm.build.us_runtime.stacked_spine as stacked_spine_module
 import microcosm.build.us_runtime.take_up as take_up_module
 import microcosm.build.us_runtime.take_up_contract as take_up_contract_module
 import microcosm.frame.adapters.policyengine_us as policyengine_us_module
+import microcosm.frame.table_copies as table_copies_module
+from microcosm.build.graph_frames import created_frame, owned_column
 from microcosm.frame import US_SCHEMA, Frame, MassChangeRecord
 from microcosm.graph import (
     Capabilities,
@@ -33,7 +36,6 @@ from microcosm.graph import (
     load_source,
     source_hash,
 )
-from microcosm.graph.population import dtype_for_token
 
 from .capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
@@ -45,7 +47,6 @@ from .multispine_pool import (
     POOL_SIMULATION_HOUSEHOLD_BATCH_SIZE,
     POOL_SSI_DEPENDENCY_CONTRACT,
     POOL_TIME_PERIOD,
-    PoolStageOutput,
     derive_multispine_pool_inputs,
     materialize_multispine_agreement_outputs,
     seed_multispine_pool_inputs,
@@ -178,6 +179,8 @@ def _ordered_tables(
     tables: Mapping[str, pd.DataFrame],
     document: Mapping[str, Any],
 ) -> dict[str, pd.DataFrame]:
+    """The entity tables with their columns in the document's order."""
+
     raw_columns = document["columns"]
     result: dict[str, pd.DataFrame] = {}
     for entity in US_SCHEMA.entities:
@@ -195,7 +198,7 @@ def _ordered_tables(
         table = tables[entity]
         order = [column for column in raw_order if column in table]
         order.extend(column for column in table.columns if column not in order)
-        result[entity] = table.loc[:, order].copy(deep=True)
+        result[entity] = table.loc[:, order]
     return result
 
 
@@ -222,27 +225,6 @@ def _frame_from_context(context: KernelContext) -> Frame:
     )
 
 
-def _id_index(frame: Frame, entity: str) -> pd.Index:
-    id_column = frame.schema.entity_id_column(entity)
-    return pd.Index(
-        frame.table(entity)[id_column].to_numpy(copy=True),
-        name=id_column,
-    )
-
-
-def _owned_columns(frame: Frame, context: KernelContext) -> Mapping:
-    columns: dict[tuple[str, str], pd.Series] = {}
-    for owned in context.node.outputs:
-        values = frame.table(owned.entity)[owned.column].copy(deep=True)
-        dtype = dtype_for_token(owned.dtype)
-        if values.dtype != dtype:
-            values = values.astype(dtype)
-        values.index = _id_index(frame, owned.entity)
-        values.name = owned.column
-        columns[(owned.entity, owned.column)] = values
-    return MappingProxyType(columns)
-
-
 def _require_params(context: KernelContext, expected: Mapping[str, object]) -> None:
     actual = dict(context.params)
     if actual != dict(expected):
@@ -253,13 +235,19 @@ def _require_params(context: KernelContext, expected: Mapping[str, object]) -> N
 
 
 def _stage_result(
-    output: PoolStageOutput,
+    frame: Frame,
+    receipt: Mapping[str, object],
     context: KernelContext,
 ) -> KernelResult:
-    return KernelResult(
-        columns=_owned_columns(output.frame, context),
-        receipt=_json_ready(output.receipt),
-    )
+    """A stage's receipt and the columns of ``frame`` its node owns."""
+
+    columns = {
+        (owned.entity, owned.column): owned_column(
+            frame, owned.entity, owned.column, owned.dtype
+        )
+        for owned in context.node.outputs
+    }
+    return KernelResult(columns=MappingProxyType(columns), receipt=_json_ready(receipt))
 
 
 class USPostTransferCreateKernel(KernelBase):
@@ -269,35 +257,24 @@ class USPostTransferCreateKernel(KernelBase):
     capabilities = _CREATE
 
     def implementation_hash(self) -> str:
-        return source_hash(type(self))
+        return source_hash(type(self), graph_frames_module, table_copies_module)
 
     def run(self, context: KernelContext) -> KernelResult:
         _require_params(context, {"context_schema_version": 1})
         source = context.sources["stacked"]
         loaded = load_source("csv-tables", source)
         document = _context_document(source)
-        tables = {
-            entity: loaded.table(entity).copy(deep=True) for entity in loaded.entities
-        }
-        for owned in context.node.outputs:
-            table = tables[owned.entity]
-            if owned.column not in table:
-                raise ValueError(
-                    "US post-transfer source is missing declared cell "
-                    f"{owned.entity}.{owned.column}."
-                )
-            table[owned.column] = table[owned.column].astype(
-                dtype_for_token(owned.dtype)
-            )
-        frame = Frame(
-            _ordered_tables(tables, document),
+        ordered = Frame.adopt(
+            _ordered_tables(
+                {entity: loaded.table(entity) for entity in loaded.entities}, document
+            ),
             US_SCHEMA,
             {"household": loaded.weights_for("household")},
-            loaded.strata.copy(deep=True),
+            loaded.strata,
             mass_log=_mass_log(document),
             metadata=dict(document["metadata"]),
         )
-        return KernelResult(frame=frame)
+        return KernelResult(frame=created_frame(ordered, context.node.outputs))
 
 
 class USPostTransferIdentityKernel(KernelBase):
@@ -320,17 +297,14 @@ class USPostTransferPrepareKernel(KernelBase):
     capabilities = _COMPUTE
 
     def implementation_hash(self) -> str:
-        return source_hash(type(self), stacked_spine_module)
+        return source_hash(type(self), stacked_spine_module, graph_frames_module)
 
     def run(self, context: KernelContext) -> KernelResult:
         _require_params(context, {"stage": "prepare_stacked_tail_derivation"})
         prepared, receipt = prepare_stacked_tail_derivation(
             _frame_from_context(context)
         )
-        return KernelResult(
-            columns=_owned_columns(prepared, context),
-            receipt=_json_ready(receipt),
-        )
+        return _stage_result(prepared, receipt, context)
 
 
 class USPostTransferDeriveKernel(KernelBase):
@@ -345,6 +319,7 @@ class USPostTransferDeriveKernel(KernelBase):
             multispine_pool_module,
             qbi_inputs_module,
             distributions_module,
+            graph_frames_module,
             dependencies=self.capabilities.dependencies,
         )
 
@@ -362,10 +337,8 @@ class USPostTransferDeriveKernel(KernelBase):
                 "qbi_contract_version": int(qbi_identity["version"]),
             },
         )
-        return _stage_result(
-            derive_multispine_pool_inputs(_frame_from_context(context)),
-            context,
-        )
+        derived = derive_multispine_pool_inputs(_frame_from_context(context))
+        return _stage_result(derived.frame, derived.receipt, context)
 
 
 class _EngineKernel(KernelBase):
@@ -405,6 +378,7 @@ class USPostTransferSeedKernel(_EngineKernel):
             multispine_pool_module,
             take_up_module,
             take_up_contract_module,
+            graph_frames_module,
             dependencies=self.capabilities.dependencies,
         )
 
@@ -422,13 +396,10 @@ class USPostTransferSeedKernel(_EngineKernel):
                 "take_up_resource_sha256": str(identity["resource_sha256"]),
             },
         )
-        return _stage_result(
-            seed_multispine_pool_inputs(
-                _frame_from_context(context),
-                engine=self._engine,
-            ),
-            context,
+        seeded = seed_multispine_pool_inputs(
+            _frame_from_context(context), engine=self._engine
         )
+        return _stage_result(seeded.frame, seeded.receipt, context)
 
 
 class USPostTransferMaterializeKernel(_EngineKernel):
@@ -443,6 +414,7 @@ class USPostTransferMaterializeKernel(_EngineKernel):
             type(self._engine),
             multispine_pool_module,
             policyengine_us_module,
+            graph_frames_module,
             dependencies=self.capabilities.dependencies,
         )
 
@@ -464,13 +436,10 @@ class USPostTransferMaterializeKernel(_EngineKernel):
                 ),
             },
         )
-        return _stage_result(
-            materialize_multispine_agreement_outputs(
-                _frame_from_context(context),
-                engine=self._engine,
-            ),
-            context,
+        materialized = materialize_multispine_agreement_outputs(
+            _frame_from_context(context), engine=self._engine
         )
+        return _stage_result(materialized.frame, materialized.receipt, context)
 
 
 def build_us_post_transfer_registry(
