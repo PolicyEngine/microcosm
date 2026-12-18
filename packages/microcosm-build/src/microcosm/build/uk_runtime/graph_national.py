@@ -136,7 +136,10 @@ from .target_sets import uk_target_level
 from .weight_year import uk_dataset_year_frame, uk_weight_projection_factor
 
 NATIONAL_TARGET_TYPE = ArtifactType("microcosm.uk.national-target-registry", 1)
-NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 1)
+#: Version 2 names the ``part`` it evaluated in place of version 1's
+#: ``policy_suffix``, ``scope`` and ``scope_exclusions`` (1.1 · 4).
+NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 2)
+NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION = 2
 NATIONAL_EVIDENCE_TYPE = ArtifactType("microcosm.uk.national-calibration-evidence", 1)
 NATIONAL_READBACK_TYPE = ArtifactType("microcosm.uk.national-export-readback", 1)
 NATIONAL_MATERIALIZATION = "uk_national_measure"
@@ -1308,7 +1311,7 @@ class UKNationalGateKernel(_NationalKernel):
         blocking = report.blocking_outcomes(release_candidate=False)
         report_payload = gate_phase_report_payload(report, gates=gates)
         payload = {
-            "schema_version": 1,
+            "schema_version": NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION,
             "kind": "uk_national_gate_report",
             "posture": str(context.params["gate_posture"]),
             "part": part,
@@ -1572,7 +1575,8 @@ def replay_uk_national_gate_battery(
 
     if (
         report_document.get("kind") != "uk_national_gate_report"
-        or report_document.get("schema_version") != 1
+        or report_document.get("schema_version")
+        != NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION
     ):
         raise ValueError("Unsupported UK national gate report artifact.")
     gates = _uk_part_manifest(posture.gate_part)

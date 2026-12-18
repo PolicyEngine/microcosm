@@ -226,9 +226,10 @@ def _gate_rows(report: object) -> tuple[list[dict], dict]:
     return rows, overview
 
 
-#: The document schema each UK gate document kind is summarised at: the full
-#: document holds one report per stage (``stage_reports``) since 1.1 · 4.
-_UK_GATE_DOCUMENT_SCHEMAS = {"uk_full_gate_report": 2, "uk_national_gate_report": 1}
+#: The document schema each UK gate document kind is summarised at. Since
+#: 1.1 · 4 the full document holds one report per stage (``stage_reports``),
+#: and the national one names its ``part``.
+_UK_GATE_DOCUMENT_SCHEMAS = {"uk_full_gate_report": 2, "uk_national_gate_report": 2}
 
 
 def _stage_reports_rows(stage_reports: object) -> tuple[list[dict], dict]:

@@ -187,6 +187,10 @@ _GATE_ENTRY_KEYS = frozenset(
     }
 )
 
+#: The complete header of a ``checks.json``, all required. Closed for the same
+#: reason: a leftover ``phases`` or ``gates`` would be ignored.
+_CHECK_FILE_KEYS = frozenset({"version", "country", "policy", "stages", "checks"})
+
 #: The keys of an entry's ``applies_when`` object, all required.
 _GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
 
@@ -789,6 +793,12 @@ class GatesManifest:
         declared, version, policy = _require_header(
             raw, resource="checks.json", country=country
         )
+        unknown = sorted(set(raw) - _CHECK_FILE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"checks.json: unknown keys {unknown}; allowed: "
+                f"{sorted(_CHECK_FILE_KEYS)}."
+            )
         stages_field = raw.get("stages")
         if not isinstance(stages_field, list) or not stages_field:
             raise ValueError(
@@ -1916,6 +1926,12 @@ class ResolvedCountrySpec:
 CountrySpec = ResolvedCountrySpec
 
 
+#: Resources a package may no longer declare, and the name each has now. The
+#: full loader reads a missing check file as a country with no checks, so a
+#: package naming the old file is refused instead.
+_RENAMED_RESOURCES = {"gates.json": "checks.json"}
+
+
 def _resolve_country_resource_rows(
     resources_field: Any,
 ) -> tuple[CountryResourceRow, ...]:
@@ -1946,6 +1962,12 @@ def _resolve_country_resource_rows(
         raise ValueError(
             f"country_package.json: duplicate resource path(s) {duplicates}."
         )
+    for path in paths:
+        if path in _RENAMED_RESOURCES:
+            raise ValueError(
+                f"country_package.json: resource {path} was renamed "
+                f"{_RENAMED_RESOURCES[path]}."
+            )
     return tuple(rows)
 
 

@@ -1784,7 +1784,7 @@ def _stage_gate_outcomes_path(args: argparse.Namespace, stage: str) -> Path:
 
 
 def _base_gate_battery(args: argparse.Namespace) -> USGateEnforcement:
-    """This build's gate battery: the ``us_base`` scope, deciding."""
+    """This build's gate battery: the ``base`` part, deciding."""
 
     target_year = getattr(args, "target_year", PERIOD)
     return USGateEnforcement(

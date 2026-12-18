@@ -1032,7 +1032,7 @@ _UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
 # The multi-part certification the release-cut producer composes: the spine
 # build's battery report, the calibration seam's battery report, and the
 # release-cut battery report union to the full declared gate-entry set with
-# no gap and no overlap beyond the declared shared id. The data shard cannot
+# no gap and no overlap. The data shard cannot
 # import the build shard, so the part scopes, phases, and scoped-manifest
 # digests are hand-mirrored here and held in lockstep by the build-shard
 # sync tests (test_gate_battery_contract_pins). The phase and digest checks
@@ -4026,11 +4026,11 @@ def _check_uk_release_certification(
 
     The certification is the only artifact that may carry a UK shippability
     verdict: its parts must union to the full declared gate-entry set with
-    no gap and no overlap beyond the declared shared id, each part pinned to
-    the committed spec's scoped digests, and every release-blocking entry
-    passed. Shippability is recomputed from the parts, never read off the
-    flag. The certification carries no signature: the release manifest
-    records its SHA-256 (:func:`_check_uk_certification_manifest_binding`).
+    no gap and no overlap, each part pinned to the committed spec's scoped
+    digests, and every release-blocking entry passed. Shippability is
+    recomputed from the parts, never read off the flag. The certification
+    carries no signature: the release manifest records its SHA-256
+    (:func:`_check_uk_certification_manifest_binding`).
 
     The shared record's UK part gets the same content checks
     (:func:`_check_uk_part_of_release_certification`).
