@@ -42,14 +42,18 @@ __all__ = [
 SHARED_CHECK_COUNTRIES = frozenset({"nz", "be", "am", "ca"})
 
 
-def _us_bindings(tool: Any) -> dict[str, GateBinding]:
+def _us_bindings(
+    tool: Any, checks: Collection[str] | None = None
+) -> dict[str, GateBinding]:
+    """The US bindings, resolving only the references of the named checks."""
     from microcosm.build.us_runtime.battery_bindings import (
         US_CHECK_SPECS,
         USCheckBinding,
     )
 
     return {
-        name: USCheckBinding(spec, tool=tool) for name, spec in US_CHECK_SPECS.items()
+        name: USCheckBinding(US_CHECK_SPECS[name], tool=tool)
+        for name in _requested_names(US_CHECK_SPECS, "us", checks)
     }
 
 
@@ -74,20 +78,29 @@ def _by_name(bindings: Collection[GateBinding], kind: str) -> dict[str, GateBind
     return by_name
 
 
-def _selected(
-    bindings: dict[str, GateBinding], country: str, checks: Collection[str] | None
-) -> Mapping[str, GateBinding]:
+def _requested_names(
+    bound: Collection[str], country: str, checks: Collection[str] | None
+) -> list[str]:
+    """The bound names ``checks`` asks for: all of them for ``None``."""
     if checks is None:
-        return MappingProxyType(bindings)
+        return list(bound)
     if isinstance(checks, str):
         raise TypeError("checks is a collection of check names, not one name.")
-    unbound = sorted(set(checks) - set(bindings))
+    unbound = sorted(set(checks) - set(bound))
     if unbound:
         raise ValueError(
             f"country {country!r} binds no check named {unbound}; every entry "
             "must name a check its country binds."
         )
-    return MappingProxyType({name: bindings[name] for name in sorted(set(checks))})
+    return sorted(set(checks))
+
+
+def _selected(
+    bindings: dict[str, GateBinding], country: str, checks: Collection[str] | None
+) -> Mapping[str, GateBinding]:
+    return MappingProxyType(
+        {name: bindings[name] for name in _requested_names(bindings, country, checks)}
+    )
 
 
 def check_bindings(
@@ -116,9 +129,7 @@ def check_bindings(
     """
 
     if country == "us":
-        if checks is None:
-            return MappingProxyType(_us_bindings(tool))
-        return _us_selected(checks, tool)
+        return MappingProxyType(_us_bindings(tool, checks))
     if tool is not None:
         raise ValueError(
             f"tool is the namespace US checks call; country {country!r} takes none."
@@ -130,30 +141,6 @@ def check_bindings(
     raise ValueError(
         f"no check bindings for country {country!r}; known: "
         f"{sorted({'us', 'uk', *SHARED_CHECK_COUNTRIES})}."
-    )
-
-
-def _us_selected(checks: Collection[str], tool: Any) -> Mapping[str, GateBinding]:
-    """The named US checks only, so only their references are resolved."""
-
-    from microcosm.build.us_runtime.battery_bindings import (
-        US_CHECK_SPECS,
-        USCheckBinding,
-    )
-
-    if isinstance(checks, str):
-        raise TypeError("checks is a collection of check names, not one name.")
-    unbound = sorted(set(checks) - set(US_CHECK_SPECS))
-    if unbound:
-        raise ValueError(
-            f"country 'us' binds no check named {unbound}; every entry must "
-            "name a check its country binds."
-        )
-    return MappingProxyType(
-        {
-            name: USCheckBinding(US_CHECK_SPECS[name], tool=tool)
-            for name in sorted(set(checks))
-        }
     )
 
 

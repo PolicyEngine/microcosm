@@ -162,15 +162,15 @@ Canonical artifact keys:
 | `fit_weight_records` | any build with production fits | `weights_audit`, `us_weights_audit`, `uk_weights_audit` (the UK check fails the audit when the record set is empty — a fit stage that emitted nothing is not vacuously passing) |
 | `candidate_input_mass_totals`, `reference_input_mass_totals` | data-only builds | `input_mass_parity` (shared binding) |
 | `tail_concentration_values`, `tail_concentration_weights` | data-only builds | `tail_concentration` (shared binding) |
-| `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `release_input_coverage`, both phases |
-| `build_stage_names` | the UK national build preflight | `source_coverage` |
-| `parity_evidence` | the UK national build and the UK local-area (dense) build | `export_surface`, `target_surface`, `target_fit`, `named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
-| `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `export_surface` (the reference's exported columns), `release_input_coverage` (the inputs it carries), microcosm#1095 |
-| `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `input_mass_parity` (UK override) |
-| `reviewed_input_mass_exclusions` (optional override) | the UK national build | `input_mass_parity` (UK override) |
-| `uk_area_support_summary`, `exclusions_evaluated_on` | the UK local rowwise build | `area_support` (UK binding; reviewed exclusions state the area's figures beside the floors it misses, and stale entries fail; they are gate-only and defer none of the area's cells, microcosm#1301) |
-| `local_target_diagnostics`, `exclusions_evaluated_on` | the UK local rowwise build | `per_family_fit` (the diagnostics only); `target_fit` on `surface: local_candidate` (UK binding; the local cells stand on `local_target_fit_reviewed_exclusions.json`, keyed `family/area_code/metric`, which lifts the fence only and is evaluated on the build's review date, microcosm#1301) |
-| `cgt_projection` | the UK calibration seam: read from the installed engine's growth path and exempt amounts, or stated from the manifest pins when no engine is installed (the receipt's `projection_engine` names the source, and the release certifier refuses a seam part whose fence read the pins) | `cgt_projection_entrants` (UK binding; the count is a cumulative stock by year, the bound is the vendored HMRC thin-band taxpayer count as a plausibility ceiling, and the growth path and exempt amount are pinned in the manifest and drift-checked, microcosm#970) |
+| `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `uk_release_input_coverage_manifest_current` in the preflight (the engine only) and `uk_release_input_coverage` in the terminal phase |
+| `build_stage_names` | the UK national build preflight | `uk_source_coverage` |
+| `parity_evidence` | the UK national build and the UK local-area (dense) build | `uk_export_surface`, `uk_target_surface`, `uk_target_fit`, `uk_named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
+| `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `uk_export_surface` (the reference's exported columns), `uk_release_input_coverage` (the inputs it carries), microcosm#1095 |
+| `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `uk_input_mass_parity` (UK override) |
+| `reviewed_input_mass_exclusions` (optional override) | the UK national build | `uk_input_mass_parity` (UK override) |
+| `uk_area_support_summary`, `exclusions_evaluated_on` | the UK local rowwise build | `uk_area_support` (UK binding; reviewed exclusions state the area's figures beside the floors it misses, and stale entries fail; they are gate-only and defer none of the area's cells, microcosm#1301) |
+| `local_target_diagnostics`, `exclusions_evaluated_on` | the UK local rowwise build | `uk_per_family_fit` (the diagnostics only); `uk_target_fit` on `surface: local_candidate` (UK binding; the local cells stand on `local_target_fit_reviewed_exclusions.json`, keyed `family/area_code/metric`, which lifts the fence only and is evaluated on the build's review date, microcosm#1301) |
+| `cgt_projection` | the UK calibration seam: read from the installed engine's growth path and exempt amounts, or stated from the manifest pins when no engine is installed (the receipt's `projection_engine` names the source, and the release certifier refuses a seam part whose fence read the pins) | `uk_cgt_projection_entrants` (UK binding; the count is a cumulative stock by year, the bound is the vendored HMRC thin-band taxpayer count as a plausibility ceiling, and the growth path and exempt amount are pinned in the manifest and drift-checked, microcosm#970) |
 
 The UK bindings
 (`microcosm.build.uk_runtime.battery_bindings.UK_CHECK_BINDINGS`, handed to
@@ -214,8 +214,8 @@ Blocking is a two-axis decision at each phase boundary:
   gets an honest non-shippable report instead of a crash, while a release
   build cannot excuse missing evidence. Entries may opt into
   `evidence_absent_blocks: true` when absence is itself a failed audit in
-  every posture; the UK `weights_audit` entry does this. The UK
-  `input_mass_parity` entry deliberately does not: missing licensed
+  every posture; the `uk_weights_audit` entry does this. The
+  `uk_input_mass_parity` entry deliberately does not: missing licensed
   reference totals record `evidence_absent`, and that gap blocks release
   candidates through the normal posture rule.
 - A synthetic smoke build (`synthetic_smoke=True`) runs on a fixture, not
