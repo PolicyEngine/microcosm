@@ -610,7 +610,7 @@ def test_a_build_with_its_own_county_cap_is_read_under_its_declared_caps(tmp_pat
     assert fields["own_loss_caps_by_level"]["same"] is False
     # The two builds share their row mapping, so only the caps are named.
     assert any(
-        "under different loss caps (10 and 1, with 10 for county rows), so" in limit
+        "under different loss caps (10 and 1 (10 for county rows)), so" in limit
         for limit in payload["limits"]
     )
     # The weights each row stores are the solver's equivalent ones.
@@ -658,6 +658,52 @@ def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_pat
     markdown = out.with_name("scorecard.md").read_text()
     assert "the build recorded no digest to compare with" in markdown
     assert "digest reproduced: False" not in markdown
+    assert any(
+        "row mappings (not recorded and us_acs_local_county.v2)" in limit
+        for limit in payload["limits"]
+    )
+
+
+def test_a_county_cap_equal_to_the_other_rows_cap_is_one_cap(tmp_path):
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=10.0,
+        engine="2.145.3",
+    )
+    # The release tool records the declared caps under this scope, equal or not.
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=10.0,
+        county_cap=10.0,
+        engine="2.145.3",
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    assert payload["yardstick"]["sensitivity_loss_caps"] == []
+    fields = payload["identity_comparison"]["fields"]
+    assert fields["own_loss_caps_by_level"]["same"] is True
+    assert not any("calibrated under different" in limit for limit in payload["limits"])
+    own = payload["run_metadata"]["own_weights"]
+    assert own["candidate"]["max_abs_difference_from_stored_row_weights"] == 0.0
+    markdown = out.with_name("scorecard.md").read_text()
+    assert (
+        "own_loss_caps_by_level: same (reference `none`, candidate `none`)" in markdown
+    )
 
 
 def test_area_reports_use_zero_padded_codes_and_the_paired_summary(builds):
