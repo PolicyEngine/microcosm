@@ -20,9 +20,11 @@ check that:
 A step that fits a model, or whose values go through a BLAS product, can round
 its last digit differently on another machine. Its digest is recorded per
 operating system and machine, and its check skips where none is recorded.
-Every other digest holds on every platform.
+Every other digest holds on every platform. Two of those steps draw childcare
+hours from SciPy's normal quantile, whose last bit depends on the machine, so
+their results' floats are rounded before they are digested.
 
-Two steps also hand the rules engine a frame of their own, which no result
+Three steps also hand the rules engine a frame of their own, which no result
 shows; those frames are checked to share the input's memory too.
 """
 
@@ -209,13 +211,15 @@ class _Step:
     ``digest`` is the recorded SHA-256 of the result's contents, or one per
     ``(platform.system(), platform.machine())``. ``on_copies`` is whether the
     step runs after the steps that copy households, and ``without`` names the
-    input columns to leave out.
+    input columns to leave out. ``digest_rounded`` is whether the result's
+    floats are rounded before they are digested.
     """
 
     run: Callable[[Frame, _Engine], Frame]
     digest: str | dict[tuple[str, str], str]
     on_copies: bool = True
     without: tuple[str, ...] = ()
+    digest_rounded: bool = False
 
     def input_frame(self) -> Frame:
         return with_receipts(
@@ -223,6 +227,11 @@ class _Step:
                 survey_population(copies=self.on_copies, without=self.without)
             )
         )
+
+    def contents_sha256(self, result: Frame) -> str:
+        if self.digest_rounded:
+            result = with_platform_independent_floats(result)
+        return frame_contents_sha256(result)
 
 
 def _add_frs_education_grant_split(frame: Frame, engine: _Engine) -> Frame:
@@ -450,12 +459,13 @@ STEPS: dict[str, _Step] = {
         lambda frame, engine: frs_take_up.add_frs_take_up(
             frame, contract=_CONTRACT, population_policy=_POPULATION_POLICY
         ),
-        digest="d62cc5cacf161cfb2e9d2ec1c88f28055bcdc02b3b253abda69db94d64861d8c",
+        digest="b6a5dd45b8ae670f0192dcb0b8f794bcad495080b274c3d23fa700e73249ca80",
         on_copies=False,
         without=(
             *frs_take_up.FRS_TAKE_UP_OUTPUT_COLUMNS,
             frs_take_up.UK_UNDER_TWO_USAGE_OUTPUT,
         ),
+        digest_rounded=True,
     ),
     "carers_allowance_take_up.redraw_carers_allowance_take_up": _Step(
         _redraw_carers_allowance_take_up,
@@ -469,7 +479,8 @@ STEPS: dict[str, _Step] = {
         lambda frame, engine: childcare_copy_take_up.redraw_childcare_copy_take_up(
             frame, contract=_CONTRACT
         ),
-        digest="aa28309ba0e1d7c0b3f8b90dbc9330d19b6aaed8a18071512b26a0aeea867a1b",
+        digest="0594a4ffa518b6b774548da7e17315b43cb3b42ff54d6ae5101e0eac9e07063f",
+        digest_rounded=True,
     ),
     "legacy_closure_take_up.assign_uc_claim_at_legacy_closure": _Step(
         lambda frame, engine: (
@@ -665,7 +676,7 @@ def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
 def test_step_result_has_the_recorded_contents(step_name: str) -> None:
     step = STEPS[step_name]
 
-    observed = frame_contents_sha256(step.run(step.input_frame(), _Engine()))
+    observed = step.contents_sha256(step.run(step.input_frame(), _Engine()))
 
     assert observed == _recorded_digest(step_name, observed)
 
