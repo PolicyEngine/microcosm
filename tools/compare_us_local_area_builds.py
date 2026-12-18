@@ -219,10 +219,18 @@ class LoadedBuild:
 
     @property
     def loss_caps_by_level(self) -> dict[str, float]:
-        """The cap of each level that does not take :attr:`loss_cap`."""
+        """The cap of each level that does not take :attr:`loss_cap`.
+
+        A level declared at the same cap as the other rows is left out: the
+        build calibrated under one cap.
+        """
 
         by_level = self.declared_caps.get("by_level") or {}
-        return {str(level): float(cap) for level, cap in sorted(by_level.items())}
+        return {
+            str(level): float(cap)
+            for level, cap in sorted(by_level.items())
+            if float(cap) != self.loss_cap
+        }
 
     @property
     def loss_cap(self) -> float | None:
@@ -929,7 +937,9 @@ def build_identity(
         "households": surface.get("n_records"),
         "targets": len(build.specs),
         "own_loss_cap": build.loss_cap,
-        "own_loss_caps_by_level": build.loss_caps_by_level,
+        "own_loss_caps_by_level": (
+            None if build.loss_cap is None else build.loss_caps_by_level
+        ),
         "own_row_mapping": build.target_loss.get("row_mapping"),
         "own_weights_sha256": build.target_loss.get("weights_sha256"),
         "own_final_loss": build.diagnostics.get("final_loss"),
@@ -999,10 +1009,11 @@ def _cap_text(build: LoadedBuild) -> str:
     """A build's own loss caps for a sentence; a build may record none."""
 
     cap = "not recorded" if build.loss_cap is None else f"{build.loss_cap:g}"
-    return cap + "".join(
-        f", with {level_cap:g} for {level} rows"
+    by_level = ", ".join(
+        f"{level_cap:g} for {level} rows"
         for level, level_cap in build.loss_caps_by_level.items()
     )
+    return f"{cap} ({by_level})" if by_level else cap
 
 
 def adapter_limits(
@@ -1058,7 +1069,8 @@ def adapter_limits(
             f"loss caps ({_cap_text(reference)} and {_cap_text(candidate)})"
         )
     mappings = [
-        build.target_loss.get("row_mapping") for build in (reference, candidate)
+        build.target_loss.get("row_mapping") or "not recorded"
+        for build in (reference, candidate)
     ]
     if mappings[0] != mappings[1]:
         differences.append(f"row mappings ({mappings[0]} and {mappings[1]})")
@@ -1101,9 +1113,13 @@ def _identity_lines(comparison: Mapping[str, Any]) -> list[str]:
         same = {True: "same", False: "different", None: "not recorded by both"}[
             entry["same"]
         ]
+        shown = {
+            side: "none" if entry[side] == {} else entry[side]
+            for side in ("reference", "candidate")
+        }
         lines.append(
-            f"- {name}: {same} (reference `{entry['reference']}`, candidate "
-            f"`{entry['candidate']}`)"
+            f"- {name}: {same} (reference `{shown['reference']}`, candidate "
+            f"`{shown['candidate']}`)"
         )
     line = (
         f"- Shared target names: {comparison['shared_target_names']:,}; equal values "
