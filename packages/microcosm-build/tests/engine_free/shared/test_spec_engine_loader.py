@@ -78,7 +78,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
     # now attested, moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        'ecf8a18691381ce79e6d55b7a185ccb2c6204814caa76f8462bd0115cb03030d'
+        '26ceb78454d706a460634ce1327acdf480f8fffc2cf98a828ff8e624bb05c577'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
