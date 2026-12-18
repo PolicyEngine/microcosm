@@ -51,6 +51,9 @@ from microcosm.build.us_runtime.h5_io import (
     us_multispine_pool_release_receipt,
     write_nullable_us_h5,
 )
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+)
 from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
@@ -1115,7 +1118,7 @@ def _cached_canonical_stacked_late_dag_receipt(
         "completion": {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         },
     }
@@ -1468,18 +1471,37 @@ def _rewrite_as_legacy_relocated_worker_pool(
         available
     )
 
+    # Schema 9/16 transferred only the two immigration labels. The fixture
+    # serializes the group separately in the execution and aggregate receipts.
+    clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
+    clock_label = f"person/source_operator_immigration/{clock}"
+    transfer = dag["post_puf_transfer"]
+    del transfer["targets"][clock_label]
+    transfer["completion"]["target_count"] = len(transfer["targets"])
+
     # A schema-9/16 pool predates the public-pension leaves on late transfer
     # retirement-predictor inputs and carries the historical 3-component
     # transfer execution contract.
     legacy_excluded_transfer_cols = {
         ("person", "taxable_public_pension_income"),
         ("person", "tax_exempt_public_pension_income"),
+        ("person", clock),
     }
     transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
     rewritten_transfer_rows = 0
     for row in dag["execution"]:
+        if row["kind"] in {"post_clone_source", "late_transfer"}:
+            row["output_surface"] = [
+                output
+                for output in row["output_surface"]
+                if (output["entity"], output["column"]) != ("person", clock)
+            ]
         if not str(row.get("producer", "")).startswith("transfer:"):
             continue
+        if clock_label in row["producer_receipt"]["targets"]:
+            for group in (row["producer_receipt"], transfer["groups"][row["producer"]]):
+                group["ordered_targets"].remove(clock)
+                del group["targets"][clock_label]
         model_config_shas: dict[tuple[str, str], str] = {}
         for receipt_key, receipt_val in row["available_input_receipts"].items():
             if not receipt_key.endswith(f".{transfer_model_config_col}"):
@@ -1488,6 +1510,8 @@ def _rewrite_as_legacy_relocated_worker_pool(
                 continue
             entity = receipt_key.split(".", 1)[0]
             model_binding = receipt_val["binding"]
+            if clock in model_binding["ordered_targets"]:
+                model_binding["ordered_targets"].remove(clock)
             model_binding["transfer_execution_contract"] = (
                 stacked_spine_module._legacy_late_transfer_execution_contract_identity(
                     targets=model_binding["ordered_targets"]
@@ -1528,10 +1552,8 @@ def _rewrite_as_legacy_relocated_worker_pool(
         rewritten_transfer_rows += 1
     assert rewritten_transfer_rows > 0
 
-    # A schema-9/16 pool predates housing-stage edits to source_stages.json, so
-    # its 15 manifest-backed post-clone source receipts bind the historical
-    # source_stages.json asset SHA-256 even though their 15 stage specs are
-    # unchanged.
+    # All 15 manifest-backed sources bind the historical source_stages.json.
+    # Immigration also binds its original two-output stage and output family.
     source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
     source_config_key = f"person.{source_config_column}"
     rewritten_source_rows = 0
@@ -1554,9 +1576,16 @@ def _rewrite_as_legacy_relocated_worker_pool(
         source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
         if not isinstance(source_stage_spec, dict):
             continue
-        source_stage_spec["asset_sha256"] = (
-            stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
-        )
+        if row["producer"] == "source:with_us_immigration_inputs":
+            source_config_receipt["binding"] = (
+                stacked_spine_module._legacy_late_source_execution_config_binding(
+                    row["producer"]
+                )
+            )
+        else:
+            source_stage_spec["asset_sha256"] = (
+                stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+            )
         source_config_receipt["binding_sha256"] = (
             stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
         )

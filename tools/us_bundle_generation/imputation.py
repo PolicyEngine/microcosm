@@ -884,6 +884,15 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    entry_clock = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["immigration_clock_age_bound"],
+                "immigration clock age-bound post-transfer contract",
+            )
+        )
+    )
+    entry_clock.pop("enabled")
     passive = deepcopy(
         dict(
             _mapping_like(
@@ -922,6 +931,10 @@ def _normalise_transfer_execution(
                 ]
             },
             "contract": adult_care,
+        },
+        "immigration_clock_age_bound": {
+            "activation": {"all_targets": [str(entry_clock["target"])]},
+            "contract": entry_clock,
         },
         "schedule_d_capital_gain_distributions": {
             "activation": {
@@ -2096,12 +2109,12 @@ def _assert_invariants(
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
         "primary_puf_qrf": (1, 65),
-        "late_producer_dag": (19, 71),
+        "late_producer_dag": (19, 72),
     }
     expected_dtypes = {
         "gap_fill_stacked_spine": {"bool": 20, "float": 30, "int": 1},
         "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
-        "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
+        "late_producer_dag": {"bool": 17, "float": 52, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
         rows = by_stage.get(stage, [])
@@ -2155,9 +2168,19 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    # The federal share adds one optional allocation input and one authored
-    # primary output. It contributes nothing to retirement predictors.
-    expected_graph_counts = (2768, 93, 229, 36, 0, 216)
+    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
+    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
+    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
+    # microcosm#1068 added taxable_public_pension_income and
+    # tax_exempt_public_pension_income to the late optional retirement inputs
+    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
+    # +1 compiled output, +1 optional-absence receipt).
+    # years_since_us_entry adds one input, one authored output and two
+    # compiled outputs (microcosm#776).
+    # The federal pension share adds one optional allocation input, one
+    # authored primary output, one compiled output, one retirement input
+    # and one optional-absence receipt (microcosm#2173).
+    expected_graph_counts = (2769, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

@@ -110,6 +110,8 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     "detailed_industry_recode",
     "major_industry_recode",
     "worked_last_year",
+    # PolicyEngine/microcosm#776: the immigration stage's entry clock.
+    "years_since_us_entry",
     # PolicyEngine/microcosm#1068: public DB pension leaves split from private
     # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
     "taxable_public_pension_income",
@@ -270,6 +272,19 @@ POST_REFERENCE_COLUMN_NOTES = {
         "pensions (PolicyEngine/microcosm#2173). The build uses code 3 in "
         "either ASEC pension slot, reapplies the federal share to tax-detail "
         "support amounts and models that share for ACS recipients."
+    ),
+    "years_since_us_entry": (
+        "Entry clock of the immigration stage (PolicyEngine/microcosm#776): "
+        "the time period minus an arrival year drawn within the CPS PEINUSYR "
+        "band for the foreign-born, age for the US-born. The engine's federal "
+        "five-year bar (8 USC 1613), Washington TANF's five-year bar and the "
+        "Washington RCA window read it (PolicyEngine-US 2.2.1), and "
+        "PolicyEngine-US 2.125.1 also reads it for the Missouri SSP waiting "
+        "period; without it every person gets the PolicyEngine-US default "
+        "of 5, past the bar, and PolicyEngine/policyengine-us#9732 removes "
+        "that default. Required with NO reviewed exclusion; artifacts "
+        "labelled before #776 do not persist it — the intended red gate "
+        "until a national build carries it."
     ),
     **{
         column: (
@@ -1704,7 +1719,9 @@ def build_manifest() -> dict:
             "local-area transfer requires in its donor "
             "(PolicyEngine/microcosm#978 option 1), the work-experience inputs "
             "detailed_industry_recode, major_industry_recode, worked_last_year "
-            "(PolicyEngine/microcosm#719), the public defined-benefit pension "
+            "(PolicyEngine/microcosm#719), the immigration stage's entry clock "
+            "years_since_us_entry (PolicyEngine/microcosm#776), the public "
+            "defined-benefit pension "
             "leaves taxable_public_pension_income and "
             "tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), "
             "the federal subset taxable_federal_pension_income "

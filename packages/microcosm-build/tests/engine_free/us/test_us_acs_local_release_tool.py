@@ -4394,12 +4394,15 @@ def test_donor_snap_take_up_is_an_optional_flag_that_materialize_requires(
         )
 
 
+@pytest.mark.parametrize("donor", ["asset_only", "joint"])
 def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, donor
 ) -> None:
     """The state FNS households come from the registry materialize already
     compiled, read as the fiscal lane's SNAP stage reads them; the factors
-    come from the donor release's record, with its file's digest."""
+    come from the donor release's record, with its file's digest. A donor
+    built before the joint income-by-asset table stored asset-only factors,
+    and those read back as they were written."""
 
     module = _load_tool_module()
     monkeypatch.setattr(
@@ -4422,21 +4425,28 @@ def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
         _snap_spec("usda_snap.persons.ca", "6", 5.0e6, role="snap_persons"),
     ]
     compiled = (SimpleNamespace(specs=specs), [])
-    record = _snap_fixtures()._propensity().record()
-    donor = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
+    fixtures = _snap_fixtures()
+    written = (
+        fixtures._propensity()
+        if donor == "asset_only"
+        else fixtures._joint_propensity()
+    )
+    record = json.loads(json.dumps(written.record(), allow_nan=False))
+    path = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
 
     targets = module.acs_local_snap_take_up_targets(
-        "facts.jsonl", compiled=compiled, donor_snap_take_up=donor
+        "facts.jsonl", compiled=compiled, donor_snap_take_up=path
     )
 
     table = targets["state_targets"]
     assert table["state_fips"].tolist() == ["06", "36"]
     assert table["target"].tolist() == [1_900_000.0, 1_600_000.0]
     assert table["source_record_id"].tolist() == ["usda_snap.ca", "usda_snap.ny"]
+    assert targets["fill_propensity"] == written
     assert targets["fill_propensity"].record() == record
     assert targets["fill_propensity_source"] == {
         "name": "us_snap_state_take_up.json",
-        "sha256": module._sha256(donor),
+        "sha256": module._sha256(path),
         "entry": "fill_propensity",
     }
 
@@ -4583,6 +4593,8 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
     assert call["state_targets"] is targets["state_targets"]
     assert call["fill_propensity"] is targets["fill_propensity"]
     assert call["fill_propensity_source"] == targets["fill_propensity_source"]
+    # Not a joint table, so no income is read and none of the register is.
+    assert call["reviewed_income_nulls"] == ()
     assert callable(call["benefit_month_share"])
     assert recorded["gate"] == {
         "name": "acs_local_snap_take_up_signal",
@@ -4618,6 +4630,221 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
         module._with_local_snap_take_up(
             "frame", seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
         )
+
+
+def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
+    monkeypatch,
+) -> None:
+    """With a joint donor, the stage reads the staging register's reviewed
+    income nulls, probed in the frame's own column types, so a null it reads
+    as zero is one the released file fills with zero."""
+
+    module = _load_tool_module()
+    person = pd.DataFrame(
+        {
+            "s_corp_income": pd.Series([1.0], dtype="Float64"),
+            "is_household_head": pd.Series([pd.NA], dtype="Int64"),
+        }
+    )
+    frame = SimpleNamespace(table={"person": person}.__getitem__)
+    targets = {
+        "state_targets": pd.DataFrame({"state_fips": ["06"], "target": [1.0]}),
+        "fill_propensity": _snap_fixtures()._joint_propensity(),
+        "fill_propensity_source": {"name": "us_snap_state_take_up.json"},
+    }
+    read = []
+    monkeypatch.setattr(
+        module,
+        "_snap_fill_reviewed_income_nulls",
+        lambda path, *, dtypes: read.append((path, dtypes)) or ("s_corp_income",),
+    )
+    calls = []
+
+    def assign(frame, **kwargs):
+        calls.append(kwargs)
+        return frame, copy.deepcopy(_snap_stage_receipt(share=0.6))
+
+    monkeypatch.setattr(module, "with_acs_local_snap_take_up", assign)
+    monkeypatch.setattr(
+        module,
+        "acs_local_snap_take_up_signal_gate",
+        lambda frame, *, receipt: GateResult(
+            name="acs_local_snap_take_up_signal", passed=True
+        ),
+    )
+    module._with_local_snap_take_up(
+        frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+    )
+    assert read == [(Path("s"), person.dtypes.to_dict())]
+    assert str(read[0][1]["is_household_head"]) == "Int64"
+    assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
+
+
+def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
+    tmp_path, monkeypatch
+) -> None:
+    """A column is listed only if the fill reads its null as a default and the
+    engine pass fills it with that value: a registered person engine input the
+    fill reads, not a never-default column, whose default, filled into a null
+    of the column's own type and cast to the variable's, is zero (False for
+    the head flag). The rest aren't: a nonzero, Boolean or enum default for
+    an income column, a zero default for the head flag, a column the engine
+    doesn't take as an input or doesn't know, a never-default column, another
+    entity's column, a column the fill doesn't read (an ESI premium, which
+    the engine pass refuses to default), and a column whose type refuses its
+    default."""
+
+    from enum import Enum
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        FakeEngine,
+        write_summary,
+    )
+
+    module = _load_tool_module()
+    monkeypatch.setattr(
+        module,
+        "NEVER_DEFAULT_FILLED",
+        module.NEVER_DEFAULT_FILLED | {("person", "workers_compensation")},
+    )
+    register = {
+        "s_corp_income": 9,
+        "employment_income_before_lsr": 4,
+        "is_household_head": 2,
+        "rental_income": 1,
+        "farm_rent_income": 1,
+        "partnership_income": 1,
+        "farm_operations_income": 1,
+        "estate_income": 1,
+        "taxable_interest_income": 2,
+        "veterans_benefits": 3,
+        "workers_compensation": 1,
+        "employer_sponsored_insurance_premiums": 5,
+        "previous_year_income_available": 9,
+    }
+    # Each other exclusion is tested on a column the fill does read, so the
+    # fill-input filter alone can't pass it.
+    fill_read = module.SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
+    assert set(register) - fill_read == {
+        "employer_sponsored_insurance_premiums",
+        "previous_year_income_available",
+    }
+    assert "child_support_received" in fill_read
+    summary = write_summary(tmp_path / "summary.json", register)
+    # A tax-unit column under a fill input's name: the fill reads persons only.
+    stored = json.loads(summary.read_text())
+    stored["reviewed_engine_input_nulls"].append(
+        {"entity": "tax_unit", "column": "child_support_received", "missing_rows": 1}
+    )
+    summary.write_text(json.dumps(stored))
+
+    class Engine(FakeEngine):
+        def variables(self) -> list[str]:
+            # taxable_interest_income is a formula output, not an input.
+            return sorted(
+                {*register, "child_support_received"} - {"taxable_interest_income"}
+            )
+
+    float_zero = SimpleNamespace(default_value=0.0, value_type=float)
+    system = SimpleNamespace(
+        variables={
+            # An int default on a float variable is cast as the pass casts it.
+            "s_corp_income": SimpleNamespace(default_value=0, value_type=float),
+            "employment_income_before_lsr": float_zero,
+            "is_household_head": SimpleNamespace(default_value=False, value_type=bool),
+            # Cast to the variable's type, a False default fills a null as 0.0.
+            "rental_income": SimpleNamespace(default_value=False, value_type=float),
+            # Filled with False, not a number, so not read as zero income.
+            "farm_rent_income": SimpleNamespace(default_value=False),
+            "partnership_income": SimpleNamespace(default_value=40.0, value_type=float),
+            # A zero default on a Boolean variable fills False, not zero income.
+            "farm_operations_income": SimpleNamespace(default_value=0, value_type=bool),
+            "estate_income": SimpleNamespace(
+                default_value=Enum("Status", "NONE").NONE, value_type=Enum
+            ),
+            "taxable_interest_income": float_zero,
+            # veterans_benefits is an engine input the system doesn't define.
+            "workers_compensation": float_zero,
+            "employer_sponsored_insurance_premiums": float_zero,
+            "previous_year_income_available": SimpleNamespace(
+                default_value=True, value_type=bool
+            ),
+            "child_support_received": float_zero,
+        }
+    )
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
+    ) == (
+        "employment_income_before_lsr",
+        "is_household_head",
+        "rental_income",
+        "s_corp_income",
+    )
+
+    # The probe takes each column's own type. A nullable integer or float
+    # column fills a False default as zero, as a float column does, but a
+    # nullable Boolean column refuses a numeric default, so an income column
+    # held that way isn't listed.
+    held = {
+        "employment_income_before_lsr": "Int64",
+        "is_household_head": "Float64",
+        "rental_income": "Int64",
+        "s_corp_income": "boolean",
+    }
+    assert module._snap_fill_reviewed_income_nulls(
+        summary, dtypes=held, engine=Engine(), system=system
+    ) == ("employment_income_before_lsr", "is_household_head", "rental_income")
+
+    # A head flag the engine defaulted to anything but False isn't listed.
+    system.variables["is_household_head"] = float_zero
+    assert "is_household_head" not in module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype", ["Int64", "UInt8", "Float64", "boolean", "float64", "object"]
+)
+@pytest.mark.parametrize(
+    "default", [False, np.False_, 0], ids=["False", "numpy_False", "zero"]
+)
+def test_the_engine_pass_fills_a_null_flag_with_its_default_in_any_column_type(
+    dtype, default
+) -> None:
+    """A nullable integer or float column refuses a fill with False, so a
+    Boolean default fills there as the number it equals; a zero default fills
+    as it always has. A nullable Boolean column takes only a Boolean
+    default, as before."""
+
+    module = _load_tool_module()
+    null = np.nan if dtype == "float64" else None if dtype == "object" else pd.NA
+    values = pd.Series([1, 0, null], dtype=dtype)
+    if dtype == "boolean" and not isinstance(default, bool | np.bool_):
+        with pytest.raises(TypeError):
+            module._filled_values(values, default, bool)
+        return
+    filled = module._filled_values(values, default, bool)
+    assert filled.dtype == bool
+    assert filled.tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "Float64", "float64"])
+def test_the_engine_pass_fills_a_false_default_on_a_float_variable_as_zero(
+    dtype,
+) -> None:
+    """Cast to the variable's type, a False default fills a null as 0.0, in a
+    NumPy float column and in a nullable integer or float one, and any other
+    default fills as itself."""
+
+    module = _load_tool_module()
+    null = np.nan if dtype == "float64" else pd.NA
+    filled = module._filled_values(pd.Series([2, null], dtype=dtype), False, float)
+    assert filled.dtype == np.float64
+    assert filled.tolist() == [2.0, 0.0]
+    if dtype != "Int64":
+        # Only a Boolean default is numbered: any other fills as itself.
+        other = module._filled_values(pd.Series([null], dtype=dtype), 2.5, float)
+        assert other.tolist() == [2.5]
 
 
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:

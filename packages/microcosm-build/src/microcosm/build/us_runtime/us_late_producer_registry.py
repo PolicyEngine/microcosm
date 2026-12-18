@@ -31,6 +31,9 @@ from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+)
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
     ProducerInput,
@@ -69,6 +72,7 @@ __all__ = [
     "CANONICAL_US_LATE_PRODUCER_SCHEDULE",
     "LEGACY_US_LATE_PRODUCER_REGISTRY",
     "LEGACY_US_LATE_PRODUCER_SCHEDULE",
+    "LEGACY_US_LATE_TRANSFER_GROUPS",
     "CANONICAL_US_LATE_SOURCE_OUTPUTS",
     "CANONICAL_US_LATE_TRANSFER_GROUPS",
     "EffectiveInputRequirement",
@@ -1441,13 +1445,13 @@ CANONICAL_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
 )
 if (
     len(CANONICAL_US_LATE_TRANSFER_GROUPS) != 19
-    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 71
+    or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 72
 ):
-    # 71 since policyengine-us removed the second-home mortgage interest leg
-    # (policyengine-us#9605), one of the PUF QRF's late transfer targets.
+    # The entry clock adds one target to the 71 remaining after removal
+    # of the second-home mortgage interest leg (policyengine-us#9605).
     raise RuntimeError(
         "Canonical US late transfer must contain exactly 19 bounded groups "
-        "and 71 ordered targets."
+        "and 72 ordered targets."
     )
 _canonical_late_targets = {
     target for group in CANONICAL_US_LATE_TRANSFER_GROUPS for target in group.targets
@@ -1456,11 +1460,11 @@ if (
     len(_BOOLEAN_LATE_TARGETS) != 17
     or len(_STRING_LATE_TARGETS) != 2
     or not (_BOOLEAN_LATE_TARGETS | _STRING_LATE_TARGETS) <= _canonical_late_targets
-    or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 52
+    or len(_canonical_late_targets - _BOOLEAN_LATE_TARGETS - _STRING_LATE_TARGETS) != 53
 ):
     raise RuntimeError(
-        "Canonical US late target kinds must partition 71 targets into "
-        "52 numeric, 17 boolean, and 2 string inputs."
+        "Canonical US late target kinds must partition 72 targets into "
+        "53 numeric, 17 boolean, and 2 string inputs."
     )
 US_LATE_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
     MappingProxyType(
@@ -1645,6 +1649,8 @@ def _build_registry(
     *,
     primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
     excluded_primary_puf_outputs: frozenset[tuple[str, str]] = frozenset(),
+    excluded_late_outputs: frozenset[tuple[str, str]] = frozenset(),
+    transfer_groups: Sequence[TransferProducerGroup] = CANONICAL_US_LATE_TRANSFER_GROUPS,
     source_input_inventories: Mapping[
         str, SourceInputInventory
     ] = US_LATE_SOURCE_INPUT_INVENTORIES,
@@ -1653,7 +1659,7 @@ def _build_registry(
     ] = US_LATE_TRANSFER_INPUT_INVENTORIES,
 ) -> dict[str, ProducerContract]:
     late_surface = pool_post_puf_transfer_target_families()
-    late_keys = _target_key_rows(late_surface)
+    late_keys = _target_key_rows(late_surface) - excluded_late_outputs
     puf_keys = _target_key_rows(pool_post_puf_puf_producer_target_families())
     declared_primary_outputs = tuple(
         ProducerOutput(entity, column, _PUF_CLONE_SCOPE)
@@ -1788,7 +1794,7 @@ def _build_registry(
 
     group_by_target = {
         (group.entity, target): group
-        for group in CANONICAL_US_LATE_TRANSFER_GROUPS
+        for group in transfer_groups
         for target in group.targets
     }
     source_dependencies: dict[str, list[ProducerInput]] = defaultdict(list)
@@ -1896,7 +1902,11 @@ def _build_registry(
                 }
             ),
             outputs=(
-                *CANONICAL_US_LATE_SOURCE_OUTPUTS[operator],
+                *(
+                    output
+                    for output in CANONICAL_US_LATE_SOURCE_OUTPUTS[operator]
+                    if (output.entity, output.column) not in excluded_late_outputs
+                ),
                 ProducerOutput(
                     "person",
                     f"{_SOURCE_RECEIPT_PREFIX}{operator}",
@@ -1936,7 +1946,7 @@ def _build_registry(
     )
 
     covered: set[tuple[str, str]] = set()
-    for group in CANONICAL_US_LATE_TRANSFER_GROUPS:
+    for group in transfer_groups:
         group_transfer_inventory = transfer_input_inventories[group.name]
         inputs: list[ProducerInput] = list(
             _inventory_contract_inputs(
@@ -2068,6 +2078,24 @@ CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     external_stages=US_LATE_EXTERNAL_STAGES,
 )
+# Schema 16 sealed only the two immigration labels on both producer surfaces.
+_LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS = frozenset(
+    {("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}
+)
+LEGACY_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
+    {
+        entity: {
+            family: tuple(
+                target
+                for target in targets
+                if (entity, target) not in _LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS
+            )
+            for family, targets in families.items()
+        }
+        for entity, families in pool_post_puf_transfer_target_families().items()
+    },
+    max_targets_per_fit=_DEFAULT_MAX_TARGETS_PER_FIT,
+)
 _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
     {
         "housing_tenure_household",
@@ -2163,6 +2191,8 @@ LEGACY_US_LATE_PRODUCER_REGISTRY: Mapping[str, ProducerContract] = MappingProxyT
     _build_registry(
         primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,
         excluded_primary_puf_outputs=_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS,
+        excluded_late_outputs=_LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS,
+        transfer_groups=LEGACY_US_LATE_TRANSFER_GROUPS,
         source_input_inventories=_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES,
         transfer_input_inventories=_LEGACY_SCHEMA_16_TRANSFER_INPUT_INVENTORIES,
     )
@@ -2294,6 +2324,10 @@ def legacy_us_late_producer_schedule_receipt() -> Mapping[str, object]:
     receipt["order"] = list(LEGACY_US_LATE_PRODUCER_SCHEDULE.order)
     receipt["waves"] = [list(wave) for wave in LEGACY_US_LATE_PRODUCER_SCHEDULE.waves]
     receipt["edges"] = [list(edge) for edge in LEGACY_US_LATE_PRODUCER_SCHEDULE.edges]
+    targets = {group.name: group.targets for group in LEGACY_US_LATE_TRANSFER_GROUPS}
+    for group in receipt["transfer_groups"]:
+        group["targets"] = list(targets[group["name"]])
+    receipt["transfer_target_count"] = sum(map(len, targets.values()))
     receipt["source_input_inventories"] = [
         _inventory_payload(_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES[operator])
         for operator in sorted(_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES)
