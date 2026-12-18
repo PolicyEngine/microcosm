@@ -1510,6 +1510,19 @@ _KERNEL_UNBOUND_NAMES: dict[tuple[str, str], str] = {
         "gate can serve a stale count of another column under a renamed "
         "constant (microcosm#931)"
     ),
+    ("microcosm.build.donor_aging", "DonorAgingError"): (
+        "the shared donor-aging kernel's error, a record. The spine gates' "
+        "transferred phase reaches it only where the UK resolver's declaration "
+        "readers raise it to refuse a missing or malformed aging declaration: "
+        "the road-fuel level check reads the LCFS stage's declared litre "
+        "proxies through donor_aging_columns_view. Nothing on that path "
+        "catches it, and the battery's fail-closed wrapper turns any raising "
+        "evaluator into a failed gate that names the class. The resolver "
+        "imports the class by that name, so a rename edits the resolver, which "
+        "the phase's own code hashes (checked). A class that gained a method "
+        "or a field would be a value, which the rule follows into the kernel's "
+        "module, and every spine stage that ages a donor hashes that module"
+    ),
 }
 #: Where the kernel rule stops, each with why a kernel that names the
 #: definition need not hash what lies beyond it;
@@ -2632,6 +2645,16 @@ def test_every_uk_graph_kernel_hashes_each_helper_it_computes_through() -> None:
     # columns' name.
     population = inspect.signature(graph_targets.append_uk_target_nodes).parameters
     assert population["population"].default is inspect.Parameter.empty
+    # The shared donor-aging error's reason: the UK resolver raises the
+    # kernel's own class, and the spine gates' transferred code hashes the
+    # resolver.
+    from microcosm.build import donor_aging as shared_donor_aging
+    from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
+
+    assert uk_donor_aging.DonorAgingError is shared_donor_aging.DonorAgingError
+    assert "microcosm.build.uk_runtime.donor_aging" in _phase_code_modules(
+        _gate_batteries()["spine"], "transferred"
+    )
     # And the premises of their reason for the writers. On the spine, the
     # geographic expansion alone writes the clone index columns, and its key
     # hashes geographic_clones; the spine build installs it at the clone count

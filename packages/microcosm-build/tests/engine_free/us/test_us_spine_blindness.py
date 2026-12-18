@@ -563,6 +563,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
         "puf_capital_gains_tail.py",
+        # The PUF donor's declared aging to the build year (microcosm#1248);
+        # it ages donor columns and treats no population.
+        "puf_donor_aging.py",
         "puf_donor_io.py",  # Bounded donor artifact I/O; no population treatment.
         "puf_e01000_reconciliation.py",
         "puf_interest_components.py",
@@ -4271,10 +4274,13 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # sidecar that cps_carried.py splits public and private pensions from
         # (#1068).
         # 89 adds acs_bedrooms.py, which the pool calls before cloning.
-        # 88: gate_scopes.py went when each tool selected its part of
+        # 91 adds puf_donor_aging.py, which ages the PUF donor
+        # (microcosm#1248), and target_aging.py, whose projection factors the
+        # donor shares with the targets.
+        # 90: gate_scopes.py went when each tool selected its part of
         # us/checks.json (1.1 · 4).
-        assert len(runtime_graph) == 88, (
-            f"{tool.name} must reach the pinned 88-module runtime graph; "
+        assert len(runtime_graph) == 90, (
+            f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

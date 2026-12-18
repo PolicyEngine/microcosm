@@ -960,6 +960,8 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["was_wealth"].operations] == [
             "derive",
+            # The round-8 donor to calendar 2024 before the fit (#2161).
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf_chain",
             # microcosm#931: the area home values, inside the chain.
@@ -972,6 +974,7 @@ class TestE3ManifestLockstep:
         assert [op.kind for op in stages["was_lisa"].operations] == [
             "verify_vendored_fact_resource",
             "clean_was_lisa_donor",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "impute_lifetime_isa_ownership",
             "anchor_lifetime_isa_ownership",
@@ -996,7 +999,7 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["lcfs_consumption"].operations] == [
             "derive",
-            "uprate_donor_columns",
+            "age_donor_columns",
             "iterative_proportional_fit",
             "assign_binary_from_rate",
             "materialize_rules_engine_predictors",
@@ -1020,7 +1023,7 @@ class TestE3ManifestLockstep:
         assert [op.kind for op in stages["etb_vat"].operations] == [
             "derive",
             # The donor's disposable income to the base year (microcosm#1164).
-            "uprate_donor_columns",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf",
             "support_clip",
@@ -1028,7 +1031,7 @@ class TestE3ManifestLockstep:
         ]
         assert [op.kind for op in stages["etb_services"].operations] == [
             "derive",
-            "uprate_donor_columns",
+            "age_donor_columns",
             "materialize_rules_engine_predictors",
             "fit_weighted_qrf_chain",
             "support_clip",
@@ -1167,7 +1170,7 @@ class TestE3ManifestLockstep:
             UC_REPORTER_SCREEN_VARIABLES,
         )
         from microcosm.build.uk_runtime.was_wealth import (
-            UK_WAS_ENGINE_PREDICTORS,
+            UK_WAS_WEALTH_ENGINE_PREDICTORS,
             UK_WAS_WEALTH_PREDICTORS,
         )
 
@@ -1210,11 +1213,11 @@ class TestE3ManifestLockstep:
             == UK_BRMA_PREDICTORS
         )
         assert (
-            tuple(stages["was_wealth"].operations[1].parameters["predictors"])
-            == UK_WAS_ENGINE_PREDICTORS
+            tuple(stages["was_wealth"].operations[2].parameters["predictors"])
+            == UK_WAS_WEALTH_ENGINE_PREDICTORS
         )
         assert (
-            tuple(stages["was_wealth"].operations[2].parameters["predictors"])
+            tuple(stages["was_wealth"].operations[3].parameters["predictors"])
             == UK_WAS_WEALTH_PREDICTORS
         )
         lcfs = stages["lcfs_consumption"]
@@ -1361,7 +1364,7 @@ class TestE3ManifestLockstep:
 
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
-        qrf = stages["was_wealth"].operations[2]
+        qrf = stages["was_wealth"].operations[3]
 
         assert qrf.kind == "fit_weighted_qrf_chain"
         assert tuple(qrf.parameters["predictors"]) == UK_WAS_WEALTH_PREDICTORS
@@ -1404,7 +1407,7 @@ class TestE3ManifestLockstep:
         spec = load_country_spec("uk")
         stages = {stage.stage: stage for stage in spec.sources.stages}
 
-        qrf = stages["was_wealth"].operations[2]
+        qrf = stages["was_wealth"].operations[3]
 
         assert qrf.kind == "fit_weighted_qrf_chain"
         assert qrf.parameters["seed"] == 0

@@ -2627,7 +2627,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "includes a Forbes-backed 3,900-record open tail; this runtime "
             "reconstructs the bounded-record AGI lineage and anchors every "
             "Forbes-tail record in the final published AGI band without rerunning "
-            "Forbes synthesis. Support is clipped to the PUF's realized ranges."
+            "Forbes synthesis. That uprating reached TY2021 levels only; the "
+            "donor build ages every dollar column to the build year by "
+            "puf_donor_aging.json (microcosm#1248). Support is clipped to the "
+            "PUF's realized ranges."
         ),
     ),
     US_EDUCATION_INPUTS_STAGE_NAME: DonorSpec(

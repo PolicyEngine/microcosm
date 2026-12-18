@@ -510,6 +510,9 @@ def _finalize(
         },
         index=_recipient_index(frame),
     )
+    # The bound holds at the raw-draw seam; the donor-level pin that runs
+    # last scales whole legs and has its own tests (test_us_puf_donor_level_pin).
+    kwargs.setdefault("donor_level_pin_outputs", ())
     return puf_support_module.finalize_us_puf_tax_detail_predictions(
         frame,
         donor,
@@ -765,12 +768,18 @@ def test_sparsification_rescales_bounded_draws_by_one_common_factor() -> None:
     )
 
 
-def test_signed_mass_calibration_rescales_each_bounded_leg_by_one_factor() -> None:
+def test_the_donor_level_pin_rescales_each_bounded_leg_by_one_factor() -> None:
     frame = _recipient_frame([20.0, 400.0, 600.0, 980.0, 300.0])
     donor = _heavy_tail_donor(_CALIBRATED)
     raw = np.asarray([150.0, 2.0e8, -40_000.0, 4_000.0, -100.0])
 
-    finalized = _finalize(frame, donor, {_CALIBRATED: raw}, diagnostics=[])
+    finalized = _finalize(
+        frame,
+        donor,
+        {_CALIBRATED: raw},
+        diagnostics=[],
+        donor_level_pin_outputs=None,
+    )
 
     weights = _recipient_weights(frame)
     floor, cap = _bounds(donor[_CALIBRATED], donor["weight"], weights)
@@ -786,11 +795,11 @@ def test_signed_mass_calibration_rescales_each_bounded_leg_by_one_factor() -> No
         # Each leg is the bounded draws times one factor ...
         factors = actual[leg] / bounded[leg]
         np.testing.assert_allclose(factors, factors[0], rtol=1e-12)
-        # ... chosen so the leg's mass per unit weight is the donor's.
-        assert float((actual[leg] * weights[leg]).sum()) / weights.sum() == (
+        # ... chosen so the leg's level per carrier is the donor's.
+        assert float((actual[leg] * weights[leg]).sum()) / weights[leg].sum() == (
             pytest.approx(
                 float((values[donor_leg] * donor_weights[donor_leg]).sum())
-                / donor_weights.sum(),
+                / donor_weights[donor_leg].sum(),
                 rel=1e-9,
             )
         )

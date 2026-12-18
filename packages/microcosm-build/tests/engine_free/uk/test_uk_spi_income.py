@@ -7,6 +7,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime import copy_id_table
+from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
 from microcosm.build.uk_runtime.national_frame import uk_national_frame as _uk_frame
 from microcosm.build.uk_runtime.spi_rank_transport import (
     SPIDominantDrawRule,
@@ -1123,10 +1124,11 @@ def test_declared_spi_uprating_mapping_cannot_silently_become_nominal(
         return SimpleNamespace(index=value)
 
     system = SimpleNamespace(variables=variables, parameters=parameters)
-    monkeypatch.setitem(
-        sys.modules,
-        "policyengine_uk",
-        SimpleNamespace(CountryTaxBenefitSystem=lambda: system),
+    # The factors read the engine through the UK donor-aging reader.
+    monkeypatch.setattr(
+        uk_donor_aging,
+        "engine_indices",
+        lambda: uk_donor_aging.engine_indices_from(system),
     )
 
     # Bypass memoization so one runtime's cached factors cannot conceal a
