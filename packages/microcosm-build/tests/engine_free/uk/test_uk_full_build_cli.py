@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import test_support.microcosm_build.uk_full_build_cli as support  # noqa: E402
 from microcosm.build import staging_dataset
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.stage_resource_use import StageResourceFile
 from microcosm.build.uk_runtime.geographic_expand import (
     GEOGRAPHIC_EXPAND_STAGE_NAME,
     UK_GEOGRAPHIC_CLONES,
@@ -4358,6 +4359,81 @@ def test_the_national_build_keeps_its_figures_file_while_it_prepares(
 
     assert cli.main([]) == 1
     assert kept == ["preflight"]
+
+
+def test_the_local_area_build_keeps_its_figures_file_while_its_graph_runs(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """A local-area build stopped for lack of memory while its graph runs
+    writes no record: the steps that ended by then are in its figures file."""
+    original_run = cli.run_graph
+    kept = []
+
+    def run_graph(*positional, **options):
+        [figures] = (tmp_path / "out" / "stage-resource-use").iterdir()
+        [emitter] = fake_telemetry_emitters
+        kept.append(
+            (json.loads(figures.read_text()), emitter.completed_stage_resource_use())
+        )
+        return original_run(*positional, **options)
+
+    monkeypatch.setattr(cli, "run_graph", run_graph)
+
+    status, _ = run_dense_main(tmp_path, monkeypatch)
+
+    assert status == 0
+    assert kept
+    for in_file, ended in kept:
+        assert ended and in_file == ended
+
+
+@pytest.mark.parametrize("interrupted", ["first write", "before the attempt holds it"])
+def test_an_interrupt_while_the_figures_file_opens_repeats_no_step(
+    tmp_path, monkeypatch, fake_telemetry_emitters, interrupted
+):
+    """The failure path opens the file again when an interrupt stopped the
+    build while it opened it; each step that ended is still there once."""
+    args = arguments(tmp_path)
+    build = prepared(tmp_path)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def prepare(*positional, **options):
+        [emitter] = fake_telemetry_emitters
+        for stage_id in ("input_pinning", "graph_compilation", "sampling"):
+            emitter.transition_stage(stage_id)
+        return build
+
+    monkeypatch.setattr(cli, "prepare_full_build", prepare)
+    owner, name = (
+        (StageResourceFile, "_write")
+        if interrupted == "first write"
+        else (cli, "keep_stage_resource_file")
+    )
+    original = getattr(owner, name)
+    calls = []
+
+    def interrupt_the_first_call(*positional, **options):
+        result = original(*positional, **options)
+        calls.append(name)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(owner, name, interrupt_the_first_call)
+
+    with pytest.raises(KeyboardInterrupt):
+        cli.main([])
+
+    [figures] = (Path(args.out) / "stage-resource-use").iterdir()
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("preflight", "completed"),
+        ("input_pinning", "completed"),
+        ("graph_compilation", "completed"),
+        ("sampling", "failed"),
+    ]
 
 
 def test_a_calibration_resumed_from_a_stored_size_search_plans_no_recipe(
