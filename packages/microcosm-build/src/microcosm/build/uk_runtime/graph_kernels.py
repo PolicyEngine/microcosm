@@ -277,12 +277,13 @@ _STAGE_MODULES = {
 }
 
 # What every stage that calls the engine computes through: the adapter, which
-# runs a call whose frame carries several clones one clone at a time, and the
+# runs a call whose frame carries several clones one clone at a time, the
 # shared engine-block machinery with the UK declaration it judges each batch
-# against (microcosm#931). An edit to any of them moves the hash of every such
-# stage; test_uk_graph derives the stages from their engine calls and from
-# their transforms' engine parameter. Every stage also hashes the adapter
-# beside national_frame (_implementation_hash).
+# against (microcosm#931), and the shared functions through which that
+# machinery releases each batch's simulation (engine_release). An edit to any
+# of them moves the hash of every such stage; test_uk_graph derives the stages
+# from their engine calls and from their transforms' engine parameter. Every
+# stage also hashes the adapter beside national_frame (_implementation_hash).
 _ENGINE_MODULES = (
     uk_engine_adapter,
     engine_population,

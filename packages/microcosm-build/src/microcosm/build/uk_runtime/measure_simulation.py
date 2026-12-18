@@ -1383,8 +1383,10 @@ class UKMeasureResolver:
         go through
         :func:`~microcosm.frame.adapters.engine_release.release_engine_simulation`,
         which empties their holders, so their arrays are freed at once
-        although policyengine-uk simulations refer to themselves; then the
-        fields that hold them are emptied, so a collection frees the rest.
+        although policyengine-uk simulations refer to themselves. Every field
+        that leads to one is emptied, the engine block and the factory it
+        wraps among them, so a collection frees the rest even while the
+        resolver is held.
         ``_new_simulation`` built each one from the file, so none is shared
         with a simulation that lives on. Call it once every measure is
         resolved and the receipt is read: the resolver computes nothing
@@ -1399,6 +1401,8 @@ class UKMeasureResolver:
         self.simulation = None
         self._counterfactuals = {}
         self._annual_income_simulation_cache = None
+        self._engine_pool_block = None
+        self._factory = None
         for simulation in simulations:
             if simulation is not None:
                 release_engine_simulation(simulation)

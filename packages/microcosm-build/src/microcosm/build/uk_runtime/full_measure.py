@@ -697,6 +697,8 @@ def _run_engine_blocks(
             close = getattr(resolver, "close_engine_block", None)
             if callable(close):
                 close()
+            # The bound method holds the resolver.
+            del close
         resolver_receipts.append(
             _without_scratch_paths(dict(resolver.receipt()), scratch_dir)
         )
