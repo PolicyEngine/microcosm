@@ -155,11 +155,13 @@ class _Step:
         self.summary = write_summary(tmp_path / "staging.summary.json", {RENT: 0})
         # The signal check reads SSA and CMS counts this frame is too small
         # for; the comparison here is of the engine values and the assignment.
+        # The step evaluates it through the gate battery (microcosm#1585 item
+        # 11), so the battery's gate site passes here.
         monkeypatch.setattr(
             self.module,
-            "shadow_gate",
-            lambda name, _check, _context: SimpleNamespace(
-                name=name, passed=True, failures=()
+            "_battery_gate",
+            lambda entry_id, _context, **_options: SimpleNamespace(
+                name=entry_id, passed=True, failures=()
             ),
         )
         self.values: list[np.ndarray] = []
@@ -288,7 +290,7 @@ def _snap_frame() -> Frame:
 def _snap_targets() -> dict:
     from microcosm.build.us_runtime.snap_fill_asset_propensity import (
         SNAP_FILL_ASSET_BAND_LABELS,
-        SnapFillAssetPropensity,
+        SnapFillAssetOnlyPropensity,
     )
 
     bands = len(SNAP_FILL_ASSET_BAND_LABELS)
@@ -296,7 +298,7 @@ def _snap_targets() -> dict:
         "state_targets": pd.DataFrame(
             {"state_fips": ["06", "36", "48"], "target": [4.0, 3.0, 2.0]}
         ),
-        "fill_propensity": SnapFillAssetPropensity(
+        "fill_propensity": SnapFillAssetOnlyPropensity(
             factors=tuple(float(value) for value in np.linspace(1.5, 0.5, bands)),
             donor_households=(100,) * bands,
             observed_receipt=(0.3,) * bands,
@@ -315,11 +317,13 @@ class _SnapStep:
         self.tmp_path = tmp_path
         self.summary = write_summary(tmp_path / "staging.summary.json", {RENT: 0})
         # The state gate on this frame's few units is not what is compared.
+        # The step evaluates it through the gate battery (microcosm#1585 item
+        # 11), so the battery's gate site passes here.
         monkeypatch.setattr(
             self.module,
-            "shadow_gate",
-            lambda name, _check, _context: SimpleNamespace(
-                name=name, passed=True, failures=()
+            "_battery_gate",
+            lambda entry_id, _context, **_options: SimpleNamespace(
+                name=entry_id, passed=True, failures=()
             ),
         )
         self.values: list[np.ndarray] = []

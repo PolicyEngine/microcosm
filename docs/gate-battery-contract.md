@@ -420,12 +420,13 @@ closed-world. For `us_national_infant_support`, the builder passes the
 release year as `period` so only national PEP age-0 targets with that year
 in their `cyYYYY` name or, for metadata-only matches, in `spec.period` count.
 
-Two tools have switched, and the battery **decides** their scopes' gates
+Three tools have switched, and the battery **decides** their scopes' gates
 (`us_runtime/gate_enforcement.py`): Route A's base
-(`tools/build_us_puf_support_base.py`, `us_base`) and the national release
-(`tools/build_us_fiscal_refresh_release.py`, `us_national`). Each gate site
-evaluates its entry through the scope's `GateBatteryRun` where the gate ran
-before, and a gate stops its tool where the battery's rule blocks: a
+(`tools/build_us_puf_support_base.py`, `us_base`), the national release
+(`tools/build_us_fiscal_refresh_release.py`, `us_national`) and the ACS
+local release (`tools/build_us_acs_local_release.py`, `us_local`). Each gate
+site evaluates its entry through the scope's `GateBatteryRun` where the gate
+ran before, and a gate stops its tool where the battery's rule blocks: a
 `release_blocking` failure in every posture, and an entry without an
 outcome on a release candidate. Moving an entry to `diagnostic` in
 `us/gates.json` is then the whole switch for it. The paragraphs on each
@@ -507,8 +508,49 @@ count-calibrated take-up columns among them. Its reform-coverage smoke is
 a diagnostic: a probe below its floor is recorded, and certification goes
 on (microcosm#2088).
 
-For the other two scopes, the multispine pool's (`us_pool`) and ACS
-local's (`us_local`), the battery still runs **in shadow**: each tool
+A full ACS local build is a release candidate; a sample build (a
+`--sample-fraction` below 1, or staging built with `--max-households`) is
+not. The block-location check applies on `block_v1` staging
+(`staging_location_rule_block_v1`, from the location rule the staging
+summary records), and the two ESI premium entries are declared
+`waivable`, which `--allow-esi-premium-gaps` waives. Materialize,
+calibrate, finalize and package each arm their own battery, whether they
+run as separate processes or in one. Each first discards the outcomes an
+earlier run saved for it and every later stage, then loads the outcomes the
+earlier stages saved in `<checkpoint dir>/gate_battery/<stage>.outcomes.json`,
+which its run holds as its own (`carry_outcomes`), and notes any that are
+missing or unreadable, whose entries are then `evidence_absent`. Each but
+package saves its own before it returns, so a rerun stage that stops leaves
+none of an earlier run's for a later stage to take.
+Finalize evaluates its entries without stopping, writes its gate summary,
+then blocks on them together (`USGateEnforcement.enforce_stage`). Package
+records the last phases and writes the report,
+`<checkpoint dir>/gate_battery/us_local.gate_battery_report.json`, before
+it writes the release, never inside it.
+
+The ACS local release keeps one stop of its own for a gate: under
+`--district-ess-gate-blocking`, its own code stops finalize when the
+district ESS gate fails at the floors the flags set
+(`--district-ess-relative-floor`, `--district-ess-floor`), and package
+refuses a gate summary in which that gate did not pass as blocking at the
+same floors. The battery records the district ESS entry, which is
+`diagnostic`, and never stops on it. Every other entry of the scope stops
+the release only through the battery, at its site. Its other refusals stop
+it as before, such as a checkpoint or input whose digest does not match, a
+sample build at package, a stage's own contract, or a finalize gate
+summary that does not vouch for the bytes package ships (each verdict
+there, bound to those bytes and passing, or, for an ESI premium check
+under the flag, waived by finalize). Two of them are finalize's own
+checks, recorded in its gate summary, that `us/gates.json` does not
+declare (`do_finalize`). One checks a measured result: `calibration` stops
+finalize unless the solve's final loss is below its target loss cap and
+its initial loss and the calibrated weights keep the design weights' total
+to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
+export applied the engine-pass contract to the artifact and the QA probe
+loaded those bytes plain.
+
+For the remaining scope, the multispine pool's (`us_pool`), the battery
+still runs **in shadow**: the pool tool
 still gates as it did, and beside each gate it evaluates the declared entry
 through its scope's `GateBatteryRun` on the same evidence, with the
 record-without-enforce posture, then compares the verdicts
@@ -525,9 +567,9 @@ written, the warning says so and still lists the differences. When today's code 
 only if every entry there without an outcome is one today's code never
 reached. The run refuses a phase that marks unreached an entry it
 evaluated, but a scope rebuilt from stages run as separate processes
-(ACS local) holds only their outcomes, so each stage's saved observations
-also name every entry it reached, and a stage that ran and saved none
-leaves the stopped phase unrecorded. A finished run names that stage where
+holds only their outcomes, so each stage's saved observations also name
+every entry it reached, and a stage that ran and saved none leaves the
+stopped phase unrecorded. A finished run names that stage where
 it would otherwise call an unobserved entry unwired. Real
 builds always arm the shadow. The test suite turns it off for every test
 (`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
@@ -538,16 +580,22 @@ Most US entries are `stage_health` entries whose `check` names the gate,
 and `us_runtime/battery_bindings.py` binds each check to the gate function
 its site calls, looked up in the tool's own globals or the runtime module
 where the site runs, so a test that patches one reaches both verdicts. A
-threshold the gate takes as a keyword is routed from the entry. Once the
-national release decided, the module constants that no code outside the
-battery read went: their gates take those thresholds as keywords with no
-default, so the entry is the only source, and `us_declared_thresholds`
-gives an entry's thresholds to a caller outside the battery (a receipt
-script, a test). A constant that other code still reads (the pool and ACS
-local tools, the bundle contract, a stage's own helpers) is declared at its
-value and pinned equal to it, so an entry whose constant moves fails closed
-until the two agree.
-The other two scopes' switches, the verifier and head-to-head
+threshold the gate takes as a keyword is routed from the entry; one it
+reads from a module constant is declared at today's value and pinned equal
+to it, so an entry whose constant moves fails closed until the two agree.
+The national and ACS local releases' own thresholds, which no other tool's
+code reads, have no constant left: the entry is their only source, and the
+gates take them as keywords without a default. For ACS local these are the
+take-up check's share factors and Medicare floor, those of its SSI and
+Medicaid take-up and ACA take-up checks, and the SNAP take-up check's
+residual tolerance, and materialize reads the ones its receipts record from
+the same entries (`us_entry_thresholds`); `us_declared_thresholds` gives an
+entry's thresholds to any other caller outside the battery (a receipt
+script, a test). A threshold that other code still reads (the pool tool,
+the deprecated ACS staging builder, the release-gate preflight, the bundle
+contract, a stage's own helpers), such as the take-up check's TANF share
+band, stays pinned until no code reads it.
+The pool's switch, the verifier and head-to-head
 certification are the next steps.
 
 ## The reference rule
@@ -575,6 +623,21 @@ entry requires what the reference carries, less the coverage manifest's
 reviewed exclusions. Until microcosm#1095 all three compared with the pinned
 enhanced FRS, through a closed registry of named identities with
 `totals_sha256` pins.
+
+The US export input-mass entry (`us_national_export_input_mass`) declares the
+same parameters on the same shared rule (`microcosm.build.input_mass_policy`,
+microcosm#2088): `reference: current_build`, the national line's current
+build, which route A resolves at `--resolve`; the numeric thresholds; and the
+schema-3 register `us/input_mass_reviewed_exclusions.json`. It also declares
+the columns it skips as codes on both sides (`structural_columns`) and the
+terms on which it compares columns (`comparison_terms`: a column graded as a
+sum, and a column a reference built before a split counts as both). The
+binding pins each declared value to the constant the runtime reads, so a
+declaration that drifts from the code is refused when the battery arms. The
+values come from the UK method on the latest certified pair (María's ruling
+of 16 December 2026): `tools/measure_input_mass_drift.py` reads a gate's
+drift table and prints the values the method gives, with the receipts each
+pair needs. It checks nothing, and the values stay a ruling.
 
 ## The onboarding checklist: every input a country supplies
 

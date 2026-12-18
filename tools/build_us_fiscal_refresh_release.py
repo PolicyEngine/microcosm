@@ -172,12 +172,15 @@ from microcosm.build.us_runtime import (
     SOI_VARIABLE_MAP,
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     US_ACA_UNSUBSIDIZED_TARGET_TABLE,
+    US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS,
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
     US_JCT_TAX_EXPENDITURE_REFORMS,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
     US_MEDICAID_TAKE_UP_VARIABLE,
+    US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+    US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
     US_SOURCE_MANIFEST,
     SimpleTaxExpenditureReform,
     apply_us_medicaid_enrollment_substitutions,
@@ -330,7 +333,6 @@ from microcosm.build.us_runtime.acs_release_predictors import (
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
     GateReturnValue,
-    us_declared_thresholds,
     us_gate_registry,
     us_gate_specs,
 )
@@ -345,10 +347,13 @@ from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_DIRECTORY,
     US_CERTIFICATION_COMPARISON_FILE,
     US_CERTIFICATION_COMPARISON_STEM,
+    US_EXPORT_INPUT_MASS_CHECK_KEY,
+    US_INPUT_MASS_PARITY_FILE,
     USComparisonBuild,
     checked_crosswalk,
     checked_feed_facts,
     comparison_summary,
+    input_mass_comparison,
     resolve_us_comparison_build,
     reusable_scorecard,
     scorecard_identity,
@@ -453,12 +458,23 @@ from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
 )
 from microcosm.build.us_runtime.input_mass import (
-    us_input_mass_on_summed_terms,
-    us_input_mass_parity_gate,
     us_input_mass_totals,
-    us_line_32_carriers,
-    us_line_32_on_reference_terms,
     us_nonzero_shares_on_summed_terms,
+)
+from microcosm.build.us_runtime.input_mass_reference import (
+    US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
+    US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
+    US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+    US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
+    USInputMassReference,
+    USReviewedExclusion,
+    load_us_input_mass_exclusion_register,
+    load_us_input_mass_reference,
+    us_current_build_input_mass_parity_gate,
+    us_export_input_mass_policy,
+    us_input_mass_reviewed_exclusions,
+    us_term_carriers,
+    us_totals_on_terms,
 )
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
@@ -473,7 +489,6 @@ from microcosm.build.us_runtime.input_run_pool import (
 )
 from microcosm.build.us_runtime.l0_refit_export import (
     attach_l0_refit_entity_weights,
-    load_us_frame,
 )
 
 # The ledger filter rules moved to us_runtime (microcosm#1728). The tool keeps
@@ -600,7 +615,8 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
     SnapFillAssetPropensity,
     measure_snap_fill_asset_propensity,
-    snap_bbce_no_asset_test_state_fips,
+    snap_bbce_measurement_state_fips,
+    us_snap_fill_income_columns,
     us_snap_unit_fill_propensity,
 )
 from microcosm.build.us_runtime.ssi_social_security_holdout import (
@@ -1551,16 +1567,18 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--export-input-mass-reference-h5",
+        "--export-input-mass-reference-record",
         type=Path,
         help=(
-            "Optional certified release H5 whose persisted PolicyEngine input "
-            "mass the CALIBRATED EXPORT frame is compared against, instead of "
-            "the raw pre-calibration base (microcosm#327). Calibration correctly "
-            "scales PUF-imputed income up toward SOI/CBO targets, so comparing "
-            "the export to the raw base flags those correct gains; a certified "
-            "reference puts them in-band while a genuine #278 zeroing still "
-            "fails."
+            "The input-mass reference record of the US national line's current "
+            "build, as releases.json names it (tools/resolve_us_reference.py "
+            "writes it; route A resolves it at --resolve). The export "
+            "input-mass check compares the CALIBRATED EXPORT with it on the "
+            "shared rule (microcosm#2088, the UK design of microcosm#1095): a "
+            "band, a drop limit, a floor and the receipts of "
+            "us/input_mass_reviewed_exclusions.json earned on that build, at "
+            "the values us/gates.json pins. A build needs it; a dry run, which "
+            "stops before the export, does not."
         ),
     )
     parser.add_argument(
@@ -2420,10 +2438,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 "the reference a gate judges this build against."
             )
     # A sample build's files hold a sample of its base's households, weighted
-    # to its own sample's targets: they start no build, as its base (with or
-    # without an export input-mass reference), its frozen support or its warm
-    # start, since the later build would calibrate a sample under an ID that
-    # claims none.
+    # to its own sample's targets: they start no build, as its base, its
+    # frozen support or its warm start, since the later build would calibrate
+    # a sample under an ID that claims none.
     for attribute, flag in _SAMPLE_BUILD_REFUSED_STARTING_OPTIONS:
         path = getattr(args, attribute)
         sample_build = None if path is None else _sample_build_holding(path)
@@ -2432,19 +2449,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 f"{flag} {path} belongs to {sample_build}. A sample build's "
                 "files start no build: sample the full base again with "
                 "tools/sample_us_base_households.py."
-            )
-    # Without an export input-mass reference, the export input-mass gate
-    # judges the export against the base frame (_export_input_mass_gate), so
-    # a failed build's H5 starts a build only beside one (review of #1681).
-    if args.base_h5 is not None and args.export_input_mass_reference_h5 is None:
-        failed = _failed_build_holding(args.base_h5)
-        if failed is not None:
-            parser.error(
-                f"--base-h5 {args.base_h5} belongs to {failed}. Without "
-                "--export-input-mass-reference-h5 the export input-mass gate "
-                "judges this build against its base, and a failed build is "
-                "never the reference a gate judges a build against: pass the "
-                "reference too."
             )
     return args
 
@@ -2976,17 +2980,15 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
 )
 
 #: The options whose file is a reference a gate judges this build against:
-#: the export input-mass reference, and the incumbent diagnostics a critical
-#: target may improve on. A failed build's files are refused there, as the
-#: release-gate preflight refuses them as its export input-mass reference.
+#: the incumbent diagnostics a critical target may improve on. A failed
+#: build's files are refused there.
 #: As a starting point (--base-h5, --selection-source-h5,
 #: --warm-start-calibration-npz) they are allowed: they can cut a rerun's
 #: time while its data is fixed, and the build's own gates judge its result.
-#: A failed build's H5 starts a build as --base-h5 only beside an
-#: --export-input-mass-reference-h5, since without one the export input-mass
-#: gate judges the export against its base (review of #1681).
+#: The export input-mass check compares the export with the national line's
+#: current build, which releases.json names (microcosm#2088), so a failed
+#: build is never its reference.
 _REFERENCE_OPTIONS = (
-    ("export_input_mass_reference_h5", "--export-input-mass-reference-h5"),
     ("incumbent_diagnostics", "--incumbent-diagnostics"),
 )
 
@@ -7084,7 +7086,8 @@ def _with_snap_state_take_up_outputs(
     """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
 
     ``fill_propensity``, measured from the build's SIPP rows, orders the fill
-    by household liquid assets (microcosm#1712 part 2).
+    by the unit's carried income relative to poverty and household liquid
+    assets.
 
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
@@ -7095,6 +7098,13 @@ def _with_snap_state_take_up_outputs(
             "SNAP state take-up requires FNS state household caseload targets "
             "(snap_households); none were compiled from the ledger facts."
         )
+    # The fill reads no eligibility, so read its inputs first: a frame that
+    # lacks one stops before the eligibility batches.
+    unit_fill_propensity = (
+        None
+        if fill_propensity is None
+        else us_snap_unit_fill_propensity(frame, fill_propensity)
+    )
     # Count units by the months they would receive (microcosm#1713): the
     # stage's domain is a unit with any such month, and it weighs each unit by
     # its share of the year, matching the FNS average month.
@@ -7112,19 +7122,15 @@ def _with_snap_state_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         benefit_month_share=benefit_month_share,
-        fill_propensity=(
-            None
-            if fill_propensity is None
-            else us_snap_unit_fill_propensity(frame, fill_propensity)
-        ),
+        fill_propensity=unit_fill_propensity,
         fill_propensity_record=(
             None if fill_propensity is None else fill_propensity.record()
         ),
     )
 
 
-def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
-    """The installed engine's ``gov.hhs.tanf.non_cash.asset_limit`` at ``instant``.
+def _engine_bbce_limits(instant: str, parameter: str) -> dict[str, float]:
+    """Read a state table under the installed engine's ``gov.hhs.tanf.non_cash``.
 
     Read with policyengine-core's parameter-file loader from the installed
     package, so this imports no ``policyengine_us`` module (which would build a
@@ -7136,21 +7142,51 @@ def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
     if spec is None or not spec.submodule_search_locations:
         raise RuntimeError("policyengine-us is not installed.")
     root = Path(next(iter(spec.submodule_search_locations)))
-    path = (
-        root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash" / "asset_limit.yaml"
-    )
-    node = load_parameter_file(str(path), "asset_limit")(instant)
+    root = root / "parameters" / "gov" / "hhs" / "tanf" / "non_cash"
+    path = root / f"{parameter}.yaml"
+    node = load_parameter_file(str(path), path.stem)(instant)
     return {state: float(node[state]) for state in node._children}
 
 
+def _engine_bbce_asset_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "asset_limit")
+
+
+def _engine_bbce_gross_limits(instant: str) -> dict[str, float]:
+    return _engine_bbce_limits(instant, "income_limit/gross")
+
+
+def _refuse_base_without_snap_fill_inputs(frame: Frame, *, pooled_base: bool) -> None:
+    """Stop a build whose base the SNAP take-up fill can't read, before long steps.
+
+    On a base without a pool, the relationship, retirement-distribution and
+    eligibility stages can still supply their outputs, so those pass here. Each
+    stage has its own gate, and the retirement-distribution stage leaves a frame
+    with support roles as it is, so the fill checks again before its eligibility
+    batches. A pooled base skips those stages, so it gets no allowance for
+    their outputs.
+    """
+    us_snap_fill_income_columns(
+        frame.table("person").columns,
+        added_later=()
+        if pooled_base
+        else (
+            *US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
+            *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+            *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+        ),
+    )
+
+
 def _snap_fill_asset_propensity(sipp_december_person_rows) -> SnapFillAssetPropensity:
-    """The SNAP fill's liquid-asset propensity from the build's SIPP rows."""
+    """The SNAP fill's joint income and asset propensity from the build's SIPP rows."""
     return measure_snap_fill_asset_propensity(
         sipp_december_person_rows.source_table(
             SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS, ssuid_as_text=True
         ),
-        no_asset_test_state_fips=snap_bbce_no_asset_test_state_fips(
-            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER)
+        measurement_state_fips=snap_bbce_measurement_state_fips(
+            _engine_bbce_asset_limits(SIPP_2023_REFERENCE_DECEMBER),
+            _engine_bbce_gross_limits(SIPP_2023_REFERENCE_DECEMBER),
         ),
     )
 
@@ -13297,307 +13333,71 @@ def _ecps_parity_gate(
     )
 
 
-# Build H (microcosm#299): export-input-mass reviewed exclusions.
-#
-# The export-mass gate compares each calibrated export column against the
-# live-default 57k reference with a +/-50% band. It never re-references to a
-# calibration target — so for a column that Build H now *identifies* with a
-# real SOI target, the gate still measures drift against the incumbent's
-# incidental value on that column. An exclusion is defensible ONLY where the
-# SOI-true level provably cannot sit inside the reference band (the
-# incumbent's value on the column is off-source, an artifact of its own
-# weight solve); there the exclusion is justified BY the target itself.
-# Band math (reference = live-default 57k c2065b64, +/-50%, CBO-aged
-# TY2023 -> 2024 factor 1.0872):
-#   estate_income          ref $98.434B  band [$49.217B, $147.651B]
-#                          SOI net target ~$46.74B  -> BELOW the lower edge;
-#                          cannot pass truthfully -> excluded.
-#   non_sch_d_capital_gains ref $75.747B band [$37.874B, $113.621B]
-#                          SOI target ~$10.16B -> far below the lower edge;
-#                          cannot pass truthfully -> excluded.
-# Build M additions (same doctrine, measured on the Build M frame; the gate
-# flagged all three on sparse attempt 10, 5482d38-20260715T114657Z):
-#   rental_income          ref $432.870B band [$216.435B, $649.305B]
-#                          The registry now identifies the concept: SOI ht2
-#                          rental_royalty_income_amount is an ACTIVE national
-#                          target at $95.95B@2024 (plus 51 state rows) — far
-#                          BELOW the band's lower edge; a correctly calibrated
-#                          column cannot pass -> excluded.
-#   charitable_non_cash_donations ref $52.840B band [$26.420B, $79.260B]
-#                          SOI Table 2.1 TY2023 noncash contributions =
-#                          $116.417B (CBO-aged ~$126.57B@2024) — ABOVE the
-#                          band's upper edge; cannot pass truthfully ->
-#                          excluded (non_sch_d class: total pinned, split not).
-#   partnership_self_employment_net_earnings ref $61.740B
-#                          band [$30.870B, $92.610B]; EXPORT-side defect
-#                          (misc/#393 class), remedy tracked in microcosm#432;
-#                          exclusion lifts with the base rebuild.
-#   farm_income            ref $62.387B  band [$31.194B, $93.581B]
-#                          UNPINNED free dimension (attempt 12, 6584dfa, the
-#                          run's only failing group): 353 one-signed pool
-#                          carriers ($10.24B at base weights, identical
-#                          pre/post-#435), 109 in the frozen selection
-#                          ($4.10B); zero farm facts in the feed, zero farm
-#                          specs compiled; exports wander J -25.6% ->
-#                          att11 -43.2% -> att12 -62.4% on an identical
-#                          pool. Excluded per microcosm#441; lifts with the
-#                          SOI Table 1.4 Schedule F identification.
-# Deliberately NOT excluded (parity checks stay live; the run adjudicates):
-#   miscellaneous_income   ref $47.401B  band [$23.700B, $71.101B]; SOI net
-#                          target ~$52.84B is IN-band -> genuine pass expected.
-#   home_mortgage_interest ref $311.126B band [$155.563B, $466.689B]; the new
-#                          itemizer-masked Table 2.1 target (~$186.3B aged)
-#                          pins the itemizer share and pulls the full column
-#                          down toward the band from $474-526B.
-#   taxable_interest_income ref $320.159B band [$160.079B, $480.238B]; the
-#                          microcosm#489 adjudication VINDICATED this
-#                          reference: SOI Pub 1304 Table 1.4 puts taxable
-#                          interest at $313.813B TY2023 (23in14ar.xls; a
-#                          x2.349 realized explosion over TY2022's
-#                          $133.597B that the CBO-AGI aging default missed),
-#                          so the reference sits at 102% of the same-year
-#                          official actual. The stale HT2/CD-lineage rows
-#                          that demanded $134.6-149.1B now rebase onto the
-#                          live Table 4.3 control (~$340.4B@2024, +6.3% vs
-#                          the reference — comfortably in-band); a solve
-#                          satisfying the corrected family passes this
-#                          parity check truthfully. The #492 experiment
-#                          arms' failures on this column were the WRONG
-#                          side of the target self-contradiction winning
-#                          (rational arm: ht2-all -4.3% but Table 4.3
-#                          -58.1% and Table 2.1 -63.6%), not a reference
-#                          defect. No exclusion, by adjudication.
-# microcosm#2088 addition (same doctrine, measured on the 5% household sample
-# of the build at d005d5cfe, 15 December 2026; reference = c2065b64, the
-# release of 1 July 2026, the live default when Build H chose it; +/-50%):
-#   non_qualified_dividend_income ref $101.264B band [$50.632B, $151.896B]
-#                          SOI Table 1.4 ordinary less qualified dividends
-#                          ~$200.96B@2024 -> ABOVE the upper edge; cannot
-#                          pass truthfully -> excluded.
-# microcosm#2088 summed columns: the gate compares
-# long_term_capital_gains_before_response as long-term plus short-term gains
-# on both sides (US_INPUT_MASS_SUMMED_COLUMNS, us_runtime/input_mass.py),
-# because the targets bind only that sum. The short_term_capital_gains entry
-# stays, so the short-term column is not also graded alone.
-US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS: dict[str, str] = {
-    "rental_income": (
-        "Identified by the ACTIVE registry: irs_soi ht2 "
-        "rental_royalty_income_amount is a compiled national target at "
-        "$95.95B@2024 (with 51 state rows), so the solve pins the rental "
-        "concept to SOI while the live-default reference carries $432.87B "
-        "on this column — ~4.5x the SOI level, an incidental artifact of "
-        "the incumbent solve (nothing pinned rental before the Build H SOI "
-        "identification). The +/-50% band's lower edge ($216.44B) sits far "
-        "ABOVE the SOI-true level, so a correctly calibrated column cannot "
-        "pass this parity check. Corroboration: partnerships' net rental "
-        "real estate income is NEGATIVE (-$66.9B TY2022, SOI Partnership "
-        "Returns bulletin Fig. K) — net rental concepts run an order of "
-        "magnitude below the reference's gross-like mass. Build M sparse "
-        "exports $90.70B, at the pinned level (attempt 10, 5482d38)."
-    ),
-    "charitable_non_cash_donations": (
-        "Identified by SOI Table 2.1 TY2023 (the same vendored ledger bytes "
-        "the active $230.46B@2024 total-charitable target compiles from, "
-        "23in21id.xls): noncash ('other than cash') contributions = "
-        "$116.417B TY2023, CBO-aged ~$126.57B@2024 — ABOVE the reference "
-        "band's upper edge ($79.26B; ref $52.84B on this column). The "
-        "registry constrains the charitable TOTAL; the cash/noncash split "
-        "was never pinned, so the reference's split is an incidental "
-        "artifact of the incumbent solve (the non_sch_d_capital_gains "
-        "class: aggregate constrained, component split not). A correctly "
-        "calibrated column cannot pass. Build M sparse exports $92.67B, "
-        "between the reference and the SOI level (attempt 10, 5482d38)."
-    ),
-    "partnership_self_employment_net_earnings": (
-        "EXPORT-side defect, excluded with the remedy tracked (the "
-        "miscellaneous_income/#393 pattern, NOT a reference error): the "
-        "base-m pool collapses this signed, sparse column (4,467 nonzero "
-        "of 865k persons) to near-cancellation — positive leg +$47.71B "
-        "vs negative leg -$48.06B, net -$0.35B at base weights, against "
-        "base-j's +$12.21B and the PUF-direct-era reference's +$61.74B. "
-        "The unpinned solve then amplifies unpredictably (Build J landed "
-        "-37.6% in-band; Build M lands -$22.72B, -136.8%). Reachability "
-        "is not the barrier (ratio-5 on the positive leg alone reaches "
-        "$238B); the pool's leg cancellation is. Remedy = diagnose and "
-        "fix the QRF chain for this column in the staged base builder and "
-        "rebuild (single-chain, checkpointed), then identify the concept "
-        "with an SOI Schedule SE target so the solve stops treating it as "
-        "a free dimension (microcosm#432). This exclusion lifts with that "
-        "rebuild."
-    ),
-    "farm_income": (
-        "Unpinned free dimension, adjudicated on Build M sparse attempt 12 "
-        "(6584dfa-20260716T105513Z; the run's ONLY failing gate group "
-        "under the #437 batched report): the v8 Ledger feed contains zero "
-        "farm facts and the compiled 2024 registry zero farm specs, so "
-        "nothing pins this column and the live-default reference's "
-        "$62.39B is an incidental artifact of the incumbent solve (the "
-        "estate_income class). The pool carries 353 one-signed nonzero "
-        "persons ($10.24B at base weights, byte-identical pre/post-#435 "
-        "— this is NOT the farm_operations_income signed leaf), 109 of "
-        "them in the frozen rmloss100+keogh-swap selection ($4.10B at "
-        "base weights); reaching the band floor ($31.19B) would require "
-        "stretching those 109 records 7.6x toward the incidental value. "
-        "Unpinned exports wander exactly as microcosm#432 describes: "
-        "Build J -25.6% in-band, attempt 11 -43.2% in-band, attempt 12 "
-        "-62.4% ($23.45B) out — on an identical pool. Excluded per "
-        "microcosm#441; the exclusion lifts when SOI Table 1.4 farm net "
-        "income (Schedule F) is identified as a Ledger target."
-    ),
-    "miscellaneous_income": (
-        "Source concept mismatch, established by microcosm#393's remedy "
-        "experiments: the PUF pipeline maps miscellaneous_income = E01200, "
-        "but E01200 is Form 4797 / 1040 line 14 (business-property gains/"
-        "losses), not the SOI Table 1.4 line-21 concept the reference "
-        "carries. The pool holds ~4.6x SOI's loss-return prevalence, so at "
-        "design weights misc is net -$8.15B and the ratio-5 ceiling caps "
-        "the dense solve at ~$21.3-22.8B against the $23.70B band floor - "
-        "mathematically unreachable (loss-leg multipliers inert through "
-        "10x; income-leg plateaus at -52% through 20x). The sparse arm "
-        "holds the band via selection and stays gated. Remedy = remap "
-        "E01200 to other_net_gain and rebuild the processed PUF "
-        "(microcosm#393 final determination); this exclusion lifts with "
-        "that rebuild."
-    ),
-    "short_term_capital_gains": (
-        "Untargeted signed dimension measured against an incidental reference "
-        "(the microcosm#432/#433 rental_income class, called in advance by the "
-        "release-gate preflight: 'confirm the calibration surface targets this "
-        "column — an untargeted one fails the export-mass parity gate'). The "
-        "compiled register carries NO short-term-specific target (verified on "
-        "Build P3 dense diagnostics: zero short_term rows among 5,695 compiled "
-        "targets), so nothing pins the signed ST dimension; the combined ST+LT "
-        "surface is pinned instead and lands (net_capital_gains_amount -2.85% on "
-        "the same run). The reference h5 carries $118.072B of signed ST mass — "
-        "an artifact of the incumbent solve, not an identified level — while the "
-        "Build P3 dense export delivers $58.465B, 0.97% past the +/-50% band "
-        "floor ($59.036B). This exclusion RE-ADJUDICATES when SOI Publication "
-        "1304 Table 1.4A (the Schedule-D sales-of-capital-assets table) short- "
-        "term gain/loss legs land as Ledger targets — a new target pins the "
-        "dimension but does not itself validate the incumbent parity reference, "
-        "so the entry is re-decided on that build's receipts, the farm-entry "
-        "pattern. The gate grades the pinned sum instead: "
-        "US_INPUT_MASS_SUMMED_COLUMNS compares "
-        "long_term_capital_gains_before_response as long-term plus short-term "
-        "gains on both sides (PolicyEngine/microcosm#2088), so this entry only "
-        "keeps the short-term column from being graded alone."
-    ),
-    "estate_income": (
-        "Identified by SOI Table 1.4 estate/trust net income (income leg "
-        "$47.892B + loss leg $4.899B, TY2023; CBO-aged net ~$46.74B@2024). "
-        "The live-default reference carries $98.434B on this column — ~2.1x "
-        "the SOI net level — so the +/-50% band's lower edge ($49.217B) sits "
-        "ABOVE the true SOI level: a correctly calibrated column cannot pass "
-        "this parity check. The reference value is an incidental artifact of "
-        "the incumbent weight solve (nothing pinned this column before Build "
-        "H). Pinning it can move revenue, because estate_income feeds "
-        "federal income tax. In policyengine-us 2.2.1 it "
-        "is not a gross-income source, but loss_ald deducts its negative "
-        "part above the line under the section 461(l) limit, whose ceiling "
-        "its positive part raises, and it counts toward qualified business "
-        "income while estate_income_would_be_qualified is true. From "
-        "policyengine-us 2.23.2 (PolicyEngine/policyengine-us#9633) a "
-        "non-dependent's positive estate_income is also gross income and "
-        "AGI, and a non-dependent's signed estate_income plus the Schedule "
-        "K-1 (Form 1041) box 14 code H adjustment input is net investment "
-        "income for the NIIT (estate_net_investment_income). The exclusion "
-        "rests on the band math above, not on revenue neutrality "
-        "(PolicyEngine/microcosm#299 Build H). That math holds only for the "
-        "$98.434B reference. The build applies this entry for any reference, "
-        "so re-adjudicate it if --export-input-mass-reference-h5 names a file "
-        "with a different level, or if the flag is absent and the raw base "
-        "becomes the reference."
-    ),
-    "non_sch_d_capital_gains": (
-        "Identified by SOI Table 1.4 capital gain distributions reported on "
-        "Form 1040 ($9.341B TY2023, CBO-aged ~$10.16B@2024) — concept-"
-        "confirmed against PolicyEngine-US non_sch_d_capital_gains (PUF "
-        "E01100, Form 1040 line 7 when Schedule D is not required). The "
-        "live-default reference carries $75.747B — ~8x the SOI value — an "
-        "incidental within-net-capital-gains split (the aggregate is "
-        "constrained, the component split was not). The band's lower edge "
-        "($37.874B) sits far above the true SOI level, so a correctly "
-        "calibrated column cannot pass this parity check "
-        "(PolicyEngine/microcosm#299 Build H)."
-    ),
-    "non_qualified_dividend_income": (
-        "Identified by SOI Pub 1304 Table 1.4 TY2023 (23in14ar.xls): ordinary "
-        "dividends ($548.20B@2024) and qualified dividends ($347.24B@2024) are "
-        "compiled national targets, so the solve pins non-qualified dividends "
-        "near their difference, ~$200.96B@2024. The reference (c2065b64, the "
-        "release of 1 July 2026) carries $101.264B on this column, near the TY2022 "
-        "difference that the 27 November build fit (Historic Table 2 TY2022: "
-        "$457.4B less $346.6B, ~$110.8B@2024; that build exported +19.1% "
-        "here). The +/-50% band's upper edge ($151.896B) sits BELOW the "
-        "TY2023 SOI level, so a correctly calibrated column cannot pass this "
-        "parity check (the rental_income class). The "
-        "5% sample of the build at d005d5cfe exports $186.946B (+84.6%), with "
-        "ordinary dividends at -3.4% and qualified dividends at 0.0% of "
-        "target. Ruling of 15 December 2026 (PolicyEngine/microcosm#2088). As "
-        "for estate_income, the band math holds only for this reference: "
-        "re-adjudicate the entry when the reference changes."
-    ),
-}
+def _load_export_input_mass_reference(
+    path: Path | None, *, required: bool
+) -> tuple[
+    USInputMassReference | None,
+    dict[str, USReviewedExclusion],
+    dict[str, object] | None,
+]:
+    """The run's export input-mass reference, its receipts and its evidence.
+
+    The export input-mass check compares the export with the current build
+    of the US national line (microcosm#2088), whose record route A resolves
+    at --resolve (tools/resolve_us_reference.py). Loaded before any compute,
+    so a build without a record, or with a malformed one, stops in seconds.
+    A dry run stops before the export and needs none. The evidence names the
+    record's path, the sha256 of the bytes read here, and the build the
+    record names, for the manifests (route A PR-3).
+    """
+
+    if path is None:
+        if required:
+            raise SystemExit(
+                "The export input-mass check compares the export with the "
+                "current build of the US national line, and no reference "
+                "record was given: pass --export-input-mass-reference-record "
+                "(tools/resolve_us_reference.py writes it; route A resolves it "
+                "at --resolve)."
+            )
+        return None, {}, None
+    sha256 = _sha256(path)
+    reference = load_us_input_mass_reference(path)
+    evidence: dict[str, object] = {
+        "path": str(path),
+        "sha256": sha256,
+        "reference_name": reference.label,
+    }
+    return (
+        reference,
+        us_input_mass_reviewed_exclusions(str(reference.label)),
+        evidence,
+    )
 
 
 def _record_export_input_mass_gate(
     export_frame: Frame,
-    base_frame: Frame,
     *,
-    reference_h5: Path | None,
-    reference_name: str,
-    reference_record: dict[str, object],
+    reference: USInputMassReference,
+    reviewed_exclusions: Mapping[str, USReviewedExclusion],
     terminal_gate_failures: list[str],
     sample_checks: _SampleInformationalChecks | None = None,
 ) -> _BatchedVerdict | None:
     """Evaluate the gate battery's ``us_national_export_input_mass`` entry
-    (:func:`_export_input_mass_gate`) against a reference H5 loaded here.
+    (:func:`_export_input_mass_gate`) against the run's reference record,
+    which the build loads at start (microcosm#2088).
 
-    The reference is a full frame. Loaded in this function, it is freed when
-    the check returns or raises; a ``del`` in the caller after the check
-    would be skipped when the load or the check raised. Without a reference
-    H5 the check compares the export against ``base_frame``. The battery
-    measures with the thresholds ``us/gates.json`` declares.
-
-    The reference's sha256 goes into ``reference_record`` before the load.
     Only an evaluation crash escapes: it propagates on an otherwise-clean run,
     and under earlier failures it becomes one line in
-    ``terminal_gate_failures`` and the function returns ``None``. A reference
-    that did not load leaves the entry without an outcome, which the battery
-    records as absent evidence.
+    ``terminal_gate_failures`` and the function returns ``None``.
     """
-    try:
-        if reference_h5 is not None:
-            reference_record["sha256"] = _sha256(reference_h5)
-        reference_frame = (
-            load_us_frame(reference_h5) if reference_h5 is not None else None
-        )
-    except Exception as exc:
-        # Same degraded-mode contract as the coverage gate in _main.
-        if not terminal_gate_failures:
-            raise
-        terminal_gate_failures.append(
-            "Input mass parity failed: evaluation error under earlier gate "
-            f"failures: {type(exc).__name__}: {exc}"
-        )
-        return None
-    # Build H (microcosm#299): the two SOI-identified columns whose true
-    # target level provably cannot sit inside the live-default reference
-    # band (estate_income, non_sch_d_capital_gains). miscellaneous_income
-    # and both mortgage columns are deliberately NOT excluded so the run
-    # adjudicates their actual gate outcome. See the constant's band-math
-    # rationale above.
     checked = _national_batched_gate(
         "us_national_export_input_mass",
         EvidenceContext(
             frame=export_frame,
             artifacts={
-                "base_frame": base_frame,
-                "export_input_mass_reference_frame": reference_frame,
-                "export_input_mass_reference_name": reference_name,
-                "export_input_mass_reviewed_exclusions": (
-                    US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-                ),
+                "export_input_mass_reference": reference,
+                "export_input_mass_reviewed_exclusions": reviewed_exclusions,
             },
         ),
         sample_checks=sample_checks,
@@ -13614,42 +13414,32 @@ def _record_export_input_mass_gate(
 
 def _export_input_mass_gate(
     export_frame: Frame,
-    base_frame: Frame,
+    reference: USInputMassReference,
     *,
-    relative_tolerance: float,
-    minimum_reference_total: float,
-    reference_frame: Frame | None = None,
-    reference_name: str = "base_frame",
-    reviewed_exclusions: Mapping[str, str] | None = None,
+    reviewed_exclusions: Mapping[str, USReviewedExclusion],
 ) -> GateResult:
-    """Gate the export support's persisted input mass against a reference frame.
+    """Gate the export's persisted input mass against the current build.
 
     L0 selection and reweighting optimize the target surface; an untargeted
     input column can lose its mass without moving any residual. The export
-    must keep every material input base the candidate frame carries.
+    must keep every material input base the national line's current build
+    carries (the #278 signature: a zeroed or absent input fails at any
+    tolerance).
 
-    The reference defaults to ``base_frame`` (the raw pre-calibration base),
-    which preserves the historical behaviour. But for a dense parent built from
-    a raw pooled-ASEC base, calibration is *supposed* to scale PUF-imputed
-    income columns up toward their SOI/CBO fiscal targets, and comparing the
-    calibrated export against the raw base flags those correct, target-aligned
-    gains as failures (microcosm #327). Passing a certified-release
-    ``reference_frame`` (the live default) puts calibration-driven upward
-    alignment of under-reported PUF income in-band while a genuine sparse
-    zeroing (candidate == 0 or candidate << reference — the #278 signature)
-    still fails. ``reviewed_exclusions`` documents any column allowed to drift.
+    The reference is the current build of the US national line, as
+    releases.json names it (microcosm#2088, the UK design of microcosm#1095),
+    and its record holds the totals of the engine input columns at that
+    build's own weights. The shared rule
+    (:func:`microcosm.build.input_mass_policy.current_build_input_mass_parity_gate`)
+    judges the engine input columns on the comparison terms, at the values
+    ``us/gates.json`` pins, with the receipts earned on that build.
     """
-    input_variables = _engine_input_variables()
-    reference = reference_frame if reference_frame is not None else base_frame
-    return us_input_mass_parity_gate(
-        us_input_mass_totals(export_frame, columns=input_variables),
-        us_input_mass_totals(reference, columns=input_variables),
-        carriers=us_line_32_carriers(export_frame, reference),
+    return us_current_build_input_mass_parity_gate(
+        us_input_mass_totals(export_frame, columns=_engine_input_variables()),
+        reference,
+        term_carriers=us_term_carriers(export_frame, reference),
+        policy=us_export_input_mass_policy(reviewed_exclusions),
         candidate_name="export_frame",
-        reference_name=reference_name,
-        relative_tolerance=relative_tolerance,
-        minimum_reference_total=minimum_reference_total,
-        reviewed_exclusions=reviewed_exclusions,
     )
 
 
@@ -18707,10 +18497,7 @@ class _ReleaseDryRun:
             "qrf_tail_concentration": _dry_run_register_source(
                 self.args.qrf_tail_concentration_exclusions, guarded=True
             ),
-            "export_input_mass": _dry_run_constant_register(
-                "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS",
-                US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-            ),
+            "export_input_mass": _dry_run_input_mass_register(),
             "degenerate_input": _dry_run_constant_register(
                 "US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS",
                 US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS,
@@ -18775,6 +18562,24 @@ def _dry_run_register_source(
             raise
         source["error"] = f"{type(error).__name__}: {error}"
     return source
+
+
+def _dry_run_input_mass_register() -> dict[str, object]:
+    """The US input-mass register's resource, sha256 and receipt count."""
+
+    from importlib.resources import files
+
+    raw = (
+        files("microcosm.build.us")
+        .joinpath(US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE)
+        .read_bytes()
+    )
+    register = load_us_input_mass_exclusion_register()
+    return {
+        "source": f"microcosm/build/us/{US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE}",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "entries": sum(len(receipts) for receipts in register.values()),
+    }
 
 
 def _dry_run_constant_register(name: str, register: Mapping[str, str]) -> dict:
@@ -19053,62 +18858,43 @@ def _release_dry_run_checks(
         )
 
     def export_input_mass() -> CheckResult:
-        reference_h5 = args.export_input_mass_reference_h5
-        reference_frame = load_us_frame(reference_h5) if reference_h5 else None
-        reference_name = reference_h5.name if reference_h5 else "base_frame"
-        gate = _national_gate_verdict(
-            "us_national_export_input_mass",
-            EvidenceContext(
-                frame=base_frame,
-                artifacts={
-                    "base_frame": base_frame,
-                    "export_input_mass_reference_frame": reference_frame,
-                    "export_input_mass_reference_name": reference_name,
-                    "export_input_mass_reviewed_exclusions": (
-                        US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-                    ),
-                },
-            ),
+        # microcosm#2088: the preview judges the staged frame against the
+        # run's current-build record, when the dry run was given one.
+        reference, receipts, _evidence = _load_export_input_mass_reference(
+            args.export_input_mass_reference_record, required=False
         )
         input_variables = _engine_input_variables()
-        # The preview reads each summed column as its sum on both sides, as the
-        # gate does (US_INPUT_MASS_SUMMED_COLUMNS, microcosm#2088).
-        candidate_totals = us_input_mass_on_summed_terms(
-            us_input_mass_totals(base_frame, columns=input_variables)
-        )
-        reference_totals = (
-            candidate_totals
-            if reference_frame is None
-            else us_input_mass_on_summed_terms(
-                us_input_mass_totals(reference_frame, columns=input_variables)
+        gate: GateResult | None = None
+        candidate_totals: dict[str, float] = {}
+        reference_totals: dict[str, float] = {}
+        if reference is not None:
+            gate = _export_input_mass_gate(
+                base_frame, reference, reviewed_exclusions=receipts
             )
-        )
+            candidate_totals, reference_totals = us_totals_on_terms(
+                us_input_mass_totals(base_frame, columns=input_variables),
+                reference,
+                term_carriers=us_term_carriers(base_frame, reference),
+            )
         check = export_input_mass_check(
-            gate_failures=gate.failures,
-            gate_details=gate.details,
-            candidate_totals=us_line_32_on_reference_terms(
-                candidate_totals,
-                reference_totals,
-                us_line_32_carriers(
-                    base_frame,
-                    base_frame if reference_frame is None else reference_frame,
-                ),
-            ),
+            gate=gate,
+            candidate_totals=candidate_totals,
             reference_totals=reference_totals,
             candidate_nonzero_shares=us_nonzero_shares_on_summed_terms(
                 us_nonzero_shares(base_frame, columns=input_variables)
             ),
-            reviewed_exclusions=US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
-            **us_declared_thresholds("us_national_export_input_mass"),
+            reviewed_exclusions=receipts,
+            relative_tolerance=US_EXPORT_INPUT_MASS_RELATIVE_TOLERANCE,
+            minimum_reference_total=US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
+            maximum_relative_drop=US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
             margin=margins.mass_drift,
             allow_drift=args.allow_input_mass_drift,
-            reference_is_candidate=reference_frame is None,
-            reference_label=reference_name,
+            reference_label=None if reference is None else reference.label,
         )
         certain = {row["column"] for row in check.rows if row.get("status") == "FAIL"}
         release_lines["export_input_mass"] = [
             f"Input mass parity failed: {failure}"
-            for failure in gate.failures
+            for failure in (() if gate is None else gate.failures)
             if failure.split(":", 1)[0] in certain
         ]
         return check
@@ -22150,7 +21936,7 @@ def _with_cps_educational_attainment_stage(
     return base_frame
 
 
-# Every column the five donor tables built from the full SIPP 2023 file use.
+# Shared columns for the SIPP 2023 donor tables and SNAP fill measurement.
 _SIPP_2023_DONOR_SOURCE_COLUMNS = tuple(
     sorted(
         {
@@ -22211,6 +21997,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         _load_evidence_failure_owner_patterns(args.evidence_failure_owners)
         if args.evidence_release
         else ()
+    )
+    # microcosm#2088: the export input-mass check compares the export with the
+    # national line's current build. Loaded up front, so a build without its
+    # reference record stops before any compute.
+    (
+        export_mass_reference,
+        export_mass_receipts,
+        export_input_mass_reference,
+    ) = _load_export_input_mass_reference(
+        args.export_input_mass_reference_record, required=dry_run is None
     )
     timing: dict[str, float] = {}
 
@@ -22289,6 +22085,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 consumer="builder base dataset identity"
             )
             base_h5 = authenticated_pool_h5.path
+    # A pool is loaded here, before the target compilation and the build's
+    # incomplete mark, so a pool the SNAP fill can't read stops here. A legacy
+    # base is checked where it loads, below.
+    if pool_frame is not None:
+        _refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)
     digest = base_dataset_sha256[:7]
     build_timestamp = datetime.now(UTC)
     full_commit = _git_output("rev-parse", "HEAD")
@@ -22629,6 +22430,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"--base-h5 {base_h5} holds {base_frame.n('household')} households, "
             f"and its --sample-receipt sampled {args.sample['households']}."
         )
+    if pool_frame is None:
+        _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _national_tail_survival(
         "us_national_capital_gains_tail_presence",
         base_frame,
@@ -25248,39 +25051,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 message="ESI premium anchor gate failed.",
                 failures=list(esi_premiums_anchor_gate.failures),
             )
-    # #327: the export gate compares the calibrated export against a reference.
-    # By default that reference is the raw pre-calibration base — but for a dense
-    # parent built from a raw pooled-ASEC base, calibration correctly scales
-    # PUF-imputed income up toward SOI/CBO targets, and the raw-base yardstick
-    # flags those correct gains. When --export-input-mass-reference-h5 is given
-    # (the live default, per #327's reference decision), compare against it so
-    # calibration-driven upward alignment is in-band while a genuine #278 zeroing
-    # still fails.
-    # Route A PR-3: the gate details carry only the reference's basename, so
-    # the manifests record its path and the sha256 of the bytes loaded here.
-    export_reference_name = (
-        args.export_input_mass_reference_h5.name
-        if args.export_input_mass_reference_h5 is not None
-        else "base_frame"
-    )
-    export_input_mass_reference: dict[str, object] = {
-        "path": (
-            str(args.export_input_mass_reference_h5)
-            if args.export_input_mass_reference_h5 is not None
-            else None
-        ),
-        "sha256": None,
-        "reference_name": export_reference_name,
-    }
-    # The check loads the reference frame itself, so the frame is freed when
-    # the check returns or raises.
-    # The battery measures with the thresholds us/gates.json declares.
+    # microcosm#2088: the export gate compares the calibrated export with the
+    # current build of the national line, whose record the build loaded at
+    # start (a dry run stops before here). The manifests record the record's
+    # path, its sha256 and the build it names.
+    if export_mass_reference is None or export_input_mass_reference is None:
+        raise RuntimeError(
+            "The export input-mass check has no reference record; a build "
+            "loads it at start."
+        )
     export_input_mass = _record_export_input_mass_gate(
         export_frame,
-        base_frame,
-        reference_h5=args.export_input_mass_reference_h5,
-        reference_name=export_reference_name,
-        reference_record=export_input_mass_reference,
+        reference=export_mass_reference,
+        reviewed_exclusions=export_mass_receipts,
         terminal_gate_failures=terminal_gate_failures,
         sample_checks=sample_checks,
     )
@@ -25308,7 +25091,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     # item 11); the key stays, null as every build without
                     # --input-mass-reference-h5 wrote it.
                     "base_frame_vs_reference": None,
-                    "export_vs_base_frame": {
+                    US_EXPORT_INPUT_MASS_CHECK_KEY: {
                         "passed": export_input_mass_gate.passed,
                         "failures": list(export_input_mass_gate.failures),
                         "details": dict(export_input_mass_gate.details),
@@ -25954,14 +25737,31 @@ def _score_against_comparison_build(
         _refuse_other_scored_inputs(payload, expected)
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)
+    summary = comparison_summary(payload)
+    # microcosm#2088: the build's export drift against the national line's
+    # current build, from the build's own evidence: no threshold, no stop.
+    summary["input_mass"] = input_mass_comparison(
+        _build_input_mass_evidence(record), comparison=comparison.build
+    )
     return {
         "comparison_build": comparison.build.record(),
         "scorecard": {
             "path": US_CERTIFICATION_COMPARISON_FILE,
             "sha256": _sha256(copied),
         },
-        "summary": comparison_summary(payload),
+        "summary": summary,
     }
+
+
+def _build_input_mass_evidence(record: _USBuildRecord) -> Mapping[str, Any] | None:
+    """The build's input-mass evidence file, or None when it holds none."""
+
+    path = record.build_dir / US_INPUT_MASS_PARITY_FILE
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, Mapping) else None
 
 
 def _certify_us_build(

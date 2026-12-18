@@ -69,10 +69,14 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # again through the module's attested bytes; no draw changes.
     # microcosm#1712 part B's SNAP state stage moves it again through the
     # seed protocol; without its three new arguments no draw changes.
+    # The immigration stage's entry clock and its new seed site,
+    # immigration_arrival_year_draw (microcosm#776), move the immigration
+    # stage's attested bytes and the seed protocol, and the clock's years
+    # catalog unit moves the schema-set receipt.
     # Taking the national gates' thresholds from us/gates.json alone
     # (microcosm#1585 item 11) moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '3641171ccdb99f19604bf1752e50f9ef5e23613e19482a3156149972a2190e04'
+        '773b0c3987a8ec00ef3bff45e1291fa9fcf064d3099764a1a54917c4e9d734d6'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
