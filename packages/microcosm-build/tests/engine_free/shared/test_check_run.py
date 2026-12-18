@@ -1,9 +1,8 @@
 """One part's check run and its ``check_results.json`` (1.1 · 7).
 
-``check_run`` replaces the US runner ``USGateEnforcement``: a tool opens one
-part's run, calls :func:`run_stage` with a stage's name at each place where it
-has made what the stage's checks read, and the run stops the build where an
-entry blocks under the run's settings. These tests drive it over a small US
+A tool opens one part's run, calls :func:`run_stage` with a stage's name at
+each place where it has made what the stage's checks read, and the run stops
+the build where an entry blocks under the run's settings. These tests drive it over a small US
 check document of their own, with one stand-in check whose verdict each test
 sets per entry through the evidence it passes.
 """
@@ -198,7 +197,7 @@ def test_a_passing_run_decides_every_stage_and_writes_a_finished_file(
         "release_candidate": True,
         "reduced_build": None,
         "synthetic_smoke": False,
-        "enforcing": True,
+        "mode": "enforce",
         "conditions": {"ladder": True},
         "waivers": {},
         "policy_sha256": part["run"]["policy_sha256"],
@@ -332,7 +331,7 @@ def test_a_dry_run_records_every_stage_and_never_stops(tmp_path) -> None:
         _run_all(a_first=False, b_only=False)
         run.finish()
     part = _part(tmp_path / "check_results.json")
-    assert part["run"]["enforcing"] is False
+    assert part["run"]["mode"] == "report"
     assert part["stopped_at"] is None
     assert _stage_statuses(part)["base.alpha"] == "failed"
     assert _stage_statuses(part)["base.beta"] == "failed"
@@ -484,6 +483,41 @@ def test_a_reduced_build_lets_a_size_dependent_failure_through(tmp_path) -> None
     }
 
 
+def test_a_reduced_build_stops_on_a_size_dependent_check_that_crashed(
+    tmp_path,
+) -> None:
+    reduction = ReducedBuild(sample_fraction=0.1)
+    with _open(tmp_path, release_candidate=False, reduced_build=reduction):
+        with pytest.raises(StageBlockedError) as stopped:
+            _run_all(s_sized="crash")
+    assert stopped.value.blocking_gate_ids == ("s_sized",)
+    assert _part(tmp_path / "check_results.json")["stopped_at"] == "base.sized"
+
+
+def test_a_stops_message_adds_the_hint_of_the_stage_that_blocked(tmp_path) -> None:
+    with _open(tmp_path), pytest.raises(StageBlockedError) as stopped:
+        _run_all(s_sized=False)
+    blocked = stopped.value
+    assert blocked.message_at("base.sized", "See the sizes.") == (
+        f"{blocked}\nSee the sizes."
+    )
+    assert blocked.message_at("base.sized", None) == str(blocked)
+    # Another stage's place stopped for this one's failure.
+    assert blocked.message_at("base.alpha", "See alpha.") == str(blocked)
+
+
+def test_a_run_says_which_entrys_failure_it_lets_through(tmp_path) -> None:
+    reduction = ReducedBuild(sample_fraction=0.1)
+    reduced = _open(tmp_path, release_candidate=False, reduced_build=reduction)
+    assert reduced.size_dependence("s_sized").to_payload() == {
+        "classification": "size_dependent",
+        "reason": _SIZE_REASON,
+    }
+    assert reduced.size_dependence("a_first") is None
+    full = _open(tmp_path, name="full.json")
+    assert full.size_dependence("s_sized") is None
+
+
 # ---------------------------------------------------------------------------
 # Refusals and the open run
 # ---------------------------------------------------------------------------
@@ -550,7 +584,8 @@ def test_absent_evidence_lines_name_the_earlier_entries_that_would_block(
     with _open(tmp_path, ladder=False) as run:
         run_stage("base.alpha", {})
         assert run.absent_evidence_lines("base.delta") == [
-            "[b_only] evidence_absent: stage 'base.beta' has no outcome for it"
+            "[b_only] no outcome: the build reached stage 'base.delta' without "
+            "running stage 'base.beta'"
         ]
     with _open(tmp_path, name="sample.json", release_candidate=False) as run:
         assert run.absent_evidence_lines("base.finalize") == []
@@ -653,7 +688,9 @@ def test_a_carried_stage_is_decided_again_under_the_later_processs_waivers(
 def test_a_missing_step_file_is_noted_and_its_stages_are_absent(tmp_path) -> None:
     missing = tmp_path / "check_results" / "first.json"
     with _open(tmp_path, carry_from=[("first", missing)]) as run:
-        assert run.missing == ("the first step saved no check results",)
+        assert run.missing == (
+            "the first step saved no check results: run that step again",
+        )
         for stage in _STAGES[2:]:
             run_stage(stage, {})
         with pytest.raises(StageBlockedError) as blocked:
@@ -662,7 +699,7 @@ def test_a_missing_step_file_is_noted_and_its_stages_are_absent(tmp_path) -> Non
     part = _part(tmp_path / "check_results.json")
     row = _outcomes(part)["a_first"]
     assert row["status"] == "evidence_absent"
-    assert "the first step saved no check results" in row["reason"]
+    assert "the first step saved no check results: run that step again" in row["reason"]
     # The stop is at the first stage in file order that blocks; base.beta, also
     # without an outcome, comes after it, so it is not reached (question 5, A).
     assert _stage_statuses(part)["base.beta"] == "unreached"
@@ -780,10 +817,128 @@ def test_a_waiting_stage_saved_by_one_step_is_decided_by_a_later_one(
     assert stages["base.alpha"]["decided_at"] == "base.finalize"
 
 
-def test_a_step_that_recorded_no_stage_saves_nothing(tmp_path) -> None:
+def test_a_step_that_recorded_no_stage_saves_a_file_without_stages(tmp_path) -> None:
+    # A step with nothing to check, or whose checks don't apply on the run,
+    # still says it ran, so a later step does not take it for a step whose
+    # results are missing.
     target = tmp_path / "check_results" / "empty.json"
-    target.parent.mkdir()
-    target.write_text("{}")
-    with _open(tmp_path, release_candidate=False, save_path=target) as run:
-        assert run.save() is None
-    assert not target.exists()
+    with _open(tmp_path, save_path=target) as run:
+        document = run.save()
+    saved = _part(target)
+    assert document == _read(target)
+    assert (saved["finished"], saved["stages"]) == (False, [])
+    with _open(tmp_path, carry_from=[("empty", target)]) as run:
+        assert run.missing == ()
+
+
+def test_opening_a_step_removes_its_own_and_the_later_steps_saved_files(
+    tmp_path,
+) -> None:
+    # A step that runs again and stops leaves neither its own earlier file nor
+    # a later step's for the process after it to carry as this run's.
+    directory = tmp_path / "check_results"
+    directory.mkdir()
+    for step in ("first", "second", "third"):
+        (directory / f"{step}.json").write_text("{}")
+    open_check_run(
+        _manifest(),
+        "base",
+        release_id="us-check-run-test",
+        registry=_REGISTRY,
+        results_path=tmp_path / "check_results.json",
+        save_path=directory / "second.json",
+        discard=[directory / "third.json", directory / "never_saved.json"],
+        release_candidate=False,
+        conditions={"ladder": True},
+    )
+    assert sorted(path.name for path in directory.iterdir()) == ["first.json"]
+
+
+# ---------------------------------------------------------------------------
+# What every file a run writes holds, beyond what its schema refuses
+# ---------------------------------------------------------------------------
+
+
+def _passing(tmp_path) -> None:
+    with _open(tmp_path) as run:
+        _run_all()
+        run.finish()
+
+
+def _stopping(tmp_path) -> None:
+    with _open(tmp_path), pytest.raises(StageBlockedError):
+        _run_all(b_only=False)
+
+
+def _waiting_stages_stop(tmp_path) -> None:
+    with _open(tmp_path), pytest.raises(StageBlockedError):
+        run_stage("base.alpha", {}, decide_at="base.finalize")
+        run_stage("base.beta", {"b_only": False}, decide_at="base.finalize")
+        run_stage("base.finalize")
+
+
+def _missing_step_stops(tmp_path) -> None:
+    with _open(tmp_path, carry_from=[("first", tmp_path / "absent.json")]) as run:
+        _run_all(skip=("base.alpha", "base.beta"))
+        with pytest.raises(StageBlockedError):
+            run.finish()
+
+
+def _waived(tmp_path) -> None:
+    with _open(tmp_path, waivers={"g_ladder": (_ALLOW,)}) as run:
+        _run_all(g_ladder=False)
+        run.finish()
+
+
+def _dry_run(tmp_path) -> None:
+    with _open(tmp_path, enforcing=False) as run:
+        _run_all(b_only=False, skip=("base.sized",))
+        run.finish()
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        _passing,
+        _stopping,
+        _waiting_stages_stop,
+        _missing_step_stops,
+        _waived,
+        _dry_run,
+    ],
+    ids=lambda build: build.__name__.lstrip("_"),
+)
+def test_a_finished_file_states_its_stop_and_every_block(tmp_path, build) -> None:
+    """``CheckResultsV1`` accepts some files no run should write. On each kind
+    of run: an enforcing run with a failed stage names its stop, which is the
+    first failed stage in file order; ``stopped_at`` and ``decided_at`` name
+    stages of the part; a release candidate's failed release-blocking outcome
+    blocks unless a waiver excuses it; and no outcome of an unreached stage
+    blocks, or claims its evidence was absent."""
+
+    build(tmp_path)
+    part = _part(tmp_path / "check_results.json")
+    assert part["finished"] is True
+    names = [stage["stage"] for stage in part["stages"]]
+    assert names == list(_STAGES)
+    failed = [stage["stage"] for stage in part["stages"] if stage["status"] == "failed"]
+    if part["run"]["mode"] == "enforce":
+        assert part["stopped_at"] == (failed[0] if failed else None)
+    else:
+        assert part["stopped_at"] is None
+    for stage in part["stages"]:
+        assert stage["decided_at"] in (None, *names)
+        blocking = [row["entry"] for row in stage["outcomes"] if row["blocking"]]
+        if stage["status"] == "unreached":
+            assert part["stopped_at"] is not None
+            assert blocking == []
+            assert "evidence_absent" not in {row["status"] for row in stage["outcomes"]}
+            continue
+        assert (stage["status"] == "failed") is bool(blocking)
+        for row in stage["outcomes"]:
+            if (
+                row["criticality"] == "release_blocking"
+                and row["status"] in ("failed", "evidence_absent")
+                and not row["waived"]
+            ):
+                assert row["blocking"] is True, row["entry"]
