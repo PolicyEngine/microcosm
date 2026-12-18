@@ -290,6 +290,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#453: the us_runtime package imports the child-disability
+        # stage and its SIPP donor module.
+        "microcosm.build.us_runtime.child_disability",
+        "microcosm.build.us_runtime.child_disability_donor",
         # microcosm#1248: us_runtime.puf_support imports the shared donor
         # aging kernel, and us_runtime.puf_donor_io the PUF donor's declared
         # aging, which imports the kernel too.
