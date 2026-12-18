@@ -225,7 +225,9 @@ def test_the_build_id_rung_is_read_ahead_off_the_spine(tmp_path, capsys):
         (json.dumps({"sampling": None}), "f100"),
         (json.dumps({"sampling": {"fraction": 0.37}}), "f100"),
         (json.dumps({"sampling": "f010"}), "f100"),
+        (json.dumps({"sampling": {"fraction": 10**400}}), "f100"),
         ("{", "f100"),
+        ("[" * 200_000, "f100"),
     ):
         sidecar.write_text(text)
         assert cli._spine_rung_token(bound) == rung, text
@@ -4071,7 +4073,21 @@ def test_the_calibration_plans_its_run_from_its_spine_s_record(tmp_path):
 
 @pytest.mark.parametrize(
     "record",
-    [None, "{not json", "[]", '{"geographic_clone_count": "five"}'],
+    [
+        pytest.param(None, id="no record"),
+        pytest.param("{not json", id="not JSON"),
+        pytest.param("[]", id="no object"),
+        pytest.param('{"geographic_clone_count": "five"}', id="copies in words"),
+        pytest.param('{"geographic_clone_count": 1e999}', id="infinite copies"),
+        pytest.param(
+            '{"sampling": {"fraction": 0.1, "seed": 1e999}}', id="infinite seed"
+        ),
+        pytest.param(
+            '{"sampling": {"fraction": 1%s}}' % ("0" * 400),
+            id="fraction too large for a float",
+        ),
+        pytest.param("[" * 200_000, id="nested too deeply"),
+    ],
 )
 def test_a_spine_record_the_calibration_cannot_read_early_plans_no_recipe(
     tmp_path, record
@@ -4262,6 +4278,86 @@ def test_a_refused_preflight_check_writes_nothing_into_out(
         (entry["stage_id"], entry["status"])
         for entry in emitter.completed_stage_resource_use()
     ] == [("preflight", "failed")]
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_an_out_inside_a_source_folder_gets_no_figures_file(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role
+):
+    """A build whose --out would alter a declared source folder is refused
+    and writes nothing there, figures file included: a new file would change
+    the folder's content key. The refused step's figures are in its
+    telemetry."""
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "consumer_facts.jsonl").write_text("{}\n")
+    out = ledger / "out"
+    if role == "national":
+        args = cli.parse_args(_national_argv(tmp_path, "--out", str(out)))
+        monkeypatch.setattr(cli, "prepare_national_build", lambda args, **options: None)
+    else:
+        args = arguments(tmp_path, "--out", str(out), "--ledger-facts", str(ledger))
+        build = replace(prepared(tmp_path), sources={"ledger": ledger})
+        monkeypatch.setattr(cli, "prepare_full_build", lambda args, **options: build)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    assert cli.main([]) == 1
+
+    assert [entry.name for entry in ledger.iterdir()] == ["consumer_facts.jsonl"]
+    [emitter] = fake_telemetry_emitters
+    assert emitter.completed_stage_resource_use()[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("role", ["dense", "national"])
+def test_a_build_that_fails_while_it_prepares_keeps_its_step_figures(
+    tmp_path, monkeypatch, fake_telemetry_emitters, role
+):
+    args = (
+        arguments(tmp_path)
+        if role == "dense"
+        else cli.parse_args(_national_argv(tmp_path))
+    )
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def refuse(*positional, **options):
+        raise ValueError("synthetic refusal while preparing")
+
+    monkeypatch.setattr(cli, "prepare_full_build", refuse)
+    monkeypatch.setattr(cli, "prepare_national_build", refuse)
+
+    assert cli.main([]) == 1
+
+    files = Path(args.out) / "build" if role == "national" else Path(args.out)
+    assert (files / "failure.json").is_file()
+    [figures] = (files / "stage-resource-use").iterdir()
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("preflight", "failed")
+    ]
+
+
+def test_the_national_build_keeps_its_figures_file_while_it_prepares(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """Its output check reads the arguments alone, so a national build stopped
+    for lack of memory while it loads its input leaves its figures too."""
+    args = cli.parse_args(_national_argv(tmp_path))
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    kept = []
+
+    def prepare(*positional, **options):
+        [emitter] = fake_telemetry_emitters
+        emitter.transition_stage("input_pinning")
+        [figures] = (Path(args.out) / "build" / "stage-resource-use").iterdir()
+        kept.extend(entry["stage_id"] for entry in json.loads(figures.read_text()))
+        raise ValueError("synthetic refusal while preparing")
+
+    monkeypatch.setattr(cli, "prepare_national_build", prepare)
+
+    assert cli.main([]) == 1
+    assert kept == ["preflight"]
 
 
 def test_a_calibration_resumed_from_a_stored_size_search_plans_no_recipe(

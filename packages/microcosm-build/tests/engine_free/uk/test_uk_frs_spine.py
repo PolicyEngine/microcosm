@@ -6,7 +6,7 @@ import json
 import os
 import signal
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +29,7 @@ from microcosm.build.uk_runtime import (
     frs_legacy_proxies,
     frs_spine,
     frs_take_up,
+    rowwise_staging,
     spine_build,
 )
 from microcosm.build.uk_runtime.birth_month import (
@@ -4233,7 +4234,10 @@ def test_driver_reports_validation_failure_through_early_emitter(
         events.append(("started", run["run_id"]))
         return FakeEmitter(run["run_id"])
 
-    monkeypatch.setattr(tool, "start_local_telemetry_emitter_service", start_emitter)
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", None)
+    monkeypatch.setattr(
+        rowwise_staging, "start_local_telemetry_emitter_service", start_emitter
+    )
     monkeypatch.setattr(tool, "preflight_digest", lambda pipeline: "0" * 64)
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
 
@@ -5781,11 +5785,11 @@ def test_spine_interrupt_fails_emitter_and_preserves_exception(
     assert not emitter.available
 
 
-def _run_smoke_spine_with_telemetry(
+def _smoke_spine_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
-) -> Path:
-    """Run the full-fixture smoke spine with the in-memory emitter; return
-    its H5."""
+) -> tuple[object, list[str], Path]:
+    """The household build over the synthetic inputs, its arguments for the
+    full-fixture smoke spine, and the H5 it writes."""
 
     pytest.importorskip("tables")
     pytest.importorskip("h5py")
@@ -5811,6 +5815,16 @@ def _run_smoke_spine_with_telemetry(
         "--smoke",
         *staging,
     ]
+    return tool, argv, output
+
+
+def _run_smoke_spine_with_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *staging: str
+) -> Path:
+    """Run the full-fixture smoke spine with the in-memory emitter; return
+    its H5."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, *staging)
     assert tool.main(argv) == 0
     return output
 
@@ -5874,6 +5888,96 @@ def test_each_household_step_s_end_carries_its_memory_and_cpu_figures(
     assert block["stages"] == ended
     assert block["run_tree_peak_footprint_bytes"] >= max(
         entry["tree_peak_footprint_bytes"] for entry in ended
+    )
+
+
+def test_a_resumed_household_build_reports_the_nodes_it_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """An interrupted build's successor loads the nodes it stored: the cost
+    model leaves out a run that reports any, so the count must be the graph
+    manifest's. Each attempt keeps its own figures file."""
+
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    # Build IDs name the second an attempt started in.
+    new_build_id = tool._new_build_id
+    attempts = iter(range(2))
+    monkeypatch.setattr(
+        tool,
+        "_new_build_id",
+        lambda timestamp: new_build_id(timestamp + timedelta(minutes=next(attempts))),
+    )
+    progress_observer = tool._graph_progress_observer
+
+    def interrupted_observer(emitter, *, total):
+        report = progress_observer(emitter, total=total)
+        seen = []
+
+        def observe(node_id, population):
+            report(node_id, population)
+            seen.append(node_id)
+            if len(seen) == 8:
+                raise KeyboardInterrupt("synthetic interrupt")
+
+        return observe
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(tool, "_graph_progress_observer", interrupted_observer)
+        with pytest.raises(KeyboardInterrupt):
+            tool.main(argv)
+    [row] = load_spool_rows(tmp_path / "logbook-spool")
+
+    assert tool.main([*argv, "--logbook-prev-row-digest", row.row_digest]) == 0
+
+    checkpoints = tmp_path / f".{output.stem}.checkpoints"
+    nodes = json.loads((checkpoints / "spine.graph.json").read_text())["nodes"]
+    receipts = list(nodes.values() if isinstance(nodes, dict) else nodes)
+    reused = sum(bool(receipt["hit"]) for receipt in receipts)
+    assert 0 < reused < len(receipts)
+    first, second = fake_telemetry_emitters
+    [capture_end] = [
+        details
+        for stage_id, details in started_step_ends(second.events)
+        if stage_id == "graph_evidence_capture"
+    ]
+    assert capture_end["nodes_reused"] == reused
+    kept = [
+        json.loads(figures.read_text())
+        for figures in sorted((checkpoints / "stage-resource-use").iterdir())
+    ]
+    assert kept == [
+        first.completed_stage_resource_use(),
+        second.completed_stage_resource_use(),
+    ]
+
+
+def test_a_household_build_that_fails_without_an_emitter_keeps_its_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_telemetry_emitters
+) -> None:
+    """The whole command, with no emitter to send to."""
+    from test_support.microcosm_build.telemetry import configure_fake_emitter
+
+    configure_fake_emitter(monkeypatch, modules=())
+    tool, argv, output = _smoke_spine_command(tmp_path, monkeypatch, "--no-staging")
+
+    def run_out_of_memory(*positional, **options):
+        raise MemoryError("synthetic")
+
+    monkeypatch.setattr(tool, "prepare_uk_spine_execution", run_out_of_memory)
+
+    assert tool.main(argv) == 1
+
+    [emitter] = fake_telemetry_emitters
+    assert not emitter.available
+    [figures] = (
+        tmp_path / f".{output.stem}.checkpoints" / "stage-resource-use"
+    ).iterdir()
+    entries = json.loads(figures.read_text())
+    assert entries == emitter.completed_stage_resource_use()
+    assert (entries[-1]["stage_id"], entries[-1]["status"]) == (
+        "input_verification",
+        "failed",
     )
 
 
