@@ -90,21 +90,28 @@ EXPECTED_LEGACY_V1_SITES = {
     "workers_compensation_training_cap",
 }
 
+EXPECTED_HUMANITARIAN_LABELS = (
+    "paroled_one_year:afghanistan",
+    "paroled_one_year:ukraine",
+    "paroled_one_year:nicaragua",
+    "paroled_one_year:venezuela",
+    "refugee",
+    "asylee",
+    "deportation_withheld",
+    "tps:venezuela",
+    "tps:el_salvador",
+    "tps:honduras",
+    "tps:nicaragua",
+    "tps:nepal",
+    "tps:other_designated",
+)
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "immigration_arrival_year_draw",
-    "immigration_humanitarian_asylee_assignment",
-    "immigration_humanitarian_deportation_withheld_assignment",
-    "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
-    "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
-    "immigration_humanitarian_paroled_one_year_ukraine_assignment",
-    "immigration_humanitarian_paroled_one_year_venezuela_assignment",
-    "immigration_humanitarian_refugee_assignment",
-    "immigration_humanitarian_tps_el_salvador_assignment",
-    "immigration_humanitarian_tps_honduras_assignment",
-    "immigration_humanitarian_tps_nepal_assignment",
-    "immigration_humanitarian_tps_nicaragua_assignment",
-    "immigration_humanitarian_tps_other_designated_assignment",
-    "immigration_humanitarian_tps_venezuela_assignment",
+    *(
+        f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
+        for label in EXPECTED_HUMANITARIAN_LABELS
+        for phase in ("assignment", "reconciliation")
+    ),
 }
 
 # Independent audit oracle: each ledger id must retain a current source home.
@@ -164,20 +171,7 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "immigration_ead_workers_assignment",
             "immigration_ead_students_assignment",
-            "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
-            "immigration_humanitarian_paroled_one_year_ukraine_assignment",
-            "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
-            "immigration_humanitarian_paroled_one_year_venezuela_assignment",
-            "immigration_humanitarian_refugee_assignment",
-            "immigration_humanitarian_asylee_assignment",
-            "immigration_humanitarian_deportation_withheld_assignment",
-            "immigration_humanitarian_tps_venezuela_assignment",
-            "immigration_humanitarian_tps_el_salvador_assignment",
-            "immigration_humanitarian_tps_honduras_assignment",
-            "immigration_humanitarian_tps_nicaragua_assignment",
-            "immigration_humanitarian_tps_nepal_assignment",
-            "immigration_humanitarian_tps_other_designated_assignment",
-            "immigration_arrival_year_draw",
+            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS),
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
@@ -337,6 +331,7 @@ def test_immigration_status_keys_and_arrival_clock_are_independent() -> None:
         site.id
         for site in LEGACY_V1_1_PROTOCOL.sites
         if site.id.startswith(("immigration_humanitarian_", "immigration_ead_"))
+        and site.id.endswith("_assignment")
     }
     assert len(status_sites) == 13 + 2
     for site_id in status_sites:
@@ -358,6 +353,28 @@ def test_immigration_status_keys_and_arrival_clock_are_independent() -> None:
         "immigration_ead_students_assignment",
     ):
         assert LEGACY_V1_PROTOCOL.site(site_id).seed_material[2:] == pair_key
+
+
+def test_humanitarian_transfer_draws_use_lineage_and_positive_residuals() -> None:
+    for label in EXPECTED_HUMANITARIAN_LABELS:
+        prefix = f"immigration_humanitarian_{label.replace(':', '_')}"
+        assignment = LEGACY_V1_1_PROTOCOL.site(f"{prefix}_assignment")
+        assert assignment.seed_material[1] == f"literal_salt=immigration:{label}"
+        assert assignment.draw_condition == "only_when_target_is_positive"
+
+        transfer = LEGACY_V1_1_PROTOCOL.site(f"{prefix}_reconciliation")
+        assert transfer.seed_material == (
+            "build_model_seed",
+            f"literal_salt=acs_transfer:immigration:{label}",
+            "source_year:source_household_id:source_person_id_if_complete",
+            "else_source_year:source_person_id_if_complete",
+            "else_person_id",
+        )
+        assert transfer.consumption_order == (
+            "all_person_rows_then_mutable_unselected_category_origin_window_pool_mask",
+            "one_stateless_hash_per_row",
+        )
+        assert transfer.draw_condition == "select_only_when_residual_target_is_positive"
 
 
 def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
@@ -474,9 +491,16 @@ def test_acs_family_pattern_seed_and_label_golden_vectors() -> None:
 
 
 def test_kernel_attestations_are_recomputed_from_logical_source_inventory() -> None:
-    for kernel in LEGACY_V1_PROTOCOL.kernels:
-        assert all("/" not in module for module in kernel.source_modules)
-        assert source_inventory_sha256(kernel.source_modules) == kernel.source_sha256
+    for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL):
+        for kernel in protocol.kernels:
+            assert all("/" not in module for module in kernel.source_modules)
+            assert (
+                source_inventory_sha256(kernel.source_modules) == kernel.source_sha256
+            )
+        direct = next(k for k in protocol.kernels if k.id == "legacy_v1_direct_draws")
+        assert (
+            "microcosm.build.us_runtime.acs_local_immigration" in direct.source_modules
+        ) == (protocol is LEGACY_V1_1_PROTOCOL)
     assert all(site.rng_version for site in LEGACY_V1_PROTOCOL.sites)
     qrf_sites = [
         site for site in LEGACY_V1_PROTOCOL.sites if site.kernel == "regime_gated_qrf"
@@ -566,7 +590,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 66
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 79
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
     } == EXPECTED_LEGACY_V1_1_ADDITIONS

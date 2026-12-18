@@ -109,7 +109,7 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["counts"]["producer_inputs"] == 2768  # HUB-REPIN
     assert inventory["counts"]["ownership_rows"] == 18
     assert inventory["counts"]["tail_control_fields"] == 939
-    assert inventory["counts"]["seed_owner_bindings"] == 125
+    assert inventory["counts"]["seed_owner_bindings"] == 138
 
 
 @pytest.mark.parametrize(

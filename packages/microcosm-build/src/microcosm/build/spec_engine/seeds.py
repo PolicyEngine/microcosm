@@ -429,11 +429,29 @@ def _stable_site(
     )
 
 
-_IMMIGRATION_STATUS_KEYS = (
-    "acs_2024_1yr:SERIALNO:SPORDER_if_explicit_acs_local_keys",
+_IMMIGRATION_LINEAGE_KEYS = (
     "source_year:source_household_id:source_person_id_if_complete",
     "else_source_year:source_person_id_if_complete",
     "else_person_id",
+)
+_IMMIGRATION_STATUS_KEYS = (
+    "acs_2024_1yr:SERIALNO:SPORDER_if_explicit_acs_local_keys",
+    *_IMMIGRATION_LINEAGE_KEYS,
+)
+_HUMANITARIAN_DRAW_LABELS = (
+    "paroled_one_year:afghanistan",
+    "paroled_one_year:ukraine",
+    "paroled_one_year:nicaragua",
+    "paroled_one_year:venezuela",
+    "refugee",
+    "asylee",
+    "deportation_withheld",
+    "tps:venezuela",
+    "tps:el_salvador",
+    "tps:honduras",
+    "tps:nicaragua",
+    "tps:nepal",
+    "tps:other_designated",
 )
 
 
@@ -779,24 +797,25 @@ _LEGACY_SITES = (
             salt=f"immigration:{label}",
             key_grammar=_IMMIGRATION_STATUS_KEYS,
             candidate_universe=(
-                "all_person_rows_then_category_origin_window_pool_mask"
+                "all_person_rows_then_unselected_category_origin_window_pool_mask"
             ),
+            draw_condition="only_when_target_is_positive",
         )
-        for label in (
-            "paroled_one_year:afghanistan",
-            "paroled_one_year:ukraine",
-            "paroled_one_year:nicaragua",
-            "paroled_one_year:venezuela",
-            "refugee",
-            "asylee",
-            "deportation_withheld",
-            "tps:venezuela",
-            "tps:el_salvador",
-            "tps:honduras",
-            "tps:nicaragua",
-            "tps:nepal",
-            "tps:other_designated",
+        for label in _HUMANITARIAN_DRAW_LABELS
+    ),
+    # Reconciliation and its replay hash all persons with the same salt and
+    # lineage. Only a positive residual after immutable rows uses the ranks.
+    *(
+        _stable_site(
+            f"immigration_humanitarian_{label.replace(':', '_')}_reconciliation",
+            salt=f"acs_transfer:immigration:{label}",
+            key_grammar=_IMMIGRATION_LINEAGE_KEYS,
+            candidate_universe=(
+                "all_person_rows_then_mutable_unselected_category_origin_window_pool_mask"
+            ),
+            draw_condition="select_only_when_residual_target_is_positive",
         )
+        for label in _HUMANITARIAN_DRAW_LABELS
     ),
     *_immigration_ead_sites(_IMMIGRATION_STATUS_KEYS),
     _stable_site(
@@ -979,12 +998,17 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 
 # legacy-v1.1 retires the unused ``source_joint_count_calibration`` site after
 # decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
-# from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` while
-# keeping ``legacy-v1`` and its kernel inventory 100% immutable so historical
-# and non-US bundles carrying ``seed_protocol: legacy-v1`` preserve their exact
-# digest and lock identity.
+# from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` and
+# the ACS local immigration key builder. Historical and non-US bundles
+# carrying ``seed_protocol: legacy-v1`` retain their original module inventory.
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
-    sorted((*_DIRECT_KERNEL_MODULES, "microcosm.build.us_runtime.aca_take_up"))
+    sorted(
+        (
+            *_DIRECT_KERNEL_MODULES,
+            "microcosm.build.us_runtime.aca_take_up",
+            "microcosm.build.us_runtime.acs_local_immigration",
+        )
+    )
 )
 LEGACY_V1_1_KERNELS = (
     KernelAttestation(
