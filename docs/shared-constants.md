@@ -125,7 +125,8 @@ holds the values a check outcome and a check results file carry. Each is a
 with a tuple in order and a `frozenset` derived from it beside it:
 
 - the five outcome statuses (`CHECK_OUTCOME_STATUSES`), which are the values of
-  the runner's `GateStatus` in order, and which the release contract reads
+  the runner's `GateStatus` in order, and which the release contract and the UK
+  Orrery gate summary read
 - the four stage statuses (`CHECK_STAGE_STATUSES`), the outcome statuses a
   stage can reach plus `pending`
 - the two criticalities (`CHECK_CRITICALITIES`), which the check file parser
@@ -139,5 +140,5 @@ with a tuple in order and a `frozenset` derived from it beside it:
 contract share, so the data package reads them without importing the build
 package. A graph kernel that hashes the runner, the parser or the contract also
 hashes this module. `test_check_constants_consistency.py` fails if `GateStatus`
-drifts from the outcome statuses, or if one of those modules keeps its own set
-of these values.
+drifts from the outcome statuses, or if any other module in a package's `src` or
+in `tools/` spells out one of these sets.
