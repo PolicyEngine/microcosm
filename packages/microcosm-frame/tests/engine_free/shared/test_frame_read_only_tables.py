@@ -1,0 +1,625 @@
+"""Tables, strata and weights taken from a frame cannot be written back into it.
+
+``Frame.table``, ``Frame.link``, ``Frame.person`` and ``Frame.strata`` return a
+new pandas object on each call. A write made through pandas changes only that
+object. An item write into the memory of one of its columns raises
+``ValueError`` or changes a copy. The weight vectors a frame returns refuse an
+item write, a write through ``.base`` and ``setflags(write=True)``.
+
+``ufunc.at`` is the exception: NumPy 2.4.6 lets it write into read-only memory.
+``Frame.check_shared_columns`` finds such a write in a column or a weight vector
+that frames share.
+"""
+
+from __future__ import annotations
+
+import copy
+import gc
+import importlib
+import pickle
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    LinkSpec,
+    MassChange,
+    WeightKind,
+    Weights,
+)
+from microcosm.frame.bundle import copy_for_pandas_writes
+from microcosm.frame.shared_columns import SharedColumnChangedError
+
+pandas_config = importlib.import_module("pandas._config")
+
+
+@pytest.fixture(autouse=True)
+def copy_on_write_on() -> Iterator[None]:
+    """Turn copy-on-write on under pandas 2.x; pandas 3 always has it on."""
+
+    if not hasattr(pandas_config, "using_copy_on_write"):
+        yield
+        return
+    with pd.option_context("mode.copy_on_write", True):
+        yield
+
+
+_SCHEMA = EntitySchema(
+    group_entities=("household",),
+    links=(LinkSpec(name="jobs", left_entity="person", right_entity="household"),),
+)
+
+#: One column of each type that a frame's tables hold, with the value that the
+#: item writes below store in its first row.
+_COLUMN_TYPES: dict[str, tuple[Callable[[], pd.Series], Any]] = {
+    "float64": (lambda: pd.Series([1.5, 2.5, 3.5]), 99.0),
+    "Int64": (lambda: pd.Series([1, 2, 3], dtype="Int64"), 99),
+    "Float64": (lambda: pd.Series([1.5, 2.5, 3.5], dtype="Float64"), 99.0),
+    "boolean": (lambda: pd.Series([True, True, True], dtype="boolean"), False),
+    "category": (
+        lambda: pd.Series(
+            pd.Categorical(["own", "rent", "own"], categories=["own", "rent"])
+        ),
+        "rent",
+    ),
+    "python_string": (
+        lambda: pd.Series(
+            ["own", "rent", "own"], dtype=pd.StringDtype(storage="python")
+        ),
+        "changed",
+    ),
+    "pyarrow_string": (
+        lambda: pd.Series(
+            ["own", "rent", "own"], dtype=pd.StringDtype(storage="pyarrow")
+        ),
+        "changed",
+    ),
+    "datetime64": (
+        lambda: pd.Series(
+            pd.to_datetime(["2023-01-01", "2023-06-01", "2023-12-31"])
+        ).astype("datetime64[ns]"),
+        pd.Timestamp("1999-01-01"),
+    ),
+}
+
+#: How code reaches the array behind a column, to write one of its items.
+_COLUMN_ARRAYS: dict[str, Callable[[pd.Series], Any]] = {
+    "array": lambda column: column.array,
+    "values": lambda column: column.values,
+    "to_numpy": lambda column: column.to_numpy(),
+    "asarray": lambda column: np.asarray(column.array),
+}
+
+#: The four ways to take a pandas object from a frame.
+_ACCESSORS: dict[str, Callable[[Frame], pd.DataFrame | pd.Series]] = {
+    "table": lambda frame: frame.table("household"),
+    "link": lambda frame: frame.link("jobs"),
+    "person": lambda frame: frame.person,
+    "strata": lambda frame: frame.strata,
+}
+_TABLE_ACCESSORS = tuple(name for name in _ACCESSORS if name != "strata")
+
+
+def _typed_columns(prefix: str) -> dict[str, pd.Series]:
+    return {
+        f"{prefix}_{type_name}": build_column()
+        for type_name, (build_column, _) in _COLUMN_TYPES.items()
+    }
+
+
+def _frame(strata: pd.Series | None = None) -> Frame:
+    """Three persons in three households, each table holding every column type."""
+
+    identifiers = np.array([1, 2, 3], dtype="int64")
+    return Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": identifiers,
+                    "person_household_id": identifiers,
+                    **_typed_columns("person"),
+                }
+            ),
+            "household": pd.DataFrame(
+                {"household_id": identifiers, **_typed_columns("household")}
+            ),
+            "jobs": pd.DataFrame(
+                {
+                    "person_id": identifiers,
+                    "household_id": identifiers,
+                    **_typed_columns("jobs"),
+                }
+            ),
+        },
+        _SCHEMA,
+        {"household": Weights(np.array([10.0, 20.0, 30.0]), WeightKind.DESIGN)},
+        strata,
+    )
+
+
+def _labels(taken: pd.DataFrame | pd.Series) -> dict[str, list]:
+    """The index, column labels and categories of a pandas object, as lists.
+
+    A deep copy of a table shares the memory of its labels and categories with
+    the table, so it cannot show a write into them.
+    """
+
+    columns = taken.items() if isinstance(taken, pd.DataFrame) else [("", taken)]
+    label_sets = {
+        "index": taken.index,
+        **({"columns": taken.columns} if isinstance(taken, pd.DataFrame) else {}),
+        **{
+            f"categories of {name}": column.cat.categories
+            for name, column in columns
+            if isinstance(column.dtype, pd.CategoricalDtype)
+        },
+    }
+    return {
+        name: [np.asarray(labels).tolist(), list(labels.array)]
+        for name, labels in label_sets.items()
+    }
+
+
+class _FrameContents:
+    """Copies of what a frame stores, taken before a write."""
+
+    def __init__(self, frame: Frame) -> None:
+        self._values = {
+            name: stored.copy(deep=True) for name, stored in _stored(frame).items()
+        }
+        self._labels = {
+            name: _labels(stored) for name, stored in _stored(frame).items()
+        }
+
+    def assert_unchanged(self, frame: Frame) -> None:
+        """What the frame stores, and what it returns, equal the copies."""
+
+        returned = {
+            **{name: frame.table(name) for name in frame.entities},
+            **{name: frame.link(name) for name in frame.links},
+            "strata": frame.strata,
+        }
+        for contents in (_stored(frame), returned):
+            assert set(contents) == set(self._values)
+            for name, before in self._values.items():
+                if name == "strata":
+                    pd.testing.assert_series_equal(contents[name], before)
+                else:
+                    pd.testing.assert_frame_equal(contents[name], before)
+                assert _labels(contents[name]) == self._labels[name]
+
+
+def _stored(frame: Frame) -> dict[str, pd.DataFrame | pd.Series]:
+    """The pandas objects a frame stores, which its accessors return views of."""
+
+    return {**frame._tables, **frame._link_tables, "strata": frame._strata}
+
+
+# ----------------------------------------------------------------------
+# Writes made through pandas
+# ----------------------------------------------------------------------
+
+
+def _write_with_loc(table: pd.DataFrame, column: str) -> None:
+    table.loc[0, column] = 99.0
+
+
+def _assign_column(table: pd.DataFrame, column: str) -> None:
+    table[column] = np.array([7.0, 8.0, 9.0])
+
+
+def _delete_column(table: pd.DataFrame, column: str) -> None:
+    del table[column]
+
+
+def _insert_column(table: pd.DataFrame, column: str) -> None:
+    table.insert(0, f"{column}_inserted", np.array([7.0, 8.0, 9.0]))
+
+
+def _pop_column(table: pd.DataFrame, column: str) -> None:
+    table.pop(column)
+
+
+def _drop_in_place(table: pd.DataFrame, column: str) -> None:
+    table.drop(columns=[column], inplace=True)
+
+
+@pytest.mark.parametrize("accessor", _TABLE_ACCESSORS)
+@pytest.mark.parametrize(
+    "write",
+    [
+        _write_with_loc,
+        _assign_column,
+        _delete_column,
+        _insert_column,
+        _pop_column,
+        _drop_in_place,
+    ],
+)
+def test_a_pandas_write_into_a_taken_table_leaves_the_frame_unchanged(
+    accessor: str, write: Callable[[pd.DataFrame, str], None]
+) -> None:
+    frame = _frame()
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+    column = next(name for name in taken.columns if name.endswith("_float64"))
+    original = taken.copy(deep=True)
+
+    write(taken, column)
+
+    assert not taken.equals(original), "the write must change the taken table"
+    before.assert_unchanged(frame)
+
+
+def _write_strata_with_loc(strata: pd.Series) -> None:
+    strata.loc[0] = "changed"
+
+
+def _assign_strata_item(strata: pd.Series) -> None:
+    strata[0] = "changed"
+
+
+def _delete_strata_item(strata: pd.Series) -> None:
+    del strata[0]
+
+
+def _pop_strata_item(strata: pd.Series) -> None:
+    strata.pop(0)
+
+
+def _replace_in_place(strata: pd.Series) -> None:
+    strata.replace("cps", "changed", inplace=True)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        _write_strata_with_loc,
+        _assign_strata_item,
+        _delete_strata_item,
+        _pop_strata_item,
+        _replace_in_place,
+    ],
+)
+def test_a_pandas_write_into_taken_strata_leaves_the_frame_unchanged(
+    write: Callable[[pd.Series], None],
+) -> None:
+    frame = _frame(pd.Series(["cps", "cps", "puf"], dtype=object))
+    before = _FrameContents(frame)
+    taken = frame.strata
+    original = taken.copy(deep=True)
+
+    write(taken)
+
+    assert not taken.equals(original), "the write must change the taken strata"
+    before.assert_unchanged(frame)
+
+
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+def test_names_and_attributes_set_on_a_taken_object_stay_on_it(accessor: str) -> None:
+    frame = _frame()
+    taken = _ACCESSORS[accessor](frame)
+
+    taken.index.name = "renamed"
+    taken.attrs["note"] = "set on the taken object"
+
+    again = _ACCESSORS[accessor](frame)
+    assert again.index.name is None
+    assert again.attrs == {}
+
+
+# ----------------------------------------------------------------------
+# Item writes into the memory of a column
+# ----------------------------------------------------------------------
+
+
+def _write_item(values: Any, replacement: Any) -> None:
+    """Write the first item, which read-only memory refuses with ``ValueError``."""
+
+    try:
+        values[0] = replacement
+    except ValueError:
+        pass
+
+
+@pytest.mark.parametrize("column_array", tuple(_COLUMN_ARRAYS))
+@pytest.mark.parametrize("column_type", tuple(_COLUMN_TYPES))
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+def test_an_item_write_into_a_taken_column_leaves_the_frame_unchanged(
+    accessor: str, column_type: str, column_array: str
+) -> None:
+    build_column, replacement = _COLUMN_TYPES[column_type]
+    frame = _frame(build_column())
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+    column = (
+        taken
+        if isinstance(taken, pd.Series)
+        else taken[next(name for name in taken if name.endswith(f"_{column_type}"))]
+    )
+
+    _write_item(_COLUMN_ARRAYS[column_array](column), replacement)
+
+    before.assert_unchanged(frame)
+
+
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+def test_memory_taken_from_a_frame_cannot_be_made_writable(accessor: str) -> None:
+    frame = _frame(pd.Series([1.5, 2.5, 3.5]))
+    taken = _ACCESSORS[accessor](frame)
+    column = (
+        taken
+        if isinstance(taken, pd.Series)
+        else taken[next(name for name in taken if name.endswith("_float64"))]
+    )
+    values = column.to_numpy()
+
+    with pytest.raises(ValueError):
+        values.setflags(write=True)
+    while isinstance(values.base, np.ndarray):
+        values = values.base
+        with pytest.raises(ValueError):
+            values.setflags(write=True)
+    with pytest.raises(ValueError):
+        values.base[0] = 99.0
+
+
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+@pytest.mark.parametrize(
+    "build_index",
+    [
+        lambda: pd.RangeIndex(3),
+        lambda: pd.Index([5, 6, 7], dtype="int64"),
+        lambda: pd.Index(["first", "second", "third"], dtype=object),
+        lambda: pd.Index(["first", "second", "third"]),
+        lambda: pd.to_datetime(["2023-01-01", "2023-06-01", "2023-12-31"]),
+    ],
+    ids=["range", "int64", "object", "default_string", "datetime64"],
+)
+def test_an_item_write_into_a_taken_index_leaves_the_frame_unchanged(
+    accessor: str, build_index: Callable[[], pd.Index]
+) -> None:
+    source = _frame()
+    tables = {
+        name: table.set_axis(build_index())
+        for name, table in {**source._tables, **source._link_tables}.items()
+    }
+    frame = Frame(
+        tables,
+        _SCHEMA,
+        source._weights,
+        pd.Series(["cps", "cps", "puf"], index=build_index(), dtype=object),
+    )
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+    replacement = build_index()[-1]
+
+    _write_item(np.asarray(taken.index), replacement)
+    _write_item(taken.index.values, replacement)
+    _write_item(taken.index.array, replacement)
+
+    before.assert_unchanged(frame)
+
+
+@pytest.mark.parametrize("accessor", _TABLE_ACCESSORS)
+def test_an_item_write_into_taken_column_labels_leaves_the_frame_unchanged(
+    accessor: str,
+) -> None:
+    frame = _frame()
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+
+    _write_item(np.asarray(taken.columns), "changed")
+    _write_item(taken.columns.values, "changed")
+    _write_item(taken.columns.array, "changed")
+
+    before.assert_unchanged(frame)
+
+
+@pytest.mark.parametrize("accessor", tuple(_ACCESSORS))
+def test_an_item_write_into_taken_categories_leaves_the_frame_unchanged(
+    accessor: str,
+) -> None:
+    build_column, _ = _COLUMN_TYPES["category"]
+    frame = _frame(build_column())
+    before = _FrameContents(frame)
+    taken = _ACCESSORS[accessor](frame)
+    column = (
+        taken
+        if isinstance(taken, pd.Series)
+        else taken[next(name for name in taken if name.endswith("_category"))]
+    )
+
+    _write_item(column.cat.categories.array, "changed")
+    _write_item(column.cat.categories.values, "changed")
+    _write_item(np.asarray(column.cat.categories), "changed")
+
+    before.assert_unchanged(frame)
+
+
+# ----------------------------------------------------------------------
+# What a taken table holds
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("accessor", _TABLE_ACCESSORS)
+def test_taking_a_table_copies_no_numpy_memory(accessor: str) -> None:
+    frame = _frame()
+    stored = {
+        "table": frame._tables["household"],
+        "link": frame._link_tables["jobs"],
+        "person": frame._tables["person"],
+    }[accessor]
+    taken = _ACCESSORS[accessor](frame)
+
+    pd.testing.assert_frame_equal(taken, stored)
+    for name in stored:
+        if isinstance(stored[name].dtype, np.dtype) and stored[name].dtype.kind != "M":
+            assert np.shares_memory(taken[name].to_numpy(), stored[name].to_numpy())
+
+
+def test_a_deep_copy_of_a_taken_table_can_be_written_into() -> None:
+    frame = _frame()
+    before = _FrameContents(frame)
+
+    copied = frame.person.copy()
+    copied.loc[0, "person_float64"] = 99.0
+    copied["person_Int64"].array[0] = 99
+
+    assert copied.loc[0, "person_float64"] == 99.0
+    assert copied.loc[0, "person_Int64"] == 99
+    before.assert_unchanged(frame)
+
+
+def test_taking_tables_does_not_change_the_size_of_a_pickled_frame() -> None:
+    frame = _frame()
+    size_before = len(pickle.dumps(frame))
+
+    for take in _ACCESSORS.values():
+        take(frame)
+
+    assert len(pickle.dumps(frame)) == size_before
+
+
+@pytest.mark.parametrize(
+    "copy_frame",
+    [
+        lambda frame: pickle.loads(pickle.dumps(frame)),
+        copy.deepcopy,
+        copy.copy,
+    ],
+    ids=["pickle", "deepcopy", "copy"],
+)
+def test_a_copied_frame_returns_read_only_tables_of_its_own(
+    copy_frame: Callable[[Frame], Frame],
+) -> None:
+    frame = _frame()
+    for take in _ACCESSORS.values():
+        take(frame)
+    copied = copy_frame(frame)
+    before = _FrameContents(copied)
+
+    copied.person.loc[0, "person_float64"] = 99.0
+    _write_item(copied.person["person_Int64"].array, 99)
+
+    before.assert_unchanged(copied)
+    before.assert_unchanged(frame)
+
+
+# ----------------------------------------------------------------------
+# ``copy_for_pandas_writes``
+# ----------------------------------------------------------------------
+
+
+def test_a_copy_for_pandas_writes_can_be_written_into_after_the_frame_is_freed() -> (
+    None
+):
+    frame = _frame()
+    writable = copy_for_pandas_writes(frame.table("household"))
+    bare = frame.table("household").copy(deep=False)
+    del frame
+    gc.collect()
+
+    writable.loc[0, "household_float64"] = 99.0
+
+    assert writable["household_float64"].tolist() == [99.0, 2.5, 3.5]
+    # A bare shallow copy is then the only object over the read-only memory, so
+    # pandas writes in place instead of copying the column first.
+    with pytest.raises(ValueError):
+        bare.loc[0, "household_float64"] = 99.0
+
+
+# ----------------------------------------------------------------------
+# Weights
+# ----------------------------------------------------------------------
+
+
+_WEIGHTS: dict[str, Callable[[Frame], Weights]] = {
+    "weights_for": lambda frame: frame.weights_for("household"),
+    "resolve_weights": lambda frame: frame.resolve_weights("household"),
+    "resolve_inherited_weights": lambda frame: frame.resolve_weights("person"),
+    "pickled": lambda frame: pickle.loads(pickle.dumps(frame.weights_for("household"))),
+    "deep_copied": lambda frame: copy.deepcopy(frame.weights_for("household")),
+}
+
+
+@pytest.mark.parametrize("weights_source", tuple(_WEIGHTS))
+def test_weight_values_refuse_every_write(weights_source: str) -> None:
+    weights = _WEIGHTS[weights_source](_frame())
+
+    with pytest.raises(ValueError):
+        weights.values[0] = 99.0
+    with pytest.raises(ValueError):
+        weights.values.setflags(write=True)
+    assert weights.values.base is not None, "the values own writable memory"
+    with pytest.raises(ValueError):
+        weights.values.base[0] = 99.0
+    assert weights.values.tolist() == [10.0, 20.0, 30.0]
+    assert weights.values.dtype == np.float64
+    assert weights.values.ndim == 1
+
+
+def _add_to_weights(frame: Frame) -> None:
+    """``ufunc.at``, which NumPy lets write into read-only memory."""
+
+    np.add.at(frame.weights_for("household").values, [0], 1.0)
+
+
+def _replaced_tables(frame: Frame) -> Frame:
+    return frame.replace_tables(household=frame.table("household").copy())
+
+
+def _added_column(frame: Frame) -> Frame:
+    return frame.with_columns("person", added=np.array([1.0, 2.0, 3.0]))
+
+
+def _added_weights(frame: Frame) -> Frame:
+    return frame.with_weights(
+        "person",
+        Weights(np.array([10.0, 20.0, 30.0]), WeightKind.DESIGN),
+        mass=MassChange(factor=None, reason="test"),
+    )
+
+
+def _placed_column(frame: Frame) -> Frame:
+    return frame.place("person_float64", "household")
+
+
+@pytest.mark.parametrize(
+    "operation", [_replaced_tables, _added_column, _added_weights, _placed_column]
+)
+def test_a_ufunc_write_into_weights_that_frames_share_is_found(
+    operation: Callable[[Frame], Frame],
+) -> None:
+    frame = _frame()
+    derived = operation(frame)
+    assert derived.weights_for("household") is frame.weights_for("household")
+    frame.check_shared_columns()
+    derived.check_shared_columns()
+
+    _add_to_weights(frame)
+
+    for sharing in (frame, derived):
+        with pytest.raises(SharedColumnChangedError) as raised:
+            sharing.check_shared_columns()
+        assert raised.value.changed_columns == (("weights", "household"),)
+
+
+def test_replacing_a_weight_vector_that_a_ufunc_changed_is_refused() -> None:
+    frame = _frame()
+    frame.with_columns("person", added=np.array([1.0, 2.0, 3.0]))
+    _add_to_weights(frame)
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        frame.with_weights(
+            "household",
+            Weights(np.array([1.0, 1.0, 1.0]), WeightKind.CALIBRATED),
+            mass=MassChange(factor=None, reason="test"),
+        )
+
+    assert raised.value.changed_columns == (("weights", "household"),)
