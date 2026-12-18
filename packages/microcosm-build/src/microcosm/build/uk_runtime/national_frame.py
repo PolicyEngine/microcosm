@@ -533,7 +533,14 @@ def uk_national_frame(
     would reach the frame, so a step makes those only on arrays it built,
     before it calls this. As with ``Frame.replace_tables``, the columns are
     recorded for ``Frame.check_shared_columns`` only once a later operation
-    shares them.
+    shares them. Nor does this compare the columns an earlier operation
+    recorded, as the ``Frame`` constructor does: a later check of the new
+    frame compares those it still holds.
+
+    Tables read straight from a UK single-year H5 have number columns that are
+    spread out in memory, which can change the last digit of a sum of products
+    over them. Load such a file with ``load_uk_national_frame`` or
+    ``load_uk_rowwise_dataset``, which copy each table once.
     """
 
     period = "" if time_period is None else str(time_period)

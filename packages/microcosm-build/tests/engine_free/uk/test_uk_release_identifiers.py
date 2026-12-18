@@ -387,7 +387,8 @@ def test_the_local_readback_refuses_out_of_range_and_repeated_identifiers(
 
 
 def test_the_release_frame_refuses_a_changed_shared_column() -> None:
-    """The release boundary copies its tables, which would hide the change."""
+    """The release boundary builds the identifier columns anew, so the frame
+    it returns no longer holds the changed one for a later check to find."""
 
     built = _frame()
     shared = built.replace_tables()
