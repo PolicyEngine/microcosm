@@ -8,23 +8,37 @@ to write to some columns and share the rest: ``copy_for_pandas_writes``,
 ``Frame.adopt`` do that.
 
 :func:`scan_package` parses each module of a package directory and returns, in
-two sets, the functions that call ``Frame(...)`` and those that hold one of:
+two sets, the functions that call ``Frame(...)`` and those that deep-copy a whole
+table. A deep copy is any ``.copy`` call without ``deep=False``. These count as a
+whole table:
 
-- a deep ``.copy()``, which is any ``.copy`` call without ``deep=False``, of
-  ``<frame>.table(...)``, ``<frame>.link(...)`` or ``<frame>.person``;
-- a deep ``.copy()`` of a name bound, in the same function or one around it, to
-  one of those three;
-- a deep ``.copy()`` of a parameter annotated ``pd.DataFrame`` and named after
-  an entity (:data:`ENTITY_TABLE_PARAMETERS`).
+- ``<frame>.table(...)``, ``<frame>.link(...)`` and ``<frame>.person``;
+- a parameter annotated ``pd.DataFrame`` and named after an entity
+  (:data:`ENTITY_TABLE_PARAMETERS`);
+- one entry of a mapping of tables, or the loop variable that holds each one. Such
+  a mapping is what ``engine_tables(...)`` returns, an attribute named in
+  :data:`TABLE_MAPPING_ATTRIBUTES`, a ``tables`` parameter annotated as a mapping
+  of ``pd.DataFrame``, or a dictionary built from whole tables;
+- what a method or function that keeps every row and column returns for a whole
+  table (:data:`WHOLE_TABLE_METHODS`, :data:`WHOLE_TABLE_FUNCTIONS`);
+- a conditional expression with a whole table on either side;
+- a name bound to one of these, in the same function or one around it.
 
-It reads names, not types, so it also finds a copy of a ``person`` attribute, or
-of a ``table(...)`` result, of an object that isn't a ``Frame``. The UK's
-``spi_income.impute_uk_spi_income_support`` copies one: the person table of the
-table bundle the UK income-survey clones are built in, which is a whole table too.
+A dictionary comprehension over ``<frame>.entities`` or ``<frame>.links`` counts
+too when each value is a deep copy of what another mapping or function gives for
+that entity, such as ``ready[entity].copy()``.
+
+It reads names, not types, and one function at a time. So it also finds a copy of
+a ``person`` attribute, or of a ``table(...)`` result, of an object that isn't a
+``Frame``: the UK's ``spi_income.impute_uk_spi_income_support`` copies the person
+table of the table bundle that the UK income-survey clones are built in. It finds
+a copy of a name that the function bound to a whole table and then to selected
+rows. It doesn't find a copy of a table that another function returned, or of a
+donor or survey table held under another name.
 
 It leaves out a ``.copy()`` of selected rows or columns, the shared copying
-functions (``copy_table``, ``copy_for_pandas_writes``, ``engine_tables``),
-``Frame.adopt``, and copies of donor or survey tables held under other names.
+functions (``copy_table``, ``copy_for_pandas_writes``, ``engine_tables``) and
+``Frame.adopt``.
 """
 
 from __future__ import annotations
@@ -33,7 +47,15 @@ import ast
 from dataclasses import dataclass, field
 from pathlib import Path
 
-__all__ = ["ENTITY_TABLE_PARAMETERS", "CopyingFunctions", "scan_module", "scan_package"]
+__all__ = [
+    "ENTITY_TABLE_PARAMETERS",
+    "TABLE_MAPPING_ATTRIBUTES",
+    "WHOLE_TABLE_FUNCTIONS",
+    "WHOLE_TABLE_METHODS",
+    "CopyingFunctions",
+    "scan_module",
+    "scan_package",
+]
 
 #: Parameter names that hold one entity's whole table, in either country.
 ENTITY_TABLE_PARAMETERS = frozenset(
@@ -48,7 +70,45 @@ ENTITY_TABLE_PARAMETERS = frozenset(
     }
 )
 
+#: Attributes that hold a mapping of an object's whole tables.
+TABLE_MAPPING_ATTRIBUTES = frozenset({"tables", "link_tables"})
+
+#: Pandas methods that return every row and column of the table they are called on.
+WHOLE_TABLE_METHODS = frozenset(
+    {
+        "assign",
+        "astype",
+        "copy",
+        "fillna",
+        "rename",
+        "rename_axis",
+        "reset_index",
+        "set_index",
+        "sort_index",
+        "sort_values",
+    }
+)
+
+#: Functions that return a whole table: the one they are given, or a frame's.
+WHOLE_TABLE_FUNCTIONS = frozenset(
+    {"copy_for_pandas_writes", "copy_table", "table_with_weights"}
+)
+
 _FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+@dataclass(frozen=True)
+class _Names:
+    """The names that hold a whole table, and a mapping of them, in one scope."""
+
+    tables: frozenset[str] = frozenset()
+    mappings: frozenset[str] = frozenset()
+
+    def without(self, hidden: frozenset[str]) -> _Names:
+        return _Names(self.tables - hidden, self.mappings - hidden)
+
+    def joined_with(self, other: _Names) -> _Names:
+        return _Names(self.tables | other.tables, self.mappings | other.mappings)
 
 
 @dataclass(frozen=True)
@@ -79,7 +139,7 @@ def scan_package(package_directory: Path) -> CopyingFunctions:
             module_file.relative_to(package_directory).with_suffix("").parts
         )
         tree = ast.parse(module_file.read_text(encoding="utf-8"))
-        _visit(tree, (module_name,), frozenset(), found)
+        _visit(tree, (module_name,), _Names(), found)
     return found
 
 
@@ -87,32 +147,30 @@ def scan_module(tree: ast.Module, module_name: str) -> CopyingFunctions:
     """The copying functions of one parsed module, named under ``module_name``."""
 
     found = CopyingFunctions()
-    _visit(tree, (module_name,), frozenset(), found)
+    _visit(tree, (module_name,), _Names(), found)
     return found
 
 
 def _visit(
     scope: ast.AST,
     scope_names: tuple[str, ...],
-    outer_table_names: frozenset[str],
+    outer_names: _Names,
     found: CopyingFunctions,
 ) -> None:
     """Add ``scope``'s own copies to ``found``, then visit the scopes inside it."""
 
     statements, inner_scopes = _own_nodes(scope)
-    table_names = (outer_table_names - _parameter_names(scope)) | _table_names(
-        scope, statements
-    )
+    names = _names_in(scope, statements, outer_names)
     name = ".".join(scope_names if len(scope_names) > 1 else (*scope_names, "<module>"))
     if any(_is_frame_construction(node) for node in statements):
         found.calling_frame.add(name)
-    if any(_is_table_copy(node, table_names) for node in statements):
+    if any(_copies_a_table(node, names) for node in statements):
         found.copying_a_table.add(name)
     for inner in inner_scopes:
         inner_names = (
             scope_names if isinstance(inner, ast.Lambda) else (*scope_names, inner.name)
         )
-        _visit(inner, inner_names, table_names, found)
+        _visit(inner, inner_names, names, found)
 
 
 def _own_nodes(scope: ast.AST) -> tuple[list[ast.AST], list[ast.AST]]:
@@ -149,70 +207,213 @@ def _parameters(scope: ast.AST) -> list[ast.arg]:
     ]
 
 
-def _parameter_names(scope: ast.AST) -> frozenset[str]:
-    return frozenset(parameter.arg for parameter in _parameters(scope))
+def _names_in(scope: ast.AST, statements: list[ast.AST], outer: _Names) -> _Names:
+    """The names that hold whole tables, or mappings of them, inside ``scope``."""
+
+    parameters = _parameters(scope)
+    bound_here = frozenset(parameter.arg for parameter in parameters) | frozenset(
+        node.id
+        for node in statements
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    )
+    names = outer.without(bound_here).joined_with(_names_of_parameters(parameters))
+    bindings = [binding for node in statements for binding in _bindings(node)]
+    while True:
+        # Repeated, because a name can be bound to another that comes later here.
+        widened = names
+        for target, value in bindings:
+            widened = widened.joined_with(_names_bound(target, value, widened))
+        if widened == names:
+            return names
+        names = widened
 
 
-def _table_names(scope: ast.AST, statements: list[ast.AST]) -> frozenset[str]:
-    """Names that hold a frame's whole table inside ``scope``."""
+def _names_of_parameters(parameters: list[ast.arg]) -> _Names:
+    annotated = [
+        (parameter.arg, _annotation_names(parameter.annotation))
+        for parameter in parameters
+        if parameter.annotation is not None
+    ]
+    return _Names(
+        tables=frozenset(
+            name
+            for name, types in annotated
+            if name in ENTITY_TABLE_PARAMETERS and "DataFrame" in types
+        ),
+        mappings=frozenset(
+            name
+            for name, types in annotated
+            if name == "tables"
+            and "DataFrame" in types
+            and types & {"Mapping", "MutableMapping", "dict"}
+        ),
+    )
 
-    names = {
-        parameter.arg
-        for parameter in _parameters(scope)
-        if parameter.arg in ENTITY_TABLE_PARAMETERS
-        and parameter.annotation is not None
-        and _names_data_frame(parameter.annotation)
+
+def _annotation_names(annotation: ast.AST) -> set[str]:
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        annotation = ast.parse(annotation.value, mode="eval").body
+    return {
+        node.attr if isinstance(node, ast.Attribute) else node.id
+        for node in ast.walk(annotation)
+        if isinstance(node, ast.Attribute | ast.Name)
     }
-    for node in statements:
-        if isinstance(node, ast.Assign):
-            targets, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
-            targets, value = [node.target], node.value
-        else:
-            continue
-        for target in targets:
-            names |= _names_bound_to_tables(target, value)
-    return frozenset(names)
 
 
-def _names_bound_to_tables(target: ast.AST, value: ast.AST) -> set[str]:
+@dataclass(frozen=True)
+class _EachOf:
+    """What a loop variable holds: each value of the iterated expression."""
+
+    iterated: ast.AST
+
+
+def _bindings(node: ast.AST) -> list[tuple[ast.AST, ast.AST | _EachOf]]:
+    """Each target that ``node`` binds, with what it binds it to."""
+
+    if isinstance(node, ast.Assign):
+        return [(target, node.value) for target in node.targets]
+    if isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+        return [(node.target, node.value)]
+    if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+        return [(node.target, _EachOf(node.iter))]
+    return []
+
+
+def _names_bound(target: ast.AST, value: ast.AST | _EachOf, names: _Names) -> _Names:
+    """The names in ``target`` that hold a whole table, or a mapping of them."""
+
+    if isinstance(value, _EachOf):
+        table_target = _table_target_of_loop(target, value.iterated, names)
+        return _Names(
+            tables=frozenset(
+                {table_target.id} if isinstance(table_target, ast.Name) else ()
+            )
+        )
     if isinstance(target, ast.Name):
-        return {target.id} if _is_frame_table(value) else set()
+        return _Names(
+            tables=frozenset({target.id} if _is_table(value, names) else ()),
+            mappings=frozenset({target.id} if _is_mapping(value, names) else ()),
+        )
+    bound = _Names()
     if (
         isinstance(target, ast.Tuple | ast.List)
         and isinstance(value, ast.Tuple | ast.List)
         and len(target.elts) == len(value.elts)
     ):
-        names: set[str] = set()
         for element, element_value in zip(target.elts, value.elts, strict=True):
-            names |= _names_bound_to_tables(element, element_value)
-        return names
-    return set()
+            bound = bound.joined_with(_names_bound(element, element_value, names))
+    return bound
 
 
-def _names_data_frame(annotation: ast.AST) -> bool:
-    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
-        annotation = ast.parse(annotation.value, mode="eval").body
-    return any(
-        (isinstance(node, ast.Attribute) and node.attr == "DataFrame")
-        or (isinstance(node, ast.Name) and node.id == "DataFrame")
-        for node in ast.walk(annotation)
+def _table_target_of_loop(
+    target: ast.AST, iterated: ast.AST, names: _Names
+) -> ast.AST | None:
+    """The part of a loop's target that holds each table of a mapping, if any."""
+
+    if not (
+        isinstance(iterated, ast.Call)
+        and isinstance(iterated.func, ast.Attribute)
+        and _is_mapping(iterated.func.value, names)
+    ):
+        return None
+    if iterated.func.attr == "values":
+        return target
+    if (
+        iterated.func.attr == "items"
+        and isinstance(target, ast.Tuple)
+        and len(target.elts) == 2
+    ):
+        return target.elts[1]
+    return None
+
+
+def _is_table(value: ast.AST, names: _Names) -> bool:
+    """Whether ``value`` is a whole table, by the rules in the module's docstring."""
+
+    if isinstance(value, ast.Name):
+        return value.id in names.tables
+    if isinstance(value, ast.Attribute):
+        return value.attr == "person"
+    if isinstance(value, ast.Subscript):
+        return _is_mapping(value.value, names)
+    if isinstance(value, ast.IfExp):
+        return _is_table(value.body, names) or _is_table(value.orelse, names)
+    if not isinstance(value, ast.Call):
+        return False
+    if _called_name(value) in WHOLE_TABLE_FUNCTIONS:
+        return True
+    return isinstance(value.func, ast.Attribute) and (
+        value.func.attr in {"table", "link"}
+        or (
+            value.func.attr in WHOLE_TABLE_METHODS
+            and _is_table(value.func.value, names)
+        )
     )
 
 
-def _is_frame_table(value: ast.AST) -> bool:
-    """Whether ``value`` is ``<frame>.table(...)``, ``<frame>.link(...)`` or
-    ``<frame>.person``."""
+def _is_mapping(value: ast.AST, names: _Names) -> bool:
+    """Whether ``value`` is a mapping of whole tables."""
 
-    if isinstance(value, ast.Call):
-        return isinstance(value.func, ast.Attribute) and value.func.attr in {
-            "table",
-            "link",
-        }
-    return isinstance(value, ast.Attribute) and value.attr == "person"
+    if isinstance(value, ast.Name):
+        return value.id in names.mappings
+    if isinstance(value, ast.Attribute):
+        return value.attr in TABLE_MAPPING_ATTRIBUTES
+    if isinstance(value, ast.DictComp):
+        return _is_table(value.value, names)
+    if isinstance(value, ast.Dict):
+        return any(
+            _is_mapping(entry, names) if key is None else _is_table(entry, names)
+            for key, entry in zip(value.keys, value.values, strict=True)
+        )
+    return isinstance(value, ast.Call) and (
+        _called_name(value) == "engine_tables"
+        or (
+            _called_name(value) == "dict"
+            and any(_is_mapping(argument, names) for argument in value.args)
+        )
+    )
 
 
-def _is_table_copy(node: ast.AST, table_names: frozenset[str]) -> bool:
+def _called_name(call: ast.Call) -> str | None:
+    """The last part of the name ``call`` calls, such as ``Frame`` in ``x.Frame()``."""
+
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return call.func.id if isinstance(call.func, ast.Name) else None
+
+
+def _copies_a_table(node: ast.AST, names: _Names) -> bool:
+    if isinstance(node, ast.DictComp):
+        return _is_deep_copy(node.value) and any(
+            _holds_one_entitys_table(node.value.func.value, generator)
+            for generator in node.generators
+        )
+    return _is_deep_copy(node) and _is_table(node.func.value, names)
+
+
+def _holds_one_entitys_table(value: ast.AST, generator: ast.comprehension) -> bool:
+    """Whether ``value`` is looked up by, or computed from, the name of each entity
+    of a frame that ``generator`` loops over."""
+
+    if not (
+        isinstance(generator.iter, ast.Attribute)
+        and generator.iter.attr in {"entities", "links"}
+        and isinstance(generator.target, ast.Name)
+    ):
+        return False
+    if isinstance(value, ast.Subscript):
+        looked_up_by = [value.slice]
+    elif isinstance(value, ast.Call):
+        looked_up_by = [*value.args, *(keyword.value for keyword in value.keywords)]
+    else:
+        return False
+    return any(
+        isinstance(key, ast.Name) and key.id == generator.target.id
+        for key in looked_up_by
+    )
+
+
+def _is_deep_copy(node: ast.AST) -> bool:
     if not (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
@@ -223,20 +424,11 @@ def _is_table_copy(node: ast.AST, table_names: frozenset[str]) -> bool:
         *node.args[:1],
         *(keyword.value for keyword in node.keywords if keyword.arg == "deep"),
     ]
-    if any(
+    return not any(
         isinstance(argument, ast.Constant) and argument.value is False
         for argument in deep_arguments
-    ):
-        return False
-    copied = node.func.value
-    return _is_frame_table(copied) or (
-        isinstance(copied, ast.Name) and copied.id in table_names
     )
 
 
 def _is_frame_construction(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    return (isinstance(node.func, ast.Name) and node.func.id == "Frame") or (
-        isinstance(node.func, ast.Attribute) and node.func.attr == "Frame"
-    )
+    return isinstance(node, ast.Call) and _called_name(node) == "Frame"

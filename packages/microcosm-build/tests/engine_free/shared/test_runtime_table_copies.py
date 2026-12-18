@@ -4,8 +4,8 @@ The scan (``test_support/microcosm_build/table_copy_scan.py``) finds each
 function that deep-copies a frame's table, or that calls the ``Frame``
 constructor, which deep-copies every table it is given. These tests compare
 what it finds in ``us_runtime/`` and ``uk_runtime/`` with the lists below, for
-equality: a new copying function fails them, and so does an entry whose
-function no longer copies.
+equality: a new function that copies in a form the scan finds fails them, and so
+does an entry whose function no longer copies.
 
 - The two US lists hold functions that stay as they are, each with the reason:
   those that call ``Frame`` and those that copy a table. A function that may do
@@ -102,6 +102,10 @@ _US_COPYING_A_TABLE = {
     "pension_source.fill_asec_pension_source": (
         "returns its table parameter with the pension columns filled"
     ),
+    "prior_year_income.us_prior_year_income_source_reconciliation_gate": (
+        "copies the survey's own rows to recompute them, which are every row only "
+        "when the person table has no support-role columns"
+    ),
     "puf_donor_aging.UsPufDonorAging.apply": (
         "ages the tax-unit table of the PUF donor, which is in no frame"
     ),
@@ -122,6 +126,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
         {
             "frs_pool.mint_frs_frame_ids",
             "national_frame.uk_national_frame",
+            "national_frame.uk_release_identifier_tables",
             "national_sampling.UKSampledSpineRootTransform._sample",
         }
     ),
@@ -163,6 +168,8 @@ _UK_WAITING: dict[str, frozenset[str]] = {
         {
             "aps_occupation.UKAPSOccupationStageTransform.__call__",
             "aps_occupation.impute_soc2020_sub_major_group",
+            "cgt_asset_type.assign_uk_cgt_asset_types",
+            "cgt_imputation.impute_uk_capital_gains_with_report",
             "company_cars._frame_with",
             "company_cars.impute_company_cars",
             "etb_services.UKETBServicesStageTransform.__call__",
@@ -210,6 +217,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "high_value_home_support._with_tables",
             "high_value_home_support.split_high_value_support_households",
             "rowwise_geography._prepare_households",
+            "spi_band_donors.stack_spi_income_band_donors",
             "spine_council_tax.localise_uk_spine_council_tax",
             "spine_geography._with_household",
             "spine_geography.assign_uk_spine_areas",
@@ -229,10 +237,12 @@ _UK_WAITING: dict[str, frozenset[str]] = {
             "graph_national.national_result_from_manifest",
             "graph_terminal.UKFullGateKernel.run",
             "hmrc_calibration._person_with_interest_outside_isas",
+            "hmrc_calibration.materialize_uk_hmrc_calibration_frame",
             "ledger_targets.UKFrameTargetAdapter.__init__",
             "ledger_targets.UKFrameTargetAdapter.to_frame",
             "local_rowwise.finish_uk_full_solve",
             "measure_simulation._engine_scratch_frame",
+            "national_calibration.CalibrationFrameAdapter.__init__",
             "national_calibration.CalibrationFrameAdapter.prepared_frame",
             "national_calibration.CalibrationFrameAdapter.restore",
             "rowwise_dataset.apply_uk_source_lineage_modulus",

@@ -59,13 +59,15 @@ def created_frame(
     """The graph's first frame, from the tables its root kernel loaded.
 
     Each column is copied once, so the peak memory above ``frame`` is about the
-    size of its tables. The outputs are cast before that copy, while the tables
-    still share ``frame``'s memory, so a replaced column's old values are never
-    copied and each copied table holds one block per NumPy dtype.
+    size of its tables, plus the cast columns of the table being copied. A
+    table's outputs are cast before that copy, while it still shares ``frame``'s
+    memory, so a replaced column's old values are never copied and each copied
+    table holds one block per NumPy dtype.
 
     Args:
         frame: The loaded tables, weights, strata and mass log. It is only
-            read, and the result shares no memory with it.
+            read. A write to one frame's tables or strata never reaches the
+            other; the read-only weights are shared.
         outputs: The columns the root node declares, each cast to its declared
             dtype.
         metadata: The new frame's metadata, in place of ``frame``'s; ``None``
@@ -89,18 +91,18 @@ def created_frame(
         raise ValueError(
             f"The graph's first frame lacks declared output(s): {', '.join(missing)}."
         )
-    tables = {
-        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
-    }
-    for owned in outputs:
-        table = tables[owned.entity]
-        column = table[owned.column]
-        cast = cast_owned(column, owned.dtype)
-        if cast is not column:
-            # Assigned as a Series, which pandas keeps; it copies an array.
-            table[owned.column] = cast
+    tables = {}
     for entity in frame.entities:
-        tables[entity] = copy_table(tables[entity])
+        table = copy_for_pandas_writes(frame.table(entity))
+        for owned in outputs:
+            if owned.entity != entity:
+                continue
+            column = table[owned.column]
+            cast = cast_owned(column, owned.dtype)
+            if cast is not column:
+                # Assigned as a Series, which pandas keeps; it copies an array.
+                table[owned.column] = cast
+        tables[entity] = copy_table(table)
     return Frame.adopt(
         tables,
         frame.schema,

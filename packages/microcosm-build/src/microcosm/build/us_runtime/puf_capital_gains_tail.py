@@ -36,7 +36,12 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    Weights,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN",
@@ -1610,6 +1615,7 @@ def _shift_person_references(person: pd.DataFrame, id_multiplier: int) -> None:
             ).astype(np.int64)
 
 
+@fragmentation_warnings_silenced()
 def _clone_and_transfer(
     frame: Frame,
     assignments: pd.DataFrame,
