@@ -4808,6 +4808,7 @@ _FILL_INPUTS = {
     "own_children_in_household": (0, int),
     "has_marketplace_health_coverage": (False, bool),
     "marital_status_input": ("SINGLE", str),
+    "immigration_status_input": ("CITIZEN", str),
     "farm_rent_income": (0.0, float),
     "is_snap_abawd_discretionary_exempt": (False, bool),
     "employer_sponsored_insurance_premiums": (0.0, float),
@@ -4821,6 +4822,7 @@ _FILL_REGISTER = {
     ("person", "own_children_in_household"): 2,
     ("person", "has_marketplace_health_coverage"): 2,
     ("person", "marital_status_input"): 3,
+    ("person", "immigration_status_input"): 1,
     ("tax_unit", "tax_unit_childcare_expenses"): 9,
 }
 
@@ -4858,6 +4860,8 @@ def _batch_fill_frame():
         [None if row in (4, 8, 9) else "MARRIED" for row in number],
         dtype=pd.StringDtype(storage="python", na_value=np.nan),
     )
+    # A null in the first batch only, in a number column with a text default.
+    person["immigration_status_input"] = with_nulls(number, (2,))
     person["farm_rent_income"] = number * 2.0
     person["is_snap_abawd_discretionary_exempt"] = np.zeros(_FILL_HOUSEHOLDS)
     person["employer_sponsored_insurance_premiums"] = number * 100.0
@@ -4963,6 +4967,7 @@ def test_nulls_counted_and_filled_in_batches_match_the_whole_frame_fill(
         person = batch.table("person")
         assert person["own_children_in_household"].dtype == np.int64
         assert person["has_marketplace_health_coverage"].dtype == bool
+        assert person["immigration_status_input"].dtype == object
 
 
 def _add_infinite_child_count(frame) -> None:
