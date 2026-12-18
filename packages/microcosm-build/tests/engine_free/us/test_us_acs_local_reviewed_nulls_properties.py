@@ -11,11 +11,18 @@ against an oracle:
   ``UnregisteredNullError``;
 - otherwise the fill succeeds, fills only the ordinary input, and never
   touches the role.
+
+A second test splits each drawn frame into batches, counts the nulls batch by
+batch, decides the fills once and fills each batch: it ends as the fill of
+the whole frame does, refusals and manifest included.
 """
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
+import pandas as pd
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -81,3 +88,87 @@ def test_the_role_is_never_default_filled(case, tmp_path_factory) -> None:
         assert {item["column"] for item in fills} <= {RENT}
         assert not frame.person[RENT].isna().any()
     assert frame.person[NATIVE_SPM_ROLE].tolist() == role
+
+
+class _IntegerAgeSystem:
+    """``FakeSystem`` with an integer ``age``, which can't hold an infinite
+    value, so that filling the column can fail."""
+
+    variables = {
+        **FakeSystem.variables,
+        "age": SimpleNamespace(default_value=40, value_type=int),
+    }
+
+
+@st.composite
+def _batched_cases(draw):
+    role, rent, spines, register, declares = draw(_cases())
+    n = len(role)
+    age = draw(
+        st.lists(st.sampled_from([30.0, np.nan, np.inf]), min_size=n, max_size=n)
+    )
+    batch = draw(st.lists(st.integers(0, 2), min_size=n, max_size=n))
+    return (role, rent, spines, register, declares), age, np.asarray(batch)
+
+
+@settings(max_examples=200, deadline=None)
+@given(batched_case=_batched_cases())
+def test_batches_end_as_the_fill_of_the_whole_frame(
+    batched_case, tmp_path_factory
+) -> None:
+    (role, rent, spines, register, declares), age, batch = batched_case
+    whole = reviewed_null_frame(role=role, rent=rent, spines=spines)
+    whole.person["age"] = age
+    selections = [batch == number for number in np.unique(batch)]
+    batches = [whole.select(selected) for selected in selections]
+    folder = tmp_path_factory.mktemp("batches")
+    summary = write_summary(folder / "s.json", register)
+    engine = {"engine": FakeEngine(declares=declares), "system": _IntegerAgeSystem()}
+
+    def fill_batches():
+        rules = _MODULE.read_reviewed_null_rules(summary, **engine)
+        counts = [
+            _MODULE.count_reviewed_nulls(
+                entity,
+                frame.table(entity),
+                _MODULE.reviewed_null_origin_tags(entity, frame.table(entity)),
+                rules,
+            )
+            for frame in batches
+            for entity in frame.entities
+        ]
+        decision = _MODULE.decide_reviewed_fills(
+            counts, rules, manifest_path=folder / "batches.json"
+        )
+        for frame in batches:
+            for entity in frame.entities:
+                _MODULE.apply_reviewed_fills(
+                    frame.table(entity), decision.fills[entity]
+                )
+        return decision.entries, decision.drift_warnings
+
+    def outcome(fill):
+        try:
+            return fill()
+        except ValueError as error:  # every refusal these frames can meet
+            return type(error), str(error)
+
+    in_batches = outcome(fill_batches)
+    in_one_frame = outcome(
+        lambda: _MODULE.fill_reviewed_nulls(
+            whole, summary, folder / "whole.json", **engine
+        )
+    )
+
+    assert in_batches == in_one_frame
+    assert (folder / "batches.json").exists() == (folder / "whole.json").exists()
+    if (folder / "whole.json").exists():
+        assert (folder / "batches.json").read_bytes() == (
+            folder / "whole.json"
+        ).read_bytes()
+    for frame, selected in zip(batches, selections, strict=True):
+        expected = whole.select(selected)
+        for entity in whole.entities:
+            pd.testing.assert_frame_equal(
+                frame.table(entity), expected.table(entity), check_exact=True
+            )

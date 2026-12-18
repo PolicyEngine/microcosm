@@ -4798,6 +4798,330 @@ def test_the_engine_pass_fills_a_false_default_on_a_float_variable_as_zero(
         assert other.tolist() == [2.5]
 
 
+#: Households of the batch-fill fixture (one person each), and their batches.
+_FILL_HOUSEHOLDS = 12
+_FILL_BATCHES = (range(0, 4), range(4, 8), range(8, 12))
+#: The engine inputs the batch-fill tests declare: (default, value type).
+_FILL_INPUTS = {
+    "age": (40, int),
+    "rental_income": (0.0, float),
+    "own_children_in_household": (0, int),
+    "has_marketplace_health_coverage": (False, bool),
+    "marital_status_input": ("SINGLE", str),
+    "farm_rent_income": (0.0, float),
+    "is_snap_abawd_discretionary_exempt": (False, bool),
+    "employer_sponsored_insurance_premiums": (0.0, float),
+    "tax_unit_childcare_expenses": (0.0, float),
+}
+#: The registered null counts; childcare's differs from the fixture's, which
+#: the fill manifest records as a warning.
+_FILL_REGISTER = {
+    ("person", "age"): 0,
+    ("person", "rental_income"): 5,
+    ("person", "own_children_in_household"): 2,
+    ("person", "has_marketplace_health_coverage"): 2,
+    ("person", "marital_status_input"): 3,
+    ("tax_unit", "tax_unit_childcare_expenses"): 9,
+}
+
+
+def _batch_fill_frame():
+    """Twelve households whose registered nulls fall in some batches only."""
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        reviewed_null_frame,
+    )
+
+    def with_nulls(values, rows):
+        values = np.asarray(values, dtype=np.float64).copy()
+        values[list(rows)] = np.nan
+        return values
+
+    number = np.arange(_FILL_HOUSEHOLDS)
+    spines = ["asec_puf"] * 3 + ["acs_2024_1yr"] * (_FILL_HOUSEHOLDS - 3)
+    frame = reviewed_null_frame(
+        role=[True] * _FILL_HOUSEHOLDS,
+        rent=[1.0] * _FILL_HOUSEHOLDS,
+        spines=spines,
+    )
+    person = frame.table("person")
+    person["age"] = number + 20
+    person["rental_income"] = with_nulls(number * 1.5, (1, 3, 5, 6, 11))
+    # Nulls in the second batch only.
+    person["own_children_in_household"] = with_nulls(number % 3, (4, 7))
+    # Nulls in the first batch only, in a nullable Boolean column.
+    person["has_marketplace_health_coverage"] = pd.array(
+        [None if row in (0, 2) else bool(row % 2) for row in number], dtype="boolean"
+    )
+    # Nulls in the last two batches, in a text column the fill doesn't convert.
+    person["marital_status_input"] = pd.array(
+        [None if row in (4, 8, 9) else "MARRIED" for row in number],
+        dtype=pd.StringDtype(storage="python", na_value=np.nan),
+    )
+    person["farm_rent_income"] = number * 2.0
+    person["is_snap_abawd_discretionary_exempt"] = np.zeros(_FILL_HOUSEHOLDS)
+    person["employer_sponsored_insurance_premiums"] = number * 100.0
+    tax_unit = frame.table("tax_unit")
+    tax_unit["tax_unit_childcare_expenses"] = with_nulls(number * 10.0, range(4, 12))
+    return frame
+
+
+def _write_fill_register(path: Path, register) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": entity, "column": column, "missing_rows": rows}
+                    for (entity, column), rows in register.items()
+                ]
+            }
+        )
+    )
+    return path
+
+
+def _fill_engine() -> dict:
+    """The engine adapter and tax-benefit system the batch-fill tests pass."""
+
+    from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+
+    return {
+        "engine": SimpleNamespace(
+            variables=lambda: [*_FILL_INPUTS, NATIVE_SPM_ROLE],
+        ),
+        "system": SimpleNamespace(
+            variables={
+                name: SimpleNamespace(default_value=default, value_type=value_type)
+                for name, (default, value_type) in _FILL_INPUTS.items()
+            }
+        ),
+    }
+
+
+def _household_batches(frame) -> list:
+    household = frame.table("person")["person_household_id"].to_numpy()
+    return [frame.select(np.isin(household - 1, batch)) for batch in _FILL_BATCHES]
+
+
+def _fill_in_batches(module, batches, summary_path, manifest_path):
+    """Count each batch's nulls, decide the fills once, then fill each batch."""
+
+    rules = module.read_reviewed_null_rules(summary_path, **_fill_engine())
+    counts = [
+        module.count_reviewed_nulls(
+            entity,
+            batch.table(entity),
+            module.reviewed_null_origin_tags(entity, batch.table(entity)),
+            rules,
+        )
+        for batch in batches
+        for entity in batch.entities
+    ]
+    decision = module.decide_reviewed_fills(
+        counts, rules, manifest_path=manifest_path, quiet=True
+    )
+    for batch in batches:
+        for entity in batch.entities:
+            module.apply_reviewed_fills(batch.table(entity), decision.fills[entity])
+    return decision
+
+
+def test_nulls_counted_and_filled_in_batches_match_the_whole_frame_fill(
+    tmp_path,
+) -> None:
+    """Counting each household batch, deciding once and filling each batch
+    gives the whole-frame fill's values, column types and manifest bytes.
+
+    A registered column whose nulls fall in some batches only ends with the
+    variable's type in every batch."""
+
+    module = _load_tool_module()
+    whole = _batch_fill_frame()
+    batches = _household_batches(whole)
+    assert [
+        int(batch.table("person")["own_children_in_household"].isna().sum())
+        for batch in batches
+    ] == [0, 2, 0]
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+
+    decision = _fill_in_batches(module, batches, summary, tmp_path / "batches.json")
+    fills, drift = module.fill_reviewed_nulls(
+        whole, summary, tmp_path / "whole.json", quiet=True, **_fill_engine()
+    )
+
+    assert decision.entries == fills
+    assert decision.drift_warnings == drift
+    assert [entry["column"] for entry in drift] == ["tax_unit_childcare_expenses"]
+    assert (tmp_path / "batches.json").read_bytes() == (
+        tmp_path / "whole.json"
+    ).read_bytes()
+    for batch, expected in zip(batches, _household_batches(whole), strict=True):
+        for entity in whole.entities:
+            pd.testing.assert_frame_equal(
+                batch.table(entity), expected.table(entity), check_exact=True
+            )
+        person = batch.table("person")
+        assert person["own_children_in_household"].dtype == np.int64
+        assert person["has_marketplace_health_coverage"].dtype == bool
+
+
+def _add_infinite_child_count(frame) -> None:
+    """In the first batch, which has no null in the column."""
+
+    frame.table("person").loc[1, "own_children_in_household"] = np.inf
+
+
+def _add_null_never_default_filled(frame) -> None:
+    frame.table("person").loc[10, "is_snap_abawd_discretionary_exempt"] = np.nan
+
+
+def _assert_both_refuse(module, frame, summary, tmp_path, error, match) -> None:
+    """The batches and the whole frame are refused alike, with no manifest and
+    no table changed."""
+
+    batches = _household_batches(frame)
+    before = _household_batches(frame)
+    for name, fill in {
+        "batches": lambda manifest: _fill_in_batches(
+            module, batches, summary, manifest
+        ),
+        "whole": lambda manifest: module.fill_reviewed_nulls(
+            frame, summary, manifest, quiet=True, **_fill_engine()
+        ),
+    }.items():
+        with pytest.raises(error, match=match) as raised:
+            fill(tmp_path / f"{name}.json")
+        assert raised.type is error
+        assert not (tmp_path / f"{name}.json").exists()
+    for parts in (batches, _household_batches(frame)):
+        for part, untouched in zip(parts, before, strict=True):
+            for entity in frame.entities:
+                pd.testing.assert_frame_equal(
+                    part.table(entity), untouched.table(entity), check_exact=True
+                )
+
+
+def test_a_value_a_fill_cannot_convert_is_refused_from_a_batch_without_nulls(
+    tmp_path,
+) -> None:
+    """An infinite value where an integer input is filled is refused before
+    the manifest, also from a batch whose rows hold no null in the column."""
+
+    module = _load_tool_module()
+    frame = _batch_fill_frame()
+    _add_infinite_child_count(frame)
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _assert_both_refuse(
+        module, frame, summary, tmp_path, pd.errors.IntCastingNaNError, "non-finite"
+    )
+
+
+def test_a_never_default_filled_null_is_refused_before_a_failing_conversion(
+    tmp_path,
+) -> None:
+    module = _load_tool_module()
+    frame = _batch_fill_frame()
+    _add_infinite_child_count(frame)
+    _add_null_never_default_filled(frame)
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _assert_both_refuse(
+        module,
+        frame,
+        summary,
+        tmp_path,
+        module.DeniedDefaultFillError,
+        r"is_snap_abawd_discretionary_exempt \(1 null rows\)",
+    )
+
+
+def test_an_infinite_value_in_a_column_without_nulls_is_kept(tmp_path) -> None:
+    """A registered column with no null in any batch isn't filled, so a value
+    its variable's type can't hold refuses nothing, as before."""
+
+    module = _load_tool_module()
+    whole = _batch_fill_frame()
+    whole.table("person")["own_children_in_household"] = np.where(
+        np.arange(_FILL_HOUSEHOLDS) == 1, np.inf, 1.0
+    )
+    batches = _household_batches(whole)
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+    _fill_in_batches(module, batches, summary, tmp_path / "batches.json")
+    module.fill_reviewed_nulls(whole, summary, quiet=True, **_fill_engine())
+    for frame in (*batches, whole):
+        assert frame.table("person")["own_children_in_household"].dtype == np.float64
+    assert np.isinf(whole.table("person")["own_children_in_household"]).sum() == 1
+
+
+def test_the_null_fill_refuses_in_one_order_for_batches_and_the_whole_frame(
+    tmp_path,
+) -> None:
+    """Every refusal applies at first; each step settles the one just raised.
+
+    The order: a null never filled with a default, an unassigned ESI premium,
+    a staging summary without a register, a register naming a declared source
+    input, and the first failing conversion in fill order (``age`` is filled
+    before ``own_children_in_household``). Only then is the manifest written,
+    and an unregistered null refused."""
+
+    from microcosm.build.source_runtime import SourceRuntimeError
+    from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+
+    module = _load_tool_module()
+    frame = _batch_fill_frame()
+    person = frame.table("person")
+    _add_infinite_child_count(frame)
+    _add_null_never_default_filled(frame)
+    person.loc[[5, 9], "employer_sponsored_insurance_premiums"] = np.nan
+    person.loc[6, "farm_rent_income"] = np.nan
+    ages = person["age"]
+    # Text that no batch can convert to an integer, beside one null age.
+    person["age"] = pd.Series(
+        ["unknown" if row == 2 else None if row == 9 else row for row in ages.index],
+        dtype=object,
+    )
+    absent = tmp_path / "absent.json"
+    no_register = _write_fill_register(tmp_path / "no_register.json", {})
+    declared = _write_fill_register(
+        tmp_path / "declared.json", {**_FILL_REGISTER, ("person", NATIVE_SPM_ROLE): 1}
+    )
+    summary = _write_fill_register(tmp_path / "summary.json", _FILL_REGISTER)
+
+    def refused(summary_path, error, match) -> None:
+        _assert_both_refuse(module, frame, summary_path, tmp_path, error, match)
+
+    for summary_path in (absent, no_register, declared, summary):
+        refused(summary_path, module.DeniedDefaultFillError, "discretionary_exempt")
+    person["is_snap_abawd_discretionary_exempt"] = 0.0
+    for summary_path in (absent, no_register, declared, summary):
+        refused(
+            summary_path,
+            SourceRuntimeError,
+            "'employer_sponsored_insurance_premiums': 2",
+        )
+    person["employer_sponsored_insurance_premiums"] = 100.0
+    refused(absent, FileNotFoundError, "absent.json")
+    refused(no_register, ValueError, "carries no reviewed_engine_input_nulls")
+    refused(declared, module.DeclaredSourceInputNullError, NATIVE_SPM_ROLE)
+    refused(summary, ValueError, "unknown")
+    person["age"] = ages
+    refused(summary, pd.errors.IntCastingNaNError, "non-finite")
+    person["own_children_in_household"] = 1.0
+
+    batches = _household_batches(frame)
+    with pytest.raises(module.UnregisteredNullError, match="farm_rent_income"):
+        _fill_in_batches(module, batches, summary, tmp_path / "batches.json")
+    with pytest.raises(module.UnregisteredNullError, match="farm_rent_income"):
+        module.fill_reviewed_nulls(
+            frame, summary, tmp_path / "whole.json", quiet=True, **_fill_engine()
+        )
+    recorded = (tmp_path / "whole.json").read_bytes()
+    assert (tmp_path / "batches.json").read_bytes() == recorded
+    assert [
+        (item["column"], item["missing_rows"], item["rows"])
+        for item in json.loads(recorded)["unregistered_violations"]
+    ] == [("farm_rent_income", 1, _FILL_HOUSEHOLDS)]
+
+
 def test_the_recorded_snap_assignment_file_round_trips(tmp_path) -> None:
     """The export re-derives the engine-free draw and then applies the
     recorded file, which must reproduce the receipt's digest."""
