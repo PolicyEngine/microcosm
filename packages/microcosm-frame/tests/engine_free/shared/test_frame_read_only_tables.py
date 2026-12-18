@@ -32,6 +32,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from microcosm.frame import bundle as bundle_module
 from microcosm.frame.bundle import copy_for_pandas_writes
 from microcosm.frame.shared_columns import SharedColumnChangedError
 
@@ -198,6 +199,35 @@ def _stored(frame: Frame) -> dict[str, pd.DataFrame | pd.Series]:
     """The pandas objects a frame stores, which its accessors return views of."""
 
     return {**frame._tables, **frame._link_tables, "strata": frame._strata}
+
+
+# ----------------------------------------------------------------------
+# Operations that derive a frame
+# ----------------------------------------------------------------------
+
+
+def _replaced_tables(frame: Frame) -> Frame:
+    return frame.replace_tables(household=frame.table("household").copy())
+
+
+def _added_column(frame: Frame) -> Frame:
+    return frame.with_columns("person", added=np.array([1.0, 2.0, 3.0]))
+
+
+def _added_weights(frame: Frame) -> Frame:
+    return frame.with_weights(
+        "person",
+        Weights(np.array([10.0, 20.0, 30.0]), WeightKind.DESIGN),
+        mass=MassChange(factor=None, reason="test"),
+    )
+
+
+def _placed_column(frame: Frame) -> Frame:
+    return frame.place("person_float64", "household")
+
+
+def _selected_everyone(frame: Frame) -> Frame:
+    return frame.select(np.array([True, True, True]))
 
 
 # ----------------------------------------------------------------------
@@ -512,26 +542,156 @@ def test_a_copied_frame_returns_read_only_tables_of_its_own(
 
 
 # ----------------------------------------------------------------------
-# ``copy_for_pandas_writes``
+# Tables derived from a taken table
 # ----------------------------------------------------------------------
 
 
-def test_a_copy_for_pandas_writes_can_be_written_into_after_the_frame_is_freed() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "derive",
+    [
+        lambda taken: taken,
+        copy_for_pandas_writes,
+        lambda taken: taken.copy(deep=False),
+        lambda taken: taken.rename(columns={"household_id": "renamed"}),
+        lambda taken: taken.reset_index(drop=True),
+        lambda taken: taken[["household_float64", "household_Int64"]],
+        lambda taken: taken.drop(columns=["household_id"]),
+        lambda taken: taken.assign(added=1.0),
+        lambda taken: taken.loc[np.array([True, True, True])],
+        lambda taken: pd.DataFrame(
+            {name: taken[name] for name in ("household_float64", "household_Int64")}
+        ),
+    ],
+    ids=[
+        "taken",
+        "copy_for_pandas_writes",
+        "shallow_copy",
+        "rename",
+        "reset_index",
+        "column_subset",
+        "drop",
+        "assign",
+        "every_row",
+        "from_columns",
+    ],
+)
+def test_a_derived_table_can_be_written_into_after_the_frame_is_freed(
+    derive: Callable[[pd.DataFrame], pd.DataFrame],
+) -> None:
+    """pandas copies the column first, though no other object holds the memory."""
+
     frame = _frame()
-    writable = copy_for_pandas_writes(frame.table("household"))
-    bare = frame.table("household").copy(deep=False)
+    derived = derive(frame.table("household"))
     del frame
     gc.collect()
 
-    writable.loc[0, "household_float64"] = 99.0
+    derived.loc[0, "household_float64"] = 99.0
+    derived.loc[0, "household_Int64"] = 99
 
-    assert writable["household_float64"].tolist() == [99.0, 2.5, 3.5]
-    # A bare shallow copy is then the only object over the read-only memory, so
-    # pandas writes in place instead of copying the column first.
-    with pytest.raises(ValueError):
-        bare.loc[0, "household_float64"] = 99.0
+    assert derived["household_float64"].tolist() == [99.0, 2.5, 3.5]
+    assert derived["household_Int64"].tolist() == [99, 2, 3]
+
+
+def test_a_write_into_the_table_a_frame_was_built_from_leaves_a_taken_table() -> None:
+    """The caller may go on writing to a DataFrame it gave ``replace_tables``."""
+
+    frame = _frame()
+    replacement = frame.table("household").copy()
+    taken = frame.replace_tables(household=replacement).table("household")
+    del frame
+    gc.collect()  # only ``replacement`` still holds its memory through pandas
+
+    replacement.loc[0, "household_float64"] = 99.0
+    replacement.loc[0, "household_Int64"] = 99
+
+    assert taken["household_float64"].tolist() == [1.5, 2.5, 3.5]
+    assert taken["household_Int64"].tolist() == [1, 2, 3]
+
+
+# ----------------------------------------------------------------------
+# Views that frames share
+# ----------------------------------------------------------------------
+
+
+def _without_links(frame: Frame) -> Frame:
+    return Frame(
+        frame._tables, EntitySchema(group_entities=("household",)), frame._weights
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "rebuilt"),
+    [
+        (_replaced_tables, {"household"}),
+        (_added_column, {"person"}),
+        (_added_weights, set()),
+        (_placed_column, {"person", "household"}),
+        (_selected_everyone, set()),
+    ],
+)
+def test_a_derived_frame_keeps_the_views_of_unchanged_tables(
+    operation: Callable[[Frame], Frame],
+    rebuilt: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = _frame()
+    if operation is _selected_everyone:
+        frame = _without_links(frame)
+    names = (*frame.entities, *frame.links)
+
+    def taken_tables(source: Frame) -> dict[str, pd.DataFrame]:
+        return {
+            **{name: source.table(name) for name in source.entities},
+            **{name: source.link(name) for name in source.links},
+        }
+
+    taken_tables(frame)
+    strata = frame.strata
+    derived = operation(frame)
+    built: list[pd.DataFrame] = []
+    build_view = bundle_module.read_only_table
+
+    def counted_view(table: pd.DataFrame, **options: Any) -> pd.DataFrame:
+        built.append(table)
+        return build_view(table, **options)
+
+    def refused_view(_strata: pd.Series, **_options: Any) -> pd.Series:
+        raise AssertionError("the strata are unchanged, so their view is kept")
+
+    monkeypatch.setattr(bundle_module, "read_only_table", counted_view)
+    monkeypatch.setattr(bundle_module, "read_only_strata", refused_view)
+
+    taken = taken_tables(derived)
+
+    assert len(built) == len(rebuilt)
+    stored = {**derived._tables, **derived._link_tables}
+    for name in names:
+        pd.testing.assert_frame_equal(taken[name], stored[name])
+    pd.testing.assert_series_equal(derived.strata, strata)
+
+
+def test_a_selection_that_drops_rows_builds_its_own_views() -> None:
+    frame = _without_links(_frame())
+    for name in frame.entities:
+        frame.table(name)
+    assert frame.strata.tolist() == ["default"] * 3
+
+    selected = frame.select(np.array([True, False, True]))
+
+    assert selected.person["person_id"].tolist() == [1, 3]
+    assert selected.table("household")["household_id"].tolist() == [1, 3]
+    assert len(selected.strata) == 2
+
+
+def test_revalidate_drops_the_views() -> None:
+    frame = _frame()
+    for take in _ACCESSORS.values():
+        take(frame)
+    frame._tables["household"] = frame._tables["household"].assign(added=1.0)
+
+    frame.revalidate()
+
+    assert frame.table("household")["added"].tolist() == [1.0] * 3
 
 
 # ----------------------------------------------------------------------
@@ -568,26 +728,6 @@ def _add_to_weights(frame: Frame) -> None:
     """``ufunc.at``, which NumPy lets write into read-only memory."""
 
     np.add.at(frame.weights_for("household").values, [0], 1.0)
-
-
-def _replaced_tables(frame: Frame) -> Frame:
-    return frame.replace_tables(household=frame.table("household").copy())
-
-
-def _added_column(frame: Frame) -> Frame:
-    return frame.with_columns("person", added=np.array([1.0, 2.0, 3.0]))
-
-
-def _added_weights(frame: Frame) -> Frame:
-    return frame.with_weights(
-        "person",
-        Weights(np.array([10.0, 20.0, 30.0]), WeightKind.DESIGN),
-        mass=MassChange(factor=None, reason="test"),
-    )
-
-
-def _placed_column(frame: Frame) -> Frame:
-    return frame.place("person_float64", "household")
 
 
 @pytest.mark.parametrize(
