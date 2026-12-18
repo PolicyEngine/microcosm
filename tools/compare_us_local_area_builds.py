@@ -207,12 +207,12 @@ class LoadedBuild:
 
     @property
     def declared_caps(self) -> Mapping[str, Any]:
-        """The caps a build declared by level, or nothing for a one-cap build.
+        """The caps a build declared by level, or nothing if it declared none.
 
-        With a cap of their own for some rows
-        (``tools/build_us_acs_local_release.py`` ``target_loss_caps_receipt``),
-        the build's other cap fields hold the solver's one-cap equivalent, a
-        weighted mean that no row was capped at.
+        A build run with ``--county-target-loss-cap-scope county_rows``
+        declares them (``tools/build_us_acs_local_release.py``
+        ``target_loss_caps_receipt``). Its other cap fields then hold the
+        solver's one-cap equivalent, a weighted mean of the declared caps.
         """
 
         return (self.diagnostics.get("build") or {}).get("target_loss_caps") or {}
@@ -1066,14 +1066,17 @@ def adapter_limits(
         reference.loss_caps_by_level,
     ):
         differences.append(
-            f"loss caps ({_cap_text(reference)} and {_cap_text(candidate)})"
+            f"loss caps (reference {_cap_text(reference)}, candidate "
+            f"{_cap_text(candidate)})"
         )
     mappings = [
         build.target_loss.get("row_mapping") or "not recorded"
         for build in (reference, candidate)
     ]
     if mappings[0] != mappings[1]:
-        differences.append(f"row mappings ({mappings[0]} and {mappings[1]})")
+        differences.append(
+            f"row mappings (reference {mappings[0]}, candidate {mappings[1]})"
+        )
     if differences:
         limits.append(
             f"The builds calibrated under different {' and '.join(differences)}, so "
@@ -1114,7 +1117,11 @@ def _identity_lines(comparison: Mapping[str, Any]) -> list[str]:
             entry["same"]
         ]
         shown = {
-            side: "none" if entry[side] == {} else entry[side]
+            side: "not recorded"
+            if entry[side] is None
+            else "none"
+            if entry[side] == {}
+            else entry[side]
             for side in ("reference", "candidate")
         }
         lines.append(
