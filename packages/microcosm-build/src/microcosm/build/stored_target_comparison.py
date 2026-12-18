@@ -39,12 +39,15 @@ The rules, in order:
    set that could not be compared. Weights stay the ones of the whole
    compared surface.
 6. **Candidate rules.** What each candidate promotion rule would have decided
-   on the blocking subset and on the whole compared surface, with the share
-   of the scope's rows in either build that each verdict rests on. None is
+   on the blocking subset and on the whole compared surface, with how many
+   of the scope's rows in either build each verdict is judged on (the share
+   within tolerance leaves out zero-target rows, as in rule 3). None is
    applied: ``decision`` is ``owner_decides``.
 7. **Reports.** Held-out rows and effective sample size by area, compared
    where both builds have them on one basis, and listed as not comparable,
-   with the reason, where they do not.
+   with the reason, where they do not. Held-out errors keep the build's own
+   ``max(|target|, 1)`` scale, and their statistics and shares leave out
+   zero-target rows as in rule 3.
 
 What this cannot show (each scorecard lists it under ``limits``): the rows are
 the builds' own calibration targets, so the comparison is in-sample for both;
@@ -369,17 +372,17 @@ def _weighted_loss(
     )
 
 
-def _relative_rows(compared: _Compared, idx: np.ndarray) -> np.ndarray:
+def _relative_rows(targets: np.ndarray, idx: np.ndarray) -> np.ndarray:
     """The rows of ``idx`` whose relative error is defined: a nonzero target.
 
     A zero target's error is the raw delta (:func:`signed_relative_error`), in
-    the target's own units, so the within-tolerance shares and the median
-    errors leave such rows out; each scope and group counts them as
-    ``zero_target_count``. The loss keeps them: it scales every error by
-    ``max(|target|, 1)``.
+    the target's own units, so the within-tolerance shares and the error
+    statistics leave such rows out; each scope, held-out side and group counts
+    them as ``zero_target_count``. The loss keeps them: it scales every error
+    by ``max(|target|, 1)``.
     """
 
-    return idx[compared.targets[idx] != 0.0]
+    return idx[targets[idx] != 0.0]
 
 
 def _group_measures(
@@ -402,7 +405,7 @@ def _group_measures(
     candidate_sum = float((weights * candidate_capped).sum())
     reference_sum = float((weights * reference_capped).sum())
     counts = Counter(lower[i] for i in idx)
-    relative = _relative_rows(compared, idx)
+    relative = _relative_rows(compared.targets, idx)
     m = len(relative)
     candidate_abs = np.abs(candidate_errors[relative])
     reference_abs = np.abs(reference_errors[relative])
@@ -494,7 +497,7 @@ def _scope_totals(
         compared.reference_estimates[idx], targets, weights, compared.cap
     )
     counts = Counter(lower[i] for i in idx)
-    relative = _relative_rows(compared, idx)
+    relative = _relative_rows(compared.targets, idx)
     candidate_abs = np.abs(candidate_errors[relative])
     reference_abs = np.abs(reference_errors[relative])
     totals = {
@@ -533,7 +536,12 @@ def _scope_totals(
 def _candidate_rules(
     totals: Mapping[str, Any], margins: Sequence[float]
 ) -> list[dict[str, Any]]:
-    """What each candidate rule would have decided on one scope; none applied."""
+    """What each candidate rule would have decided on one scope; none applied.
+
+    Each rule records in ``judged_on_rows`` the compared rows its verdict
+    rests on: all of them, but for the share within tolerance only the rows
+    with a nonzero target (:func:`_relative_rows`).
+    """
 
     loss = totals["weighted_loss"]
     candidate = float(loss[_CANDIDATE])
@@ -568,6 +576,7 @@ def _candidate_rules(
                     "the candidate's share of rows within "
                     f"{WITHIN_TOLERANCE:.0%} of target is not lower"
                 ),
+                "judged_on_rows": totals["target_count"] - totals["zero_target_count"],
                 "would_pass": bool(share[_CANDIDATE] >= share[_REFERENCE]),
             },
             {
@@ -595,6 +604,8 @@ def _candidate_rules(
                 "would_pass": not totals["levels_with_candidate_loss_higher"],
             }
         )
+    for rule in rules:
+        rule.setdefault("judged_on_rows", totals["target_count"])
     return rules
 
 
@@ -622,9 +633,37 @@ def _distribution(values: Iterable[float]) -> dict[str, float | int]:
     }
 
 
-def _held_out_side(results: HeldOutResults | None, cap: float) -> dict[str, Any]:
+def _mean(values: np.ndarray) -> float:
+    return float(values.mean()) if len(values) else math.nan
+
+
+def _held_out_summary(
+    estimates: np.ndarray, targets: np.ndarray, cap: float
+) -> dict[str, float]:
+    """One held-out summary on the build's own scale, zero targets as in rule 3.
+
+    :func:`microcosm.build.target_holdouts.error_summary` scales each error by
+    ``max(|target|, 1)``, so a zero target's error is the raw delta. The error
+    statistics and the share within 10% are taken over the rows with a nonzero
+    target; the capped loss keeps every row. With no zero target this is the
+    build's own held-out summary.
+    """
+
     from microcosm.build.target_holdouts import error_summary
 
+    whole = error_summary(estimates, targets, cap=cap)
+    nonzero = targets != 0.0
+    if nonzero.all():
+        return whole
+    summary = (
+        error_summary(estimates[nonzero], targets[nonzero], cap=cap)
+        if nonzero.any()
+        else dict.fromkeys(whole, math.nan)
+    )
+    return {**summary, "capped_loss": whole["capped_loss"]}
+
+
+def _held_out_side(results: HeldOutResults | None, cap: float) -> dict[str, Any]:
     if results is None or not results.targets:
         return {"present": False, "n_targets": 0}
     rows = results.targets
@@ -636,21 +675,22 @@ def _held_out_side(results: HeldOutResults | None, cap: float) -> dict[str, Any]
         "present": True,
         "source": results.source,
         "n_targets": len(rows),
+        "zero_target_count": int((targets == 0.0).sum()),
         "report_only": True,
-        "calibrated": error_summary(calibrated, targets, cap=cap),
+        "calibrated": _held_out_summary(calibrated, targets, cap),
     }
     baseline_error = None
     if all(row.baseline is not None for row in rows):
         baseline = np.asarray([row.baseline for row in rows], dtype=np.float64)
         baseline_error = np.abs(baseline - targets) / scale
         payload["baseline"] = results.baseline
-        payload["baseline_errors"] = error_summary(baseline, targets, cap=cap)
+        payload["baseline_errors"] = _held_out_summary(baseline, targets, cap)
         payload["calibrated_beats_baseline_share"] = float(
             (calibrated_error < baseline_error).mean()
         )
     if all(row.design is not None for row in rows):
         design = np.asarray([row.design for row in rows], dtype=np.float64)
-        payload["design_weights"] = error_summary(design, targets, cap=cap)
+        payload["design_weights"] = _held_out_summary(design, targets, cap)
 
     def grouped(key_of: Callable[[HeldOutTarget], str | None]) -> dict[str, Any]:
         groups: dict[str, list[int]] = {}
@@ -659,19 +699,22 @@ def _held_out_side(results: HeldOutResults | None, cap: float) -> dict[str, Any]
         out = {}
         for key, indices in sorted(groups.items()):
             idx = np.asarray(indices)
+            relative = _relative_rows(targets, idx)
             entry = {
                 "n_targets": len(indices),
-                "calibrated_mean_absolute_relative_error": float(
-                    calibrated_error[idx].mean()
+                "zero_target_count": len(idx) - len(relative),
+                "calibrated_mean_absolute_relative_error": _mean(
+                    calibrated_error[relative]
                 ),
-                "calibrated_within_tolerance_share": float(
-                    (calibrated_error[idx] <= WITHIN_TOLERANCE).mean()
+                "calibrated_within_tolerance_share": _mean(
+                    calibrated_error[relative] <= WITHIN_TOLERANCE
                 ),
             }
             if baseline_error is not None:
-                entry["baseline_mean_absolute_relative_error"] = float(
-                    baseline_error[idx].mean()
+                entry["baseline_mean_absolute_relative_error"] = _mean(
+                    baseline_error[relative]
                 )
+                # Closer is judged within each row, in one unit: zero targets stay.
                 entry["calibrated_beats_baseline_share"] = float(
                     (calibrated_error[idx] < baseline_error[idx]).mean()
                 )
@@ -1211,6 +1254,14 @@ def compare_stored_builds(
                 "and the median errors leave out (each scope and group counts "
                 "these rows as zero_target_count)"
             ),
+            "held_out_error_rule": (
+                "|estimate - target| / max(|target|, 1), the scale of the build's "
+                "own held-out report (microcosm.build.target_holdouts.error_summary). "
+                "Unlike that report, the error statistics and the within-tolerance "
+                "shares leave zero-target rows out (each side and group counts them "
+                "as zero_target_count); the capped loss and the share closer than "
+                "the baseline keep them"
+            ),
             "within_tolerance": WITHIN_TOLERANCE,
             "value_match": {"rel_tol": value_rel_tol, "abs_tol": value_abs_tol},
         },
@@ -1388,18 +1439,21 @@ def _totals_lines(totals: Mapping[str, Any]) -> list[str]:
 def _rules_lines(
     rules: Sequence[Mapping[str, Any]], base: Mapping[str, Any], rows_of: str
 ) -> list[str]:
-    """Each rule's verdict, with the rows of its scope that it rests on."""
+    """Each rule's verdict, with the rows of its scope it is judged on."""
 
-    on = (
-        f" on {base['compared']:,} of the {base['rows']:,} {rows_of} "
-        f"({_pct(base['share'])} compared)"
-    )
-    return [
-        f"- `{rule['rule']}`: "
-        f"{'would pass' if rule['would_pass'] else 'would not pass'}{on}."
-        f" It passes when {rule['description']}."
-        for rule in rules
-    ]
+    lines = []
+    for rule in rules:
+        judged = rule["judged_on_rows"]
+        zero_targets = base["compared"] - judged
+        lines.append(
+            f"- `{rule['rule']}`: "
+            f"{'would pass' if rule['would_pass'] else 'would not pass'}, judged on "
+            f"{judged:,} of the {base['rows']:,} {rows_of} "
+            f"({_pct(judged / base['rows'])}"
+            + (f"; zero-target rows left out: {zero_targets:,}" if zero_targets else "")
+            + f"). It passes when {rule['description']}."
+        )
+    return lines
 
 
 def render_markdown(
@@ -1635,6 +1689,12 @@ def render_markdown(
                 f"{_num(entry['baseline_errors']['mean_abs_rel_error'], 4)}, within 10% "
                 f"{_pct(entry['baseline_errors']['fraction_within_10pct'])}; calibrated "
                 f"closer than the baseline on {_pct(entry['calibrated_beats_baseline_share'])}"
+            )
+        if entry["zero_target_count"]:
+            text += (
+                "; the errors and the shares within 10% are of the rows with a "
+                "nonzero target (zero-target rows left out: "
+                f"{entry['zero_target_count']:,})"
             )
         lines.append(text + ".")
     held_comparison = held_out["comparison"]
