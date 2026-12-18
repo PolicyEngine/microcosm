@@ -563,8 +563,16 @@ def test_a_build_that_records_no_loss_cap_is_compared(tmp_path):
     assert payload["yardstick"]["loss_cap"] == 10.0
     assert payload["yardstick"]["sensitivity_loss_caps"] == [1.0]
     assert any(
-        "different loss caps (1 and not recorded)" in limit
+        "different loss caps (reference 1, candidate not recorded)" in limit
         for limit in payload["limits"]
+    )
+    # An unrecorded cap says nothing about caps by level, so they are not "same".
+    fields = payload["identity_comparison"]["fields"]
+    assert fields["own_loss_caps_by_level"]["same"] is None
+    markdown = out.with_name("scorecard.md").read_text()
+    assert (
+        "own_loss_caps_by_level: not recorded by both (reference `none`, "
+        "candidate `not recorded`)" in markdown
     )
 
 
@@ -610,7 +618,8 @@ def test_a_build_with_its_own_county_cap_is_read_under_its_declared_caps(tmp_pat
     assert fields["own_loss_caps_by_level"]["same"] is False
     # The two builds share their row mapping, so only the caps are named.
     assert any(
-        "under different loss caps (10 and 1 (10 for county rows)), so" in limit
+        "different loss caps (reference 10, candidate 1 (10 for county rows)), so"
+        in limit
         for limit in payload["limits"]
     )
     # The weights each row stores are the solver's equivalent ones.
@@ -659,7 +668,8 @@ def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_pat
     assert "the build recorded no digest to compare with" in markdown
     assert "digest reproduced: False" not in markdown
     assert any(
-        "row mappings (not recorded and us_acs_local_county.v2)" in limit
+        "row mappings (reference not recorded, candidate us_acs_local_county.v2)"
+        in limit
         for limit in payload["limits"]
     )
 
