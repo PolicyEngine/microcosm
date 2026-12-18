@@ -1,9 +1,12 @@
-"""The per-stage cost model the build plans from (tracker task 2.6 · 1).
+"""The per-stage cost model the builds plan from (tracker tasks 2.6 · 1 and
+3.2 · 1).
 
 The model is package data, ``stage_cost_model.json`` beside
 :mod:`microcosm.build.stage_cost_model`. Each entry keeps the three newest
 runs' readings of one stage; each figure is the largest over them, with the
-run it came from. An entry no run has measured says why.
+run it came from. An entry no run has measured says why. A UK build's entries
+are also keyed by the survey years and household copies it built from; a US
+build's record neither.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ def _reading(
     tree_bytes: int | None = 10 * GIB,
     main_bytes: int | None = None,
     worker_bytes: int | None = None,
+    one_worker_bytes: int | None = None,
     measure: str = "footprint",
     cpu_seconds: float | None = 100.0,
     wall_seconds: float | None = 60.0,
@@ -74,6 +78,7 @@ def _reading(
         "tree_peak": peak(tree_bytes),
         "main_process_peak": peak(main_bytes),
         "worker_peak": peak(worker_bytes),
+        "one_worker_peak": peak(one_worker_bytes),
         "cpu_seconds": (
             None
             if cpu_seconds is None
@@ -90,6 +95,8 @@ def _entry(
     pipeline: str = "us_fiscal_refresh",
     run_kind: str = "release",
     sample_fraction: float = 1.0,
+    survey_years: int | None = None,
+    household_copies: int | None = None,
     band: str | None = None,
     unmeasured: str | None = None,
 ) -> dict[str, object]:
@@ -98,6 +105,8 @@ def _entry(
         "run_kind": run_kind,
         "stage": stage,
         "sample_fraction": sample_fraction,
+        "survey_years": survey_years,
+        "household_copies": household_copies,
         "batch_band": band,
         "pooled": band is not None,
         "unmeasured": unmeasured,
@@ -122,7 +131,7 @@ def _figure(entry, name: str):
 def _document(*entries: dict[str, object]) -> dict[str, object]:
     return {
         "kind": "microcosm_stage_cost_model",
-        "schema_version": 1,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
         "runs_kept": RUNS_KEPT,
         "entries": list(entries),
     }
@@ -166,6 +175,100 @@ def test_the_packaged_model_is_seeded_from_the_measured_release_build() -> None:
     assert _found(
         model, "us_acs_multispine_staging", "build_multispine", run_kind="build"
     ).measured
+
+
+LOCAL_AREA_STEPS = ("materialize", "calibrate", "qa", "finalize", "package")
+
+
+def test_the_packaged_model_holds_each_local_area_release_step() -> None:
+    """Tracker task 3.1 · 2: the five local-area release runs of 4 and 5
+    December 2026, saved from the collector, measure each step of the
+    local-area release build. They sent heartbeats only, so no reading has
+    the main process and one worker at one moment."""
+    model = load_stage_cost_model()
+    for stage in LOCAL_AREA_STEPS:
+        entry = _found(model, "us_acs_local_release", stage, run_kind="build")
+        assert entry.measured, stage
+        assert entry.unmeasured is None
+        assert entry.figure("one_worker_peak") is None
+    materialize = _figure(
+        _found(model, "us_acs_local_release", "materialize", run_kind="build"),
+        "tree_peak",
+    )
+    assert materialize.run_id == "us-acs-local-release-20261204T170804Z-680e3474"
+    assert (materialize.measure, materialize.source) == (
+        "footprint",
+        "heartbeat_readings",
+    )
+
+
+def test_the_model_is_at_schema_3_and_a_schema_2_file_is_refused() -> None:
+    """Tracker task 3.1 · 2 added ``one_worker_peak`` to every reading and
+    raised the schema by one, after tracker task 3.2 · 1 raised it to 2; the
+    loader refuses the schema before."""
+    assert stage_cost_model.SCHEMA_VERSION == 3
+    assert json.loads(PACKAGED.read_text(encoding="utf-8"))["schema_version"] == 3
+    old = _document(_entry("calibrating", [_reading("run-a", "2026-12-01T00:00:00Z")]))
+    old["schema_version"] = 2
+    for reading in old["entries"][0]["readings"]:
+        del reading["one_worker_peak"]
+    with pytest.raises(StageCostModelError, match="schema_version 2"):
+        read_stage_cost_model_document(old)
+
+
+def test_a_reading_s_memory_with_one_worker_is_read_written_and_merged() -> None:
+    """``one_worker_peak``: the largest total, at one reading, of the build
+    process and its largest child, for a pooled stage or any other."""
+    assert "one_worker_peak" in stage_cost_model.FIGURE_NAMES
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "materialize",
+                [
+                    _reading(
+                        "run-b",
+                        "2026-12-02T00:00:00Z",
+                        main_bytes=20 * GIB,
+                        one_worker_bytes=26 * GIB,
+                    ),
+                    _reading(
+                        "run-a",
+                        "2026-12-01T00:00:00Z",
+                        main_bytes=21 * GIB,
+                        one_worker_bytes=29 * GIB,
+                    ),
+                ],
+                pipeline="us_acs_local_release",
+                run_kind="build",
+            )
+        )
+    )
+    entry = model.entries[0]
+    one_worker = _figure(entry, "one_worker_peak")
+    assert (one_worker.value, one_worker.run_id, one_worker.source) == (
+        29 * GIB,
+        "run-a",
+        "stage_end_figures",
+    )
+    assert entry.readings[0].one_worker_peak.bytes == 26 * GIB
+    written = model_document(model)["entries"][0]["readings"][0]
+    assert written["one_worker_peak"] == {
+        "bytes": 26 * GIB,
+        "measure": "footprint",
+        "source": "stage_end_figures",
+    }
+    assert list(written).index("one_worker_peak") == (
+        list(written).index("worker_peak") + 1
+    )
+    newer = _keyed(
+        "materialize",
+        _reading("run-c", "2026-12-03T00:00:00Z", one_worker_bytes=31 * GIB),
+        pipeline="us_acs_local_release",
+        run_kind="build",
+    )
+    _merged, changes = merge_readings(model, [newer])
+    [moved] = [change for change in changes if change.figure == "one_worker_peak"]
+    assert (moved.before.value, moved.after.value) == (29 * GIB, 31 * GIB)
 
 
 def test_the_packaged_pooled_scoring_entry_is_unmeasured_and_says_why() -> None:
@@ -267,6 +370,26 @@ def test_a_stage_the_model_lacks_is_none_and_a_sample_run_is_kept_apart() -> Non
         )
         is None
     )
+
+
+def test_the_packaged_model_holds_us_builds_whose_entries_name_no_recipe() -> None:
+    """Tracker task 3.2 · 1: the key gained the survey years and household
+    copies a UK build is made of. Every packaged entry is a US build's, which
+    records neither, so both are null, and a lookup that names neither finds
+    the entry it found before."""
+    document = json.loads(PACKAGED.read_text(encoding="utf-8"))
+    assert document["schema_version"] == stage_cost_model.SCHEMA_VERSION == 3
+    assert document["entries"]
+    for entry in document["entries"]:
+        assert (entry["survey_years"], entry["household_copies"]) == (None, None)
+    model = load_stage_cost_model()
+    assert {
+        (entry.key.survey_years, entry.key.household_copies) for entry in model.entries
+    } == {(None, None)}
+    compilation = _found(
+        model, "us_fiscal_refresh", "target_compilation", run_kind="release"
+    )
+    assert compilation.key.describe() == "us_fiscal_refresh release target_compilation"
 
 
 def test_the_model_module_loaded_from_its_file_reads_the_packaged_model() -> None:
@@ -446,7 +569,50 @@ def _broken(change) -> dict[str, object]:
     "change",
     [
         pytest.param(lambda doc: doc.update(kind="other"), id="another kind"),
-        pytest.param(lambda doc: doc.update(schema_version=2), id="another schema"),
+        pytest.param(lambda doc: doc.update(schema_version=4), id="a later schema"),
+        pytest.param(
+            lambda doc: doc.update(schema_version=2),
+            id="the schema before memory with one worker",
+        ),
+        pytest.param(
+            lambda doc: doc.update(schema_version=1), id="the schema before the recipe"
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0].pop("one_worker_peak"),
+            id="a reading without its memory with one worker",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].pop("survey_years"),
+            id="an entry without survey years",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years=3),
+            id="survey years without household copies",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(household_copies=5),
+            id="household copies without survey years",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years=0, household_copies=5),
+            id="no survey years",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years=1, household_copies=0),
+            id="no household copies",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years=True, household_copies=5),
+            id="a boolean for survey years",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years=1, household_copies=5.0),
+            id="a fraction for household copies",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(survey_years="3", household_copies=5),
+            id="text for survey years",
+        ),
         pytest.param(lambda doc: doc.update(extra=1), id="an unknown key"),
         pytest.param(lambda doc: doc.update(runs_kept=4), id="another run count"),
         pytest.param(
@@ -697,6 +863,129 @@ def test_merging_keeps_sample_fractions_and_batch_bands_apart() -> None:
     )
     assert [reading.run_id for reading in full.readings] == ["full"]
     assert [reading.run_id for reading in five.readings] == ["sample"]
+
+
+UK_SPINE = {"pipeline": "uk-frs-spine", "run_kind": "spine"}
+
+
+def test_builds_of_other_survey_years_or_household_copies_have_their_own_entries() -> (
+    None
+):
+    """Tracker task 3.2 · 1: a UK build's steps before it copies its
+    households cost by the survey years it reads, and later steps by years
+    times copies. One year at one copy, one year at five copies and three
+    years at five copies are three entries, each found by its own numbers,
+    and none is a US build's entry, which names neither."""
+    model = read_stage_cost_model_document(_document())
+    readings = [
+        _keyed(
+            "spine_graph",
+            _reading(run_id, f"2026-12-0{day}T00:00:00Z", tree_bytes=tree),
+            survey_years=years,
+            household_copies=copies,
+            **UK_SPINE,
+        )
+        for run_id, day, years, copies, tree in (
+            ("one-year-one-copy", 1, 1, 1, 4 * GIB),
+            ("one-year-five-copies", 2, 1, 5, 9 * GIB),
+            ("three-years-five-copies", 3, 3, 5, 21 * GIB),
+        )
+    ]
+    merged, changes = merge_readings(model, readings)
+    assert len(merged.entries) == 3
+    for years, copies, run_id, tree in (
+        (1, 1, "one-year-one-copy", 4 * GIB),
+        (1, 5, "one-year-five-copies", 9 * GIB),
+        (3, 5, "three-years-five-copies", 21 * GIB),
+    ):
+        entry = _found(
+            merged,
+            "uk-frs-spine",
+            "spine_graph",
+            run_kind="spine",
+            survey_years=years,
+            household_copies=copies,
+        )
+        assert [reading.run_id for reading in entry.readings] == [run_id]
+        assert _figure(entry, "tree_peak").value == tree
+        assert (entry.key.survey_years, entry.key.household_copies) == (years, copies)
+    assert merged.find("uk-frs-spine", "spine_graph", run_kind="spine") is None
+    assert (
+        merged.find(
+            "uk-frs-spine",
+            "spine_graph",
+            run_kind="spine",
+            survey_years=3,
+            household_copies=1,
+        )
+        is None
+    )
+    assert {change.key for change in changes} == {entry.key for entry in merged.entries}
+    # The numbers are written as the file holds them, and read back the same.
+    written = model_document(merged)
+    assert [
+        (entry["survey_years"], entry["household_copies"])
+        for entry in written["entries"]
+    ] == [(1, 1), (1, 5), (3, 5)]
+    assert read_stage_cost_model_document(written) == merged
+
+
+def test_survey_years_and_copies_sort_after_the_sample_and_name_the_entry() -> None:
+    """Entries sort by pipeline, run kind and stage, a full-size run before a
+    sample, then by survey years and household copies, then by batch band;
+    a line of text about an entry names its numbers."""
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "spine_graph",
+                [_reading("three-years", "2026-12-03T00:00:00Z")],
+                survey_years=3,
+                household_copies=5,
+                **UK_SPINE,
+            ),
+            _entry(
+                "spine_graph",
+                [_reading("sample", "2026-12-04T00:00:00Z")],
+                sample_fraction=0.1,
+                survey_years=1,
+                household_copies=1,
+                **UK_SPINE,
+            ),
+            _entry(
+                "spine_graph",
+                [_reading("one-year", "2026-12-02T00:00:00Z")],
+                survey_years=1,
+                household_copies=5,
+                **UK_SPINE,
+            ),
+        )
+    )
+    assert [entry.readings[0].run_id for entry in model.entries] == [
+        "one-year",
+        "three-years",
+        "sample",
+    ]
+    assert [entry.key.describe() for entry in model.entries] == [
+        "uk-frs-spine spine spine_graph survey years 1 household copies 5",
+        "uk-frs-spine spine spine_graph survey years 3 household copies 5",
+        "uk-frs-spine spine spine_graph sample 0.1 survey years 1 household copies 1",
+    ]
+
+
+def test_a_reading_with_survey_years_and_no_copies_is_refused() -> None:
+    model = read_stage_cost_model_document(_document())
+    reading = _keyed("calibrating", _reading("run-b", "2026-12-02T00:00:00Z")).reading
+    key = StageKey(
+        pipeline="uk-frs-calibration",
+        run_kind="calibration",
+        stage="calibrating",
+        sample_fraction=1.0,
+        batch_band=None,
+        survey_years=3,
+        household_copies=None,
+    )
+    with pytest.raises(StageCostModelError):
+        merge_readings(model, [KeyedReading(key=key, pooled=False, reading=reading)])
 
 
 def test_merging_refuses_a_reading_that_calls_a_pooled_stage_unpooled() -> None:

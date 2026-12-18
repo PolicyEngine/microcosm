@@ -1,34 +1,56 @@
-"""Refresh the US per-stage cost model from builds' telemetry (tracker task
-2.6 · 1).
+"""Refresh the per-stage cost model from US and UK builds' telemetry
+(tracker tasks 2.6 · 1 and 3.2 · 1).
 
 Reads runs from the telemetry collector's read API, or from saved run
 documents (what ``GET /v2/runs/{run_id}`` returns), takes each completed
-stage's reading (:mod:`microcosm.build.stage_cost_readings`), merges them into
-the model (:func:`microcosm.build.stage_cost_model.merge_readings`: each
-entry keeps its three newest runs), prints every figure that moved, and
-rewrites the model file in place for a person to review and commit. The
-packaged model (``stage_cost_model.json`` in ``microcosm.build``) is the
-default.
+stage's reading (:mod:`microcosm.build.stage_cost_readings`, which also says
+which runs are skipped and why), merges them into the model
+(:func:`microcosm.build.stage_cost_model.merge_readings`: each entry keeps
+its three newest runs), prints every figure that moved, and rewrites the
+model file in place for a person to review and commit. The packaged model
+(``stage_cost_model.json`` in ``microcosm.build``) is the default.
+
+The tool lists the US runs (``US``) and the UK runs (``GB``) apart, with the
+collector's ``country`` filter, each from the newest run of that country the
+model has read: a reading in an entry with survey years is
+a UK build's (the UK records its household recipe; the US records none).
+It then reads the runs of both countries in order of their start, newest
+first.
+
+Then, for the model as refreshed (in a dry run too), it prints each
+full-size step whose newest reading held more than
+:data:`ONE_WORKER_LIMIT_BYTES` (28 GiB) with one worker, largest first, with
+how that memory was counted, its run and its commit, and then how many steps
+are above it, within it and unmeasured (tracker task 3.1 · 2). A step's
+memory with one worker is the reading's ``one_worker_peak``, the build
+process and its largest child at one reading. A reading from before that
+figure gives, for a pooled step, at most its build process's peak plus its
+worker's peak, and for any other step its whole process tree's peak. A
+pooled step's entries for its batch bands count as one step, at the largest;
+a UK step's entries of other survey years or household copies are steps of
+their own.
+Dry runs' entries are left out, since a release runs the same steps, and so
+are reduced-size runs' entries.
 
 Usage::
 
-    # Every US run the collector holds that started at or after the newest
-    # run the model has read (that run itself is read again, since its later
-    # stages may have ended since):
+    # Every US and UK run the collector holds that started at or after the
+    # newest run of its country the model has read (that run itself is read
+    # again, since its later stages may have ended since):
     MICROCOSM_TELEMETRY_URL=https://<collector host> \\
     MICROCOSM_TELEMETRY_READ_TOKEN=<read token> \\
-        uv run python tools/refresh_us_stage_cost_model.py
+        uv run python tools/refresh_stage_cost_model.py
 
     # Named runs, or runs saved from the collector, without writing:
-    uv run python tools/refresh_us_stage_cost_model.py --run-id <run ID> --dry-run
-    uv run python tools/refresh_us_stage_cost_model.py --run-file run.json
+    uv run python tools/refresh_stage_cost_model.py --run-id <run ID> --dry-run
+    uv run python tools/refresh_stage_cost_model.py --run-file run.json
 
 The read token comes only from ``MICROCOSM_TELEMETRY_READ_TOKEN`` and is never
 printed. It goes only to the collector's address: a redirect is not followed.
 The tool only reads the collector; it sends it nothing. A run the collector
 lists as running is named, since its stages that end later are read again
-only while no run the model holds started after it, or when it is named with
-``--run-id``.
+only while no run of its country the model holds started after it, or when it
+is named with ``--run-id``.
 
 Exit codes: 0 when the model was refreshed (or a dry run printed what would
 change); 1 when the collector refused a request, answered with a redirect,
@@ -49,6 +71,7 @@ from collections.abc import Iterator, Sequence
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
+from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -57,13 +80,16 @@ from microcosm.build.stage_cost_model import (
     Figure,
     FigureChange,
     KeyedReading,
+    StageCost,
+    StageCostModel,
     StageCostModelError,
+    StageReading,
     load_stage_cost_model,
     merge_readings,
     model_text,
     write_stage_cost_model,
 )
-from microcosm.build.stage_cost_readings import readings_from_run
+from microcosm.build.stage_cost_readings import UK_COUNTRY_CODE, readings_from_run
 
 DEFAULT_MODEL = (
     Path(__file__).resolve().parents[1]
@@ -77,9 +103,22 @@ DEFAULT_MODEL = (
 URL_VARIABLE = "MICROCOSM_TELEMETRY_URL"
 TOKEN_VARIABLE = "MICROCOSM_TELEMETRY_READ_TOKEN"
 TOKEN_HEADER = "X-Telemetry-Read-Token"
-COUNTRY = "US"
+US_COUNTRY_CODE = "US"
+#: The countries whose runs the collector is listed for, each apart.
+COUNTRIES = (US_COUNTRY_CODE, UK_COUNTRY_CODE)
 PAGE_SIZE = 50
 REQUEST_TIMEOUT_SECONDS = 120.0
+#: The most memory a step may hold with one worker to fit a 32 GB machine,
+#: as the US build memory project sets it (tracker task 3.1 · 2).
+ONE_WORKER_LIMIT_BYTES = 28 * 2**30
+#: The run kind whose entries the comparison leaves out: a dry run runs a
+#: release's steps.
+_DRY_RUN = "dry_run"
+#: How a step's memory with one worker was counted.
+_AT_ONE_READING = "the main process and its largest child at one reading"
+_AT_MOST = "at most the main process's peak plus one worker's peak"
+_WHOLE_TREE = "the whole process tree"
+_COMMIT_DIGITS = 12
 
 
 class _RefreshError(Exception):
@@ -101,9 +140,10 @@ class _NoRedirects(HTTPRedirectHandler):
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Refresh the US per-stage cost model from builds' telemetry: "
-            "read runs from the collector or saved run documents, merge each "
-            "completed stage's reading, print what moved and rewrite the model."
+            "Refresh the per-stage cost model from US and UK builds' "
+            "telemetry: read runs from the collector or saved run documents, "
+            "merge each completed stage's reading, print what moved and "
+            "rewrite the model."
         )
     )
     parser.add_argument(
@@ -138,9 +178,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--since",
         default=None,
         help=(
-            "Read the collector's US runs that started at or after this ISO "
-            "8601 time; by default, the start of the newest run the model has "
-            "read (every run when it has read none)."
+            "Read the collector's US and UK runs that started at or after "
+            "this ISO 8601 time; by default, for each country, the start of "
+            "the newest run of that country the model has read (every run of "
+            "the country when it has read none)."
         ),
     )
     parser.add_argument(
@@ -207,13 +248,15 @@ class _Collector:
                 f"the collector's answer to GET {target} is not JSON: {error}"
             ) from None
 
-    def run_ids_since(self, since: datetime | None) -> Iterator[str]:
-        """The US runs that started at or after ``since``, as the collector
-        lists them (newest first). Listing stops after a page whose runs all
-        started before ``since``."""
+    def runs_since(
+        self, country: str, since: datetime | None
+    ) -> Iterator[tuple[datetime, str]]:
+        """The start and ID of each of ``country``'s runs that started at or
+        after ``since``, as the collector lists them (newest first). Listing
+        stops after a page whose runs all started before ``since``."""
         before: str | None = None
         while True:
-            query: dict[str, object] = {"country": COUNTRY, "limit": PAGE_SIZE}
+            query: dict[str, object] = {"country": country, "limit": PAGE_SIZE}
             if before is not None:
                 query["before"] = before
             page = self.get(f"/v2/runs?{urlencode(query)}")
@@ -225,9 +268,10 @@ class _Collector:
                 started_at = summary.get("started_at") if run_id else None
                 if not isinstance(run_id, str) or not isinstance(started_at, str):
                     raise _RefreshError(f"the collector listed a run as {summary!r}")
-                if since is None or _instant(started_at, run_id) >= since:
+                instant = _instant(started_at, run_id)
+                if since is None or instant >= since:
                     recent += 1
-                    yield run_id
+                    yield instant, run_id
             before = page.get("next_before")
             if not recent or not isinstance(before, str) or not before:
                 return
@@ -286,7 +330,43 @@ def _collector(args: argparse.Namespace) -> _Collector:
     return _Collector(url, token)
 
 
-def _documents(args: argparse.Namespace, since: datetime | None) -> Iterator[object]:
+def _since(
+    args: argparse.Namespace, model: StageCostModel
+) -> dict[str, datetime | None]:
+    """Each country's earliest start of a run to read: ``--since``, or the
+    start of the newest run of that country the model has read."""
+    if args.since is not None:
+        since = _instant(args.since, "--since")
+        return dict.fromkeys(COUNTRIES, since)
+    starts: dict[str, datetime | None] = {}
+    for country in COUNTRIES:
+        newest = model.newest_run_started_at(
+            household_recipe=country == UK_COUNTRY_CODE
+        )
+        starts[country] = (
+            None
+            if newest is None
+            else _instant(newest, f"the model's newest {country} run")
+        )
+    return starts
+
+
+def _listed_run_ids(
+    collector: _Collector, since: dict[str, datetime | None]
+) -> list[str]:
+    """Each country's runs since its start, newest first across both."""
+    runs = [
+        listed
+        for country in COUNTRIES
+        for listed in collector.runs_since(country, since[country])
+    ]
+    runs.sort(key=lambda listed: listed[0], reverse=True)
+    return list(dict.fromkeys(run_id for _, run_id in runs))
+
+
+def _documents(
+    args: argparse.Namespace, since: dict[str, datetime | None]
+) -> Iterator[object]:
     for path in args.run_file:
         try:
             yield json.loads(path.read_text(encoding="utf-8"))
@@ -297,7 +377,7 @@ def _documents(args: argparse.Namespace, since: datetime | None) -> Iterator[obj
     if args.run_file and not args.run_id:
         return
     collector = _collector(args)
-    run_ids = args.run_id or list(collector.run_ids_since(since))
+    run_ids = args.run_id or _listed_run_ids(collector, since)
     for run_id in run_ids:
         yield collector.run(run_id)
 
@@ -320,6 +400,103 @@ def _change_line(change: FigureChange) -> str:
     )
 
 
+class _OneWorkerMemory(NamedTuple):
+    """An entry's memory with one worker in its newest reading, and how it
+    was counted. (A named tuple: the tests load this tool from its file,
+    without a module entry a dataclass needs.)"""
+
+    entry: StageCost
+    reading: StageReading
+    bytes: int
+    measure: str
+    counted: str
+
+
+def _memory_with_one_worker(entry: StageCost) -> _OneWorkerMemory | None:
+    """``entry``'s memory with one worker in its newest reading: its
+    ``one_worker_peak``; without it, a pooled entry's main process peak plus
+    its worker peak, at most, or else the whole process tree's peak. ``None``
+    when the entry is unmeasured or its newest reading has none of them."""
+    if not entry.readings:
+        return None
+    newest = max(entry.readings, key=StageReading.newness)
+    if newest.one_worker_peak is not None:
+        peak = newest.one_worker_peak
+        return _OneWorkerMemory(
+            entry, newest, peak.bytes, peak.measure, _AT_ONE_READING
+        )
+    main, worker = newest.main_process_peak, newest.worker_peak
+    if entry.pooled and main is not None and worker is not None:
+        measure = (
+            main.measure
+            if main.measure == worker.measure
+            else f"{main.measure} + {worker.measure}"
+        )
+        return _OneWorkerMemory(
+            entry, newest, main.bytes + worker.bytes, measure, _AT_MOST
+        )
+    if newest.tree_peak is not None:
+        tree = newest.tree_peak
+        return _OneWorkerMemory(entry, newest, tree.bytes, tree.measure, _WHOLE_TREE)
+    return None
+
+
+def _gib(value: int) -> str:
+    return f"{value / 2**30:.2f} GiB"
+
+
+def _print_one_worker_memory(model: StageCostModel) -> None:
+    """Print each full-size step above :data:`ONE_WORKER_LIMIT_BYTES` with
+    one worker, largest first, then how many steps are above, within and
+    unmeasured. A step is an entry's key without its batch band: a UK
+    build's survey years and household copies make a step of their own."""
+    steps: dict[
+        tuple[str, str, str, int | None, int | None], list[_OneWorkerMemory | None]
+    ] = {}
+    for entry in model.entries:
+        key = entry.key
+        if key.sample_fraction != 1.0 or key.run_kind == _DRY_RUN:
+            continue
+        step = (
+            key.pipeline,
+            key.run_kind,
+            key.stage,
+            key.survey_years,
+            key.household_copies,
+        )
+        steps.setdefault(step, []).append(_memory_with_one_worker(entry))
+    largest = []
+    unmeasured = 0
+    for memories in steps.values():
+        measured = [memory for memory in memories if memory is not None]
+        if not measured:
+            unmeasured += 1
+            continue
+        largest.append(max(measured, key=lambda memory: memory.bytes))
+    above = sorted(
+        (memory for memory in largest if memory.bytes > ONE_WORKER_LIMIT_BYTES),
+        key=lambda memory: (-memory.bytes, memory.entry.key.sort_key()),
+    )
+    limit = f"{ONE_WORKER_LIMIT_BYTES / 2**30:g} GiB"
+    print(
+        f"Memory with one worker above {limit}, from each full-size step's "
+        "newest reading, largest first:"
+    )
+    if not above:
+        print("  none")
+    for memory in above:
+        commit = memory.reading.commit
+        print(
+            f"  {memory.entry.key.describe()}: {_gib(memory.bytes)} "
+            f"{memory.measure}, {memory.counted} (run {memory.reading.run_id}, "
+            f"commit {commit[:_COMMIT_DIGITS] if commit else 'not recorded'})"
+        )
+    print(
+        f"Steps above {limit}: {len(above)}; "
+        f"within: {len(largest) - len(above)}; unmeasured: {unmeasured}."
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
@@ -328,15 +505,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     try:
-        since = (
-            _instant(args.since, "--since")
-            if args.since is not None
-            else (
-                None
-                if model.newest_run_started_at() is None
-                else _instant(model.newest_run_started_at(), "the model's newest run")
-            )
-        )
+        since = _since(args, model)
         readings: list[KeyedReading] = []
         runs_read = 0
         for document in _documents(args, since):
@@ -352,8 +521,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(
                     f"{result.run_id}: the collector lists it as running; its "
                     "stages that end later are read again only while no run "
-                    "the model holds started after it, or when named with "
-                    "--run-id"
+                    "of its country the model holds started after it, or when "
+                    "named with --run-id"
                 )
     except _UsageError as error:
         print(f"error: {error}; the model is unchanged.", file=sys.stderr)
@@ -372,6 +541,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(_change_line(change))
     else:
         print("No figure changed.")
+    _print_one_worker_memory(merged)
     if model_text(merged) == model_text(model):
         print(f"{args.model} is unchanged ({runs_read} runs read).")
         return 0

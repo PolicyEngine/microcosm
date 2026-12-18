@@ -61,6 +61,7 @@ from __future__ import annotations
 import enum
 import hashlib
 import json
+import math
 import os
 from collections.abc import (
     Callable,
@@ -101,12 +102,14 @@ __all__ = [
     "GateOutcome",
     "GatePhaseReport",
     "GateStatus",
+    "ReducedBuild",
     "assemble_phase_report",
     "blocking_outcomes",
     "evaluate_entries",
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
+    "reduced_build_record",
     "run_conditions",
     "scoped_gate_manifest",
 ]
@@ -177,10 +180,10 @@ def _run_policy_payload(entry: GateSelectionSpec) -> dict[str, object]:
     """An entry's run policy as the manifest's digests carry it.
 
     Each key is present only when armed: a declared condition, a waivable
-    entry or a true ``evidence_absent_blocks`` must ride the policy hash,
-    while the defaults stay out, so an entry that declares none of them (and
-    every manifest written before they existed) keeps its serialized form and
-    its digests.
+    entry, a true ``evidence_absent_blocks`` or a declared size dependence
+    must ride the policy hash, while the defaults stay out, so an entry that
+    declares none of them (and every manifest written before they existed)
+    keeps its serialized form and its digests.
     """
 
     return {
@@ -191,6 +194,11 @@ def _run_policy_payload(entry: GateSelectionSpec) -> dict[str, object]:
         ),
         **({"evidence_absent_blocks": True} if entry.evidence_absent_blocks else {}),
         **({"waivable": True} if entry.waivable else {}),
+        **(
+            {"size_dependent": entry.size_dependent.to_payload()}
+            if entry.size_dependent is not None
+            else {}
+        ),
     }
 
 
@@ -644,12 +652,117 @@ def _measured_failure(outcome: GateOutcome) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class ReducedBuild:
+    """A run on fewer households than a full build, and by how much.
+
+    A sample build of the national release takes a fraction of the base's
+    households, a smoke base caps the households it reads from each source,
+    and a local-area build can do both. Such a run is never a release
+    candidate. On it, a failure its gate measured on an entry that declares
+    ``size_dependent`` is recorded and does not block
+    (:func:`blocking_outcomes`).
+
+    Attributes:
+        sample_fraction: The share of households the run keeps, above 0 and
+            at most 1 (a sample of every household is still a sample build),
+            or ``None``.
+        household_cap: The household cap the run's tool applies, 1 or more,
+            or ``None``. The tool decides what it caps: the US base keeps at
+            most this many households from each raw ASEC source, so a base
+            pooled from several sources can hold more. At least one of the
+            two is set.
+
+    Raises:
+        TypeError: A fraction that is not a number, a cap that is not an
+            int, or a bool for either.
+        ValueError: Neither is set, the fraction is not finite or not in
+            (0, 1], or the cap is below 1.
+    """
+
+    sample_fraction: float | None = None
+    household_cap: int | None = None
+
+    def __post_init__(self) -> None:
+        fraction = self.sample_fraction
+        cap = self.household_cap
+        if fraction is None and cap is None:
+            raise ValueError(
+                "a reduced build states a sample fraction, a household cap or both."
+            )
+        if fraction is not None:
+            if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+                raise TypeError(
+                    "ReducedBuild sample_fraction must be a number, got "
+                    f"{type(fraction).__name__}."
+                )
+            if not math.isfinite(fraction) or not 0.0 < fraction <= 1.0:
+                raise ValueError(
+                    "ReducedBuild sample_fraction must be finite, above 0 and "
+                    f"at most 1, got {fraction!r}."
+                )
+            object.__setattr__(self, "sample_fraction", float(fraction))
+        if cap is not None:
+            if isinstance(cap, bool) or not isinstance(cap, int):
+                raise TypeError(
+                    "ReducedBuild household_cap must be an int, got "
+                    f"{type(cap).__name__}."
+                )
+            if cap < 1:
+                raise ValueError(
+                    f"ReducedBuild household_cap must be 1 or more, got {cap!r}."
+                )
+
+    def to_payload(self) -> dict[str, object]:
+        """The reduction as a report and a saved outcomes file carry it, both
+        keys always present."""
+
+        return {
+            "sample_fraction": self.sample_fraction,
+            "household_cap": self.household_cap,
+        }
+
+
+def _require_reduced_build(reduced_build: object) -> ReducedBuild | None:
+    if reduced_build is not None and not isinstance(reduced_build, ReducedBuild):
+        raise TypeError(
+            "reduced_build must be a ReducedBuild or None, got "
+            f"{type(reduced_build).__name__}."
+        )
+    return reduced_build
+
+
+def reduced_build_record(
+    outcome: GateOutcome, *, reduced_build: ReducedBuild | None
+) -> dict[str, str] | None:
+    """What a reduced build records for an outcome it lets through, or ``None``.
+
+    The entry's declared size dependence (its class and reason) when the run
+    is reduced, the entry declares ``size_dependent`` and its gate measured
+    the failure (a failure the battery failed closed is not one). Every such
+    failure is let through: the record reads no key of the result's details,
+    so a check whose size dependence covers only some of its failures is
+    declared as separate entries. It depends only on the outcome and the
+    reduction, not on the entry's criticality or on whether the run waives
+    it, so a report shows the size dependence of every failure it covers.
+    """
+
+    if (
+        _require_reduced_build(reduced_build) is None
+        or outcome.entry.size_dependent is None
+        or not _measured_failure(outcome)
+    ):
+        return None
+    return outcome.entry.size_dependent.to_payload()
+
+
 def blocking_outcomes(
     outcomes: Iterable[GateOutcome],
     *,
     release_candidate: bool,
     synthetic_smoke: bool = False,
     waived: Collection[str] = (),
+    reduced_build: ReducedBuild | None = None,
 ) -> tuple[GateOutcome, ...]:
     """Outcomes that stop the build, under one run posture.
 
@@ -679,11 +792,19 @@ def blocking_outcomes(
     misnamed its result, or its evidence could not be attested) still
     blocks, as does absent evidence: a waiver excuses a measured result,
     not a gate that could not measure.
+
+    ``reduced_build`` is the run's reduction (``GateBatteryRun``'s
+    ``reduced_build``), or ``None`` for a full-size run. On a reduced run, a
+    failure its gate measured on an entry declaring ``size_dependent`` does
+    not block (:func:`reduced_build_record`); a failure the battery failed
+    closed, absent evidence and every other entry's failure block as on a
+    full-size run.
     """
 
     if isinstance(waived, str):
         raise TypeError("waived must be a collection of entry ids, not one string.")
     waived_ids = frozenset(waived)
+    _require_reduced_build(reduced_build)
     blocking = []
     for outcome in outcomes:
         if outcome.entry.criticality != "release_blocking":
@@ -692,6 +813,8 @@ def blocking_outcomes(
             if synthetic_smoke and outcome.entry.population_fact_check:
                 continue
             if outcome.entry.id in waived_ids and _measured_failure(outcome):
+                continue
+            if reduced_build_record(outcome, reduced_build=reduced_build) is not None:
                 continue
             blocking.append(outcome)
         elif outcome.status is GateStatus.EVIDENCE_ABSENT and (
@@ -714,6 +837,7 @@ class GatePhaseReport:
         release_candidate: bool,
         synthetic_smoke: bool = False,
         waived: Collection[str] = (),
+        reduced_build: ReducedBuild | None = None,
     ) -> tuple[GateOutcome, ...]:
         """Outcomes that stop the build at this phase boundary.
 
@@ -726,6 +850,7 @@ class GatePhaseReport:
             release_candidate=release_candidate,
             synthetic_smoke=synthetic_smoke,
             waived=waived,
+            reduced_build=reduced_build,
         )
 
     @property
@@ -1288,6 +1413,7 @@ def assemble_phase_report(
     synthetic_smoke: bool = False,
     conditions: Mapping[str, bool] | None = None,
     waived: Collection[str] = (),
+    reduced_build: ReducedBuild | None = None,
 ) -> GatePhaseReport:
     """Assemble one phase's report from outcomes evaluated at their stages.
 
@@ -1313,9 +1439,10 @@ def assemble_phase_report(
     Whether an outcome blocks depends on the run's posture, so an early block
     needs it: ``release_candidate`` and ``synthetic_smoke`` must be the ones
     the recording :class:`GateBatteryRun` is constructed with, ``waived`` its
-    waived entries, and ``blocked_by`` must be among :func:`blocking_outcomes`
-    under them. :meth:`GateBatteryRun.record_phase` checks the named entry
-    again against the run's own posture.
+    waived entries, ``reduced_build`` its reduction, and ``blocked_by`` must
+    be among :func:`blocking_outcomes` under them.
+    :meth:`GateBatteryRun.record_phase` checks the named entry again against
+    the run's own posture.
 
     Raises:
         TypeError: If ``unreached`` is one string rather than a collection.
@@ -1407,6 +1534,7 @@ def assemble_phase_report(
             release_candidate=release_candidate,
             synthetic_smoke=synthetic_smoke,
             waived=waived,
+            reduced_build=reduced_build,
         ):
             posture = (
                 "synthetic smoke build"
@@ -1416,11 +1544,17 @@ def assemble_phase_report(
                 else "dev build"
             )
             waiver = " and the run waives it" if blocked_by in frozenset(waived) else ""
+            size = (
+                " and declares size_dependent on a reduced build"
+                if reduced_build_record(blocker, reduced_build=reduced_build)
+                is not None
+                else ""
+            )
             raise ValueError(
                 f"entry {blocked_by!r} cannot have blocked phase {phase!r}: it "
                 f"is {blocker.entry.criticality} with status "
-                f"{blocker.status.value!r}{waiver}, which does not block a "
-                f"{posture}."
+                f"{blocker.status.value!r}{waiver}{size}, which does not block "
+                f"a {posture}."
             )
     missing = [
         entry.id
@@ -1601,6 +1735,14 @@ class GateBatteryRun:
             other and then dropped, since it would excuse nothing: the run
             neither applies nor records it. Carried in the report and its
             attestation when any is in force.
+        reduced_build: The run's reduction (:class:`ReducedBuild`) when it
+            holds fewer households than a full build, or ``None``. A reduced
+            run is never a release candidate. On it, a failure its gate
+            measured on an entry declaring ``size_dependent`` is recorded as
+            ``failed`` and does not block; the report names the reduction and
+            gives each such entry the class and reason it declares
+            (:func:`reduced_build_record`). Carried in the report and its
+            attestation only on a reduced run.
     """
 
     def __init__(
@@ -1615,11 +1757,15 @@ class GateBatteryRun:
         synthetic_smoke: bool = False,
         conditions: Mapping[str, bool] | None = None,
         waivers: Mapping[str, Sequence[str]] | None = None,
+        reduced_build: ReducedBuild | None = None,
     ) -> None:
         if not isinstance(release_id, str) or not release_id.strip():
             raise ValueError("release_id must be a non-empty string.")
         if synthetic_smoke and release_candidate:
             raise ValueError("a synthetic smoke build cannot be a release candidate.")
+        if _require_reduced_build(reduced_build) is not None and release_candidate:
+            raise ValueError("a reduced build cannot be a release candidate.")
+        self._reduced_build = reduced_build
         self._synthetic_smoke = bool(synthetic_smoke)
         validate_gate_parameters(gates, registry)
         self._conditions = run_conditions(gates, conditions)
@@ -1683,10 +1829,17 @@ class GateBatteryRun:
 
         return MappingProxyType(self._waivers)
 
+    @property
+    def reduced_build(self) -> ReducedBuild | None:
+        """The run's reduction, or ``None`` for a full-size run."""
+
+        return self._reduced_build
+
     def blocking_outcomes(
         self, outcomes: Iterable[GateOutcome]
     ) -> tuple[GateOutcome, ...]:
-        """:func:`blocking_outcomes` under this run's posture and waivers.
+        """:func:`blocking_outcomes` under this run's posture, waivers and
+        reduction.
 
         What a build that gates stage by stage asks of the outcomes
         :meth:`evaluate_entries` just returned, so it stops exactly where
@@ -1698,6 +1851,7 @@ class GateBatteryRun:
             release_candidate=self._release_candidate,
             synthetic_smoke=self._synthetic_smoke,
             waived=self._waivers,
+            reduced_build=self._reduced_build,
         )
 
     @property
@@ -2036,6 +2190,7 @@ class GateBatteryRun:
                 release_candidate=self._release_candidate,
                 synthetic_smoke=self._synthetic_smoke,
                 waived=self._waivers,
+                reduced_build=self._reduced_build,
             )
             if not blocking:
                 raise ValueError(
@@ -2094,6 +2249,7 @@ class GateBatteryRun:
             release_candidate=self._release_candidate,
             synthetic_smoke=self._synthetic_smoke,
             waived=self._waivers,
+            reduced_build=self._reduced_build,
         )
         if not blocking:
             return False
@@ -2163,10 +2319,26 @@ class GateBatteryRun:
         )
 
     def report_payload(self) -> dict[str, object]:
-        """The full schema-4 report with its attestation (schema 7)."""
+        """The full schema-4 report with its attestation (schema 7).
+
+        A reduced run's report and attestation also carry ``reduced_build``,
+        and each entry the reduction lets through carries its
+        ``reduced_build_record``, which the outcome digest covers. They are
+        added here rather than in :meth:`_run_policy_record`, so a report of
+        a run that is not reduced keeps its exact form.
+        """
 
         outcomes = list(self._outcomes_by_entry())
         gates_payload = {outcome.entry.id: outcome.to_payload() for outcome in outcomes}
+        for outcome in outcomes:
+            record = reduced_build_record(outcome, reduced_build=self._reduced_build)
+            if record is not None:
+                gates_payload[outcome.entry.id]["reduced_build_record"] = record
+        reduction: dict[str, object] = (
+            {"reduced_build": self._reduced_build.to_payload()}
+            if self._reduced_build is not None
+            else {}
+        )
         evidence_sha256 = {
             outcome.entry.id: outcome.evidence_sha256
             for outcome in outcomes
@@ -2212,6 +2384,7 @@ class GateBatteryRun:
             "evidence_sha256": dict(evidence_sha256),
             "gate_outcomes_sha256": _canonical_sha256(gates_payload),
             **self._run_policy_record(),
+            **reduction,
         }
         payload: dict[str, object] = {
             "schema_version": GATE_BATTERY_SCHEMA_VERSION,
@@ -2230,6 +2403,7 @@ class GateBatteryRun:
             "release_evidence": dict(self._release_evidence),
             "evidence_sha256": dict(evidence_sha256),
             **self._run_policy_record(),
+            **reduction,
             "attestation": attestation,
         }
         return payload

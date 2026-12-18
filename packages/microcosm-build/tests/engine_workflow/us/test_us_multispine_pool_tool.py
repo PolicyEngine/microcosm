@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -423,7 +423,13 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # changes.
             # microcosm#2133's export input-mass receipt register joins the
             # package's declared resources, which moves it again.
-            "spec_sha256": 'a107d577122a2732684b7d31f4f47c6f085975b8b79ac0a1496a5dcf198d4ded',
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            # Taking the national gates' thresholds from us/gates.json alone
+            # (microcosm#1585 item 11) moves it again through the seed protocol.
+            "spec_sha256": '88aa99a96fb269556c7ba728892579694f37186119f9ebd0003204531e3c32e8',
         },
     }
 

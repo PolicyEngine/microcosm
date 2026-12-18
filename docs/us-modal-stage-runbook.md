@@ -566,13 +566,11 @@ lists, which do not include these two.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
   2.6 · 2) sizes the post-export scoring pool within it, and (tracker task
   2.6 · 5) the target compilation pool and the input runs' pools, each when
-  it starts. The ACS local-area release's materialize pool and its SSI and
-  Medicaid take-up runs are sized within it by their own formulas
-  (`plan_local_materialize_workers`, `plan_local_take_up_workers`).
+  it starts, and (tracker task 3.1 · 2) the ACS local-area release's
+  materialize chunks and its SSI, Medicaid and SNAP take-up runs, each when
+  it starts.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner, the local-area materialize pool's formula and the
-  local-area SSI and Medicaid take-up runs' formula plan for (N − 1 workers at
-  most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  pooled-stage planner plans for (N − 1 workers at most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
   `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
   N). The thread count becomes
@@ -685,8 +683,8 @@ or more memory than its request would be billed for them. In the measured
 runs the engine pass in materialize ran its household chunks one at a time in
 one process (CPU seconds roughly equal wall seconds). It now runs them in a
 pool of worker processes (`MICROCOSM_LOCAL_MATERIALIZE_WORKERS`; "Chunks in
-the worker pool" in `docs/us-acs-local-soi-target-surface.md`), 3 workers on
-the heavy class by default, so the materialize row's figures predate it. The
+the worker pool" in `docs/us-acs-local-soi-target-surface.md`), at most 3
+workers on the heavy class's 4 CPUs by default, so the materialize row's figures predate it. The
 table leaves out volume storage and
 image builds. The base class is sized in "Route A's base stage" below;
 the acs-staging class is sized in "ACS multispine staging".
@@ -2087,8 +2085,9 @@ contents.
 
 - **The donor's SNAP take-up file.** `us-acs-local-release`'s materialize
   requires `--donor-snap-take-up`, the donor release's
-  `us_snap_state_take_up.json`, whose liquid-asset factors the ACS rows'
-  SNAP take-up reads (microcosm#1712). The plan neither stages that file
+  `us_snap_state_take_up.json`, whose fill factors (by liquid assets, or for
+  a joint donor by income relative to poverty and liquid assets) the ACS
+  rows' SNAP take-up reads (microcosm#1712). The plan neither stages that file
   nor passes the flag, so materialize, and `all`, stop on Modal at that
   check. They run locally.
 - **The graph-native line (#893).** The DAG executor lives on #893's branch,

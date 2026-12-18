@@ -93,6 +93,8 @@ def _model(worker_bytes: int | None = None, sample_fraction: float = 1.0):
                 "run_kind": "release",
                 "stage": "pooled_target_compilation",
                 "sample_fraction": sample_fraction,
+                "survey_years": None,
+                "household_copies": None,
                 "batch_band": band,
                 "pooled": True,
                 "unmeasured": None if measured else "No pooled build has reported.",
@@ -115,6 +117,7 @@ def _model(worker_bytes: int | None = None, sample_fraction: float = 1.0):
                         "tree_peak": None,
                         "main_process_peak": None,
                         "worker_peak": peak,
+                        "one_worker_peak": None,
                         "cpu_seconds": None,
                         "wall_seconds": None,
                     }

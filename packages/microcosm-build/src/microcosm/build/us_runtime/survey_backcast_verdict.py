@@ -7,7 +7,8 @@ returns a status and its reasons. Nothing in the build or the backcast
 harness imports it.
 """
 
-from math import fsum, isfinite
+from collections.abc import Iterable, Mapping
+from math import fsum, isfinite, nan
 
 PAIR = (2018, 2023)
 CONTROL = "uniform_per_capita"
@@ -23,7 +24,9 @@ def _finite(value):
         return False
 
 
-def verdict(rows, standard_errors):
+def verdict(
+    rows: Iterable[Mapping[str, object]], standard_errors: Mapping[tuple, object]
+) -> tuple[str, tuple[str, ...]]:
     """Return (status, reasons). SE keys are (*PAIR, quantity, metric) and (*PAIR, "gain")."""
     required = {(m, *r): [] for m in (CONTROL, CANDIDATE) for r in ROWS}
     for row in rows:
@@ -51,37 +54,38 @@ def verdict(rows, standard_errors):
         else:
             errors[key] = float(value)
 
-    # The deciding pair's standard errors, keyed by the rest of the key.
-    pair_errors = {}
-    for full_key, se in standard_errors.items():
-        if isinstance(full_key, tuple) and full_key[:2] == PAIR:
-            pair_errors[full_key[2:]] = se
-    for key in (*ROWS, ("gain",)):
-        se = pair_errors.get(key)
+    thresholds = {}
+    for key, multiple in {**dict.fromkeys(ROWS, 2.75), ("gain",): 3.081}.items():
+        se = standard_errors.get((*PAIR, *key))
         if not _finite(se) or se <= 0:
             problems.append(f"Missing or invalid standard error for {' '.join(key)}.")
-    if problems:
-        return "incomplete", tuple(problems)
+            continue
+        thresholds[key] = multiple * se
+        if not isfinite(thresholds[key]):
+            problems.append(f"Threshold for {' '.join(key)} is not finite.")
 
     def split(method, quantity):
         return (
             errors[method, quantity, "count"] - errors[method, quantity, "average"]
         ) / 2
 
-    try:
-        limits = {r: 2.75 * pair_errors[r] for r in ROWS}
-        cutoff = 3.081 * pair_errors[("gain",)]
+    if len(errors) == len(required):
         pairs = [(split(CONTROL, q), split(CANDIDATE, q)) for q in TYPES]
-        gain = fsum((u - s) * (u + s) for u, s in pairs) / 4
-        if not all(map(isfinite, (gain, cutoff, *limits.values()))):
-            raise ArithmeticError
-    except (ArithmeticError, ValueError):
-        return "incomplete", ("Cannot compute finite gain and thresholds.",)
+        try:
+            gain = fsum((u - s) * (u + s) for u, s in pairs) / 4
+        except (OverflowError, ValueError):
+            gain = nan
+        # The errors are finite, so only overflow gets here.
+        if not isfinite(gain):
+            problems.append("Gain overflows.")
+    if problems:
+        return "incomplete", tuple(problems)
 
-    misses = [" ".join(r) for r in ROWS if abs(errors[CONTROL, *r]) > limits[r]]
+    misses = [" ".join(r) for r in ROWS if abs(errors[CONTROL, *r]) > thresholds[r]]
     if not misses:
         return "no_control_miss", ("No absolute control error exceeds its threshold.",)
     reason = f"Control misses {', '.join(misses)}."
+    cutoff = thresholds[("gain",)]
     if gain > cutoff:
         return "pass", (reason, f"Gain {gain} exceeds {cutoff}.")
     return "fail", (reason, f"Gain {gain} does not exceed {cutoff}.")

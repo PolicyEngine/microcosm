@@ -369,17 +369,20 @@ def test_the_post_write_check_reports_a_file_it_cannot_grade(
 
 
 def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
-    """The wiring in ``_main``, by AST structure: the gate runs once, and its
-    failures join ``terminal_gate_failures`` unconditionally (statements of
-    ``_main``'s own body, under no ``if``, loop or ``try``), before the
-    batched raise's ``if terminal_gate_failures:`` block. The H5 write comes
-    after that block; the post-write check and its ``raise RuntimeError``
-    (on a green build; a failed build records the failure with its release
-    gate failures) come right after the write and before the build record,
-    the only way into certification, where the post-export scorer opens
-    (microcosm#1585 item 11, PR 4a). The behaviour of both aborts is
-    pinned through
-    ``_main`` itself by the ``stored_input_*`` modes of
+    """The wiring in ``_main``, by AST structure: the gate's battery entry
+    (``us_national_stored_inputs``) is evaluated once, and the failures the
+    battery's rule blocks on join ``terminal_gate_failures`` unconditionally
+    (statements of ``_main``'s own body, under no ``if``, loop or ``try``),
+    before the batched raise's ``if terminal_gate_failures:`` block. The H5
+    write comes after that block; the written file's entry
+    (``us_national_stored_inputs_written``) and its failure lines (on a green
+    build; a failed build records the failure with its release gate failures)
+    come right after the write and before the build record, the only way into
+    certification, where the post-export scorer opens (microcosm#1585 item
+    11, PR 4a). The battery's bindings call ``_stored_input_gate_failures``
+    and ``_written_stored_input_verdict_mismatch`` for the two entries (PR
+    3d). The behaviour of both aborts is pinned through ``_main`` itself by
+    the ``stored_input_*`` modes of
     ``test_main_writes_diagnostics_before_post_calibration_gate_failure``."""
 
     source = Path(builder.__file__).read_text()
@@ -409,29 +412,60 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     def assigned_from(node, name):
         return isinstance(node, ast.Assign) and calls(node.value, name)
 
-    def site_call(value, name):
-        # A check may run inside its gate battery shadow site (microcosm#1585
-        # item 11): `shadow_value` evaluates the lambda it is given at once
-        # and returns its value, so the check still runs once, here.
-        if isinstance(value, ast.Call) and ast.unparse(value.func) == "shadow_value":
-            thunk = value.args[1]
-            assert isinstance(thunk, ast.Lambda) and not thunk.args.args
-            value = thunk.body
-        assert isinstance(value, ast.Call) and ast.unparse(value.func) == name
-        return value
+    def entry_site(node, entry_id):
+        # ``<name> = _national_batched_gate("<entry>", EvidenceContext(...), ...)``
+        return (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and ast.unparse(node.value.func) == "_national_batched_gate"
+            and isinstance(node.value.args[0], ast.Constant)
+            and node.value.args[0].value == entry_id
+        )
+
+    def artifacts(site):
+        context = body[site].value.args[1]
+        assert ast.unparse(context.func) == "EvidenceContext"
+        keywords = {keyword.arg: keyword.value for keyword in context.keywords}
+        mapping = keywords.pop("artifacts")
+        return keywords, {
+            ast.unparse(key): ast.unparse(value)
+            for key, value in zip(mapping.keys, mapping.values, strict=True)
+        }
 
     gate = position(
-        lambda node: assigned_from(node, "_stored_input_gate_failures"),
-        "stored-input gate assignment",
+        lambda node: entry_site(node, "us_national_stored_inputs"),
+        "stored-input gate site",
     )
-    (target,) = body[gate].targets
-    assert isinstance(target, ast.Tuple)
-    failures_name = target.elts[0].id
-    details_name = target.elts[1].id
-    gate_call = site_call(body[gate].value, "_stored_input_gate_failures")
-    assert {kw.arg: ast.unparse(kw.value) for kw in gate_call.keywords} == {
-        "stage": "US_FISCAL_STORED_INPUTS_STAGE"
+    (verdict_target,) = body[gate].targets
+    verdict_name = verdict_target.id
+    frame, gate_artifacts = artifacts(gate)
+    assert {key: ast.unparse(value) for key, value in frame.items()} == {
+        "frame": "export_frame"
     }
+    assert gate_artifacts["'stored_inputs_stage'"] == "US_FISCAL_STORED_INPUTS_STAGE"
+    value_name = gate_artifacts["GATE_RETURN_VALUE"]
+    gate_keywords = {kw.arg: ast.unparse(kw.value) for kw in body[gate].value.keywords}
+    assert gate_keywords["degraded"] == "False"
+
+    details = position(
+        lambda node: (
+            isinstance(node, ast.Assign)
+            and ast.unparse(node.value) == f"{value_name}.value[1]"
+        ),
+        "the gate's details",
+    )
+    (details_target,) = body[details].targets
+    details_name = details_target.id
+    failures = position(
+        lambda node: (
+            isinstance(node, ast.Assign)
+            and ast.unparse(node.value)
+            == f"list({verdict_name}.verdict.failures) if {verdict_name}.blocks else []"
+        ),
+        "the gate's failures the battery blocks on",
+    )
+    (failures_target,) = body[failures].targets
+    failures_name = failures_target.id
 
     joined = position(
         lambda node: (
@@ -460,21 +494,21 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
         "H5 write",
     )
     premise = position(
-        lambda node: assigned_from(node, "_written_stored_input_verdict_mismatch"),
+        lambda node: entry_site(node, "us_national_stored_inputs_written"),
         "post-write check",
     )
-    (premise_name,) = (target.id for target in body[premise].targets)
-    check_call = site_call(
-        body[premise].value, "_written_stored_input_verdict_mismatch"
-    )
-    assert [ast.unparse(arg) for arg in check_call.args] == [
-        "dataset_path",
-        details_name,
-    ]
+    (premise_target,) = body[premise].targets
+    premise_name = premise_target.id
+    no_frame, premise_artifacts = artifacts(premise)
+    assert not no_frame
+    assert premise_artifacts == {
+        "'dataset_path'": "dataset_path",
+        "'pre_export_stored_inputs'": details_name,
+    }
     abort = position(
         lambda node: (
             isinstance(node, ast.If)
-            and ast.unparse(node.test) == f"{premise_name} is not None"
+            and ast.unparse(node.test) == f"{premise_name}.blocks"
         ),
         "post-write abort",
     )
@@ -484,8 +518,8 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     # of #1672). It is listed apart as well, since no tier certifies it.
     assert not body[abort].orelse
     assert [ast.unparse(statement) for statement in body[abort].body] == [
-        f"artifact_integrity_failures.append({premise_name})",
-        f"terminal_gate_failures.append({premise_name})",
+        f"artifact_integrity_failures.extend({premise_name}.verdict.failures)",
+        f"terminal_gate_failures.extend({premise_name}.verdict.failures)",
     ]
     scorer = position(
         lambda node: assigned_from(node, "_write_us_build_record"),
@@ -499,9 +533,13 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     )
     assert calls(certify, "_open_post_export_scorer")
 
-    assert gate < joined < batched < write < premise < abort < scorer
+    assert gate < details < failures < joined < batched
+    assert batched < write < premise < abort < scorer
     assert premise == write + 1 and abort == premise + 1
-    assert sum(calls(node, "_stored_input_gate_failures") for node in body) == 1
+    for entry_id in ("us_national_stored_inputs", "us_national_stored_inputs_written"):
+        assert sum(entry_site(node, entry_id) for node in ast.walk(main)) == 1
+    assert not calls(main, "_stored_input_gate_failures")
+    assert not calls(main, "_written_stored_input_verdict_mismatch")
 
     # microcosm#1034: the verdict is written as gate evidence by one
     # unconditional statement right after the stale-evidence clear (so the
