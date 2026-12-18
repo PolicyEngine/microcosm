@@ -516,10 +516,18 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
     # Any byte edit to a module the protocol attests moves this digest: last,
-    # microcosm#2040's regularised sign gate in microcosm.fit.qrf.
+    # microcosm#2040's gate probability in microcosm.fit.qrf and the SNAP
+    # state stage's supplied anchor, draw keys and rates for units outside
+    # the domain (microcosm#1712 part B).
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
+    # shared classifier's settings in microcosm.fit.categorical, moves it
+    # again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '0cf391fc5ee4299ed020929d510632f9a4c127e5aa6c604bbae5ed3c765bf176'
+        == 'ab45cff792e230709aa9130d6f5af864ec253863514d0fde10274baeb5b6e9d1'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

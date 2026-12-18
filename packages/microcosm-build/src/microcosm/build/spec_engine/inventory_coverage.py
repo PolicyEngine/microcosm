@@ -497,12 +497,16 @@ EXPECTED_HASHES = {
     # attested bytes; without them no draw changes.
     # microcosm#776 moves both again: the immigration stage's arrival-year
     # draw joins the protocol as the immigration_arrival_year_draw site.
+    # Taking the national gates' thresholds from us/gates.json alone, once the
+    # battery decided (microcosm#1585 item 11), moves both again: eight
+    # attested modules' bytes change; no draw does.
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf (the shared
     # classifier's settings, boosting stopped on held-out rows, a leaf minimum
-    # that falls on small donors) moves both again. The gate's probabilities
-    # change, so every gated QRF draw can change.
-    "seed_map": 'de0114cd6196f6364e12b939cb381d1ee96baab1ec5bc91873b48bd88b7c6d23',
-    "seed_protocol": 'e328d54f74e5b8ab7fb1e6b69ca0d092033c4b359208e75a8821256dac9cf232',
+    # that falls on small donors), with microcosm.fit.categorical, whose
+    # settings it takes, now attested too, moves both again. The gate's
+    # probabilities change, so every gated QRF draw can change.
+    "seed_map": '1ff5e770b51b32b5aec1c5e9206e6f9d0c865adc0bba15d5aa969e19827c1d3b',
+    "seed_protocol": 'dbe02314ff6124b6057c1ab7970c244ffb9e7d4e10c4e4135eed9dfb38d9a473',
     "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

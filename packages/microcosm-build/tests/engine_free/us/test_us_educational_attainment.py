@@ -22,12 +22,19 @@ from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.units import US_SCHEMA
+from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
 )
 from test_support.microcosm_build.us_stored_input_register import (
     _load_builder_module,
+)
+
+# The battery calls the gate at the thresholds us/gates.json declares.
+_attainment_gate = at_declared_thresholds(
+    ea.us_cps_educational_attainment_signal_gate,
+    "us_national_cps_educational_attainment",
 )
 
 # ---------------------------------------------------------------------------
@@ -383,7 +390,7 @@ def test_the_stage_appends_both_columns_and_passes_its_gate(tmp_path):
         ea.HIGH_SCHOOL_GRADUATE,
     ]
     assert record["columns_added"] == ["A_HGA", ea.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN]
-    gate = ea.us_cps_educational_attainment_signal_gate(staged)
+    gate = _attainment_gate(staged)
     assert gate.passed, gate.failures
     assert gate.details["bachelors_or_higher_share_25_plus"] == pytest.approx(0.4)
     assert gate.details["less_than_high_school_share_25_plus"] == pytest.approx(0.1)
@@ -409,7 +416,7 @@ def test_the_gate_refuses_an_implausible_mix(tmp_path):
     staged, _ = ea.with_us_cps_educational_attainment(
         _frame(person.drop(columns="A_HGA")), sources=sources
     )
-    gate = ea.us_cps_educational_attainment_signal_gate(staged)
+    gate = _attainment_gate(staged)
     assert not gate.passed
     assert any("bachelors_or_higher" in failure for failure in gate.failures)
 
