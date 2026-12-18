@@ -736,6 +736,15 @@ CHECK_RESULTS_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
         validators=("PartResultV1.stop_names_a_failed_decision",),
     ),
     JsonSchemaGap(
+        key="release-candidate-outcomes",
+        rule=(
+            "On a release candidate, every release_blocking outcome that failed "
+            "or whose evidence is absent has blocking true, unless it is waived "
+            "or its stage is unreached."
+        ),
+        validators=("PartResultV1.release_candidate_outcomes_block",),
+    ),
+    JsonSchemaGap(
         key="release-candidate-run",
         rule=(
             "A release candidate's run is neither a synthetic smoke build nor a "
