@@ -40,6 +40,7 @@ from test_support.microcosm_build.uk_company_cars import (
     synthetic_company_car_statistics_payload,
     synthetic_was_company_car_tab,
 )
+from test_support.microcosm_build.uk_donor_aging import step_engine_indices
 
 CAP = 5_000.0
 
@@ -56,9 +57,13 @@ def spec():
 
 @pytest.fixture(scope="module")
 def donor(spec):
-    return stage.clean_was_company_car_donor(
-        synthetic_was_company_car_tab(), columns=spec.columns
-    ).grown(1.2)
+    return stage.age_company_car_donor(
+        stage.clean_was_company_car_donor(
+            synthetic_was_company_car_tab(), columns=spec.columns
+        ),
+        company_cars_stage_spec(),
+        indices=step_engine_indices(1.2),
+    )
 
 
 def _replaced(kind: str, **changes):
@@ -152,7 +157,16 @@ def test_the_donor_keeps_company_cars_with_a_price_only(spec) -> None:
     assert donor.price.tolist() == [45_000.0]
     assert donor.is_electric.tolist() == [True]
     assert donor.weight.tolist() == [100.0]
-    assert donor.grown(1.5).price.tolist() == [67_500.0]
+    aged = stage.age_company_car_donor(
+        donor, company_cars_stage_spec(), indices=step_engine_indices(1.5)
+    )
+    assert aged.price.tolist() == [67_500.0]
+    assert aged.is_electric.tolist() == [True]
+    assert aged.receipt["donor_aging"]["plan"] == "uk:company_cars"
+    # One car: the receipt withholds its level.
+    (group,) = aged.receipt["donor_aging"]["groups"]
+    assert group["legs"][0]["donor_level_before"] is None
+    assert donor.price.tolist() == [45_000.0]
     with pytest.raises(stage.CompanyCarsError, match="lacks"):
         stage.clean_was_company_car_donor(
             person.drop(columns="LISTPR3R8"), columns=spec.columns
@@ -657,7 +671,7 @@ def _transform(statistics):
         engine=_UKEngine(),
         donor_person=synthetic_was_company_car_tab(),
         statistics=statistics,
-        price_growth=1.2,
+        aging_indices=step_engine_indices(1.2),
         contribution_cap=CAP,
         benefits=_benefits,
     )
