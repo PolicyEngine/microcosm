@@ -176,13 +176,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "8bdfc6da3d8693892d0c3f5210d2a6dfc166069d495c219b7dd9a338c400bb30"
+    "c77b577ca7e782d44c3f9670ff27e367ff9e91b1ef0e1fc8577992716d935963"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "2496dbd2379032f54a70fc7faf22fc78a2e1376a023e233ddb06cb1a6adf6b37"
+    "5b798094b2d7e9175df19dddadaab765fb590e7af071d58e3b04023dc4ba313b"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "da865c99d77c3eef36df6ff71e0cef1360d4a7f697aa31e1b7e922348694b852"
+    "a1a110c0dc28c50461c44c75ddf887ca504244ae7ec125e9079b16874f018dd3"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -355,9 +355,9 @@ UK_GATE_BATTERY_ENTRIES = {
         "assembled",
         None,
     ),
-    "uk_stage_frs_household_draws_take_up_signal": (
+    "uk_stage_property_purchases_take_up_signal": (
         "stage_health",
-        "assembled",
+        "transferred",
         None,
     ),
     "uk_stage_childcare_copy_take_up_signal": (
@@ -1379,7 +1379,7 @@ def _gate_battery_payload(
         "uk_council_tax_reduction_within_bill": "council_tax_localise",
         "uk_stage_frs_take_up_signal": "frs_take_up",
         "uk_stage_frs_person_draws_take_up_signal": "frs_person_draws",
-        "uk_stage_frs_household_draws_take_up_signal": "frs_household_draws",
+        "uk_stage_property_purchases_take_up_signal": "property_purchases",
         "uk_stage_childcare_copy_take_up_signal": "childcare_copy_take_up",
         "uk_stage_age_tail_targets": "age_tail",
         "uk_stage_frs_relationships_composition": "frs_relationships",
