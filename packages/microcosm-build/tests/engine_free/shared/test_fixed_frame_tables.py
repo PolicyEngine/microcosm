@@ -562,6 +562,27 @@ def test_unloaded_columns_raise_instead_of_reading_as_absent() -> None:
     assert table.get("weeks_worked").tolist() == [1.0, 2.0]
 
 
+def test_a_row_selection_refuses_an_unloaded_column() -> None:
+    """``selected_rows`` tests each name with ``in``, so a step that names a
+    stored column the release tool didn't load fails instead of leaving it
+    out; a column the file never stored is left out."""
+
+    from microcosm.build.fixed_frame_tables import with_unloaded_columns
+    from microcosm.frame.table_rows import selected_rows
+
+    table = with_unloaded_columns(
+        pd.DataFrame({"age": [30, 40], "income": [1.0, 2.0]}),
+        frozenset({"weeks_worked"}),
+    )
+    rows = np.asarray([True, False])
+
+    assert selected_rows(table, rows, ["age", "never_stored"]).to_dict("list") == {
+        "age": [30]
+    }
+    with pytest.raises(KeyError, match="weeks_worked"):
+        selected_rows(table, rows, ["age", "weeks_worked"])
+
+
 # --- Writer ------------------------------------------------------
 
 

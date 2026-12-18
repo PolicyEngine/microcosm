@@ -130,13 +130,13 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        '87bc82558a1fff08f7bc13c0e1d5ecd8adb3a23425c315e7b920ee4d003a15eb'
+        '37aa9e92003c3f5ba12fe34cd05628296bc5f45da53762462fbe3c36f40e2528'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "eb9e00354e878ce3d22f405f85a55be374642562543dc0197ea8e168b9085a15"
+        "63c7d8e52739bbe46df89121e72eee0be25761d8d3c7ab54d4c3db8b0280cc13"
     ),
 }
 
@@ -167,6 +167,8 @@ LEGACY_RESOURCE_PATHS = (
     "local_target_construction.json",
     "obbba_reforms.json",
     "puf_aggregate_record_disaggregation.json",
+    # The PUF donor's declared aging to the build year (microcosm#1248).
+    "puf_donor_aging.json",
     "release_input_coverage_manifest.json",
     "soca_capital_gain_distribution_shares.json",
     "soi_baseline_levels.json",

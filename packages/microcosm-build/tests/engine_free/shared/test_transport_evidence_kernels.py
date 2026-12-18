@@ -238,6 +238,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#2139: us_runtime.acs_inputs selects rows of a pooled
+        # table's named columns with this module's selected_rows.
+        "microcosm.frame.table_rows",
         # microcosm#1888: the us_runtime package imports the infant-support
         # release signal.
         "microcosm.build.us_runtime.infant_support",
@@ -290,6 +293,15 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # bounded raking for static aging, so a binding that imports the
         # package reaches it.
         "microcosm.calibrate.raking",
+        # microcosm#453: the us_runtime package imports the child-disability
+        # stage and its SIPP donor module.
+        "microcosm.build.us_runtime.child_disability",
+        "microcosm.build.us_runtime.child_disability_donor",
+        # microcosm#1248: us_runtime.puf_support imports the shared donor
+        # aging kernel, and us_runtime.puf_donor_io the PUF donor's declared
+        # aging, which imports the kernel too.
+        "microcosm.build.donor_aging",
+        "microcosm.build.us_runtime.puf_donor_aging",
         # microcosm#2158: us_runtime.worker_identity reads the QRF thread
         # counts from the shared module the resource plan reads them from.
         "microcosm.build.qrf_thread_controls",

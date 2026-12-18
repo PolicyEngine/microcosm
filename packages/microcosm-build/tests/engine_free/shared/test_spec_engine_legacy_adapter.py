@@ -143,7 +143,7 @@ def test_compiler_adapter_binds_pool_bedroom_semantics(
     legacy_payload: dict[str, object],
 ) -> None:
     identity = legacy_payload["stacked_checkpoint_static_components"]
-    assert identity["materializer_version"] == 14
+    assert identity["materializer_version"] == 15
     assert_legacy_payload_equal(
         acs_bedroom_contract_identity(), identity["pool_code"]["acs_bedroom_contract"]
     )
@@ -219,5 +219,5 @@ def test_adapter_preserves_generation_zero_identity_components(
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
     )
     assert legacy_payload["take_up_contract_identity"]["resource_sha256"] == (
-        "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab"
+        "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94"
     )

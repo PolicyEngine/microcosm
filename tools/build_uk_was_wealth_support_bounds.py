@@ -1,4 +1,12 @@
-"""Build disclosure-safe WAS wealth support bounds from a donor-like CSV."""
+"""Build disclosure-safe WAS wealth support bounds from a donor-like CSV.
+
+The bounds describe the cleaned round-8 donor at its own levels, before the
+stage's declared donor aging. The ``uk_support`` gate scales each bound by its
+column's factor in the ``was_wealth`` plan of ``uk/donor_aging.json``, resolved
+on the installed engine; a column that follows parts on two indices takes the
+range of their factors, so the bound stays outward. The file therefore needs
+no engine to build, and an index change moves the bounds with the draws.
+"""
 
 from __future__ import annotations
 
