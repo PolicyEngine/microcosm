@@ -396,10 +396,12 @@ _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
     "populace_us_stacked_pool_checkpoint_identity"
 )
 # Version 15 ages the PUF donor from the pinned feed and pins the PUF arm's
-# level per carrier to the aged donor's (microcosm#1248).
-# Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw,
-# alongside native ACS humanitarian eligibility, pooled immigration control
-# scaling, reconciliation and the final composition gate.
+# level per carrier to the aged donor's (microcosm#1248). Native ACS
+# humanitarian eligibility, pooled immigration control scaling,
+# reconciliation and the final composition gate (microcosm#767) take no
+# version of their own: they move the late-producer schedule and the stacked
+# authority receipt that this identity binds.
+# Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw.
 # Version 13 binds the portable authenticated primary-QRF worker identity.
 # Version 12 binds the post-assembly household geography assignment authority,
 # target vintage, algorithm, operator order, and seed.  Earlier checkpoints

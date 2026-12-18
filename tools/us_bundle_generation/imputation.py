@@ -2199,8 +2199,9 @@ def _assert_invariants(
     # compiled outputs (microcosm#776).
     # The federal pension share adds one optional allocation input, one
     # authored primary output, one compiled output, one retirement input
-    # and one optional-absence receipt (microcosm#2173).
-    expected_graph_counts = (2769, 94, 231, 36, 0, 216)
+    # and one optional-absence receipt (microcosm#2173). The humanitarian
+    # immigration statuses add six producer inputs (microcosm#767).
+    expected_graph_counts = (2775, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "
