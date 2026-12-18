@@ -501,8 +501,8 @@ EXPECTED_HASHES = {
     # classifier's settings, boosting stopped on held-out rows, a leaf minimum
     # that falls on small donors) moves both again. The gate's probabilities
     # change, so every gated QRF draw can change.
-    "seed_map": 'e8bbe89e2091b1a2b26912239f04baf7fc3999a35b9349e11d1f947db08cbdce',
-    "seed_protocol": '8e40f490621875a3dd5d2ab1d3d75dbedc310b691411711c9b07b313a26663dc',
+    "seed_map": 'e0e732926a62afddc615f2de0e03dd7ce5cedbf30e5800b7a3c19c329a0b1e7a',
+    "seed_protocol": '9137a472763f00bd72cf77a521d8a94e9c1956a5733b53e255c9780bc443f2f9',
     "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

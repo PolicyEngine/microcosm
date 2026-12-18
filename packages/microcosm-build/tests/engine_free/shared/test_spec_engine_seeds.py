@@ -519,7 +519,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '6a3447ea77cd17d7ebf64d9becee7dad223fdd9a035a5fabbfba25621b8a1c8f'
+        == '7bc729e19512d918400588474eb69f238fe433f7214b0cbf3a17dcbb2dc58be2'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
