@@ -197,6 +197,9 @@ chaining:
   - family: early/asec_survey_to_acs/person/puf_tax_itemization
     after_target: taxable_ira_distributions
     reason: Declared eight-target QRF memory boundary matching the constants-era ACS transfer maximum.
+  - family: early/asec_survey_to_acs/person/puf_tax_itemization
+    after_target: miscellaneous_income
+    reason: Declared eight-target QRF memory boundary matching the constants-era ACS transfer maximum.
   - family: late/person/puf_tax_itemization__batch_1
     after_target: home_mortgage_interest
     reason: Declared production memory boundary preserving the canonical five-batch late PUF itemization
@@ -724,6 +727,17 @@ families:
       execution_scope: cps_source
       stage: prepare_multispine_source_inputs_for_clone
   - name: miscellaneous_income
+    entity: person
+    value_kind: amount
+    dtype: float
+    period: year
+    requires_concepts: []
+    producer_binding:
+      operator: derive_us_cps_carried_inputs
+      order_index: 0
+      execution_scope: cps_source
+      stage: prepare_multispine_source_inputs_for_clone
+  - name: taxable_federal_pension_income
     entity: person
     value_kind: amount
     dtype: float
@@ -3853,6 +3867,16 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:primary_puf_qrf:person_output_allocation_basis:tax_exempt_interest_income
     - alternatives:
+      - - column: taxable_federal_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:person_output_allocation_basis:taxable_federal_pension_income'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:person_output_allocation_basis:taxable_federal_pension_income
+    - alternatives:
       - - column: taxable_interest_income
           entity: person
           value_kind: finite_numeric
@@ -4449,6 +4473,11 @@ producer_graph:
       validation_only: false
     - column: person_tax_unit_id
       coverage_scope: whole_pool
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: taxable_federal_pension_income
+      coverage_scope: puf_clone
       entity: person
       temporary: false
       validation_only: false

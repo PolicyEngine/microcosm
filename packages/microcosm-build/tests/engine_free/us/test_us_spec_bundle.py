@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
+        == '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == 'abdb746c02c595fecb376b785a9c2c96851111c85de292ce6ad66d40b4943d98'
+        == 'd89291b74d17fde42740a633ec88e187238a3c3c042463548acb83bdabd6d49d'
     )
 
     assert len(take_up["programs"]) == 24
