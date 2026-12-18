@@ -311,6 +311,7 @@ def _install_stand_ins(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        "_require_local_pensions",
         "_require_local_hours",
         "_require_acs_self_employment_identity",
     ):

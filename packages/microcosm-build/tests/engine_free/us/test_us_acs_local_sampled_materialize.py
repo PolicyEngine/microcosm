@@ -440,6 +440,7 @@ def _run_materialize(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        "_require_local_pensions",
         "_require_staging_engine",
     ):
         monkeypatch.setattr(module, check, lambda *_a: None)

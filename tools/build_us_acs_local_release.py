@@ -5719,6 +5719,7 @@ def do_materialize(args) -> None:
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -5750,6 +5751,9 @@ def do_materialize(args) -> None:
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
     )
+    # Even on a sampled rung every stored column is present here. Check the
+    # actual person schema before the first engine pass.
+    _require_local_pensions(staging_summary, frame.table("person").columns)
     gc.collect()
     log(
         f"loaded staging frame households={frame.n('household')} "
@@ -6870,6 +6874,7 @@ def do_calibrate(args) -> None:
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -8017,6 +8022,7 @@ def _write_calibrated_artifact(
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
@@ -8026,6 +8032,7 @@ def _write_calibrated_artifact(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
     try:
+        _require_local_pensions(staging_summary, staging.columns("person"))
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
             entity: list(frame.table(entity).columns) for entity in frame.entities
@@ -11363,6 +11370,42 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
             "builder."
         )
     return receipt
+
+
+def _require_local_pensions(
+    staging_summary: dict, person_columns: Sequence[str] | None = None
+) -> None:
+    """Check the shared pension transfer before loading, then the stored schema."""
+
+    coverage = staging_summary.get("transfer_coverage")
+    registered = (
+        coverage.get("registered_inputs") if isinstance(coverage, dict) else None
+    )
+    orchestration = staging_summary.get("orchestration")
+    provenance = (
+        orchestration.get("provenance") if isinstance(orchestration, dict) else None
+    )
+    inputs = provenance.get("imputed_inputs") if isinstance(provenance, dict) else None
+    transferred = {
+        entry["column"]
+        for entry in (inputs if isinstance(inputs, list) else ())
+        if isinstance(entry, dict)
+        and entry.get("entity") == "person"
+        and isinstance(entry.get("column"), str)
+        and entry.get("unmodeled_recipient_rows") == 0
+    }
+    for column in ("taxable_public_pension_income", "taxable_federal_pension_income"):
+        if (
+            not isinstance(registered, list)
+            or column not in registered
+            or column not in transferred
+            or (person_columns is not None and column not in person_columns)
+        ):
+            raise SystemExit(
+                f"ACS staging requires {column} in the person table and its "
+                "transfer receipt. Rebuild staging with "
+                "tools/build_us_acs_multispine_base.py."
+            )
 
 
 def _require_local_ssi_disability(staging_summary: dict) -> dict:

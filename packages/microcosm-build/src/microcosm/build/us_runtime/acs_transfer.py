@@ -34,7 +34,10 @@ from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtype
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
 )
-from microcosm.build.us_runtime.pension_source import validate_federal_pension
+from microcosm.build.us_runtime.pension_source import (
+    ASEC_PENSION_CODE_COLUMNS,
+    validate_federal_pension,
+)
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_LEAVES,
@@ -91,6 +94,7 @@ __all__ = [
     "derive_acs_schedule_d_capital_gain_distributions",
     "keep_measured_self_employment_totals",
     "keep_semp_covered_partnership_income",
+    "normalize_acs_pension_donor",
     "reconcile_acs_adult_care",
     "required_acs_transfer_inputs",
     "resolve_acs_donor_channel",
@@ -532,6 +536,17 @@ def acs_transfer_execution_contract_identity(
             },
         },
     }
+    if _FEDERAL_PENSION in requested_targets:
+        policies = payload["structural_target_policies"]
+        assert isinstance(policies, dict)
+        policies[_FEDERAL_PENSION] = {
+            "parent": _PUBLIC_PENSION,
+            "encoding": "federal_dollars_divided_by_public_dollars",
+            "donor_filter": "observed_pair_with_positive_public_dollars",
+            "zero_public_recipient": "zero_without_draw",
+            "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
+            "invalid_pairs": "refuse",
+        }
     if extensions:
         # Opt-in only: an empty extension list must not change the payload.
         payload["person_predictor_extensions"] = [
@@ -1774,6 +1789,21 @@ def _finalize_pregnancy_structural_receipt(
     }
 
 
+def normalize_acs_pension_donor(donor: Frame) -> Frame:
+    """Supply the synthetic subset only on frames without ASEC source codes."""
+
+    person = donor.table("person")
+    if _PUBLIC_PENSION not in person or _FEDERAL_PENSION in person:
+        return donor
+    if any(column in person for column in ASEC_PENSION_CODE_COLUMNS):
+        raise ValueError(
+            f"ACS donor carries pension source codes but lacks {_FEDERAL_PENSION}. "
+            "Rebuild the donor with the federal pension subset."
+        )
+    federal = np.where(person[_PUBLIC_PENSION].isna(), np.nan, 0.0)
+    return donor.with_columns("person", taxable_federal_pension_income=federal)
+
+
 @fragmentation_warnings_silenced()
 def transfer_acs_inputs(
     recipient: Frame,
@@ -1876,14 +1906,9 @@ def transfer_acs_inputs(
     # Narrow transfer plans can request just the public parent. Keep the
     # companion in the same family, including its local predictor extensions.
     requested_names = {name for _, _, names in requested for name in names}
+    if _PUBLIC_PENSION in requested_names or _FEDERAL_PENSION in requested_names:
+        donor = normalize_acs_pension_donor(donor)
     if _PUBLIC_PENSION in requested_names and _FEDERAL_PENSION not in requested_names:
-        if _FEDERAL_PENSION not in donor.person:
-            # Only donor-observed/custom plans can omit this declared target.
-            # Synthetic frames without a source carry a zero subset.
-            donor = donor.with_columns(
-                donor.schema.person_entity,
-                taxable_federal_pension_income=np.zeros(len(donor.person)),
-            )
         requested = [
             (
                 entity,
@@ -2088,6 +2113,7 @@ def transfer_acs_inputs(
             for target in targets
         }
         active_pregnancy_plan: _PregnancyStructuralPlan | None = None
+        federal_amounts = None
         fit_target_missing = target_missing
         if _PREGNANCY_TARGET in targets:
             if targets != (_PREGNANCY_TARGET,):
@@ -2100,12 +2126,19 @@ def transfer_acs_inputs(
             fit_target_missing = {
                 _PREGNANCY_TARGET: active_pregnancy_plan.qrf_missing,
             }
+        elif targets == (_FEDERAL_PENSION,):
+            # Public was resolved in an earlier batch. Structural zeros need
+            # neither a matching availability pattern nor a banked draw.
+            public = _as_float_array(output_tables[entity][_PUBLIC_PENSION])
+            federal_amounts = np.where(public == 0, 0.0, np.nan)
+            needs_share = target_missing[_FEDERAL_PENSION] & (public > 0)
+            fit_target_missing = {_FEDERAL_PENSION: needs_share}
+            if not needs_share.any():
+                # Still reject inconsistent observed donor pairs.
+                _positive_public_donors(fit_donor.table(entity))
 
         fitted: _FamilyFit | None
-        if (
-            active_pregnancy_plan is not None
-            and not active_pregnancy_plan.qrf_missing.any()
-        ):
+        if not any(mask.any() for mask in fit_target_missing.values()):
             fitted = None
         elif target_bank is None:
             fitted = _fit_family_patterns(
@@ -2162,13 +2195,14 @@ def transfer_acs_inputs(
                 if active_pregnancy_plan is not None
                 else decoded
             )
-            if predicted is None:  # pragma: no cover - structural invariant
-                raise AssertionError("ACS transfer target has no prediction values.")
-            if target == _FEDERAL_PENSION:
+            if federal_amounts is not None:
                 # QRF interpolates a conditional quantile, with no donor ID.
                 # Its share draw scales the actual public amount on this row.
-                public = _as_float_array(output_tables[entity][_PUBLIC_PENSION])
-                predicted = public * predicted
+                if decoded is not None:
+                    np.multiply(public, decoded, out=federal_amounts, where=needs_share)
+                predicted = federal_amounts
+            if predicted is None:  # pragma: no cover - structural invariant
+                raise AssertionError("ACS transfer target has no prediction values.")
             merged, imputed = _fill_recipient_nulls(
                 output_tables[entity],
                 target=target,
@@ -2861,6 +2895,33 @@ def _fit_draw_pattern_target(
     return result.raw_draw, result.state
 
 
+def _pattern_donor_mask(
+    surface: _FeatureSurface,
+    target_complete: np.ndarray,
+    *,
+    entity: str,
+    family: str,
+    targets: tuple[str, ...],
+    observed_optional: tuple[str, ...],
+) -> np.ndarray:
+    predictors = (*surface.required, *observed_optional)
+    donor_mask = (
+        _complete_predictor_mask(surface.donor, predictors=predictors) & target_complete
+    )
+    if not donor_mask.any():
+        if _FEDERAL_PENSION in targets:
+            raise ValueError(
+                "ACS federal pension share has no donor with positive public pension "
+                f"for availability pattern {list(observed_optional)}."
+            )
+        raise ValueError(
+            f"ACS transfer family {family!r} on entity {entity!r} has no "
+            f"donor rows finite for availability pattern "
+            f"{list(observed_optional)} and predictors {list(predictors)}."
+        )
+    return donor_mask
+
+
 def _fit_family_patterns(
     donor: Frame,
     recipient: Frame,
@@ -2935,17 +2996,15 @@ def _fit_family_patterns(
         _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
-        donor_mask = (
-            _complete_predictor_mask(surface.donor, predictors=predictors)
-            & target_complete
+        donor_mask = _pattern_donor_mask(
+            surface,
+            target_complete,
+            entity=entity,
+            family=family,
+            targets=targets,
+            observed_optional=observed_optional,
         )
         donor_rows = int(donor_mask.sum())
-        if donor_rows == 0:
-            raise ValueError(
-                f"ACS transfer family {family!r} on entity {entity!r} has no "
-                f"donor rows finite for availability pattern "
-                f"{list(observed_optional)} and predictors {list(predictors)}."
-            )
 
         pattern_name = _pattern_name(position, observed_optional)
         pattern_seed = _pattern_seed(
@@ -3143,17 +3202,15 @@ def _fit_family_patterns_banked(
         _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
-        donor_mask = (
-            _complete_predictor_mask(surface.donor, predictors=predictors)
-            & target_complete
+        donor_mask = _pattern_donor_mask(
+            surface,
+            target_complete,
+            entity=entity,
+            family=family,
+            targets=targets,
+            observed_optional=observed_optional,
         )
         donor_rows = int(donor_mask.sum())
-        if donor_rows == 0:
-            raise ValueError(
-                f"ACS transfer family {family!r} on entity {entity!r} has no "
-                f"donor rows finite for availability pattern "
-                f"{list(observed_optional)} and predictors {list(predictors)}."
-            )
         pattern_name = _pattern_name(position, observed_optional)
         pattern_seed = _pattern_seed(
             seed,
@@ -4114,6 +4171,13 @@ def _normalize_target_families(
                 seen_targets[target] = (entity, family)
             if targets:
                 normalized.append((entity, family, targets))
+    if _FEDERAL_PENSION in seen_targets and (
+        seen_targets.get(_PUBLIC_PENSION) != seen_targets[_FEDERAL_PENSION]
+    ):
+        raise ValueError(
+            f"ACS transfer requires {_FEDERAL_PENSION} and {_PUBLIC_PENSION} "
+            "in the same family so public dollars are resolved before the share."
+        )
     return normalized
 
 
@@ -4450,6 +4514,19 @@ def _validate_donor_targets(
         )
 
 
+def _positive_public_donors(table: pd.DataFrame) -> np.ndarray:
+    """Ignore wholly absent pairs and reject partial or inconsistent observations."""
+
+    _require_columns(
+        table, (_PUBLIC_PENSION, _FEDERAL_PENSION), context="ACS pension donor"
+    )
+    public = _as_float_array(table[_PUBLIC_PENSION])
+    federal = _as_float_array(table[_FEDERAL_PENSION])
+    observed = ~(np.isnan(public) & np.isnan(federal))
+    validate_federal_pension(public[observed], federal[observed])
+    return public > 0
+
+
 def _complete_target_mask(
     table: pd.DataFrame,
     *,
@@ -4457,20 +4534,20 @@ def _complete_target_mask(
 ) -> np.ndarray:
     """Rows observed and finite for every target in one chained fit."""
 
-    complete = np.ones(len(table), dtype=bool)
+    if _FEDERAL_PENSION in targets:
+        complete = _positive_public_donors(table)
+        if not complete.any():
+            raise ValueError(
+                "ACS federal pension share has no donor with positive public pension."
+            )
+    else:
+        complete = np.ones(len(table), dtype=bool)
     for target in targets:
         values = table[target]
         observed = values.notna().to_numpy(dtype=bool, copy=True)
         if _is_numeric_or_bool(values):
             observed &= np.isfinite(_as_float_array(values))
         complete &= observed
-    if _FEDERAL_PENSION in targets:
-        # A zero public pension has no observed share. If the whole donor
-        # frame is zero, train the degenerate zero target.
-        public = _as_float_array(table[_PUBLIC_PENSION])
-        validate_federal_pension(public, _as_float_array(table[_FEDERAL_PENSION]))
-        if (public > 0).any():
-            complete &= public > 0
     return complete
 
 
@@ -4579,8 +4656,7 @@ def _target_encodings(
             continue
         values = table[target]
         if target == _FEDERAL_PENSION:
-            public = table[_PUBLIC_PENSION]
-            values = values / public.where(public > 0, 1.0)
+            values = values / table[_PUBLIC_PENSION]
         result[target] = _target_encoding(values, target=target)
     return result
 

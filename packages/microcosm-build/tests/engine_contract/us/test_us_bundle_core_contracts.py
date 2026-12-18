@@ -18,7 +18,7 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
         assert contract["public_stability"] == "internal"
         assert "unit_waiver" not in contract
     assert Counter(row["contract"]["unit"] for row in columns) == {
-        "usd": 84,
+        "usd": 85,
         "hours": 2,
         "weeks": 1,
         "calendar_year": 2,

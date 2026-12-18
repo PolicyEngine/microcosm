@@ -13,7 +13,11 @@ from microcosm.build.us_runtime.puf_support import (
     clone_us_frame_for_puf_support,
     finalize_us_puf_tax_detail_predictions,
 )
-from microcosm.build.us_runtime.support_provenance import puf_tax_detail_clone_mask
+from microcosm.build.us_runtime.support_provenance import (
+    puf_tax_detail_clone_mask,
+    support_clone_index_column,
+    support_source_id_column,
+)
 from microcosm.frame import Frame
 from test_support.microcosm_build.us_puf_support import (
     _minimal_us_frame,
@@ -26,9 +30,14 @@ FEDERAL = "taxable_federal_pension_income"
 
 
 def _finalize(
-    base: Frame, totals: list[float], *, policy: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL
+    base: Frame,
+    totals: list[float],
+    *,
+    policy: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
+    frame: Frame | None = None,
 ) -> pd.DataFrame:
-    frame = clone_us_frame_for_puf_support(base)
+    if frame is None:
+        frame = clone_us_frame_for_puf_support(base)
     units = frame.table("tax_unit")
     predictions = pd.DataFrame(
         {PRIVATE: totals, PUBLIC: 0.0},
@@ -68,6 +77,64 @@ def test_fraction_follows_each_person_after_public_allocation() -> None:
     np.testing.assert_array_equal(result[PRIVATE], [0.0, 1200.0, 400.0])
     np.testing.assert_array_equal(result[PUBLIC], [300.0, 900.0, 400.0])
     np.testing.assert_array_equal(result[FEDERAL], [75.0, 675.0, 250.0])
+
+
+def test_mixed_clone_indices_preserve_distinct_federal_shares() -> None:
+    base = _puf_recipient_frame([0.0] * 2, [0.0] * 2, [1.0, 1.0])
+    person = base.table("person")
+    person[PRIVATE] = [0.0, 300.0]
+    person[PUBLIC] = [100.0, 300.0]
+    person[FEDERAL] = [25.0, 225.0]
+    frame = clone_us_frame_for_puf_support(base)
+    frame.table("person")[support_clone_index_column("person")] = [0, 0, 1, "1"]
+
+    result = _finalize(base, [400.0, 800.0], frame=frame)
+
+    # The existing split takes the first unit's all-public share as fallback.
+    np.testing.assert_array_equal(result[PRIVATE], [0.0, 0.0])
+    np.testing.assert_array_equal(result[PUBLIC], [400.0, 800.0])
+    np.testing.assert_array_equal(result[FEDERAL], [100.0, 600.0])
+
+
+def test_string_clone_indices_include_weighted_federal_fallback() -> None:
+    base = _puf_recipient_frame([0.0] * 3, [0.0] * 3, [3.0, 1.0, 1.0])
+    person = base.table("person")
+    person[PRIVATE] = 0.0
+    person[PUBLIC] = [100.0, 300.0, 0.0]
+    person[FEDERAL] = [100.0, 0.0, 0.0]
+    frame = clone_us_frame_for_puf_support(base)
+    clones = frame.table("person")
+    index = support_clone_index_column("person")
+    clones[index] = clones[index].astype(str)
+
+    result = _finalize(base, [400.0, 800.0, 600.0], frame=frame)
+
+    # Preserve the historical 50/50 split. The third person's federal share
+    # is (3 * 100) / (3 * 100 + 300) of the allocated public dollars.
+    np.testing.assert_array_equal(result[PRIVATE], [200.0, 400.0, 300.0])
+    np.testing.assert_array_equal(result[PUBLIC], [200.0, 400.0, 300.0])
+    np.testing.assert_array_equal(result[FEDERAL], [200.0, 0.0, 150.0])
+
+
+def test_federal_shares_follow_reversed_joint_detail_rows() -> None:
+    base = _minimal_us_frame()
+    person = base.table("person")
+    person[PRIVATE] = [0.0, 400.0, 0.0]
+    person[PUBLIC] = [100.0, 300.0, 0.0]
+    person[FEDERAL] = [25.0, 225.0, 0.0]
+    frame = clone_us_frame_for_puf_support(base)
+    reordered = frame.table("person").iloc[[0, 1, 2, 4, 3, 5]].reset_index(drop=True)
+    frame = frame.replace_tables(person=reordered)
+
+    result = _finalize(base, [2400.0, 800.0], frame=frame)
+
+    source_id = support_source_id_column("person")
+    assert result[source_id].tolist() == [2, 1, 3]
+    assert result.set_index(source_id)[FEDERAL].to_dict() == {
+        1: 75.0,
+        2: 675.0,
+        3: 250.0,
+    }
 
 
 def test_fallback_uses_weighted_public_dollars() -> None:

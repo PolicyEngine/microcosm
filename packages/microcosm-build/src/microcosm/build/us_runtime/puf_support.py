@@ -2365,18 +2365,24 @@ def finalize_us_puf_tax_detail_predictions(
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
     )
-    federal_shares = _reconcile_puf_pension_components(
+    person_weights = frame.resolve_weights("person").values
+    _reconcile_puf_pension_components(
         predictions,
         tables["person"],
         person_clone_index=person_clone_index,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
-        person_weights=frame.resolve_weights("person").values,
+        person_weights=person_weights,
     )
     person_puf_mask = puf_tax_detail_clone_mask(
         tables["person"],
         entity="person",
     )
+    federal_shares = None
+    if "taxable_public_pension_income" in person_outputs:
+        federal_shares = _puf_federal_pension_shares(
+            tables["person"], person_puf_mask, person_weights
+        )
     homeowner_eligible_mask: pd.Series | None = None
     mortgaged_eligible_mask: pd.Series | None = None
     if set(person_outputs) & _PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS:
@@ -5101,8 +5107,8 @@ def _reconcile_puf_pension_components(
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
     person_weights: np.ndarray | None = None,
-) -> np.ndarray | None:
-    """Split taxable pensions and return each detail person's federal share.
+) -> None:
+    """Split taxable pensions into private and public components.
 
     The PUF reports only total taxable pensions (``E01700``). When both
     ``taxable_private_pension_income`` and ``taxable_public_pension_income``
@@ -5120,14 +5126,14 @@ def _reconcile_puf_pension_components(
         if component in requested_components
     )
     if not components:
-        return None
+        return
     if components == ("taxable_public_pension_income",):
         raise ValueError(
             "PUF pension reconciliation requires taxable_private_pension_income "
             "whenever taxable_public_pension_income is requested."
         )
     if set(components) != set(PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS):
-        return None
+        return
     missing = [component for component in components if component not in predictions]
     if missing:
         raise ValueError(
@@ -5200,18 +5206,25 @@ def _reconcile_puf_pension_components(
     for index, component in enumerate(components):
         predictions[component] = shares[:, index] * total
 
-    # The federal amount is already in public pensions. Keep the source
-    # ratio per person, even for two recipients in the same tax unit.
-    public = puf_person["taxable_public_pension_income"].to_numpy(dtype=np.float64)
+
+def _puf_federal_pension_shares(
+    person: pd.DataFrame, person_puf_mask: np.ndarray, person_weights: np.ndarray
+) -> np.ndarray:
+    """Keep each person's share in allocation order, including string clone indices."""
+
     if "taxable_federal_pension_income" not in person:
-        return np.zeros_like(public)
-    federal = person.loc[puf_clone_mask, "taxable_federal_pension_income"]
+        return np.zeros(person_puf_mask.sum(), dtype=np.float64)
+    federal = person.loc[person_puf_mask, "taxable_federal_pension_income"]
     if "taxable_public_pension_income" in person:
         # Before ACS transfer, both amounts can be absent on ACS clones.
-        absent = person.loc[puf_clone_mask, "taxable_public_pension_income"].isna()
-        federal = federal.mask(absent & federal.isna(), 0.0)
+        basis = person.loc[person_puf_mask, "taxable_public_pension_income"]
+        federal = federal.mask(basis.isna() & federal.isna(), 0.0)
+        public = _numeric_array(basis)
+    else:
+        public = np.zeros(len(federal), dtype=np.float64)
     federal_values = federal.to_numpy(dtype=np.float64)
     validate_federal_pension(public, federal_values)
+    clone_weights = np.clip(person_weights[person_puf_mask], 0.0, None)
     weighted_public = (public * clone_weights).sum()
     fallback = (
         (federal_values * clone_weights).sum() / weighted_public

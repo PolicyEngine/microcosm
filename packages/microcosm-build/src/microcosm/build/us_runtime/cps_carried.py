@@ -18,6 +18,7 @@ from microcosm.build.us_runtime.alimony import (
     derive_us_alimony_from_asec,
 )
 from microcosm.build.us_runtime.pension_source import (
+    asec_federal_pension_from_public,
     split_asec_pensions_public_private,
     validate_federal_pension,
 )
@@ -567,24 +568,29 @@ def _fill_pension_leaves(
                 "safely populate missing leaves without raw ASEC pension "
                 "source columns (microcosm#1068)."
             )
-    if not complete or "taxable_federal_pension_income" not in person:
+    if not complete:
         private_pensions, public_pensions, federal = split_asec_pensions_public_private(
             person, pension_source=pension_source, include_federal=True
         )
-        if not complete:
-            person["taxable_private_pension_income"] = (
-                private_pensions * TAXABLE_PENSION_FRACTION
-            ).astype("float64")
-            person["tax_exempt_private_pension_income"] = (
-                private_pensions * (1 - TAXABLE_PENSION_FRACTION)
-            ).astype("float64")
-            person["taxable_public_pension_income"] = (
-                public_pensions * TAXABLE_PENSION_FRACTION
-            ).astype("float64")
-            person["tax_exempt_public_pension_income"] = (
-                public_pensions * (1 - TAXABLE_PENSION_FRACTION)
-            ).astype("float64")
+        person["taxable_private_pension_income"] = (
+            private_pensions * TAXABLE_PENSION_FRACTION
+        ).astype("float64")
+        person["tax_exempt_private_pension_income"] = (
+            private_pensions * (1 - TAXABLE_PENSION_FRACTION)
+        ).astype("float64")
+        person["taxable_public_pension_income"] = (
+            public_pensions * TAXABLE_PENSION_FRACTION
+        ).astype("float64")
+        person["tax_exempt_public_pension_income"] = (
+            public_pensions * (1 - TAXABLE_PENSION_FRACTION)
+        ).astype("float64")
         person["taxable_federal_pension_income"] = federal * TAXABLE_PENSION_FRACTION
+    elif "taxable_federal_pension_income" not in person:
+        person["taxable_federal_pension_income"] = asec_federal_pension_from_public(
+            person,
+            taxable_fraction=TAXABLE_PENSION_FRACTION,
+            pension_source=pension_source,
+        )
     validate_federal_pension(
         person["taxable_public_pension_income"].to_numpy(dtype=np.float64),
         person["taxable_federal_pension_income"].to_numpy(dtype=np.float64),

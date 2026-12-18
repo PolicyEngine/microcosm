@@ -31,7 +31,7 @@ from microcosm.build.us_runtime.acs_transfer_bank import (
 )
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
-from microcosm.fit import Regime
+from microcosm.fit import QRF, Regime
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
@@ -3832,17 +3832,44 @@ def test_acs_federal_share_scales_the_actual_public_draw(monkeypatch) -> None:
 def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
     monkeypatch,
 ) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
     public = "taxable_public_pension_income"
     federal = "taxable_federal_pension_income"
-    private = "taxable_private_pension_income"
-    donor = _with_columns(
-        _donor_frame(),
-        "person",
-        {public: [400.0] * 8, federal: [100.0] * 8, private: [700.0] * 8},
+    # Frozen pre-federal batches, family seeds and pattern seeds for seed 0.
+    # Fit the old chains directly so the reference never adds a companion.
+    batches = (
+        (
+            "puf_tax_itemization__batch_1",
+            ("qualified_dividend_income", "non_qualified_dividend_income"),
+            289155149,
+            3180740654,
+        ),
+        (
+            "puf_tax_itemization__batch_2",
+            ("taxable_private_pension_income", "taxable_public_pension_income"),
+            2951867070,
+            767954589,
+        ),
     )
-    recipient = _recipient_frame()
-    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
-    monkeypatch.setattr(_MeanQRF, "calls", [])
+    rng = np.random.default_rng(2173)
+    values = {
+        name: rng.integers(10, 10_000, size=8).astype(float)
+        for _, targets, _, _ in batches
+        for name in targets
+    }
+    values[federal] = values[public] / 4
+    donor = _with_columns(_donor_frame(), "person", values)
+    # One recipient pattern observes both employment predictors, head and tenure.
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": 1200.0,
+            "self_employment_income_before_lsr": 150.0,
+        },
+    )
+    plan = declared_acs_transfer_target_families()["person"]["puf_tax_itemization"]
+    requested = tuple(name for name in plan if name in values)
 
     def transfer(targets):
         return transfer_acs_inputs(
@@ -3850,33 +3877,216 @@ def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
             donor,
             target_families={"person": {"puf_tax_itemization": targets}},
             max_targets_per_fit=2,
-        ).frame.table("person")
-
-    old = transfer((private, public))
-    np.testing.assert_array_equal(old[federal], np.full(6, 100.0))
-    old_seeds = [call["seed"] for call in _MeanQRF.calls if public in call["targets"]]
-    assert set(old_seeds) == {
-        acs_transfer_module._pattern_seed(
-            0,
-            entity="person",
-            family="puf_tax_itemization",
-            observed_optional=tuple(
-                name
-                for name in call["predictors"]
-                if name in ACS_OPTIONAL_PERSON_TRANSFER_PREDICTORS
-            ),
+            n_estimators=5,
+            seed=0,
         )
-        for call in _MeanQRF.calls
-        if public in call["targets"]
-    }
-    _MeanQRF.calls.clear()
-    new = transfer((private, public, federal))
-    assert [
-        call["seed"] for call in _MeanQRF.calls if public in call["targets"]
-    ] == old_seeds
-    for name in (public, private):
-        assert old[name].to_numpy().tobytes() == new[name].to_numpy().tobytes()
-    np.testing.assert_array_equal(new[federal], np.full(6, 100.0))
-    donor.table("person")[federal] = 401.0
+
+    surface = acs_transfer_module._person_feature_surface(donor, recipient)
+    predictors = list(surface.donor)
+    complete = surface.donor.notna().all(axis=1)
+    weights = donor.resolve_weights("person").values[complete.to_numpy()]
+    # A family that previously fit one batch also keeps its unsuffixed name.
+    single = (
+        "puf_tax_itemization",
+        ("taxable_private_pension_income", "taxable_public_pension_income"),
+        3839461465,
+        1156348536,
+    )
+    for plan_targets, original in ((requested, batches), (single[1], (single,))):
+        result = transfer(plan_targets)
+        records = result.imputed_inputs
+        assert [item.column for item in records] == [
+            *(name for _, targets, _, _ in original for name in targets),
+            federal,
+        ]
+        for family, targets, family_seed, pattern_seed in original:
+            entries = [item for item in records if item.family == family]
+            assert tuple(item.column for item in entries) == targets
+            for entry in entries:
+                assert entry.seed == family_seed
+                assert [pattern.seed for pattern in entry.patterns] == [pattern_seed]
+            training = surface.donor.join(donor.person.loc[:, list(targets)])
+            expected = (
+                QRF(n_estimators=5, seed=pattern_seed)
+                .fit(training.loc[complete], predictors, list(targets), weights=weights)
+                .predict(surface.recipient)
+            )
+            for name in targets:
+                assert (
+                    result.frame.person[name].to_numpy().tobytes()
+                    == expected[name].to_numpy().tobytes()
+                )
+        np.testing.assert_array_equal(
+            result.frame.person[federal], result.frame.person[public] / 4
+        )
+    donor.table("person")[federal] = donor.person[public] + 1.0
     with pytest.raises(ValueError, match="taxable_federal_pension_income"):
         transfer((public, federal))
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_federal_share_skips_zero_public_patterns(
+    banked, tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    # Only donors missing employment have positive public dollars. They can
+    # train a share for recipient 1, but not for any other recipient.
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": [1.0, np.nan, np.nan, 1, 1, 1, 1, 1],
+            public: [0.0, 400.0, 800.0, 0, 0, 0, 0, np.nan],
+            federal: [0.0, 100.0, 200.0, 0, 0, 0, 0, np.nan],
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(), "person", {public: [0.0, 800.0, 0, 0, 0, 0]}
+    )
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        n_estimators=1,
+        target_bank=_bank_store(tmp_path / "mixed") if banked else None,
+    )
+    np.testing.assert_array_equal(result.frame.person[federal], [0, 200, 0, 0, 0, 0])
+    (record,) = result.imputed_inputs
+    assert record.column == federal
+    assert record.imputed_recipient_rows == 6
+    assert record.unmodeled_recipient_rows == 0
+    assert [(p.donor_rows, p.recipient_rows) for p in record.patterns] == [(2, 1)]
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_zero_public_draw_needs_no_share_fit(banked, tmp_path, monkeypatch) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 0.0})
+    bank = _bank_store(tmp_path / "zero") if banked else None
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        n_estimators=1,
+        target_bank=bank,
+    )
+    np.testing.assert_array_equal(result.frame.person[public], np.zeros(6))
+    np.testing.assert_array_equal(result.frame.person[federal], np.zeros(6))
+    public_record, federal_record = result.imputed_inputs
+    assert public_record.patterns
+    assert federal_record.column == federal
+    assert federal_record.weight_kind == "structural"
+    assert federal_record.patterns == ()
+    assert federal_record.imputed_recipient_rows == 6
+    if bank is not None:
+        assert not bank.target_path(1, federal).exists()
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_federal_share_requires_positive_public_donor(banked, tmp_path) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    recipient = _with_columns(
+        _recipient_frame(), "person", {public: [800.0, 0, 0, 0, 0, 0]}
+    )
+    # Recipient 0 observes employment. Donor 1 does not. Cover both an
+    # unsupported pattern and a donor pool with no positive public dollars.
+    for amount in (400.0, 0.0):
+        donor = _with_columns(
+            _donor_frame(),
+            "person",
+            {public: [0.0, amount, 0, 0, 0, 0, 0, 0], federal: 0.0},
+        )
+        with pytest.raises(ValueError, match="no donor with positive public pension"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+                target_bank=_bank_store(tmp_path / "missing") if banked else None,
+            )
+
+
+def test_acs_federal_share_refuses_partial_donor_pairs() -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    recipient = _with_columns(_recipient_frame(), "person", {public: 800.0})
+    for pair in ((np.nan, 0.0), (100.0, np.nan)):
+        donor = _with_columns(
+            _donor_frame(),
+            "person",
+            {public: [pair[0], *([400.0] * 7)], federal: [pair[1], *([100.0] * 7)]},
+        )
+        with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+            )
+
+
+def test_acs_pension_source_codes_require_rebuilt_donor() -> None:
+    public = "taxable_public_pension_income"
+    for code_column in ("PEN_SC1", "PEN_SC2"):
+        donor = _with_columns(_donor_frame(), "person", {public: 800.0, code_column: 3})
+        with pytest.raises(ValueError, match="Rebuild the donor"):
+            transfer_acs_inputs(
+                _recipient_frame(),
+                donor,
+                target_families={"person": {"pensions": (public,)}},
+            )
+
+
+def test_acs_federal_share_requires_same_family_before_fit(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    monkeypatch.setattr(acs_transfer_module, "QRF", lambda **kw: pytest.fail("fit"))
+    with pytest.raises(ValueError, match="same family"):
+        transfer_acs_inputs(
+            _recipient_frame(),
+            donor,
+            target_families={"person": {"a": (federal,), "b": (public,)}},
+        )
+
+
+def test_acs_contract_binds_federal_share_only_when_requested() -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    identity = acs_transfer_module.acs_transfer_execution_contract_identity
+    baseline = identity(targets=(public,))
+    assert baseline == identity()
+    assert federal not in baseline["structural_target_policies"]
+    requested = identity(targets=(public, federal))
+    assert requested["sha256"] != baseline["sha256"]
+    assert requested["structural_target_policies"][federal] == {
+        "parent": public,
+        "encoding": "federal_dollars_divided_by_public_dollars",
+        "donor_filter": "observed_pair_with_positive_public_dollars",
+        "zero_public_recipient": "zero_without_draw",
+        "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
+        "invalid_pairs": "refuse",
+    }
+
+
+def test_acs_federal_share_refuses_out_of_bounds_recipient(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    for other in (0.0, np.nan):
+        recipient = _with_columns(
+            _recipient_frame(),
+            "person",
+            {public: [0.0, 800, 800, 800, 800, 800], federal: [1.0] + [other] * 5},
+        )
+        with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+            )

@@ -730,6 +730,34 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
     assert result.fit_records[0].weight_kind == "design"
 
 
+def test_code_free_base_has_zero_federal_pensions_on_both_spines(
+    monkeypatch, tmp_path
+) -> None:
+    base = _base_donor_frame()
+    base.person["taxable_public_pension_income"] = 0.0
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (_raw_acs_frame(), {}),
+    )
+    result = acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        target_families={"person": {"tax_detail": ("taxable_public_pension_income",)}},
+        n_estimators=2,
+    )
+    assert "taxable_federal_pension_income" not in base.person
+    person = result.frame.person
+    for spine, count in (("asec_puf", 4), ("acs_2024_1yr", 2)):
+        rows = person.loc[person[spine_column("person")] == spine]
+        assert len(rows) == count
+        for column in (
+            "taxable_public_pension_income",
+            "taxable_federal_pension_income",
+        ):
+            np.testing.assert_array_equal(rows[column].to_numpy(), np.zeros(count))
+
+
 def test__given_a_role_bearing_base__then_the_acs_spine_derives_the_role(
     monkeypatch,
     tmp_path,
