@@ -35,6 +35,7 @@ from microcosm.build.ledger_targets import (
 from microcosm.calibrate import (
     CalibrationHierarchySeed,
     HierarchyCategory,
+    HierarchyDimension,
     HierarchyNode,
     TargetRegistry,
     TargetSpec,
@@ -3908,6 +3909,358 @@ def test_multi_fact_hierarchy_keeps_only_constant_dimensions() -> None:
         "sex",
     ]
     assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["band"]'
+
+
+def _sum_hierarchy_reference(**overrides) -> LedgerTargetReference:
+    selector = {
+        "source_name": "irs_soi",
+        "source_measure_id": "adjusted_gross_income",
+        "period_type": "tax_year",
+        "geography_level": "country",
+        "geography_id": "0100000US",
+        "entity_name": "tax_unit",
+    }
+    return _exact_agi_reference(
+        ledger_selector=selector,
+        value_operation="sum",
+        **overrides,
+    )
+
+
+def _hierarchy_member_fact(key: str, *, value: float, **overrides) -> dict:
+    return _consumer_fact_row(
+        aggregate_fact_key=f"ledger.aggregate_fact.v2:{key}",
+        legacy_fact_key=f"ledger.fact.v1:{key}",
+        semantic_fact_key=f"ledger.semantic_fact.v2:{key}",
+        lineage={
+            "source_record_id": f"irs_soi.ty2023.table_1_1.{key}.adjusted_gross_income",
+            "source_cell_keys": [f"ledger.source_cell.v1:{key}"],
+            "source_row_keys": [],
+        },
+        value=value,
+        **overrides,
+    )
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_multi_fact_hierarchy_inherits_dimension_split_across_dimensions_and_layout(
+    reverse_order: bool,
+) -> None:
+    """Issue #1515: matching value split across ``dimensions`` and ``layout``."""
+    explicit = _hierarchy_member_fact(
+        "a-explicit",
+        value=10.0,
+        dimensions={"loan_type": "a", "sex": "female"},
+        dimension_labels={"loan_type": "Loan type", "sex": "Sex"},
+        dimension_value_labels={
+            "loan_type": {"a": "Type A"},
+            "sex": {"female": "Female"},
+        },
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_fact = _hierarchy_member_fact(
+        "b-layout",
+        value=20.0,
+        dimensions={"sex": "male"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"male": "Male"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    facts = [layout_fact, explicit] if reverse_order else [explicit, layout_fact]
+
+    (spec,) = compile_ledger_target_references(
+        facts, [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.value == 30.0
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="loan_type",
+            label="Loan type",
+            value_id="a",
+            value_label="Type A",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
+
+
+def test_multi_fact_hierarchy_marks_differing_mixed_and_layout_dimensions_as_varying() -> (
+    None
+):
+    explicit = _hierarchy_member_fact(
+        "mixed-diff-a",
+        value=10.0,
+        dimensions={"loan_type": "a", "sex": "all"},
+        dimension_labels={"loan_type": "Loan type", "sex": "Sex"},
+        dimension_value_labels={
+            "loan_type": {"a": "Type A"},
+            "sex": {"all": "All people"},
+        },
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_other = _hierarchy_member_fact(
+        "mixed-diff-b",
+        value=20.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "b",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type B",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (mixed_spec,) = compile_ledger_target_references(
+        [explicit, layout_other], [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert mixed_spec.hierarchy is not None
+    assert mixed_spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert (
+        mixed_spec.metadata["ledger_aggregation_varying_dimensions"] == '["loan_type"]'
+    )
+
+    layout_a = _hierarchy_member_fact(
+        "layout-diff-a",
+        value=10.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    (both_layout_spec,) = compile_ledger_target_references(
+        [layout_a, layout_other], [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert both_layout_spec.hierarchy is not None
+    assert both_layout_spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert (
+        both_layout_spec.metadata["ledger_aggregation_varying_dimensions"]
+        == '["loan_type"]'
+    )
+
+
+def test_multi_fact_hierarchy_marks_layout_only_subset_dimension_as_varying() -> None:
+    with_layout = _hierarchy_member_fact(
+        "subset-layout",
+        value=10.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    without_layout = _hierarchy_member_fact(
+        "subset-plain",
+        value=20.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [with_layout, without_layout], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["loan_type"]'
+
+
+def test_hierarchy_rejects_same_fact_conflicting_dimension_and_layout_groupby_value() -> (
+    None
+):
+    conflicting = _hierarchy_member_fact(
+        "conflict",
+        value=10.0,
+        dimensions={"loan_type": "a"},
+        dimension_labels={"loan_type": "Loan type"},
+        dimension_value_labels={"loan_type": {"a": "Type A", "b": "Type B"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "b",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type B",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    single_ref = _exact_agi_reference(
+        ledger_selector={
+            "source_name": "irs_soi",
+            "source_measure_id": "adjusted_gross_income",
+            "period_type": "tax_year",
+            "geography_level": "country",
+            "geography_id": "0100000US",
+            "entity_name": "tax_unit",
+        }
+    )
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references([conflicting], [single_ref], country="us")
+
+    plain = _hierarchy_member_fact(
+        "plain",
+        value=20.0,
+        dimensions={"loan_type": "a"},
+        dimension_labels={"loan_type": "Loan type"},
+        dimension_value_labels={"loan_type": {"a": "Type A"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [conflicting, plain],
+            [_sum_hierarchy_reference(hierarchy=None)],
+            country="us",
+        )
+
+
+def test_multi_fact_hierarchy_merges_canonical_scalar_dimension_and_layout_value() -> (
+    None
+):
+    int_fact = _hierarchy_member_fact(
+        "scalar-int",
+        value=10.0,
+        dimensions={"tier": 1, "sex": "female"},
+        dimension_labels={"tier": "Tier", "sex": "Sex"},
+        dimension_value_labels={"tier": {"1": "Tier 1"}, "sex": {"female": "Female"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_fact = _hierarchy_member_fact(
+        "scalar-layout",
+        value=20.0,
+        dimensions={"sex": "male"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"male": "Male"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "tier",
+            "groupby_value_id": "1",
+            "groupby_dimension_label": "Tier",
+            "groupby_value_label": "Tier 1",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [int_fact, layout_fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="tier",
+            label="Tier",
+            value_id="1",
+            value_label="Tier 1",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
+
+
+def test_multi_fact_hierarchy_preserves_groupby_order_rank_and_layout_only_labels() -> (
+    None
+):
+    first = _hierarchy_member_fact(
+        "rank-first",
+        value=10.0,
+        dimensions={"aaa_common": "x", "sex": "female"},
+        dimension_labels={"aaa_common": "Common", "sex": "Sex"},
+        dimension_value_labels={
+            "aaa_common": {"x": "Value X"},
+            "sex": {"female": "Female"},
+        },
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "zzz_band",
+            "groupby_value_id": "b1",
+            "groupby_dimension_label": "Band",
+            "groupby_value_label": "Band 1",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    second = _hierarchy_member_fact(
+        "rank-second",
+        value=20.0,
+        dimensions={"aaa_common": "x", "sex": "male"},
+        dimension_labels={"aaa_common": "Common", "sex": "Sex"},
+        dimension_value_labels={
+            "aaa_common": {"x": "Value X"},
+            "sex": {"male": "Male"},
+        },
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "zzz_band",
+            "groupby_value_id": "b1",
+            "groupby_dimension_label": "Band",
+            "groupby_value_label": "Band 1",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [first, second], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="zzz_band",
+            label="Band",
+            value_id="b1",
+            value_label="Band 1",
+            value_rank=2,
+        ),
+        HierarchyDimension(
+            id="aaa_common",
+            label="Common",
+            value_id="x",
+            value_label="Value X",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
 
 
 def test_direct_hierarchy_requires_chronicle_fact_label() -> None:
