@@ -33,6 +33,7 @@ from test_support.microcosm_build.frame_contents import (
     frame_constructor_calls,
     frame_contents_sha256,
     h5_datasets_sha256,
+    number_columns_not_in_one_piece,
     numpy_columns,
 )
 
@@ -793,6 +794,19 @@ def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> N
         households.select(np.array([0, 3, 6], dtype=np.int64))
 
     assert calls == []
+
+
+def test_a_loaded_files_number_columns_each_lie_in_one_piece_of_memory(
+    tmp_path,
+) -> None:
+    """What the UK loaders' tests require of a loaded file, for the US one:
+    ``load_legacy_calibrated_us_h5`` keeps the tables it reads, so the reader
+    itself must give number columns that are not spread out."""
+
+    loaded = load_legacy_calibrated_us_h5(_write_calibrated(tmp_path / "pool.h5"))
+
+    tables = {entity: loaded.table(entity) for entity in loaded.entities}
+    assert number_columns_not_in_one_piece(tables) == {}
 
 
 def test_column_load_of_a_file_read_whole_holds_none_of_the_whole_load(
