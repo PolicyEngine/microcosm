@@ -1,20 +1,22 @@
-"""Frames that share unchanged tables: ``_adopt``, ``replace_tables``, ``with_columns``.
+"""Frames that share unchanged tables: ``Frame.adopt``, ``replace_tables``, ``with_columns``.
 
 The default :class:`Frame` constructor deep-copies every table it is given.
-``Frame._adopt`` instead stores the tables it is given without copying them
+``Frame.adopt`` instead stores the tables it is given without copying them
 when pandas copy-on-write is on, so a frame built by ``replace_tables`` or
 ``with_columns`` shares the memory of every unchanged column with its source
 frame. Copy-on-write keeps a write made through pandas on one frame from
 reaching the other. When copy-on-write is off (the pandas 2.x default), a
-shallow copy shares data even for ordinary pandas writes, so ``_adopt``
+shallow copy shares data even for ordinary pandas writes, so ``Frame.adopt``
 deep-copies instead. Tests take that path through the ``copy_on_write_off``
 fixture, which turns copy-on-write off under pandas 2.x and, under pandas 3,
-where it is always on, replaces the check ``_adopt`` makes, or by replacing
+where it is always on, replaces the check ``Frame.adopt`` makes, or by replacing
 the check themselves (the parametrized ``cow_off`` cases). Every other test
 runs with copy-on-write on.
 """
 
 import importlib
+import inspect
+import warnings
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -22,6 +24,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.frame as frame_package
 from microcosm.frame import (
     EntitySchema,
     Frame,
@@ -127,7 +130,7 @@ def copy_on_write_on() -> Iterator[None]:
 @pytest.fixture
 def copy_on_write_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Turn copy-on-write off: under pandas 2.x through its option, and under
-    pandas 3, where it cannot be off, by replacing the check ``_adopt`` makes."""
+    pandas 3, where it cannot be off, by replacing the check ``Frame.adopt`` makes."""
 
     if _PANDAS_3:
         monkeypatch.setattr(bundle_module, "_pandas_copy_on_write", lambda: False)
@@ -165,6 +168,59 @@ def _numeric_columns_sharing_memory(
     return sharing
 
 
+def _takes_keyword_only(method: Callable[..., Any], name: str) -> bool:
+    """Whether ``method`` declares ``name`` as a keyword-only parameter."""
+
+    parameter = inspect.signature(method).parameters.get(name)
+    return parameter is not None and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+#: pandas warns that a table is "highly fragmented" when a column is inserted
+#: into a table holding more than 100 internal blocks.
+_FRAGMENTED_COLUMN_COUNT = 120
+
+
+def _fragmented_person_frame() -> Frame:
+    """A frame whose person table holds one internal block per column.
+
+    A table loaded from a checkpoint is stored this way. ``Frame.adopt`` keeps
+    the table as given, where the default constructor's deep copy would merge
+    its blocks.
+    """
+
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(4, dtype="int64"),
+            "person_household_id": np.array([1, 1, 2, 2], dtype="int64"),
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        for column_number in range(_FRAGMENTED_COLUMN_COUNT):
+            person[f"value_{column_number}"] = np.arange(4, dtype=np.float64)
+    household = pd.DataFrame({"household_id": np.array([1, 2], dtype="int64")})
+    frame = Frame.adopt(
+        {"person": person, "household": household},
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(values=np.ones(2), kind=WeightKind.DESIGN)},
+    )
+    assert frame.person._mgr.nblocks > 100
+    return frame
+
+
+def _performance_warnings_raised(action: Callable[[], object]) -> list[str]:
+    """The messages of the pandas ``PerformanceWarning``s ``action`` raises."""
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        action()
+    return [
+        str(warning.message)
+        for warning in recorded
+        if issubclass(warning.category, pd.errors.PerformanceWarning)
+    ]
+
+
 class TestDefaultConstructor:
     def test_constructor_deep_copies_every_table_and_the_strata(self) -> None:
         tables = _source_tables()
@@ -180,10 +236,14 @@ class TestDefaultConstructor:
 
 
 class TestAdopt:
+    def test_adopt_is_public_with_no_private_alias(self) -> None:
+        assert callable(Frame.adopt)
+        assert not hasattr(Frame, "_adopt")
+
     def test_adopt_stores_the_given_tables_without_copying(self) -> None:
         tables = _source_tables()
         strata = _source_strata()
-        frame = Frame._adopt(tables, _SCHEMA, _source_weights(), strata)
+        frame = Frame.adopt(tables, _SCHEMA, _source_weights(), strata)
 
         for name, table in _tables_of(frame).items():
             assert table is tables[name]
@@ -201,14 +261,14 @@ class TestAdopt:
         tables: dict[str, Any] = {**_source_tables(), "jobs": None}
 
         with pytest.raises(TypeError, match="'jobs' must be a pandas DataFrame"):
-            Frame._adopt(tables, _SCHEMA, _source_weights())
+            Frame.adopt(tables, _SCHEMA, _source_weights())
 
     def test_adopt_deep_copies_when_copy_on_write_is_off(
         self, copy_on_write_off: None
     ) -> None:
         tables = _source_tables()
         strata = _source_strata()
-        frame = Frame._adopt(tables, _SCHEMA, _source_weights(), strata)
+        frame = Frame.adopt(tables, _SCHEMA, _source_weights(), strata)
 
         for name, table in _tables_of(frame).items():
             assert table is not tables[name]
@@ -221,14 +281,14 @@ class TestAdopt:
         self,
     ) -> None:
         strata = _source_strata().rename("provenance")
-        frame = Frame._adopt(_source_tables(), _SCHEMA, _source_weights(), strata)
+        frame = Frame.adopt(_source_tables(), _SCHEMA, _source_weights(), strata)
 
         assert frame.strata.name == "stratum"
         assert strata.name == "provenance"
         assert frame.strata.tolist() == ["cps", "cps", "puf", "puf"]
 
     def test_adopt_carries_the_mass_log_and_metadata(self, source_frame) -> None:
-        frame = Frame._adopt(
+        frame = Frame.adopt(
             _source_tables(),
             _SCHEMA,
             _source_weights(),
@@ -353,7 +413,7 @@ def test_adopt_raises_the_constructors_validation_errors(
     with pytest.raises((TypeError, ValueError)) as constructor_error:
         Frame(**_constructor_arguments(change))
     with pytest.raises(type(constructor_error.value)) as adopt_error:
-        Frame._adopt(**_constructor_arguments(change))
+        Frame.adopt(**_constructor_arguments(change))
 
     assert str(adopt_error.value) == str(constructor_error.value)
 
@@ -406,6 +466,41 @@ class TestReplaceTables:
         assert len(replaced.mass_log) == 1
         assert replaced.metadata == source_frame.metadata
         assert replaced.links == ("jobs",)
+
+    def test_metadata_replaces_the_frames_metadata(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "metadata")
+
+        replaced = source_frame.replace_tables(
+            firm=source_frame.table("firm").assign(payroll=[5.0, 6.0]),
+            metadata={"stage": "replaced", "receipt": {"rows": 2}},
+        )
+
+        # The frame stores nested metadata mappings frozen, so the receipt is
+        # compared after converting it back to a dict.
+        assert list(replaced.metadata) == ["stage", "receipt"]
+        assert replaced.metadata["stage"] == "replaced"
+        assert dict(replaced.metadata["receipt"]) == {"rows": 2}
+        assert dict(source_frame.metadata) == {"stage": "source"}
+        assert replaced.mass_log == source_frame.mass_log
+        assert replaced.table("firm")["payroll"].tolist() == [5.0, 6.0]
+
+    def test_metadata_alone_shares_every_table(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "metadata")
+
+        replaced = source_frame.replace_tables(metadata={"stage": "annotated"})
+
+        sharing = _numeric_columns_sharing_memory(
+            _tables_of(replaced), _tables_of(source_frame)
+        )
+        assert sharing and all(sharing.values()), sharing
+        assert dict(replaced.metadata) == {"stage": "annotated"}
+
+    def test_metadata_none_keeps_the_frames_metadata(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.replace_tables, "metadata")
+
+        replaced = source_frame.replace_tables(metadata=None)
+
+        assert replaced.metadata == source_frame.metadata
 
     def test_a_link_table_can_be_replaced(self, source_frame) -> None:
         jobs = pd.DataFrame({"person_id": [1, 3], "firm_id": [10, 20]})
@@ -492,6 +587,38 @@ class TestWithColumns:
         assert updated.metadata == source_frame.metadata
         assert updated.links == ("jobs",)
 
+    def test_metadata_replaces_the_frames_metadata(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.with_columns, "metadata")
+
+        updated = source_frame.with_columns(
+            "person", bonus=np.zeros(4), metadata={"stage": "with bonus"}
+        )
+
+        assert dict(updated.metadata) == {"stage": "with bonus"}
+        assert "metadata" not in updated.person.columns
+        assert updated.person["bonus"].tolist() == [0.0] * 4
+        assert dict(source_frame.metadata) == {"stage": "source"}
+        assert updated.mass_log == source_frame.mass_log
+
+    def test_metadata_none_keeps_the_frames_metadata(self, source_frame) -> None:
+        assert _takes_keyword_only(Frame.with_columns, "metadata")
+
+        updated = source_frame.with_columns("person", bonus=np.zeros(4), metadata=None)
+
+        assert updated.metadata == source_frame.metadata
+        assert "metadata" not in updated.person.columns
+
+    def test_a_fragmented_table_takes_columns_without_a_performance_warning(
+        self,
+    ) -> None:
+        frame = _fragmented_person_frame()
+
+        messages = _performance_warnings_raised(
+            lambda: frame.with_columns("person", bonus=np.zeros(4), value_0=np.ones(4))
+        )
+
+        assert messages == []
+
     def test_a_column_may_be_named_entity(self, source_frame) -> None:
         updated = source_frame.with_columns("person", entity=np.arange(4))
 
@@ -562,6 +689,99 @@ def test_a_pandas_write_to_the_source_leaves_the_new_frame_unchanged(
 
     assert derived.person["income"].tolist() == _SOURCE_INCOME
     assert derived.table("household")["rent"].tolist() == _SOURCE_RENT
+
+
+class TestCopyForPandasWrites:
+    """``copy_for_pandas_writes``: a table copy that pandas writes may change."""
+
+    @staticmethod
+    def _helper() -> Callable[[pd.DataFrame], pd.DataFrame]:
+        helper = getattr(frame_package, "copy_for_pandas_writes", None)
+        assert callable(helper), "microcosm.frame exports copy_for_pandas_writes"
+        return helper
+
+    def test_the_copy_shares_memory_under_copy_on_write(self, source_frame) -> None:
+        table = source_frame.person
+
+        copied = self._helper()(table)
+
+        assert copied is not table
+        sharing = _numeric_columns_sharing_memory({"person": copied}, {"person": table})
+        assert sharing and all(sharing.values()), sharing
+
+    def test_a_pandas_write_to_the_copy_leaves_the_table_unchanged(
+        self, source_frame
+    ) -> None:
+        table = source_frame.person
+
+        copied = self._helper()(table)
+        copied.loc[0, "income"] = -1.0
+        copied["bonus"] = np.ones(4)
+
+        assert copied["income"].tolist()[0] == -1.0
+        assert table["income"].tolist() == _SOURCE_INCOME
+        assert "bonus" not in table.columns
+
+    def test_the_copy_is_deep_when_copy_on_write_is_off(
+        self, source_frame, copy_on_write_off: None
+    ) -> None:
+        table = source_frame.person
+
+        copied = self._helper()(table)
+
+        sharing = _numeric_columns_sharing_memory({"person": copied}, {"person": table})
+        assert sharing and not any(sharing.values()), sharing
+
+
+class TestFragmentationWarningsSilenced:
+    """``fragmentation_warnings_silenced``: no "highly fragmented" warnings inside."""
+
+    @staticmethod
+    def _context_manager() -> Callable[[], Any]:
+        context_manager = getattr(
+            frame_package, "fragmentation_warnings_silenced", None
+        )
+        assert callable(context_manager), (
+            "microcosm.frame exports fragmentation_warnings_silenced"
+        )
+        return context_manager
+
+    def test_inserting_into_a_fragmented_table_raises_no_warning_inside(
+        self,
+    ) -> None:
+        silenced = self._context_manager()
+        person = _fragmented_person_frame().person.copy(deep=False)
+
+        def insert_silenced() -> None:
+            with silenced():
+                person["bonus"] = np.zeros(4)
+
+        assert _performance_warnings_raised(insert_silenced) == []
+        assert person["bonus"].tolist() == [0.0] * 4
+
+    def test_other_performance_warnings_still_reach_the_caller(self) -> None:
+        silenced = self._context_manager()
+
+        def warn_silenced() -> None:
+            with silenced():
+                warnings.warn(
+                    "another slow path", pd.errors.PerformanceWarning, stacklevel=2
+                )
+
+        assert _performance_warnings_raised(warn_silenced) == ["another slow path"]
+
+    def test_fragmentation_warnings_return_after_the_block(self) -> None:
+        silenced = self._context_manager()
+        person = _fragmented_person_frame().person.copy(deep=False)
+
+        def insert_after_block() -> None:
+            with silenced():
+                pass
+            person["bonus"] = np.zeros(4)
+
+        messages = _performance_warnings_raised(insert_after_block)
+        assert len(messages) == 1
+        assert messages[0].startswith("DataFrame is highly fragmented")
 
 
 class TestCopyOnWriteCheck:

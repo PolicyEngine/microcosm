@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import json
 import re
+from importlib.resources import files
+from pathlib import Path
 
+import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    UK_WITHHELD,
+    ReceiptCells,
     distinct_carriers,
     distinct_count,
     extreme_count,
     floored_share,
     rounded_count,
     small_cell_share,
+    split_share,
     support_band,
 )
 from test_support.paths import paths_for
@@ -81,11 +91,19 @@ def test_support_band(count, expected) -> None:
     assert support_band(count) == expected
 
 
+#: Tools that keep a "<10" label of their own: they read no UK Data Service
+#: records, so the UK floor does not bind them. An entry that no longer writes
+#: the label fails too.
+_US_TOOLS_WITH_THEIR_OWN_LABEL = ("tools/diagnose_us_child_support_gate.py",)
+
+
 def test_no_uk_output_still_withholds_at_ten() -> None:
     """Every UK receipt, gate note and tool withholds through
     ``UK_DISCLOSURE_FLOOR``. One that still writes the old "<10" label stays on
     the floor of ten without anyone noticing, as the SPI pay-floor receipt of
-    microcosm#1426 would if it landed second (the review of microcosm#1422)."""
+    microcosm#1426 would if it landed second (the review of microcosm#1422).
+    The scan covers every tool, so a US tool that keeps its own label is named
+    in ``_US_TOOLS_WITH_THEIR_OWN_LABEL``."""
 
     root = paths_for("microcosm-build").repository
     build = paths_for("microcosm-build").package / "src" / "microcosm" / "build"
@@ -102,7 +120,7 @@ def test_no_uk_output_still_withholds_at_ten() -> None:
         )
         if label.search(path.read_text(encoding="utf-8"))
     )
-    assert writers == []
+    assert writers == sorted(_US_TOOLS_WITH_THEIR_OWN_LABEL)
 
 
 #: Every ten the guard finds that is not a floor of ten on survey records:
@@ -147,7 +165,10 @@ _KEPT_TENS: dict[str, tuple[tuple[str, int], ...]] = {
     "uk_runtime/size_evaluation.py": (("(values > 10)", 1),),
     "uk_runtime/spi_dependency.py": (("goes to HMRC at least ten", 2),),
     "uk/spec/sources.yaml": (
-        ("over at least 10 rows (a statistical floor", 1),
+        (
+            "over at least 10 of those rows and three source households (a statistical floor",
+            1,
+        ),
         # The zero-emission share's pooling floor, a statistical floor
         # (microcosm#1095 B3, J2).
         ("minimum_zero_emission_cars: 10", 1),
@@ -182,6 +203,13 @@ _KEPT_TENS: dict[str, tuple[tuple[str, int], ...]] = {
         ("goes to HMRC at least ten working days", 1),
     ),
     "tools/graph_uk_spine_fixture.py": (("4 <= band <= 9", 1),),
+    # The band edge of the BRMA distribution tool's shares (microcosm#931): a
+    # cell whose counts read "3-9" prints no benefit-unit share or z, which
+    # would narrow that band; its counts follow the floor of three.
+    "tools/emit_uk_brma_distribution.py": (
+        ("SHARE_MINIMUM_SOURCES = 10", 1),
+        ("withheld in a cell resting on fewer than ten source households", 1),
+    ),
 }
 #: The hand-written UK JSON files; the generated ones repeat what these say.
 _UK_HAND_WRITTEN_JSON = (
@@ -339,6 +367,37 @@ def test_small_cell_share() -> None:
         small_cell_share(0.1, -1)
 
 
+@settings(max_examples=300, deadline=None)
+@given(
+    share=st.floats(0.0, 1.0),
+    inside=st.integers(0, 40),
+    outside=st.integers(0, 40),
+)
+def test_a_split_share_is_withheld_when_either_group_is_small(
+    share, inside, outside
+) -> None:
+    """A group of one or two records on either side withholds the share,
+    since the other group's share is its complement; otherwise the share is
+    given as it is. The two sides withhold together."""
+
+    small = any(0 < count < UK_DISCLOSURE_FLOOR for count in (inside, outside))
+    result = split_share(share, inside, outside)
+    assert (result == UK_WITHHELD) is small
+    if not small:
+        assert result == share
+    assert (split_share(1.0 - share, outside, inside) == UK_WITHHELD) is small
+
+
+def test_split_share_refuses_a_negative_count_and_a_share_outside_zero_one() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        split_share(0.5, -1, 4)
+    with pytest.raises(ValueError, match="negative"):
+        split_share(0.5, 4, -1)
+    for share in (-0.01, 1.01):
+        with pytest.raises(ValueError, match="must lie in"):
+            split_share(share, 1, 4)
+
+
 def test_distinct_carriers_count_keyed_rows_of_positive_weight() -> None:
     """The receipts' one carrier rule (the third review of #1305)."""
 
@@ -378,6 +437,10 @@ def test_a_cell_is_counted_by_the_same_rule() -> None:
 _ROW_IDENTITY_COLUMNS = frozenset(
     {"household_id", "person_household_id", "household_source_id"}
 )
+#: Attributes that hold such a column's values: a field named for the rows'
+#: households, as the carer link's routes hold each person's household
+#: (``frs_disability._CarerRoutes.households``), so a count of it counts rows.
+_ROW_IDENTITY_ATTRIBUTES = frozenset({"households"})
 #: Counts of those columns that are no floor: structural checks over rows,
 #: that every benefit unit sits in one household and every SPI band donor
 #: holds exactly one carrier. Each entry names the phrase holding the count
@@ -456,11 +519,16 @@ def _row_identity(
                 return True
             node = node.value
         elif isinstance(node, ast.Attribute):
-            if node.attr in _ROW_IDENTITY_COLUMNS:
+            if node.attr in _ROW_IDENTITY_COLUMNS | _ROW_IDENTITY_ATTRIBUTES:
                 return True
             if node.attr not in _VALUE_KEEPING_ATTRIBUTES:
                 return False
             node = node.value
+        elif isinstance(node, ast.IfExp):
+            # Either branch's values can reach the count.
+            return _row_identity(node.body, names, constants) or _row_identity(
+                node.orelse, names, constants
+            )
         elif isinstance(node, ast.Call):
             name = _call_name(node)
             if isinstance(node.func, ast.Attribute) and name in _VALUE_KEEPING_METHODS:
@@ -594,9 +662,10 @@ def test_no_uk_floor_counts_rows_by_their_household_ids() -> None:
     household's copies as sources of their own. Over the UK runtime and the UK
     tools, a distinct count (``distinct_count``, ``distinct_carriers``,
     ``nunique``, ``value_counts``, or ``len`` of a ``set`` or ``unique``) of
-    such a column, or of a name holding one, must be named in
-    ``_KEPT_ROW_COUNTS``; floors count through
-    ``receipt_counts.record_source_households`` instead.
+    such a column, or of a name, a ``households`` field or either branch of a
+    conditional holding one, must be named in ``_KEPT_ROW_COUNTS``; floors
+    count through ``receipt_counts.record_source_households`` instead, or,
+    before the first copying step, ``receipt_counts.own_source_households``.
     """
 
     import ast
@@ -671,6 +740,9 @@ def test_no_uk_floor_counts_rows_by_their_household_ids() -> None:
         'KEY = "household_source_id"\nn = households[KEY].nunique()',
         'KEY = "household_id"\nn = households.groupby(KEY).ngroups',
         'ids = households["household_id"].to_numpy()\nn = distinct_count(ids)',
+        "n = len(set(routes.households.tolist()))",
+        "keys = routes.households if keys is None else keys\n"
+        "n = len(set(keys[base].tolist()))",
     ],
 )
 def test_the_static_scan_sees_every_form_of_a_row_count(source) -> None:
@@ -688,9 +760,191 @@ def test_the_static_scan_sees_every_form_of_a_row_count(source) -> None:
         'n = len(households.drop_duplicates("region"))',
         'n = distinct_count(record_source_households(tables, "household", stage=s))',
         'KEY = "household_id"\nn = len(households)',
+        "keys = own_source_households(person) if keys is None else keys\n"
+        "n = len(set(keys[base].tolist()))",
     ],
 )
 def test_the_static_scan_passes_counts_of_other_keys(source) -> None:
     import ast
 
     assert _row_identity_counts(ast.parse(source)) == []
+
+
+# --- a receipt after the clones never rounds a sum of frame rows ---------------------
+
+#: The printers of a count: each takes the count as its first argument.
+_COUNT_PRINTERS = frozenset({"rounded_count", "support_band", "extreme_count"})
+#: Per module of a stage that runs after the geographic clones, how many times
+#: it prints ``int(<mask>.sum())`` directly, and what those rows are. Donor
+#: records are a survey's own rows, which the clones do not multiply.
+_KEPT_ROW_SUMS: dict[str, tuple[int, str]] = {
+    "aps_occupation.py": (6, "APS donor records"),
+    "etb_vat.py": (2, "ETB donor records"),
+    "gambling_participation.py": (2, "donor records the models train on"),
+    "isa_subscriptions.py": (2, "WAS donor households"),
+    "lcfs_consumption.py": (5, "LCFS and NTS donor records"),
+    "spi_income.py": (2, "SPI donor frame records"),
+}
+
+
+def _printed_row_sums(tree) -> int:
+    """The calls of a count printer on ``int(<expression>.sum())``."""
+
+    import ast
+
+    found = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if _call_name(node) not in _COUNT_PRINTERS:
+            continue
+        counted = node.args[0]
+        if not (
+            isinstance(counted, ast.Call)
+            and isinstance(counted.func, ast.Name)
+            and counted.func.id == "int"
+            and counted.args
+        ):
+            continue
+        summed = counted.args[0]
+        if (
+            isinstance(summed, ast.Call)
+            and isinstance(summed.func, ast.Attribute)
+            and summed.func.attr == "sum"
+        ):
+            found += 1
+    return found
+
+
+def test_no_stage_after_the_clones_prints_a_sum_of_frame_rows() -> None:
+    """After ``geographic_expand`` a frame holds each source household once
+    per clone, so a sum of frame rows grows with the clone count. A receipt
+    there counts distinct source households among clone 0's rows
+    (``record_source_households``, ``record_clone_zero_rows``,
+    ``distinct_count``; microcosm#931, microcosm#1815).
+
+    Over the modules of the stages from ``geographic_expand`` on, and the UK
+    runtime modules they compute through, every direct
+    ``printer(int(<mask>.sum()))`` must be named in ``_KEPT_ROW_SUMS`` with
+    the rows it counts. The scan reads that one form: a sum bound to a name
+    first is not seen, so it is a net for the common slip, not a proof.
+    """
+
+    import ast
+
+    from microcosm.build.uk_runtime import graph_kernels
+
+    roster = [
+        stage["stage"]
+        for stage in json.loads(
+            files("microcosm.build.uk")
+            .joinpath("source_stages.json")
+            .read_text(encoding="utf-8")
+        )["stages"]
+    ]
+    after = roster[roster.index("geographic_expand") :]
+    runtime = paths_for("microcosm-build").package / "src/microcosm/build/uk_runtime"
+
+    def stage_files(stages) -> set[Path]:
+        """Each stage's module and the UK runtime modules it computes through."""
+
+        paths: set[Path] = set()
+        for stage in stages:
+            paths.add(runtime / f"{graph_kernels._STAGE_MODULES[stage]}.py")
+            for helper in graph_kernels._STAGE_HELPER_MODULES.get(stage, ()):
+                path = Path(helper.__file__)
+                if path.parent == runtime:
+                    paths.add(path)
+        return paths
+
+    # A module a stage before the clones also computes through counts that
+    # stage's rows, which are sources.
+    paths = stage_files(after) - stage_files(set(roster) - set(after))
+    found: dict[str, int] = {}
+    for path in sorted(paths):
+        count = _printed_row_sums(ast.parse(path.read_text(encoding="utf-8")))
+        if count:
+            found[path.name] = count
+    assert found == {name: count for name, (count, _) in _KEPT_ROW_SUMS.items()}
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data())
+def test_a_receipts_cells_count_sources_once_whatever_the_clone_count(data) -> None:
+    """Invented rows only. The receipts' cells (``ReceiptCells``) over one
+    clone and over K clones of the same rows at 1/K of the weight:
+
+    - a cell's count is the same, the rounded count of its distinct source
+      households, however many rows a source has and whatever each later
+      clone's own rows are;
+    - a weighted figure is withheld exactly where one or two source
+      households carry it on rows of positive weight, at every K.
+    """
+
+    rows = data.draw(st.integers(min_value=1, max_value=40))
+    sources = np.asarray(
+        data.draw(
+            st.lists(
+                st.integers(min_value=1, max_value=12), min_size=rows, max_size=rows
+            )
+        ),
+        dtype=np.int64,
+    )
+    weights = np.asarray(
+        data.draw(
+            st.lists(st.sampled_from((0.0, 1.0, 2.5)), min_size=rows, max_size=rows)
+        )
+    )
+    mask = np.asarray(
+        data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+    )
+    clone_count = data.draw(st.integers(min_value=1, max_value=6))
+    # Each later clone draws its own flags, so its rows of the cell differ.
+    later = [
+        np.asarray(
+            data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+        )
+        for _ in range(clone_count - 1)
+    ]
+
+    once = ReceiptCells(
+        sources=sources, counted=np.ones(rows, dtype=bool), weights=weights
+    )
+    cloned = ReceiptCells(
+        sources=np.tile(sources, clone_count),
+        counted=np.repeat(np.arange(clone_count) == 0, rows),
+        weights=np.tile(weights / clone_count, clone_count),
+    )
+    cell = np.concatenate([mask, *later])
+
+    distinct = len(set(sources[mask].tolist()))
+    assert once.count(mask) == rounded_count(distinct)
+    assert cloned.count(cell) == once.count(mask)
+
+    for cells, rows_of_cell in ((once, mask), (cloned, cell)):
+        carriers = len(set(cells.sources[rows_of_cell & (cells.weights > 0)].tolist()))
+        assert cells.support(rows_of_cell) == carriers
+        printed = cells.weighted(0.25, rows_of_cell)
+        if 0 < carriers < UK_DISCLOSURE_FLOOR:
+            assert printed == UK_WITHHELD
+        else:
+            assert printed == 0.25
+
+
+def test_a_receipts_cells_refuse_arrays_that_do_not_align() -> None:
+    with pytest.raises(ValueError, match="must align"):
+        ReceiptCells(
+            sources=np.arange(3), counted=np.ones(2, dtype=bool), weights=np.ones(3)
+        )
+
+
+def test_the_row_sum_scan_sees_the_form_it_names() -> None:
+    import ast
+
+    seen = ast.parse(
+        "a = rounded_count(int(mask.sum()))\n"
+        "b = support_band(int((left & right).sum()))\n"
+        "c = rounded_count(distinct_count(sources, mask & counted))\n"
+        "d = rounded_count(len(table))\n"
+    )
+    assert _printed_row_sums(seen) == 2

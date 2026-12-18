@@ -50,7 +50,9 @@ import numpy as np
 
 import microcosm.build.calibration_columns as calibration_columns_module
 import microcosm.build.calibration_predicates as calibration_predicates_module
+import microcosm.build.chronicle_epoch as chronicle_epoch_module
 import microcosm.build.ledger_artifact as ledger_artifact_module
+import microcosm.build.ledger_targets as ledger_targets_module
 import microcosm.build.reference_factors as reference_factors_module
 import microcosm.build.reference_intervals as reference_intervals_module
 import microcosm.build.reference_profiles as reference_profiles_module
@@ -61,7 +63,9 @@ import microcosm.calibrate.monetary_binding as monetary_binding_module
 import microcosm.calibrate.registry as registry_module
 import microcosm.calibrate.target as target_module
 import microcosm.frame.bundle as frame_bundle_module
+import microcosm.frame.concepts as frame_concepts_module
 import microcosm.frame.schema as frame_schema_module
+import microcosm.frame.shared_columns as frame_shared_columns_module
 import microcosm.frame.unit_construction as units_module
 import microcosm.frame.weights as frame_weights_module
 from microcosm.build.calibration_columns import prepare_calibration_columns
@@ -572,8 +576,22 @@ _MATRIX_MODULES = (
     target_module,
     frame_bundle_module,
     frame_schema_module,
+    frame_shared_columns_module,
     frame_weights_module,
 )
+
+
+def _prepared_column_inventory(bindings: Mapping[str, object]) -> set[tuple[str, str]]:
+    """Return every (entity, column) prepared by calibration_bindings."""
+    inventory = {
+        (row["entity"], row["name"])
+        for row in (*bindings.get("columns", ()), *bindings.get("roster_counts", ()))
+    }
+    for row in bindings.get("census_family_counts", ()):
+        entity = row["entity"]
+        for column in row["outputs"].values():
+            inventory.add((entity, column))
+    return inventory
 
 
 class CalibrationPrepareKernel(KernelBase):
@@ -592,6 +610,7 @@ class CalibrationPrepareKernel(KernelBase):
 
         return source_hash(
             type(self),
+            _prepared_column_inventory,
             _columns,
             graph_inputs,
             artifact_types,
@@ -601,6 +620,15 @@ class CalibrationPrepareKernel(KernelBase):
             reference_intervals_module,
             reference_factors_module,
             reference_profiles_module,
+            # validate_reference_resolution checks the factor evidence's
+            # Chronicle feed identity through these two, and the bindings and
+            # columns are digested as canonical JSON (microcosm#931).
+            ledger_artifact_module,
+            chronicle_epoch_module,
+            canonical_json,
+            # reference_factors checks a published projection's schedule
+            # selectors through ledger_targets (microcosm#931).
+            ledger_targets_module,
             dependencies=self.capabilities.dependencies,
         )
 
@@ -666,10 +694,7 @@ class CalibrationPrepareKernel(KernelBase):
         tables = prepare_calibration_columns(
             context.tables, bindings, intervals=intervals
         )
-        inventory = {
-            (row["entity"], row["name"])
-            for row in (*bindings["columns"], *bindings.get("roster_counts", ()))
-        }
+        inventory = _prepared_column_inventory(bindings)
         if {(item.entity, item.column) for item in context.node.outputs} != inventory:
             raise ValueError(
                 f"{self.ref} must own the exact prepared-column inventory."
@@ -798,10 +823,7 @@ def _preparation_binding(
     ):
         raise ValueError("Invalid calibration preparation artifact.")
     bindings = evidence.get("bindings", {})
-    inventory = {
-        (row["entity"], row["name"])
-        for row in (*bindings.get("columns", ()), *bindings.get("roster_counts", ()))
-    }
+    inventory = _prepared_column_inventory(bindings)
     rows = evidence.get("columns", ())
     if (
         sha256_text(canonical_json(bindings)) != evidence.get("bindings_sha256")
@@ -954,6 +976,7 @@ class TargetsProblemKernel(KernelBase):
     def implementation_hash(self) -> str:
         return source_hash(
             type(self),
+            _prepared_column_inventory,
             graph_inputs,
             artifact_types,
             registry_module,
@@ -963,6 +986,18 @@ class TargetsProblemKernel(KernelBase):
             reference_profiles_module,
             reference_selection_module,
             *_MATRIX_MODULES,
+            # decode_target_surface checks the surface's factor evidence and
+            # its Chronicle feed identity through these three; the interval
+            # diagnostics count source households by frame.concepts' column
+            # name and are digested as canonical JSON (microcosm#931).
+            reference_factors_module,
+            ledger_artifact_module,
+            chronicle_epoch_module,
+            frame_concepts_module,
+            canonical_json,
+            # reference_factors checks a published projection's schedule
+            # selectors through ledger_targets (microcosm#931).
+            ledger_targets_module,
             dependencies=self.capabilities.dependencies,
         )
 

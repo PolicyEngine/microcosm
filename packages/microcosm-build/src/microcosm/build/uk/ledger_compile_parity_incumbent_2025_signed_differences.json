@@ -1,11 +1,11 @@
 {
- "compiled_count": 1714,
+ "compiled_count": 1737,
  "counts_by_kind": {
   "calibration_drift": 564,
   "fixture_only": 44,
-  "ledger_only": 1121
+  "ledger_only": 1144
  },
- "difference_count": 1729,
+ "difference_count": 1752,
  "differences": [
   {
    "fixture_value": 1608000.0,
@@ -6309,6 +6309,132 @@
   },
   {
    "kind": "ledger_only",
+   "ledger_value": 1524078431.372549,
+   "name": "hmrc.spi_scotland_property.amount",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 114091772.54037693,
+   "name": "hmrc.spi_scotland_property.amount_100000_to_150000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 189524371.03580916,
+   "name": "hmrc.spi_scotland_property.amount_150000_and_over",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 197540261.46105826,
+   "name": "hmrc.spi_scotland_property.amount_20000_to_30000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 205155006.31318378,
+   "name": "hmrc.spi_scotland_property.amount_30000_to_40000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 229272560.31278357,
+   "name": "hmrc.spi_scotland_property.amount_40000_to_50000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 294853596.1288746,
+   "name": "hmrc.spi_scotland_property.amount_50000_to_70000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 186764485.64477384,
+   "name": "hmrc.spi_scotland_property.amount_70000_to_100000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 106876377.935689,
+   "name": "hmrc.spi_scotland_property.amount_under_20000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 144331.06267029973,
+   "name": "hmrc.spi_scotland_property.taxpayers",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 7887.4741710927,
+   "name": "hmrc.spi_scotland_property.taxpayers_100000_to_150000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 6709.121019360788,
+   "name": "hmrc.spi_scotland_property.taxpayers_150000_and_over",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 24149.632847391425,
+   "name": "hmrc.spi_scotland_property.taxpayers_20000_to_30000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 23667.93332085151,
+   "name": "hmrc.spi_scotland_property.taxpayers_30000_to_40000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 23538.09275677016,
+   "name": "hmrc.spi_scotland_property.taxpayers_40000_to_50000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 27257.612460925626,
+   "name": "hmrc.spi_scotland_property.taxpayers_50000_to_70000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 13703.926112367326,
+   "name": "hmrc.spi_scotland_property.taxpayers_70000_to_100000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 17417.26998154021,
+   "name": "hmrc.spi_scotland_property.taxpayers_under_20000",
+   "period": 2025,
+   "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
    "ledger_value": 1151515.0,
    "name": "hmrc.tfc.children_with_used_accounts",
    "period": 2025,
@@ -6369,6 +6495,41 @@
    "name": "mhclg.council_tax_stock.single_adult_discount",
    "period": 2025,
    "reason": "Ledger-compiled row has no fixture counterpart at this comparison period."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 34514.959,
+   "name": "microcosm.centax_childcare_parents.ani_120k_to_200k",
+   "period": 2025,
+   "reason": "ledger_only by construction: the row is a Microcosm-derived count of parents of age-eligible 3- and 4-year-olds in England in one adjusted net income cell: CenTax's share of HMRC's 2021-22 tabulation (Advani, Flew, Pepin-Hall and Summers 2026, Figures 3.1, 3.3, 3.6 and 3.7) times the baseline build's own parents (uk/centax_childcare_parent_facts.json), compiled beside the Chronicle feed. The incumbent registry carries no such row, so the difference is the derived target itself. The rows bind on the national line only (calibration_lines; microcosm#1399)."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 205212.584,
+   "name": "microcosm.centax_childcare_parents.ani_50k_to_80k",
+   "period": 2025,
+   "reason": "ledger_only by construction: the row is a Microcosm-derived count of parents of age-eligible 3- and 4-year-olds in England in one adjusted net income cell: CenTax's share of HMRC's 2021-22 tabulation (Advani, Flew, Pepin-Hall and Summers 2026, Figures 3.1, 3.3, 3.6 and 3.7) times the baseline build's own parents (uk/centax_childcare_parent_facts.json), compiled beside the Chronicle feed. The incumbent registry carries no such row, so the difference is the derived target itself. The rows bind on the national line only (calibration_lines; microcosm#1399)."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 78751.175,
+   "name": "microcosm.centax_childcare_parents.ani_80k_to_120k",
+   "period": 2025,
+   "reason": "ledger_only by construction: the row is a Microcosm-derived count of parents of age-eligible 3- and 4-year-olds in England in one adjusted net income cell: CenTax's share of HMRC's 2021-22 tabulation (Advani, Flew, Pepin-Hall and Summers 2026, Figures 3.1, 3.3, 3.6 and 3.7) times the baseline build's own parents (uk/centax_childcare_parent_facts.json), compiled beside the Chronicle feed. The incumbent registry carries no such row, so the difference is the derived target itself. The rows bind on the national line only (calibration_lines; microcosm#1399)."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 26055.201,
+   "name": "microcosm.centax_childcare_parents.female_ani_80k_to_150k",
+   "period": 2025,
+   "reason": "ledger_only by construction: the row is a Microcosm-derived count of parents of age-eligible 3- and 4-year-olds in England in one adjusted net income cell: CenTax's share of HMRC's 2021-22 tabulation (Advani, Flew, Pepin-Hall and Summers 2026, Figures 3.1, 3.3, 3.6 and 3.7) times the baseline build's own parents (uk/centax_childcare_parent_facts.json), compiled beside the Chronicle feed. The incumbent registry carries no such row, so the difference is the derived target itself. The rows bind on the national line only (calibration_lines; microcosm#1399)."
+  },
+  {
+   "kind": "ledger_only",
+   "ledger_value": 28047.888,
+   "name": "microcosm.centax_childcare_parents.london_ani_80k_to_150k",
+   "period": 2025,
+   "reason": "ledger_only by construction: the row is a Microcosm-derived count of parents of age-eligible 3- and 4-year-olds in England in one adjusted net income cell: CenTax's share of HMRC's 2021-22 tabulation (Advani, Flew, Pepin-Hall and Summers 2026, Figures 3.1, 3.3, 3.6 and 3.7) times the baseline build's own parents (uk/centax_childcare_parent_facts.json), compiled beside the Chronicle feed. The incumbent registry carries no such row, so the difference is the derived target itself. The rows bind on the national line only (calibration_lines; microcosm#1399)."
   },
   {
    "kind": "ledger_only",

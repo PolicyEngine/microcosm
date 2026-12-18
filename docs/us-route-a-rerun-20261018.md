@@ -150,10 +150,14 @@ that decision is outstanding.
   whole-base, national/state target surface and batch size 2000. The original
   d122 text described the first release; confirm this remains the intended
   configuration for the rerun.
-- `RELEASE_RAM_GIB=50`, `RELEASE_WALL_SECONDS=345600`,
-  `RESOURCE_WAIT_HOURS=12` and batch size 2000: inherited admission/budget
-  settings, unmeasured on the new commit and current load. The 110 GiB RSS
-  cap remains enforced.
+- `RELEASE_WALL_SECONDS=345600`, `RESOURCE_WAIT_HOURS=12` and batch size
+  2000: inherited settings, unmeasured on the new commit and current load.
+  The template no longer sets `RELEASE_RAM_GIB`, the free memory the release
+  waited for (50 GiB then), which the driver now refuses: since tracker task
+  2.6 · 4 the release waits for no free memory of its own, and the supervisor
+  stops every stage at the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of
+  memory by default), where it stopped the release at 110 GiB of resident
+  memory then.
 - Staging: `ROUTE_A_STAGING=1`; destination explicitly
   `policyengine/populace-us-staging`. Check runtime helper access and dashboard
   delivery on launch day. Do not fetch/store credentials during preparation.
@@ -330,7 +334,11 @@ stages, not the whole base: a 32 GiB RSS cap (the interrupted whole attempt
 peaked at 11.66 GiB), 24 GiB RAM and 30 GiB disk admission, a six-hour wall
 limit and the persistent 20 GiB disk floor. Admission refusal needs a later operator
 retry; it does not silently run on the overloaded machine. It never invokes
-`--stage all` locally.
+`--stage all` locally. Since tracker task 2.6 · 4 the supervisor refuses a
+config that sets `rss_bytes` (refusal `RSS_LIMIT_NOT_READ`), here and in
+step 6's release guard checks: to repeat these steps with it, remove
+`rss_bytes` from the configs and set `MICROCOSM_MEMORY_BUDGET` (`32GiB` for
+the cap above) in their `env`.
 
 ```bash
 W=$WT_ROOT/microcosm-route-a-${C:0:12}
@@ -459,7 +467,14 @@ LINEAGE=$FETCH/compare-lineage.json
 RUN=$RUN_ROOT/run-${C:0:12}
 (
   set -euo pipefail
-  test ! -e "$RUN/base-out" && test ! -e "$RUN/base-sup"
+  # An explicit if: under `set -e`, `test A && test B` does not stop the block
+  # when the first test fails. -L refuses a dangling link, which -e reports
+  # as absent. The tests name each path, so the guard assigns no variable.
+  if [ -e "$RUN/base-sup" ] || [ -L "$RUN/base-sup" ] ||
+    [ -e "$RUN/base-out" ] || [ -L "$RUN/base-out" ]; then
+    echo "refusing: $RUN already has base-sup or base-out; never overwrite a base" >&2
+    exit 1
+  fi
   python3 tools/modal_us_stage_plan.py verify-receipt "$RECEIPT" \
     --state-root "$FETCH/state" --prefix base-out --strict
   python3 tools/modal_us_stage_plan.py compare-lineage "$RECEIPT" \
@@ -521,8 +536,10 @@ CLASS=$LOCAL/lineage-class-check-stage001.json
 
 The fetched file must hash to the receipt's digest for it, the same digest
 `compare-lineage` printed for Modal. The scratch copy is removed on any exit.
-Exit 0 means the difference is inside the class. Then run the rest of the step 5 block by hand from `mkdir -p
-"$RUN/base-out"`, and copy `$CLASS` and the check script into `$RUN/base-sup/`.
+Exit 0 means the difference is inside the class. Then run the rest of the step 5
+block in one `( set -euo pipefail; ... )` subshell, so a refusal stops it: the
+`if` that refuses an occupied path first, then everything from `mkdir -p
+"$RUN/base-out"`. Copy `$CLASS` and the check script into `$RUN/base-sup/`.
 Add a `lineage_exception` entry (ruling, check file, verdict) to `RESULT.json`
 and name the exception in `ACCEPTED`. Exit 1 stops for Max.
 

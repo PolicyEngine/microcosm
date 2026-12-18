@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.replicate_strata import replicate_strata
 from microcosm.build.uk_runtime import property_purchases as pp
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.frame import WeightKind
@@ -213,6 +214,79 @@ def test_prices_fit_the_count_and_value_within_the_floor_and_the_stock() -> None
     assert not bought[:6].any()  # below the floor, or at zero weight
     assert result.receipt["fitted_value"] == pytest.approx(target.value, rel=1e-8)
     assert result.receipt["purchaser_support"] in {"<3", "3-9", "10-29", "30+"}
+
+
+@pytest.mark.parametrize("clones", (2, 4))
+def test_each_clone_s_purchases_are_fitted_on_their_own(clones: int) -> None:
+    """On geographic clones each clone's purchasers and prices are fitted to
+    the targets on that clone's households, at one-clone weights, so clone 0
+    buys what a one-clone frame buys whatever stock the other clones hold
+    (microcosm#1815). One fit over every clone moves clone 0's purchases."""
+
+    alone_inputs = _inputs()
+    target = _target()
+    alone = pp.impute_property_purchase_prices(**alone_inputs, target=target)
+    n = len(alone_inputs["stock"])
+    rng = np.random.default_rng(11)
+    pool = {
+        "stock": np.concatenate(
+            [
+                alone_inputs["stock"],
+                *(
+                    alone_inputs["stock"] * rng.lognormal(0.0, 0.7, n)
+                    for _ in range(1, clones)
+                ),
+            ]
+        ),
+        "weights": np.tile(alone_inputs["weights"], clones) / clones,
+        "sdlt_mask": np.tile(alone_inputs["sdlt_mask"], clones),
+        "event_uniforms": np.concatenate(
+            [alone_inputs["event_uniforms"], rng.random(n * (clones - 1))]
+        ),
+        "price_uniforms": np.concatenate(
+            [alone_inputs["price_uniforms"], rng.random(n * (clones - 1))]
+        ),
+        "source_ids": np.tile(alone_inputs["source_ids"], clones),
+    }
+    strata = replicate_strata(np.repeat(np.arange(clones), n), rows=n * clones)
+
+    within = pp.impute_property_purchase_prices_within_clones(
+        **pool, target=target, strata=strata
+    )
+
+    assert within.prices[:n].tobytes() == alone.prices.tobytes()
+    block = within.receipt.pop("clones")
+    assert within.receipt == alone.receipt
+    assert block["largest_transactions_relative_deviation"] >= abs(
+        alone.receipt["fitted_transactions"] / target.transactions - 1.0
+    )
+    assert 0.0 <= block["largest_value_shortfall_share"] <= 1.0
+    # Every clone meets the value target at one-clone weights.
+    for index in range(clones):
+        rows = np.repeat(np.arange(clones), n) == index
+        value = float(
+            np.dot(
+                within.prices[rows],
+                pool["weights"][rows] * clones * pool["sdlt_mask"][rows],
+            )
+        )
+        assert value == pytest.approx(target.value, rel=1e-8)
+    pooled = pp.impute_property_purchase_prices(**pool, target=target)
+    assert pooled.prices[:n].tobytes() != alone.prices.tobytes()
+
+
+def test_one_stratum_is_the_plain_purchase_fit() -> None:
+    inputs = _inputs()
+    target = _target()
+    alone = pp.impute_property_purchase_prices(**inputs, target=target)
+    for labels in (None, np.zeros(len(inputs["stock"]), dtype=np.int64)):
+        within = pp.impute_property_purchase_prices_within_clones(
+            **inputs,
+            target=target,
+            strata=replicate_strata(labels, rows=len(inputs["stock"])),
+        )
+        assert within.prices.tobytes() == alone.prices.tobytes()
+        assert within.receipt == alone.receipt
 
 
 def test_the_threshold_applies_outside_the_fit_regions() -> None:
@@ -618,6 +692,9 @@ def _copies_frame():
         {
             "household_id": ids,
             "source_household_id": np.arange(n, dtype="int64") % 2,
+            # One geographic clone, as geographic_expand writes it: the
+            # node's surface declares the index (microcosm#1815).
+            "household_clone_index": np.zeros(n, dtype="int64"),
             "region": pd.array(["LONDON"] * n, dtype="string"),
             "other_residential_property_value": np.full(n, 200_000.0),
             "non_residential_property_value": np.zeros(n),

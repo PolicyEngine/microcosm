@@ -224,8 +224,8 @@ posture (`release_candidate`, or `synthetic_smoke`, never both): it holds when
 no entry blocks, the phase was reached and no upstream phase blocked. A
 kernel exception, including a parameter outside a binding's vocabulary,
 becomes the outcome `fail` through the executor, and the report's consumers
-become `unreached`. Report signing stays in the outer command that
-materializes a release.
+become `unreached`. The report's attestation, with its release id, stays in
+the outer command that materializes a release.
 
 The report carries the gate manifest document it was evaluated against, and
 `decode_gate_report` replays it. Every row must be one the battery could

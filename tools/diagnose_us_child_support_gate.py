@@ -12,7 +12,10 @@ directory), without running the base:
     uv run --no-sync python tools/diagnose_us_child_support_gate.py \
         "$RUN/base-checkpoints" --out child_support_gate_diagnosis.json
 
-It reads the checkpoint directory and never writes to it. It reruns only the
+It reads the checkpoint directory and never writes to it. ``--out`` must name
+a new file outside that directory: before running anything, the tool refuses
+a path that already exists (a hard link to a checkpoint included) or that
+lies inside the directory under any name for it. It reruns only the
 child-support stage, in this process, several ways:
 
 1. the base's own seed (it repeats the base's draw);
@@ -35,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -168,6 +172,22 @@ def _run(frame, *, seed: int, year: int, gate: str | None) -> dict[str, object]:
     return entry
 
 
+def _output_path(out: Path, root: Path) -> Path:
+    """Return the report's path, refusing one that could reach the checkpoints.
+
+    ``root`` is the resolved checkpoint directory. A path in a folder that is
+    ``root``, under any name, is refused, and so is a path that already exists,
+    which covers a hard link to a checkpoint.
+    """
+    resolved = out.resolve()
+    for folder in (resolved.parent, *resolved.parent.parents):
+        if folder.exists() and os.path.samefile(folder, root):
+            sys.exit("--out must be outside the checkpoint directory.")
+    if out.is_symlink() or resolved.exists():
+        sys.exit(f"--out names an existing file ({out}); give a new path.")
+    return resolved
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("checkpoint_dir", type=Path)
@@ -177,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = args.checkpoint_dir.resolve()
+    out = None if args.out is None else _output_path(args.out, root)
     frame, run_config, checkpoint = _load(root)
     seed = int(run_config["seed"])
     year = int(run_config["target_year"])
@@ -204,11 +225,13 @@ def main(argv: list[str] | None = None) -> int:
         "runs": runs,
     }
     text = json.dumps(report, indent=2, sort_keys=True)
-    if args.out is not None:
-        out = args.out.resolve()
-        if root in out.parents:
-            sys.exit("--out must be outside the checkpoint directory.")
-        out.write_text(text + "\n")
+    if out is not None:
+        # Mode "x" also refuses a file made at that path while the runs went on.
+        try:
+            with out.open("x") as handle:
+                handle.write(text + "\n")
+        except FileExistsError:
+            sys.exit(f"--out names an existing file ({out}); give a new path.")
         print(f"wrote {out}")
     else:
         print(text)

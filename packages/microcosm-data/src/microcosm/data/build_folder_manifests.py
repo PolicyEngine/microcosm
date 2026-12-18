@@ -13,10 +13,12 @@ written, in a directory named after its release, and then calls
 ``microcosm-publish-release-build`` commands the writer prints: one that
 publishes the build, and one that makes it its release's current build.
 
-A build that names another build (an SPM enrichment or a recertification its
-parent, an ACS build its donor) names a build in a folder by ``release`` and
-``build``, and a build that keeps only its tag by its ID and ``revision``.
+A build that names another build (an SPM enrichment its parent, an ACS
+build its donor) names a build in a folder by ``release`` and ``build``, and a
+build that keeps only its tag by its ID and ``revision``.
 :func:`referenced_build` says where either one's files are read.
+:func:`git_blob_sha1` gives the ID the Hub reports for a file it keeps out of
+LFS, which upload compares with the file it handed over.
 """
 
 from __future__ import annotations
@@ -44,8 +46,10 @@ __all__ = [
     "ReferencedBuild",
     "build_folder_build_manifest",
     "build_folder_release_manifest",
+    "git_blob_sha1",
     "publication_commands",
     "referenced_build",
+    "refresh_checksum_ledger",
     "require_offered_build",
     "rewrite_release_dir",
 ]
@@ -191,12 +195,22 @@ def rewrite_release_dir(release_dir: Path | str, *, build: str) -> Path:
                 _serialized(rewrite(manifest, release=release, build=build))
             )
             rewritten.add(name)
+    refresh_checksum_ledger(release_dir, rewritten)
+    return release_dir
+
+
+def refresh_checksum_ledger(release_dir: Path | str, names: set[str]) -> None:
+    """Give the checksum ledger's lines for ``names`` their files' digests.
+
+    A directory without a ledger is left as it is, and so are the ledger's
+    lines for other files.
+    """
+    release_dir = Path(release_dir)
     ledger_path = release_dir / CHECKSUMS_FILE
     if ledger_path.is_file():
         ledger_path.write_text(
-            _refreshed_ledger(release_dir, ledger_path.read_text(), rewritten)
+            _refreshed_ledger(release_dir, ledger_path.read_text(), set(names))
         )
-    return release_dir
 
 
 def publication_commands(
@@ -225,6 +239,12 @@ class ReferencedBuild:
     repo_id: str
     revision: str
     folder: str
+
+
+def git_blob_sha1(content: bytes) -> str:
+    """The ID git, and so the Hub, gives a file of ``content``'s bytes."""
+
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
 
 
 def referenced_build(reference: Mapping[str, Any]) -> ReferencedBuild:

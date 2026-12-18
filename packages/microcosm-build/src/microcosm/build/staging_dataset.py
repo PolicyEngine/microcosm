@@ -3,11 +3,12 @@
 Staging telemetry (:mod:`microcosm.build.staging_v2`) carries reviewed
 aggregate JSON only; population files never pass its content policy. The
 dataset a build produced is staged separately: every file the build's manifest
-registers as an output, plus the manifest and two sidecars, goes into a private
-dataset repository under ``<prefix>/<run_id>/`` in one commit, keyed by the same
-run id as the telemetry. A staged bundle is inspectable, never published:
-nothing here reads or writes a release contract, ``releases/`` or a latest
-pointer.
+registers as an output, plus the manifest and two sidecars, goes into the
+dataset repository the caller names (the release's ``staged_bundle_repo`` in
+the dataset registry, unless told another) under ``<prefix>/<run_id>/`` in one
+commit, keyed by the same run id as the telemetry. A staged bundle is
+inspectable, never published: nothing here reads or writes a release
+contract, ``releases/`` or a latest pointer.
 
 Microcosm verifies the bundle and writes the sidecars; the build's emitter
 uploads it. :func:`stage_bundle` hands every file over by path with its role,
@@ -27,8 +28,13 @@ that is closing starts no new submission.
 
 The module knows nothing about a country's manifest beyond the ``outputs``
 mapping shape ``{name: {"path", "sha256", "bytes"}}``; callers pass the manifest
-filename and any summary fields. Hand-over failures are recorded, never
-raised, and no exception text enters the evidence.
+filename and any summary fields. A build folder of any release is bundled
+from its release manifest instead
+(:meth:`StagedDatasetBundle.from_build_folder`), with the files publication
+lists (``microcosm.data.release.build_folder_files``) and their roles, and its
+two sidecars are written outside the folder (``sidecar_dir``), which never
+changes once written. Hand-over failures are recorded, never raised, and no
+exception text enters the evidence.
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, TypedDict, cast, get_args
 
@@ -58,7 +64,11 @@ from microcosm_emitter_interface.bundles import (
     DatasetBundleReceipt,
     unavailable_bundle_receipt,
 )
-from microcosm_emitter_interface.identifiers import repository_identifier
+from microcosm_emitter_interface.identifiers import (
+    bare_file_name,
+    repository_identifier,
+    role_identifier,
+)
 from microcosm_emitter_interface.submissions import (
     EXECUTION_OVERLAY_ROLE,
     ORRERY_SCHEMA_ROLE,
@@ -211,6 +221,17 @@ _DEFAULT_SUMMARY_KEYS = (
     "releasable",
     "failing_gate_ids",
 )
+#: The release-manifest fields a build folder's bundle summarizes, beside
+#: its release and build.
+_BUILD_FOLDER_SUMMARY_KEYS = (
+    "dataset_role",
+    "built_with_model_package",
+    "built_with_core_package",
+)
+#: A build folder's build manifest, handed over as the bundle's manifest.
+_BUILD_FOLDER_MANIFEST_NAME: Final = "build_manifest.json"
+#: The folder whose every subfolder is read as a build folder of a release.
+_RELEASES_FOLDER: Final = "releases"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SUMS_LINE = re.compile(r"^(?P<sha>[0-9a-f]{64})  (?P<name>[^/\\\s][^/\\]*)$")
@@ -304,7 +325,7 @@ def output_role(key: str) -> str:
 
     Lowercased, with each run of other characters as one ``_``, so that
     ``dataset`` and ``calibration_diagnostics`` keep their names and
-    ``orrery/graph.orrery.json`` becomes ``orrery_graph_orrery_json``.
+    ``orrery/execution.evidence.json`` becomes ``orrery_execution_evidence_json``.
     Digests and identifiers in the key are left out
     (``orrery/evidence-<id>-<digest>-binding.json`` becomes
     ``orrery_evidence_binding_json``). A key that would not start with a
@@ -349,7 +370,13 @@ class StagedFile:
 
 @dataclass(frozen=True)
 class StagedDatasetBundle:
-    """The files a build's manifest vouches for, ready to stage."""
+    """The files a build's manifest vouches for, ready to stage.
+
+    ``sidecar_dir`` is where ``staged_manifest.json`` and ``sha256sums.txt``
+    are written and read: ``run_dir`` for a bundle read from a build's
+    ``outputs`` (:meth:`from_manifest`), and a folder outside the build
+    folder for a build folder's bundle (:meth:`from_build_folder`).
+    """
 
     run_dir: Path
     run_id: str
@@ -358,6 +385,7 @@ class StagedDatasetBundle:
     manifest_bytes: int
     files: tuple[StagedFile, ...]
     summary: dict[str, Any]
+    sidecar_dir: Path
 
     @classmethod
     def from_manifest(
@@ -369,15 +397,24 @@ class StagedDatasetBundle:
         outputs_key: str = "outputs",
         summary_keys: Sequence[str] = _DEFAULT_SUMMARY_KEYS,
         extra_summary: Mapping[str, Any] | None = None,
+        output_directories: Sequence[Path | str] = (),
     ) -> StagedDatasetBundle:
         """Read the manifest and verify every registered output on disk.
 
         Only files the manifest registers are eligible; each must sit in
-        ``run_dir`` and match its recorded SHA-256 and byte count. Anything
-        else in the directory (logs, spools, checkpoints) is never staged.
+        ``run_dir``, or in one of ``output_directories`` (a UK national
+        build keeps its dataset in ``artifacts/`` and its build record at the
+        top of its folder, outside the manifest's ``build/``), and match its
+        recorded SHA-256 and byte count. A name found in more than one of
+        these directories is refused. Anything else in the directories (logs,
+        spools, checkpoints) is never staged. The bundle stays flat: the
+        remote folder holds every file by its name.
         """
 
         directory = Path(run_dir).expanduser().resolve()
+        elsewhere = tuple(
+            Path(other).expanduser().resolve() for other in output_directories
+        )
         run_id = _safe_identifier(run_id, "run_id")
         manifest_path = directory / manifest_name
         if not manifest_path.is_file():
@@ -410,11 +447,21 @@ class StagedDatasetBundle:
             if name in seen:
                 raise StagedDatasetError(f"{outputs_key} registers {name!r} twice.")
             seen.add(name)
-            path = directory / name
-            if not path.is_file():
+            found = [
+                candidate / name
+                for candidate in (directory, *elsewhere)
+                if (candidate / name).is_file()
+            ]
+            if not found:
                 raise StagedDatasetError(
                     f"{outputs_key}.{key} is missing from {directory}: {name}"
                 )
+            if len(found) > 1:
+                raise StagedDatasetError(
+                    f"{outputs_key}.{key} ({name}) is in more than one of "
+                    f"{[str(path.parent) for path in found]}; refusing to choose."
+                )
+            path = found[0]
             recorded = entry.get("sha256")
             if not isinstance(recorded, str) or not _SHA256.fullmatch(recorded):
                 raise StagedDatasetError(
@@ -457,6 +504,131 @@ class StagedDatasetBundle:
             manifest_bytes=int(manifest_path.stat().st_size),
             files=tuple(files),
             summary=_jsonable(summary),
+            sidecar_dir=directory,
+        )
+
+    @classmethod
+    def from_build_folder(
+        cls,
+        build_folder: Path | str,
+        *,
+        run_id: str,
+        sidecar_dir: Path | str,
+        artifact_root: Path | str | None = None,
+    ) -> StagedDatasetBundle:
+        """Read a build folder's release manifest and verify every file it lists.
+
+        The bundle holds every file the folder publishes
+        (``microcosm.data.release.build_folder_files``: the release manifest
+        and each declared artifact, read from the folder or else from
+        ``artifact_root``, each with its release-manifest role and checked
+        against its recorded SHA-256), except ``build_manifest.json``, which
+        is handed over as the build manifest, and the folder's own
+        ``sha256sums.txt``: the bundle's ``sha256sums.txt``, written in
+        ``sidecar_dir`` with ``staged_manifest.json``, lists the same files
+        and digests. ``sidecar_dir`` may not be the build folder, a folder
+        inside it, ``artifact_root``, inside another build folder (a folder
+        holding ``release_manifest.json`` that is named after a build-folder
+        release or sits directly under ``releases/``) or a new folder under
+        ``releases/``, so nothing is written into a build folder. No
+        release contract or check runs: a build folder is staged whatever its
+        checks found, so the release manifest's ``artifacts`` are checked
+        here for what the listing and the emitter need (an object per
+        artifact, a bare file name, a role and a SHA-256), before anything
+        is written.
+        """
+
+        from microcosm.data.contract import (
+            BUILD_MANIFEST_FILE_ROLE,
+            CHECKSUMS_FILE,
+            CHECKSUMS_FILE_ROLE,
+        )
+        from microcosm.data.release import build_folder_files, build_folder_identity
+
+        directory = Path(build_folder).expanduser().resolve()
+        sidecars = Path(sidecar_dir).expanduser().resolve()
+        root = (
+            None
+            if artifact_root is None
+            else Path(artifact_root).expanduser().resolve()
+        )
+        run_id = _safe_identifier(run_id, "run_id")
+        if sidecars == directory or sidecars.is_relative_to(directory):
+            raise StagedDatasetError(
+                f"the sidecar folder {sidecars} is the build folder or inside it; "
+                "a build folder never changes once written."
+            )
+        if root is not None and sidecars == root:
+            raise StagedDatasetError(
+                f"the sidecar folder {sidecars} is the artifact root."
+            )
+        _refuse_sidecars_in_a_build_folder(sidecars)
+        _repository, release, build = build_folder_identity(directory)
+        _check_declared_artifacts(directory)
+        listed = build_folder_files(directory, artifact_root=root)
+        handed_over_separately = {
+            (_BUILD_FOLDER_MANIFEST_NAME, BUILD_MANIFEST_FILE_ROLE),
+            (CHECKSUMS_FILE, CHECKSUMS_FILE_ROLE),
+        }
+        manifest_entry = next(
+            item
+            for item in listed
+            if (item.name, item.role)
+            == (_BUILD_FOLDER_MANIFEST_NAME, BUILD_MANIFEST_FILE_ROLE)
+        )
+        reserved = {
+            _BUILD_FOLDER_MANIFEST_NAME,
+            STAGED_MANIFEST_FILENAME,
+            SHA256SUMS_FILENAME,
+        }
+        files: list[StagedFile] = []
+        for item in listed:
+            if (item.name, item.role) in handed_over_separately:
+                continue
+            if item.role in SIDECAR_ROLES:
+                raise StagedDatasetError(
+                    f"{item.name} has the role {item.role!r}, which the bundle's "
+                    "own sidecar files take."
+                )
+            if item.name in reserved:
+                raise StagedDatasetError(
+                    f"{item.name} is the name of one of the bundle's own files."
+                )
+            try:
+                role_identifier(item.role)
+            except ValueError as error:
+                raise StagedDatasetError(
+                    f"{item.name} has a role the emitter refuses: {error}"
+                ) from error
+            files.append(
+                StagedFile(
+                    name=item.name,
+                    path=item.path,
+                    sha256=item.sha256,
+                    bytes=item.bytes,
+                    role=item.role,
+                )
+            )
+        manifest = json.loads(
+            (directory / "release_manifest.json").read_text(encoding="utf-8")
+        )
+        summary = {"release": release, "build": build}
+        summary.update(
+            {
+                key: manifest[key]
+                for key in _BUILD_FOLDER_SUMMARY_KEYS
+                if key in manifest
+            }
+        )
+        return cls(
+            run_dir=directory,
+            run_id=run_id,
+            manifest_name=_BUILD_FOLDER_MANIFEST_NAME,
+            manifest_sha256=manifest_entry.sha256,
+            manifest_bytes=manifest_entry.bytes,
+            files=tuple(sorted(files, key=lambda item: item.name)),
+            summary=_jsonable(summary),
+            sidecar_dir=sidecars,
         )
 
     @property
@@ -505,13 +677,16 @@ def write_sidecars(
     prefix: str = DEFAULT_STAGED_DATASET_PREFIX,
     telemetry: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
-    """Write ``staged_manifest.json`` then ``sha256sums.txt`` into the run dir.
+    """Write ``staged_manifest.json`` then ``sha256sums.txt`` into the sidecar dir.
 
-    The sums file lists every output, the manifest as it will be uploaded, and
-    the staged manifest, so a fetched bundle verifies itself.
+    The sidecar dir is the bundle's ``sidecar_dir``: the run dir for a
+    bundle read from a build's ``outputs``, created if missing. The sums file
+    lists every output, the manifest as it will be uploaded, and the staged
+    manifest, so a fetched bundle verifies itself.
     """
 
-    staged_manifest_path = bundle.run_dir / STAGED_MANIFEST_FILENAME
+    bundle.sidecar_dir.mkdir(parents=True, exist_ok=True)
+    staged_manifest_path, sums_path = _sidecar_paths(bundle)
     staged_manifest_path.write_bytes(
         _json_bytes(
             bundle.staged_manifest(
@@ -525,17 +700,20 @@ def write_sidecars(
     text = "".join(
         f"{sha}  {name}\n" for sha, name in sorted(lines, key=lambda item: item[1])
     )
-    sums_path = bundle.run_dir / SHA256SUMS_FILENAME
     sums_path.write_text(text, encoding="utf-8")
     return sums_path, staged_manifest_path
 
 
-def refresh_sha256sums_entry(run_dir: Path | str, name: str) -> str:
+def refresh_sha256sums_entry(
+    run_dir: Path | str, name: str, *, path: Path | str | None = None
+) -> str:
     """Re-digest one listed file so the local sums stay self-verifying.
 
     The build appends its evidence blocks to the manifest after the sidecars
     were written and uploaded; the remote copy lists the manifest as
-    uploaded, the local copy must list the manifest as it now is.
+    uploaded, the local copy must list the manifest as it now is. ``path``
+    is where the file is, when it is not in ``run_dir`` (a UK national
+    build's build record, at the top of its folder).
     """
 
     directory = Path(run_dir)
@@ -543,7 +721,7 @@ def refresh_sha256sums_entry(run_dir: Path | str, name: str) -> str:
     entries = parse_sha256sums(sums_path.read_text(encoding="utf-8"))
     if name not in {listed for _, listed in entries}:
         raise StagedDatasetError(f"{SHA256SUMS_FILENAME} does not list {name!r}.")
-    digest = sha256_file(directory / name)
+    digest = sha256_file(directory / name if path is None else Path(path))
     text = "".join(
         f"{digest if listed == name else sha}  {listed}\n" for sha, listed in entries
     )
@@ -861,6 +1039,9 @@ class StagedBundleHandOver:
     #: The emitter's last collector receipt of the hand-over, or None when
     #: the build asked for none or the emitter has no collector row for it.
     collector_receipt: CollectorSubmissionReceipt | None = None
+    #: The path of each handed-over file the job names outside ``run_dir``
+    #: (a UK national build's dataset and build record), by name.
+    paths_outside_run_dir: Mapping[str, str] = field(default_factory=dict)
 
     def may_rewrite(self, name: str) -> bool:
         """Whether the build may change ``name`` in the run directory now."""
@@ -872,10 +1053,10 @@ def handover_record(staged: StagedBundleHandOver) -> dict[str, Any] | None:
     """The manifest's ``staged_dataset_handover`` block, or None if none queued.
 
     It names the emitter's hand-over, the run directory its job names the
-    files in, and the outputs' digests as handed over, so a later re-stage
-    asks for that hand-over's outcome (:func:`resume_hand_over`) instead of
-    handing over a second bundle, whatever the run directory's sidecars say
-    by then.
+    files in (and, as ``paths``, the path of each file it names elsewhere),
+    and the outputs' digests as handed over, so a later re-stage asks for
+    that hand-over's outcome (:func:`resume_hand_over`) instead of handing
+    over a second bundle, whatever the run directory's sidecars say by then.
     """
 
     delivery = staged.delivery
@@ -885,13 +1066,16 @@ def handover_record(staged: StagedBundleHandOver) -> dict[str, Any] | None:
         or delivery["repository"] is None
     ):
         return None
-    return {
+    record = {
         "handover_id": staged.handover_id,
         "repository": delivery["repository"],
         "run_id": str(delivery["run_id"]),
         "run_dir": staged.run_dir,
         "files": {name: dict(entry) for name, entry in delivery["files"].items()},
     }
+    if staged.paths_outside_run_dir:
+        record["paths"] = dict(sorted(staged.paths_outside_run_dir.items()))
+    return record
 
 
 def at_build_record(delivery: Mapping[str, Any]) -> dict[str, Any]:
@@ -931,10 +1115,82 @@ def recorded_handover(
     return dict(record)
 
 
+def _refuse_sidecars_in_a_build_folder(sidecars: Path) -> None:
+    """Refuse a sidecar folder that is, or is inside, a build folder.
+
+    A build folder holds ``release_manifest.json`` and is named after a
+    release that publishes into build folders, or sits directly under
+    ``releases/``, where every folder is read as a release. A folder that
+    only holds a ``release_manifest.json`` (a donor's beside a run folder,
+    or a bundle fetched into ``<out>/staged/<run ID>/``) is not one. Neither
+    the sidecar folder nor any folder ``write_sidecars`` would create for it
+    may sit directly under ``releases/``.
+    """
+
+    from microcosm.data.contract import publishes_to_build_folder
+
+    if sidecars.parent.name == _RELEASES_FOLDER:
+        raise StagedDatasetError(
+            f"the sidecar folder {sidecars} would be read as a build folder "
+            f"under {_RELEASES_FOLDER}/."
+        )
+    for folder in (sidecars, *sidecars.parents):
+        if folder.is_dir():
+            if (folder / "release_manifest.json").is_file() and (
+                publishes_to_build_folder(folder.name)
+                or folder.parent.name == _RELEASES_FOLDER
+            ):
+                raise StagedDatasetError(
+                    f"the sidecar folder {sidecars} is the build folder {folder} "
+                    "or inside it."
+                )
+        elif not folder.exists() and folder.parent.name == _RELEASES_FOLDER:
+            raise StagedDatasetError(
+                f"the sidecar folder {sidecars} would create {folder}, which "
+                f"would be read as a build folder under {_RELEASES_FOLDER}/."
+            )
+
+
+def _check_declared_artifacts(build_folder: Path) -> None:
+    """Refuse release-manifest ``artifacts`` that staging cannot hand over.
+
+    Publication runs the release contract first; staging runs none, so it
+    checks here what ``build_folder_files`` reads and the emitter accepts:
+    an object per artifact, with a bare file name as ``path`` that a
+    ``sha256sums.txt`` line can hold, a ``role`` and a ``sha256``.
+    """
+
+    manifest_path = build_folder / "release_manifest.json"
+    artifacts = json.loads(manifest_path.read_text(encoding="utf-8")).get("artifacts")
+    if not isinstance(artifacts, Mapping):
+        raise StagedDatasetError(f"{manifest_path} has no artifacts object.")
+    for key, entry in artifacts.items():
+        if not isinstance(entry, Mapping):
+            raise StagedDatasetError(
+                f"{manifest_path} artifact {key!r} is not an object."
+            )
+        try:
+            name = bare_file_name(entry.get("path"), label=f"artifact {key!r} path")
+        except ValueError as error:
+            raise StagedDatasetError(f"{manifest_path}: {error}") from error
+        if name.splitlines() != [name] or not _SUMS_LINE.fullmatch(
+            f"{'0' * 64}  {name}"
+        ):
+            raise StagedDatasetError(
+                f"{manifest_path} artifact {key!r} path {name!r} cannot be listed "
+                f"in {SHA256SUMS_FILENAME}."
+            )
+        for field_name in ("role", "sha256"):
+            if not isinstance(entry.get(field_name), str) or not entry[field_name]:
+                raise StagedDatasetError(
+                    f"{manifest_path} artifact {key!r} has no {field_name}."
+                )
+
+
 def _sidecar_paths(bundle: StagedDatasetBundle) -> tuple[Path, Path]:
     return (
-        bundle.run_dir / STAGED_MANIFEST_FILENAME,
-        bundle.run_dir / SHA256SUMS_FILENAME,
+        bundle.sidecar_dir / STAGED_MANIFEST_FILENAME,
+        bundle.sidecar_dir / SHA256SUMS_FILENAME,
     )
 
 
@@ -1283,7 +1539,18 @@ def stage_bundle(
         handover_id=handover_id,
         run_dir=str(bundle.run_dir),
         collector_receipt=collector_receipt,
+        paths_outside_run_dir=_paths_outside_run_dir(bundle),
     )
+
+
+def _paths_outside_run_dir(bundle: StagedDatasetBundle) -> dict[str, str]:
+    """The path of each bundle output outside the run directory, by name."""
+
+    return {
+        item.name: str(item.path)
+        for item in bundle.files
+        if item.path.parent != bundle.run_dir
+    }
 
 
 def _copied_files(
@@ -1313,8 +1580,9 @@ def _stuck(receipt: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
 
     The emitter settled it because its files changed
     (``PRESERVED_BYTES_CHANGED``), or a file it reads from disk is gone from
-    the path the job names, the recorded run directory, as after the
-    directory moved. Another settled failure is final and is recorded.
+    the path the job names: in the recorded run directory, or at the path
+    the record's ``paths`` gives it, as after the directory moved. Another
+    settled failure is final and is recorded.
     """
 
     if receipt.get("error_code") == "PRESERVED_BYTES_CHANGED":
@@ -1322,7 +1590,12 @@ def _stuck(receipt: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
     if receipt.get("status") != "pending":
         return False
     run_dir = Path(str(record["run_dir"]))
-    return any(not (run_dir / str(name)).is_file() for name in record["files"])
+    elsewhere = record.get("paths")
+    elsewhere = elsewhere if isinstance(elsewhere, Mapping) else {}
+    return any(
+        not Path(str(elsewhere.get(name) or run_dir / str(name))).is_file()
+        for name in record["files"]
+    )
 
 
 def resume_hand_over(
@@ -1415,6 +1688,7 @@ def resume_hand_over(
         clock=clock,
         sleep=sleep,
     )
+    paths = record.get("paths")
     return StagedBundleHandOver(
         delivery,
         handed_over=handed_over,
@@ -1422,6 +1696,7 @@ def resume_hand_over(
         handover_id=handover_id,
         run_dir=run_dir,
         collector_receipt=collector_receipt,
+        paths_outside_run_dir=dict(paths) if isinstance(paths, Mapping) else {},
     )
 
 

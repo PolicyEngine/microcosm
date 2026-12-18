@@ -378,7 +378,7 @@ def test_the_packaged_floor_drops_only_unsupported_bands_and_binds_thin_ones():
     assert (floor.approved_by, floor.approved_on, floor.expires_on) == (
         "juaristi22",
         date(2026, 10, 22),
-        date(2027, 1, 8),
+        date(2027, 2, 15),
     )
     # The rows once left out for thin support are bound again; the floor
     # covers the ones no household carries.
@@ -711,10 +711,18 @@ def test_readers_take_the_solved_register_from_the_problem_bindings():
 
 
 def test_the_floor_counts_the_receipts_true_source_column() -> None:
-    """The floor names its column because the target kernels hash it and not
-    receipt_counts; the two stay one column (microcosm#931)."""
+    """The floor and the receipts read one definition, the frame's own name
+    for a row's true source, where each spelled it before (microcosm#931,
+    microcosm#1815)."""
 
-    from microcosm.build.uk_runtime.receipt_counts import SOURCE_HOUSEHOLD_COLUMN
-    from microcosm.build.uk_runtime.support_floor import UK_SUPPORT_LINEAGE_COLUMN
+    from microcosm.build.uk_runtime import receipt_counts, support_floor
+    from microcosm.frame import concepts
 
-    assert UK_SUPPORT_LINEAGE_COLUMN == SOURCE_HOUSEHOLD_COLUMN
+    assert (
+        support_floor.SOURCE_HOUSEHOLD_ID_COLUMN is concepts.SOURCE_HOUSEHOLD_ID_COLUMN
+    )
+    assert (
+        support_floor.UK_SUPPORT_LINEAGE_COLUMN
+        is receipt_counts.SOURCE_HOUSEHOLD_COLUMN
+        is concepts.SOURCE_HOUSEHOLD_ID_COLUMN
+    )

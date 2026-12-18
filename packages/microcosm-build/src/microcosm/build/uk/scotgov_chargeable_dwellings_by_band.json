@@ -3,9 +3,9 @@
   "country": "uk",
   "kind": "uk_vendored_ledger_facts",
   "resource": "scotgov_chargeable_dwellings_by_band.json",
-  "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). Consumed by the post-geography band node, which draws each Scottish owner clone's band from its council area's mix at the clone's rank among Scotland's owners (microcosm#1095 B12).",
+  "purpose": "The Scottish Government's chargeable dwellings by council-tax band, A to H, for each of the 32 council areas at September 2025 (CTAXBASE 2025). The stock-cell build (tools/build_uk_stock_cells.py) reads its all-band totals for Scotland, which uk_runtime.stock_cell_declarations names as the Scotland part of the UK dwelling split. No spine stage reads it.",
   "consumers": [
-    "uk_runtime.property_localisation"
+    "uk_runtime.stock_cell_declarations"
   ],
   "planned_consumers": [],
   "policy": "Rows are copied verbatim from the pinned Chronicle consumer feed named in source_fact_feed; every value is a publisher-stated fact. Consumers declare their own arithmetic on these rows and never edit this file by hand: regenerate it with tools/vendor_uk_ledger_facts.py.",
@@ -15,12 +15,12 @@
   },
   "source_fact_feed": {
     "source_repo": "PolicyEngine/chronicle",
-    "source_commit": "15040ea53a131ee09f713459554f5f22a4afc6bd",
+    "source_commit": "e4d46c93112f69da0c9cea5ce89a43bd8adf0cf9",
     "build": "build-bundle --suite uk -> build-consumer-artifact",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
-    "fact_row_count": 2160350,
-    "facts_sha256": "9fc0715e59c561ca3838cbd95fd24afbf85d5c8ad2d5316769db52cf23524b62",
-    "manifest_sha256": "4b05b3b637bec0ebcfbac0d358af0da8429f3d77b68ad0eba215036324c9198e"
+    "fact_row_count": 2160837,
+    "facts_sha256": "7a6a83b0396cce0662f7eadd1db343a6ab8793d2b74814c6bfcbc6ebe12f9297",
+    "manifest_sha256": "7488dbf86b546eafeacb2b560aeb09ca894353e7f25ee55efad614d62b660397"
   },
   "selections": [
     {

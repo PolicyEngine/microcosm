@@ -2203,8 +2203,9 @@ def test_upload_commands_refuse_a_file_the_plan_does_not_pin(
 # --------------------------------------------------------------------------- #
 
 # The base's state as the tool leaves it (4b57d15a2): a frame checkpoint per
-# outer stage, the primary-QRF target checkpoints, the final checkpoint's
-# alias, the run context and profile, the output and the runner's log.
+# outer stage, the primary-QRF target checkpoints, stage_all.frame.h5 (a hard
+# link to the last frame checkpoint written, which the push copies as its own
+# file), the run context and profile, the output and the runner's log.
 _BASE_STATE = (
     "base-checkpoints/000_source_construction.frame.h5",
     "base-checkpoints/001_pre_clone_enrichment.frame.h5",
@@ -2279,7 +2280,7 @@ def test_a_stopped_base_pushes_its_output_before_its_checkpoints(
 
 def test_a_finished_base_pushes_only_its_output_and_evidence(tmp_path: Path) -> None:
     # A completed --stage all has nothing to resume: the other checkpoints
-    # (about 42 GB) are hashed into the receipt and not copied.
+    # (about 42 GB at 4b57d15a2) are hashed into the receipt and not copied.
     copied, not_mirrored, volume = _base_push(tmp_path, returncode=0, stopped=False)
     assert copied == _BASE_EVIDENCE_ORDER
     assert not_mirrored == [
@@ -2370,20 +2371,17 @@ def test_the_app_s_write_probe_times_a_committed_copy_and_cleans_up(
 
 RUNBOOK = ROOT / "docs" / "us-modal-stage-runbook.md"
 RUN_ID = "route-a-base-4b57d15a287c"
-#: Where the base tool writes its gate-shadow files, under its ``--out``
-#: (``GATE_BATTERY_SHADOW_DIRECTORY`` and the two file suffixes in
-#: ``microcosm.build.us_runtime.gate_shadow``, for the ``us_base`` scope).
-GATE_SHADOW_DIRECTORY = "gate_battery_shadow"
-GATE_SHADOW_FILES = (
-    "us_base.gate_battery_shadow_comparison.json",
-    "us_base.gate_battery_shadow_report.json",
-)
+#: Where the base tool writes its gate battery report, under its ``--out``
+#: (``GATE_BATTERY_DIRECTORY`` and ``GATE_BATTERY_REPORT_SUFFIX`` in
+#: ``microcosm.build.us_runtime.gate_enforcement``, for the ``us_base`` scope).
+GATE_BATTERY_DIRECTORY = "gate_battery"
+GATE_BATTERY_FILES = ("us_base.gate_battery_report.json",)
 
 
 def _hand_off_block() -> str:
     """Step 7 of the runbook's base section, verbatim, as a bash script."""
 
-    text = RUNBOOK.read_text()
+    text = RUNBOOK.read_text(encoding="utf-8")
     start = text.index("```bash\n# 7. $RUN is Route A's")
     end = text.index("\n```", start + 3)
     block = text[start + len("```bash\n") : end]
@@ -2396,13 +2394,13 @@ def _hand_off(
     *,
     config: dict | None = None,
     run: Path | None = None,
-    gate_shadow: bool = False,
+    gate_battery: bool = False,
 ):
     """Run step 7 against a Modal run of the committed plan and a Route A
     run directory holding the failed local run's checkpoints.
 
-    ``gate_shadow`` gives the Modal run the directory a base writes its
-    gate-shadow files in (microcosm#1635), which its receipt then lists.
+    ``gate_battery`` gives the Modal run the directory a base writes its gate
+    battery report in (microcosm#1635, #1585), which its receipt then lists.
     """
 
     checkout = tmp_path / "checkout"
@@ -2414,11 +2412,11 @@ def _hand_off(
     base_out.mkdir(parents=True)
     (base_out / plan_lib.PUF_SUPPORT_BASE_ARTIFACT).write_bytes(b"\x89HDF base")
     (base_out / "base_populace_us_2024_puf_support.summary.json").write_text("{}")
-    if gate_shadow:
-        shadow = base_out / GATE_SHADOW_DIRECTORY
-        shadow.mkdir()
-        for name in GATE_SHADOW_FILES:
-            (shadow / name).write_text("{}")
+    if gate_battery:
+        battery = base_out / GATE_BATTERY_DIRECTORY
+        battery.mkdir()
+        for name in GATE_BATTERY_FILES:
+            (battery / name).write_text("{}")
     reference = _reference()
     context = {
         "pipeline_sha256": reference["pipeline_sha256"],
@@ -2449,7 +2447,8 @@ def _hand_off(
         shim.write_text('#!/bin/sh\nshift 2\nexec sha256sum "$@"\n')
         shim.chmod(0o755)
     env = {
-        **os.environ,
+        # BASH_ENV would run a file of the host's before the block.
+        **{name: value for name, value in os.environ.items() if name != "BASH_ENV"},
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "R": RUN_ID,
         "RECEIPT": f"./modal-runs/{RUN_ID}/receipts/{receipt_name}",
@@ -2509,16 +2508,16 @@ def test_the_hand_off_runs_compare_lineage_and_keeps_its_report(
     assert len(list(run.glob("base-checkpoints.local-*"))) == 1
 
 
-def test_the_hand_off_copies_the_base_s_gate_shadow_directory(
+def test_the_hand_off_copies_the_base_s_gate_battery_directory(
     tmp_path: Path,
 ) -> None:
-    # The receipt lists every file under base-out, the gate-shadow files in
-    # their directory included, so the copy has to bring the directory: a
-    # copy of the files alone exits 1 on it and ends the block.
-    proc, run, _ = _hand_off(tmp_path, gate_shadow=True)
+    # The receipt lists every file under base-out, the gate battery report in
+    # its directory included, so the copy has to bring the directory: a copy
+    # of the files alone exits 1 on it and ends the block.
+    proc, run, _ = _hand_off(tmp_path, gate_battery=True)
     assert proc.returncode == 0, proc.stderr
-    shadow = run / "base-out" / GATE_SHADOW_DIRECTORY
-    assert sorted(path.name for path in shadow.iterdir()) == list(GATE_SHADOW_FILES)
+    battery = run / "base-out" / GATE_BATTERY_DIRECTORY
+    assert sorted(path.name for path in battery.iterdir()) == list(GATE_BATTERY_FILES)
     assert (run / "base-sup" / "ACCEPTED").is_file()
 
 
@@ -2554,6 +2553,174 @@ def test_the_hand_off_never_overwrites_a_base(tmp_path: Path) -> None:
     assert sorted(path.name for path in run.iterdir()) == ["base-out"]
     # Refused before compare-lineage ran.
     assert not (modal_run / "compare-lineage.json").exists()
+
+
+#: What can sit where a base would go. ``[ -e ]`` reports a dangling link as
+#: absent, so the guards also test ``-L``.
+OCCUPANTS = ("directory", "file", "link", "dangling link")
+
+
+def _occupy(path: Path, kind: str, elsewhere: Path) -> None:
+    """Put a ``kind`` at ``path``; a link points at ``elsewhere``."""
+
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "file":
+        path.write_text("")
+    else:
+        if kind == "link":
+            elsewhere.mkdir()
+        path.symlink_to(elsewhere)
+
+
+def _entries(run: Path) -> list[tuple[str, bool, bool]]:
+    return sorted(
+        (path.name, path.is_symlink(), path.exists()) for path in run.iterdir()
+    )
+
+
+@pytest.mark.parametrize("kind", OCCUPANTS)
+@pytest.mark.parametrize("name", ["base-out", "base-sup"])
+def test_the_hand_off_refuses_whatever_sits_where_a_base_would_go(
+    tmp_path: Path, name: str, kind: str
+) -> None:
+    run = tmp_path / "route-a-run"
+    run.mkdir()
+    _occupy(run / name, kind, tmp_path / "elsewhere")
+    before = _entries(run)
+    proc, run, modal_run = _hand_off(tmp_path, run=run)
+    assert proc.returncode == 1
+    assert "never overwrite a base" in proc.stderr
+    assert _entries(run) == before
+    assert not (modal_run / "compare-lineage.json").exists()
+
+
+RERUN_RECORD = ROOT / "docs" / "us-route-a-rerun-20261018.md"
+
+
+def _rerun_record_guard() -> str:
+    """What the 18 October record's hand-off block runs before its first
+    tool call, verbatim: the refusal of a run directory that has a base."""
+
+    text = RERUN_RECORD.read_text(encoding="utf-8")
+    opening = "RUN=$RUN_ROOT/run-${C:0:12}\n(\n  set -euo pipefail\n"
+    assert text.count(opening) == 1
+    start = text.index(opening) + len(opening)
+    end = text.index("  python3 tools/modal_us_stage_plan.py verify-receipt", start)
+    guard = text[start:end]
+    assert guard.strip()
+    return guard
+
+
+def _run_rerun_record_guard(run: Path) -> subprocess.CompletedProcess[str]:
+    """The record's guard under the block's shell options, then a line that
+    prints only when the guard let the block go on."""
+
+    script = f"(\n  set -euo pipefail\n{_rerun_record_guard()}  echo REACHED\n)\n"
+    env = {name: value for name, value in os.environ.items() if name != "BASH_ENV"}
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={**env, "RUN": str(run)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_rerun_record_s_hand_off_goes_on_without_a_base(tmp_path: Path) -> None:
+    run = tmp_path / "route-a-run"
+    run.mkdir()
+    proc = _run_rerun_record_guard(run)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "REACHED\n"
+    assert _entries(run) == []
+
+
+@pytest.mark.parametrize("kind", OCCUPANTS)
+@pytest.mark.parametrize(
+    "names",
+    [
+        # base-out alone: under `set -e`, `test A && test B` does not stop the
+        # block when the first test fails.
+        ("base-out",),
+        ("base-sup",),
+        ("base-out", "base-sup"),
+    ],
+)
+def test_the_rerun_record_s_hand_off_never_overwrites_a_base(
+    tmp_path: Path, names: tuple[str, ...], kind: str
+) -> None:
+    run = tmp_path / "route-a-run"
+    run.mkdir()
+    for name in names:
+        _occupy(run / name, kind, tmp_path / f"{name}.elsewhere")
+    before = _entries(run)
+    proc = _run_rerun_record_guard(run)
+    assert proc.returncode == 1
+    assert "REACHED" not in proc.stdout
+    assert "never overwrite a base" in proc.stderr
+    assert _entries(run) == before
+
+
+def _runbook_guard() -> str:
+    """What step 7 of the runbook runs before its first tool call, verbatim."""
+
+    text = RUNBOOK.read_text(encoding="utf-8")
+    opening = "LINEAGE=./modal-runs/$R/compare-lineage.json\n(\n  set -euo pipefail\n"
+    assert text.count(opening) == 1
+    start = text.index(opening) + len(opening)
+    guard = text[start : text.index("  # Step 6, required:", start)]
+    assert guard.strip()
+    return guard
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+@pytest.mark.parametrize(
+    "declared",
+    [
+        # An integer variable evaluates what it is assigned as arithmetic. A
+        # guard that assigned this run's path to one would stop under `set -u`
+        # on the path's first name, and with those names set it would test a
+        # number.
+        "declare -i base=0",
+        # A readonly one cannot be assigned, so such a guard would stop a
+        # clean run.
+        "readonly base=kept",
+    ],
+)
+@pytest.mark.parametrize("guard", [_rerun_record_guard, _runbook_guard])
+def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
+    tmp_path: Path, guard, declared: str, occupied: bool
+) -> None:
+    """Each block is a subshell of the operator's shell and inherits its
+    variables with their attributes, so the guards assign none."""
+
+    run = tmp_path / "route-a-run"
+    run.mkdir()
+    if occupied:
+        (run / "base-out").mkdir()
+    before = _entries(run)
+    script = f"{declared}\n(\n  set -euo pipefail\n{guard()}  echo REACHED\n)\n"
+    env = {name: value for name, value in os.environ.items() if name != "BASH_ENV"}
+    proc = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        # A relative path, which parses as arithmetic: names, subtraction and
+        # a division.
+        env={**env, "RUN": "route-a-run"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if occupied:
+        assert proc.returncode == 1
+        assert "REACHED" not in proc.stdout
+        assert "never overwrite a base" in proc.stderr
+    else:
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout == "REACHED\n"
+        assert "never overwrite a base" not in proc.stderr
+    assert _entries(run) == before
 
 
 def test_the_runbook_names_every_registered_tool() -> None:

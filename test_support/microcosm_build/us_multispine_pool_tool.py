@@ -60,6 +60,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     take_up_contract_identity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -367,7 +368,7 @@ def _with_object_backed_strings(frame: Frame) -> Frame:
     )
 
 
-class _MeanQRF:
+class _MeanQRF(FitPredictChainDouble):
     def __init__(self, *, n_estimators: int, seed: int) -> None:
         self.n_estimators = n_estimators
         self.seed = seed
@@ -536,6 +537,7 @@ def _output_context(
         asec=_source_frame(),
         acs=_source_frame(measured_offset=99.0),
         acs_rent_donor=pd.DataFrame({"fixture": [1]}),
+        acs_bedroom_donor=pd.DataFrame({"bedrooms": [2, 5]}),
         puf_donor=pd.DataFrame({"RECID": [1]}),
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-unit-frame"},
@@ -1342,7 +1344,7 @@ def _canonical_late_transfer_receipt(
         "completion": {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         },
     }
@@ -1704,6 +1706,7 @@ def _install_stacked_entrypoint_stubs(
             puma="0600100" if real_geography_assignment else None,
         ),
         acs_rent_donor=pd.DataFrame({"fixture": [1.0]}),
+        acs_bedroom_donor=pd.DataFrame({"bedrooms": np.resize([2, 5], 100)}),
         puf_donor=puf_donor,
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-acs-build"},
@@ -1724,6 +1727,11 @@ def _install_stacked_entrypoint_stubs(
         pool_tool,
         "load_acs_2022_rent_donor",
         lambda _path: loaded.acs_rent_donor,
+    )
+    monkeypatch.setattr(
+        pool_tool,
+        "_load_acs_bedroom_donor",
+        lambda _args, *, acs_source_manifest: loaded.acs_bedroom_donor,
     )
     monkeypatch.setattr(
         pool_tool,

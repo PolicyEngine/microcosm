@@ -31,14 +31,14 @@ effective sample size and income tables, which the receipt reports for each.
 
 Each arm uses the release tool's own compile (``compile_us_fiscal_target_registry``
 with ``student_loan_targets``), Medicaid substitutions, ``national_state``
-surface, target materializer (``_materialize_target_frame``, the FSA rows
-through ``fsa_student_loan_household_values``), loss weights and loss cap, and
-``calibrate`` with the release's epochs, learning rate, weight cap and
-conserved mass. It is not a release: it runs no release gate, reads the feed
-``--feed`` names (``experiments/modal_1074.py`` builds the US feed the branch
-pins, or the earlier candidate splice; ``--feed-provenance`` says which) and
-publishes nothing. These arms re-solve the published 57,240 households, while a
-Route A build solves the whole base.
+surface, target materializer (``_materialize_target_frame_and_rows``, the FSA
+rows through ``fsa_student_loan_household_values``), loss weights and loss cap,
+and ``calibrate`` on the stored target rows with the release's epochs, learning
+rate, weight cap and conserved mass. It is not a release: it runs no release
+gate, reads the feed ``--feed`` names (``experiments/modal_1074.py`` builds the
+US feed the branch pins, or the earlier candidate splice; ``--feed-provenance``
+says which) and publishes nothing. These arms re-solve the published 57,240
+households, while a Route A build solves the whole base.
 
 Outputs: the fit table per family and per FSA target, the share of households
 with debt by household income quintile (each arm's own cut points, and the
@@ -1334,6 +1334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     release = _load_release()
     from microcosm.build.us_runtime import compile_us_fiscal_target_registry
+    from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
     from microcosm.build.us_runtime.fsa_student_loan_targets import (
         FSA_TARGET_FAMILY,
         fsa_student_loan_target_receipt,
@@ -1350,7 +1351,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     from microcosm.calibrate import (
         TargetRegistry,
-        build_constraint_matrix,
+        build_constraint_matrix_from_rows,
         calibrate,
         write_calibration_diagnostics,
     )
@@ -1425,7 +1426,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         scf_education_debt_donor=donor,
     )
     del base
-    gate = us_scf_education_debt_signal_gate(frame)
+    gate = us_scf_education_debt_signal_gate(
+        frame, **us_declared_thresholds("us_national_scf_education_debt")
+    )
     _log(f"stage gate passed={gate.passed}")
     frame, engine_adaptation = engine_ready_frame(release, frame)
     _log(f"engine adaptation: {engine_adaptation}")
@@ -1449,7 +1452,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             # identity here, and declares None otherwise.
             "target_frame_materializer_identity_sha256": None,
         }
-    target_frame, materialized, compilation = release._materialize_target_frame(
+    (
+        target_frame,
+        target_rows,
+        materialized,
+        compilation,
+    ) = release._materialize_target_frame_and_rows(
         frame,
         tuple(specs),
         maximum_microsim_batch_size=batch_size,
@@ -1495,6 +1503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             l2_basis=spec.l2_basis,
             target_loss_weights=loss_weights,
             target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
+            target_rows=target_rows,
         )
         timings[arm] = time.perf_counter() - t0
         _log(
@@ -1506,7 +1515,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         **{arm: np.asarray(results[arm].weights, dtype=np.float64) for arm in grid},
     }
 
-    problem = build_constraint_matrix(target_frame, registry_b.to_target_set())
+    problem = build_constraint_matrix_from_rows(
+        target_frame, registry_b.to_target_set(), target_rows
+    )
     estimates = {arm: problem.estimates(w) for arm, w in weights.items()}
     specs_by_row = {f"{spec.name}@{spec.period}": spec for spec in registry_b.specs}
     rows = []

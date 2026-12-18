@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from microcosm.build import qrf_thread_controls
 from microcosm.build.spec_engine import inventory_coverage as inventory_coverage_module
 from microcosm.build.spec_engine.compiler_ir import CompiledSpecIR, compile_spec
 from microcosm.build.spec_engine.inventory_coverage import (
@@ -22,9 +23,9 @@ from microcosm.build.spec_engine.inventory_coverage import (
     build_inventory_coverage,
 )
 from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import ResolvedSpec, ResourceKind, freeze_json
 from microcosm.build.us_runtime import worker_identity as worker_identity_module
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
 EXPECTED_CHECKS = {
     "acs_group_predictors_exact",
@@ -90,7 +91,7 @@ def _reuse_real_worker_binding_for_pin_checks() -> object:
             cached(
                 os.environ.get("POPULACE_FIT_N_JOBS"),
                 os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-                os.cpu_count(),
+                qrf_thread_controls.default_predict_workers(),
             )
         )
 
@@ -108,22 +109,22 @@ EXPECTED_COUNTS = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 48,
+    "early_targets": 50,
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
-    "late_targets": 71,
+    "late_targets": 72,
     "ownership_rows": 18,
-    "primary_effective_predictor_tuples": 64,
+    "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
-    "primary_targets": 64,
-    "producer_authored_outputs": 92,
-    "producer_compiled_outputs": 227,
-    "producer_inputs": 2744,
+    "primary_targets": 65,
+    "producer_authored_outputs": 93,
+    "producer_compiled_outputs": 230,
+    "producer_inputs": 2768,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 343,
+    "resolved_references": 352,
     "seed_owner_bindings": 112,
     "seed_owner_rows": 54,
     "seed_sites": 53,
@@ -131,13 +132,13 @@ EXPECTED_COUNTS = {
     "source_operators": 16,
     "source_stages": 38,
     "stacked_checkpoint_full_components": 13,
-    "stacked_checkpoint_pool_code_components": 19,
+    "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 938,
-    "take_up_pipeline_steps": 32,
-    "take_up_programs": 21,
+    "tail_control_fields": 939,
+    "take_up_pipeline_steps": 37,
+    "take_up_programs": 24,
     "typed_artifacts": 84,
-    "typed_columns": 179,
+    "typed_columns": 183,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -145,7 +146,7 @@ EXPECTED_COUNTS = {
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")

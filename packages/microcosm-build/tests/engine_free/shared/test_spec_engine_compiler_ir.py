@@ -14,20 +14,20 @@ from microcosm.build.spec_engine.compiler_ir import (
     CompilerIRError,
     compile_spec,
 )
-from microcosm.build.spec_engine.loader import load_bundle
 from microcosm.build.spec_engine.model import (
     ResolvedSpec,
     ResourceKind,
     freeze_json,
 )
 from microcosm.build.spec_engine.resolver import F0_CONTRACT_ONLY_KERNEL_IDS
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 
-US_SCHEDULE_SHA256 = "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889"
+US_SCHEDULE_SHA256 = 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
 
 
 @pytest.fixture(scope="module")
 def resolved_us() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")
@@ -67,13 +67,13 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
     assert len(graph.ownership_matrix) == 18
-    assert graph.compiled_output_count == 227
+    assert graph.compiled_output_count == 230
     assert graph.schedule_sha256 == US_SCHEDULE_SHA256
     assert sha256_json(graph.schedule_wire()) == US_SCHEDULE_SHA256
 
     authored = graph.authored
     assert authored is not None
-    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 92
+    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 93
     assert compiled_us.stage_dag.edges == graph.edges
     assert compiled_us.stage_dag.waves == graph.waves
     assert compiled_us.stage_dag.order == graph.order
@@ -106,7 +106,7 @@ def test_us_seed_stream_map_is_complete_and_owner_typed(
     resolved_us: ResolvedSpec,
 ) -> None:
     seed_map = compiled_us.seed_stream_map
-    assert seed_map.protocol_id == "legacy-v1"
+    assert seed_map.protocol_id == "legacy-v1.1"
     assert len(seed_map.sites) == 53
     assert len(seed_map.owners) == 54
     assert sum(len(site.owners) for site in seed_map.sites) == 112
@@ -140,10 +140,10 @@ def test_us_node_slices_are_transitive_and_content_attested(
 def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -> None:
     inventory = compiled_us.typed_inventory
     assert len(inventory["entities"]) == 8
-    assert len(inventory["columns"]) == 179
+    assert len(inventory["columns"]) == 183
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
-    assert len(inventory["references"]) == 343
+    assert len(inventory["references"]) == 352
     assert "engine_abi_lock" in compiled_us.generated_authorities
     assert "records" in compiled_us.vintage_authorities
     assert set(compiled_us.surfaces) == {
@@ -166,6 +166,7 @@ def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -
         "sources",
         "spine",
         "take_up",
+        "target_sets",
         "vintages",
     }
 

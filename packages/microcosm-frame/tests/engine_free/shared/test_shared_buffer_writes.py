@@ -1,8 +1,9 @@
 """A syntactic check for raw writes that pandas copy-on-write does not protect.
 
-:meth:`Frame.replace_tables` and :meth:`Frame.with_columns` build frames that
-share the memory of every unchanged column with their source frame
-(:meth:`Frame._adopt`). pandas copy-on-write keeps a write made through pandas
+:meth:`Frame.replace_tables`, :meth:`Frame.with_columns`,
+:meth:`Frame.with_weights`, :meth:`Frame.place` and :meth:`Frame.select` build
+frames that share the memory of unchanged columns with their source frame
+(:meth:`Frame.adopt`). pandas copy-on-write keeps a write made through pandas
 (``.loc``, column assignment, in-place methods) on one frame from reaching
 the other, but it does not see a raw write into the shared memory. Checked
 with pandas 3.0.3 and NumPy 2.4.6, each form below writes into the shared
@@ -130,12 +131,70 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "_pre_split_household_weights",
         "writes-into-existing-array",
         "np.add.at(weights, lineage.root_positions, weights[lineage.copy_positions])",
-        "6cc4521d9bc0",
+        "88cad28e8a13",
     ): (
         "np.add.at writes into the array _pre_clone_household_weights returns, "
-        "which _pre_residential_household_weights creates with "
-        "np.asarray(...).copy() from the household weights. Review again if "
-        "either of those functions changes."
+        "_pre_clone_fold's first array, which _pre_residential_household_weights "
+        "creates with np.asarray(...).copy() from the household weights. Review "
+        "again if any of those functions changes."
+    ),
+    (
+        "tools/verify_uk_identity_stability.py",
+        "_pre_high_value_household_weights",
+        "writes-into-existing-array",
+        "np.add.at(weights, lineage.root_positions, weights[lineage.copy_positions])",
+        "c6d258cb6a6b",
+    ): (
+        "np.add.at writes into the array _pre_split_household_weights returns, "
+        "the same copy of the household weights its own entry describes "
+        "(microcosm#931). Review again if it or the functions it rests on "
+        "change."
+    ),
+    (
+        "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
+        "_column_buffers",
+        "pandas-private-attribute",
+        "values._data",
+        "64ca7d79dc01",
+    ): (
+        "Read only, so the shared-column check can hash a nullable column's "
+        "values. pandas has no public access to them when values are missing."
+    ),
+    (
+        "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
+        "_column_buffers",
+        "pandas-private-attribute",
+        "values._mask",
+        "64ca7d79dc01",
+    ): (
+        "Read only, so the shared-column check can hash a nullable column's "
+        "missing-value mask. pandas exposes only a copy of it."
+    ),
+    (
+        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "_read_only_masked",
+        "pandas-private-attribute",
+        "values._data",
+        "f08675645fa1",
+    ): (
+        "Read only: the graph executor passes a nullable column's values to "
+        "_read_only_view, which builds a read-only array whose base is a "
+        "_ReadOnlyMemory, so a kernel's item write into it, into its .base or "
+        "after setflags(write=True) raises instead of reaching the stored "
+        "population (graph amendment 31). Review again if either changes."
+    ),
+    (
+        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "_read_only_masked",
+        "pandas-private-attribute",
+        "values._mask",
+        "f08675645fa1",
+    ): (
+        "Read only: the graph executor passes a nullable column's mask to "
+        "_read_only_view, which builds a read-only array whose base is a "
+        "_ReadOnlyMemory, so a kernel's item write into it, into its .base or "
+        "after setflags(write=True) raises instead of reaching the stored "
+        "population (graph amendment 31). Review again if either changes."
     ),
 }
 
@@ -145,12 +204,28 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
 _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
     (
         "tools/verify_uk_identity_stability.py",
+        "_pre_clone_fold",
+    ): "bb389467cc29",
+    (
+        "tools/verify_uk_identity_stability.py",
         "_pre_clone_household_weights",
-    ): "5edc525581d7",
+    ): "9d4045e667d2",
     (
         "tools/verify_uk_identity_stability.py",
         "_pre_residential_household_weights",
-    ): "e39cc12da417",
+    ): "6cdb2cd9265e",
+    (
+        "tools/verify_uk_identity_stability.py",
+        "_pre_split_household_weights",
+    ): "88cad28e8a13",
+    (
+        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "_read_only_view",
+    ): "9e403641598e",
+    (
+        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "_ReadOnlyMemory",
+    ): "fa358510ff88",
 }
 
 _MAKES_ARRAY_WRITABLE = "makes-array-writable"

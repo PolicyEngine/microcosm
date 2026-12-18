@@ -22,6 +22,7 @@ from microcosm.build.uk_runtime.pension_credit_take_up import (
     assign_component_take_up,
     redraw_pension_credit_take_up,
 )
+from microcosm.build.uk_runtime.receipt_counts import ReceiptCells
 from microcosm.build.uk_runtime.spi_support import support_channel_column
 from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.frame import WeightKind
@@ -52,11 +53,49 @@ def _population(count: int = 30_000, *, gc_reporter_share: float = 0.1):
     return guarantee, savings, eligible, reporter, rng.random(len(band)), band
 
 
+#: How many source households each invented unit of a small case stands for:
+#: ten, so a cell of n units prints the count 10 * n, which
+#: ``rounded_count`` leaves as it is, and no figure is withheld.
+_COPIES = 10
+
+
+def _draw(*, copies: int = 1, **arrays):
+    """``assign_component_take_up`` on invented units, each its own source.
+
+    ``copies`` repeats every unit, so that a case of two or three units, which
+    a receipt would withhold, still shows its arithmetic: the ratios do not
+    move, and each count is ``copies`` times the case's. Returns the first
+    copy's flags with the receipts.
+    """
+
+    rates = arrays.pop("rates")
+    newly_entitled_rate = arrays.pop("newly_entitled_rate")
+    count = len(arrays["weights"])
+    tiled = {
+        name: np.tile(np.asarray(values), copies) for name, values in arrays.items()
+    }
+    would_claim, receipts, newly = assign_component_take_up(
+        **tiled,
+        rates=rates,
+        newly_entitled_rate=newly_entitled_rate,
+        cells=ReceiptCells(
+            sources=np.arange(count * copies),
+            counted=np.ones(count * copies, dtype=bool),
+            weights=tiled["weights"].astype(float),
+        ),
+    )
+    for copy in range(copies):
+        assert (
+            would_claim[copy * count : (copy + 1) * count] == would_claim[:count]
+        ).all()
+    return would_claim[:count], receipts, newly
+
+
 def test_each_component_band_claims_at_its_rate_with_reporters_first() -> None:
     guarantee, savings, eligible, reporter, draws, band = _population()
     weights = np.ones(len(band))
 
-    would_claim, receipts, _ = assign_component_take_up(
+    would_claim, receipts, _ = _draw(
         guarantee=guarantee,
         savings=savings,
         eligible=eligible,
@@ -89,7 +128,7 @@ def test_reporters_above_the_rate_leave_no_residual_draw() -> None:
         gc_reporter_share=0.8
     )
 
-    would_claim, receipts, _ = assign_component_take_up(
+    would_claim, receipts, _ = _draw(
         guarantee=guarantee,
         savings=savings,
         eligible=eligible,
@@ -113,7 +152,8 @@ def test_reporters_above_the_rate_leave_no_residual_draw() -> None:
 def test_the_residual_is_weighted() -> None:
     # Two entitled Guarantee Credit units: a reporter of weight 1 and a
     # non-reporter of weight 3, so r = (0.5 * 4 - 1) / (4 - 1) = 1 / 3.
-    _, receipts, _ = assign_component_take_up(
+    _, receipts, _ = _draw(
+        copies=_COPIES,
         guarantee=np.asarray([10.0, 10.0]),
         savings=np.zeros(2),
         eligible=np.asarray([True, True]),
@@ -176,7 +216,13 @@ def _frame(time_period: str = "2024"):
             support_channel_column("benunit"): ["frs", "frs", "spi"],
         }
     )
-    household = pd.DataFrame({"household_id": [1, 2, 3], "region": ["WALES"] * 3})
+    household = pd.DataFrame(
+        {
+            "household_id": [1, 2, 3],
+            "source_household_id": [1, 2, 3],
+            "region": ["WALES"] * 3,
+        }
+    )
     return uk_national_frame(
         person=person,
         benunit=benunit,
@@ -229,11 +275,12 @@ def test_redraw_reads_engine_entitlement_once_and_rewrites_only_would_claim_pc()
     assert engine.saving_seen == [False, True, False]
     after = result.frame.table("benunit")
     # Unit 3 reports Pension Credit the engine finds it is not entitled to: it
-    # keeps claiming, and the receipt counts it.
+    # keeps claiming, and the receipt counts it. One source household carries
+    # the cell, so the receipt withholds both of its figures (microcosm#1815).
     assert bool(after.loc[after["benunit_id"] == 3, "would_claim_pc"].iloc[0])
     assert result.reporters_without_entitlement == {
-        "units": 1,
-        "weighted_units": 10.0,
+        "units": "<3",
+        "weighted_units": "<3",
     }
     for entity in ("person", "household"):
         pd.testing.assert_frame_equal(
@@ -254,11 +301,16 @@ def test_redraw_reads_engine_entitlement_once_and_rewrites_only_would_claim_pc()
         "guarantee_credit",
         "savings_credit_only",
     ]
-    assert evidence["bands"][0]["entitled_units"] == 1
+    assert evidence["counted_among"] == "clone_0"
+    assert evidence["bands"][0]["entitled_units"] == "<3"
+    assert evidence["bands"][0]["entitled_weighted"] == "<3"
+    assert evidence["bands"][0]["realized_take_up"] == "<3"
     assert evidence["entitlement_year"] == 2025
     assert evidence["solve_scope"] == "great_britain"
+    # One source household carries the FRS channel's capital, so it is
+    # withheld; no SPI unit holds any, and a zero stays a zero.
     assert evidence["capital"]["pension_credit_assessable_capital"] == {
-        "frs": 120_000.0,
+        "frs": "<3",
         "spi": 0.0,
     }
     for name in PENSION_CREDIT_CAPITAL_RECEIPT_VARIABLES:
@@ -270,7 +322,8 @@ def test_bands_are_solved_over_great_britain_and_drawn_in_northern_ireland() -> 
     # Britain, and two Northern Ireland non-reporters of large weight. Solved
     # over Great Britain, r = (0.5 * 2 - 1) / (2 - 1) = 0, and Northern
     # Ireland draws at that rate too; solved UK-wide it would be 0.33.
-    would_claim, receipts, _ = assign_component_take_up(
+    would_claim, receipts, _ = _draw(
+        copies=_COPIES,
         guarantee=np.full(4, 10.0),
         savings=np.zeros(4),
         eligible=np.ones(4, dtype=bool),
@@ -284,12 +337,13 @@ def test_bands_are_solved_over_great_britain_and_drawn_in_northern_ireland() -> 
     gc = receipts[0]
     assert gc["scope"] == "great_britain"
     assert gc["residual_rate"] == 0.0
-    assert gc["entitled_units"] == 2
-    assert gc["outside_scope_entitled_units"] == 2
+    assert gc["entitled_units"] == 2 * _COPIES
+    assert gc["outside_scope_entitled_units"] == 2 * _COPIES
     assert gc["realized_take_up"] == pytest.approx(0.5)
     assert would_claim.tolist() == [True, False, False, False]
 
-    would_claim, receipts, _ = assign_component_take_up(
+    would_claim, receipts, _ = _draw(
+        copies=_COPIES,
         guarantee=np.full(4, 10.0),
         savings=np.zeros(4),
         eligible=np.ones(4, dtype=bool),
@@ -303,14 +357,15 @@ def test_bands_are_solved_over_great_britain_and_drawn_in_northern_ireland() -> 
     # r = (0.5 * 4 - 1) / (4 - 1) = 1/3: Northern Ireland's unit drawing 0.1
     # claims, the one drawing 0.9 does not.
     assert receipts[0]["residual_rate"] == pytest.approx(1 / 3)
-    assert receipts[0]["outside_scope_drawn_units"] == 1
+    assert receipts[0]["outside_scope_drawn_units"] == _COPIES
     assert would_claim.tolist() == [True, True, True, False]
 
 
 def test_units_without_entitlement_claim_at_the_newly_entitled_rate() -> None:
     # Not entitled: a reporter (claims), and non-reporters drawing either side
     # of 0.37 on the same stream.
-    would_claim, _, newly = assign_component_take_up(
+    would_claim, _, newly = _draw(
+        copies=_COPIES,
         guarantee=np.zeros(3),
         savings=np.zeros(3),
         eligible=np.zeros(3, dtype=bool),
@@ -323,8 +378,8 @@ def test_units_without_entitlement_claim_at_the_newly_entitled_rate() -> None:
     )
     assert would_claim.tolist() == [True, True, False]
     assert newly["rate_key"] == "pension_credit_newly_entitled"
-    assert newly["units"] == 3
-    assert newly["drawn_units"] == 1
+    assert newly["units"] == 3 * _COPIES
+    assert newly["drawn_units"] == _COPIES
     assert newly["flagged_share"] == pytest.approx(2 / 3)
 
 

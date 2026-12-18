@@ -884,6 +884,15 @@ def _normalise_transfer_execution(
         )
     )
     adult_care.pop("enabled")
+    entry_clock = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["immigration_clock_age_bound"],
+                "immigration clock age-bound post-transfer contract",
+            )
+        )
+    )
+    entry_clock.pop("enabled")
     passive = deepcopy(
         dict(
             _mapping_like(
@@ -923,6 +932,10 @@ def _normalise_transfer_execution(
             },
             "contract": adult_care,
         },
+        "immigration_clock_age_bound": {
+            "activation": {"all_targets": [str(entry_clock["target"])]},
+            "contract": entry_clock,
+        },
         "schedule_d_capital_gain_distributions": {
             "activation": {
                 "derive_schedule_d": True,
@@ -954,7 +967,7 @@ def _worker_execution_template() -> dict[str, object]:
         "surface": "execution_profile",
         "resolve_as": "worker_execution",
         "template": {
-            "schema_version": 1,
+            "schema_version": 2,
             "semantic_identity": {
                 "resolver_op": "primary_qrf_worker_semantic_identity"
             },
@@ -962,6 +975,9 @@ def _worker_execution_template() -> dict[str, object]:
                 "resolver_op": "primary_qrf_worker_semantic_identity_sha256"
             },
             "audit_aliases": {"resolver_op": "primary_qrf_worker_audit_aliases"},
+            "audit_thread_controls": {
+                "resolver_op": "primary_qrf_worker_audit_thread_controls"
+            },
         },
     }
 
@@ -2087,16 +2103,19 @@ def _assert_invariants(
     for family in families:
         by_stage.setdefault(str(family["stage"]), []).append(family)
     expected = {
-        "gap_fill_stacked_spine": (13, 48),
+        # microcosm#1068 adds taxable_public_pension_income and
+        # tax_exempt_public_pension_income to the early gap-fill surface and
+        # taxable_public_pension_income to primary_puf_qrf.
+        "gap_fill_stacked_spine": (13, 50),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
-        "primary_puf_qrf": (1, 64),
-        "late_producer_dag": (19, 71),
+        "primary_puf_qrf": (1, 65),
+        "late_producer_dag": (19, 72),
     }
     expected_dtypes = {
-        "gap_fill_stacked_spine": {"bool": 20, "float": 27, "int": 1},
-        "primary_puf_qrf": {"bool": 8, "float": 54, "int": 2},
-        "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
+        "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
+        "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
+        "late_producer_dag": {"bool": 17, "float": 52, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
         rows = by_stage.get(stage, [])
@@ -2150,9 +2169,16 @@ def _assert_invariants(
         late_authored_output_count,
         len(tolerated_receipts),
     )
-    # (2747, 92, 230, 35, 0, 214) before policyengine-us#9605 retired the two
-    # first/second_home_mortgage_interest outputs and their passthroughs.
-    expected_graph_counts = (2744, 92, 227, 35, 0, 212)
+    # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
+    # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
+    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
+    # microcosm#1068 added taxable_public_pension_income and
+    # tax_exempt_public_pension_income to the late optional retirement inputs
+    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
+    # +1 compiled output, +1 optional-absence receipt).
+    # years_since_us_entry adds one input, one authored output and two
+    # compiled outputs (microcosm#776).
+    expected_graph_counts = (2768, 93, 230, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

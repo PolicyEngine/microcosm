@@ -28,6 +28,16 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 
+#: The release stage's supervisor configuration: the free disk it waits for,
+#: then its wall time.
+_RELEASE_CONFIG = 'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}"'
+#: The guard that refuses to keep an accepted build built with other settings.
+_RERUN_GUARD = (
+    'if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && '
+    '[ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then'
+)
+
+
 def _function(name: str) -> str:
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", source)
@@ -48,6 +58,7 @@ def _release_result(
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
         "REL_OUT": "/fixture/release-out",
         "RID": "fixture-release",
         "REL_CKPT": "/fixture/checkpoints",
@@ -95,7 +106,7 @@ def _example_extra_args() -> str:
         [
             "bash",
             "-c",
-            "PE=/fixture; EXPORT_MASS_REF_H5=/fixture/mass.h5; unset RELEASE_EXTRA_ARGS; "
+            "PE=/fixture; unset RELEASE_EXTRA_ARGS; "
             f". {source}; "
             'printf "%s" "$RELEASE_EXTRA_ARGS"',
         ],
@@ -633,11 +644,12 @@ def test_a_relative_path_entry_before_the_emitter_is_refused(
 
 
 @pytest.mark.parametrize("required", [False, True])
-def test_undecodable_version_output_is_a_failed_run_as_in_the_release(
+def test_undecodable_standard_error_does_not_fail_the_check_as_in_the_release(
     tmp_path: Path, required: bool
 ) -> None:
-    """The release catches any exception from ``version`` (a decoding error
-    included) and goes on without an emitter unless telemetry is required."""
+    """The release reads ``version`` through microcosm-emitter-interface, which
+    decodes the command's output with replacement characters, so bytes on
+    standard error that are not UTF-8 do not stop a valid answer."""
 
     stub = write_executable(
         tmp_path / "bytes-emitter",
@@ -649,7 +661,23 @@ def test_undecodable_version_output_is_a_failed_run_as_in_the_release(
     if required:
         env["MICROCOSM_TELEMETRY_REQUIRED"] = "1"
     line = _emitter_line(_FLOOR, env)
-    _assert_problem(line, "could not be run (UnicodeDecodeError)", required)
+    assert line == (
+        f"NOTE microcosm-emitter 0.16.0 at {stub} meets the commit's floor 0.16.0"
+    )
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_an_undecodable_version_answer_is_no_json_object_as_in_the_release(
+    tmp_path: Path, required: bool
+) -> None:
+    stub = write_executable(
+        tmp_path / "bytes-emitter", "#!/bin/bash\nprintf '\\377\\n'\n"
+    )
+    env = {"MICROCOSM_EMITTER_COMMAND": str(stub)}
+    if required:
+        env["MICROCOSM_TELEMETRY_REQUIRED"] = "1"
+    line = _emitter_line(_FLOOR, env)
+    _assert_problem(line, "printed no JSON object", required)
 
 
 def test_a_version_command_that_hangs_is_cut_off(
@@ -738,6 +766,115 @@ def test_driver_settings_reach_the_emitter_check_and_the_stages(tmp_path: Path) 
         "\nprintenv MICROCOSM_TELEMETRY_REQUIRED\nprintenv MICROCOSM_EMITTER_COMMAND\n",
     )
     assert exported.stdout.decode().splitlines() == ["1", good]
+
+
+def test_the_post_export_worker_setting_reaches_certification(tmp_path: Path) -> None:
+    """A settings-file ``MICROCOSM_POST_EXPORT_WORKERS`` is exported, so the
+    certify stage (which inherits the driver's environment) scores with the
+    workers it names, or serially."""
+
+    main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
+    exported = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(main), "MICROCOSM_POST_EXPORT_WORKERS": "serial"},
+        "\nprintenv MICROCOSM_POST_EXPORT_WORKERS\n",
+    )
+    assert exported.stdout.decode().splitlines() == ["serial"]
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert "MICROCOSM_POST_EXPORT_WORKERS" in example
+
+
+def test_the_build_engine_worker_setting_reaches_the_release_build(
+    tmp_path: Path,
+) -> None:
+    """A settings-file ``MICROCOSM_BUILD_ENGINE_WORKERS`` is exported, so the
+    release stage (which inherits the driver's environment) compiles its
+    targets, and its export audit's, and runs its input runs with the workers
+    it names, or serially (tracker tasks 2.3 · 1 and 2.3 · 2)."""
+
+    main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
+    exported = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(main), "MICROCOSM_BUILD_ENGINE_WORKERS": "serial"},
+        "\nprintenv MICROCOSM_BUILD_ENGINE_WORKERS\n",
+    )
+    assert exported.stdout.decode().splitlines() == ["serial"]
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert "MICROCOSM_BUILD_ENGINE_WORKERS" in example
+
+
+def test_the_resource_settings_reach_every_stage(tmp_path: Path) -> None:
+    """Settings-file ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES`` are
+    exported, so every stage (which inherits the driver's environment) holds
+    to them (tracker task 1.8 · 1)."""
+
+    main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
+    exported = run_driver_settings(
+        tmp_path,
+        {
+            "MAIN": str(main),
+            "MICROCOSM_MEMORY_BUDGET": "24GiB",
+            "MICROCOSM_MAX_CORES": "6",
+        },
+        "\nprintenv MICROCOSM_MEMORY_BUDGET\nprintenv MICROCOSM_MAX_CORES\n",
+    )
+    assert exported.stdout.decode().splitlines() == ["24GiB", "6"]
+    unset = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(main)},
+        "\nprintenv MICROCOSM_MEMORY_BUDGET || echo unset\n",
+    )
+    assert unset.stdout.decode().splitlines() == ["unset"]
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert "MICROCOSM_MEMORY_BUDGET" in example
+    assert "MICROCOSM_MAX_CORES" in example
+
+
+def test_the_driver_waits_on_the_builds_one_reading_of_free_memory(
+    tmp_path: Path,
+) -> None:
+    """``avail_ram_bytes`` prints ``host_resources.available_memory_bytes``
+    (through ``tools/load_host_resources.py``), which a container's limits
+    also bound, not psutil's machine-wide figure alone. Inside a Modal
+    container that requested 1 MiB, with psutil reporting 1 KiB free of the
+    machine's memory, the room left in the request is none."""
+
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "psutil.py").write_text(
+        "from types import SimpleNamespace\n"
+        "def virtual_memory():\n    return SimpleNamespace(available=1024)\n",
+        encoding="utf-8",
+    )
+    script = (
+        f"PY={shlex.quote(sys.executable)}\n"
+        f"SCRIPT_DIR={shlex.quote(str(ROUTE_A_TOOLS))}\n"
+        f"{_function('avail_ram_bytes')}\n"
+        "avail_ram_bytes\n"
+    )
+
+    def available(modal_request: dict | None) -> int:
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name != "MICROCOSM_MODAL_RESOURCES"
+        }
+        environment["PYTHONPATH"] = str(fake)
+        if modal_request is not None:
+            environment["MICROCOSM_MODAL_RESOURCES"] = json.dumps(modal_request)
+        completed = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            env=environment,
+            check=False,
+            timeout=60,
+        )
+        assert completed.returncode == 0, completed.stderr.decode()
+        return int(completed.stdout)
+
+    assert 0 <= available(None) <= 1024
+    request = {"class": "check", "cpu": 2.0, "cpu_limit": None, "memory_mib": 1}
+    assert available(request) == 0
 
 
 def test_the_emitter_floor_is_read_at_the_requested_commit(tmp_path: Path) -> None:
@@ -1212,6 +1349,18 @@ def test_route_a_sources_contain_no_machine_paths_or_credentials() -> None:
         assert not credential.search(source), path.name
 
 
+def test_route_a_gives_the_publisher_preflight_uv_for_its_simulation() -> None:
+    """The preflight simulates the build in a throwaway uv environment
+    (tracker 7b · 7), and the stage's PATH holds only the worktree's
+    environment and the system folders, so the stage names the driver's uv."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    stage = source[source.index("if ! stage_done publisher-preflight; then") :]
+    stage = stage[: stage.index("run_stage publisher-preflight")]
+
+    assert '"UV=$UV"' in stage
+    assert "--preflight-only" in stage
+
+
 def test_route_a_preflights_the_build_in_its_release_directory() -> None:
     """Certification places the build in its tier's release directory, the
     national release's or the evidence release's (microcosm#1585 item 11), and
@@ -1292,7 +1441,8 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
     None
 ):
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    config = source.index('write_config release 110 "$RELEASE_RAM_GIB"')
+    assert _RELEASE_CONFIG in source
+    config = source.index(_RELEASE_CONFIG)
     stop = source.index(
         'if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then'
     )
@@ -1300,7 +1450,7 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
     # (exit 3, microcosm#1585 item 11), which certification can only ship as
     # evidence.
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
     assert config < stop < run
 
@@ -1332,12 +1482,12 @@ def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
     assert ': "${ROUTE_A_CERTIFY=0}"' in example
     # The certify stage runs the command certify_command builds, in the
     # release stage's environment.
-    assert (
-        "  certify_command\n"
-        '  write_config certify 110 "$RELEASE_RAM_GIB" 45 '
+    section = source[source.index("if ! stage_done certify; then\n") : certify]
+    assert section.index("  certify_command\n") < section.index(
+        "    write_config certify 45 "
         '"${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \\\n'
-        '    "${CERTIFY_ARGV[@]}"\n'
-    ) in source
+        '      "${CERTIFY_ARGV[@]}"\n'
+    )
 
 
 def _certify_argv(
@@ -1381,7 +1531,7 @@ def test_certification_stages_like_the_release(staging: str | None) -> None:
     command = [
         "/fixture/worktree/.venv/bin/python",
         "-B",
-        "tools/certify_us_national_build.py",
+        "tools/certify_build.py",
         "/fixture/release-out",
     ]
     if staging == "0":
@@ -1415,7 +1565,7 @@ def test_the_certify_stage_passes_the_tier_it_was_given(owners: str | None) -> N
     command = [
         "/fixture/worktree/.venv/bin/python",
         "-B",
-        "tools/certify_us_national_build.py",
+        "tools/certify_build.py",
         "/fixture/release-out",
     ]
     launcher = [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/fixture/agent-secret"]
@@ -1511,7 +1661,7 @@ def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
 
     assert "US_BUILD_FAILED_RELEASE_GATES_EXIT = 3\n" in tool
     assert "BUILT_FAILED_GATES_RC=3\n" in source
-    assert 'result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC"' in source
+    assert 'stage_kept release "0 $BUILT_FAILED_GATES_RC"' in source
     assert 'run_stage release "0 $BUILT_FAILED_GATES_RC"' in source
     assert "run_stage release 0 " not in source
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')
@@ -1719,7 +1869,9 @@ def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> Non
     assert calls == ["  verify_inputs", "  verify_inputs"]
 
 
-@pytest.mark.parametrize("flag", ["--certify", "--resolve", "--rebuild", "--probe"])
+@pytest.mark.parametrize(
+    "flag", ["--certify", "--resolve", "--rebuild", "--probe", "--sample"]
+)
 def test_route_a_parses_its_modes_before_reading_settings(
     tmp_path: Path, flag: str
 ) -> None:
@@ -1734,7 +1886,7 @@ def test_route_a_parses_its_modes_before_reading_settings(
         ["bash", str(script), "--bogus"], capture_output=True, env=env, timeout=20
     )
     assert unknown.returncode == 64
-    assert b"[--resolve|--rebuild|--probe|--certify]" in unknown.stderr
+    assert b"[--resolve|--rebuild|--probe|--certify|--sample]" in unknown.stderr
     both = subprocess.run(
         ["bash", str(script), flag, "--certify"],
         capture_output=True,
@@ -1778,25 +1930,110 @@ def test_the_release_gates_are_dry_run_before_the_release_starts() -> None:
     dry run counts only for the settings it checked (microcosm#1042; the
     build is one command)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    config = source.index('write_config release 110 "$RELEASE_RAM_GIB"')
+    assert _RELEASE_CONFIG in source
+    config = source.index(_RELEASE_CONFIG)
     guard = source.index(
         'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then'
     )
-    dry_run = source.index('( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 )')
+    dry_run = source.index('( run_stage release-dry-run "0 2" )')
     key = source.index('echo "$DRY_KEY" > "$RUN/release-dry-run.key"')
     stop = source.index(
         'if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then'
     )
     run = source.index(
-        'run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45'
+        'run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1'
     )
-    assert config < guard < dry_run < key < stop < run
-    assert "stop point S1" in source[dry_run:key]
+    # The settings key is recorded as the dry run starts, so a dry run an
+    # earlier, stopped driver's supervisor finished carries the key of the
+    # settings it checked.
+    assert config < guard < key < dry_run < stop < run
+    assert "stop point S1" in source[dry_run:stop]
     # A stale dry run is moved aside, never deleted.
     assert (
         'mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"'
         in source[guard:dry_run]
     )
+
+
+def _dry_run_left_by_a_stopped_driver(
+    tmp_path: Path, *, recorded_key: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's release-gate dry run section where an earlier driver
+    was stopped during the dry run and its supervisor then finished it: an
+    accepted result, no acceptance marker, and ``recorded_key`` as the
+    recorded settings key. A launch only records that it would have
+    started."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    opening = 'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then\n'
+    assert opening in source
+    start = source.index(opening)
+    end = source.index("\nfi\n", start) + len("\nfi\n")
+    run = tmp_path / "run-root" / "run-abc"
+    supervisor = run / "release-dry-run-sup"
+    supervisor.mkdir(parents=True)
+    (supervisor / "RESULT.json").write_text(
+        json.dumps({"refusal": None, "returncode": 2}, indent=1) + "\n"
+    )
+    (run / "release-dry-run.key").write_text(recorded_key + "\n")
+    settings = {
+        "RELEASE_PENDING": "1",
+        "ROUTE_A_DRY_RUN": "1",
+        "RUN": str(run),
+        "RUN_ROOT": str(run.parent),
+        "LOG": str(run.parent / "route_a.log"),
+        "PY": sys.executable,
+        "RID": "populace-us-2024-x",
+        "INPUTS_KEY": "inputs-1",
+        "W": "/fixture/worktree",
+        "BUILD_ENV": "{}",
+        "RESOURCE_WAIT_HOURS": "12",
+        "LAUNCHED": str(tmp_path / "launched.txt"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers
+    script += "RELEASE_ARGV=(/w/python -B release.py --release-id populace-us-2024-x)\n"
+    script += "wait_prior_supervisor() { :; }\n"
+    script += "dry_run_command() { DRY_RUN_ARGV=(/w/python -B dry_run.py); }\n"
+    script += "write_config() { :; }\n"
+    script += 'wait_resources() { echo launched >> "$LAUNCHED"; exit 0; }\n'
+    for name in ("release_settings_key", "stage_done", "result_accepted", "run_stage"):
+        script += _function(name) + "\n"
+    script += source[start:end] + 'echo "KEY=$DRY_KEY"\n'
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, run
+
+
+def test_a_dry_run_an_earlier_supervisor_finished_counts_only_for_its_settings(
+    tmp_path: Path,
+) -> None:
+    """A dry run that the supervisor of an earlier, stopped driver finished
+    is kept only for the release settings it checked: with other settings it
+    is moved aside and the dry run starts again, and the key it records is
+    the settings now checked."""
+    changed, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "changed", recorded_key="settings checked before"
+    )
+    assert changed.returncode == 0, changed.stdout + changed.stderr
+    launched = tmp_path / "changed" / "launched.txt"
+    assert launched.is_file(), changed.stdout
+    assert launched.read_text() == "launched\n"
+    assert len(list(run.glob("release-dry-run-sup.stale-*"))) == 1
+    key_now = re.search(r"^KEY=([0-9a-f]{64})$", changed.stdout, re.M)
+    assert key_now is not None
+    assert (run / "release-dry-run.key").read_text().strip() == key_now.group(1)
+
+    same, run = _dry_run_left_by_a_stopped_driver(
+        tmp_path / "same", recorded_key=key_now.group(1)
+    )
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert not (tmp_path / "same" / "launched.txt").exists()
+    assert "release-dry-run finished earlier (rc 2); accepted" in same.stdout
+    assert not list(run.glob("release-dry-run-sup.stale-*"))
 
 
 @pytest.mark.parametrize("staging", ["1", "0"])
@@ -1872,11 +2109,13 @@ def test_release_ran_compares_the_command_the_release_ran(tmp_path: Path) -> Non
     (tmp_path / "release-sup" / "COMMAND.json").write_text(json.dumps({"argv": argv}))
     settings = {"PY": sys.executable, "RUN": str(tmp_path)}
     same = _run_functions(
-        ["release_ran"], settings, "release_ran " + shlex.join(argv) + "\n"
+        ["stage_ran", "release_ran"], settings, "release_ran " + shlex.join(argv) + "\n"
     )
     assert same.returncode == 0, same.stderr
     other = _run_functions(
-        ["release_ran"], settings, "release_ran " + shlex.join([*argv[:-1], "1"]) + "\n"
+        ["stage_ran", "release_ran"],
+        settings,
+        "release_ran " + shlex.join([*argv[:-1], "1"]) + "\n",
     )
     assert other.returncode == 1
 
@@ -1887,30 +2126,30 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     build without a word (review of #1681). Certification and the probe read
     the build, so they skip the check."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    rid = source.index('RID=$("$PY" -c \'import json,sys; a=json.load(')
-    guard = source.index(
-        'if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" != 1 ] && '
-        '[ "$RELEASE_PENDING" = 0 ]; then'
-    )
+    rid = source.index("RID=$(accepted_release_id)")
+    assert _RERUN_GUARD in source
+    guard = source.index(_RERUN_GUARD)
     check = source.index('release_ran "${RELEASE_ARGV[@]}"')
     inputs = source.index("inputs_now=$(release_inputs_key)")
     handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then\n  "$PY" -')
     assert rid < guard < check < inputs < handoff
-    assert "rerun with --rebuild" in source[check:inputs]
-    assert "Rerun with --rebuild" in source[inputs:handoff]
+    assert (
+        'REBUILD_ADVICE="rerun with --rebuild to build again with these"'
+        in source[guard:check]
+    )
+    assert "$REBUILD_ADVICE" in source[check:inputs]
+    assert "$REBUILD_ADVICE" in source[inputs:handoff]
     # The key the guard compares is the one the release was launched with,
     # and the dry run's key carries it too.
     launched = source.index('echo "$INPUTS_KEY" > "$RUN/release-inputs.key"')
-    config = source.index('write_config release 110 "$RELEASE_RAM_GIB"')
+    assert _RELEASE_CONFIG in source
+    config = source.index(_RELEASE_CONFIG)
     assert config < launched < rid
     assert '"inputs=$INPUTS_KEY"' in source
 
 
-def _inputs_key(tmp_path: Path, **changes: str) -> str:
+def _inputs_key_result(tmp_path: Path, **changes: str):
     """release_inputs_key over a fixture's inputs, with ``changes`` applied."""
-    reference = tmp_path / "reference.h5"
-    if not reference.exists():
-        reference.write_bytes(b"reference")
     settings = {
         "STORAGE": "/fixture/storage",
         "EDU": "/fixture/edu",
@@ -1928,7 +2167,8 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         "SSI_SHA": "d" * 64,
         "SCF": "/fixture/scf.dta",
         "BASE_SHA": "e" * 64,
-        "EXPORT_MASS_REF_H5": str(reference),
+        # resolve_export_mass_reference sets it from the run's record.
+        "EXPORT_MASS_REF_SHA": hashlib.sha256(b"reference").hexdigest(),
     }
     for name in (
         "ASEC_2025_SHA",
@@ -1940,7 +2180,7 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
     ):
         settings[name] = "f" * 64
     settings.update(changes)
-    result = _run_functions(
+    return _run_functions(
         [
             "input_rows",
             "base_input_rows",
@@ -1951,6 +2191,10 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         settings,
         "release_inputs_key\n",
     )
+
+
+def _inputs_key(tmp_path: Path, **changes: str) -> str:
+    result = _inputs_key_result(tmp_path, **changes)
     assert result.returncode == 0, result.stderr
     key = result.stdout.strip()
     assert re.fullmatch(r"[0-9a-f]{64}", key), key
@@ -1960,9 +2204,10 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
 def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> None:
     """The rerun guard compares the digests of what the release reads by
     path beside its command: a QRF tail register edited in place with a new
-    QRF_TAIL_EXCLUSIONS_SHA, an export reference replaced in place or a
+    QRF_TAIL_EXCLUSIONS_SHA, another export input-mass reference record or a
     rebuilt base changes the key; a base-only input does not (review of
-    #1676)."""
+    #1676). Without the run's resolved record there is no key, so no release
+    starts (microcosm#2088)."""
     same = _inputs_key(tmp_path)
     assert _inputs_key(tmp_path) == same
     assert _inputs_key(tmp_path, QRF_TAIL_EXCLUSIONS_SHA="9" * 64) != same
@@ -1970,8 +2215,9 @@ def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> Non
     assert _inputs_key(tmp_path, SSI_SHA="7" * 64) != same
     # The base's own inputs belong to the base, which --rebuild keeps.
     assert _inputs_key(tmp_path, LADDER_SHA="6" * 64) == same
-    (tmp_path / "reference.h5").write_bytes(b"replaced in place")
-    assert _inputs_key(tmp_path) != same
+    other = hashlib.sha256(b"another reference").hexdigest()
+    assert _inputs_key(tmp_path, EXPORT_MASS_REF_SHA=other) != same
+    assert _inputs_key_result(tmp_path, EXPORT_MASS_REF_SHA="").returncode != 0
 
 
 def _rebuild(
@@ -2232,7 +2478,7 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
 
     release = "def _certify_parser():\n    pass\n"
     complete = {
-        "tools/certify_us_national_build.py": "",
+        "tools/certify_build.py": "",
         "tools/build_us_fiscal_refresh_release.py": release,
         "tools/dry_run_us_release_gates.py": "",
     }
@@ -2245,11 +2491,11 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
         {
             key: value
             for key, value in complete.items()
-            if key != "tools/certify_us_national_build.py"
+            if key != "tools/certify_build.py"
         }
     )
     assert any(
-        line.startswith("BLOCKER") and "certify_us_national_build.py is absent" in line
+        line.startswith("BLOCKER") and "certify_build.py is absent" in line
         for line in no_tool
     )
     no_parser = lines(
@@ -2308,8 +2554,8 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
 ) -> None:
     """The driver loads itself and its helpers from the checkout it runs in,
     so check_commit compares that copy with tools/route_a at the build commit
-    and refuses another commit's driver: main's has no STOP_BEFORE_RELEASE and
-    no --probe (review of #1676)."""
+    and refuses another commit's driver, which can run other stages under the
+    same settings."""
     own = {"route_a.sh": "echo driver\n", "README.md": "readme\n"}
     main, sha = _tiny_main(
         tmp_path / "with-driver",
@@ -2345,58 +2591,242 @@ def test_check_commit_refuses_a_driver_that_is_not_the_build_commits(
     )
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_the_export_reference_is_read_before_any_stage(
-    tmp_path: Path, present: bool
-) -> None:
-    """The rerun key hashes the export input-mass reference, so the input
-    check reads it first, at --resolve and before the base, with no pin to
-    match: a file it cannot read stops the run in minutes, not after the
-    base (review of #1676)."""
-    reference = tmp_path / "reference.h5"
-    if present:
-        reference.write_bytes(b"reference")
-    # RUN_ROOT under tmp_path: the driver writes inputs.resolved.json there.
-    run_root = tmp_path / "root"
-    result = run_driver_settings(
-        tmp_path,
-        {"EXPORT_MASS_REF_H5": str(reference), "RUN_ROOT": str(run_root)},
-        "\nverify_inputs\n"
-        'for x in ${INPUT_PROBLEMS[@]+"${INPUT_PROBLEMS[@]}"}; do printf \'PROBLEM %s\\n\' "$x"; done\n'
-        'cat "$RUN_ROOT/inputs.resolved.json"\n',
+#: A stand-in for the build worktree's interpreter running
+#: tools/resolve_us_reference.py: it records its working directory and
+#: arguments, then writes the two records the resolver writes.
+_RESOLVER_STUB = r"""
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path(os.environ["RESOLVER_CALLS"]).open("a").write(json.dumps([os.getcwd(), *args]) + "\n")
+out = Path(args[args.index("--output-dir") + 1])
+build = args[args.index("--build") + 1] if "--build" in args else "current-build"
+out.mkdir(parents=True, exist_ok=True)
+record = out / "input_mass_reference.json"
+record.write_text(json.dumps({"label": f"line@{build}"}))
+(out / "reference.json").write_text(json.dumps({
+    "reference": {"build": build, "selection": "pinned" if "--build" in args else "current"},
+    "input_mass_reference": {
+        "label": f"line@{build}",
+        "sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
+    },
+}))
+"""
+
+
+def _resolve_reference(
+    tmp_path: Path, **settings: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """Run resolve_export_mass_reference on its own, with a stub resolver."""
+    stub = tmp_path / "resolver_stub.py"
+    stub.write_text(_RESOLVER_STUB)
+    python = write_executable(
+        tmp_path / "python",
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {stub} "$@"\n',
     )
-    assert result.returncode == 0, result.stderr.decode()
-    out = result.stdout.decode()
-    problems = [
-        line
-        for line in out.splitlines()
-        if line.startswith("PROBLEM export_input_mass_reference")
+    worktree = tmp_path / "worktree"
+    worktree.mkdir(exist_ok=True)
+    calls = tmp_path / "resolver-calls.jsonl"
+    reference = tmp_path / "root" / "reference"
+    values = {
+        "W": str(worktree),
+        "PY": str(python),
+        "PYTHON": sys.executable,
+        "LOG": str(tmp_path / "route_a.log"),
+        "REFERENCE_DIR": str(reference),
+        "EXPORT_MASS_REF_RECORD": str(reference / "input_mass_reference.json"),
+        "EXPORT_MASS_REF_SHA": "",
+        "REFERENCE_RESOLVER": "tools/resolve_us_reference.py",
+        "REFERENCE_BUILD": "",
+        "CERTIFY_ONLY": "0",
+        "RESOLVER_CALLS": str(calls),
+        **settings,
+    }
+    result = _run_functions(
+        ["sha_of", "reference_record_field", "resolve_export_mass_reference"],
+        values,
+        "export RESOLVER_CALLS\n"
+        "log() { printf 'LOG %s\\n' \"$*\"; }\n"
+        "PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN)\n"
+        "resolve_export_mass_reference\n"
+        'printf "SHA %s\\n" "$EXPORT_MASS_REF_SHA"\n',
+    )
+    made = (
+        [json.loads(line) for line in calls.read_text().splitlines()]
+        if calls.exists()
+        else []
+    )
+    return result, made
+
+
+def test_a_run_resolves_its_export_reference_once_and_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The run resolves the national line's current build with the build
+    worktree's resolver, and a rerun keeps the reference it started with
+    (microcosm#2088): the resolver runs once, and the rerun key reads the
+    record's sha256."""
+    first, calls = _resolve_reference(tmp_path)
+    assert first.returncode == 0, first.stderr
+    worktree = str(tmp_path / "worktree")
+    reference = str(tmp_path / "root" / "reference")
+    assert calls == [
+        [worktree, "-B", "tools/resolve_us_reference.py", "--output-dir", reference]
     ]
-    resolved = json.loads(out[out.index("{") :])
-    [row] = [
-        row
-        for row in resolved["inputs"]
-        if row["role"] == "export_input_mass_reference"
-    ]
-    assert row["expected_sha256"] == "-"
-    if present:
-        assert problems == []
-        assert row["status"] == "ok"
-        assert row["observed_sha256"] == hashlib.sha256(b"reference").hexdigest()
-    else:
-        assert problems == [f"PROBLEM export_input_mass_reference missing: {reference}"]
-        assert row["status"] == "missing"
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    sha = hashlib.sha256(record.read_bytes()).hexdigest()
+    assert f"SHA {sha}" in first.stdout.splitlines()
+
+    again, calls = _resolve_reference(tmp_path)
+    assert again.returncode == 0, again.stderr
+    assert len(calls) == 1
+    assert f"SHA {sha}" in again.stdout.splitlines()
+
+
+def test_a_named_reference_build_is_passed_and_then_kept(tmp_path: Path) -> None:
+    first, calls = _resolve_reference(tmp_path, REFERENCE_BUILD="listed-build")
+    assert first.returncode == 0, first.stderr
+    assert calls[0][-2:] == ["--build", "listed-build"]
+    assert "listed-build (pinned)" in first.stdout
+
+    changed, _ = _resolve_reference(tmp_path, REFERENCE_BUILD="another-build")
+    assert changed.returncode != 0
+    assert "a run keeps its reference" in changed.stderr
+    unset, _ = _resolve_reference(tmp_path)
+    assert unset.returncode != 0
+    assert "resolved the pinned build listed-build" in unset.stderr
+
+
+def test_a_reference_record_changed_after_resolution_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    assert _resolve_reference(tmp_path)[0].returncode == 0
+    record = tmp_path / "root" / "reference" / "input_mass_reference.json"
+    record.write_text('{"label": "edited"}')
+
+    result, calls = _resolve_reference(tmp_path)
+
+    assert result.returncode != 0
+    assert "changed after the run resolved it" in result.stderr
+    assert len(calls) == 1
+
+
+def test_certifying_an_accepted_build_resolves_no_reference(tmp_path: Path) -> None:
+    """A run that only certifies or probes an accepted build compares the
+    record its build read, so it never resolves another one."""
+    result, calls = _resolve_reference(tmp_path, CERTIFY_ONLY="1")
+
+    assert result.returncode != 0
+    assert "holds none" in result.stderr
+    assert calls == []
+
+
+def test_the_export_reference_is_resolved_before_any_stage_reads_it() -> None:
+    """The run resolves its reference before the base, so a Hub failure
+    stops it in minutes; the preflight, the dry run and the release read the
+    record; and --resolve reports it."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    call = source.index("\nresolve_export_mass_reference\n")
+    assert call < source.index("# --- 3. Prefetch")
+    assert call < source.index("# --- 4. Base stage")
+    assert call < source.index("INPUTS_KEY=$(release_inputs_key)")
+    assert call < source.index("PF_COMMON=(")
+    assert '--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD"' in (
+        _function("release_command")
+    )
+    assert (
+        'PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")'
+        in source
+    )
+    resolve = source[source.index('if [ "$MODE" = resolve ]; then') :]
+    assert "\n  report_reference\n" in resolve[: resolve.index("\nfi\n")]
+
+
+def test_a_settings_file_naming_the_retired_reference_is_refused(
+    tmp_path: Path,
+) -> None:
+    result = run_driver_settings(
+        tmp_path, {"EXPORT_MASS_REF_H5": str(tmp_path / "mass.h5")}, "\nexit 0\n"
+    )
+
+    assert result.returncode == 64
+    assert "EXPORT_MASS_REF_H5 is retired" in result.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["--export-input-mass-reference-h5=/x.h5", "--export-input-mass-reference-record"],
+)
+def test_release_extra_arguments_may_not_name_the_export_reference(
+    tmp_path: Path, extra: str
+) -> None:
+    result = _run_functions(
+        ["refuse_bad_release_args"],
+        {"RELEASE_EXTRA_ARGS": extra},
+        "refuse_bad_release_args\n",
+    )
+
+    assert result.returncode != 0
+    assert "set by the driver" in result.stderr
+
+
+def test_check_commit_requires_the_reference_resolver(tmp_path: Path) -> None:
+    shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    cases = itertools.count()
+    resolver = (
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.add_argument('--build')\n"
+        "parser.add_argument('--output-dir')\n"
+    )
+
+    def lines(files: dict[str, str], **overrides: str) -> list[str]:
+        main, sha = _tiny_main(tmp_path / f"case-{next(cases)}", files)
+        result = run_driver_settings(
+            tmp_path,
+            {"MAIN": str(main), **overrides},
+            _report_lines(f"\ncheck_commit {sha} {sha}\n"),
+        )
+        assert result.returncode == 0, result.stderr.decode()
+        return [
+            line
+            for line in result.stdout.decode().splitlines()
+            if "resolve_us_reference" in line
+        ]
+
+    [absent] = lines({"x.txt": "x\n"})
+    assert absent.startswith("BLOCKER") and "is absent" in absent
+    [declared] = lines({"tools/resolve_us_reference.py": resolver})
+    assert declared.startswith("NOTE")
+    [pinned] = lines(
+        {"tools/resolve_us_reference.py": resolver}, REFERENCE_BUILD="listed-build"
+    )
+    assert pinned.startswith("NOTE")
+    without_build = resolver.replace("parser.add_argument('--build')\n", "")
+    [undeclared] = lines(
+        {"tools/resolve_us_reference.py": without_build},
+        REFERENCE_BUILD="listed-build",
+    )
+    assert undeclared.startswith("BLOCKER") and "--build" in undeclared
 
 
 def _rerun_guard(
-    tmp_path: Path, *, ran: list[str], key_file: str | None, key_now: str
+    tmp_path: Path,
+    *,
+    ran: list[str],
+    key_file: str | None,
+    key_now: str,
+    mode: str = "run",
 ) -> subprocess.CompletedProcess[str]:
-    """Run the driver's build-mode rerun guard on an accepted release."""
+    """Run the driver's rerun guard, in build or sample mode, on an accepted
+    release."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    start = source.index(
-        'if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" != 1 ] && '
-        '[ "$RELEASE_PENDING" = 0 ]; then\n'
-    )
+    assert _RERUN_GUARD + "\n" in source
+    start = source.index(_RERUN_GUARD + "\n")
     end = source.index("\nfi\n", start) + len("\nfi\n")
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
@@ -2405,7 +2835,7 @@ def _rerun_guard(
     if key_file is not None:
         (run / "release-inputs.key").write_text(key_file + "\n")
     settings = {
-        "MODE": "run",
+        "MODE": mode,
         "ROUTE_A_CERTIFY": "0",
         "RELEASE_PENDING": "0",
         "RUN": str(run),
@@ -2419,7 +2849,7 @@ def _rerun_guard(
     script = "set -u\n" + "".join(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
-    script += helpers + _function("release_ran") + "\n"
+    script += helpers + _function("stage_ran") + "\n" + _function("release_ran") + "\n"
     script += "release_command() { RELEASE_ARGV=(/w/python -B release.py --seed 0); }\n"
     script += "release_inputs_key() { printf '%s\\n' \"$KEY_NOW\"; }\n"
     script += source[start:end] + "echo PASSED\n"
@@ -2441,7 +2871,7 @@ def test_the_rerun_guard_compares_the_command_and_the_inputs(tmp_path: Path) -> 
     moved = _rerun_guard(tmp_path / "b", ran=command, key_file="k1", key_now="k2")
     assert moved.returncode == 1
     assert "other release inputs" in moved.stdout
-    assert "Rerun with --rebuild" in moved.stdout
+    assert "rerun with --rebuild" in moved.stdout
     assert (tmp_path / "b" / "run-root" / "ROUTE_A_FAILED").is_file()
 
     other = _rerun_guard(
@@ -2453,6 +2883,31 @@ def test_the_rerun_guard_compares_the_command_and_the_inputs(tmp_path: Path) -> 
     older = _rerun_guard(tmp_path / "d", ran=command, key_file=None, key_now="k1")
     assert older.returncode == 0, older.stdout + older.stderr
     assert "release inputs not compared" in older.stdout
+
+
+def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
+    """A --sample rerun keeps its accepted build only for the release command
+    and inputs it was built with, as a build does, and says to move the
+    sample run directory aside, since --rebuild is a mode of its own."""
+    command = ["/w/python", "-B", "release.py", "--seed", "0"]
+
+    def guard(case: str, ran: list[str], key_now: str):
+        return _rerun_guard(
+            tmp_path / case, ran=ran, key_file="k1", key_now=key_now, mode="sample"
+        )
+
+    same = guard("a", command, "k1")
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert "PASSED" in same.stdout
+    for case, ran, key_now, reason in (
+        ("b", [*command[:-1], "1"], "k1", "other release settings"),
+        ("c", command, "k2", "other release inputs"),
+    ):
+        refused = guard(case, ran, key_now)
+        assert refused.returncode == 1
+        assert reason in refused.stdout
+        assert "aside" in refused.stdout
+        assert "--rebuild" not in refused.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -2873,14 +3328,15 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["BASE_FROM_RUN"] == str(paths["dense"])
     assert settings["DENSE_RELEASE_D122"] == "0"
     # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count and the fence.
+    # the dense flag and with the count and the fence. The export-mass
+    # reference the dense run named by hand is dropped from both: the driver
+    # refuses it and resolves the reference itself (microcosm#2088).
     assert settings["RELEASE_EXTRA_ARGS"] == (
         "--maximum-microsim-batch-size 2000 --target-surface national_state "
-        "--export-input-mass-reference-h5 /dense/mass-reference.h5 "
         "--scf-education-debt --target-family-loss-multiplier ssa=4 "
         "--l0-target-records 57240 --fence-ssi-adult-bands"
     )
-    assert settings["EXPORT_MASS_REF_H5"] == "/dense/mass-reference.h5"
+    assert settings["EXPORT_MASS_REF_H5"] == ""
     assert settings["STOP_BEFORE_RELEASE"] == "0"
     assert settings["ROUTE_A_DRY_RUN"] == "1"
     assert settings["ROUTE_A_CERTIFY"] == "1"

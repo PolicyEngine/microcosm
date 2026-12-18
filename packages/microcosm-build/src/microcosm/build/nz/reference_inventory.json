@@ -7,16 +7,16 @@
     "country": "nz",
     "scope": "nz_calibration",
     "source_repo": "PolicyEngine/chronicle",
-    "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
+    "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
     "build": "build-bundle --suite nz -> build-consumer-artifact",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 12370,
-    "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-    "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6"
+    "fact_row_count": 12535,
+    "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+    "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e"
   },
   "reference_counts": {
     "target_references.json": {
@@ -35,9 +35,8 @@
       "by_activation_status": {
         "active": 77,
         "requires_household_structure_release_evidence": 136,
-        "requires_census_family_nucleus_standard": 51,
-        "requires_reference_profile_resolution": 32,
-        "requires_region_99_release_evidence": 2,
+        "requires_reference_profile_resolution": 80,
+        "requires_region_99_release_evidence": 5,
         "requires_prerequisites": 24,
         "requires_unsupported_veterans_pension": 1
       }
@@ -1058,7 +1057,7 @@
       "published_national_leaf_sum": 1294503.0,
       "deficit": 0.0,
       "handling": "Preserve published leaves and totals as diagnostics. Apply the declared d1932 signed reconciliation to each regional family total before one ERP bridge; this is a disclosed modelling adjustment, not an observed category.",
-      "activation": "parked: G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "activation": "active on 16 mainland regions (01-09, 12-18); region 99 exempt pending G8-w4: G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "regional_type_sums": {
         "1": 537489,
         "2": 543477,
@@ -13558,7 +13557,7 @@
     "geography_vintage": "unstated",
     "basis": "2023-03-07 Census family counts, reconciled before one 2025-06-30 / 2023-06-30 ERP bridge; no further projection to TY2026-27",
     "region_99_proxy": "Region 99 remains separate; no regional ERP series exists, so its bridge uses the national ERP pair 5,324,700 / 5,200,000 exactly once.",
-    "activation": "Parked and exempt until the Census family multiplicity classifier exists (G8-r3b). Reconciliation and sensitivity do not activate references.",
+    "activation": "G8-r3b activates the 48 mainland regional family-type targets via family_discrepancy profile resolution (census_families_type_1/2/3); region 99 remains exempt under requires_region_99_release_evidence pending G8-w4.",
     "numerical_check": {
       "absolute_tolerance": "0.000001",
       "type_order": [
@@ -13780,7 +13779,7 @@
         "numerator": 97294191,
         "denominator": 1985
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "01",
@@ -13982,7 +13981,7 @@
         "numerator": 97294191,
         "denominator": 1985
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "02",
@@ -14184,7 +14183,7 @@
         "numerator": 484286340,
         "denominator": 1097
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "02",
@@ -14384,7 +14383,7 @@
         "numerator": 484286340,
         "denominator": 1097
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "03",
@@ -14586,7 +14585,7 @@
         "numerator": 2512764,
         "denominator": 19
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "03",
@@ -14788,7 +14787,7 @@
         "numerator": 2512764,
         "denominator": 19
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "04",
@@ -14990,7 +14989,7 @@
         "numerator": 961001,
         "denominator": 11
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "04",
@@ -15192,7 +15191,7 @@
         "numerator": 961001,
         "denominator": 11
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "05",
@@ -15394,7 +15393,7 @@
         "numerator": 6459966,
         "denominator": 523
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "05",
@@ -15594,7 +15593,7 @@
         "numerator": 6459966,
         "denominator": 523
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "06",
@@ -15796,7 +15795,7 @@
         "numerator": 78120981,
         "denominator": 1790
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "06",
@@ -15998,7 +15997,7 @@
         "numerator": 78120981,
         "denominator": 1790
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "07",
@@ -16200,7 +16199,7 @@
         "numerator": 43706529,
         "denominator": 1294
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "07",
@@ -16402,7 +16401,7 @@
         "numerator": 43706529,
         "denominator": 1294
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "08",
@@ -16604,7 +16603,7 @@
         "numerator": 84075750,
         "denominator": 1289
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "08",
@@ -16804,7 +16803,7 @@
         "numerator": 84075750,
         "denominator": 1289
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "09",
@@ -17006,7 +17005,7 @@
         "numerator": 370894953,
         "denominator": 2690
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "09",
@@ -17208,7 +17207,7 @@
         "numerator": 370894953,
         "denominator": 2690
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "12",
@@ -17410,7 +17409,7 @@
         "numerator": 985133,
         "denominator": 113
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "12",
@@ -17612,7 +17611,7 @@
         "numerator": 985133,
         "denominator": 113
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "13",
@@ -17814,7 +17813,7 @@
         "numerator": 35807187,
         "denominator": 199
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "13",
@@ -18014,7 +18013,7 @@
         "numerator": 35807187,
         "denominator": 199
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "14",
@@ -18216,7 +18215,7 @@
         "numerator": 22211172,
         "denominator": 355
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "14",
@@ -18418,7 +18417,7 @@
         "numerator": 22211172,
         "denominator": 355
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "15",
@@ -18620,7 +18619,7 @@
         "numerator": 27943872,
         "denominator": 1027
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "15",
@@ -18822,7 +18821,7 @@
         "numerator": 27943872,
         "denominator": 1027
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "16",
@@ -19024,7 +19023,7 @@
         "numerator": 3172304,
         "denominator": 197
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "16",
@@ -19226,7 +19225,7 @@
         "numerator": 3172304,
         "denominator": 197
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "17",
@@ -19428,7 +19427,7 @@
         "numerator": 14097,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "17",
@@ -19630,7 +19629,7 @@
         "numerator": 14097,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "18",
@@ -19832,7 +19831,7 @@
         "numerator": 13665,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "18",
@@ -20034,7 +20033,7 @@
         "numerator": 13665,
         "denominator": 1
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "active: G8-r3b"
     },
     {
       "geography_id": "99",
@@ -20235,7 +20234,7 @@
         "numerator": 159741,
         "denominator": 1040
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "exempt: requires_region_99_release_evidence (G8-w4)"
     },
     {
       "geography_id": "99",
@@ -20434,7 +20433,7 @@
         "numerator": 159741,
         "denominator": 1040
       },
-      "activation": "parked and exempt: G8-r3b"
+      "activation": "exempt: requires_region_99_release_evidence (G8-w4)"
     }
   ],
   "family_reconciliation_totals": {
@@ -21312,6 +21311,14 @@
     {
       "id": "combined_nzs_vp",
       "reason": "No combined published total is emitted; NZS and unsupported VP remain distinct."
+    },
+    {
+      "id": "msd_nz_super_national_total",
+      "reason": "The published national NZ Super total includes the Other/Unknown scope. Calibration and receipt assignment use the named-TA, all-age proxy."
+    },
+    {
+      "id": "statistical_scope:nz-msd-ta-other-unknown",
+      "reason": "The MSD Other/Unknown fact sits outside the named TA2025 roster summed for NZ Super calibration and receipt assignment."
     },
     {
       "id": "ta_999_erp",

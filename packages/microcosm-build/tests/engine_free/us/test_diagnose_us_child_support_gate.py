@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -151,3 +152,50 @@ def test_diagnosis_refuses_an_output_inside_the_checkpoints(tmp_path) -> None:
                 str(root / "diagnosis.json"),
             ]
         )
+
+
+def test_diagnosis_refuses_an_existing_output_before_reading_anything(
+    tmp_path,
+) -> None:
+    tool = _load_tool_module()
+    # An empty checkpoint directory: reading it would stop on its missing
+    # run context, so the refusal below comes before any read.
+    root = tmp_path / "base-checkpoints"
+    root.mkdir()
+    out = tmp_path / "diagnosis.json"
+    out.write_text("kept\n")
+
+    with pytest.raises(SystemExit, match="names an existing file"):
+        tool.main([str(root), "--out", str(out)])
+
+    assert out.read_text() == "kept\n"
+
+
+def test_diagnosis_refuses_an_output_hard_linked_to_a_checkpoint(tmp_path) -> None:
+    tool = _load_tool_module()
+    root = tmp_path / "base-checkpoints"
+    root.mkdir()
+    checkpoint = root / "010.frame.h5"
+    checkpoint.write_bytes(b"checkpoint")
+    link = tmp_path / "diagnosis.json"
+    os.link(checkpoint, link)
+
+    with pytest.raises(SystemExit, match="names an existing file"):
+        tool.main([str(root), "--out", str(link)])
+
+    assert checkpoint.read_bytes() == b"checkpoint"
+
+
+def test_diagnosis_refuses_an_output_under_another_name_for_the_checkpoints(
+    tmp_path,
+) -> None:
+    tool = _load_tool_module()
+    root = tmp_path / "base-checkpoints"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+
+    with pytest.raises(SystemExit, match="outside the checkpoint directory"):
+        tool.main([str(root), "--out", str(alias / "diagnosis.json")])
+
+    assert list(root.iterdir()) == []

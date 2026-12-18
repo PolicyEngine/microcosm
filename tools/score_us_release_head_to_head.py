@@ -17,21 +17,34 @@ Artifacts differ only at the loading boundary. Both normalized frames pass
 through the same population repair, target materialization, constraint
 matrix, scoring, loss attribution, contract checks, and rendering path.
 Scoring defaults to sequential execution; optional spawned workers score
-independent slices. Every process refuses a peak at or above 20 GiB RSS.
+independent slices on the shared worker pool (microcosm.build.worker_pool).
+A worker never holds the whole artifact: the parent writes each household
+slice to its own file, records its SHA-256 and releases its own frame, and a
+worker reads one slice at a time. Beside its slice a worker holds the engine,
+the compiled registry and, for a chunk with a JCT tax-expenditure reform, that
+one reform's tax-benefit system. Workers are handed the parent's
+policyengine-us lock check. Every process refuses a peak at or above 20 GiB
+RSS, read as the process's own peak (``_peak_rss_bytes``).
 
 Memory design, from measurements on the live incumbent (57,240 households,
 166,321 persons): the unbatched full-frame base microsimulation alone peaks
 at ~31 GiB (the federal income-tax DAG holds every intermediate array), and
-the materializer additionally emits one full-length float64 household
-column per registry spec (32,842 distinct measures post-#741, ~15 GB
-whole-registry). Neither fits the 20 GiB scoring budget, so both sides run
-the same two-axis decomposition through unmodified canonical calls:
+the materializer used to emit one full-length float64 household column per
+registry spec as well (32,842 distinct measures post-#741, ~15 GB
+whole-registry). It now stores each spec's values as a float64 sparse row
+(decision 1.1 · 3), which the scorer reads; the decomposition below was
+sized for the full-length columns and is kept unchanged, so its chunk and
+slice boundaries, and the output bytes, are as before. Both sides run the
+same two-axis decomposition through unmodified canonical calls:
 
 * households are sliced with the production reform-sweep batching machinery
-  (`_household_position_batches` + `_select_households_by_position`,
-  tools/build_us_fiscal_refresh_release.py:3730-3750), and each slice is
+  (`household_position_batches` + `select_households_by_position`,
+  microcosm.build.us_runtime.household_batches), and each slice is
   materialized and scored through the canonical calls before it is freed;
-* registry specs are scored in fixed contiguous chunks. A chunk's estimates
+* registry specs are scored in contiguous chunks of at most 8,192 specs; a
+  chunk ends early so it holds the targets of at most one JCT tax-expenditure
+  reform, whose reformed tax-benefit system (about 0.45 GB) the chunk builds
+  for each slice. A chunk's estimates
   are additive matrix products, so slice estimates are accumulated in fixed
   household order; targets, scales, names, and scored-column contracts must
   be identical on every slice. No chunk-wide dense household-by-measure table
@@ -56,13 +69,10 @@ import gc
 import hashlib
 import json
 import math
-import multiprocessing
 import resource
 import sys
 import time
-from collections import deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,6 +82,7 @@ import numpy as np
 import pandas as pd
 import score_us_fiscal_targets as fiscal_scorer
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.head_to_head import (
     LOWER_CANDIDATE,
     LOWER_EQUAL,
@@ -92,6 +103,17 @@ from microcosm.build.us_runtime.h5_io import (
     load_authenticated_us_multispine_pool_for_scoring,
     read_nullable_us_h5_metadata,
 )
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+)
+from microcosm.build.us_runtime.household_batches import (
+    assert_group_entities_nest_in_households,
+    assert_medicaid_claiming_tax_units_local,
+    household_position_batches,
+    select_households_by_position,
+)
 from microcosm.build.us_runtime.multispine_pool import (
     materialize_multispine_agreement_outputs,
 )
@@ -106,20 +128,33 @@ from microcosm.build.us_runtime.support_provenance import (
     support_channel_column,
     support_clone_index_column,
 )
-from microcosm.calibrate import TargetRegistry, score_targets
+from microcosm.build.us_runtime.take_up_contract import (
+    us_engine_abi_lock_check_environment,
+)
+from microcosm.build.worker_pool import (
+    WorkerPool,
+    WorkerPoolError,
+    WorkerPoolReport,
+    WorkerPoolSettings,
+    WorkerPoolUnitError,
+)
+from microcosm.calibrate import StoredTargetRows, TargetRegistry, score_targets
 from microcosm.calibrate.solve import relative_error_loss
 from microcosm.frame import US_SCHEMA, Frame
 
 SCHEMA_VERSION = 3
 MAX_RSS_BYTES = 20 * 1024**3
+#: This process's status on Linux; its ``VmHWM`` is the process's peak resident
+#: memory since it started its program (see :func:`_peak_rss_bytes`).
+_PROCESS_STATUS_FILE = Path("/proc/self/status")
 MARKDOWN_WORST_TARGET_ROWS = 50
 # Registry chunk size for streaming materialize-and-score. The target-column
 # payload is bounded by the household slice, never total artifact size. Three
 # float64-sized copies per cell conservatively cover materialized columns,
 # matrix storage, and scoring temporaries: 8,192 x 5,000 x 8 x 3 is under
-# 1 GiB, on top of one live household-slice microsimulation. Chunk and slice
-# boundaries are fixed and content-independent, so output bytes are
-# deterministic.
+# 1 GiB, on top of one live household-slice microsimulation. Chunk boundaries
+# depend only on the registry (:func:`_spec_chunk_ranges`) and slice boundaries
+# only on the household count, so output bytes are deterministic.
 MATERIALIZE_SCORE_CHUNK_SPECS = 8_192
 _STREAMING_TARGET_COLUMN_COPIES = 3
 
@@ -135,6 +170,8 @@ _STREAMING_TARGET_COLUMN_COPIES = 3
 #   (default_dataset_uri), :270-299 (overlay no-shadow), :301-318
 #   (get_release_manifest), :540-560
 #   (resolve_managed_dataset_reference default path)
+# policyengine.py@5.0.3 src/policyengine/provenance/dataset_sources.py:57-74,77-117
+#   and src/policyengine/tax_benefit_models/us/model.py:423-462
 _POLICYENGINE_LIVE_US_INCUMBENT = {
     "policyengine_version": "5.0.3",
     "policyengine_source_commit": "cfdd128fc316e07ef54c182f2149fac217e8706f",
@@ -151,94 +188,196 @@ _POLICYENGINE_LIVE_US_INCUMBENT = {
     "certified_for_model_version": "1.764.6",
 }
 
+
+def _citations(*sources: tuple[str, ...]) -> str:
+    """Keep each scorecard citation a string, with a full path for every symbol."""
+    return "; ".join(f"{path}::{name}" for path, *names in sources for name in names)
+
+
+_BUILD = "packages/microcosm-build/src/microcosm/build"
+_US_RUNTIME = f"{_BUILD}/us_runtime"
+_STACKED_SPINE = f"{_US_RUNTIME}/stacked_spine.py"
+_CALIBRATE = "packages/microcosm-calibrate/src/microcosm/calibrate"
+_RELEASE_TOOL = "tools/build_us_fiscal_refresh_release.py"
+_SCORER_TOOL = "tools/score_us_release_head_to_head.py"
+
 _CODE_CITATIONS = {
     "single_registry_surface": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "fiscal_targets.py:933-1017"
+        f"{_US_RUNTIME}/fiscal_targets.py::compile_us_fiscal_target_registry"
     ),
-    "canonical_scorer_seam": "tools/score_us_fiscal_targets.py:383-528",
-    "entity_h5_loader": "tools/build_us_fiscal_refresh_release.py:2454-2471",
-    "legacy_flat_loader": "tools/score_us_fiscal_targets.py:240-333",
-    "pool_manifest_authentication": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "h5_io.py:371-588,719-869"
+    "canonical_scorer_seam": "tools/score_us_fiscal_targets.py::score_frame",
+    "entity_h5_loader": f"{_RELEASE_TOOL}::_load_frame",
+    "legacy_flat_loader": _citations(
+        (
+            "tools/score_us_fiscal_targets.py",
+            "_load_legacy_pe_flat_frame",
+            "_legacy_period_dataset",
+            "_legacy_h5_values",
+            "_check_legacy_aca_inputs",
+        ),
     ),
-    "materialization_drop_detection": (
-        "tools/build_us_fiscal_refresh_release.py:4323-4350"
+    "pool_manifest_authentication": _citations(
+        (
+            f"{_US_RUNTIME}/h5_io.py",
+            "load_authenticated_us_multispine_pool_for_scoring",
+            "_load_us_multispine_pool",
+            "_load_authenticated_us_multispine_pool_manifest",
+        ),
     ),
-    "matrix_skip_detection": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/matrix.py:286-355"
+    "materialization_drop_detection": _citations(
+        (
+            _RELEASE_TOOL,
+            "_compile_materialized_target_registry",
+            "_target_spec_is_materialized",
+        ),
+        (_SCORER_TOOL, "_assert_nothing_dropped"),
     ),
-    "loss_weighting": (
-        "tools/build_us_fiscal_refresh_release.py:344-348,481-516,5781-5814,6214-6290"
+    "matrix_skip_detection": _citations(
+        (f"{_CALIBRATE}/matrix.py", "build_constraint_matrix", "_compiled_row"),
+        (f"{_CALIBRATE}/stored_rows.py", "build_constraint_matrix_from_rows"),
+        (_SCORER_TOOL, "_assert_full_chunk_surface"),
     ),
-    "loss_aggregate": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/solve.py:"
-        "471-537,576-600 "
-        "(relative_error_loss, the single canonical loss definition)"
+    "loss_weighting": _citations(
+        (_RELEASE_TOOL, "US_FISCAL_TARGET_LOSS_CAP", "_fiscal_target_loss_basis"),
+        (
+            f"{_US_RUNTIME}/target_loss_weights.py",
+            "US_FISCAL_TARGET_LOSS_WEIGHTING",
+            "US_FISCAL_TARGET_VALUE_WEIGHT_POWER",
+            "US_FISCAL_TARGET_CONCEPT_METADATA_EXCLUSIONS",
+            "US_FISCAL_TARGET_WEIGHT_RULE",
+            "US_FISCAL_TARGET_LOSS_ROW_MAPPING",
+            "fiscal_target_loss_weights",
+            "fiscal_target_concept_budget_weights",
+            "fiscal_target_concept_budget_key",
+            "_ledger_concept_budget_key",
+            "fiscal_target_value_basis_weights",
+            "fiscal_target_value_basis",
+            "target_loss_weights",
+            "target_loss_weights_from_rows",
+        ),
+        (
+            f"{_CALIBRATE}/target_loss_rules.py",
+            "target_loss_weights_for_rule",
+            "_sqrt_value_concept_budget",
+            "value_basis_weights",
+            "budget_group_weights",
+        ),
     ),
-    "fraction_within_10pct": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/solve.py:249-260"
+    "loss_aggregate": _citations(
+        (f"{_CALIBRATE}/solve.py", "relative_error_loss", "default_target_loss_scales"),
     ),
-    "loss_attribution": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/"
-        "_target_loss_attribution.py:143-176 (per-row capped error, weight "
-        "share, and contribution formulas, applied with whole-registry "
-        "weight normalization)"
+    "fraction_within_10pct": _citations(
+        (f"{_CALIBRATE}/solve.py", "CalibrationResult.fraction_within_10pct"),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "chunked_materialize_score": (
-        "tools/score_us_release_head_to_head.py:"
-        "_score_chunk_household_sliced,score_loaded_artifact; "
-        "tools/build_us_fiscal_refresh_release.py:3730-3750; "
-        "packages/microcosm-calibrate/src/microcosm/calibrate/"
-        "matrix.py:286-355; score.py:79-142"
+    "loss_attribution": _citations(
+        (
+            f"{_CALIBRATE}/_target_loss_attribution.py",
+            "assemble_target_loss_attribution",
+        ),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "historical_formula_owned_column_normalization": (
-        "tools/score_us_release_head_to_head.py:"
-        "_drop_historical_formula_owned_columns; packages/microcosm-frame/src/"
-        "microcosm/frame/adapters/policyengine_us.py:327-417"
+    "chunked_materialize_score": _citations(
+        (
+            _SCORER_TOOL,
+            "score_loaded_artifact",
+            "_score_chunk_household_sliced",
+            "_score_chunks_parallel",
+            "_score_household_slice",
+            "_reduce_scored_slices",
+        ),
+        (
+            f"{_US_RUNTIME}/household_batches.py",
+            "household_position_batches",
+            "select_households_by_position",
+        ),
+        (_RELEASE_TOOL, "_materialize_target_frame_and_rows"),
+        (f"{_CALIBRATE}/matrix.py", "build_constraint_matrix"),
+        (f"{_CALIBRATE}/stored_rows.py", "build_constraint_matrix_from_rows"),
+        (f"{_CALIBRATE}/score.py", "score_targets"),
     ),
-    "relative_error": (
-        "packages/microcosm-calibrate/src/microcosm/calibrate/score.py:25-51"
+    "historical_formula_owned_column_normalization": _citations(
+        (_SCORER_TOOL, "_drop_historical_formula_owned_columns"),
+        (
+            "packages/microcosm-frame/src/microcosm/frame/adapters/policyengine_us.py",
+            "PolicyEngineUSVariableMetadataIndex.variable_metadata",
+            "PolicyEngineUSVariableMetadataIndex.variable_dependency_closure",
+            "PolicyEngineUSVariableMetadataIndex.formula_owned_outputs",
+            "PolicyEngineUSVariableMetadataIndex._engine_computed_columns",
+        ),
     ),
-    "battery_registry": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:3011-3025"
+    "relative_error": _citations(
+        (f"{_CALIBRATE}/score.py", "_target_diagnostics"),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
     ),
-    "battery_origin_masks": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:11644-11709,11824-11832"
+    "battery_registry": _citations(
+        (
+            _STACKED_SPINE,
+            "CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY",
+            "CANONICAL_ORIGIN_BATTERY_JOINT_METRIC_REGISTRY",
+            "CANONICAL_ORIGIN_BATTERY_SUPPORT_PROFILE",
+            "_explicit_origin_battery_metric_registry",
+        ),
     ),
-    "battery_receipt_keys": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:11948-12154"
+    "battery_origin_masks": _citations(
+        (_STACKED_SPINE, "_by_origin_battery_evaluate", "_gap_fill_absence_rule_mask"),
     ),
-    "battery_finished_h5_materialization": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "multispine_pool.py:3137-3215 (ephemeral SSI gate view); "
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:7808-7897,11474-11492,11530-11898 "
-        "(finished-artifact evidence seam and canonical evaluator)"
+    "battery_receipt_keys": _citations(
+        (
+            _STACKED_SPINE,
+            "_battery_incidence_comparison",
+            "_battery_sign_separated_comparison",
+            "_battery_categorical_comparison",
+            "_weighted_nonzero_incidence",
+            "_weighted_mask_incidence",
+            "_battery_conditional_quantiles",
+            "_battery_quantile_envelope_distance",
+        ),
     ),
-    "battery_channel_constants": (
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "support_provenance.py:31,333-344; "
-        "packages/microcosm-build/src/microcosm/build/us_runtime/"
-        "stacked_spine.py:263"
+    "battery_finished_h5_materialization": _citations(
+        (
+            f"{_US_RUNTIME}/multispine_pool.py",
+            "materialize_multispine_agreement_outputs",
+        ),
+        (
+            _STACKED_SPINE,
+            "_gap_fill_absence_rule_mask_artifact_evidence",
+            "by_origin_battery_artifact_evidence",
+            "_by_origin_battery_evaluate",
+        ),
     ),
-    "pool_battery_persistence": (
-        "tools/build_us_multispine_pool.py:3263-3334,3533-3550,3766-3786; "
-        "packages/microcosm-build/src/microcosm/build/gates.py:690-700"
+    "battery_channel_constants": _citations(
+        (
+            f"{_US_RUNTIME}/support_provenance.py",
+            "BASE_ASEC_SUPPORT_CHANNEL",
+            "support_channel_column",
+            "support_clone_index_column",
+        ),
+        (_STACKED_SPINE, "ACS_STACKED_SUPPORT_CHANNEL"),
     ),
-    "cd_provenance_check": (
-        "tools/build_us_fiscal_refresh_release.py:2519-2567,2570-2597"
+    "pool_battery_persistence": _citations(
+        (
+            "tools/build_us_multispine_pool.py",
+            "build_stacked_pool",
+            "_stacked_gate_payload",
+            "_stacked_manifest_payload",
+            "_write_stacked_outputs",
+        ),
+        (f"{_BUILD}/gates.py", "GateReport.to_manifest"),
     ),
-    "incumbent_package_resolution": (
-        "policyengine.py@5.0.3 src/policyengine/data/bundle/manifest.json:"
-        "113-140,156-160,181-189; src/policyengine/provenance/manifest.py:"
-        "180-187,270-299,301-318,540-560; src/policyengine/provenance/"
-        "dataset_sources.py:57-74,77-117; src/policyengine/"
-        "tax_benefit_models/us/model.py:423-462"
+    "cd_provenance_check": _citations(
+        (
+            _RELEASE_TOOL,
+            "_assert_cd_vintage_support_matches",
+            "_read_cd_vintage_support_provenance",
+        ),
+    ),
+    "incumbent_package_resolution": _citations(
+        (
+            _SCORER_TOOL,
+            "_POLICYENGINE_LIVE_US_INCUMBENT",
+            "_live_incumbent_identity_if_matched",
+        ),
     ),
 }
 
@@ -304,16 +443,18 @@ class ScoredSlice:
 
 @dataclass(frozen=True)
 class _SliceWorkerState:
-    base_frame: Frame
+    #: The household slices, read one at a time from the files the parent
+    #: wrote (:class:`HouseholdBatchFiles`), each refused unless its bytes
+    #: have the SHA-256 the parent recorded.
+    slices: Sequence[Frame]
     specs: Sequence
     loss_weights: np.ndarray
     artifact_name: str
-    chunk_size: int
+    #: Each chunk's ``[start, stop)`` range of ``specs``
+    #: (:func:`_spec_chunk_ranges`).
+    chunk_ranges: tuple[tuple[int, int], ...]
     maximum_microsim_batch_size: int | None
-    slice_batches: tuple[np.ndarray, ...]
-
-
-_SLICE_WORKER_STATE: _SliceWorkerState | None = None
+    soi_population: str = "filers"
 
 
 def _positive_workers(value: str) -> int:
@@ -330,63 +471,13 @@ def _positive_worker_max_slices(value: str) -> int:
     return maximum
 
 
-# CPython could deadlock when ProcessPoolExecutor replaced a worker that had
-# reached max_tasks_per_child: the pool was left with no worker and a pending
-# task, so future.result() waited forever. Fixed in 3.13.15, 3.14.7 and
-# 3.15.0b4 (see the max_tasks_per_child notes in the concurrent.futures
-# documentation); every later minor ships the fix.
-_RELEASE_LEVEL_RANK = {"alpha": 0, "beta": 1, "candidate": 2, "final": 3}
-_RELEASE_LEVEL_SUFFIX = {"alpha": "a", "beta": "b", "candidate": "rc"}
-_WORKER_RECYCLING_FIXED_IN = {
-    (3, 13): (3, 13, 15, "final", 0),
-    (3, 14): (3, 14, 7, "final", 0),
-    (3, 15): (3, 15, 0, "beta", 4),
-}
-
-
-def _comparable_version(version: Sequence[object]) -> tuple[int, int, int, int, int]:
-    """Order a ``sys.version_info``-shaped value, prereleases before finals."""
-
-    parts = tuple(version)
-    major, minor, micro = (int(part) for part in parts[:3])
-    level = str(parts[3]) if len(parts) > 3 else "final"
-    serial = int(parts[4]) if len(parts) > 4 else 0
-    return (major, minor, micro, _RELEASE_LEVEL_RANK[level], serial)
-
-
-def _version_text(version: Sequence[object]) -> str:
-    parts = tuple(version)
-    text = ".".join(str(part) for part in parts[:3])
-    level = str(parts[3]) if len(parts) > 3 else "final"
-    if level == "final":
-        return text
-    serial = parts[4] if len(parts) > 4 else 0
-    return f"{text}{_RELEASE_LEVEL_SUFFIX[level]}{serial}"
-
-
-def _assert_worker_recycling_supported(
-    version_info: Sequence[object] | None = None,
-) -> None:
-    """Refuse worker recycling on an interpreter that can deadlock doing it."""
-
-    version = tuple(sys.version_info if version_info is None else version_info)
-    minor = (int(version[0]), int(version[1]))
-    fixed = _WORKER_RECYCLING_FIXED_IN.get(minor)
-    if fixed is None:
-        # Later minors ship the fix; earlier ones are below requires-python
-        # and never received it.
-        if minor > max(_WORKER_RECYCLING_FIXED_IN):
-            return
-        fixed_text = "3.13.15, 3.14.7 or 3.15.0b4"
-    elif _comparable_version(version) >= _comparable_version(fixed):
-        return
-    else:
-        fixed_text = _version_text(fixed)
-    raise RuntimeError(
-        f"--worker-max-slices needs Python {fixed_text} or later: on "
-        f"{_version_text(version)} replacing a recycled worker can deadlock "
-        "the pool. Run without --worker-max-slices, or use a fixed interpreter."
-    )
+def _positive_worker_memory_cap_bytes(value: str) -> int:
+    cap = int(value)
+    if cap < 1:
+        raise argparse.ArgumentTypeError(
+            "--worker-memory-cap-bytes must be at least 1."
+        )
+    return cap
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -396,6 +487,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "and every artifact-computable terminal battery comparison."
         )
     )
+    fiscal_scorer.add_soi_population_argument(parser)
     parser.add_argument("--incumbent", type=Path, required=True)
     parser.add_argument(
         "--candidate",
@@ -455,8 +547,28 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=_positive_worker_max_slices,
         default=None,
         help=(
-            "Replace each spawned worker after K household slices, including "
-            "across registry chunks; defaults to no recycling."
+            "Replace each spawned worker with a fresh one after K household "
+            "slices, including across registry chunks; defaults to no "
+            "replacement."
+        ),
+    )
+    parser.add_argument(
+        "--worker-memory-cap-bytes",
+        type=_positive_worker_memory_cap_bytes,
+        default=None,
+        help=(
+            "Stop and rerun a spawned worker whose memory goes over this many "
+            "bytes, as the shared pool does; defaults to no cap."
+        ),
+    )
+    parser.add_argument(
+        "--slice-batch-parent",
+        type=Path,
+        default=None,
+        help=(
+            "Write the spawned workers' household slice files in a new "
+            "directory inside this one; defaults to the system's temporary "
+            "directory."
         ),
     )
     parser.add_argument(
@@ -488,9 +600,40 @@ def _canonical_sha256(value: object) -> str:
 
 
 def _peak_rss_bytes() -> int:
+    """This process's peak resident memory since it started its program.
+
+    Where Linux reports it, that is ``VmHWM`` in /proc/self/status, not
+    ``ru_maxrss``: a child started with vfork or posix_spawn, as Python's
+    subprocess normally starts one there, receives its parent's peak in
+    ``ru_maxrss`` when it starts its program, so certification's serial
+    scoring process would begin at certification's own peak. Elsewhere it is
+    ``ru_maxrss``; macOS starts a new process's ``ru_maxrss`` near zero.
+    """
+
+    own_peak = _process_status_peak_rss_bytes()
+    if own_peak is not None:
+        return own_peak
     peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     # Darwin reports bytes; Linux and the other supported CI hosts report KiB.
     return peak if sys.platform == "darwin" else peak * 1024
+
+
+def _process_status_peak_rss_bytes() -> int | None:
+    """``VmHWM`` from this process's status file, in bytes, or ``None`` where
+    the file cannot be read or gives no ``VmHWM`` in kB."""
+
+    try:
+        status = _PROCESS_STATUS_FILE.read_text()
+    except OSError:
+        return None
+    for status_line in status.splitlines():
+        name, _, reading = status_line.partition(":")
+        if name == "VmHWM":
+            fields = reading.split()
+            if len(fields) == 2 and fields[0].isdigit() and fields[1] == "kB":
+                return int(fields[0]) * 1024
+            return None
+    return None
 
 
 def _assert_rss_below_limit(boundary: str) -> None:
@@ -786,9 +929,17 @@ def compile_yardstick(
     )
     loss_weights = release._fiscal_target_loss_weights(registry)
     loss_basis = release._fiscal_target_loss_basis(registry, loss_weights)
-    profile_gate = release.target_profile_coverage_gate(
-        registry.specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    # The release's gate, through the gate battery's binding.
+    profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": registry.specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     identity = {
         "country": registry.country,
@@ -926,6 +1077,7 @@ def _score_household_slice(
     chunk_specs: Sequence,
     positions: np.ndarray,
     *,
+    soi_population: str = "filers",
     chunk_loss_weights: np.ndarray,
     artifact_name: str,
     chunk_label: str,
@@ -942,13 +1094,14 @@ def _score_household_slice(
     slice_frame = (
         base_frame
         if full_slice
-        else release._select_households_by_position(base_frame, positions)
+        else select_households_by_position(base_frame, positions)
     )
-    slice_target_frame, slice_registry, slice_compilation = (
-        release._materialize_target_frame(
+    slice_target_frame, slice_target_rows, slice_registry, slice_compilation = (
+        release._materialize_target_frame_and_rows(
             slice_frame,
             chunk_specs,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             refuse_population_aggregates=True if slice_count > 1 else None,
             target_materialization_cache_dir=None,
             target_materialization_cache_context=None,
@@ -980,10 +1133,12 @@ def _score_household_slice(
         slice_target_frame,
         chunk_specs,
         artifact_name=f"{artifact_name} {slice_label}",
+        target_rows=slice_target_rows,
     )
     result = score_targets(
         slice_target_frame,
         slice_registry.to_target_set(),
+        target_rows=slice_target_rows,
         target_loss_weights=chunk_loss_weights,
         target_loss_cap=release.US_FISCAL_TARGET_LOSS_CAP,
         options={
@@ -1032,7 +1187,7 @@ def _score_household_slice(
         compilation_digest=compilation_digest,
         slice_size=len(positions),
     )
-    del slice_target_frame, slice_registry, result
+    del slice_target_frame, slice_target_rows, slice_registry, result
     if not full_slice:
         del slice_frame
     return scored_slice
@@ -1042,6 +1197,7 @@ def _score_chunk_household_sliced(
     base_frame: Frame,
     chunk_specs: Sequence,
     *,
+    soi_population: str = "filers",
     chunk_loss_weights: np.ndarray,
     artifact_name: str,
     chunk_label: str,
@@ -1050,7 +1206,7 @@ def _score_chunk_household_sliced(
     """Materialize and score slices, reducing in the original sequential order."""
 
     slice_batches = tuple(
-        release._household_position_batches(
+        household_position_batches(
             base_frame.n("household"),
             maximum_microsim_batch_size,
         )
@@ -1058,8 +1214,10 @@ def _score_chunk_household_sliced(
     if not slice_batches:
         raise ValueError(f"{artifact_name} has no households to score.")
     if len(slice_batches) > 1:
-        release._assert_group_entities_nest_in_households(base_frame)
-        release._assert_medicaid_claiming_tax_units_local(base_frame)
+        assert_group_entities_nest_in_households(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=release.TARGET_MATERIALIZATION_PASS
+        )
 
     def scored_slices() -> Iterator[ScoredSlice]:
         for slice_index, positions in enumerate(slice_batches):
@@ -1073,6 +1231,7 @@ def _score_chunk_household_sliced(
                 slice_index=slice_index,
                 slice_count=len(slice_batches),
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
+                soi_population=soi_population,
             )
             # The reducer snapshots the first arrays and checks/adds each slice
             # before resuming this generator, as in the original sequential loop.
@@ -1092,70 +1251,76 @@ def _score_chunk_household_sliced(
 
 
 def _initialize_slice_worker(
-    base_frame: Frame,
+    slice_files: Sequence[tuple[str, str]],
     specs: Sequence,
     loss_weights: np.ndarray,
     artifact_name: str,
-    chunk_size: int,
+    chunk_ranges: tuple[tuple[int, int], ...],
     maximum_microsim_batch_size: int | None,
-) -> None:
-    """Receive the parent's exact repaired frame and compiled specs once.
+    soi_population: str = "filers",
+) -> _SliceWorkerState:
+    """Receive the slice files' paths and digests and the compiled specs once.
 
-    Spawn pickles initializer arguments once per process. Passing the already
-    normalized, authenticated, repaired frame avoids reopening the artifact or
-    repeating any loader/repair decisions in a worker. Tasks contain only two
-    indices; neither the full frame nor the registry is sent per slice.
+    Spawn pickles initializer arguments once per worker process. The parent
+    wrote each household slice of its already normalized, authenticated,
+    repaired frame to its own file (:func:`_score_chunks_parallel`), so a
+    worker repeats no loader or repair decision and never holds the whole
+    frame: it reads one slice per task. Tasks contain only two indices; the
+    registry is not sent per slice. The returned state reaches every slice
+    the worker scores.
     """
 
-    global _SLICE_WORKER_STATE
-    slice_batches = tuple(
-        release._household_position_batches(
-            base_frame.n("household"), maximum_microsim_batch_size
-        )
-    )
-    _SLICE_WORKER_STATE = _SliceWorkerState(
-        base_frame=base_frame,
+    state = _SliceWorkerState(
+        slices=HouseholdBatchFiles.written(
+            slice_files, label=_SLICE_FILE_LABEL, writer=_SLICE_FILE_WRITER
+        ),
         specs=specs,
         loss_weights=loss_weights,
         artifact_name=artifact_name,
-        chunk_size=chunk_size,
+        chunk_ranges=tuple(chunk_ranges),
         maximum_microsim_batch_size=maximum_microsim_batch_size,
-        slice_batches=slice_batches,
+        soi_population=soi_population,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
+    return state
 
 
-def _score_slice_worker(task: tuple[int, int]) -> ScoredSlice:
+def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> ScoredSlice:
     """Run every sequential per-slice contract in an isolated process."""
 
-    state = _SLICE_WORKER_STATE
-    if state is None:  # pragma: no cover - executor always initializes workers
-        raise RuntimeError("Slice worker was not initialized.")
     chunk_index, slice_index = task
-    chunk_count = max(1, math.ceil(len(state.specs) / state.chunk_size))
+    chunk_count = len(state.chunk_ranges)
+    slice_count = len(state.slices)
     slice_label = (
-        f"chunk {chunk_index + 1}/{chunk_count} "
-        f"slice {slice_index + 1}/{len(state.slice_batches)}"
+        f"chunk {chunk_index + 1}/{chunk_count} slice {slice_index + 1}/{slice_count}"
     )
     label = f"{state.artifact_name} {slice_label}"
     try:
-        start = chunk_index * state.chunk_size
-        chunk_specs = state.specs[start : start + state.chunk_size]
+        start, stop = state.chunk_ranges[chunk_index]
+        chunk_specs = state.specs[start:stop]
+        # The slice's own households, as the parent selected them: scoring
+        # every position of it is scoring those positions of the frame.
+        slice_frame = state.slices[slice_index]
         scored_slice = _score_household_slice(
-            state.base_frame,
+            slice_frame,
             chunk_specs,
-            state.slice_batches[slice_index],
-            chunk_loss_weights=state.loss_weights[start : start + len(chunk_specs)],
+            np.arange(slice_frame.n("household"), dtype=np.int64),
+            chunk_loss_weights=state.loss_weights[start:stop],
             artifact_name=state.artifact_name,
             chunk_label=f"chunk {chunk_index + 1}/{chunk_count}",
             slice_index=slice_index,
-            slice_count=len(state.slice_batches),
+            slice_count=slice_count,
             maximum_microsim_batch_size=state.maximum_microsim_batch_size,
+            soi_population=state.soi_population,
         )
+        del slice_frame
         gc.collect()
         _assert_rss_below_limit(f"after scoring {label}")
         return scored_slice
     except Exception as error:
+        # A RuntimeError, not the MemoryError the 20 GiB check raises, so the
+        # check stays fatal as in one process: the shared pool runs a slice
+        # again only when its worker dies.
         raise RuntimeError(f"{label} worker failed: {error}") from error
 
 
@@ -1242,21 +1407,95 @@ def _reduce_scored_slices(
     )
 
 
+def _print_failed_attempts(report: WorkerPoolReport) -> None:
+    """Report each slice attempt that ended without a result on stderr.
+
+    Operational receipts only, like the memory receipts; the JSON and Markdown
+    outputs stay byte-deterministic.
+    """
+    for attempt in report.failed_attempts:
+        print(
+            f"[h2h {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
+            f"{attempt.label}: attempt {attempt.attempt} ended without a result "
+            f"({attempt.cause})",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
+    """Each registry chunk's ``[start, stop)`` range of ``specs``, in order.
+
+    A chunk holds at most :data:`MATERIALIZE_SCORE_CHUNK_SPECS` specs, and the
+    specs of at most one JCT tax-expenditure reform: materializing a chunk
+    builds one reformed tax-benefit system for each reform among its specs
+    (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
+    engine keeps registered until the slice is scored, so a chunk holding all
+    of them would not fit the 6 GiB US certification plans for each
+    post-export worker (microcosm#1889). A chunk ends before a spec of a
+    second reform. No specs give one empty chunk.
+    """
+
+    reform_measures = {
+        reform.measure for reform in release.US_JCT_TAX_EXPENDITURE_REFORMS
+    }
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    chunk_reform: str | None = None
+    for position, spec in enumerate(specs):
+        reform = spec.measure if spec.measure in reform_measures else None
+        full = position - start >= MATERIALIZE_SCORE_CHUNK_SPECS
+        second_reform = reform is not None and chunk_reform not in (None, reform)
+        if full or second_reform:
+            ranges.append((start, position))
+            start = position
+            chunk_reform = None
+        if reform is not None:
+            chunk_reform = reform
+    ranges.append((start, len(specs)))
+    return tuple(ranges)
+
+
+#: How the scoring tool names itself in a refused slice file's message
+#: (``HouseholdBatchFiles``), so it is not taken for post-export scoring's:
+#: "Head-to-head batch file ... the scoring tool wrote".
+_SLICE_FILE_LABEL = "Head-to-head"
+_SLICE_FILE_WRITER = "scoring tool"
+
+
 def _score_chunks_parallel(
     base_frame: Frame,
     specs: Sequence,
     *,
+    soi_population: str = "filers",
     loss_weights: np.ndarray,
     artifact_name: str,
     maximum_microsim_batch_size: int | None,
     workers: int,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> Iterator[ScoredChunk]:
-    """Stream bounded (chunk, slice) tasks through one spawn pool per artifact."""
+    """Stream (chunk, slice) tasks through one shared worker pool per artifact.
+
+    Each household slice of ``base_frame`` is written to its own file in a
+    new directory inside ``slice_batch_parent`` (the system's temporary
+    directory without one), with the SHA-256 of its bytes, and the workers
+    read one slice per task, so no worker holds the whole frame. Once the
+    files are written this generator drops its reference to ``base_frame``,
+    so the parent holds no frame while the workers score unless its caller
+    does (see :func:`score_loaded_artifact`). The files are removed once the
+    artifact is scored or its scoring stops.
+
+    The pool returns slice results in task order, so each chunk reduces its
+    slices in the sequential order whatever order the workers finish in. A
+    slice whose worker dies runs once more in a fresh worker before the run
+    stops; each failed attempt is reported on stderr.
+    """
 
     slice_count = len(
         tuple(
-            release._household_position_batches(
+            household_position_batches(
                 base_frame.n("household"), maximum_microsim_batch_size
             )
         )
@@ -1264,65 +1503,122 @@ def _score_chunks_parallel(
     if not slice_count:
         raise ValueError(f"{artifact_name} has no households to score.")
     if slice_count > 1:
-        release._assert_group_entities_nest_in_households(base_frame)
-        release._assert_medicaid_claiming_tax_units_local(base_frame)
-    chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
-    chunk_count = max(1, math.ceil(len(specs) / chunk_size))
-    tasks = iter(
+        assert_group_entities_nest_in_households(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=release.TARGET_MATERIALIZATION_PASS
+        )
+    # Named as the post-export scorer names its directories, so placing a
+    # build for certification removes one an attempt that was killed left.
+    slice_directory, made_parent = new_household_batch_directory(
+        slice_batch_parent, prefix=release._POST_EXPORT_BATCH_DIRECTORY_PREFIX
+    )
+    try:
+        slice_files = HouseholdBatchFiles(
+            slice_directory,
+            _household_slices(base_frame, maximum_microsim_batch_size),
+            label=_SLICE_FILE_LABEL,
+            writer=_SLICE_FILE_WRITER,
+        ).files
+        del base_frame
+        yield from _score_slice_files_in_pool(
+            slice_files,
+            specs,
+            loss_weights=loss_weights,
+            artifact_name=artifact_name,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
+            workers=workers,
+            worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+        )
+    finally:
+        remove_household_batch_directory(slice_directory, made_parent)
+
+
+def _household_slices(
+    base_frame: Frame, maximum_microsim_batch_size: int | None
+) -> Iterator[Frame]:
+    """Each household slice of ``base_frame``, one at a time, in slice order."""
+
+    household_count = base_frame.n("household")
+    for positions in household_position_batches(
+        household_count, maximum_microsim_batch_size
+    ):
+        yield (
+            base_frame
+            if len(positions) == household_count
+            else select_households_by_position(base_frame, positions)
+        )
+
+
+def _score_slice_files_in_pool(
+    slice_files: Sequence[tuple[str, str]],
+    specs: Sequence,
+    *,
+    soi_population: str = "filers",
+    loss_weights: np.ndarray,
+    artifact_name: str,
+    maximum_microsim_batch_size: int | None,
+    workers: int,
+    worker_max_slices: int | None,
+    worker_memory_cap_bytes: int | None,
+) -> Iterator[ScoredChunk]:
+    """Score every (chunk, slice) task of the slices in ``slice_files``."""
+
+    slice_count = len(slice_files)
+    chunk_ranges = _spec_chunk_ranges(specs)
+    chunk_count = len(chunk_ranges)
+    # Tasks span chunk boundaries so short chunks still use the pool.
+    tasks = [
         (chunk_index, slice_index)
         for chunk_index in range(chunk_count)
         for slice_index in range(slice_count)
-    )
+    ]
+
+    def describe_task(index: int, task: tuple[int, int]) -> str:
+        chunk_index, slice_index = task
+        return (
+            f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
+            f"slice {slice_index + 1}/{slice_count}"
+        )
+
     _assert_rss_below_limit(f"before starting {artifact_name} slice workers")
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        max_tasks_per_child=worker_max_slices,
+    # At most 2 * workers slices run or wait with a result, which bounds the
+    # results held here even if an early slice stalls.
+    with WorkerPool(
+        WorkerPoolSettings(
+            workers=workers,
+            memory_cap_bytes=worker_memory_cap_bytes,
+            max_units_per_worker=worker_max_slices,
+            # This process checked policyengine-us's lock file when it
+            # imported the release tool. A worker handed that check does not
+            # repeat it, which would build two tax-benefit systems whose
+            # variable modules the engine keeps for the worker's life. Empty
+            # where no attested check ran: each worker checks the file itself.
+            worker_environment=us_engine_abi_lock_check_environment() or None,
+        ),
         initializer=_initialize_slice_worker,
         initargs=(
-            base_frame,
+            tuple(slice_files),
             specs,
             loss_weights,
             artifact_name,
-            chunk_size,
+            chunk_ranges,
             maximum_microsim_batch_size,
+            soi_population,
         ),
-    ) as executor:
-        pending = deque()
-
-        def submit_next() -> None:
-            task = next(tasks, None)
-            if task is not None:
-                try:
-                    future = executor.submit(_score_slice_worker, task)
-                except Exception as error:
-                    chunk_index, slice_index = task
-                    raise RuntimeError(
-                        f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
-                        f"slice {slice_index + 1}/{slice_count} worker submission "
-                        f"failed: {error}"
-                    ) from error
-                pending.append((task, future))
+        unit_function=_score_slice_worker,
+        describe_unit=describe_task,
+    ) as pool:
+        results = pool.map(tasks)
 
         def chunk_results() -> Iterator[ScoredSlice]:
             for _ in range(slice_count):
-                (chunk_index, slice_index), future = pending.popleft()
-                try:
-                    result = future.result()
-                except Exception as error:
-                    raise RuntimeError(
-                        f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
-                        f"slice {slice_index + 1}/{slice_count} worker failed: {error}"
-                    ) from error
-                submit_next()
+                result = next(results)
                 _assert_rss_below_limit(f"after receiving {artifact_name} slice result")
                 yield result
 
         try:
-            # Bound futures and buffered results even if an early slice stalls.
-            # Tasks span chunk boundaries so short chunks still use the pool.
-            for _ in range(2 * workers):
-                submit_next()
             for chunk_index in range(chunk_count):
                 yield _reduce_scored_slices(
                     chunk_results(),
@@ -1331,9 +1627,16 @@ def _score_chunks_parallel(
                     chunk_label=f"chunk {chunk_index + 1}/{chunk_count}",
                     maximum_microsim_batch_size=maximum_microsim_batch_size,
                 )
+        except WorkerPoolUnitError:
+            raise
+        except WorkerPoolError as error:
+            # A failure no slice carries, such as a worker failing to start.
+            raise WorkerPoolError(
+                f"{artifact_name} slice workers failed: {error}"
+            ) from error
         finally:
-            for _, future in pending:
-                future.cancel()
+            results.close()
+            _print_failed_attempts(pool.report())
 
 
 def _spec_keys(specs: Sequence) -> tuple[tuple[str, object], ...]:
@@ -1345,8 +1648,16 @@ def scored_column_contract(
     specs: Sequence,
     *,
     artifact_name: str,
+    target_rows: StoredTargetRows | None = None,
 ) -> tuple[tuple[str, str, str], ...]:
-    """Return and validate every entity/column/role used by the given specs."""
+    """Return and validate every entity/column/role used by the given specs.
+
+    A household measure is present when ``target_rows`` stores a row for it,
+    as target compilation stores the values it computes, or when it is a
+    column of the frame's household table; any other measure or filter must
+    be a column of the spec's entity table. The contract names each column
+    whichever holds it.
+    """
 
     contract: set[tuple[str, str, str]] = set()
     missing: list[str] = []
@@ -1357,7 +1668,13 @@ def scored_column_contract(
                 continue
             key = (spec.entity, str(column), role)
             contract.add(key)
-            if column not in table.columns:
+            stored_as_row = (
+                target_rows is not None
+                and role == "measure"
+                and spec.entity == "household"
+                and column in target_rows
+            )
+            if not stored_as_row and column not in table.columns:
                 missing.append(
                     f"{spec.name}@{spec.period}: {spec.entity}.{column} ({role})"
                 )
@@ -1882,23 +2199,41 @@ def _terminal_battery_payload(artifact: LoadedArtifact) -> dict[str, object]:
 
 def score_loaded_artifact(
     *,
+    soi_population: str = "filers",
     artifact: LoadedArtifact,
     artifact_name: str,
     yardstick: FiscalYardstick,
     maximum_microsim_batch_size: int | None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> tuple[dict[str, object], tuple[tuple[str, str, str], ...]]:
-    """Run the common scoring path for one already-normalized artifact."""
+    """Run the common scoring path for one already-normalized artifact.
+
+    ``worker_memory_cap_bytes`` stops and reruns a spawned worker whose memory
+    goes over it, as the shared pool does (``WorkerPoolSettings``); it applies
+    only when slices are scored in spawned workers. Those workers read their
+    household slices from files written in a new directory inside
+    ``slice_batch_parent`` (the system's temporary directory without one).
+    Once they can, this function keeps no reference to ``artifact`` or its
+    frame, so a caller that handed the artifact over, as
+    :func:`score_head_to_head` does, holds no frame while the workers score.
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
-    if worker_max_slices is not None:
-        _assert_worker_recycling_supported()
+    if "layout_receipt" in artifact.loader:
+        fiscal_scorer._check_legacy_aca_inputs(
+            artifact.loader["layout_receipt"], soi_population
+        )
     cd_provenance = _validate_cd_provenance(artifact, yardstick)
     terminal_battery = _terminal_battery_payload(artifact)
+    identity = dict(artifact.identity)
+    loader = dict(artifact.loader)
+    historical_formula_owned_columns = dict(artifact.historical_formula_owned_columns)
     base_frame, mass_repair = release._with_base_population_mass_repair(artifact.frame)
     population_gate = release._base_population_scale_gate(
         base_frame,
@@ -1906,8 +2241,8 @@ def score_loaded_artifact(
     )
     health_gate = release._health_input_signal_gate(base_frame)
     specs = yardstick.registry.specs
-    chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
-    chunk_count = max(1, math.ceil(len(specs) / chunk_size))
+    chunk_ranges = _spec_chunk_ranges(specs)
+    chunk_count = len(chunk_ranges)
     contract_parts: set[tuple[str, str, str]] = set()
     estimate_parts: list[np.ndarray] = []
     target_parts: list[np.ndarray] = []
@@ -1927,16 +2262,23 @@ def score_loaded_artifact(
             loss_weights=np.asarray(yardstick.loss_weights, dtype=np.float64),
             artifact_name=artifact_name,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         if workers > 1 or worker_max_slices is not None
         else None
     )
+    if parallel_chunks is not None:
+        # The workers read the slices from their files, so this process
+        # keeps no frame of the build while they score: US certification
+        # plans 6 GiB for the certifying process then.
+        del artifact, base_frame
     try:
-        for chunk_index in range(chunk_count):
-            start = chunk_index * chunk_size
-            chunk_specs = specs[start : start + chunk_size]
+        for chunk_index, (start, stop) in enumerate(chunk_ranges):
+            chunk_specs = specs[start:stop]
             chunk_label = f"chunk {chunk_index + 1}/{chunk_count}"
             scored_chunk = (
                 next(parallel_chunks)
@@ -1945,12 +2287,13 @@ def score_loaded_artifact(
                     base_frame,
                     chunk_specs,
                     chunk_loss_weights=np.asarray(
-                        yardstick.loss_weights[start : start + len(chunk_specs)],
+                        yardstick.loss_weights[start:stop],
                         dtype=np.float64,
                     ),
                     artifact_name=artifact_name,
                     chunk_label=chunk_label,
                     maximum_microsim_batch_size=maximum_microsim_batch_size,
+                    soi_population=soi_population,
                 )
             )
             _assert_nothing_dropped(
@@ -1965,7 +2308,7 @@ def score_loaded_artifact(
             chunk_receipts.append(
                 {
                     "chunk_index": chunk_index,
-                    "spec_range": [start, start + len(chunk_specs)],
+                    "spec_range": [start, stop],
                     "target_compilation": dict(scored_chunk.compilation),
                 }
             )
@@ -1989,8 +2332,8 @@ def score_loaded_artifact(
         scales=np.concatenate(scale_parts),
     )
     payload = {
-        "identity": dict(artifact.identity),
-        "loader": dict(artifact.loader),
+        "identity": identity,
+        "loader": loader,
         "scored_column_contract": {
             "sha256": _canonical_sha256(contract),
             "column_count": len(contract),
@@ -2006,9 +2349,7 @@ def score_loaded_artifact(
         },
         "terminal_battery": terminal_battery,
         "normalization_receipts": {
-            "historical_formula_owned_columns": dict(
-                artifact.historical_formula_owned_columns
-            ),
+            "historical_formula_owned_columns": historical_formula_owned_columns,
             "congressional_district_provenance": cd_provenance,
             "base_population_mass_repair": dict(mass_repair),
             "base_population_scale_gate": {
@@ -2022,7 +2363,8 @@ def score_loaded_artifact(
                 "details": dict(health_gate.details),
             },
             "materialize_score_chunking": {
-                "chunk_size_specs": chunk_size,
+                "chunk_size_specs": MATERIALIZE_SCORE_CHUNK_SPECS,
+                "jct_reforms_per_chunk_at_most": 1,
                 "chunk_count": chunk_count,
                 "household_count": household_count,
                 "household_slice_size": maximum_microsim_batch_size,
@@ -2030,7 +2372,7 @@ def score_loaded_artifact(
                     _streaming_target_column_payload_upper_bound_bytes(
                         total_households=household_count,
                         household_slice_size=maximum_microsim_batch_size,
-                        chunk_spec_count=min(chunk_size, len(specs)),
+                        chunk_spec_count=min(MATERIALIZE_SCORE_CHUNK_SPECS, len(specs)),
                     )
                 ),
                 "reason": (
@@ -2197,6 +2539,7 @@ def _comparison_payload(
 
 def score_head_to_head(
     *,
+    soi_population: str = "filers",
     incumbent: Path,
     candidate: Path | None,
     ledger_facts: Path,
@@ -2210,15 +2553,20 @@ def score_head_to_head(
     candidate_worker_identity_attestation: Path | None = None,
     workers: int = 1,
     worker_max_slices: int | None = None,
+    worker_memory_cap_bytes: int | None = None,
+    slice_batch_parent: Path | None = None,
 ) -> dict[str, object]:
-    """Compile once, then score incumbent and optional candidate sequentially."""
+    """Compile once, then score incumbent and optional candidate sequentially.
+
+    ``worker_memory_cap_bytes`` is each spawned worker's memory cap, and
+    ``slice_batch_parent`` where its household slice files are written (see
+    :func:`score_loaded_artifact`).
+    """
 
     if workers < 1:
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
-    if worker_max_slices is not None:
-        _assert_worker_recycling_supported()
     crosswalk = congressional_district_vintage_crosswalk or (
         release.default_congressional_district_vintage_crosswalk_path()
     )
@@ -2250,22 +2598,25 @@ def score_head_to_head(
         expected_manifest_sha256,
         worker_identity_attestation,
     ) in artifact_paths:
-        loaded = load_artifact(
-            path,
-            expected_manifest_sha256=expected_manifest_sha256,
-            worker_identity_attestation=worker_identity_attestation,
-        )
         artifact_payload, contract = score_loaded_artifact(
-            artifact=loaded,
+            # Handed over, not kept here, so scoring on spawned workers frees
+            # the frame once its slice files are written.
+            artifact=load_artifact(
+                path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                worker_identity_attestation=worker_identity_attestation,
+            ),
             artifact_name=name,
             yardstick=yardstick,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
+            soi_population=soi_population,
             workers=workers,
             worker_max_slices=worker_max_slices,
+            worker_memory_cap_bytes=worker_memory_cap_bytes,
+            slice_batch_parent=slice_batch_parent,
         )
         artifacts[name] = artifact_payload
         contracts[name] = contract
-        del loaded
         gc.collect()
         _assert_rss_below_limit(f"after releasing {name} scoring state")
     _assert_identical_scored_contracts(contracts)
@@ -2287,6 +2638,7 @@ def score_head_to_head(
             ),
         },
         "yardstick": {
+            "soi_population": soi_population,
             "fiscal_registry": dict(yardstick.identity),
             "fiscal_aggregate": {
                 "name": release.US_FISCAL_TARGET_LOSS_WEIGHTING,
@@ -2528,6 +2880,7 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         "",
         "## Frozen yardstick",
         "",
+        f"- IRS SOI population: `{yardstick.get('soi_population', 'unrecorded')}`.",
         f"- Fiscal registry: `{registry['version']}` with "
         f"{registry['target_count']:,} targets from Ledger facts "
         f"`{registry['ledger_facts']['sha256']}`.",
@@ -2742,12 +3095,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.congressional_district_vintage_crosswalk
         ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        soi_population=args.soi_population,
         candidate_manifest_sha256=args.candidate_manifest_sha256,
         candidate_worker_identity_attestation=(
             args.candidate_worker_identity_attestation
         ),
         workers=args.workers,
         worker_max_slices=args.worker_max_slices,
+        worker_memory_cap_bytes=args.worker_memory_cap_bytes,
+        slice_batch_parent=args.slice_batch_parent,
     )
     json_path, markdown_path = write_scorecard(payload, args.out_prefix)
     print(
@@ -2755,6 +3111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "json": str(json_path),
                 "markdown": str(markdown_path),
+                "soi_population": args.soi_population,
                 "incumbent_sha256": payload["artifacts"]["incumbent"]["identity"][
                     "sha256"
                 ],

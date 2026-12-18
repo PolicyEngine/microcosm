@@ -402,6 +402,55 @@
         "contract"
        ]
       },
+      "immigration_clock_age_bound": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "activation": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "all_targets": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "all_targets"
+         ]
+        },
+        "contract": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "age": {
+           "type": "string"
+          },
+          "mutable_rows": {
+           "type": "string"
+          },
+          "rule": {
+           "type": "string"
+          },
+          "target": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "age",
+          "mutable_rows",
+          "rule",
+          "target"
+         ]
+        }
+       },
+       "required": [
+        "activation",
+        "contract"
+       ]
+      },
       "passive_partnership_s_corp": {
        "type": "object",
        "additionalProperties": false,
@@ -634,6 +683,7 @@
      },
      "required": [
       "adult_care",
+      "immigration_clock_age_bound",
       "passive_partnership_s_corp",
       "schedule_d_capital_gain_distributions",
       "self_employment_components"
@@ -3389,7 +3439,7 @@
                    "additionalProperties": false,
                    "properties": {
                     "schema_version": {
-                     "const": 1
+                     "const": 2
                     },
                     "semantic_identity": {
                      "type": "object",
@@ -3426,13 +3476,26 @@
                      "required": [
                       "resolver_op"
                      ]
+                    },
+                    "audit_thread_controls": {
+                     "type": "object",
+                     "additionalProperties": false,
+                     "properties": {
+                      "resolver_op": {
+                       "const": "primary_qrf_worker_audit_thread_controls"
+                      }
+                     },
+                     "required": [
+                      "resolver_op"
+                     ]
                     }
                    },
                    "required": [
                     "schema_version",
                     "semantic_identity",
                     "semantic_identity_sha256",
-                    "audit_aliases"
+                    "audit_aliases",
+                    "audit_thread_controls"
                    ]
                   }
                  },

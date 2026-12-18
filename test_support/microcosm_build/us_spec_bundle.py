@@ -22,14 +22,17 @@ from microcosm.build.spec_engine import (
     ResourceKind,
     SpecResolutionError,
     SpecValidationError,
-    load_bundle,
     load_schema_registry,
 )
 from microcosm.build.spec_engine.model import thaw_json
 from microcosm.build.spec_engine.resolver import resolve_cross_references
-from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
+    LEGACY_V1_PROTOCOL,
+)
 from microcosm.build.spec_engine.yaml12 import load_yaml12_file
 from microcosm.build.us_runtime.take_up_contract import take_up_contract_identity
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
 from test_support.paths import paths_for
 from tools.us_bundle_generation.contracts import derive_battery_registry_views
 from tools.us_bundle_generation.core import (
@@ -64,7 +67,8 @@ def _load_generator_module():
 
 generator = _load_generator_module()
 
-TYPED_DOMAIN_KINDS = frozenset(
+#: The typed domains that the generator builds from the constants-era code.
+GENERATED_DOMAIN_KINDS = frozenset(
     {
         "battery",
         "bundle",
@@ -80,6 +84,9 @@ TYPED_DOMAIN_KINDS = frozenset(
         "vintages",
     }
 )
+#: The typed domains that are written by hand (the declared target sets).
+AUTHORED_DOMAIN_KINDS = frozenset({"target_sets"})
+TYPED_DOMAIN_KINDS = GENERATED_DOMAIN_KINDS | AUTHORED_DOMAIN_KINDS
 
 F_P_WAIVED_TARGETS = frozenset(
     {
@@ -195,13 +202,13 @@ EXPECTED_RUNGS = [
 
 LEGACY_COMPATIBILITY_SHA256 = {
     "source_stages.json": (
-        "7ba871f1493c2cb5c4711f16e58be8e76dabfc9d0c1be0c738614ec695ec94e5"
+        '87bc82558a1fff08f7bc13c0e1d5ecd8adb3a23425c315e7b920ee4d003a15eb'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "d9e63334b57cb1a1f46c868b5649bf40ebab2da9c83745bb71f21f1b75f46eda"
+        "eb9e00354e878ce3d22f405f85a55be374642562543dc0197ea8e168b9085a15"
     ),
 }
 
@@ -213,7 +220,7 @@ def _prime_worker_identity(prime_primary_qrf_worker_identity: None) -> None:
 
 @pytest.fixture(scope="module")
 def resolved_us_spec() -> ResolvedSpec:
-    return load_bundle("us")
+    return packaged_bundle("us")
 
 
 @pytest.fixture(scope="module")

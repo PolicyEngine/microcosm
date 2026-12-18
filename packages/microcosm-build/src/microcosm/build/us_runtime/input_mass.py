@@ -3,15 +3,17 @@
 The implementation was promoted to :mod:`microcosm.build.input_mass` when the
 UK terminal battery adopted the same #278 input-mass parity gate (#609); the
 computation is schema-driven and never carried US-specific logic. This module
-remains so existing US call sites keep their import path, and it holds the one
-US comparison rule the shared gate can't know: how to read Schedule E line 32
-against a reference built before the entity split.
+remains so existing US call sites keep their import path, and it holds the US
+comparison rules the shared gate can't know: how to read Schedule E line 32
+against a reference built before the entity split, and which columns the gate
+compares only as a sum (:data:`US_INPUT_MASS_SUMMED_COLUMNS`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -19,41 +21,220 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult, input_mass_parity_gate
 from microcosm.build.input_mass import input_mass_totals
+from microcosm.build.input_mass_policy import (
+    ComparisonTerms,
+    SplitTerm,
+    SummedTerm,
+    TermCarriers,
+    split_counts_both,
+)
 from microcosm.frame import Frame
 
 __all__ = [
+    "US_INPUT_MASS_SUMMED_COLUMNS",
+    "US_INPUT_MASS_TERMS",
     "US_LINE_32_COLUMNS",
+    "US_PENSION_SPLIT_PAIRS",
+    "US_TAXABLE_PENSION_COLUMNS",
+    "US_TAX_EXEMPT_PENSION_COLUMNS",
     "UsLine32Carriers",
+    "us_input_mass_on_summed_terms",
     "us_input_mass_parity_gate",
+    "us_input_mass_summed_details",
     "us_input_mass_totals",
     "us_line_32_carriers",
     "us_line_32_counts_both",
     "us_line_32_on_reference_terms",
+    "us_nonzero_shares_on_summed_terms",
+    "us_pension_counts_both",
 ]
 
 us_input_mass_totals = input_mass_totals
 
+#: Columns the input-mass gate compares only as a sum, on both sides.
+#:
+#: Each key is the column whose total carries the sum; its value lists the
+#: columns summed, the key first. The calibration targets bind these columns
+#: only as their sum, so a reference's split between them is an artifact of its
+#: own weight solve, and a column graded alone measures that artifact
+#: (PolicyEngine/microcosm#2088). Capital gains: SOI Table 1.4's national net
+#: capital gain row and the Historic Table 2 state rows bind the taxable net
+#: gain (``capital_gains_gross``), CBO's projection binds ``capital_gains``
+#: (long-term plus short-term gains), and no compiled target binds the split.
+#: On the 5% sample of the build at 74701b1a3 (15 December 2026), the
+#: long-term column alone drifts +51.1% at base weights against the 1 July
+#: 2026 reference and the sum +31.6%. The short-term column alone carries the
+#: mirror image of that split: on the 27 November 2026 certified build against
+#: the current build it changes sign (-132%) while the sum moves -1.9%. So
+#: only the sum is graded, and the other columns of a sum leave both sides
+#: (María's ruling of 16 December 2026). Remove an entry when a target binds
+#: its split (for capital gains, SOI Table 1.4A's short-term legs).
+US_INPUT_MASS_SUMMED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "long_term_capital_gains_before_response": (
+            "long_term_capital_gains_before_response",
+            "short_term_capital_gains",
+        ),
+    }
+)
+
+
+def us_input_mass_on_summed_terms(totals: Mapping[str, float]) -> dict[str, float]:
+    """Return ``totals`` with each summed column carrying its columns' sum.
+
+    Apply it once, to the candidate's totals and the reference's alike, before
+    the gate compares them (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A summed
+    column absent from ``totals`` stays absent, and the other columns of its
+    sum do not create it, so a candidate that loses the column is still
+    refused. The other columns of a sum leave ``totals``, so only the sum is
+    graded, and every other column keeps its own total. A non-finite total
+    stays non-finite, so the gate's own refusal reads it.
+    """
+    return US_INPUT_MASS_TERMS.summed_totals(totals)
+
+
+def us_nonzero_shares_on_summed_terms(
+    shares: Mapping[str, float],
+) -> dict[str, float]:
+    """Return record nonzero shares with each summed column at its columns' largest.
+
+    The dry-run preview reads a share only to tell a column with no nonzero
+    record from one whose records cancel. A sum has no nonzero record when none
+    of its columns has one, and the largest share is zero exactly then. A sum
+    whose columns cancel record by record reads as at risk, never as a certain
+    refusal.
+    """
+    summed = dict(shares)
+    for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items():
+        if column in shares:
+            summed[column] = max(float(shares.get(name, 0.0)) for name in columns)
+    return summed
+
+
+def us_input_mass_summed_details(
+    reference_totals: Mapping[str, float],
+) -> dict[str, list[str]]:
+    """The details that say which compared columns measure a sum.
+
+    The gate compares every reference column, so a summed column the reference
+    carries is compared as its sum, and its mass and drift measure every column
+    listed.
+    """
+    return {
+        f"{column}_counts": list(columns)
+        for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items()
+        if column in reference_totals
+    }
+
+
 #: The two columns microcosm#1261 split Schedule E line 32 into.
 US_LINE_32_COLUMNS: tuple[str, str] = ("partnership_income", "s_corp_income")
+
+#: The two pairs microcosm#1068 split pensions into (private + public).
+US_TAXABLE_PENSION_COLUMNS: tuple[str, str] = (
+    "taxable_private_pension_income",
+    "taxable_public_pension_income",
+)
+US_TAX_EXEMPT_PENSION_COLUMNS: tuple[str, str] = (
+    "tax_exempt_private_pension_income",
+    "tax_exempt_public_pension_income",
+)
+US_PENSION_SPLIT_PAIRS: tuple[tuple[str, str], ...] = (
+    US_TAXABLE_PENSION_COLUMNS,
+    US_TAX_EXEMPT_PENSION_COLUMNS,
+)
+
+#: The US comparison terms on the shared rule
+#: (:class:`microcosm.build.input_mass_policy.ComparisonTerms`): each summed
+#: column of :data:`US_INPUT_MASS_SUMMED_COLUMNS`, graded only as its sum,
+#: then Schedule E line 32 and the two pension splits.
+US_INPUT_MASS_TERMS = ComparisonTerms(
+    summed=tuple(
+        SummedTerm(column=column, columns=columns, members_alone=False)
+        for column, columns in US_INPUT_MASS_SUMMED_COLUMNS.items()
+    ),
+    split=tuple(
+        SplitTerm(column=column, split_column=split_column)
+        for column, split_column in (US_LINE_32_COLUMNS, *US_PENSION_SPLIT_PAIRS)
+    ),
+)
 
 
 @dataclass(frozen=True)
 class UsLine32Carriers:
-    """Which line 32 columns have records that hold an amount.
+    """Which split columns have records that hold an amount.
 
     A weighted total can't tell records that cancel from no records at all, so
-    the line 32 rule reads these instead. :func:`us_line_32_carriers` reads them
-    from the frames whose totals the gate compares.
+    the pre-split comparison rules (Schedule E line 32 from microcosm#1261 and
+    the public/private pension split from microcosm#1068) read these instead.
+    :func:`us_line_32_carriers` reads them from the frames whose totals the
+    gate compares.
 
     Attributes:
         candidate_partnership_income: A candidate record with nonzero weight
             holds a nonzero ``partnership_income``.
         reference_s_corp_income: A reference record, at any weight, holds a
             nonzero ``s_corp_income``.
+        candidate_taxable_private_pension_income: A candidate record with
+            nonzero weight holds a nonzero ``taxable_private_pension_income``.
+        reference_taxable_public_pension_income: A reference record, at any
+            weight, holds a nonzero ``taxable_public_pension_income``.
+        candidate_tax_exempt_private_pension_income: A candidate record with
+            nonzero weight holds a nonzero
+            ``tax_exempt_private_pension_income``.
+        reference_tax_exempt_public_pension_income: A reference record, at any
+            weight, holds a nonzero ``tax_exempt_public_pension_income``.
     """
 
     candidate_partnership_income: bool
     reference_s_corp_income: bool
+    candidate_taxable_private_pension_income: bool = False
+    reference_taxable_public_pension_income: bool = False
+    candidate_tax_exempt_private_pension_income: bool = False
+    reference_tax_exempt_public_pension_income: bool = False
+    pension_carriers_measured: bool = field(default=False, compare=False)
+
+    def term_carriers(self) -> TermCarriers:
+        """These flags as the shared split rule reads them.
+
+        Schedule E line 32's flags are always checked against their totals. A
+        pension flag is checked once the pension carriers were measured
+        (``pension_carriers_measured``); before that it is read only where it
+        is set.
+        """
+
+        pension = self.pension_carriers_measured
+        candidate = {
+            "partnership_income": self.candidate_partnership_income,
+            "taxable_private_pension_income": (
+                self.candidate_taxable_private_pension_income
+            ),
+            "tax_exempt_private_pension_income": (
+                self.candidate_tax_exempt_private_pension_income
+            ),
+        }
+        reference = {
+            "s_corp_income": self.reference_s_corp_income,
+            "taxable_public_pension_income": (
+                self.reference_taxable_public_pension_income
+            ),
+            "tax_exempt_public_pension_income": (
+                self.reference_tax_exempt_public_pension_income
+            ),
+        }
+        always = {"partnership_income", "s_corp_income"}
+        return TermCarriers(
+            candidate={
+                column: held
+                for column, held in candidate.items()
+                if column in always or pension or held
+            },
+            reference={
+                column: held
+                for column, held in reference.items()
+                if column in always or pension or held
+            },
+        )
 
 
 def _carries(frame: Frame, column: str, *, weighted: bool) -> bool:
@@ -84,23 +265,35 @@ def _carries(frame: Frame, column: str, *, weighted: bool) -> bool:
 
 
 def us_line_32_carriers(candidate: Frame, reference: Frame) -> UsLine32Carriers:
-    """Read which line 32 columns have carriers in a candidate and its reference.
+    """Read which split columns have carriers in a candidate and its reference.
 
-    The candidate's ``partnership_income`` counts only records with nonzero
-    weight, because the gate guards the mass the weighted build keeps. The
-    reference's ``s_corp_income`` counts every record, because one that holds an
-    amount shows the build split the line, whatever its weight.
+    Candidate primary columns (``partnership_income``,
+    ``taxable_private_pension_income``, ``tax_exempt_private_pension_income``)
+    count only records with nonzero weight, because the gate guards the mass
+    the weighted build keeps. Reference split columns (``s_corp_income``,
+    ``taxable_public_pension_income``, ``tax_exempt_public_pension_income``)
+    count every record, because one that holds an amount shows the reference
+    carries the split, whatever its weight.
     """
     return UsLine32Carriers(
         candidate_partnership_income=_carries(
             candidate, "partnership_income", weighted=True
         ),
         reference_s_corp_income=_carries(reference, "s_corp_income", weighted=False),
+        candidate_taxable_private_pension_income=_carries(
+            candidate, "taxable_private_pension_income", weighted=True
+        ),
+        reference_taxable_public_pension_income=_carries(
+            reference, "taxable_public_pension_income", weighted=False
+        ),
+        candidate_tax_exempt_private_pension_income=_carries(
+            candidate, "tax_exempt_private_pension_income", weighted=True
+        ),
+        reference_tax_exempt_public_pension_income=_carries(
+            reference, "tax_exempt_public_pension_income", weighted=False
+        ),
+        pension_carriers_measured=True,
     )
-
-
-def _nonzero(total: float) -> bool:
-    return bool(np.isfinite(total)) and total != 0.0
 
 
 def us_line_32_counts_both(
@@ -111,31 +304,46 @@ def us_line_32_counts_both(
     """Whether the candidate's ``partnership_income`` counts both line 32 columns.
 
     It does when the candidate measures ``partnership_income`` and a record with
-    nonzero weight carries it, and no reference record carries ``s_corp_income``.
+    nonzero weight carries it, and no reference record carries ``s_corp_income``
+    (the shared split rule,
+    :func:`microcosm.build.input_mass_policy.split_counts_both`).
 
     Raises:
         ValueError: If a nonzero total has no carrier. A record carries every
             nonzero total, so the carriers then came from frames other than the
             ones the totals came from.
     """
-    partnership = candidate_totals.get("partnership_income", 0.0)
-    if _nonzero(partnership) and not carriers.candidate_partnership_income:
-        raise ValueError(
-            f"partnership_income: the candidate totals {partnership:.6g} but no "
-            "candidate record with nonzero weight carries it; read the carriers "
-            "from the frames the totals came from."
-        )
-    s_corp = reference_totals.get("s_corp_income", 0.0)
-    if _nonzero(s_corp) and not carriers.reference_s_corp_income:
-        raise ValueError(
-            f"s_corp_income: the reference totals {s_corp:.6g} but no reference "
-            "record carries it; read the carriers from the frames the totals "
-            "came from."
-        )
-    return (
-        "partnership_income" in candidate_totals
-        and carriers.candidate_partnership_income
-        and not carriers.reference_s_corp_income
+
+    return split_counts_both(
+        SplitTerm(*US_LINE_32_COLUMNS),
+        candidate_totals,
+        reference_totals,
+        carriers.term_carriers(),
+    )
+
+
+def us_pension_counts_both(
+    candidate_totals: Mapping[str, float],
+    reference_totals: Mapping[str, float],
+    carriers: UsLine32Carriers,
+    *,
+    pair: tuple[str, str],
+) -> bool:
+    """Whether a candidate's private pension leaf counts both private and public.
+
+    Mirrors :func:`us_line_32_counts_both` for ``PolicyEngine/microcosm#1068``.
+    A reference built before #1068 holds all pensions in the private leaf and
+    no record in the public leaf. Against such a reference, a post-#1068
+    candidate's private leaf alone drops by ~53–58% (outside the ±50% band)
+    while its combined private + public total stays conserved. Once any
+    reference record carries the public leaf, the rule stops and the gate
+    compares each leaf individually.
+    """
+
+    if pair not in US_PENSION_SPLIT_PAIRS:
+        raise ValueError(f"Unknown US pension split pair: {pair!r}.")
+    return split_counts_both(
+        SplitTerm(*pair), candidate_totals, reference_totals, carriers.term_carriers()
     )
 
 
@@ -144,35 +352,23 @@ def us_line_32_on_reference_terms(
     reference_totals: Mapping[str, float],
     carriers: UsLine32Carriers,
 ) -> dict[str, float]:
-    """Return candidate totals that read Schedule E line 32 as the reference does.
+    """Return candidate totals aligned to pre-split reference terms.
 
-    A reference built before microcosm#1261 holds partnership and S corporation
-    income together in ``partnership_income`` and no ``s_corp_income`` record.
-    One built before microcosm#1251 holds only the nonpassive part of that
-    income. A candidate built after #1261 splits the income between the two
-    columns, so its ``partnership_income`` alone can fall short of that
-    reference however well the build keeps the income. Against a reference with
-    no record that carries ``s_corp_income``, or no such column, the candidate's
-    ``partnership_income`` counts both columns.
+    Handles both Schedule E line 32 (microcosm#1261: ``partnership_income`` +
+    ``s_corp_income``) and the public/private pension split (microcosm#1068:
+    ``taxable_private_pension_income`` + ``taxable_public_pension_income`` and
+    ``tax_exempt_private_pension_income`` + ``tax_exempt_public_pension_income``).
 
-    Any reference record with an ``s_corp_income`` amount means the reference
-    carries the split, even when those amounts cancel, and the gate compares
-    each column alone. So the rule stops once a reference carries the split, and
-    a frame compared with itself never drifts.
-
-    A candidate with no ``partnership_income`` column, or none on a record with
-    nonzero weight, stays as it is, and the input-mass gate refuses it. S
-    corporation income can't stand in for a lost column, even when it alone
-    lands inside the band. Records that carry partnership income count however
-    their amounts net, so when they cancel, the gate compares the combined line.
-
-    Against a reference without the split, the gate reads only the total, so it
-    can't catch a wrong division of the income between the two columns.
+    Against a reference with no record that carries the new split column (or no
+    such column), the candidate's pre-split column counts both columns. Any
+    reference record carrying the new column turns off the aggregation so each
+    leaf is compared individually. A candidate that loses its pre-split column
+    stays as it is so the input-mass gate refuses it.
     """
-    totals = dict(candidate_totals)
-    if us_line_32_counts_both(candidate_totals, reference_totals, carriers):
-        totals["partnership_income"] += totals.get("s_corp_income", 0.0)
-    return totals
+
+    return US_INPUT_MASS_TERMS.on_reference_terms(
+        candidate_totals, reference_totals, carriers.term_carriers()
+    )
 
 
 def us_input_mass_parity_gate(
@@ -182,22 +378,20 @@ def us_input_mass_parity_gate(
     carriers: UsLine32Carriers,
     **gate_terms: Any,
 ) -> GateResult:
-    """Run the input-mass gate with Schedule E line 32 on the reference's terms.
+    """Run the input-mass gate with pre-split columns on the reference's terms.
 
-    When the rule counts both columns, the gate's details say so, because the
-    mass and drift under ``partnership_income`` then measure both.
+    Both sides' summed columns first carry their sums, and the other columns
+    of a sum leave both sides (:data:`US_INPUT_MASS_SUMMED_COLUMNS`). A
+    reviewed exclusion for such a column is then reported as unused. When a
+    rule counts more than one
+    column (a sum, Schedule E line 32 or public/private pensions), the gate's
+    details say so, because the mass and drift under that column then measure
+    all of them.
     """
-    gate = input_mass_parity_gate(
-        us_line_32_on_reference_terms(candidate_totals, reference_totals, carriers),
-        reference_totals,
-        **gate_terms,
+    candidate_totals, reference_totals, counts = US_INPUT_MASS_TERMS.apply(
+        candidate_totals, reference_totals, carriers.term_carriers()
     )
-    if not us_line_32_counts_both(candidate_totals, reference_totals, carriers):
+    gate = input_mass_parity_gate(candidate_totals, reference_totals, **gate_terms)
+    if not counts:
         return gate
-    return replace(
-        gate,
-        details={
-            **gate.details,
-            "partnership_income_counts": list(US_LINE_32_COLUMNS),
-        },
-    )
+    return replace(gate, details={**gate.details, **counts})

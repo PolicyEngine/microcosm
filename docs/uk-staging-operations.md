@@ -52,8 +52,9 @@ checks the same manifest digest. A contract change is incomplete until both
 repositories accept the new fixture manifest in their respective feature
 branches.
 
-Version 1 fixtures describe current US output and remain fixed during the UK
-implementation. Version 2 fixtures (successful spine, calibration, sanitized
+Version 1 fixtures went with the version 1 writer (microcosm#1135), since no
+build writes version 1; Calibration Diagnostics keeps its copy for the
+version 1 runs it still reads. Version 2 fixtures (successful spine, calibration, sanitized
 failure, delivery-failure, and incompatible-version cases) are frozen: the UK
 writer now emits version 3, and the version 2 bytes stay only to prove old runs
 still read. Version 3 fixtures add a `blocked` run and a failure that carries
@@ -61,18 +62,24 @@ its `failure_class`.
 
 The implementation separates versioned file serialization from country
 configuration. `microcosm.build.staging_storage` owns the hand-over of run
-files to the build's emitter and its repeated-failure policy, used by both
-version 1 and version 2, and the read access that fetches a staged dataset;
+files to the build's emitter and its repeated-failure policy, and the read
+access that fetches a staged dataset;
 `microcosm.build.staging_dataset` hands the staged dataset to the emitter.
-The emitter commits every pending run file of a repository in one commit per
-upload interval, with the build's own credential, and reads a run back on
-request.
+A writer hands a run's files to the emitter at three points only: when the
+run starts, when a result file (an artifact) is added and when the run ends.
+Each hand-over is forced, so the emitter commits it at its next cycle, in one
+commit per repository carrying every pending file, with the build's own
+credential; it skips files whose bytes it has already committed. Stage events
+and calibration progress in between stay local until the next hand-over, and
+the build's hosted telemetry is the live record of a running build. The
+emitter also reads a run back on request.
 `microcosm.build.staging_cli` adds and validates common command-line options
 from a supplied repository configuration. The UK repository identifier and
 environment-variable name live in `microcosm.build.uk_runtime.staging`; the
-shared modules contain no UK repository or environment defaults. The two
-serializers remain separate because version 1 and version 2 intentionally
-write different files.
+shared modules contain no UK repository or environment defaults. Since
+microcosm#1135 every country's builds, US builds among them, write version 2
+through `microcosm.build.staging_v2`; a country names the result files its
+review found to hold rows of aggregates in the content policy it passes.
 
 Regenerate and verify the canonical version 3 bytes with (the generator no
 longer writes version 2):
@@ -137,11 +144,32 @@ is a stub over the same driver) support these staging modes:
   contract version 2) written into build evidence.
 
 Common options are `--staging-dir`, `--staging-repo-id`,
-`--staging-run-id`, `--staging-candidate-id`,
-`--staging-upload-interval-seconds`, and `--staging-read-back`. An empty
-repository identifier is invalid in remote mode. Authenticated read-back is
-valid only in remote mode: the emitter commits the run's pending files and
-compares the Hub's copy of each with the bytes it committed. Once read-back
+`--staging-run-id`, `--staging-candidate-id` and `--staging-read-back`. An
+empty repository identifier is invalid in remote mode.
+
+Once a remote run has completed, failed or been refused by its release checks,
+the build confirms its final commit before it reports the run's outcome to its
+hosted telemetry: the emitter commits the run's pending files, waiting up to
+120 seconds, then compares the Hub's copy of each with the bytes it committed
+(one more request of up to 60 seconds). After an interrupt (a SIGTERM or
+Ctrl-C) the build reads the emitter's receipts instead until no file is
+pending, waiting up to 30 seconds (each receipt query is a request of up to 5
+seconds more), so the close-out ends inside the 60 seconds a supervisor allows
+between SIGTERM and SIGKILL; the emitter finishes its commits after the build
+has exited. The check stops at once when the emitter does not answer
+(`reason` `unavailable`). The build reports the result as one
+`progress` event outside any stage, `completed` or `failed`, whose details
+hold `check` (`staging_final_commit`), `method` (`read_back` or `receipt`),
+`confirmed`, `reason` and `files_compared`; being outside any stage, it does
+not change the stage a failure is recorded in. A check that fails, or that an
+interrupt ends (`reason` `interrupted`), prints a warning and changes neither
+the build's outcome nor the run's delivery summary. A run whose final state
+the emitter did not accept is not checked (`reason` `not_handed_over`), and a
+missing credential (`CREDENTIAL_MISSING`) ends the check at once.
+
+`--staging-read-back`, valid only in remote mode, makes that check strict:
+the authenticated read-back is recorded in the delivery summary (`read_back`
+`passed` or `failed`), and a failed one fails the build. Once read-back
 has passed or failed, its verdict owns the delivery's `last_error_code`: the
 refresh hand-over that follows a passed read-back is best effort, and if the
 emitter does not accept it the run keeps its verified delivery (the miss shows
@@ -211,8 +239,12 @@ published. The two destinations share one run id:
 
 ```text
 policyengine/populace-uk-staging   runs/<run_id>/...          telemetry (above)
-policyengine/populace-uk-private   staged/<run_id>/...        the bundle
+<the release's staged_bundle_repo> staged/<run_id>/...        the bundle
 ```
+
+The bundle's repository is the one the release's dataset registry entry names
+(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`); each UK
+release names its own release repository, where UK bundles have always gone.
 
 The bundle is every file `rowwise_candidate_manifest.json` registers under
 `outputs` (the H5, `calibration_diagnostics.json`, the gate report, the CSVs
@@ -228,12 +260,12 @@ in a key are left out), except the Orrery inputs: `graph.schema.json`,
 `graph.execution.json` and each `upstream-<sha256>.json` are `orrery_schema`,
 `execution_overlay` and `orrery_upstream`, the interface's roles, so the
 emitter submits them to the collector (see
-[UK graph publication](orrery-publication.md)). The manifest,
+[UK graph inputs](orrery-publication.md)). The manifest,
 `staged_manifest.json` and `sha256sums.txt` are `build_manifest`,
 `staged_manifest` and `checksums`. The
 emitter writes the bundle in one commit with the build's own credential, and
 its receipt becomes the bundle's `staged_dataset` record, with the commit as
-its revision. `releases/` and `latest.json` are never touched, no tag is
+its revision. `releases/` and `releases.json` are never touched, no tag is
 created, and the release contract is not consulted: a staged bundle is not a
 release and cannot be loaded as one.
 
@@ -251,7 +283,7 @@ With that, the emitter submits the bundle's calibration diagnostics (with the
 build manifest as `build_manifest`) to the collector once the Hugging Face
 commit lands, as a `calibration-diagnostics` submission whose folder is
 `staged/<run_id>`, and its Orrery inputs as an `orrery-inputs` submission
-([UK graph publication](orrery-publication.md)), with the build's Hugging
+([UK graph inputs](orrery-publication.md)), with the build's Hugging
 Face credential. Every emitter a
 build or the re-stage command starts has its collector submissions switched
 on (`telemetry_emitter.COLLECTOR_SUBMISSIONS`, through the setting emitter
@@ -296,8 +328,8 @@ Modes follow the staging switch. The default uploads telemetry and the bundle;
 `--staging-local-only` keeps both on disk (the sidecars are still written);
 `--no-staging` disables both and records the opt-out; `--no-staged-dataset`
 runs telemetry alone, with the bundle neither inventoried nor uploaded. The
-repository is `--staged-dataset-repo-id` (environment
-`POPULACE_UK_STAGED_DATASET_REPO_ID`). Because the upload closes a multi-hour
+repository is `--staged-dataset-repo-id`, by default the release's
+`staged_bundle_repo`. Because the upload closes a multi-hour
 run, the command asks its emitter to check the repository before it reads the
 spine (`check_write_access`), and refuses to start a remote dataset stage
 without a running emitter, or without an ambient Hub credential (`HF_TOKEN`)
@@ -333,8 +365,10 @@ arrive, because the emitter keeps it queued; with any other code
 Microcosm does not recognize) the failure is final. The manifest also names
 the build's hand-over in `staged_dataset_handover`: `handover_id` (the
 emitter's hand-over ID), `repository`, `run_id`, `run_dir` (the directory
-whose paths the emitter's job names) and `files` (the outputs' digests and
-sizes as handed over), so a re-stage can ask the emitter for its outcome. It
+whose paths the emitter's job names), `paths` (only for outputs outside
+`run_dir`: a national build's `run_dir` is its `build/` folder, and its
+dataset in `artifacts/` and its `build_record.json` are named here) and
+`files` (the outputs' digests and sizes as handed over), so a re-stage can ask the emitter for its outcome. It
 keeps what the build recorded in its staging run and Logbook row in
 `staged_dataset_at_build` (`mode`, `status`, `error_code`), which re-stages
 never change.
@@ -378,6 +412,15 @@ queued, with:
 ```bash
 uv run python tools/stage_uk_rowwise_candidate.py --run-dir <run directory>
 ```
+
+For a national build, `<run directory>` is its build folder (the national
+step's `--out`, which holds `artifacts/`, `build/` and `build_record.json`).
+
+The bundle goes to the `staged_bundle_repo` the dataset registry names for
+the manifest's `release_id`, unless `--repo-id <repository>` names another. A
+manifest with no `release_id`, or one naming no UK release in the registry,
+stops the command before its emitter starts unless `--repo-id` is given, so a
+UK bundle never goes to another country's repository by default.
 
 It starts a short-lived emitter of its own, with only its Hugging Face module,
 and checks write access as a build does. It then works out what to do from the
@@ -526,8 +569,11 @@ Fetch a bundle for a scorecard, an evaluation leg or the
 dashboard's local-directory mode with:
 
 ```bash
-uv run python tools/fetch_uk_staged_dataset.py --run-id <run_id> --dest <dir>
+uv run python tools/fetch_staged_bundle.py --release <release> --run-id <run_id> --dest <dir>
 ```
+
+`--release` reads the repository from the release's `staged_bundle_repo`;
+`--repo-id <repository>` names it directly instead.
 
 Every file is checked against `sha256sums.txt`; `--h5-only` fetches the
 dataset alone. Rollback is configuration-first here too: `--no-staged-dataset`
@@ -537,8 +583,11 @@ dense release assembler applies the national rule to this command's runs: it
 requires the manifest's `staging_delivery` receipt and copies it into
 `build_manifest.json` as `staging`, where publication reads it. A dense run
 built before this lane carries no receipt; `--allow-missing-staging` assembles
-it with a recorded disabled-staging opt-out naming the override, the same
-posture publication's `--allow-missing-staging` grants. Since microcosm#823 the
+it with a recorded disabled-staging opt-out naming the override. The assembler
+also refuses a run whose receipt shows uploads that never arrived (a run that
+staged on its own machine only, say) unless `--allow-missing-staging` is given,
+and the build manifest's `build_checks` record names the override; upload
+takes the flag only for a build without that record. Since microcosm#823 the
 pre-flight and the assembler check the manifest's `release_role` before that
 override, so a run built before the release role existed is refused on the
 role and is rebuilt, never grandfathered.

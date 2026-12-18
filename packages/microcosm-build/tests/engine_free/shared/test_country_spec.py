@@ -26,18 +26,22 @@ from microcosm.build import (
     country_stage_plan,
     load_country_spec,
 )
+from microcosm.build.country_spec import GateSelectionSpec, SizeDependence
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.spec_engine import SpecValidationError, load_bundle
 from microcosm.build.spec_engine.compiler_ir import compile_spec
 from microcosm.build.trace import canonical_json_bytes
 from microcosm.build.uk_runtime import terminal_gates, weighted_integrity
+from microcosm.data.contract import publishes_to_build_folder, required_release_files
+from test_support.microcosm_build.packaged_bundles import packaged_bundle
+from test_support.microcosm_data.build_folders import BE_RELEASE_IDS
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
 
 COUNTRY_PACKAGE_ROOT = _TEST_PATHS.package / "src/microcosm/build"
 GOLDEN_ROOT = _TEST_PATHS.tests / "golden"
-GOLDEN_COUNTRIES = ("am", "be", "nz")
+GOLDEN_COUNTRIES = ("am", "be", "ca", "nz")
 FORBIDDEN_TARGET_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 
 
@@ -54,7 +58,10 @@ def _loaded_spec_summary(country: str) -> dict[str, object]:
             reference.name for reference in spec.target_references
         ],
         "gate_ids": [gate.id for gate in spec.gates.gates],
-        "release": {
+        # Canada's TRANSPORT package (d3930) declares no release contract.
+        "release": None
+        if spec.release_contract is None
+        else {
             "builder": spec.release_contract.builder,
             "artifact_repo": spec.release_contract.artifact_repo,
             "staging_repo": spec.release_contract.staging_repo,
@@ -507,6 +514,24 @@ class TestArmenianPackage:
         assert load_country_spec("am").fingerprint == spec.fingerprint
 
 
+@pytest.mark.parametrize("country", ["am", "nz"])
+def test_an_unpublished_country_contract_names_build_folders_and_releases_json(
+    country: str,
+) -> None:
+    """Armenia and New Zealand have no release repository yet. Their builds
+    will publish into ``releases/<release>/<build>/`` folders that
+    ``releases.json`` lists, as BE's do, so their contracts name no pointer
+    file and no Hugging Face revision as a build's identity."""
+    contract = load_country_spec(country).release_contract
+    assert "latest.json" not in contract.public_artifacts
+    assert "releases.json" in contract.public_artifacts
+    assert "releases/<release>/<build>/" in contract.policy
+    assert "releases.json" in contract.policy
+    assert "Hugging Face revision" not in contract.policy
+    assert "latest.json" not in contract.notes
+    assert "no pointer file names a build" in contract.notes
+
+
 class TestBelgianPackage:
     @pytest.fixture(scope="class")
     def spec(self):
@@ -531,12 +556,25 @@ class TestBelgianPackage:
             "holdout_references.json",
             "money_normalization.json",
             "quantile_surfaces.json",
+            "receipt_contract.json",
             "reference_aging.json",
             "reference_intervals.json",
             "reference_inventory.json",
             "reference_profiles.json",
             "gates.json",
             "release_contract.json",
+            "unit_declarations.json",
+            "mass_references.json",
+            "transport_inputs.json",
+            "geography_assignment.json",
+            "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -571,7 +609,7 @@ class TestBelgianPackage:
                 "public_aggregate_reference",
                 "destination_chronicle_consumer_artifact",
             ),
-            ("public_parameter_reference", "rulespec_be_tree_unpinned"),
+            ("public_parameter_reference", "rulespec_be_tree_pinned"),
         ]
         assert {"donor_country_code", "support_stratum"} <= set(stage.outputs)
         assert {"household_weight", "age"} <= set(stage.nonnegative_outputs)
@@ -797,7 +835,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"proposed_pending_d1902"}
+        } == {"adopted_d3517", "proposed_pending_d1902"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -808,8 +846,8 @@ class TestBelgianPackage:
         )["description"]
         assert "Selectors only" in description
         assert "proposed pending d1902" in description
-        assert "Belgium stays inactive" in description
-        assert "Declaration-only intended Belgian gate posture" in spec.gates.policy
+        assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
+        assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
 
     def test_parked_references_refuse_direct_compilation(self, spec) -> None:
@@ -945,6 +983,31 @@ class TestBelgianPackage:
         assert "source_coverage.json" in contract.required_release_files
         assert "reform_validation.json" in contract.required_release_files
 
+    def test_release_contract_names_build_folders_and_releases_json(self, spec) -> None:
+        """BE's builds publish into ``releases/<release>/<build>/`` folders,
+        which ``releases.json`` lists, through the emitter; no pointer file
+        names a build."""
+        contract = spec.release_contract
+        assert "latest.json" not in contract.private_artifacts
+        assert "releases.json" in contract.private_artifacts
+        assert "releases/<release>/<build>/" in contract.policy
+        assert "releases.json" in contract.policy
+        assert "microcosm-publish-release-build" in contract.policy
+        assert "latest.json" not in contract.notes
+        assert "authorizes no publication" not in contract.policy
+
+    @pytest.mark.parametrize("release_id", BE_RELEASE_IDS)
+    def test_release_contract_requires_the_files_publication_checks(
+        self, spec, release_id
+    ) -> None:
+        """The data contract keys BE's file list on BE's release names, as it
+        does each UK release's, and checks it before a build is handed to the
+        emitter."""
+        assert publishes_to_build_folder(release_id)
+        assert required_release_files(release_id) == tuple(
+            spec.release_contract.required_release_files
+        )
+
     def test_gates_declare_their_phase_order(self, spec) -> None:
         assert spec.gates.phases == ("terminal",)
         assert {gate.phase for gate in spec.gates.gates} == {"terminal"}
@@ -1068,6 +1131,10 @@ class TestUKCountryPackage:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1078,10 +1145,13 @@ class TestUKCountryPackage:
             "hmrc_stamp_tax_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
-            # microcosm#1095: dense builds only, uk_runtime.property_localisation.
+            # microcosm#1095: no spine stage reads it since the dense band node
+            # retired (#931); the stock-cell tool reads its Scottish totals.
             "scotgov_chargeable_dwellings_by_band.json",
             # microcosm#1095 S2(a): frs_council_tax's Scottish level.
             "scotgov_band_d_liability_facts.json",
+            # microcosm#931: read through uk_runtime.council_tax_band_d.
+            "scotgov_band_d_council_tax_2024_25.json",
             "dwp_move_to_uc_facts.json",
             "dwp_uc_award_band_facts.json",
             # microcosm#1095 Y4: uc_take_up's age fit.
@@ -1102,8 +1172,6 @@ class TestUKCountryPackage:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1115,11 +1183,15 @@ class TestUKCountryPackage:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
             "regional_land_values.json",
             "high_value_home_stock_facts.json",
+            "centax_childcare_parent_facts.json",
             "high_value_home_value_knots.json",
             "high_value_home_stock.provenance.json",
             "voa_council_tax_band_mix_lsoa.json",
@@ -1129,6 +1201,8 @@ class TestUKCountryPackage:
             "scotland_brma_la_overlap.json",
             "rfdr_area_layer.json",
             "rfdr_area_layer.provenance.json",
+            # microcosm#931: read through uk_runtime.council_tax_band_d.
+            "council_tax_band_d_england_wales_2024_25.json",
             "price_paid_property_support_bounds.json",
             # microcosm#1524: the stock cells; the land side is post-solve.
             "stock_cells_value.json",
@@ -1145,7 +1219,6 @@ class TestUKCountryPackage:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",
@@ -1181,6 +1254,7 @@ class TestUKCountryPackage:
             "devolved_bus_finance.json",
             "orr_rail_facts.json",
             "ons_household_expenditure_facts.json",
+            "ons_family_spending_income_decile_facts.json",
             "desnz_road_fuel_by_vehicle.json",
             "excise_facts.json",
             "gambling_participation_facts.json",
@@ -1194,6 +1268,8 @@ class TestUKCountryPackage:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_source_manifest_contains_only_canonical_spine_stages(self) -> None:
@@ -1221,11 +1297,26 @@ class TestUKCountryPackage:
         # hmrc_spi_income_spine (PolicyEngine/uk-autumn-budget-dashboard-2026#316);
         # microcosm#1490 spi_employment_shell after it and aps_occupation next;
         # microcosm#1095 (P1) pip_points just before trading_allowance_receipts;
-        # microcosm#1095 (Y1) uc_limited_capability just before uc_take_up.
-        assert len(spec.sources.stages) == 56
-        assert not {"frs_hmrc_retained_leaves", "hmrc_spi_income"}.intersection(
-            stage.stage for stage in spec.sources.stages
-        )
+        # microcosm#1095 (Y1) uc_limited_capability just before uc_take_up;
+        # microcosm#931 geographic_expand and geographic_identity after
+        # frs_annual_income_spells, before frs_take_up, then the area stages
+        # (atomic_area_assign, local_authority and rfdr) after them, area_brma
+        # in frs_brma's place, spi_copy_areas after spi_income_band_donors and
+        # private_rent after spi_housing_shell; and microcosm#931 retires
+        # regional_home_values, whose England and Wales home values was_wealth
+        # reads off each owner's constituency; and microcosm#931 adds
+        # council_tax_localise after private_rent, just before was_wealth;
+        # microcosm#1095 uc_new_claimant_draw last, after
+        # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
+        # after uc_limited_capability; microcosm#1765 frs_year_aging after
+        # frs_annual_income_spells, and scottish_council_tax_level after it;
+        # microcosm#2040 tv_licence_holding after pension_credit_take_up.
+        assert len(spec.sources.stages) == 68
+        assert not {
+            "frs_hmrc_retained_leaves",
+            "hmrc_spi_income",
+            "regional_home_values",
+        }.intersection(stage.stage for stage in spec.sources.stages)
 
 
 class TestExistingPackagesGeneralize:
@@ -1250,6 +1341,9 @@ class TestExistingPackagesGeneralize:
             "spec/geography.yaml",
             "spec/sources.yaml",
             "spec/spine.yaml",
+            # microcosm#1759: the UK level rule, the full build's selection
+            # by level and the calibration lines, as a typed resource.
+            "spec/target_sets.yaml",
             "spec/vintages.yaml",
             "degenerate_reviewed_exclusions.json",
             "target_fit_reviewed_exclusions.json",
@@ -1257,6 +1351,10 @@ class TestExistingPackagesGeneralize:
             "efrs_parity_known_gaps.json",
             "efrs_parity_reference.json",
             "frs_release.json",
+            # microcosm#1765: the FRS year ager's declaration and its pinned
+            # engine levels.
+            "frs_record_aging.json",
+            "frs_record_aging_engine_pins.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1267,10 +1365,13 @@ class TestExistingPackagesGeneralize:
             "hmrc_stamp_tax_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
-            # microcosm#1095: dense builds only, uk_runtime.property_localisation.
+            # microcosm#1095: no spine stage reads it since the dense band node
+            # retired (#931); the stock-cell tool reads its Scottish totals.
             "scotgov_chargeable_dwellings_by_band.json",
             # microcosm#1095 S2(a): frs_council_tax's Scottish level.
             "scotgov_band_d_liability_facts.json",
+            # microcosm#931: read through uk_runtime.council_tax_band_d.
+            "scotgov_band_d_council_tax_2024_25.json",
             "dwp_move_to_uc_facts.json",
             "dwp_uc_award_band_facts.json",
             # microcosm#1095 Y4: uc_take_up's age fit.
@@ -1291,8 +1392,6 @@ class TestExistingPackagesGeneralize:
             "obr_savings_income_growth_facts.json",
             "hmrc_spi_table_3_7_savings_rows.json",
             "slc_liable_stocks.json",
-            "hmrc_income_release_gate_report.json",
-            "hmrc_income_replay_report.json",
             "ofgem_region_crosswalk.json",
             "etb_policy_anchors.json",
             "etb_services_anchors.json",
@@ -1304,11 +1403,15 @@ class TestExistingPackagesGeneralize:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
             "regional_land_values.json",
             "high_value_home_stock_facts.json",
+            "centax_childcare_parent_facts.json",
             "high_value_home_value_knots.json",
             "high_value_home_stock.provenance.json",
             "voa_council_tax_band_mix_lsoa.json",
@@ -1318,6 +1421,8 @@ class TestExistingPackagesGeneralize:
             "scotland_brma_la_overlap.json",
             "rfdr_area_layer.json",
             "rfdr_area_layer.provenance.json",
+            # microcosm#931: read through uk_runtime.council_tax_band_d.
+            "council_tax_band_d_england_wales_2024_25.json",
             "price_paid_property_support_bounds.json",
             # microcosm#1524: the stock cells; the land side is post-solve.
             "stock_cells_value.json",
@@ -1334,7 +1439,6 @@ class TestExistingPackagesGeneralize:
             "spine_candidate_acceptance.json",
             "ledger_compile_parity_incumbent_2025_signed_differences.json",
             "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
-            "national_staging_build_record.json",
             "release_input_coverage_manifest.json",
             "registry_parity_fixture_2025.json",
             "local_registry_parity_fixture_2025.json",
@@ -1370,6 +1474,7 @@ class TestExistingPackagesGeneralize:
             "devolved_bus_finance.json",
             "orr_rail_facts.json",
             "ons_household_expenditure_facts.json",
+            "ons_family_spending_income_decile_facts.json",
             "desnz_road_fuel_by_vehicle.json",
             "excise_facts.json",
             "gambling_participation_facts.json",
@@ -1383,6 +1488,8 @@ class TestExistingPackagesGeneralize:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_target_references_accept_regenerated_contract_fields(self) -> None:
@@ -1646,6 +1753,7 @@ class TestUKGatesManifest:
             "uk_stage_lcfs_consumption_excise_quantities",
             "uk_stage_lcfs_consumption_gambling_participation",
             "uk_stage_lcfs_consumption_basis",
+            "uk_stage_lcfs_consumption_decile_fit",
             "uk_stage_etb_vat_support",
             "uk_stage_etb_services_support",
             "uk_stage_etb_services_support_pricing",
@@ -1670,7 +1778,14 @@ class TestUKGatesManifest:
             "uk_stage_student_loans_realization",
             "uk_stage_age_tail_targets",
             "uk_stage_frs_relationships_composition",
-            "uk_stage_regional_home_values_ranking",
+            "uk_stage_area_home_values_ranking",
+            # microcosm#931: the spine geography gates, then each household's
+            # council-tax reductions within its bill once they are localised.
+            "uk_atomic_area_mapping_integrity",
+            "uk_spi_copy_area_mapping_integrity",
+            "uk_high_value_copy_area_mapping_integrity",
+            "uk_copy_area_agreement",
+            "uk_council_tax_reduction_within_bill",
             "uk_stage_property_purchases_fit",
             "uk_stage_uc_legacy_closure_take_up_contract",
             "uk_stage_frs_person_draws_apprentices",
@@ -1696,6 +1811,8 @@ class TestUKGatesManifest:
             "uk_export_surface",
             "uk_take_up_signal",
             "uk_brma_enum_domain",
+            "uk_local_authority_enum_domain",
+            "uk_geography_ladder",
             "uk_ons_household_type_enum_domain",
             "uk_capital_gains_asset_type_enum_domain",
             "uk_council_tax_band_domain",
@@ -1707,10 +1824,10 @@ class TestUKGatesManifest:
             "uk_calibration_reference_coverage",
             "uk_target_surface",
             "uk_target_fit",
+            "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_local_geography_ladder_post_calibration",
-            "uk_local_brma_enum_domain",
             "uk_local_area_support",
             "uk_local_target_fit",
             "uk_local_per_family_fit",
@@ -1722,10 +1839,12 @@ class TestUKGatesManifest:
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
-        # microcosm#1240 high-value homes benchmarks and support reports.
+        # microcosm#1240 high-value homes benchmarks and support reports and
+        # the microcosm#1717 decile fit of the LCFS spending.
         diagnostic: set[str] = {
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
+            "uk_stage_lcfs_consumption_decile_fit",
         }
         assert {
             gate.id for gate in manifest.gates if gate.criticality == "diagnostic"
@@ -1814,7 +1933,12 @@ class TestUKGatesManifest:
             "uk_stage_student_loans_realization",
             "uk_stage_age_tail_targets",
             "uk_stage_frs_relationships_composition",
-            "uk_stage_regional_home_values_ranking",
+            "uk_stage_area_home_values_ranking",
+            "uk_atomic_area_mapping_integrity",
+            "uk_spi_copy_area_mapping_integrity",
+            "uk_high_value_copy_area_mapping_integrity",
+            "uk_copy_area_agreement",
+            "uk_council_tax_reduction_within_bill",
             "uk_stage_property_purchases_fit",
             "uk_stage_uc_legacy_closure_take_up_contract",
             "uk_stage_frs_person_draws_apprentices",
@@ -1831,21 +1955,33 @@ class TestUKGatesManifest:
             # The #970 projection fence: a seam that cannot project cannot
             # certify the candidate's sub-exempt gainers.
             "uk_cgt_projection_entrants",
-            "uk_local_brma_enum_domain",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 
-    def test_brma_domain_is_checked_on_the_spine_and_local_candidate(
+    def test_the_area_domains_are_checked_at_the_spines_transferred_boundary(
         self, manifest
     ) -> None:
+        """spi_copy_areas, the last spine stage that writes brma and
+        local_authority, gives the SPI copies and income band donors their own,
+        so both domains are checked at the transferred boundary. The BRMA gate
+        replaces the local battery's recheck of the dense line's own rewrite,
+        which retired with it and is named in the gate's notes (microcosm#931)."""
+
         entries = {gate.id: gate for gate in manifest.gates}
-        assembled = entries["uk_brma_enum_domain"]
-        local = entries["uk_local_brma_enum_domain"]
-        assert assembled.phase == "assembled"
-        assert local.phase == "terminal"
-        assert assembled.gate == local.gate == "enum_domain"
-        assert assembled.parameters == local.parameters == {"columns": ("brma",)}
-        assert local.evidence_absent_blocks is True
+        assert "uk_local_brma_enum_domain" not in entries
+        for gate_id, column in (
+            ("uk_brma_enum_domain", "brma"),
+            ("uk_local_authority_enum_domain", "local_authority"),
+        ):
+            entry = entries[gate_id]
+            assert entry.phase == "transferred"
+            assert entry.gate == "enum_domain"
+            assert entry.parameters == {"columns": (column,)}
+            assert entry.criticality == "release_blocking"
+        assert "uk_local_brma_enum_domain" in entries["uk_brma_enum_domain"].notes
+        ladder = entries["uk_geography_ladder"]
+        assert (ladder.gate, ladder.phase) == ("spine_agreement", "transferred")
+        assert ladder.population_fact_check is True
 
     def test_gate_names_are_country_neutral(self, manifest) -> None:
         by_id = {gate.id: gate.gate for gate in manifest.gates}
@@ -1892,8 +2028,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 
@@ -1946,6 +2082,128 @@ class TestUKGatesManifest:
             degenerate["reviewed_exclusions_resource"]
             == weighted_integrity.UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE
         )
+
+
+_SIZE_REASON = "Decided by the count of households in the smallest state."
+
+
+class TestSizeDependentEntries:
+    """An entry declares whether its check's result depends on the number of
+    households (``size_dependent``), so a reduced build can record its
+    measured failure instead of stopping (tracker task 1.1 · 1)."""
+
+    @staticmethod
+    def _load_entry(tmp_path, size_dependent, **entry_keys) -> GateSelectionSpec:
+        files = _minimal_package()
+        entry = files["gates.json"]["gates"][0]
+        entry["size_dependent"] = size_dependent
+        entry.update(entry_keys)
+        (loaded,) = load_country_spec(_write_package(tmp_path, files)).gates.gates
+        return loaded
+
+    @pytest.mark.parametrize("classification", ["size_dependent", "unclear"])
+    def test_an_entry_declares_its_class_and_reason(
+        self, tmp_path, classification
+    ) -> None:
+        declared = {"classification": classification, "reason": _SIZE_REASON}
+
+        entry = self._load_entry(tmp_path, declared)
+
+        assert entry.size_dependent == SizeDependence(
+            classification=classification, reason=_SIZE_REASON
+        )
+        assert entry.size_dependent.to_payload() == declared
+
+    def test_an_entry_without_the_key_declares_none(self, tmp_path) -> None:
+        (entry,) = load_country_spec(
+            _write_package(tmp_path, _minimal_package())
+        ).gates.gates
+
+        assert entry.size_dependent is None
+
+    @pytest.mark.parametrize(
+        ("size_dependent", "message"),
+        [
+            pytest.param("size_dependent", "must be a JSON object", id="a_string"),
+            pytest.param(True, "must be a JSON object", id="a_boolean"),
+            pytest.param(None, "must be a JSON object", id="null"),
+            pytest.param(
+                ["size_dependent", _SIZE_REASON], "must be a JSON object", id="a_list"
+            ),
+            pytest.param(
+                {"classification": "size_dependent"},
+                r"missing \['reason'\]",
+                id="no_reason",
+            ),
+            pytest.param(
+                {"reason": _SIZE_REASON}, r"missing \['classification'\]", id="no_class"
+            ),
+            pytest.param(
+                {
+                    "classification": "size_dependent",
+                    "reason": _SIZE_REASON,
+                    "checks": ["small_states"],
+                },
+                r"unknown \['checks'\]",
+                id="an_unknown_key",
+            ),
+            pytest.param(
+                {"classification": "sample_only", "reason": _SIZE_REASON},
+                "classification must be one of",
+                id="another_class",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": "  "},
+                "reason must be a non-empty string",
+                id="a_blank_reason",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": 3},
+                "reason must be a non-empty string",
+                id="a_reason_that_is_not_text",
+            ),
+        ],
+    )
+    def test_any_other_form_is_refused(self, tmp_path, size_dependent, message) -> None:
+        with pytest.raises(ValueError, match=f"gate 'fit': size_dependent.*{message}"):
+            self._load_entry(tmp_path, size_dependent)
+
+    def test_an_entry_declared_not_applicable_cannot_declare_it(self, tmp_path) -> None:
+        with pytest.raises(
+            ValueError, match="size_dependent and not_applicable are mutually exclusive"
+        ):
+            self._load_entry(
+                tmp_path,
+                {"classification": "unclear", "reason": _SIZE_REASON},
+                not_applicable="reviewed: no surface yet",
+            )
+
+    def test_the_dataclasses_refuse_the_same_forms(self) -> None:
+        with pytest.raises(ValueError, match="classification must be one of"):
+            SizeDependence(classification="sample_only", reason=_SIZE_REASON)
+        with pytest.raises(ValueError, match="reason must be a non-empty string"):
+            SizeDependence(classification="unclear", reason="")
+        with pytest.raises(
+            TypeError, match="size_dependent must be a SizeDependence or None"
+        ):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="terminal",
+                criticality="release_blocking",
+                size_dependent={"classification": "unclear", "reason": _SIZE_REASON},
+            )
+        with pytest.raises(ValueError, match="not_applicable excludes"):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="terminal",
+                criticality="release_blocking",
+                not_applicable="reviewed: no surface yet",
+                size_dependent=SizeDependence(
+                    classification="unclear", reason=_SIZE_REASON
+                ),
+            )
 
 
 class TestRefusals:
@@ -2710,7 +2968,7 @@ def test_catalog_carries_a_country_currency_into_the_compiled_inventory(
             for row in compile_spec(spec).to_wire()["typed_inventory"]["columns"]
         }
 
-    shipped = units(load_bundle(country))
+    shipped = units(packaged_bundle(country))
     changed = units(load_bundle(_package_with_catalog_unit(tmp_path, country, unit)))
     # The helper edits the first authored count column; bind the compiled
     # change to that source key, so a wrong-row edit cannot pass.

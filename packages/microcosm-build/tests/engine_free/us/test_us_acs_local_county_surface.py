@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import hashlib
 import importlib.util
@@ -9,6 +10,7 @@ import json
 import math
 import shlex
 from functools import lru_cache
+from importlib.resources import files
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,7 +22,24 @@ from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
 from microcosm.calibrate import TargetSpec
+from test_support.microcosm_build import us_county_tier as tier
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    armed_local_gate_battery,
+    passing_self_employment_identity,
+)
+from test_support.microcosm_build.us_local_materialize_pool import (
+    materialize_stand_in,
+)
 from test_support.paths import paths_for
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 
 @lru_cache
@@ -74,7 +93,8 @@ def _state_spec(measure="return_count", value=100.0, *, state="01", **metadata):
             "ledger_layout_record_set_spec_id": "irs_soi.historic_table_2.state_broad_totals.v1",
             "state_fips": state,
             "source_measure_id": measure,
-            "source_period": "2022",
+            # The tax year of the county rows that nest in it.
+            "source_period": _county_soi_pair()["period_value"],
             "ledger_measure_unit": "count" if measure == "return_count" else "usd",
             "variable": variable,
             "source_variable": variable,
@@ -88,15 +108,33 @@ def _state_spec(measure="return_count", value=100.0, *, state="01", **metadata):
     )
 
 
+@lru_cache(maxsize=1)
+def _county_soi_pair() -> dict:
+    """The SOI county pair of the pinned county scope: the loader refuses a
+    row of any other record set or period."""
+    scope = json.loads(
+        files("microcosm.build.us")
+        .joinpath("chronicle_county_facts_scope.json")
+        .read_text()
+    )
+    (pair,) = [
+        pair
+        for pair in scope["pairs"]
+        if pair["record_set_id"].endswith(".county_totals")
+    ]
+    return pair
+
+
 def _fact(county, measure, value):
+    pair = _county_soi_pair()
     return {
         "geography": {
             "id": f"0500000US{county}",
             "level": "county",
             "name": f"County {county}",
-            "vintage": "2022",
+            "vintage": pair["period_value"],
         },
-        "period": {"type": "tax_year", "value": 2022},
+        "period": {"type": "tax_year", "value": int(pair["period_value"])},
         "observed_measure": {
             "source_measure_id": measure,
             "source_concept": (
@@ -108,7 +146,7 @@ def _fact(county, measure, value):
             "unit": "count" if measure == "return_count" else "usd",
         },
         "layout": {
-            "record_set_id": "irs_soi.ty2022.county_totals",
+            "record_set_id": pair["record_set_id"],
             "record_set_spec_id": "irs_soi.county_totals.v1",
             "measure_id": measure,
         },
@@ -117,7 +155,10 @@ def _fact(county, measure, value):
     }
 
 
-def test_ladder_county_population_is_scaled_to_each_state() -> None:
+def test_ladder_county_population_is_the_sum_of_its_overlaps() -> None:
+    """The ladder's own counts: the compile divides each state's Census
+    total by them (decision 4 of microcosm#1760)."""
+
     county = _county()
     ladder = SimpleNamespace(
         puma=np.asarray([100001, 100002, 600001]),
@@ -127,12 +168,11 @@ def test_ladder_county_population_is_scaled_to_each_state() -> None:
     )
     source = {"state": {1: 120.0, 6: 80.0}}
     populations = county.with_county_populations(ladder, source, ["state", "county"])
-    assert populations["county"] == {1001: 72.0, 1003: 48.0, 6001: 80.0}
+    assert populations["county"] == {1001: 30.0, 1003: 20.0, 6001: 40.0}
     assert populations["state"] == source["state"]
     assert "county" not in source
-    # County-only runs still use PUMA state totals for their normalization.
     only_counties = county.with_county_populations(ladder, {}, ["county"])
-    assert sum(v for k, v in only_counties["county"].items() if k // 1000 == 1) == 100.0
+    assert only_counties == {"county": populations["county"]}
 
 
 def _split_connecticut_tracts():
@@ -180,7 +220,6 @@ def test_county_fips_2023_takes_planning_regions_from_tract_overlaps() -> None:
         ladder, {}, ["county"], county_column="county_fips_2023"
     )
     assert populations["county"] == {1001: 50.0, region_a: 30.0, region_b: 20.0}
-    assert populations["state"] == legacy_populations["state"]
     pumas, counties, values = county.ladder_county_overlaps(ladder, "county_fips_2023")
     # Every PUMA keeps its population; Alabama keeps its 2020 overlap.
     for puma, total in zip(ladder.puma, ladder.puma_population, strict=True):
@@ -323,23 +362,16 @@ def test_county_soi_reconciles_only_existing_broad_state_concepts() -> None:
         )
         for code, value in zip(["01001", "01003"], values, strict=True)
     ]
-    surface = _county().state_county_soi_surface(
-        parents, facts, {1001: 50.0, 1003: 50.0}
-    )
+    surface = tier.soi_surface(parents, facts, {1001: 50.0, 1003: 50.0})
     assert len(surface.specs) == 4
     by_parent = {}
     for spec in surface.specs:
         assert spec.metadata["ledger_geography_level"] == "county"
         assert spec.period == 2024
-        by_parent.setdefault(
-            spec.metadata["state_county_parent_target_name"], []
-        ).append(spec)
+        by_parent.setdefault(spec.metadata["cross_grain_parent"], []).append(spec)
         record = _county().target_record(spec)
         assert record["county_fips"] == spec.metadata["county_fips"]
-        assert (
-            record["state_county_parent_target_name"]
-            == spec.metadata["state_county_parent_target_name"]
-        )
+        assert record["cross_grain_parent"] == spec.metadata["cross_grain_parent"]
     assert set(by_parent) == {parent.name for parent in parents[:2]}
     assert [s.value for s in by_parent[parents[0].name]] == pytest.approx([25.0, 75.0])
     assert [s.value for s in by_parent[parents[1].name]] == pytest.approx(
@@ -357,7 +389,7 @@ def test_an_incomplete_or_unusable_county_fact_block_is_refused(bad_facts) -> No
     else:
         facts = [{**fact, "value": 0.0} for fact in facts]
     with pytest.raises(ValueError):
-        _county().state_county_soi_surface(
+        tier.soi_surface(
             [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)],
             facts
             + [
@@ -394,10 +426,15 @@ def test_state_county_requires_both_concepts_and_parents_in_every_state(
             and omitted_state in (None, code[:2])
         )
     ]
-    with pytest.raises(ValueError, match=f"concept={measure}"):
-        _county().state_county_soi_surface(
-            parents, facts, {1001: 50.0, 1003: 50.0, 6001: 100.0}
-        )
+    # A state row with no parent is the adapter's refusal. County facts that
+    # are absent are the operator's: the leg does not hold its declared members.
+    message = (
+        f"concept={measure}"
+        if omission == "state_parent"
+        else f"county_file\\|{measure}\\|.* does not hold the declared members"
+    )
+    with pytest.raises(ValueError, match=message):
+        tier.soi_surface(parents, facts, {1001: 50.0, 1003: 50.0, 6001: 100.0})
 
 
 def test_kalawao_without_its_declared_host_still_refuses_with_the_missing_code() -> (
@@ -406,7 +443,7 @@ def test_kalawao_without_its_declared_host_still_refuses_with_the_missing_code()
     # Kalawao's SOI cell is declared combined with Maui (15009); with Maui
     # absent too there is no published cell to carry it.
     with pytest.raises(ValueError, match="15005"):
-        _county().state_county_soi_surface(
+        tier.soi_surface(
             [
                 _state_spec(measure, state="15")
                 for measure in ("return_count", "adjusted_gross_income")
@@ -432,24 +469,35 @@ def test_kalawao_without_its_declared_host_still_refuses_with_the_missing_code()
 def test_all_return_county_facts_do_not_become_sliced_state_targets(
     slice_metadata,
 ) -> None:
+    from microcosm.build.us_runtime import target_nesting
+
     parent = _state_spec()
     sliced = dataclasses.replace(
         parent,
         name="state.sliced.returns",
         metadata={**parent.metadata, **slice_metadata},
     )
-    surface = _county().state_county_soi_surface(
-        [parent, sliced, _state_spec("adjusted_gross_income", 1000.0)],
-        [
-            _fact(code, measure, value)
-            for measure in ("return_count", "adjusted_gross_income")
-            for code, value in (("01001", 1.0), ("01003", 3.0))
-        ],
-        {1001: 50.0, 1003: 50.0},
-    )
+    # A sliced state row is never the parent of county rows.
+    assert target_nesting.is_broad_state_parent(parent)
+    assert not target_nesting.is_broad_state_parent(sliced)
+    rows = [parent, sliced, _state_spec("adjusted_gross_income", 1000.0)]
+    facts = [
+        _fact(code, measure, value)
+        for measure in ("return_count", "adjusted_gross_income")
+        for code, value in (("01001", 1.0), ("01003", 3.0))
+    ]
+    if "filing_status" not in slice_metadata:
+        # The compile's one call, which makes the county rows (microcosm#1760),
+        # takes no two state rows of one published concept: a row sliced by
+        # its universe or a filter names the broad row's concept, so it is
+        # refused before any county row is made.
+        with pytest.raises(ValueError, match="Two Historic Table 2 state specs"):
+            tier.soi_surface(rows, facts, {1001: 50.0, 1003: 50.0})
+        return
+    surface = tier.soi_surface(rows, facts, {1001: 50.0, 1003: 50.0})
     assert len(surface.specs) == 4
     assert {
-        spec.metadata["state_county_parent_target_name"]
+        spec.metadata["cross_grain_parent"]
         for spec in surface.specs
         if spec.metadata["source_measure_id"] == "return_count"
     } == {parent.name}
@@ -459,7 +507,7 @@ def test_county_soi_uses_exact_parent_household_values_including_signed_values()
     None
 ):
     parent = _state_spec("adjusted_gross_income", 600.0)
-    surface = _county().state_county_soi_surface(
+    surface = tier.soi_surface(
         [parent, _state_spec()],
         [
             _fact("01001", "adjusted_gross_income", 1.0),
@@ -483,7 +531,7 @@ def test_county_soi_uses_exact_parent_household_values_including_signed_values()
         [
             spec
             for spec in surface.specs
-            if spec.metadata["state_county_parent_target_name"] == parent.name
+            if spec.metadata["cross_grain_parent"] == parent.name
         ],
         households,
         county_column="county_fips_2023",
@@ -519,7 +567,7 @@ def test_county_holdout_preserves_existing_roles_and_uses_a_population_baseline(
                 "state_fips": "01",
                 "county_fips": code,
                 "source_measure_id": "adjusted_gross_income",
-                "state_county_parent_target_name": "state_agi",
+                "cross_grain_parent": "state_agi",
                 "county_population": population,
                 "state_population": 100.0,
             }
@@ -814,13 +862,15 @@ def _materialize_county_fixture(
     households=None,
     county_column="planning_region",
     overlaps=None,
+    state_matrix=None,
 ):
     """Materialize a state_county fixture, with a fake engine.
 
     By default three households and no county support move. ``households``
     replaces the household table (one person each, design weight 10), and
     ``overlaps`` stands in for the ladder's county-PUMA overlaps that minimum
-    support reads.
+    support reads. ``state_matrix`` replaces the two state parents' rows
+    (return count, AGI).
     """
     from microcosm.build import ledger_artifact
     from microcosm.build.us_runtime import county_facts as county_facts_module
@@ -917,6 +967,10 @@ def _materialize_county_fixture(
             county_column,
             "--county-min-support",
             "3",
+            "--hh-chunk",
+            "7",
+            "--batch",
+            "2",
             "--sample-fraction",
             "0.01",
             "--county-holdout-fraction",
@@ -924,22 +978,58 @@ def _materialize_county_fixture(
         ]
     )
     parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
-    surface = SimpleNamespace(
-        registry=TargetRegistry(parents, country="us"),
-        ri_substitutions=[],
-        soi_receipt={},
-    )
+    # The compile's population rows (microcosm#1760, decision 4): the state
+    # total, and the county rows that share it.
     populations = {
         "state": {1: 200.0},
         "county": {1001: 80.0, 1003: 120.0},
         "cd": {101: 200.0},
     }
-    monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
-    monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a: frame)
+    population_specs = module.population_target_specs(
+        ["pop_state_01", "pop_county_01001", "pop_county_01003"],
+        [200.0, 80.0, 120.0],
+    )
+
+    def fake_admin_surface(
+        _feed,
+        _families,
+        *,
+        soi_mode,
+        county_facts=None,
+        population_ladder=None,
+        geographies=(),
+    ):
+        """The compile's county tier on the two state parents (microcosm#1760)."""
+
+        assert soi_mode == county.SOI_MODE and county_facts is not None
+        soi, acs = tier.tier(parents, county_facts.rows)
+        specs = [*parents, *soi.specs, *acs.specs]
+        return module.AdminSurface(
+            TargetRegistry(specs, country="us"),
+            [],
+            {},
+            compiled_registry=TargetRegistry(specs, country="us"),
+            county_facts=county_facts,
+            county_receipts={"soi": soi.receipt, "households": acs.receipt},
+            population_specs=population_specs,
+            populations=populations,
+        )
+
+    monkeypatch.setattr(module, "state_admin_surface", fake_admin_surface)
+    monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
+    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
+    # A reduced-size run reads the staging H5 in two parts: the columns the
+    # steps before the draw read, then the drawn households' rows. This
+    # fixture's frame stands for both.
+    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
+    monkeypatch.setattr(
+        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
+    )
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_a: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -948,19 +1038,34 @@ def _materialize_county_fixture(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # Nor the engine it ran on; this test checks county hooks only.
+    monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
+
+    # microcosm#1661: on a county SOI surface materialize computes each
+    # household's AGI with the engine before minimum support; every household
+    # here has one, so no county needs SOI support.
+    def household_agi(current, summary_path, *, period, hh_chunk, batch):
+        assert (hh_chunk, batch) == (7, 2)
+        return np.ones(current.n("household"))
+
+    monkeypatch.setattr(module, "_household_agi", household_agi)
     # microcosm#1022: the ACS SSI/Medicaid take-up stage compiles SSA and CMS
     # counts from the ledger feed and runs an engine pre-pass this fixture
     # cannot support; this test checks county hooks only.
     monkeypatch.setattr(
-        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a: {}
+        module, "_compiled_fiscal_registry", lambda *_a: (SimpleNamespace(specs=[]), [])
+    )
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
     )
     monkeypatch.setattr(
         module,
@@ -968,6 +1073,22 @@ def _materialize_county_fixture(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_ssi_medicaid_take_up", lambda *_a: "stub")
+    # microcosm#1720: likewise the ACA take-up stage.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", lambda *_a: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_a: "stub")
     monkeypatch.setattr(
         module.cd_surface,
         "sample_staging_frame",
@@ -979,10 +1100,15 @@ def _materialize_county_fixture(
     materialized = SimpleNamespace(
         compiled_specs=parents,
         matrix=sparse.csr_array(
-            np.asarray([[1] * len(ids), [10] * len(ids)], np.float32)
+            np.asarray(
+                state_matrix
+                if state_matrix is not None
+                else [[1] * len(ids), [10] * len(ids)],
+                np.float32,
+            )
         ),
         chunk_stats=[],
-        carrier_check={},
+        district_split_check={},
     )
     seen = []
     materialized_frames = []
@@ -994,7 +1120,12 @@ def _materialize_county_fixture(
         seen.extend(specs)
         return materialized
 
-    monkeypatch.setattr(module, "materialize_chunked", fake_materialize)
+    monkeypatch.setattr(
+        module,
+        "prepare_materialize_chunks",
+        materialize_stand_in(module, fake_materialize),
+    )
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;
@@ -1056,8 +1187,8 @@ def test_county_hooks_materialize_a_fixture_and_preserve_configured_geography(
     parents, seen, county_reads = run.parents, run.seen, run.county_reads
     county_facts_file, county_pin = run.county_facts_file, run.county_pin
     assert seen == parents
-    # Read exactly once, from the resolved --county-facts path; attach_surface
-    # reuses what prepare_run loaded.
+    # Read exactly once, from the resolved --county-facts path, before the
+    # compile; prepare_run and attach_surface reuse what it loaded.
     assert county_reads == [county_facts_file.resolve()]
     identity = json.loads((args.checkpoint_dir / "run_identity.json").read_text())
     assert identity["county_facts"]["facts_sha256"] == county_pin.facts_sha256
@@ -1102,7 +1233,7 @@ def test_county_hooks_materialize_a_fixture_and_preserve_configured_geography(
         == 0
     )
     for record in records:
-        if record.get("state_county_parent_target_name"):
+        if record.get("cross_grain_parent"):
             record["role"] = "holdout"
     evidence = module.calibration_evidence(
         frame=loaded,
@@ -1126,21 +1257,38 @@ def test_county_hooks_materialize_a_fixture_and_preserve_configured_geography(
     written = json.loads((args.checkpoint_dir / "county_reliability.json").read_text())
     assert written["county_column"] == "planning_region"
     assert written["counties"]["01001"]["distinct_source_households"] == 1
-    assert (args.checkpoint_dir / "county_reliability.csv").read_text() == (
-        county.reliability_csv(written)
-    )
+    csv_text = (args.checkpoint_dir / "county_reliability.csv").read_text()
+    assert csv_text == county.reliability_csv(written)
+    assert not set(county.DROPPED_SOI_ROWS_IDENTITY_KEYS) & set(identity)
+    assert csv_text.splitlines()[0].split(",") == county.reliability_csv_columns()
 
 
 def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     """Run the consumer export on a materialized fixture, its heavy steps stubbed.
 
-    Staging reloads as the fixture's original frame, so the export sees the
-    counties staging stores, not the ones materialize moved.
+    The fixture's original frame is written as the staging H5 the export
+    reads, so the export sees the counties staging stores, not the ones
+    materialize moved.
     """
-    monkeypatch.setattr(
-        module, "project_input_only", lambda base, period=None: (base, {})
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
     )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *a, **k: ([], None))
+
+    write_nullable_us_h5(
+        run.frame,
+        run.args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    monkeypatch.setattr(
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
+    )
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
     # The fixture's take-up stub records the digest "stub" for every seed.
     monkeypatch.setattr(
         module,
@@ -1158,20 +1306,40 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     monkeypatch.setattr(
         module, "_with_recorded_ssi_medicaid_take_up", lambda frame, *a: frame
     )
+    # microcosm#1720: likewise the recorded ACA take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_aca_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",
         lambda frame: SimpleNamespace(frame=frame, provenance={}),
     )
     identity = json.loads((run.args.checkpoint_dir / "run_identity.json").read_text())
+    # Materialize hashed the fixture's placeholder staging bytes; the H5
+    # written above stands for that file, so the run identity names its digest.
+    identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    module._write_calibrated_artifact(
-        run.args,
-        weights,
-        identity,
-        {},
-        code=module._repo_code_identity(allow_dirty=True),
-    )
+    # The calibrate stage arms the gate battery the write's checks go through
+    # (microcosm#1585 item 11).
+    with armed_local_gate_battery(module, run.args.checkpoint_dir):
+        module._write_calibrated_artifact(
+            run.args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
     return pd.read_hdf(out_h5, "household")
 
 
@@ -1252,7 +1420,7 @@ def test_support_moves_reach_materialize_the_checkpoint_and_the_export(
     np.testing.assert_array_equal(lean["household_id"], ids)
     np.testing.assert_array_equal(lean["county_fips"].to_numpy(), expected)
     for record in records:
-        if record.get("state_county_parent_target_name"):
+        if record.get("cross_grain_parent"):
             record["role"] = "holdout"
     weights = np.full(len(ids), 10.0)
     evidence = module.calibration_evidence(
@@ -1354,7 +1522,7 @@ def test_county_loss_weights_share_a_state_concept_budget_without_changing_other
         for measure in ("return_count", "adjusted_gross_income")
         for code, value in (("01001", 1.0), ("01003", 3.0))
     ]
-    surface = county.state_county_soi_surface(parents, facts, {1001: 50.0, 1003: 50.0})
+    surface = tier.soi_surface(parents, facts, {1001: 50.0, 1003: 50.0})
     assert (
         county.loss_row_mapping(parents)
         is weighting.US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING
@@ -1378,7 +1546,7 @@ def test_county_loss_weights_share_a_state_concept_budget_without_changing_other
         indices = [
             index
             for index, spec in enumerate(specs)
-            if spec.metadata.get("state_county_parent_target_name") == parent.name
+            if spec.metadata.get("cross_grain_parent") == parent.name
         ]
         assert len({mapping.concept_budget_key(specs[index]) for index in indices}) == 1
         assert weights[indices[0]] / weights[indices[1]] == pytest.approx(
@@ -1677,11 +1845,9 @@ def test_a_county_facts_file_off_the_pin_is_refused_before_any_target(
         checkpoint_dir=tmp_path / "checkpoint",
         county_facts=None if case == "no county facts" else facts,
     )
-    surface = SimpleNamespace(registry=SimpleNamespace(specs=()))
+    # A county run loads the facts before the compile (microcosm#1760).
     with pytest.raises(SystemExit):
-        _county().prepare_run(
-            args, ["state", "county"], {"county": {1001: 10.0}}, surface=surface
-        )
+        _county().load_run_county_facts(args)
     report = json.loads((args.checkpoint_dir / "county_surface.json").read_text())
     assert report["status"] == "refused"
     expected = {
@@ -1690,7 +1856,6 @@ def test_a_county_facts_file_off_the_pin_is_refused_before_any_target(
         "no county facts": "needs --county-facts",
     }[case]
     assert expected in report["error"]
-    assert not hasattr(surface, "county_surface")
 
 
 @pytest.mark.parametrize(
@@ -1729,11 +1894,8 @@ def test_a_county_facts_file_swapped_between_passes_is_recorded_as_changed(
         checkpoint_dir=tmp_path / "checkpoint",
         county_facts=facts,
     )
-    surface = SimpleNamespace(registry=SimpleNamespace(specs=()))
     with pytest.raises(SystemExit):
-        _county().prepare_run(
-            args, ["state", "county"], {"county": {1001: 10.0}}, surface=surface
-        )
+        _county().load_run_county_facts(args)
     report = json.loads((args.checkpoint_dir / "county_surface.json").read_text())
     assert report["status"] == "refused"
     assert "changed while it was being read" in report["error"]
@@ -1754,9 +1916,144 @@ def test_projected_county_rows_give_the_same_soi_surface_as_full_rows(
     assert all("lineage" not in row for row in loaded.rows)
     parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
     populations = {1001: 80.0, 1003: 120.0}
-    full = _county().state_county_soi_surface(parents, rows, populations)
-    projected = _county().state_county_soi_surface(parents, loaded.rows, populations)
+    full = tier.soi_surface(parents, rows, populations)
+    projected = tier.soi_surface(parents, loaded.rows, populations)
     assert projected.receipt == full.receipt
     assert [(s.name, s.value, s.metadata) for s in projected.specs] == [
         (s.name, s.value, s.metadata) for s in full.specs
     ]
+
+
+def test_a_county_whose_households_all_have_zero_agi_refuses_the_run(
+    monkeypatch, tmp_path
+) -> None:
+    """microcosm#922: 01003's only household has AGI 0, so its AGI row is empty.
+
+    The state row stores no zero, so the county has a household but no entry,
+    and attach_surface refuses the run.
+    """
+    zero_agi = [[1, 1, 1], [10, 0, 10]]
+    with pytest.raises(SystemExit, match="no supporting household"):
+        _materialize_county_fixture(monkeypatch, tmp_path, state_matrix=zero_agi)
+    surface = json.loads((tmp_path / "checkpoint" / "county_surface.json").read_text())
+    (agi_row,) = surface["unsupported_targets"]
+    assert agi_row.startswith("county_01003__")
+
+
+def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
+    tmp_path,
+) -> None:
+    """microcosm#1661: --county-drop-empty-soi-rows is removed.
+
+    Calibrate, finalize and package load the run identity through
+    _verify_run_identity, which refuses an identity materialized with the
+    flag (the County Files proof of concept's) before any other work, instead
+    of ignoring the field. Materialize no longer takes the flag.
+    """
+    module = _release()
+    county = _county()
+    staging = tmp_path / "staging.h5"
+    staging.write_bytes(b"staging")
+    identity = {
+        "staging_sha256": hashlib.sha256(b"staging").hexdigest(),
+        "geographies": "state,county",
+        "county_targets_dropped": [],
+    }
+    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+    row = {
+        "target": "county_01003__soi_agi",
+        "county_fips": "01003",
+        "cell_members": ["01003"],
+        "concept": "adjusted_gross_income",
+    }
+    for recorded in (
+        {"county_drop_empty_soi_rows": True, "zero_measure_soi_rows_dropped": [row]},
+        {"county_drop_empty_soi_rows": True, "zero_measure_soi_rows_dropped": []},
+        {"county_drop_empty_soi_rows": True},
+    ):
+        (tmp_path / "run_identity.json").write_text(
+            json.dumps({**identity, **recorded})
+        )
+        with pytest.raises(SystemExit, match="Re-run --stage materialize") as error:
+            module._verify_run_identity(args)
+        assert "--county-drop-empty-soi-rows" in str(error.value)
+        assert "microcosm#1661" in str(error.value)
+    (tmp_path / "run_identity.json").write_text(json.dumps(identity))
+    assert module._verify_run_identity(args) == identity
+
+    parser = argparse.ArgumentParser()
+    county.add_arguments(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--county-drop-empty-soi-rows"])
+
+
+# ---------------------------------------------------------------------------
+# Frames are built without copying every table (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's frame after its household table
+#: is replaced, measured before the replacement stopped copying every table.
+_HOUSEHOLD_REPLACED_SHA256 = (
+    "7715a29c9a85eeafedc7abb01c6b47ac1d95740833fec5f8941e08e799602700"
+)
+
+
+def _county_frame_and_moved_households():
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    households = 6
+    ids = np.arange(1, households + 1)
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": ids,
+                "age": np.linspace(10.0, 60.0, households),
+                **{f"person_{group}_id": ids for group in US_SCHEMA.group_entities},
+            }
+        ),
+        **{
+            group: pd.DataFrame({f"{group}_id": ids})
+            for group in US_SCHEMA.group_entities
+        },
+        # After the group tables, which include an ids-only household table.
+        "household": pd.DataFrame(
+            {
+                "household_id": ids,
+                "county_fips": np.array([1001, 1001, 1003, 1003, 6001, 6001]),
+                "state_fips": np.array([1, 1, 1, 1, 6, 6]),
+                "household_source_id": ids * 7,
+            }
+        ),
+    }
+    frame = with_receipts(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {
+                "household": Weights(
+                    np.linspace(1.0, 6.0, households), WeightKind.DESIGN
+                )
+            },
+        )
+    )
+    moved = frame.table("household").assign(
+        county_fips=np.array([1001, 1003, 1003, 1003, 6001, 6001])
+    )
+    return frame, moved
+
+
+def test_replacing_the_household_table_shares_the_other_columns() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_columns_in_other_memory(replaced, frame) == {}
+    assert replaced.mass_log == frame.mass_log
+    assert replaced.metadata == frame.metadata
+
+
+def test_the_frame_with_a_replaced_household_table_is_unchanged() -> None:
+    frame, moved = _county_frame_and_moved_households()
+
+    replaced = _county().with_household_table(frame, moved)
+
+    assert frame_contents_sha256(replaced) == _HOUSEHOLD_REPLACED_SHA256

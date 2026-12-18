@@ -68,17 +68,22 @@ __all__ = [
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
     "CountrySpec",
     "CountryResourceRow",
+    "GateCondition",
     "GateSelectionSpec",
     "GatesManifest",
     "GeographySpineManifest",
     "GeographySpineSpec",
     "ReleaseContractManifest",
     "ResolvedCountrySpec",
+    "SizeDependence",
     "country_resource",
     "country_stage_plan",
+    "country_engine_abi_lock_check_environment",
     "load_country_take_up_contract_projection",
+    "load_country_target_sets",
     "load_country_spec",
     "load_gates_manifest",
+    "typed_resource_content_sha256",
 ]
 
 #: Resource kinds admitted by the binding ``resource_manifest.schema.json``.
@@ -99,12 +104,16 @@ ALLOWED_COUNTRY_RESOURCE_KINDS = frozenset(
         "publication",
         "vintages",
         "catalogs",
+        "target_sets",
         "schema",
         "legacy_json",
     }
 )
 
 _LEGACY_RESOURCE_SCHEMA_ID = "legacy_json"
+#: The domain tag of a typed resource's content hash
+#: (:func:`typed_resource_content_sha256`).
+_CONTENT_HASH_DOMAIN = "microcosm-country-spec/normative-content/1"
 _GENERATED_LOCK_FILENAMES = frozenset(
     {"bundle.lock.json", "engine_abi.lock.json", "plan.lock.json"}
 )
@@ -135,6 +144,7 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
         "ledger_compile_parity",
         "macro_realism",
         "measurement_prefit",
+        "named_target_fit",
         "nonconstant_columns",
         "nonnegative_columns",
         "parity",
@@ -171,11 +181,30 @@ _GATE_ENTRY_KEYS = frozenset(
         "criticality",
         "parameters",
         "not_applicable",
+        "applies_when",
         "evidence_absent_blocks",
+        "waivable",
         "population_fact_check",
+        "size_dependent",
         "notes",
     }
 )
+
+#: The keys of an entry's ``applies_when`` object, all required.
+_GATE_CONDITION_KEYS = frozenset({"condition", "otherwise"})
+
+#: The keys of an entry's ``size_dependent`` object, both required.
+_SIZE_DEPENDENCE_KEYS = frozenset({"classification", "reason"})
+
+#: How a check's result depends on the number of households a build holds:
+#: ``size_dependent`` when it can change with fewer households, ``unclear``
+#: when it may, because the build does not record the full-size value that
+#: decides it.
+_SIZE_DEPENDENCE_CLASSIFICATIONS = frozenset({"size_dependent", "unclear"})
+
+#: A run condition's name: lowercase snake case, as a build tool's option
+#: reads (``exact_k``, ``frozen_support``).
+_GATE_CONDITION_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 #: Build phases a gate selection may bind to — the shared vocabulary that
 #: keeps gate reports comparable across countries. The *order* phases run in
@@ -434,6 +463,86 @@ class GeographySpineManifest:
 
 
 @dataclass(frozen=True)
+class GateCondition:
+    """The run condition an entry applies under (``applies_when``).
+
+    A build states each condition its manifest uses when it arms the battery
+    (``GateBatteryRun(conditions=...)``): an entry whose condition is false on
+    that run resolves ``not_applicable`` with the ``otherwise`` reason and
+    never evaluates, and on a run where it is true the entry is evaluated as
+    any other. It is for a gate whose stage or input a build may leave out
+    (an optional arm, an optional reference), where "not run" must not read
+    as missing evidence.
+
+    Attributes:
+        condition: The condition's name, lowercase snake case.
+        otherwise: The reviewed reason the entry does not apply on a run
+            where the condition is false.
+    """
+
+    condition: str
+    otherwise: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.condition, str) or not _GATE_CONDITION_NAME.fullmatch(
+            self.condition
+        ):
+            raise ValueError(
+                "GateCondition condition must be a lowercase snake_case name, "
+                f"got {self.condition!r}."
+            )
+        if not isinstance(self.otherwise, str) or not self.otherwise.strip():
+            raise ValueError("GateCondition otherwise must be a non-empty string.")
+
+    def to_payload(self) -> dict[str, str]:
+        """The object ``gates.json`` declares, as the manifest digests carry it."""
+
+        return {"condition": self.condition, "otherwise": self.otherwise}
+
+
+@dataclass(frozen=True)
+class SizeDependence:
+    """Why an entry's result depends on the number of households (``size_dependent``).
+
+    A run on fewer households than a full build states its reduction
+    (:class:`~microcosm.build.gate_battery.ReducedBuild`). On such a run, a
+    failure the entry's check measured is recorded ``failed`` with this
+    class and reason, and does not stop the build; every other entry's
+    failure, a failure the check could not measure, and absent evidence stop
+    it as on a full build. Every measured failure of the entry is let
+    through, so a check whose size dependence covers only some of its
+    failures is declared as separate entries.
+
+    Attributes:
+        classification: ``size_dependent`` when the check's result can
+            change with fewer households, ``unclear`` when it may, because
+            the build does not record the full-size value that decides it.
+        reason: The reviewed reason, naming what the result depends on.
+    """
+
+    classification: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.classification, str)
+            or self.classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+        ):
+            raise ValueError(
+                "SizeDependence classification must be one of "
+                f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got "
+                f"{self.classification!r}."
+            )
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ValueError("SizeDependence reason must be a non-empty string.")
+
+    def to_payload(self) -> dict[str, str]:
+        """The object ``gates.json`` declares, as the manifest digests carry it."""
+
+        return {"classification": self.classification, "reason": self.reason}
+
+
+@dataclass(frozen=True)
 class GateSelectionSpec:
     """One selected release gate with its phase and criticality tier.
 
@@ -458,6 +567,14 @@ class GateSelectionSpec:
             it appears in every report as ``not_applicable`` and never
             evaluates. Mutually exclusive with ``parameters`` — an excused
             gate with tuned thresholds is a contradiction.
+        applies_when: The run condition the entry applies under
+            (:class:`GateCondition`), or ``None`` when it applies on every
+            run. On a run where the condition is false the entry resolves
+            ``not_applicable`` with the condition's ``otherwise`` reason;
+            where it is true, the entry runs with its parameters and its
+            ``evidence_absent_blocks`` as usual. Mutually exclusive with
+            ``not_applicable``: an entry that never runs cannot run on some
+            runs.
         evidence_absent_blocks: When true, an ``evidence_absent`` outcome on
             this entry blocks the build in every posture, not only under the
             release-candidate posture. For entries whose declared intent is
@@ -465,12 +582,25 @@ class GateSelectionSpec:
             passing audit") — the outcome stays honestly ``evidence_absent``
             in the report; only the enforcement changes. Meaningless on an
             excused entry, so mutually exclusive with ``not_applicable``.
+        waivable: When true, a build may waive the entry
+            (``GateBatteryRun(waivers=...)``): its failure is recorded and does
+            not block, unless the gate could not measure (an evaluation
+            error or unattestable evidence). A waiver excuses neither absent
+            evidence nor an unwaivable entry. Mutually exclusive with
+            ``not_applicable``, since an entry that never evaluates never
+            fails.
         notes: Free-text rationale.
         population_fact_check: When true, the gate checks the frame against
             published population statistics (a NEED shape, a DESNZ level, a
             published connection share); a synthetic smoke build records its
             failure but does not block on it, because a synthetic fixture is
             not the population the facts describe. Every other posture blocks.
+        size_dependent: Why the gate's result depends on the number of
+            households (:class:`SizeDependence`), or ``None``. A reduced
+            build records a failure the gate measured, with this class and
+            reason, and does not block on it; every other run blocks as
+            usual. Mutually exclusive with ``not_applicable``, since an entry
+            that never evaluates never fails.
     """
 
     id: str
@@ -482,6 +612,9 @@ class GateSelectionSpec:
     evidence_absent_blocks: bool = False
     population_fact_check: bool = False
     notes: str = ""
+    applies_when: GateCondition | None = None
+    waivable: bool = False
+    size_dependent: SizeDependence | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.parameters, Mapping):
@@ -493,6 +626,35 @@ class GateSelectionSpec:
             raise TypeError(
                 "GateSelectionSpec evidence_absent_blocks must be a bool, got "
                 f"{type(self.evidence_absent_blocks).__name__}."
+            )
+        if self.applies_when is not None and not isinstance(
+            self.applies_when, GateCondition
+        ):
+            raise TypeError(
+                "GateSelectionSpec applies_when must be a GateCondition or None, "
+                f"got {type(self.applies_when).__name__}."
+            )
+        if not isinstance(self.waivable, bool):
+            raise TypeError(
+                "GateSelectionSpec waivable must be a bool, got "
+                f"{type(self.waivable).__name__}."
+            )
+        if self.size_dependent is not None and not isinstance(
+            self.size_dependent, SizeDependence
+        ):
+            raise TypeError(
+                "GateSelectionSpec size_dependent must be a SizeDependence or "
+                f"None, got {type(self.size_dependent).__name__}."
+            )
+        if self.not_applicable is not None and (
+            self.applies_when is not None
+            or self.waivable
+            or self.size_dependent is not None
+        ):
+            raise ValueError(
+                f"gate {self.id!r}: not_applicable excludes applies_when, "
+                "waivable and size_dependent — an entry that never evaluates "
+                "neither runs on some runs nor fails."
             )
         if not isinstance(self.population_fact_check, bool):
             raise TypeError(
@@ -586,6 +748,38 @@ class GateSelectionSpec:
                 f"gate {gate_id!r}: population_fact_check must be a JSON "
                 f"boolean, got {population_fact_check!r}."
             )
+        applies_when = _gate_condition_from_mapping(
+            raw.get("applies_when"), gate_id=gate_id
+        )
+        if applies_when is not None and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: applies_when and not_applicable are mutually "
+                "exclusive — an entry that never runs cannot run on some runs."
+            )
+        waivable = raw.get("waivable", False)
+        if not isinstance(waivable, bool):
+            raise ValueError(
+                f"gate {gate_id!r}: waivable must be a JSON boolean, got {waivable!r}."
+            )
+        if waivable and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: waivable and not_applicable are mutually "
+                "exclusive — an entry that never evaluates never fails, so "
+                "there is nothing to waive."
+            )
+        # Present means declared: a null is refused with any other non-object,
+        # so the key is either attested in the digests or absent.
+        size_dependent = (
+            _size_dependence_from_mapping(raw["size_dependent"], gate_id=gate_id)
+            if "size_dependent" in raw
+            else None
+        )
+        if size_dependent is not None and not_applicable is not None:
+            raise ValueError(
+                f"gate {gate_id!r}: size_dependent and not_applicable are "
+                "mutually exclusive — an entry that never evaluates never "
+                "fails, so no failure of it depends on the build's size."
+            )
         return cls(
             id=gate_id,
             gate=gate,
@@ -596,7 +790,75 @@ class GateSelectionSpec:
             evidence_absent_blocks=evidence_absent_blocks,
             population_fact_check=population_fact_check,
             notes=str(raw.get("notes", "")),
+            applies_when=applies_when,
+            waivable=waivable,
+            size_dependent=size_dependent,
         )
+
+
+def _gate_condition_from_mapping(raw: Any, *, gate_id: str) -> GateCondition | None:
+    """An entry's ``applies_when`` object, validated closed-world."""
+
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when must be a JSON object with "
+            f"{sorted(_GATE_CONDITION_KEYS)}, got {raw!r}."
+        )
+    keys = set(raw)
+    if keys != _GATE_CONDITION_KEYS:
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when must have exactly the keys "
+            f"{sorted(_GATE_CONDITION_KEYS)}; missing "
+            f"{sorted(_GATE_CONDITION_KEYS - keys)}, unknown "
+            f"{sorted(keys - _GATE_CONDITION_KEYS)}."
+        )
+    condition = raw["condition"]
+    if not isinstance(condition, str) or not _GATE_CONDITION_NAME.fullmatch(condition):
+        raise ValueError(
+            f"gate {gate_id!r}: applies_when.condition must be a lowercase "
+            f"snake_case name, got {condition!r}."
+        )
+    otherwise = _require_non_empty_string(
+        raw["otherwise"],
+        field_name="applies_when.otherwise",
+        context=f"gate {gate_id!r}",
+    )
+    return GateCondition(condition=condition, otherwise=otherwise)
+
+
+def _size_dependence_from_mapping(raw: Any, *, gate_id: str) -> SizeDependence:
+    """An entry's declared ``size_dependent`` object, validated closed-world."""
+
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent must be a JSON object with "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS)}, got {raw!r}."
+        )
+    keys = set(raw)
+    if keys != _SIZE_DEPENDENCE_KEYS:
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent must have exactly the keys "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS)}; missing "
+            f"{sorted(_SIZE_DEPENDENCE_KEYS - keys)}, unknown "
+            f"{sorted(keys - _SIZE_DEPENDENCE_KEYS)}."
+        )
+    classification = raw["classification"]
+    if (
+        not isinstance(classification, str)
+        or classification not in _SIZE_DEPENDENCE_CLASSIFICATIONS
+    ):
+        raise ValueError(
+            f"gate {gate_id!r}: size_dependent.classification must be one of "
+            f"{sorted(_SIZE_DEPENDENCE_CLASSIFICATIONS)}, got {classification!r}."
+        )
+    reason = _require_non_empty_string(
+        raw["reason"],
+        field_name="size_dependent.reason",
+        context=f"gate {gate_id!r}",
+    )
+    return SizeDependence(classification=classification, reason=reason)
 
 
 @dataclass(frozen=True)
@@ -1629,6 +1891,16 @@ class ResolvedCountrySpec:
             migration evidence only.
         resource_hashes: Resource filename -> sha256 of its bytes (includes
             ``country_package.json`` itself).
+        content_hashes: Typed resource path -> sha256 of its normative
+            projection, for a generation-1 bundle. The spec engine separates
+            each typed resource's normative content from its documentation
+            (the fields its schema marks ``x-spec-surface: documentation``),
+            and ``spec_sha256`` covers the normative content alone. This is
+            that content for one resource. A cache key can use it in place of
+            the byte hash (:meth:`fingerprint_excluding`), so that an edit to
+            a description or a layout does not change the key; release
+            manifests keep the byte hash. A ``legacy_json`` resource has no
+            content hash: it has no schema to say what is documentation.
         resolved_spec: The canonical spec-engine object for a generation-1
             bundle, when compiled. It remains ``None`` for generation-0
             compatibility packages.
@@ -1648,6 +1920,9 @@ class ResolvedCountrySpec:
     take_up_contract: Mapping[str, Any] | None
     resource_hashes: Mapping[str, str]
     resolved_spec: object | None = None
+    content_hashes: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @property
     def resources(self) -> tuple[str, ...]:
@@ -1665,7 +1940,9 @@ class ResolvedCountrySpec:
         """
         return compute_composition_fingerprint(self.resource_hashes.values())
 
-    def fingerprint_excluding(self, excluded: Collection[str]) -> str:
+    def fingerprint_excluding(
+        self, excluded: Collection[str], *, by_content: Collection[str] = ()
+    ) -> str:
         """Composition fingerprint over every resource hash but ``excluded``.
 
         A node whose computation reads none of the excluded resources keys on
@@ -1676,14 +1953,24 @@ class ResolvedCountrySpec:
         lacks those resources, and another exclusion set is another value.
         Release manifests keep recording :attr:`fingerprint`.
 
+        A resource in ``by_content`` enters by its content hash
+        (:attr:`content_hashes`), not by its byte hash. An edit to its
+        documentation, or a new layout of the file, then leaves the value as
+        it was, and an edit to its content changes it. Those names are bound
+        under a second domain tag, so the value is never one that hashes the
+        same resources by their bytes.
+
         Raises:
-            TypeError: If ``excluded`` is a single string.
+            TypeError: If ``excluded`` or ``by_content`` is a single string.
             ValueError: If a name is not a declared resource, or is
-                ``country_package.json``, which declares the roster itself.
+                ``country_package.json``, which declares the roster itself;
+                if a ``by_content`` name has no content hash, or is also
+                excluded.
         """
-        if isinstance(excluded, str):
+        if isinstance(excluded, str) or isinstance(by_content, str):
             raise TypeError("fingerprint_excluding takes a collection of names.")
         names = frozenset(excluded)
+        content_names = frozenset(by_content)
         if "country_package.json" in names:
             raise ValueError(
                 "country_package.json declares the resource roster and cannot "
@@ -1695,18 +1982,37 @@ class ResolvedCountrySpec:
                 f"{self.country}: cannot exclude undeclared resource(s) "
                 f"{undeclared} from the fingerprint."
             )
-        tag = hashlib.sha256(
-            b"microcosm-country-spec/excluding/1\n"
-            + "\n".join(sorted(names)).encode("utf-8")
-        ).hexdigest()
+        if content_names & names:
+            raise ValueError(
+                f"{self.country}: resource(s) {sorted(content_names & names)} "
+                "cannot be both excluded and hashed by content."
+            )
+        without_content = sorted(content_names - set(self.content_hashes))
+        if without_content:
+            raise ValueError(
+                f"{self.country}: resource(s) {without_content} have no content hash."
+            )
+        tags = [
+            hashlib.sha256(
+                b"microcosm-country-spec/excluding/1\n"
+                + "\n".join(sorted(names)).encode("utf-8")
+            ).hexdigest()
+        ]
+        if content_names:
+            tags.append(
+                hashlib.sha256(
+                    b"microcosm-country-spec/by-content/1\n"
+                    + "\n".join(sorted(content_names)).encode("utf-8")
+                ).hexdigest()
+            )
         return compute_composition_fingerprint(
             (
                 *(
-                    digest
+                    self.content_hashes[name] if name in content_names else digest
                     for name, digest in self.resource_hashes.items()
                     if name not in names
                 ),
-                tag,
+                *tags,
             )
         )
 
@@ -2057,6 +2363,24 @@ def _select_take_up_compatibility_payload(
     return projection
 
 
+def country_engine_abi_lock_check_environment(country: str) -> dict[str, str]:
+    """Hand this process's check of a country's lock file to a child process.
+
+    The result holds the record of the check of the packaged
+    ``engine_abi.lock.json`` (the package directory that
+    :func:`load_country_take_up_contract_projection` reads) that this process
+    passed, or is empty when no attested check passed here; see
+    :func:`microcosm.build.spec_engine.engine_abi.engine_abi_lock_check_environment`.
+    """
+
+    from microcosm.build.spec_engine.engine_abi import (
+        engine_abi_lock_check_environment,
+    )
+
+    root = Path(str(importlib_resources.files("microcosm.build").joinpath(country)))
+    return engine_abi_lock_check_environment(root)
+
+
 def load_country_take_up_contract_projection(
     country: str | Path,
 ) -> Mapping[str, Any] | None:
@@ -2158,6 +2482,142 @@ def load_country_take_up_contract_projection(
             "the authoritative take_up bundle projection."
         )
     return projection
+
+
+def _normalized_typed_resource(
+    resource_path: Path, schema_id: str
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """One typed resource as the bundle loader reads it, without the bundle.
+
+    The same strict YAML 1.2 parser, schema check, default injection and
+    normalizer as :func:`microcosm.build.spec_engine.load_bundle`. Returns
+    the normalized object and its projection onto each surface.
+    """
+
+    from microcosm.build.spec_engine import load_schema_registry, load_yaml12_file
+    from microcosm.build.spec_engine.canonical import normalize_and_project
+    from microcosm.build.spec_engine.model import thaw_json
+
+    registry = load_schema_registry()
+    value = load_yaml12_file(resource_path)
+    registry.validate(value, schema_id)
+    defaulted = registry.validate_and_inject_defaults(value, schema_id)
+    normalized, projections = normalize_and_project(
+        defaulted, schema_id=schema_id, registry=registry
+    )
+    thawed, surfaces = thaw_json(normalized), thaw_json(projections)
+    if not isinstance(thawed, Mapping) or not isinstance(surfaces, Mapping):
+        raise ValueError(f"{resource_path.name}: normalized resource is not an object.")
+    return thawed, surfaces
+
+
+def _normative_content_sha256(normative: object) -> str:
+    from microcosm.build.spec_engine.canonical import sha256_json
+
+    return sha256_json({"domain": _CONTENT_HASH_DOMAIN, "normative": normative})
+
+
+def typed_resource_content_sha256(resource_path: str | Path, schema_id: str) -> str:
+    """The content hash of one typed resource file: its normative projection.
+
+    This is the value :attr:`ResolvedCountrySpec.content_hashes` holds for a
+    typed resource of a loaded package. A change to a field that the schema
+    marks as documentation, a new layout of the file, or another order of the
+    fields of an object leaves it as it was.
+    """
+
+    _normalized, surfaces = _normalized_typed_resource(Path(resource_path), schema_id)
+    return _normative_content_sha256(surfaces.get("normative", {}))
+
+
+def _typed_content_hashes(resolved_spec: Any) -> dict[str, str]:
+    """Each typed resource's content hash, from the resolved bundle."""
+
+    from microcosm.build.spec_engine.model import ResourceKind, Surface, thaw_json
+
+    return {
+        resource.descriptor.path.as_posix(): _normative_content_sha256(
+            thaw_json(resource.surface(Surface.NORMATIVE))
+        )
+        for resource in resolved_spec.resources
+        if resource.descriptor.kind
+        not in {ResourceKind.SCHEMA, ResourceKind.LEGACY_JSON}
+    }
+
+
+def _checked_target_sets(document: Mapping[str, Any], *, country: str) -> None:
+    """Refuse declared target sets that the shared reader cannot use."""
+
+    from microcosm.calibrate.target_sets import load_target_set_declarations
+
+    declarations = load_target_set_declarations(document)
+    if declarations.country != country:
+        raise ValueError(
+            f"target_sets declares country {declarations.country!r} but lives "
+            f"in the {country!r} package."
+        )
+
+
+def _validate_declared_target_sets(resolved_spec: Any, *, country: str) -> None:
+    """Check a bundle's ``target_sets`` domain, when it declares one.
+
+    The schema states the form. The shared reader
+    (``microcosm.calibrate.target_sets``) adds what a schema cannot: unique
+    ids and a declared default mode. A package whose declared target sets
+    cannot be read does not load.
+    """
+
+    try:
+        domain = resolved_spec.domain("target_sets")
+    except KeyError:
+        return
+    document = domain.to_wire()
+    if not isinstance(document, Mapping):  # pragma: no cover - schema invariant
+        raise ValueError("target_sets: normalized typed domain is not an object.")
+    _checked_target_sets(document, country=country)
+
+
+def load_country_target_sets(country: str | Path) -> Mapping[str, Any] | None:
+    """Load only the manifest-declared ``target_sets`` resource of a package.
+
+    The declared target sets say which compiled targets each product of a
+    country calibrates to (``microcosm.calibrate.target_sets``). Country
+    modules read them when they are imported, so this narrow seam reads the
+    one typed resource and not the whole bundle, as
+    :func:`load_country_take_up_contract_projection` does for take-up. It
+    uses the same strict parser, schema check, defaults and normalizer as the
+    bundle loader, so it returns the object the loaded bundle holds.
+
+    Returns ``None`` for a package that declares no ``target_sets`` resource.
+    """
+
+    if isinstance(country, Path):
+        root = country
+    else:
+        root = Path(str(importlib_resources.files("microcosm.build").joinpath(country)))
+    package = _require_mapping(
+        json.loads((root / "country_package.json").read_text(encoding="utf-8")),
+        context="country_package.json",
+    )
+    rows = [
+        row
+        for row in _resolve_country_resource_rows(package.get("resources", []))
+        if row.kind == "target_sets"
+    ]
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ValueError(
+            "country_package.json: a package declares at most one target_sets resource."
+        )
+    document, _surfaces = _normalized_typed_resource(
+        _country_resource_path(root, rows[0].path), rows[0].schema_id
+    )
+    declared_country = _require_non_empty_string(
+        package.get("country"), field_name="country", context="country_package.json"
+    )
+    _checked_target_sets(document, country=declared_country)
+    return document
 
 
 def country_resource(country: str, name: str) -> Traversable:
@@ -2334,6 +2794,7 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         )
 
     hashes: dict[str, str] = {"country_package.json": sha256_file(package_path)}
+    content_hashes: dict[str, str] = {}
     payloads: dict[str, Mapping[str, Any]] = {}
     for row in resource_rows:
         name = row.path
@@ -2368,6 +2829,8 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         from microcosm.build.spec_engine import load_bundle
 
         resolved_spec = load_bundle(root)
+        content_hashes = _typed_content_hashes(resolved_spec)
+        _validate_declared_target_sets(resolved_spec, country=declared_country)
 
     source_payload = _select_compatibility_payload(
         resolved_spec=resolved_spec,
@@ -2480,6 +2943,7 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         # Read-only: a cached spec is shared by every caller in the process.
         resource_hashes=MappingProxyType(hashes),
         resolved_spec=resolved_spec,
+        content_hashes=MappingProxyType(content_hashes),
     )
 
 

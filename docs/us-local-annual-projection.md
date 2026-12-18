@@ -159,7 +159,11 @@ step.
    - `$PKG`: the release tool's `--out` directory from the 2024 county build,
      holding `releases/microcosm-us-2024-local/` and
      `microcosm_us_2024_acs_local.h5`.
-   - `$SSA_CSV`: the SSA population projection, with its reviewed SHA-256.
+   - `$CHRONICLE`: a checkout of PolicyEngine/chronicle at or after the
+     commit Microcosm pins. The builder takes SSA's 2024 Trustees Report
+     table and CBO's January 2026 comparison file from it, each checked
+     against the pin ([national guide](us-annual-static-aging.md)). To use
+     another SSA file, pass `--ssa-csv` with its reviewed `--ssa-sha256`.
    - A clean policyengine-us checkout at the version the base build lists
      as `built_with_model_package`, installed in the environment. A local
      build lists no compatible-package ranges, so the projection must run on
@@ -170,7 +174,7 @@ step.
    uv run --no-sync python -m microcosm.build.us_annual_static_aging \
      --base-build-dir "$PKG/releases/microcosm-us-2024-local" \
      --base-artifact-root "$PKG" \
-     --ssa-csv "$SSA_CSV" --ssa-sha256 "$SSA_SHA256" \
+     --chronicle-root "$CHRONICLE" \
      --model-source "$MODEL_SOURCE" --model-commit "$MODEL_COMMIT" \
      --model-version "$MODEL_VERSION" \
      --output-dir "$CANDIDATE" \
@@ -233,7 +237,8 @@ tables:
 On top of those sit the slim aging frame, a fraction of S, and about 2 GB of
 cell counts and engine objects. That comes to roughly 5.3 × S + 2 GB, or 55
 to 80 GB. Run it alone on the 128 GiB host. The calibration result's frame
-copy is released before the export. The write and the loader check each hold
+shares the calibrated frame's tables instead of copying them, and the result is
+released before the export. The write and the loader check each hold
 about 2.5 × S.
 
 **Wall time.** Roughly 30 to 60 minutes for two years on an otherwise idle

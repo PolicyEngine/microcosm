@@ -72,9 +72,9 @@ permit the artifact, this phase does not evaluate: its entries are
 ``unreached``, except those declared ``not_applicable``, which keep that status
 as the battery's own report does (``GateBatteryRun.outcomes``).
 
-Report signing (``gate_battery.py`` attestation) needs a key and a release
-id; both belong to the outer command that materializes a release, never to a
-cached kernel.
+The report's attestation (``gate_battery.py``) needs a release id, which
+belongs to the outer command that materializes a release, never to a cached
+kernel.
 """
 
 from __future__ import annotations
@@ -136,6 +136,7 @@ from . import (
     binding_identity,
     evidence_contract,
     graph_inputs,
+    takeup_kernels,
     target_kernels,
 )
 from .artifact_types import (
@@ -801,6 +802,11 @@ class GateBatteryKernel(KernelBase):
             calibrate_artifacts_module,
             frame_bundle_module,
             frame_schema_module,
+            # The evidence decoders: decode_target_surface checks a surface's
+            # factor evidence through reference_factors, and
+            # decode_cell_diagnostics is takeup_kernels' (microcosm#931).
+            target_kernels.reference_factors_module,
+            takeup_kernels,
             dependencies=self.capabilities.dependencies,
         )
         return hashlib.sha256(

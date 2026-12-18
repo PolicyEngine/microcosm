@@ -26,7 +26,11 @@ from microcosm.build.uk_runtime.national_frame import (
     _read_uk_national_tables,
     _write_uk_single_year_tables,
 )
-from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
+from microcosm.build.us_runtime.h5_io import (
+    StreamedEntityTable,
+    write_nullable_us_h5,
+    write_streamed_nullable_us_h5,
+)
 from microcosm.build.us_runtime.spm_independence_role import (
     _write_role_projection,
 )
@@ -36,6 +40,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    materialize_nullable_booleans_for_pytables,
     read_frame_table,
 )
 from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
@@ -223,6 +228,53 @@ def _round_trip_nullable_us_h5(tmp_path: Path, nullable_case: str) -> BooleanRou
     return _semantic_observation(source, before, loaded)
 
 
+def _streamed_entity_table(table: pd.DataFrame) -> StreamedEntityTable:
+    """One table in the stored form ``put_frame_table`` writes, served in parts."""
+
+    stored = materialize_nullable_booleans_for_pytables(table)
+    stored_table = stored.table
+
+    def row_values(names, start, stop):
+        return {name: stored_table[name].to_numpy()[start:stop] for name in names}
+
+    def whole_columns(names):
+        return {name: stored_table[name].to_numpy() for name in names}
+
+    return StreamedEntityTable(
+        columns=tuple(
+            (column, stored_table[column].dtype) for column in stored_table.columns
+        ),
+        index=stored_table.index,
+        row_values=row_values,
+        whole_columns=whole_columns,
+        nullable_boolean_columns=stored.missing_columns,
+    )
+
+
+def _round_trip_streamed_nullable_us_h5(
+    tmp_path: Path, nullable_case: str
+) -> BooleanRoundTrip:
+    pytest.importorskip("tables")
+    source = _dtype_family_table(nullable_case)
+    before = source.copy(deep=True)
+    frame = _us_frame(source)
+    path = tmp_path / "streamed-nullable-us.h5"
+    write_streamed_nullable_us_h5(
+        {
+            entity: _streamed_entity_table(frame.table(entity))
+            for entity in frame.entities
+        },
+        path,
+        period=2024,
+        artifact_kind="registry_dtype_family_fixture",
+        household_weight_kind=frame.weights_for("household").kind.value,
+        chunk_rows=2,
+    )
+    with pd.HDFStore(path, mode="r") as store:
+        loaded = read_frame_table(store, "person")
+    return _semantic_observation(source, before, loaded)
+
+
 def _round_trip_uk_single_year(tmp_path: Path, nullable_case: str) -> BooleanRoundTrip:
     pytest.importorskip("tables")
     pytest.importorskip("h5py")
@@ -323,44 +375,6 @@ def _round_trip_acs_lean(tmp_path: Path, nullable_case: str) -> BooleanRoundTrip
     return _semantic_observation(source, before, loaded)
 
 
-def _round_trip_fiscal_checkpoint(
-    tmp_path: Path, nullable_case: str
-) -> BooleanRoundTrip:
-    h5py = pytest.importorskip("h5py")
-    tool = _load_tool(
-        "tools/build_us_fiscal_refresh_release.py",
-        "registry_fiscal_refresh",
-    )
-    source = _dtype_family_table(nullable_case)
-    before = source.copy(deep=True)
-    frame = _small_frame(source)
-    path = tmp_path / "fiscal-target-frame.h5"
-    tool._write_target_frame_checkpoint(
-        path,
-        frame=frame,
-        identity={"registry_fixture": True},
-        compilation={},
-        build_commit="registry-fixture-commit",
-    )
-    with h5py.File(path, mode="r") as h5:
-        person = h5["tables"]["person"]
-        loaded = tool._read_checkpoint_dataframe(person)
-        columns = json.loads(str(person.attrs["columns_json"]))
-        complete_index = columns.index(COMPLETE_COLUMN)
-        missing_index = columns.index(MISSING_COLUMN)
-        complete = person["columns"][f"{complete_index:05d}"]
-        missing = person["columns"][f"{missing_index:05d}"]
-        return BooleanRoundTrip(
-            source=source,
-            source_before_write=before,
-            loaded=loaded,
-            stored_complete_values=np.asarray(complete["values"]),
-            stored_missing_values=np.asarray(missing["values"]),
-            stored_missing_mask=np.asarray(missing["null_mask"], dtype=np.bool_),
-            stored_missing_mask_dtype=np.asarray(missing["null_mask"]).dtype,
-        )
-
-
 def _round_trip_us_annual_static_aging(
     tmp_path: Path, nullable_case: str
 ) -> BooleanRoundTrip:
@@ -402,13 +416,13 @@ def _round_trip_spm_role_projection(
 ROUND_TRIP_ADAPTERS: dict[str, RoundTripAdapter] = {
     "frame_checkpoint": _round_trip_frame_checkpoint,
     "nullable_us_h5": _round_trip_nullable_us_h5,
+    "streamed_nullable_us_h5": _round_trip_streamed_nullable_us_h5,
     "uk_single_year_h5": _round_trip_uk_single_year,
     "axiom_entity_tables": _round_trip_axiom,
     "policyengine_us_single_year": _round_trip_policyengine_us,
     "us_annual_static_aging": _round_trip_us_annual_static_aging,
     "legacy_us_two_spine": _round_trip_legacy_us,
     "acs_local_lean_checkpoint": _round_trip_acs_lean,
-    "fiscal_target_frame_checkpoint": _round_trip_fiscal_checkpoint,
     "spm_role_derivation_projection": _round_trip_spm_role_projection,
 }
 

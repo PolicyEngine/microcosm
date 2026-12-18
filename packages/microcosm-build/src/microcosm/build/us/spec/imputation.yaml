@@ -195,7 +195,7 @@ chaining:
   splits: declared_only
   split_after:
   - family: early/asec_survey_to_acs/person/puf_tax_itemization
-    after_target: social_security_retirement
+    after_target: taxable_ira_distributions
     reason: Declared eight-target QRF memory boundary matching the constants-era ACS transfer maximum.
   - family: late/person/puf_tax_itemization__batch_1
     after_target: home_mortgage_interest
@@ -362,6 +362,8 @@ transfer_execution:
     __acs_transfer_retirement_income:
     - taxable_private_pension_income
     - tax_exempt_private_pension_income
+    - taxable_public_pension_income
+    - tax_exempt_public_pension_income
     - taxable_ira_distributions
     __acs_transfer_social_security_income:
     - social_security_retirement
@@ -409,6 +411,7 @@ transfer_execution:
   - first_home_mortgage_origination_year
   - second_home_mortgage_origination_year
   - weeks_unemployed
+  - years_since_us_entry
   structural_target_policies:
     is_pregnant:
       enabled: false
@@ -450,6 +453,15 @@ transfer_execution:
         tax_unit_role: tax_unit_role_input
         tax_unit_link: person_tax_unit_id
         mutable_rows: newly_imputed_expense_cells_only
+    immigration_clock_age_bound:
+      activation:
+        all_targets:
+        - years_since_us_entry
+      contract:
+        target: years_since_us_entry
+        age: age
+        rule: cap_at_floor_age_plus_one
+        mutable_rows: newly_imputed_clock_cells_only
     schedule_d_capital_gain_distributions:
       activation:
         derive_schedule_d: true
@@ -592,6 +604,17 @@ families:
       execution_scope: cps_source
       stage: prepare_multispine_source_inputs_for_clone
   - name: taxable_private_pension_income
+    entity: person
+    value_kind: amount
+    dtype: float
+    period: year
+    requires_concepts: []
+    producer_binding:
+      operator: derive_us_cps_carried_inputs
+      order_index: 0
+      execution_scope: cps_source
+      stage: prepare_multispine_source_inputs_for_clone
+  - name: taxable_public_pension_income
     entity: person
     value_kind: amount
     dtype: float
@@ -768,6 +791,17 @@ families:
       execution_scope: cps_source
       stage: prepare_multispine_source_inputs_for_clone
   - name: tax_exempt_private_pension_income
+    entity: person
+    value_kind: amount
+    dtype: float
+    period: year
+    requires_concepts: []
+    producer_binding:
+      operator: derive_us_cps_carried_inputs
+      order_index: 0
+      execution_scope: cps_source
+      stage: prepare_multispine_source_inputs_for_clone
+  - name: tax_exempt_public_pension_income
     entity: person
     value_kind: amount
     dtype: float
@@ -1463,6 +1497,13 @@ families:
     requires_concepts: []
     output_coverage_scope: puf_clone
   - name: taxable_private_pension_income
+    entity: person
+    value_kind: amount
+    dtype: float
+    period: year
+    requires_concepts: []
+    output_coverage_scope: puf_clone
+  - name: taxable_public_pension_income
     entity: person
     value_kind: amount
     dtype: float
@@ -2475,6 +2516,13 @@ families:
     period: year
     requires_concepts: []
     output_coverage_scope: whole_pool
+  - name: years_since_us_entry
+    entity: person
+    value_kind: amount
+    dtype: float
+    period: year
+    requires_concepts: []
+    output_coverage_scope: whole_pool
 - id: late/person/source_operator_medicare_take_up
   stage: late_producer_dag
   entities:
@@ -3134,6 +3182,16 @@ producer_graph:
       producing_stage: post_clone_input_surface
       required_scope: whole_pool
       tolerated_absence_receipts: []
+    - alternatives:
+      - - column: tenure_type
+          entity: household
+          value_kind: column_present
+      column: '@effective:housing_tenure_household'
+      entity: household
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:housing_tenure_household
     - alternatives:
       - - column: TYPEHUGQ
           entity: household
@@ -3815,6 +3873,16 @@ producer_graph:
       tolerated_absence_receipts:
       - optional_input:primary_puf_qrf:person_output_allocation_basis:taxable_private_pension_income
     - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: '@effective:person_output_allocation_basis:taxable_public_pension_income'
+      entity: person
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:person_output_allocation_basis:taxable_public_pension_income
+    - alternatives:
       - - column: traditional_ira_contributions_desired
           entity: person
           value_kind: finite_numeric
@@ -4050,6 +4118,16 @@ producer_graph:
       producing_stage: acs_pums_earnings_universe
       required_scope: acs_source
       tolerated_absence_receipts: []
+    - alternatives:
+      - - column: spm_unit_tenure_type
+          entity: spm_unit
+          value_kind: column_present
+      column: '@effective:housing_tenure_spm_unit'
+      entity: spm_unit
+      producing_stage: post_clone_input_surface
+      required_scope: whole_pool
+      tolerated_absence_receipts:
+      - optional_input:primary_puf_qrf:housing_tenure_spm_unit
     - alternatives:
       - - column: spm_unit_id
           entity: spm_unit
@@ -4435,13 +4513,15 @@ producer_graph:
             surface: execution_profile
             resolve_as: worker_execution
             template:
-              schema_version: 1
+              schema_version: 2
               semantic_identity:
                 resolver_op: primary_qrf_worker_semantic_identity
               semantic_identity_sha256:
                 resolver_op: primary_qrf_worker_semantic_identity_sha256
               audit_aliases:
                 resolver_op: primary_qrf_worker_audit_aliases
+              audit_thread_controls:
+                resolver_op: primary_qrf_worker_audit_thread_controls
         doctrines:
           require_complete_recipient_predictors: true
           absent_cells: preserve_nulls
@@ -5861,6 +5941,15 @@ producer_graph:
           entity: spm_unit
           value_kind: non_null
       column: '@effective:spm_unit_id'
+      entity: spm_unit
+      producing_stage: post_clone_input_surface
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: spm_unit_tenure_type
+          entity: spm_unit
+          value_kind: non_null
+      column: '@effective:spm_unit_tenure_type'
       entity: spm_unit
       producing_stage: post_clone_input_surface
       required_scope: asec_source
@@ -9911,6 +10000,11 @@ producer_graph:
       temporary: false
       validation_only: false
     - column: ssn_card_type
+      coverage_scope: asec_source
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: years_since_us_entry
       coverage_scope: asec_source
       entity: person
       temporary: false
@@ -15042,10 +15136,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -15446,6 +15546,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -16010,10 +16119,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -16405,6 +16520,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -16968,10 +17092,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -17417,6 +17547,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -17987,10 +18126,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -18427,6 +18572,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -19024,10 +19178,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -19482,6 +19642,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -20052,10 +20221,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -20510,6 +20685,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -21080,10 +21264,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -21511,6 +21701,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -22098,10 +22297,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -22502,6 +22707,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -23066,10 +23280,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -23461,6 +23681,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -24024,10 +24253,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -24464,6 +24699,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -25032,10 +25276,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -25441,6 +25691,24 @@ producer_graph:
       required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: years_since_us_entry
+          entity: person
+          value_kind: finite_numeric
+      column: years_since_us_entry
+      entity: person
+      producing_stage: source:with_us_immigration_inputs
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: spm_unit_id
           entity: spm_unit
           value_kind: finite_numeric
@@ -25574,6 +25842,7 @@ producer_graph:
             ordered_targets:
             - ssn_card_type
             - immigration_status_str
+            - years_since_us_entry
   - id: transfer:person/source_operator_medicare_take_up
     name: transfer:person/source_operator_medicare_take_up
     kind: late_transfer
@@ -26000,10 +26269,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -26395,6 +26670,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -26958,10 +27242,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -27362,6 +27652,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -27936,10 +28235,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -28358,6 +28663,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -28934,10 +29248,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -29320,6 +29640,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -29892,10 +30221,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -30287,6 +30622,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -30850,10 +31194,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -31236,6 +31586,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -31790,10 +32149,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -32167,6 +32532,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone
@@ -32757,10 +33131,16 @@ producer_graph:
       - - column: tax_exempt_private_pension_income
           entity: person
           value_kind: finite_numeric
+        - column: tax_exempt_public_pension_income
+          entity: person
+          value_kind: finite_numeric
         - column: taxable_ira_distributions
           entity: person
           value_kind: finite_numeric
         - column: taxable_private_pension_income
+          entity: person
+          value_kind: finite_numeric
+        - column: taxable_public_pension_income
           entity: person
           value_kind: finite_numeric
       column: '@effective:optional_retirement_income'
@@ -33134,6 +33514,15 @@ producer_graph:
           entity: person
           value_kind: finite_numeric
       column: taxable_private_pension_income
+      entity: person
+      producing_stage: primary_puf_qrf
+      required_scope: puf_clone
+      tolerated_absence_receipts: []
+    - alternatives:
+      - - column: taxable_public_pension_income
+          entity: person
+          value_kind: finite_numeric
+      column: taxable_public_pension_income
       entity: person
       producing_stage: primary_puf_qrf
       required_scope: puf_clone

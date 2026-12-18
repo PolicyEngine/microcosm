@@ -164,8 +164,10 @@ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
 # --seed <seed> (then --no-staging when staging was off). The cut keeps them,
 # drops --dense-default-dataset and adds the household count and the fence,
 # and the weight cap and per-target loss weights when they are set (each in
-# place of any the dense release set). Prints the cut's extra arguments, the
-# export-mass reference they name and the dense build's commit, one per line.
+# place of any the dense release set). It drops the export-mass reference the
+# dense release named by hand (--export-input-mass-reference-h5), a flag since
+# retired: the driver resolves the reference at --resolve (microcosm#2088).
+# Prints the cut's extra arguments and the dense build's commit, one per line.
 derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty, $4 = the per-target weights or empty
   "$PYTHON_BIN" -I - "$1" "$2" "$3" "$4" <<'EOF'
 import json
@@ -188,8 +190,8 @@ if start < len(rest) and rest[start] == "--no-staging":
 extras = rest[start:]
 if "--dense-default-dataset" not in extras:
     sys.exit(f"{path}: that release was not the dense arm (no --dense-default-dataset)")
-kept, mass_reference, skip = [], "", False
-for index, token in enumerate(extras):
+kept, skip = [], False
+for token in extras:
     if skip:
         skip = False
         continue
@@ -199,17 +201,12 @@ for index, token in enumerate(extras):
     if name in ("--dense-default-dataset", "--fence-ssi-adult-bands"):
         continue
     if (
-        name == "--l0-target-records"
+        name in ("--l0-target-records", "--export-input-mass-reference-h5")
         or (ratio and name == "--max-weight-ratio")
         or (weights and name == "--target-loss-multiplier")
     ):
         skip = "=" not in token
         continue
-    if name == "--export-input-mass-reference-h5":
-        if "=" in token:
-            mass_reference = token.split("=", 1)[1]
-        elif index + 1 < len(extras):
-            mass_reference = extras[index + 1]
     kept.append(token)
 kept += ["--l0-target-records", households, "--fence-ssi-adult-bands"]
 if ratio:
@@ -218,13 +215,12 @@ for entry in weights:
     kept += ["--target-loss-multiplier", entry]
 build_commit = str((config.get("source_identity") or {}).get("build_commit") or "")
 print(" ".join(kept))
-print(mass_reference)
 print(build_commit)
 EOF
 }
 DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO" "$TW_LIST") \
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
-{ IFS= read -r EXTRA; IFS= read -r MASS_REF; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
+{ IFS= read -r EXTRA; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
 
 mkdir -p "$NEW_ROOT" || die "cannot create $NEW_ROOT"
 OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
@@ -240,7 +236,9 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   printf 'BASE_FROM_RUN=%q\n' "$FROM_RUN"
   echo "DENSE_RELEASE_D122=0"
   printf 'RELEASE_EXTRA_ARGS=%q\n' "$EXTRA"
-  [ -z "$MASS_REF" ] || printf 'EXPORT_MASS_REF_H5=%q\n' "$MASS_REF"
+  # The dense run's settings may still name its reference by hand, which the
+  # driver refuses: it resolves the reference itself (microcosm#2088).
+  echo "EXPORT_MASS_REF_H5="
   echo "STOP_BEFORE_RELEASE=0"
   echo "ROUTE_A_DRY_RUN=1"
   echo "ROUTE_A_CERTIFY=1"

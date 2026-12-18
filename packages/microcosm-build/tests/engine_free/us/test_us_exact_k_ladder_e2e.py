@@ -391,9 +391,23 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         "facts_sha256": "a" * 64,
         "manifest_sha256": "b" * 64,
     }
+    # The exact-k fingerprint is the target names and values, not the full
+    # target-set hash (decision 1.1 · 1 as amended on 2026-11-17).
+    assert set(ladder_receipt["frozen_target_register"]) == {
+        "ledger_artifact",
+        "target_names_sha256",
+        "target_values_sha256",
+        "target_loss_basis",
+        "incumbent_diagnostics_sha256",
+        "incumbent_fit",
+    }
     assert (
-        ladder_receipt["frozen_target_register"]["target_surface_sha256"]
-        == target_surface["sha256"]
+        ladder_receipt["frozen_target_register"]["target_names_sha256"]
+        == target_surface["names_sha256"]
+    )
+    assert (
+        ladder_receipt["frozen_target_register"]["target_values_sha256"]
+        == target_surface["values_sha256"]
     )
     assert ladder_receipt["frozen_target_register"]["target_loss_basis"] == loss_basis
     assert (

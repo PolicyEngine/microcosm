@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -264,6 +265,46 @@ def test_sidecars_list_every_file_and_verify_themselves(tmp_path):
     assert str(run_dir) not in staged_manifest.read_text()
 
 
+def test_a_bundle_read_from_outputs_keeps_its_sidecars_in_its_run_dir(tmp_path):
+    """Every UK bundle writes and hands over its sidecars where it always has."""
+    bundle = _bundle(tmp_path)
+
+    assert bundle.sidecar_dir == bundle.run_dir
+    assert (bundle.run_dir / STAGED_MANIFEST_FILENAME).is_file()
+    assert (bundle.run_dir / SHA256SUMS_FILENAME).is_file()
+
+
+def test_sidecars_are_written_to_and_handed_over_from_their_own_folder(tmp_path):
+    """A bundle whose ``sidecar_dir`` is outside its run dir writes its two
+    sidecars there, creating the folder, and hands them over from there; the
+    run dir gains no file."""
+    run_dir = _write_run(tmp_path)
+    before = sorted(path.name for path in run_dir.iterdir())
+    sidecars = tmp_path / "elsewhere" / "staged" / RUN_ID
+    bundle = dataclasses.replace(
+        StagedDatasetBundle.from_manifest(
+            run_dir, run_id=RUN_ID, manifest_name=MANIFEST
+        ),
+        sidecar_dir=sidecars,
+    )
+
+    sums, staged_manifest = write_sidecars(bundle, repository=REPOSITORY)
+
+    assert (sums, staged_manifest) == (
+        sidecars / SHA256SUMS_FILENAME,
+        sidecars / STAGED_MANIFEST_FILENAME,
+    )
+    assert sorted(path.name for path in run_dir.iterdir()) == before
+    emitter = FakeEmitterClient(hub_api=FakeHub(tmp_path))
+    staged = _stage(bundle, emitter)
+    (request,) = emitter.bundle_requests
+    paths = {item.role: Path(item.local_path) for item in request.files}
+    assert paths["staged_manifest"] == staged_manifest
+    assert paths["checksums"] == sums
+    assert paths["build_manifest"] == run_dir / MANIFEST
+    assert staged.delivery["status"] == "uploaded"
+
+
 @pytest.mark.parametrize(
     ("key", "role"),
     [
@@ -287,9 +328,8 @@ def test_sidecars_list_every_file_and_verify_themselves(tmp_path):
             "orrery_upstream",
         ),
         # Only an upstream file named by a full SHA-256 is an Orrery input;
-        # the projection and the native evidence keep their key's role.
+        # the native evidence keeps its key's role.
         ("orrery/upstream-0123456789abcdef.json", "orrery_upstream_json"),
-        ("orrery/graph.orrery.json", "orrery_graph_orrery_json"),
         ("orrery/execution.evidence.json", "orrery_execution_evidence_json"),
         (
             "orrery/evidence-0e07dea6cca04063a47a8166793d9a0c-6f8356b6990586505573"
@@ -1058,17 +1098,23 @@ def test_an_emitter_that_stops_answering_ends_the_wait(tmp_path, capsys):
     assert "the collector had not accepted the submissions" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("attempts", [None, "1"], ids=["missing", "text"])
+@pytest.mark.parametrize(
+    ("earlier_attempts", "later_attempts"),
+    [(None, None), (None, 2), ("1", "1"), ("1", "2")],
+    ids=["missing", "missing-then-counted", "text", "text-changed"],
+)
 def test_a_receipt_without_a_usable_attempt_count_waits_the_whole_time(
-    tmp_path, attempts
+    tmp_path, earlier_attempts, later_attempts
 ):
     bundle = _bundle(tmp_path)
-    receipt = {
-        "status": "pending",
-        "error_code": "COLLECTOR_UNAVAILABLE",
-        "attempts": attempts,
-    }
-    emitter = FakeEmitterClient(hub_api=FakeHub(tmp_path), collector_receipts=[receipt])
+    receipt = {"status": "pending", "error_code": "COLLECTOR_UNAVAILABLE"}
+    emitter = FakeEmitterClient(
+        hub_api=FakeHub(tmp_path),
+        collector_receipts=[
+            {**receipt, "attempts": earlier_attempts},
+            {**receipt, "attempts": later_attempts},
+        ],
+    )
     clock = Clock()
 
     staging_dataset.stage_bundle(
@@ -1603,10 +1649,15 @@ def test_refresh_sha256sums_entry_redigests_one_listed_file(tmp_path):
             {**json.loads((run_dir / MANIFEST).read_text()), "staged_dataset": {}}
         )
     )
+    # Leave another file's checksum stale so re-digesting it changes the sums.
+    other_output = run_dir / "solve_diagnostics.csv"
+    other_output.write_bytes(b"a,b\n3,4\n")
+
     digest = refresh_sha256sums_entry(run_dir, MANIFEST)
     after = dict((name, sha) for sha, name in parse_sha256sums(sums.read_text()))
     assert digest == _sha((run_dir / MANIFEST).read_bytes()) == after[MANIFEST]
     assert after[MANIFEST] != before[MANIFEST]
+    assert after[other_output.name] == before[other_output.name]
     assert {k: v for k, v in after.items() if k != MANIFEST} == {
         k: v for k, v in before.items() if k != MANIFEST
     }
@@ -1633,6 +1684,13 @@ def test_delivery_covers_bundle_only_for_a_landed_record_of_these_outputs(tmp_pa
         {**landed, "status": "already_staged"}, bundle, repository=REPOSITORY
     )
     assert not delivery_covers_bundle(landed, bundle, repository="other/repo")
+    changed_files = {
+        **landed["files"],
+        DATASET: {**landed["files"][DATASET], "sha256": _sha(b"different bytes")},
+    }
+    assert not delivery_covers_bundle(
+        {**landed, "files": changed_files}, bundle, repository=REPOSITORY
+    )
     for error_code in ("UPLOAD_FAILED", "UPLOAD_PENDING", "EMITTER_UNAVAILABLE"):
         assert not delivery_covers_bundle(
             {**landed, "status": "failed", "revision": None, "error_code": error_code},

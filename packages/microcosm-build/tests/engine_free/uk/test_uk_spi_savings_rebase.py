@@ -1,8 +1,10 @@
 """The SPI donors' savings rebase (microcosm#1418 savings follow-up).
 
-The 2022-23 tape's interest and other income move to HMRC's published
-2023-24 Table 3.7 amounts band by band, then on the OBR's savings income
-growth to the frame's year, in place of each column's engine index.
+The tape's interest and other income move to HMRC's published 2023-24
+Table 3.7 amounts band by band, then on the OBR's savings income growth to
+the frame's year, in place of each column's engine index. The 2023-24 tape is
+the table's own year (microcosm#1879), so no income moves in year before its
+banding; the tests below move a tape from an earlier year by explicit factors.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -22,6 +25,9 @@ from microcosm.build.uk_runtime.spi_income import (
     rebase_spi_donor_savings,
     spi_savings_rebase_published,
 )
+
+#: The tape's year, as the parameter instants the uprating reads start.
+TAPE_YEAR = str(spi_income.SPI_DONOR_INCOME_YEAR)
 
 PUBLISHED = {
     "savings_interest_income": {12_570: 1_500.0, 50_000: 2_000.0, 1_000_000: 3_000.0},
@@ -78,7 +84,8 @@ def test_the_rebased_tape_reproduces_the_published_bands() -> None:
     # Other columns, and the tape passed in, are left as they were.
     pd.testing.assert_series_equal(rebased["dividend_income"], donor["dividend_income"])
     assert donor.loc[0, "savings_interest_income"] == 100.0
-    assert receipt["from_period"] == 2022 and receipt["to_period"] == 2023
+    # The 2023-24 tape is the table's own year (microcosm#1879).
+    assert (receipt["from_period"], receipt["to_period"]) == (2023, 2023)
     # The receipt carries factors, never a count of tape records.
     assert set(receipt["columns"]["other_investment_income"]) == {
         "concept",
@@ -154,7 +161,7 @@ def test_the_savings_columns_grow_on_the_obr_path_from_2023_24(monkeypatch) -> N
     }
 
     def parameters(period):
-        return SimpleNamespace(index=100.0 if period.startswith("2022") else 120.0)
+        return SimpleNamespace(index=100.0 if period.startswith(TAPE_YEAR) else 120.0)
 
     system = SimpleNamespace(variables=variables, parameters=parameters)
     monkeypatch.setitem(
@@ -179,10 +186,14 @@ def test_the_savings_columns_grow_on_the_obr_path_from_2023_24(monkeypatch) -> N
         )
     # Every other indexed column keeps its engine index from the tape's year.
     assert factors["dividend_income"] == pytest.approx(1.2)
-    # Before 2023-24 there is nothing to rebase to: the source year is the
-    # identity, and the path refuses to run backwards.
-    unchanged, _ = spi_income._spi_income_uprating_factors.__wrapped__(2022)
+    # At the tape's own year, 2023-24 (microcosm#1879), every factor is the
+    # identity; before it the factors refuse, and the OBR path refuses to run
+    # backwards.
+    unchanged, _ = spi_income._spi_income_uprating_factors.__wrapped__(2023)
     assert unchanged["other_investment_income"] == pytest.approx(1.0)
+    assert unchanged["dividend_income"] == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="before its source year"):
+        spi_income._spi_income_uprating_factors.__wrapped__(2022)
     with pytest.raises(ValueError, match="runs forward only"):
         uk_obr_savings_income_level(2024, 2023)
 
@@ -291,7 +302,7 @@ INTEREST_ONLY = {"savings_interest_income": {12_570: 100.0, 50_000: 400.0}}
 
 
 def _edge_donor() -> pd.DataFrame:
-    # A just below the £50,000 edge in 2022-23, B well above it.
+    # A just below the £50,000 edge on the tape, B well above it.
     return pd.DataFrame(
         {
             "total_income": [49_950.0, 60_000.0],
@@ -303,11 +314,12 @@ def _edge_donor() -> pd.DataFrame:
 
 
 def test_the_tape_is_banded_on_its_income_moved_to_2023_24() -> None:
-    # Banded on its 2022-23 income, A sits in the £12,570 band. Moved to
-    # 2023-24 (dividends x1.1), it crosses the £50,000 edge, the band the
-    # consumers will find it in after uprating, so its migration is counted
-    # once (microcosm#1428 review, finding 6). The £12,570 band then carries
-    # no tape, so the factor over all bands is the £50,000 band's 400 over 200.
+    # Banded on its income on the tape, A sits in the £12,570 band. Moved to
+    # 2023-24 from an earlier tape year (dividends x1.1), it crosses the
+    # £50,000 edge, the band the consumers will find it in after uprating, so
+    # its migration is counted once (microcosm#1428 review, finding 6). The
+    # £12,570 band then carries no tape, so the factor over all bands is the
+    # £50,000 band's 400 over 200.
     held, held_receipt = rebase_spi_donor_savings(_edge_donor(), INTEREST_ONLY)
     assert held["savings_interest_income"].tolist() == pytest.approx([1.0, 4.0])
     moved, receipt = rebase_spi_donor_savings(
@@ -351,8 +363,8 @@ def test_savings_move_by_their_factor_over_all_bands_for_the_banding() -> None:
 
 
 def test_a_saver_who_becomes_a_taxpayer_counts_once() -> None:
-    # C pays no tax in 2022-23 and crosses the Personal Allowance by 2023-24;
-    # D is a taxpayer throughout. Both are 2023-24 taxpayers in the £12,570
+    # C pays no tax in the tape's year and crosses the Personal Allowance by
+    # 2023-24; D is a taxpayer throughout. Both are 2023-24 taxpayers in the £12,570
     # band, so their 2,000 meets its 4,000 at a factor of 2. Counting only D
     # (factor 4) and giving C the all-bands factor would count C twice
     # (microcosm#1428 review, finding 10).
@@ -416,7 +428,9 @@ def test_a_band_too_thin_to_gross_takes_the_all_bands_factor() -> None:
     )
 
 
-def test_a_skipped_column_keeps_its_engine_index_from_2022_23(monkeypatch) -> None:
+def test_a_skipped_column_keeps_its_engine_index_from_the_tapes_year(
+    monkeypatch,
+) -> None:
     variables = {
         name: SimpleNamespace(uprating="index")
         for name in spi_income.SPI_INCOME_UPRATING_VARIABLES.values()
@@ -424,7 +438,7 @@ def test_a_skipped_column_keeps_its_engine_index_from_2022_23(monkeypatch) -> No
     }
 
     def parameters(period):
-        return SimpleNamespace(index=100.0 if period.startswith("2022") else 120.0)
+        return SimpleNamespace(index=100.0 if period.startswith(TAPE_YEAR) else 120.0)
 
     monkeypatch.setitem(
         sys.modules,
@@ -438,8 +452,8 @@ def test_a_skipped_column_keeps_its_engine_index_from_2022_23(monkeypatch) -> No
     factors, receipt = spi_income._spi_income_uprating_factors.__wrapped__(
         2024, rebased_columns=frozenset({"other_investment_income"})
     )
-    # Interest the rebase left as it was grows on its engine index from
-    # 2022-23, not on the OBR's path from 2023-24 (microcosm#1428 review).
+    # Interest the rebase left as it was grows on its engine index from the
+    # tape's year, not on the OBR's path from 2023-24 (microcosm#1428 review).
     assert receipt["columns"]["savings_interest_income"]["basis"] == "model_index"
     assert factors["savings_interest_income"] == pytest.approx(1.2)
     assert receipt["columns"]["other_investment_income"]["basis"] == (
@@ -541,3 +555,66 @@ def test_both_passes_count_the_same_taxpayers() -> None:
         "12570": pytest.approx(5.0),
         "50000": pytest.approx(1_000.0 / 300.0),
     }
+
+
+def test_each_clone_s_copies_are_anchored_to_the_tape_on_their_own() -> None:
+    """On a frame of geographic clones the gift leaves are scaled within each
+    clone, at the clone count times the stage's weights, so every clone
+    carries the tape's total as a one-clone frame does, and clone 0's values
+    are that frame's whatever the other clones drew (microcosm#1815)."""
+
+    def tables(clones: int, later: float):
+        ids = np.arange(1, 4 * clones + 1)
+        clone = np.repeat(np.arange(clones), 4)
+        gifts = np.tile([100.0, 300.0, 50.0, 70.0], clones)
+        gifts[clone > 0] *= later
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids * 10,
+                "gift_aid": gifts,
+                "charitable_investment_gifts": np.tile([0.0, 400.0, 0.0, 9.0], clones),
+            }
+        )
+        household = pd.DataFrame(
+            {
+                "household_id": ids * 10,
+                "household_weight": np.tile([2.0, 3.0, 5.0, 7.0], clones) / clones,
+                "household_clone_index": clone,
+            }
+        )
+        drawn = pd.Series(np.tile([True, True, False, False], clones))
+        return person, household, drawn
+
+    donor = pd.DataFrame(
+        {
+            "FACT": [10.0, 20.0],
+            "gift_aid": [100.0, 100.0],
+            "charitable_investment_gifts": [0.0, 30.0],
+        }
+    )
+    person, household, drawn = tables(1, 1.0)
+    alone, alone_receipt = spi_income._anchor_spi_gifts_to_tape(
+        person, household, donor, spi_people=drawn
+    )
+    for clones in (2, 4):
+        for later in (1.0, 3.0):
+            person, household, drawn = tables(clones, later)
+            anchored, receipt = spi_income._anchor_spi_gifts_to_tape(
+                person, household, donor, spi_people=drawn
+            )
+            # Clone 0 is the one-clone frame, bit for bit at a power of two.
+            for column in ("gift_aid", "charitable_investment_gifts"):
+                assert (
+                    anchored[column].to_numpy()[:4].tobytes()
+                    == alone[column].to_numpy().tobytes()
+                )
+            assert receipt["factors"] == alone_receipt["factors"]
+            # Every clone carries the tape's total at one-clone weights.
+            weights = household["household_weight"].to_numpy() * clones
+            clone = household["household_clone_index"].to_numpy()
+            for index in range(clones):
+                rows = (clone == index) & drawn.to_numpy()
+                assert (
+                    weights[rows] * anchored["gift_aid"].to_numpy()[rows]
+                ).sum() == (pytest.approx(3_000.0))

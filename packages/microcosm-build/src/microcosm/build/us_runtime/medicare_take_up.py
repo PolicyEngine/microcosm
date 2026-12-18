@@ -33,7 +33,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -87,8 +91,6 @@ _EXPECTED_PARAMETERS = {
     "enrolled_code": _ENROLLED_CODE,
     "output": _OUTPUT,
 }
-_WEIGHTED_ENROLLED_SHARE_BAND = (0.15, 0.24)
-_CHANNEL_ENROLLED_SHARE_BAND = (0.15, 0.24)
 
 
 def us_medicare_take_up_stage_spec() -> SourceStageSpec:
@@ -167,7 +169,7 @@ def derive_us_medicare_take_up_from_manifest(
             "US Medicare take-up derivation drifted from the archived method: "
             f"expected {_EXPECTED_PARAMETERS}, got {parameters}."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = _source_codes(result, _SOURCE) == _ENROLLED_CODE
     return result
 
@@ -186,6 +188,7 @@ def _surface_matches_source(frame: Frame) -> bool:
     return bool(np.array_equal(observed, expected))
 
 
+@fragmentation_warnings_silenced()
 def with_us_medicare_take_up_input(
     frame: Frame,
     *,
@@ -200,7 +203,7 @@ def with_us_medicare_take_up_input(
         return frame
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_medicare_take_up_stage_spec(),
@@ -216,19 +219,17 @@ def with_us_medicare_take_up_input(
             "US Medicare take-up stage output does not cover every person."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][_OUTPUT] = aligned[_OUTPUT].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person", **{_OUTPUT: aligned[_OUTPUT].to_numpy(dtype=bool)}
     )
 
 
-def us_medicare_take_up_summary(frame: Frame) -> dict[str, object]:
+def us_medicare_take_up_summary(
+    frame: Frame,
+    *,
+    channel_enrolled_share_band: tuple[float, float],
+    weighted_enrolled_share_band: tuple[float, float],
+) -> dict[str, object]:
     """Return weighted signal and exact source-reconciliation diagnostics."""
 
     person = frame.table("person")
@@ -239,7 +240,7 @@ def us_medicare_take_up_summary(frame: Frame) -> dict[str, object]:
         "weighted_enrolled_share": (
             float(weights[values].sum()) / total_weight if total_weight > 0 else 0.0
         ),
-        "weighted_enrolled_share_band": list(_WEIGHTED_ENROLLED_SHARE_BAND),
+        "weighted_enrolled_share_band": list(weighted_enrolled_share_band),
         "positive_count": int(np.count_nonzero(values)),
         "unique_count": int(person[_OUTPUT].dropna().nunique()),
         "missing_count": int(person[_OUTPUT].isna().sum()),
@@ -266,12 +267,17 @@ def us_medicare_take_up_summary(frame: Frame) -> dict[str, object]:
             )
         summary["channel_weighted_enrolled_shares"] = channel_shares
         summary["channel_weighted_enrolled_share_band"] = list(
-            _CHANNEL_ENROLLED_SHARE_BAND
+            channel_enrolled_share_band
         )
     return summary
 
 
-def us_medicare_take_up_signal_gate(frame: Frame) -> GateResult:
+def us_medicare_take_up_signal_gate(
+    frame: Frame,
+    *,
+    channel_enrolled_share_band: tuple[float, float],
+    weighted_enrolled_share_band: tuple[float, float],
+) -> GateResult:
     """Require measured, nonconstant, source-consistent Medicare enrollment."""
 
     person = frame.table("person")
@@ -283,7 +289,11 @@ def us_medicare_take_up_signal_gate(frame: Frame) -> GateResult:
             details={},
         )
     try:
-        summary = us_medicare_take_up_summary(frame)
+        summary = us_medicare_take_up_summary(
+            frame,
+            channel_enrolled_share_band=channel_enrolled_share_band,
+            weighted_enrolled_share_band=weighted_enrolled_share_band,
+        )
     except SourceRuntimeError as exc:
         return GateResult(
             name="medicare_take_up_input_signal",
@@ -297,7 +307,7 @@ def us_medicare_take_up_signal_gate(frame: Frame) -> GateResult:
     if int(summary["unique_count"]) < 2:
         failures.append(f"{_OUTPUT}: constant")
     share = float(summary["weighted_enrolled_share"])
-    low, high = _WEIGHTED_ENROLLED_SHARE_BAND
+    low, high = weighted_enrolled_share_band
     if not low <= share <= high:
         failures.append(
             f"{_OUTPUT}: weighted enrolled share {share:.6f} outside "
@@ -307,7 +317,7 @@ def us_medicare_take_up_signal_gate(frame: Frame) -> GateResult:
     if mismatches:
         failures.append(f"{_OUTPUT}: {mismatches} MCARE reconciliation mismatch(es)")
     channel_shares = summary.get("channel_weighted_enrolled_shares", {})
-    channel_low, channel_high = _CHANNEL_ENROLLED_SHARE_BAND
+    channel_low, channel_high = channel_enrolled_share_band
     for channel, channel_share in dict(channel_shares).items():
         if not channel_low <= float(channel_share) <= channel_high:
             failures.append(

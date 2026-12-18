@@ -34,6 +34,10 @@ from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtype
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
 )
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+    bound_transferred_us_entry_clock,
+)
 from microcosm.build.us_runtime.puf_support import (
     PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
@@ -46,7 +50,13 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.fit import DEFAULT_ZERO_ATOL, QRFChainState
 from microcosm.fit.qrf import detect_regime
-from microcosm.frame import EntitySchema, Frame, Weights
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 QRF: Any | None = None
 
@@ -98,9 +108,10 @@ ASEC_PUF_DONOR_SPINE = "asec_puf"
 # ``None`` remains the deliberate whole-donor escape hatch.
 ACS_DONOR_CHANNEL_AUTO = "auto"
 
-# QRF retains one gated forest set per target in a fitted family. Bounding the
-# chain length keeps production transfer below the launch worker's memory
-# budget while continuing to use microcosm-fit's canonical chained QRF API.
+# Families wider than this are split into batches of chained targets. Each
+# target is fitted, drawn and freed before the next, so the bound no longer
+# sets how many forests are in memory; it still decides which targets are
+# chained together, and so the draws, which is why it stays fixed.
 DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT = 8
 
 # Required ACS predictor columns. State is broadcast from the household table
@@ -164,6 +175,10 @@ _DISCRETE_NUMERIC_TARGETS = frozenset(
         "first_home_mortgage_origination_year",
         "second_home_mortgage_origination_year",
         "weeks_unemployed",
+        # Whole years since entry (microcosm#776): every engine consumer
+        # compares it with a whole number of years, so a transferred value
+        # must stay on the donors' integer support.
+        "years_since_us_entry",
     }
 )
 
@@ -270,6 +285,8 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
     _RETIREMENT_FEATURE: (
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
     ),
     _INVESTMENT_FEATURE: (
@@ -306,6 +323,11 @@ _TENURE_CODES: Mapping[str, float] = {
 #: can never be mistaken for, or written as, a frame column.
 _EXTENSION_FEATURE_PREFIX = "__acs_transfer_"
 
+_AVAILABILITY_PATTERN_DTYPE = np.uint64
+_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS = np.iinfo(
+    _AVAILABILITY_PATTERN_DTYPE
+).bits
+
 
 @dataclass(frozen=True)
 class AcsPersonPredictorExtension:
@@ -318,7 +340,8 @@ class AcsPersonPredictorExtension:
     the row's feature missing, as for the shared combined analogs); on the
     recipient it is the ``recipient_source`` column. With ``replaces=None``
     the feature follows the shared optional predictors; otherwise it stands
-    in, at the same position, for that shared combined predictor.
+    in, at the same position, for that shared combined predictor. Each family
+    can have up to 64 optional predictors, including the shared ones.
     """
 
     feature: str
@@ -440,6 +463,7 @@ def acs_transfer_execution_contract_identity(
         requested_targets & {_SCHEDULE_D_CGD_SOURCE, _SCHEDULE_D_CGD_EXCLUSIVE_WITH}
     )
     adult_care_enabled = _ADULT_CARE_EXPENSE in requested_targets
+    entry_clock_enabled = _ENTRY_CLOCK_TARGET in requested_targets
     passive_enabled = _PASSIVE_PARTNERSHIP_S_CORP in requested_targets
     payload: dict[str, object] = {
         "schema_version": 2,
@@ -494,6 +518,13 @@ def acs_transfer_execution_contract_identity(
                 "tax_unit_role": _ADULT_CARE_ROLE,
                 "tax_unit_link": _ADULT_CARE_UNIT,
                 "mutable_rows": "newly_imputed_expense_cells_only",
+            },
+            "immigration_clock_age_bound": {
+                "enabled": entry_clock_enabled,
+                "target": _ENTRY_CLOCK_TARGET,
+                "age": _ENTRY_CLOCK_AGE,
+                "rule": "cap_at_floor_age_plus_one",
+                "mutable_rows": "newly_imputed_clock_cells_only",
             },
             "passive_partnership_s_corp": {
                 "enabled": passive_enabled,
@@ -606,6 +637,7 @@ _DECLARED_ACS_TRANSFER_TARGET_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = 
             "over_the_counter_health_expenses",
             "stock_assets",
             "tax_exempt_private_pension_income",
+            "tax_exempt_public_pension_income",
             "unemployment_compensation",
             "veterans_benefits",
         ),
@@ -883,6 +915,11 @@ _PASSIVE_PARTNERSHIP_S_CORP = "passive_partnership_s_corp_income"
 _LINE_32_COMPONENTS = ("partnership_income", "s_corp_income")
 _ADULT_CARE_ROLE = "tax_unit_role_input"
 _ADULT_CARE_UNIT = "person_tax_unit_id"
+# A transferred entry clock is drawn from donors near the recipient's age, not
+# at it, so the post-transfer step below caps it at the recipient's floor(age)
+# + 1 (see :func:`bound_transferred_us_entry_clock`).
+_ENTRY_CLOCK_TARGET = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
+_ENTRY_CLOCK_AGE = "age"
 # microcosm#1387: the raw ACS self-employment column, and the one line-32 leaf
 # it already contains. ACS SEMP includes own-partnership income (2024 ACS
 # Subject Definitions p. 94) and excludes incorporated-business profit, whose
@@ -1751,6 +1788,7 @@ def _finalize_pregnancy_structural_receipt(
     }
 
 
+@fragmentation_warnings_silenced()
 def transfer_acs_inputs(
     recipient: Frame,
     donor: Frame,
@@ -1777,9 +1815,14 @@ def transfer_acs_inputs(
     observes. Existing non-null target cells remain unchanged.
 
     Families wider than ``max_targets_per_fit`` are deterministically split
-    into bounded chained-QRF batches so fitted forests cannot grow linearly
-    across the full model-input inventory. Joint categorical codecs remain in
-    one batch even when their two exported columns cross the nominal limit.
+    into bounded chained-QRF batches. Joint categorical codecs remain in one
+    batch even when their two exported columns cross the nominal limit.
+
+    Every availability-pattern QRF fits and draws one target at a time
+    through the chain API, and frees each target's forests and sign
+    classifier before fitting the next, so one target's forests are in
+    memory at once. The draws equal fitting every target and then
+    predicting.
 
     ``donor_channel="auto"`` is the safe default: it selects the
     ``puf_tax_detail`` clone role when support-role metadata exists and
@@ -1788,11 +1831,11 @@ def transfer_acs_inputs(
     donor row. The resolved role, patterns, seeds, row counts, and weight kind
     are recorded outside the returned frame.
 
-    When ``target_bank`` is provided, every availability-pattern QRF uses the
-    target-at-a-time chain API. Raw draws and advanced RNG states are banked
-    after each ordered model target, so a retry can continue without changing
-    the monolithic chained-QRF result. The ordinary in-memory fit remains the
-    default for library callers that do not request durable banking.
+    When ``target_bank`` is provided, raw draws and advanced RNG states are
+    banked after each ordered model target, so a retry can continue without
+    changing the monolithic chained-QRF result. Without one, each pattern's
+    chain runs in memory, which is the default for library callers that do
+    not request durable banking.
 
     ``regime_evidence_targets`` is an explicit ``(entity, target)`` audit
     selection. Only those targets incur donor-regime detection, fitted-result
@@ -2002,7 +2045,8 @@ def transfer_acs_inputs(
         fit_donor, resolved_channel = resolve_acs_donor_channel(donor, donor_channel)
     assert fit_donor is not None
     output_tables = {
-        entity: recipient.table(entity).copy() for entity in recipient.entities
+        entity: copy_for_pandas_writes(recipient.table(entity))
+        for entity in recipient.entities
     }
     provenance = list(structural_records)
     fit_records: list[FitWeightRecord] = []
@@ -2175,19 +2219,7 @@ def transfer_acs_inputs(
         ),
     )
 
-    tables: dict[str, pd.DataFrame] = dict(output_tables)
-    tables.update({name: recipient.link(name) for name in recipient.links})
-    frame = Frame(
-        tables,
-        recipient.schema,
-        {
-            entity: recipient.weights_for(entity)
-            for entity in recipient.weighted_entities
-        },
-        recipient.strata,
-        mass_log=recipient.mass_log,
-        metadata=recipient.metadata,
-    )
+    frame = recipient.replace_tables(**output_tables)
     frame = canonicalize_frame_string_dtypes(
         frame,
         boundary="ACS transfer result",
@@ -2221,6 +2253,9 @@ def _apply_post_transfer_structure(
       capital-gain parents at the packaged share with route exclusivity.
     - The adult-care expense surface is reconciled to the statute structure
       (qualifying carriers only, at most one per tax unit).
+    - A transferred ``years_since_us_entry`` is capped at the recipient's
+      ``floor(age) + 1``, so no recipient has been in the US longer than it
+      has been alive (microcosm#776).
     - On the ACS local lane only, partnership_income draws that the row's or
       its tax unit's SEMP already accounts for are kept at zero (see
       :func:`keep_semp_covered_partnership_income`, microcosm#1387).
@@ -2237,6 +2272,23 @@ def _apply_post_transfer_structure(
 
     post_transfer_contract = execution_contract["post_transfer_structure"]
     assert isinstance(post_transfer_contract, Mapping)
+    entry_clock_contract = post_transfer_contract["immigration_clock_age_bound"]
+    assert isinstance(entry_clock_contract, Mapping)
+    entry_clock_mask = imputed_masks.get(("person", _ENTRY_CLOCK_TARGET))
+    if (
+        entry_clock_contract["enabled"] is True
+        and entry_clock_mask is not None
+        and entry_clock_mask.any()
+    ):
+        clock, counts = bound_transferred_us_entry_clock(
+            person, mutable_rows=entry_clock_mask
+        )
+        person[_ENTRY_CLOCK_TARGET] = clock
+        for index, item in enumerate(provenance):
+            if item.column == _ENTRY_CLOCK_TARGET and item.entity == "person":
+                provenance[index] = replace(item, reconciliation=counts)
+                break
+
     schedule_d_contract = post_transfer_contract[
         "schedule_d_capital_gain_distributions"
     ]
@@ -2718,38 +2770,6 @@ def _model_target_regimes(
     )
 
 
-def _verify_fitted_target_regimes(
-    fitted: object,
-    *,
-    expected: tuple[tuple[str, str], ...],
-    entity: str,
-    family: str,
-    pattern: str,
-) -> None:
-    """Verify a fitted QRF's reported regimes when its API exposes them."""
-
-    if not expected:
-        return
-    regimes = getattr(fitted, "regimes", None)
-    if not callable(regimes):
-        # Lightweight test doubles need only implement the fit/predict surface.
-        return
-    reported = regimes()
-    if not isinstance(reported, Mapping):
-        raise TypeError(
-            f"ACS transfer {entity!r}/{family!r}/{pattern!r} QRF regimes "
-            "must be a mapping."
-        )
-    expected_targets = tuple(target for target, _regime in expected)
-    actual = tuple((target, reported.get(target)) for target in expected_targets)
-    if any(target not in reported for target in expected_targets) or actual != expected:
-        raise RuntimeError(
-            f"ACS transfer {entity!r}/{family!r}/{pattern!r} QRF reported "
-            f"regimes {actual!r}, expected exact donor-support regimes "
-            f"{expected!r}."
-        )
-
-
 def _verify_chain_target_regime(
     result: object,
     *,
@@ -2763,7 +2783,7 @@ def _verify_chain_target_regime(
 
     reported = getattr(result, "regime", None)
     if reported is None:
-        # Lightweight bank-path test doubles may omit QRF diagnostics.
+        # Lightweight test doubles may omit QRF diagnostics.
         return
     if reported != expected:
         raise RuntimeError(
@@ -2771,6 +2791,72 @@ def _verify_chain_target_regime(
             f"{model_target!r} reported regime {reported!r}, expected exact "
             f"donor-support regime {expected!r}."
         )
+
+
+def _require_chain_api(model: object) -> None:
+    """Refuse a QRF without the one-target-at-a-time chain methods."""
+
+    if not hasattr(model, "start_chain") or not hasattr(model, "fit_draw_next"):
+        raise TypeError(
+            "ACS transfer requires a QRF with start_chain and fit_draw_next support."
+        )
+
+
+def _fit_draw_pattern_target(
+    model: Any,
+    model_frame: Frame,
+    recipient_pattern: pd.DataFrame,
+    raw_priors: pd.DataFrame,
+    *,
+    state: QRFChainState,
+    weight_kind: str,
+    model_target: str,
+    expected_regime: str | None,
+    entity: str,
+    family: str,
+    pattern: str,
+) -> tuple[np.ndarray, QRFChainState]:
+    """Fit and draw one availability pattern's next chained model target.
+
+    Returns the raw draw (one value per ``recipient_pattern`` row) and the
+    advanced chain state. The step result, which holds the target's forests
+    and sign classifier, is dropped on return, so they are freed before the
+    caller fits the next target.
+    """
+
+    result = model.fit_draw_next(
+        model_frame,
+        recipient_pattern,
+        raw_priors,
+        state=state,
+        weights=weight_kind,
+    )
+    if result.target != model_target:
+        raise AssertionError(
+            f"ACS transfer chain returned {result.target!r}, expected {model_target!r}."
+        )
+    if result.weight_kind != weight_kind:
+        raise RuntimeError(
+            f"ACS transfer {entity!r}/{family!r}/{pattern!r} "
+            f"resolved weight kind {result.weight_kind!r}, expected "
+            f"{weight_kind!r}."
+        )
+    if expected_regime is not None:
+        _verify_chain_target_regime(
+            result,
+            expected=expected_regime,
+            entity=entity,
+            family=family,
+            pattern=pattern,
+            model_target=model_target,
+        )
+    _validate_prediction_values(
+        pd.DataFrame({model_target: result.raw_draw}, index=recipient_pattern.index),
+        entity=entity,
+        family=family,
+        pattern=pattern,
+    )
+    return result.raw_draw, result.state
 
 
 def _fit_family_patterns(
@@ -2844,7 +2930,7 @@ def _fit_family_patterns(
     family_seed = _family_seed(seed, entity=entity, family=family)
 
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -2886,41 +2972,48 @@ def _fit_family_patterns(
             if evidence_model_targets
             else ()
         )
-        fitted = model.fit(
+        # One target at a time: each is fitted, drawn and freed before the
+        # next is fitted, so one target's forests are in memory at once. The
+        # draws equal fitting every target and then predicting (the chain API
+        # keeps the fit and draw random streams apart).
+        _require_chain_api(model)
+        state = model.start_chain(
             model_frame,
             list(predictors),
             list(model_targets),
             weights=resolved_kind,
         )
-        if fitted.weight_kind != resolved_kind:
+        if state.weight_kind != resolved_kind:
             raise RuntimeError(
                 f"ACS transfer {entity!r}/{family!r}/{pattern_name!r} resolved "
-                f"weight kind {fitted.weight_kind!r}, expected the donor "
+                f"weight kind {state.weight_kind!r}, expected the donor "
                 f"Frame's {resolved_kind!r}."
-            )
-        if target_regimes:
-            _verify_fitted_target_regimes(
-                fitted,
-                expected=target_regimes,
-                entity=entity,
-                family=family,
-                pattern=pattern_name,
             )
 
         recipient_pattern = _encoded_predictor_frame(
             surface.recipient.iloc[recipient_positions],
             predictors=predictors,
         )
-        drawn = fitted.predict(recipient_pattern)
-        _validate_prediction_values(
-            drawn,
-            entity=entity,
-            family=family,
-            pattern=pattern_name,
-        )
+        expected_regimes = dict(target_regimes)
+        raw_draws = pd.DataFrame(index=recipient_pattern.index)
+        for model_target in model_targets:
+            draw, state = _fit_draw_pattern_target(
+                model,
+                model_frame,
+                recipient_pattern,
+                raw_draws,
+                state=state,
+                weight_kind=resolved_kind,
+                model_target=model_target,
+                expected_regime=expected_regimes.get(model_target),
+                entity=entity,
+                family=family,
+                pattern=pattern_name,
+            )
+            raw_draws[model_target] = draw
         for target in targets:
             model_target = target_encodings[target].model_target
-            predictions[target][recipient_positions] = drawn[model_target].to_numpy(
+            predictions[target][recipient_positions] = raw_draws[model_target].to_numpy(
                 dtype=np.float64
             )
 
@@ -2929,7 +3022,7 @@ def _fit_family_patterns(
             observed_optional_predictors=observed_optional,
             predictors=predictors,
             seed=pattern_seed,
-            weight_kind=fitted.weight_kind,
+            weight_kind=state.weight_kind,
             donor_rows=donor_rows,
             recipient_rows=len(recipient_positions),
             target_regimes=target_regimes,
@@ -2938,7 +3031,7 @@ def _fit_family_patterns(
         fit_records.append(
             FitWeightRecord(
                 f"acs_transfer:{entity}:{family}:{pattern_name}",
-                fitted.weight_kind,
+                state.weight_kind,
             )
         )
 
@@ -3045,7 +3138,7 @@ def _fit_family_patterns_banked(
     pattern_records: list[AcsTransferPattern] = []
     fit_records: list[FitWeightRecord] = []
     for position, (observed_optional, recipient_positions) in enumerate(
-        _availability_patterns(surface, eligible=eligible)
+        _availability_patterns(surface, eligible=eligible, family=family)
     ):
         predictors = (*surface.required, *observed_optional)
         donor_mask = (
@@ -3086,11 +3179,7 @@ def _fit_family_patterns_banked(
             if evidence_model_targets
             else ()
         )
-        if not hasattr(model, "start_chain") or not hasattr(model, "fit_draw_next"):
-            raise TypeError(
-                "Banked ACS transfer requires a QRF with start_chain and "
-                "fit_draw_next support."
-            )
+        _require_chain_api(model)
         state = model.start_chain(
             model_frame,
             list(predictors),
@@ -3171,52 +3260,25 @@ def _fit_family_patterns_banked(
                     surface.recipient.iloc[context.recipient_positions],
                     predictors=pattern.predictors,
                 )
-                result = _qrf()(
-                    n_estimators=n_estimators,
-                    seed=pattern.seed,
-                ).fit_draw_next(
+                pattern_draw, state_after = _fit_draw_pattern_target(
+                    _qrf()(n_estimators=n_estimators, seed=pattern.seed),
                     model_frame,
                     recipient_pattern,
                     raw_priors[pattern.name],
                     state=state_before,
-                    weights=pattern.weight_kind,
-                )
-                if result.target != model_target:
-                    raise AssertionError(
-                        f"ACS transfer chain returned {result.target!r}, "
-                        f"expected {model_target!r}."
-                    )
-                if result.weight_kind != pattern.weight_kind:
-                    raise RuntimeError(
-                        f"ACS transfer {entity!r}/{family!r}/{pattern.name!r} "
-                        f"resolved weight kind {result.weight_kind!r}, expected "
-                        f"{pattern.weight_kind!r}."
-                    )
-                expected_regime = dict(pattern.target_regimes).get(model_target)
-                if expected_regime is not None:
-                    _verify_chain_target_regime(
-                        result,
-                        expected=expected_regime,
-                        entity=entity,
-                        family=family,
-                        pattern=pattern.name,
-                        model_target=model_target,
-                    )
-                raw_draw[context.recipient_positions] = result.raw_draw
-                _validate_prediction_values(
-                    pd.DataFrame(
-                        {model_target: result.raw_draw},
-                        index=recipient_pattern.index,
-                    ),
+                    weight_kind=pattern.weight_kind,
+                    model_target=model_target,
+                    expected_regime=dict(pattern.target_regimes).get(model_target),
                     entity=entity,
                     family=family,
                     pattern=pattern.name,
                 )
+                raw_draw[context.recipient_positions] = pattern_draw
                 steps.append(
                     AcsTransferBankPatternStep(
                         pattern=pattern.name,
                         state_before=state_before,
-                        state_after=result.state,
+                        state_after=state_after,
                     )
                 )
             checkpoint = AcsTransferTargetCheckpoint(
@@ -3379,11 +3441,18 @@ def _availability_patterns(
     surface: _FeatureSurface,
     *,
     eligible: np.ndarray,
+    family: str,
 ) -> list[tuple[tuple[str, ...], np.ndarray]]:
-    codes = np.zeros(len(surface.recipient), dtype=np.uint16)
+    if len(surface.optional) > _AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS:
+        raise ValueError(
+            f"ACS transfer family {family!r} has {len(surface.optional)} optional "
+            "predictors, but availability patterns support at most "
+            f"{_AVAILABILITY_PATTERN_MAX_OPTIONAL_PREDICTORS}."
+        )
+    codes = np.zeros(len(surface.recipient), dtype=_AVAILABILITY_PATTERN_DTYPE)
     for bit, predictor in enumerate(surface.optional):
         observed = np.isfinite(_as_float_array(surface.recipient[predictor]))
-        codes |= observed.astype(np.uint16) << bit
+        codes |= observed.astype(_AVAILABILITY_PATTERN_DTYPE) << np.uint64(bit)
 
     patterns: list[tuple[tuple[str, ...], np.ndarray]] = []
     for code in np.unique(codes[eligible]):
@@ -4114,7 +4183,7 @@ def _split_large_target_families(
     *,
     max_targets_per_fit: int,
 ) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Bound retained QRF forests and isolate hard-domain target draws."""
+    """Split families into bounded chained batches; isolate hard-domain draws."""
 
     bounded: list[tuple[str, str, tuple[str, ...]]] = []
     immigration_pair = set(_IMMIGRATION_STATUS_TARGETS)

@@ -61,6 +61,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     semp_covered_partnership_cells,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 
 _P = "partnership_income"
 _S = "s_corp_income"
@@ -953,7 +954,7 @@ def _recipient() -> Frame:
     return _frame(person, np.asarray([5.0, 7.0, 3.0, 4.0]), WeightKind.DESIGN)
 
 
-class _DonorMeanQRF:
+class _DonorMeanQRF(FitPredictChainDouble):
     def __init__(self, *, n_estimators: int, seed: int) -> None:
         del n_estimators, seed
 
@@ -1297,15 +1298,19 @@ def test_the_contract_is_unchanged_off_the_lane(targets) -> None:
 
 #: Off the lane, anchored to main before microcosm#1387: the declared plan
 #: (also pinned in test_us_acs_transfer.py) and the pass-through targets.
+#: microcosm#776 moves all three pins here, as it does the contract pins in
+#: test_us_acs_transfer.py: the post_transfer_structure gains the
+#: immigration_clock_age_bound entry and the declared plan's discrete
+#: numeric targets gain years_since_us_entry.
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "6c431faf165266a90ca6eee3c70659d9a388098813d3c31d9fc358ae02014096"
 )
 _PASS_THROUGH_CONTRACT_SHA256 = (
-    "5d9c94b6441a510093335ee66ea6006c3105d1c25bde7a55aaf0713852094ecd"
+    "c541ccf62ff00b2592229c414c3a48dc39db72063e65b24e57a310fdd4ff72e6"
 )
 #: On the lane, the declared plan. Moving this is a contract change.
 _DECLARED_PLAN_LANE_CONTRACT_SHA256 = (
-    "77efd0fc5931ab0cdea12bc99c3d4c8627655304ead2fd3f435cbc990039e668"
+    "f1b4137b584b373d450a28d13a8422cf2ae50ccab79ba011b08f654e56e914c5"
 )
 
 

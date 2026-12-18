@@ -14,9 +14,12 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
-from microcosm.build.uk_runtime import weighted_integrity
+from microcosm.build import input_mass_policy
 from microcosm.build.uk_runtime.national_frame import (
+    UK_LINEAGE_IDENTIFIER_COLUMNS,
     uk_national_frame,
     validate_uk_national_frame,
 )
@@ -28,6 +31,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     UK_CURRENT_BUILD_REFERENCE,
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_REFERENCE_REGISTRY,
+    UK_INPUT_MASS_SKIPPED_COLUMNS,
     UKInputMassParityPolicy,
     UKInputMassReference,
     UKInputMassReferenceDescriptor,
@@ -44,6 +48,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     uk_input_mass_totals,
     uk_qrf_tail_concentration_columns,
 )
+from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 #: A synthetic approval window. The gates compare it with the real date when a
 #: test passes no ``now``, so a real-looking window (it was 2026-08-10 to
@@ -141,8 +146,8 @@ def _synthetic_input_mass_gate(*args, **kwargs):
 
     kwargs.setdefault("descriptor", _descriptor())
     with patch.object(
-        weighted_integrity,
-        "_validate_input_mass_reference_for_descriptor",
+        input_mass_policy,
+        "validate_input_mass_reference_for_descriptor",
         return_value=None,
     ):
         return uk_input_mass_parity_gate(*args, **kwargs)
@@ -515,6 +520,20 @@ def test_committed_exclusion_registers_load() -> None:
         "microcosm-uk-2024-25-national@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e": {
             "self_employment_gross_receipts"
         },
+        # microcosm#1765: the pooled local line's reported tax credits, and
+        # the lineage ids whose skip in input mass (microcosm#931) this
+        # reference predates.
+        "microcosm-uk-2024-25-dense@uk-local-candidate-f100-s42-20261123T075147Z-7081d968": {
+            "benunit_build_id",
+            "benunit_source_id",
+            "child_tax_credit_reported",
+            "household_build_id",
+            "household_source_id",
+            "person_build_id",
+            "person_source_id",
+            "source_household_id",
+            "working_tax_credit_reported",
+        },
     }
     assert uk_default_input_mass_reviewed_exclusions() is (
         uk_default_input_mass_reviewed_exclusions()
@@ -534,8 +553,9 @@ def test_local_area_support_register_loads_both_schema3_blocks() -> None:
     assert set(loaded["bound_despite_support_floor"]) == {"census_households"}
     approval = loaded["bound_despite_support_floor"]["census_households"]
     assert approval.approved_by == "juaristi22"
-    assert approval.approved_on == "2026-09-10"
-    assert approval.expires_on == "2026-12-10"
+    # Renewed on 2026-11-27 with the two areas' exclusions (microcosm#1736).
+    assert approval.approved_on == "2026-11-27"
+    assert approval.expires_on == "2027-02-27"
 
 
 @pytest.mark.parametrize(
@@ -557,7 +577,7 @@ def test_the_islands_are_pre_signed_gate_only_on_the_local_line(
     assert record.applies_on("national") is False
     assert record.approved_by == "juaristi22"
     assert record.approved_on == "2026-10-16"
-    assert record.expires_on == "2027-01-16"
+    assert record.expires_on == "2027-02-15"
     assert "microcosm#1301" in record.adjudication
     assert f"{name} ({code})" in record.reason
     assert "Gate-only" in record.reason
@@ -816,7 +836,8 @@ def test_uk_input_mass_gate_is_the_shared_gate_plus_recorded_identity() -> None:
     Same failure lines, same verdict, same details — the UK result may only
     add the reference identity, the (empty) stale/dormant register fields
     the #609 discipline requires, and the drop limit (microcosm#1095), which
-    at 1.0 adds no failure on top of the shared gate.
+    at 1.0 adds no failure on top of the shared gate. The UK declares the
+    columns its input mass never totals (microcosm#931).
     """
 
     from microcosm.build.gates import input_mass_parity_gate
@@ -842,6 +863,7 @@ def test_uk_input_mass_gate_is_the_shared_gate_plus_recorded_identity() -> None:
         reference_name=reference.filename,
         relative_tolerance=policy.relative_tolerance,
         minimum_reference_total=policy.minimum_reference_total,
+        structural_columns=UK_INPUT_MASS_SKIPPED_COLUMNS,
     )
     ported = _synthetic_input_mass_gate(candidate, reference, policy=policy)
 
@@ -863,6 +885,7 @@ def test_uk_input_mass_gate_is_the_shared_gate_plus_recorded_identity() -> None:
         "reference_identity",
         "reference_label",
         "withheld_thin_columns",
+        "unjudged_thin_reference_columns",
         "maximum_relative_drop",
         "excess_drops",
     }
@@ -977,6 +1000,167 @@ def test_carriers_count_source_households_not_rows() -> None:
     assert carriers["rare_flag"] == 1
     assert carriers["employment_income"] == 3
     assert carriers["council_tax"] == 3
+
+
+def test_lineage_identifiers_are_not_input_mass() -> None:
+    """Renumbering copy rows moves no total and no carrier count (microcosm#931).
+
+    The copy id table renumbers copy rows, so a weighted sum of their build
+    ids, source ids or true sources means nothing. The shared helper skips
+    the true source for every country and sums the UK's own build and source
+    ids unless told; the UK names those, so it skips each of them as it skips
+    entity ids.
+    """
+
+    from microcosm.build.input_mass import input_mass_totals
+
+    def frame(offset: int):
+        household_ids = np.arange(1, 5, dtype=np.int64)
+        person_ids = np.arange(101, 105, dtype=np.int64)
+        benunit_ids = np.arange(201, 205, dtype=np.int64)
+        return uk_national_frame(
+            person=pd.DataFrame(
+                {
+                    "person_id": person_ids,
+                    "person_household_id": household_ids,
+                    "person_benunit_id": benunit_ids,
+                    "person_build_id": person_ids + offset,
+                    "person_source_id": person_ids + offset,
+                    "employment_income": np.arange(1, 5, dtype=float),
+                }
+            ),
+            benunit=pd.DataFrame(
+                {
+                    "benunit_id": benunit_ids,
+                    "benunit_build_id": benunit_ids + offset,
+                    "benunit_source_id": benunit_ids + offset,
+                }
+            ),
+            household=pd.DataFrame(
+                {
+                    "household_id": household_ids,
+                    "household_weight": np.full(4, 2.0),
+                    "council_tax": np.full(4, 10.0),
+                    "household_build_id": household_ids + offset,
+                    "household_source_id": household_ids + offset,
+                    "source_household_id": np.array([7, 7, 8, 9], dtype=np.int64),
+                }
+            ),
+            time_period="2023",
+        )
+
+    identifiers = set(UK_LINEAGE_IDENTIFIER_COLUMNS)
+    base, renumbered = frame(0), frame(10**11)
+
+    assert len(identifiers) == 6
+    shared = set(input_mass_totals(base))
+    assert identifiers <= shared
+    assert "source_household_id" not in shared
+    for helper in (uk_input_mass_totals, uk_input_mass_carriers):
+        assert not (identifiers | {"source_household_id"}) & set(helper(base))
+        assert helper(renumbered) == helper(base)
+    totals = uk_input_mass_totals(base)
+    assert totals == {"employment_income": 2.0 * 10.0, "council_tax": 4 * 2.0 * 10.0}
+    assert uk_input_mass_carriers(base) == {"employment_income": 3, "council_tax": 3}
+
+
+#: The lineage columns a reference resolved before input mass skipped them
+#: (29 Nov 2026) still totals and counts: each entity's build id and source
+#: id, and the true source.
+_PRE_SKIP_LINEAGE_COLUMNS = (*UK_LINEAGE_IDENTIFIER_COLUMNS, SOURCE_HOUSEHOLD_ID_COLUMN)
+_SKIPPED = sorted(UK_INPUT_MASS_SKIPPED_COLUMNS)
+_MASS = st.floats(min_value=-1e15, max_value=1e15)
+
+
+@example(
+    # The dense build of 4-5 Dec 2026 against a dense reference resolved on
+    # 23 Nov: the candidate's totals and carriers leave the lineage columns
+    # out, the reference's hold all seven, and the gate failed each as absent.
+    candidate_skipped={},
+    reference_skipped=dict.fromkeys(_PRE_SKIP_LINEAGE_COLUMNS, 1e15),
+    candidate_skipped_carriers={},
+    reference_skipped_carriers=dict.fromkeys(_PRE_SKIP_LINEAGE_COLUMNS, 40),
+    excluded=frozenset(),
+)
+@given(
+    candidate_skipped=st.dictionaries(st.sampled_from(_SKIPPED), _MASS),
+    reference_skipped=st.dictionaries(st.sampled_from(_SKIPPED), _MASS),
+    candidate_skipped_carriers=st.dictionaries(
+        st.sampled_from(_SKIPPED), st.integers(0, 4)
+    ),
+    reference_skipped_carriers=st.dictionaries(
+        st.sampled_from(_SKIPPED), st.integers(0, 4)
+    ),
+    excluded=st.frozensets(st.sampled_from(_SKIPPED)),
+)
+def test_no_check_compares_a_column_uk_input_mass_skips(
+    candidate_skipped,
+    reference_skipped,
+    candidate_skipped_carriers,
+    reference_skipped_carriers,
+    excluded,
+) -> None:
+    """A column UK input mass never totals is no finding, on either side.
+
+    The candidate's totals leave out ``UK_INPUT_MASS_SKIPPED_COLUMNS``; a
+    reference resolved before the lineage columns joined them still holds
+    theirs (microcosm#931). Whichever side carries one, with any total, any
+    carrier count and any exclusion naming it, the gate passes as it does
+    with neither side carrying it. Only ``skipped_structural_columns``
+    names it. A baseline chain that holds one records it as left, absent.
+    """
+
+    measured = {"employment_income": 10.0, "council_tax": 40.0}
+    measured_carriers = {"employment_income": 9, "council_tax": 9}
+    chain = {
+        "baseline": REFERENCE_LABEL,
+        "ratios": dict.fromkeys((*measured, *_PRE_SKIP_LINEAGE_COLUMNS), 1.0),
+        "left": {},
+    }
+    # A zero drop limit fails any loss of a compared column.
+    policy = _policy(
+        maximum_relative_drop=0.0,
+        reviewed_exclusions={name: _entry("Seeded exclusion.") for name in excluded},
+    )
+
+    def gate(skipped, reference_extra, carriers, reference_carriers):
+        return _synthetic_input_mass_gate(
+            {**measured, **skipped},
+            _reference(
+                {**measured, **reference_extra},
+                carriers={**measured_carriers, **reference_carriers},
+                since_baseline=chain,
+            ),
+            policy=policy,
+            candidate_carriers={**measured_carriers, **carriers},
+        )
+
+    carried = gate(
+        candidate_skipped,
+        reference_skipped,
+        candidate_skipped_carriers,
+        reference_skipped_carriers,
+    )
+    neither = gate({}, {}, {}, {})
+
+    assert carried.passed and not carried.failures
+    assert carried.details["skipped_structural_columns"] == sorted(
+        {*candidate_skipped, *reference_skipped}
+    )
+    assert neither.details["skipped_structural_columns"] == []
+    for details in (carried.details, neither.details):
+        left = details["since_baseline"]["left"]
+        assert set(left) == set(_PRE_SKIP_LINEAGE_COLUMNS)
+        assert {entry["reason"] for entry in left.values()} == {"absent"}
+
+    def without_names(details):
+        return {
+            key: value
+            for key, value in details.items()
+            if key != "skipped_structural_columns"
+        }
+
+    assert without_names(carried.details) == without_names(neither.details)
 
 
 def test_expired_exclusion_stops_suppressing_and_names_its_receipt() -> None:

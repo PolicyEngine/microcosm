@@ -36,6 +36,7 @@ from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 
 SCHEMA = EntitySchema(group_entities=("household", "tax_unit"))
 
@@ -380,6 +381,26 @@ def _conditioning_frames() -> tuple[Frame, Frame]:
                 0.0,
                 0.0,
             ],
+            "taxable_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            "tax_exempt_public_pension_income": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
             "taxable_ira_distributions": [0.0, 0.0, 0.0, 0.0, 200.0, 100.0, 0.0, 0.0],
             "tax_exempt_interest_income": [0.0, 0.0, 0.0, 0.0, 50.0, 20.0, 0.0, 0.0],
             "non_qualified_dividend_income": [
@@ -440,7 +461,7 @@ def _channel_copy(
     )
 
 
-class _MeanQRF:
+class _MeanQRF(FitPredictChainDouble):
     calls: list[dict[str, object]] = []
 
     def __init__(self, *, n_estimators: int, seed: int) -> None:
@@ -491,12 +512,14 @@ class _MeanFitted:
 
 def _run_bank_fixture(
     target_bank: AcsTransferTargetBankStore | None = None,
+    *,
+    seed: int = 37,
 ) -> AcsTransferResult:
     return transfer_acs_inputs(
         _recipient_frame(),
         _donor_frame(),
         target_families={"person": {_BANK_FAMILY: _BANK_TARGETS}},
-        seed=37,
+        seed=seed,
         n_estimators=1,
         target_bank=target_bank,
         regime_evidence_targets=tuple(("person", target) for target in _BANK_TARGETS),
@@ -878,7 +901,73 @@ def test_explicit_transfer_adds_requested_model_inputs(
     )
 
 
-def test_large_target_family_is_split_to_bound_retained_qrf_forests(
+def test_transferred_entry_clock_never_exceeds_the_recipients_life() -> None:
+    """The chained transfer caps the clock it draws at floor(age) + 1.
+
+    Every donor's clock equals age, so the clock's donor support is
+    {8, 17, 30, 39, 43, 45, 66, 68}. Without the cap every 3-year-old
+    recipient draws one of those, past the five-year bar; with it each one
+    carries 4, the longest a 3-year-old can have been in the US. The first
+    recipient already holds a clock of 66, above that bound; the transfer
+    fills only the other five, so the cap leaves the 66 alone.
+    """
+
+    donor_frame = _donor_frame()
+    donor = _with_columns(
+        donor_frame,
+        "person",
+        {
+            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "immigration_status_str": ["CITIZEN"] * 6
+            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            "years_since_us_entry": donor_frame.person["age"].to_numpy(copy=True),
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "age": [3.0] * 6,
+            "years_since_us_entry": [66.0] + [np.nan] * 5,
+        },
+    )
+    family = ("immigration_status_str", "ssn_card_type", "years_since_us_entry")
+
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"source_operator_immigration": family}},
+        seed=0,
+        n_estimators=5,
+    )
+
+    clock = result.frame.person["years_since_us_entry"]
+    assert clock.tolist() == [66.0] + [4.0] * 5
+    receipts = [
+        (entry.imputed_recipient_rows, entry.reconciliation)
+        for entry in result.imputed_inputs
+        if entry.column == "years_since_us_entry"
+    ]
+    assert receipts == [(5, {"cells_checked": 5, "cells_capped_at_age_plus_one": 5})]
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=family
+    )["post_transfer_structure"]["immigration_clock_age_bound"]
+    assert contract == {
+        "enabled": True,
+        "target": "years_since_us_entry",
+        "age": "age",
+        "rule": "cap_at_floor_age_plus_one",
+        "mutable_rows": "newly_imputed_clock_cells_only",
+    }
+    assert (
+        acs_transfer_module.acs_transfer_execution_contract_identity(
+            targets=family[:2]
+        )["post_transfer_structure"]["immigration_clock_age_bound"]["enabled"]
+        is False
+    )
+
+
+def test_large_target_family_is_split_into_bounded_chained_batches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     targets = tuple(f"wide_target_{index:02d}" for index in range(11))
@@ -1273,6 +1362,70 @@ def test_target_bank_interrupt_resumes_durable_prefix_byte_identically(
         sources=("checkpoint", "rebuilt", "rebuilt"),
         load_statuses=("resumed", "missing", "missing"),
     )
+
+
+def test_target_bank_reuses_targets_under_a_changed_fit_job_count(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    uninterrupted = _run_bank_fixture(_bank_store(tmp_path / "uninterrupted-bank"))
+
+    bank_root = tmp_path / "interrupted-bank"
+    interrupted_bank = _bank_store(bank_root)
+    durable_write = interrupted_bank.write_target
+
+    def interrupt_after_first_durable_target(checkpoint) -> None:
+        durable_write(checkpoint)
+        if checkpoint.target_index == 0:
+            raise RuntimeError("fixture interrupt after durable ACS target 0")
+
+    monkeypatch.setattr(
+        interrupted_bank,
+        "write_target",
+        interrupt_after_first_durable_target,
+    )
+    with pytest.raises(RuntimeError, match="fixture interrupt"):
+        _run_bank_fixture(interrupted_bank)
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    resumed_bank = _bank_store(bank_root)
+    resumed = _run_bank_fixture(resumed_bank)
+    _assert_transfer_results_exact(resumed, uninterrupted)
+    _assert_bank_receipt(
+        resumed_bank,
+        sources=("checkpoint", "rebuilt", "rebuilt"),
+        load_statuses=("resumed", "missing", "missing"),
+    )
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "3")
+    complete_bank = _bank_store(bank_root)
+    reloaded = _run_bank_fixture(complete_bank)
+    _assert_transfer_results_exact(reloaded, uninterrupted)
+    _assert_bank_receipt(
+        complete_bank,
+        sources=("checkpoint", "checkpoint", "checkpoint"),
+        load_statuses=("resumed", "resumed", "resumed"),
+    )
+
+
+def test_target_bank_rebuilds_targets_saved_from_another_chain_state(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    bank_root = tmp_path / "bank"
+    _run_bank_fixture(_bank_store(bank_root), seed=37)
+
+    other_seed_bank = _bank_store(bank_root)
+    _run_bank_fixture(other_seed_bank, seed=38)
+
+    targets = _assert_bank_receipt(
+        other_seed_bank,
+        sources=("rebuilt", "rebuilt", "rebuilt"),
+        load_statuses=("invalid_rebuild", "invalid_rebuild", "invalid_rebuild"),
+    )
+    assert "predecessor state" in targets["0"]["invalid_checkpoint"]["message"]
 
 
 def test_target_bank_identity_mismatch_rebuilds_only_stale_target(
@@ -2997,14 +3150,18 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The execution contract's SHA-256 before person predictor extensions
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
+#: microcosm#776 moves all three: the contract carries the discrete
+#: numeric targets, which gain years_since_us_entry, and the
+#: post_transfer_structure entry immigration_clock_age_bound (enabled
+#: only when the clock is a target).
 _DEFAULT_CONTRACT_SHA256 = (
-    "f6294b47f18f223e757baafa545075c4b9fcea7d168fc59ac38fc7e9352cbb80"
+    "8b7050ba6b33e77ac7cecbf95047e677cda812174e3e08782b2273928fde8039"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e90a808a1218681a7084d16807f926d5522717556f2b97708e416082a876e0ca"
+    "6c431faf165266a90ca6eee3c70659d9a388098813d3c31d9fc358ae02014096"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "cda751e047f1772b20fb019fab8dc72ea77730e13f76bb671744c51c9dc27fa5"
+    "ff303e556547d919f57d30fa486e925c40d5698073ccd86dd4c031e49c7e15ba"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {
@@ -3104,6 +3261,106 @@ def test_transfer_without_an_extension_is_byte_identical() -> None:
         _assert_same_transfer(
             baseline, _extension_transfer(person_predictor_extensions=empty)
         )
+
+
+def _interest_extensions(
+    count: int,
+) -> tuple[acs_transfer_module.AcsPersonPredictorExtension, ...]:
+    return tuple(
+        _interest_extension(feature=f"__acs_transfer_interest_{index}")
+        for index in range(count)
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [
+        (
+            4,
+            [
+                ("pattern_00_737823dc", 3930916119, 1),
+                ("pattern_01_9ff918b5", 2611663780, 1),
+                ("pattern_02_5e7dd311", 2556688186, 4),
+            ],
+        ),
+        (
+            16,
+            [
+                ("pattern_00_44a1607d", 786043072, 1),
+                ("pattern_01_bc94d902", 1543115789, 1),
+                ("pattern_02_e86c9acb", 714810684, 4),
+            ],
+        ),
+    ],
+)
+def test_availability_patterns_preserve_uint16_names_and_seeds(
+    width: int, expected: list[tuple[str, int, int]]
+) -> None:
+    # Main's uint16 encoding, with four shared predictors and seed 17.
+    result = _extension_transfer(
+        target_families={"person": {"dividends": ("qualified_dividend_income",)}},
+        person_predictor_extensions=_interest_extensions(width - 4),
+    )
+    patterns = result.imputed_inputs[0].patterns
+    assert len(patterns[-1].observed_optional_predictors) == width
+    assert [(p.name, p.seed, p.recipient_rows) for p in patterns] == expected
+
+
+@pytest.mark.parametrize("width", [17, 20, 64])
+def test_availability_patterns_retain_optional_predictors_above_bit_15(
+    width: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    # All four shared predictors are present. Only the final extension varies
+    # in availability, so the two patterns differ by exactly one high bit.
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": 0.0,
+            "self_employment_income_before_lsr": 0.0,
+            "last_source": [np.nan, 1.0, 1.0, 1.0, 1.0, 1.0],
+        },
+    )
+    extensions = (
+        *_interest_extensions(width - 5),
+        _interest_extension(recipient_source="last_source"),
+    )
+
+    def transfer(bank: AcsTransferTargetBankStore | None = None) -> AcsTransferResult:
+        return transfer_acs_inputs(
+            recipient,
+            _donor_frame(),
+            target_families={"person": {"dividends": ("qualified_dividend_income",)}},
+            person_predictor_extensions=extensions,
+            n_estimators=1,
+            target_bank=bank,
+        )
+
+    ordinary = transfer()
+    patterns = ordinary.imputed_inputs[0].patterns
+    optional = patterns[-1].observed_optional_predictors
+    assert len(optional) == width
+    assert optional[-1] == extensions[-1].feature
+    assert [p.observed_optional_predictors for p in patterns] == [
+        optional[:-1],
+        optional,
+    ]
+    assert [p.recipient_rows for p in patterns] == [1, 5]
+    assert patterns[0].seed != patterns[1].seed
+
+    root = tmp_path / "bank"
+    _assert_transfer_results_exact(transfer(_bank_store(root)), ordinary)
+    resumed = _bank_store(root)
+    _assert_transfer_results_exact(transfer(resumed), ordinary)
+    assert resumed.receipt()["targets"]["0"]["source"] == "checkpoint"
+
+
+def test_availability_patterns_reject_more_than_64_optional_predictors() -> None:
+    with pytest.raises(
+        ValueError, match="family 'dividends' has 65 optional predictors.*at most 64"
+    ):
+        _extension_transfer(person_predictor_extensions=_interest_extensions(61))
 
 
 def test_an_extension_changes_only_the_family_it_names() -> None:
