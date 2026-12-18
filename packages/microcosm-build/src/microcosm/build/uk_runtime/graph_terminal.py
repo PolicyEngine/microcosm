@@ -914,7 +914,9 @@ class UKFullGateKernel(KernelBase):
         # of run each takes: this kernel's run, with the manifests,
         # enforcement and source registries it reads and the reports it
         # encodes; the battery, the gate registry and the shared gates'
-        # evaluators; and what both phases' gates compute through, among it
+        # evaluators, with the structural columns the shared input-mass check
+        # skips on both sides (input_mass; microcosm#931, microcosm#2088);
+        # and what both phases' gates compute through, among it
         # the release input coverage, the frame surface it reads, the cut's
         # reference surface it requires and the true-source counts it
         # withholds by (reference_surface, receipt_counts; microcosm#1095),
@@ -935,7 +937,7 @@ class UKFullGateKernel(KernelBase):
         import microcosm.graph.canonical as canonical_encoder
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
-        from .. import gate_battery, gates, stage_evidence
+        from .. import gate_battery, gates, input_mass, stage_evidence
         from . import (
             battery_bindings,
             council_tax_constants,
@@ -964,6 +966,7 @@ class UKFullGateKernel(KernelBase):
                         sys.modules[__name__],
                         gate_battery,
                         gates,
+                        input_mass,
                         battery_bindings,
                         full_gates,
                         terminal_gates,
@@ -1542,6 +1545,7 @@ class UKFullHoldoutKernel(KernelBase):
             declared_registers,
             gate_battery,
             holdout,
+            reviewed_exclusions,
             stage_evidence,
         )
         from . import (
@@ -1647,10 +1651,13 @@ class UKFullHoldoutKernel(KernelBase):
                         # each row's level comes from the declared level rule
                         # (calibrate.target_sets through the UK adapter), and
                         # the support floor's window from the review core
-                        # (microcosm#1759).
+                        # (microcosm#1759), and weighted_integrity's
+                        # exclusion clock from the shared reviewed
+                        # exclusions (microcosm#2088).
                         calibrate_target_sets,
                         target_sets,
                         declared_registers,
+                        reviewed_exclusions,
                         dependencies=self.capabilities.dependencies,
                     ),
                     # The holdout repeats the solve: it keys on the solve

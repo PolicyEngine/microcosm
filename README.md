@@ -251,7 +251,7 @@ knowable defect surfaces:
 uv run python tools/preflight_us_release_gates.py \
   --base-h5 out/base-m/base_populace_us_2024_puf_support.h5 \
   --selection-source-manifest inputs/buildm_keogh_swap_selection_source.json \
-  --export-input-mass-reference-h5 forensics/populace_us_2024.h5
+  --export-input-mass-reference-record runs/<run>/reference/input_mass_reference.json
 ```
 
 It is read-only against the H5 artifacts and reports, per check, `PASS` /
@@ -265,11 +265,13 @@ AT-RISK only, `0` clean):
    structural zero after the solve. Direct-column targets are checked;
    engine-derived measures are marked *not statically checkable* (pass
    `--ledger-facts` to compile the target surface).
-3. **Export-mass parity risk** — each export-mass column's pool mass at *base*
-   weights against its reference band, honoring the release tool's
-   `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register (reused, never
-   re-declared). A column out of band pre-solve is flagged for review. Against
-   a reference where no record holds `s_corp_income`, the pool's
+3. **Export-mass parity risk** — the release's export input-mass check, run
+   with the pool at *base* weights as its candidate, against the run's
+   reference record: the national line's current build, which route A
+   resolves at `--resolve` (microcosm#2088). It uses the values `us/checks.json`
+   pins and the receipts `us/input_mass_reviewed_exclusions.json` holds for
+   that build. A column the check fails pre-solve is flagged for review.
+   Against a reference where no record holds `s_corp_income`, the pool's
    `partnership_income` counts both columns when a pool record with nonzero
    weight holds it, as the export gate's candidate does, and the check's
    details then name both columns.
@@ -374,9 +376,12 @@ never as a release refusal. The checks:
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged
-  frame standing in for the export. It classifies the
-  `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register as the gate does: `used`,
-  `below_reference_floor` or `unused`. The gate and this check read a reference
+  frame standing in for the export, against the run's current-build record
+  (`--export-input-mass-reference-record`; without one the check is SKIPPED).
+  Each column's verdict comes from the gate's drift table. It classifies the
+  receipts `us/input_mass_reviewed_exclusions.json` holds for that build as the
+  gate does: `used`, `below_reference_floor` or `unused`. The gate and this
+  check read a reference
   where no record holds `s_corp_income` as one from before microcosm#1261 split
   Schedule E line 32: they count `partnership_income` plus `s_corp_income` as
   the candidate's `partnership_income`, and the gate's details name both

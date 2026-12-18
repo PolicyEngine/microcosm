@@ -486,7 +486,11 @@ class _NationalKernel(KernelBase):
         import microcosm.calibrate.matrix as calibrate_matrix
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
-        from microcosm.build import chronicle_epoch, declared_registers
+        from microcosm.build import (
+            chronicle_epoch,
+            declared_registers,
+            reviewed_exclusions,
+        )
 
         from . import graph_targets, receipt_counts, target_sets, weighted_integrity
         from .target_compile_modules import uk_target_compile_modules
@@ -530,9 +534,12 @@ class _NationalKernel(KernelBase):
             # full_targets takes its exclusion clock from here; hashed
             # directly, as the dense target kernels do. Its input-mass gate
             # counts source households with receipt_counts (microcosm#1095),
-            # hashed beside it so every import it makes is hashed.
+            # hashed beside it so every import it makes is hashed, with the
+            # shared reviewed exclusions its receipts' windows come from
+            # (microcosm#2088).
             weighted_integrity,
             receipt_counts,
+            reviewed_exclusions,
             *uk_target_compile_modules(),
             # What both kernels also compute through (microcosm#931): the
             # Chronicle schema versions and fact-key epochs the facts are

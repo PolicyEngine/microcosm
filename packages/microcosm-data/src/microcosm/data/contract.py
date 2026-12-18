@@ -732,13 +732,13 @@ _UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS = frozenset(
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "245da204875b46053ac5a00bd518c1a3c8aa9edd625aa35e4817c9f5f02f3e57"
+    "18f0aa9bb984f02d3c17fe3623c75be14209816e42497d765e97673d35f284f2"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "72f79ba7a1362568061b38784b53546aa059fc7f99dc26c25bd371a00e6e976b"
+    "ebb17ab81ede45387d2f282fa7f40fe8b2c8aa130bcbf92311b512b09229eda4"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "e308e820834dc5fe1486350bf15e0ec63b0d78f28bfa94df864032ca753de4e6"
+    "a528d6b54056987e2a218304b951b833191e618aed1abf30ddfbc57e0042e45c"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1396,7 +1396,7 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "c166da5086398e51c127e1f4cbbb1f8f516b566be253a00fcee476dd99f531c5"
+            "e1c48ff1c2bddbabda0f3851ae0a836e8fa02bba2516fbecf3811291e7b69c73"
         ),
         "policy_sha256": (
             "84339122363544b67e5b6e79fcf51d5ee18cd48b30566806907ef869c0282fae"
@@ -1412,10 +1412,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "5604a07901005cfdcaca6cf6509c701db692a0ddccb7462643a3cce5cefa5bf3"
+            "885af0fcd79fb5937fc178a11ae985e153dd3cae931870efaab7d098e1f6b353"
         ),
         "policy_sha256": (
-            "a238b5f9b341b09ae6a1e556289848f5973ae59797b7696f9d1842a89019d59a"
+            "a639693c50123f06bf7b4cbb17ec08a4b0554b34d80d62fb1843909ba0f39536"
         ),
     },
 }
@@ -5492,11 +5492,12 @@ def _check_us_critical_target_fit(diagnostics: Mapping, failures: list[str]) -> 
             )
         ]
         if not matches:
-            failures.append(
-                "calibration_diagnostics.json is missing required US critical "
-                f"target {requirement.requirement_id!r} "
-                f"({requirement.label})."
-            )
+            if requirement.required:
+                failures.append(
+                    "calibration_diagnostics.json is missing required US critical "
+                    f"target {requirement.requirement_id!r} "
+                    f"({requirement.label})."
+                )
             continue
         for target in matches:
             relative_error = target.get("relative_error")

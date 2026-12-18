@@ -209,6 +209,7 @@ def _require_stage_name(value: object, *, context: str) -> str:
         )
     return value
 
+
 #: Geography-spine construction methods shared runtimes implement. One today:
 #: uniform clone-and-assign over the declared geography level (the UK OA
 #: pattern, generalized).

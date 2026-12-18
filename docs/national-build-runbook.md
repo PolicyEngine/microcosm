@@ -376,9 +376,13 @@ tracked), set the machine paths and inputs, and set `COMMIT` to the full SHA
 of the `main` commit to build, so `main` moving on cannot change what is
 built. The example file names every setting and its default; the build
 commit pins every input's digest (the ASEC pool and person archives, the
-Chronicle feed, the block ladder, the district crosswalk, the SCF summary
-extract and the export-mass comparison file), and `--resolve` refuses a file
-whose digest is not the commit's pin.
+Chronicle feed, the block ladder, the district crosswalk and the SCF summary
+extract), and `--resolve` refuses a file whose digest is not the commit's pin.
+The export input-mass check's reference is no setting: the run resolves the
+national line's current build from the Hub's `releases.json` at its start,
+with `tools/resolve_us_reference.py`, and keeps it in `$RUN_ROOT/reference`
+for every rerun (microcosm#2088). Set `REFERENCE_BUILD` only to compare with
+another listed build.
 
 - Build the Chronicle feed once, at the Chronicle commit
   `us/chronicle_feed.json` names, with
@@ -595,8 +599,10 @@ fails a check is refused, unless it is certified into the evidence release:
 with `--evidence-release`, every failure must have an owner issue, first in
 `--evidence-failure-owners` and then in the standing register
 `evidence_failure_owners.json`, and the failures go into the release
-manifest's `known_failures`. The evidence release, `microcosm-us-2024-evidence`,
-is never the US default. The US-only options (`--evidence-release`,
+manifest's `known_failures`. The reform-coverage smoke is a diagnostic, not one
+of these checks: a probe below its floor is listed in `reform_coverage_smoke.json`,
+and certification goes on, at either tier (microcosm#2088). The evidence release,
+`microcosm-us-2024-evidence`, is never the US default. The US-only options (`--evidence-release`,
 `--evidence-failure-owners`, `--no-staging`, `--staging-run-id`,
 `--staging-dir`, `--allow-incomplete-reform-validation`, `--ledger-facts`,
 `--reference-build`) are refused for a UK build. A US build is compared with

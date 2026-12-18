@@ -1489,9 +1489,7 @@ def part_manifest(gates: GatesManifest, part: str) -> GatesManifest:
             f"{gates.country.upper()} checks.json declares no part {part!r}; "
             f"its parts are {list(gates.parts)}."
         )
-    phases = tuple(
-        stage for stage in gates.phases if stage.split(".", 1)[0] == part
-    )
+    phases = tuple(stage for stage in gates.phases if stage.split(".", 1)[0] == part)
     return GatesManifest(
         country=gates.country,
         version=gates.version,

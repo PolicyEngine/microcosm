@@ -6,9 +6,13 @@ flip, investment-interest blow-up) as the cases the gate must catch.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from microcosm.build import (
     FitWeightRecord,
@@ -1339,7 +1343,106 @@ class TestExportSurfaceGate:
             )
 
 
+#: Made-up columns for the structural-column rule: measured inputs, and labels
+#: a country declares structural, whose totals a renumbering moves.
+_MEASURED_COLUMNS = ("earnings", "rent", "gifts")
+_LABEL_COLUMNS = ("row_label", "copy_label", "origin_label")
+_MASS = st.floats(min_value=-1e15, max_value=1e15)
+
+
+def _label_examples(test):
+    """Replay the cases a declared label must pass on either side."""
+
+    measured = {"earnings": 10.0, "rent": 4.0}
+    cases = (
+        # A reference written before the labels were declared totals all of
+        # them, and the candidate none: compared, each fails as absent.
+        {
+            "candidate_labels": {},
+            "reference_labels": {
+                "row_label": 5e14,
+                "copy_label": 7e13,
+                "origin_label": 3e14,
+            },
+        },
+        # Both sides total labels that a renumbering moved, one of them to
+        # zero; the candidate alone totals another; an exclusion names one.
+        {
+            "candidate_labels": {
+                "row_label": 9e14,
+                "copy_label": 0.0,
+                "origin_label": 1.0,
+            },
+            "reference_labels": {"row_label": 5e14, "copy_label": 7e13},
+            "excluded": {"row_label"},
+        },
+    )
+    for case in cases:
+        arguments = {
+            "candidate": measured,
+            "reference": measured,
+            "excluded": set(),
+            "relative_tolerance": 0.5,
+            "minimum_reference_total": 0.0,
+            **case,
+        }
+        test = example(**arguments)(test)
+    return test
+
+
 class TestInputMassParityGate:
+    @_label_examples
+    @given(
+        candidate=st.dictionaries(st.sampled_from(_MEASURED_COLUMNS), _MASS),
+        reference=st.dictionaries(st.sampled_from(_MEASURED_COLUMNS), _MASS),
+        candidate_labels=st.dictionaries(st.sampled_from(_LABEL_COLUMNS), _MASS),
+        reference_labels=st.dictionaries(st.sampled_from(_LABEL_COLUMNS), _MASS),
+        excluded=st.sets(st.sampled_from(_MEASURED_COLUMNS + _LABEL_COLUMNS)),
+        relative_tolerance=st.sampled_from([0.0, 0.5, 2.0]),
+        minimum_reference_total=st.sampled_from([0.0, 1.0]),
+    )
+    def test_declared_structural_columns_are_never_compared(
+        self,
+        candidate,
+        reference,
+        candidate_labels,
+        reference_labels,
+        excluded,
+        relative_tolerance,
+        minimum_reference_total,
+    ) -> None:
+        """A declared structural column, on either side or both, is no finding.
+
+        The gate with the labels declared is the gate on the measured columns
+        alone (microcosm#931): the same verdict, failures and details, and the
+        names of the labels either side carried. A gate that declares none
+        adds no detail, so a country that declares none sees no change.
+        """
+
+        policy = {
+            "relative_tolerance": relative_tolerance,
+            "minimum_reference_total": minimum_reference_total,
+            "reviewed_exclusions": {name: "Seeded reason." for name in excluded},
+        }
+        declared = input_mass_parity_gate(
+            {**candidate, **candidate_labels},
+            {**reference, **reference_labels},
+            structural_columns=_LABEL_COLUMNS,
+            **policy,
+        )
+        measured = input_mass_parity_gate(candidate, reference, **policy)
+
+        details = dict(declared.details)
+        assert details.pop("skipped_structural_columns") == sorted(
+            {*candidate_labels, *reference_labels}
+        )
+        assert (declared.passed, declared.failures, details) == (
+            measured.passed,
+            measured.failures,
+            dict(measured.details),
+        )
+        assert "skipped_structural_columns" not in measured.details
+
     def test_mass_within_tolerance_passes(self) -> None:
         result = input_mass_parity_gate(
             {"student_loan_interest": 18e9, "charitable_cash_donations": 300e9},
@@ -2296,6 +2399,55 @@ class TestTargetFitGate:
                 "irs_soi.ty2023.table_1_4.all.wages_salaries_amount@2024"
             ]
         }
+
+    @pytest.mark.parametrize(
+        "moved_error", [-0.70, -0.61, -0.59, -0.449, -0.26, -0.24, 0.0, 0.26, 0.61]
+    )
+    @pytest.mark.parametrize("other_error", [-0.26, -0.24, 0.0, 0.24, 0.26])
+    def test_a_rejected_row_is_judged_by_its_own_bound_only(
+        self, moved_error: float, other_error: float
+    ) -> None:
+        """A row that the blanket rejects and an interim requirement accepts
+        has exactly one bound: its verdict depends on the interim's tolerance
+        only, and every other row's on the blanket's only."""
+        moved = "irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024"
+        other = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
+        blanket = replace(_TABLE_1_4_REQUIREMENT, rejected_names=(moved,))
+        interim = TargetFitRequirement(
+            requirement_id="interim",
+            label="interim",
+            accepted_names=(moved,),
+            max_abs_relative_error=0.60,
+        )
+        result = target_fit_gate(
+            (
+                _fit_row(moved, 100.0, 100.0 * (1.0 + moved_error)),
+                _fit_row(other, 100.0, 100.0 * (1.0 + other_error)),
+            ),
+            (blanket, interim),
+        )
+        assert result.details["matches_by_requirement"] == {
+            "soi_table_1_4_national_dollar_rows": [other],
+            "interim": [moved],
+        }
+        assert result.passed == (abs(moved_error) < 0.60 and abs(other_error) < 0.25)
+        assert all(moved not in line or "(interim)" in line for line in result.failures)
+
+    def test_a_rejection_never_takes_a_row_out_of_the_gate(self) -> None:
+        moved = "irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024"
+        blanket = replace(_TABLE_1_4_REQUIREMENT, rejected_names=(moved,))
+
+        unheld = target_fit_gate(
+            (_fit_row(moved, 100.0, 100.0), _BUILD_M_WAGES_ROW), (blanket,)
+        )
+        assert not unheld.passed
+        assert unheld.failures == (
+            f"{moved}: soi_table_1_4_national_dollar_rows rejects the row and "
+            "no other fit requirement of the gate holds it.",
+        )
+        # A surface without the row (a release from before it was a target)
+        # has nothing to hold.
+        assert target_fit_gate((_BUILD_M_WAGES_ROW,), (blanket,)).passed
 
     def test_build_m_capital_gain_distributions_breach_fails(self) -> None:
         result = target_fit_gate(

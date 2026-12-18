@@ -78,6 +78,21 @@ def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
         )
 
 
+def test_the_household_land_leave_is_dense_only(tmp_path):
+    """Only the dense line composes the household land leaf, so only its
+    requests take the leave to build without it (microcosm#1521): the dense
+    role accepts --allow-no-household-land, and the national role refuses it
+    by name."""
+    cli.validate_cli_args(arguments(tmp_path, "--allow-no-household-land"))
+    national = cli.parse_args(_national_argv(tmp_path, "--allow-no-household-land"))
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(national)
+    assert str(refused.value) == (
+        "--release-role national refuses the dense role's arguments: "
+        "--allow-no-household-land"
+    )
+
+
 def test_the_constituency_vintage_flag_is_gone(tmp_path, capsys):
     """María's ruling of 13 Nov: the dense line takes its areas from the
     spine (microcosm#931), and no dense node read the ladder's vintage
