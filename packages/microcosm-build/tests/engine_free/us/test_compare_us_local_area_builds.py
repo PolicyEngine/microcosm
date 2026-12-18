@@ -21,6 +21,10 @@ from microcosm.build.stored_target_comparison import (
 from microcosm.build.us_runtime import target_loss_weights as weighting
 from microcosm.build.us_runtime.target_sets import us_target_set_declaration
 from microcosm.calibrate import TargetSpec
+from microcosm.calibrate.target_loss_rules import (
+    single_cap_equivalent,
+    target_loss_caps,
+)
 from test_support.paths import paths_for
 
 RELEASE = "microcosm-us-2024-local"
@@ -175,10 +179,35 @@ def _write_build(
     feed_sha256=None,
     ess=None,
     rule=None,
+    county_cap=None,
+    records_weights=True,
 ):
     folder = root / build
     folder.mkdir(parents=True)
     digest, mapping_id, weights = _release_digest(rows, rule=rule)
+    row_caps = {}
+    if county_cap is not None:
+        # As the release tool stamps a run whose county rows have their own cap:
+        # the solver's one-cap equivalent, with the declared caps beside it.
+        specs = [_real_spec(row) for row in rows]
+        by_level = {"county": county_cap}
+        equivalent = single_cap_equivalent(
+            target_loss_caps(
+                cap,
+                levels=[weighting.target_geography_level(spec) for spec in specs],
+                by_level=by_level,
+            ),
+            weights=weights,
+            scales=np.maximum(np.abs([row["target"] for row in rows]), 1.0),
+        )
+        row_caps = {
+            "target_loss_caps": {
+                "default": cap,
+                "by_level": by_level,
+                **equivalent.receipt(),
+            }
+        }
+        cap, weights = equivalent.cap, equivalent.weights
     for row, weight in zip(rows, weights, strict=True):
         row["target_loss_weight"] = float(weight)
     target_loss = {
@@ -197,6 +226,7 @@ def _write_build(
             "geographies": geographies,
             "families": "snap,medicaid,soi",
             "target_loss_cap": cap,
+            **row_caps,
         },
         "target_loss_basis": {"cap": cap},
         "final_loss": 0.01,
@@ -217,7 +247,9 @@ def _write_build(
                 "build": build,
                 "build_sha": build.split("-")[6],
                 "runtime": {"policyengine_us": engine, "policyengine_core": "3.0.0"},
-                "calibration": {"target_loss": target_loss},
+                "calibration": (
+                    {"target_loss": target_loss} if records_weights else {}
+                ),
             }
         )
     )
@@ -534,6 +566,98 @@ def test_a_build_that_records_no_loss_cap_is_compared(tmp_path):
         "different loss caps (1 and not recorded)" in limit
         for limit in payload["limits"]
     )
+
+
+def test_a_build_with_its_own_county_cap_is_read_under_its_declared_caps(tmp_path):
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=10.0,
+        engine="2.145.3",
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=1.0,
+        county_cap=10.0,
+        engine="2.145.3",
+    )
+    stored = json.loads((candidate / "calibration_diagnostics.json").read_text())
+    solver_cap = stored["target_loss_basis"]["cap"]
+    assert 1.0 < solver_cap < 10.0
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    # The caps the build declared, not the solver's equivalent of them.
+    assert payload["yardstick"]["sensitivity_loss_caps"] == [1.0]
+    identity = payload["artifacts"]["candidate"]["identity"]
+    assert identity["own_loss_cap"] == 1.0
+    assert identity["own_loss_caps_by_level"] == {"county": 10.0}
+    fields = payload["identity_comparison"]["fields"]
+    assert fields["own_loss_cap"]["same"] is False
+    assert fields["own_loss_caps_by_level"]["same"] is False
+    # The two builds share their row mapping, so only the caps are named.
+    assert any(
+        "under different loss caps (10 and 1, with 10 for county rows), so" in limit
+        for limit in payload["limits"]
+    )
+    # The weights each row stores are the solver's equivalent ones.
+    own = payload["run_metadata"]["own_weights"]
+    assert own["candidate"]["reproduced"] is True
+    assert own["candidate"]["max_abs_difference_from_stored_row_weights"] is None
+    assert own["reference"]["max_abs_difference_from_stored_row_weights"] == 0.0
+
+
+def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_path):
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _reference_rows(),
+        soi_mode="state",
+        geographies="state,cd",
+        cap=1.0,
+        engine="2.2.1",
+        records_weights=False,
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        soi_mode="state_county",
+        geographies="state,cd,county",
+        cap=10.0,
+        engine="2.145.3",
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    own = payload["run_metadata"]["own_weights"]
+    assert own["reference"]["recorded_weights_sha256"] is None
+    assert own["reference"]["reproduced"] is None
+    assert own["candidate"]["reproduced"] is True
+    identity = payload["artifacts"]["reference"]["identity"]
+    assert identity["own_weights_reproduced"] is None
+    markdown = out.with_name("scorecard.md").read_text()
+    assert "the build recorded no digest to compare with" in markdown
+    assert "digest reproduced: False" not in markdown
 
 
 def test_area_reports_use_zero_padded_codes_and_the_paired_summary(builds):

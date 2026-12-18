@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import pytest
@@ -557,7 +558,40 @@ def test_markdown_has_totals_and_no_per_row_values():
     assert "## By area" not in without_areas
     assert "Lowest area" not in without_areas
 
-    assert "| soi|unassigned | 2 |" in markdown
+    assert "| soi\\|unassigned | 2 |" in markdown
     without_groups = render_markdown(payload, group_breakdowns=False)
     assert "Family and group |" not in without_groups
     assert "Groups within a family" not in without_groups
+
+
+def test_every_markdown_table_row_has_a_cell_for_each_heading():
+    # Families and levels join into one group name with a "|", which Markdown
+    # reads as the end of a cell unless it is escaped.
+    candidate = [
+        _row("a", 100, 150, family="soi", level="state"),
+        _row("b", 200, 190, family="snap", level="county", area="01001"),
+    ]
+    reference = [
+        _row("a", 100, 110, family="soi", level="state"),
+        _row("b", 200, 200, family="snap", level="county", area="01001"),
+    ]
+
+    markdown = render_markdown(_compare(candidate, reference))
+
+    def cells(line):
+        return re.split(r"(?<!\\)\|", line.strip().strip("|"))
+
+    tables = [
+        block.splitlines()
+        for block in markdown.split("\n\n")
+        if block.lstrip().startswith("|")
+    ]
+    headings = [cells(table[0])[0].strip() for table in tables]
+    assert {"Family and level", "Family and group"} <= set(headings)
+    for table in tables:
+        assert {len(cells(line)) for line in table} == {len(cells(table[0]))}
+    by_family_and_level = dict(zip(headings, tables, strict=True))["Family and level"]
+    assert [cells(line)[0].strip() for line in by_family_and_level[2:]] == [
+        "snap\\|county",
+        "soi\\|state",
+    ]
