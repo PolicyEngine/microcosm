@@ -93,7 +93,7 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert fields["mode_counts"] == {
         "legacy_behavior": 23759,
         "compiler_semantic": 28085,
-        "front_end_validation": 627,
+        "front_end_validation": 630,
         "identity_only": 104,
     }
     assert fields["generation0_effect_counts"] == {

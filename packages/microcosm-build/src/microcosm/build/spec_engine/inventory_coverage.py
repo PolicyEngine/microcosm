@@ -384,12 +384,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": 'f84558a7b117c733b65e66c9c6f7fdc68d2488c986c6c94b1fb449f0a7a428f6',
     "early_families": 'acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a',
-    "full_checkpoint": 'be2a399bdda839515b46f59e0dd902d625109bdaca5251066c7d6a30b63688ba',
+    "full_checkpoint": '1de97b13df7f5fa0cc1a13b081692fb829c1c6ef535a89a681dc1e332c2d5ba0',
     "gap_fill_schedule": 'e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0',
-    "graph_nodes": '58fcdf4504418e12c4a13a7cfa6090cfcfaa6a2ee9f551ebb77da4cc07684ae9',
+    "graph_nodes": 'db0772ef010996f6c453c5082ba7ed4e4c0b6573c77c134bd907a0d12652a099',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462',
-    "late_resource_semantics": 'af406e3e4cb2d2b0a4ed6e3f9024ae60bd482c9e718fca78fe0c59ae16a79b43',
+    "late_resource_semantics": 'c5beb7f281e711965b2c8b86a474a533fcc4370196644efff9faa319f798fd09',
     "late_schedule": '154cd01420268146cb235816bb2585c13d9fdc2b1f0fdb52e01b18299ba83b52',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -514,8 +514,8 @@ EXPECTED_HASHES = {
     # tie draws join the protocol, which attests the module that makes them.
     # microcosm#2173's federal pension leaf moves both again: the ACS
     # transfer's attested module changes; no draw does.
-    "seed_map": '675de3ea0f034bb1eede8e4081266b5062b2345e2281f439e6f7b32a88143045',
-    "seed_protocol": '9e6e4dde669cfdef74c7e50e949c561adbb55dbaaed736154d99e9a2f655928c',
+    "seed_map": 'f7e9041e7f311883808de824e9612845ef20db0b7bbbdcb575c85b7f39ddba41',
+    "seed_protocol": '01cac3abec0578df897c231f4bad3725c66e99d4defdc2d62a0317f01d25394a',
     "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

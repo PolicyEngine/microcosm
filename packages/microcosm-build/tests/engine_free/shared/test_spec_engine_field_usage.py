@@ -104,7 +104,7 @@ def test_exact_complete_ledger_has_one_primary_mode_per_pointer(field_ledger) ->
     assert field_ledger.mode_counts == {
         "legacy_behavior": 23759,
         "compiler_semantic": 28085,
-        "front_end_validation": 627,
+        "front_end_validation": 630,
         "identity_only": 104,
     }
     assert field_ledger.generation0_effect_counts == {

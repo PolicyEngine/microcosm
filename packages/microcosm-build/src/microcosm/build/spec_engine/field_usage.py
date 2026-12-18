@@ -401,7 +401,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "e1dd7dc5123ab0f39d08ea4939d98dd09a6fdb8e7449a7ca3125fb1ddbd5b4e9",
     ),
-    "imputation_producer_graph": (24813, '95b848a89a2f2bbdbc0336cade39f3c6efe72cd0e866d3139ee2d51020686d0e'),
+    "imputation_producer_graph": (24813, 'e1e86e647adaf1cc2e2e70bdb515e5ff52331aa931f62058fa1d327567a69a98'),
     "imputation_transfer_execution": (127, '716fa71608ede95cd97730a48f12d881d624b72d9fddefde6efa5bcfa9ad3a1b'),
     "imputation_waiver_records": (
         70,
