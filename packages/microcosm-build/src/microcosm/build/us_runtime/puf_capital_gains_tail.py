@@ -1661,7 +1661,7 @@ def _clone_and_transfer(
     before_rows: dict[str, int] = {}
     after_rows: dict[str, int] = {}
     for entity in frame.entities:
-        table = frame.table(entity).copy()
+        table = frame.table(entity)
         primary = frame.schema.entity_id_column(entity)
         selected_mask = table[primary].isin(selected_ids[entity]).to_numpy()
         selected_masks[entity] = selected_mask

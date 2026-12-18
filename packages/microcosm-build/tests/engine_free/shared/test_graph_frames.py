@@ -146,8 +146,9 @@ def test_created_frame_keeps_the_frames_metadata_unless_given_its_own() -> None:
     frame = _frame()
 
     assert created_frame(frame, _OUTPUTS).metadata == frame.metadata
-    assert created_frame(frame, _OUTPUTS, metadata={"year": 1}).metadata == {"year": 1}
-    assert created_frame(frame, _OUTPUTS, metadata={}).metadata == {}
+    for metadata in ({"time_period": "2024"}, {}):
+        created = created_frame(frame, _OUTPUTS, metadata=metadata)
+        assert dict(created.metadata) == metadata
 
 
 def test_created_frame_shares_no_memory_with_its_input_and_leaves_it_unchanged() -> (
@@ -187,24 +188,32 @@ def _measured_frame() -> Frame:
     generator = np.random.default_rng(0)
     membership = np.arange(people, dtype=np.int64) // 2
 
-    def table(identifiers: dict[str, np.ndarray]) -> pd.DataFrame:
-        rows = len(next(iter(identifiers.values())))
+    def table(entity: str, identifiers: dict[str, np.ndarray]) -> pd.DataFrame:
+        rows = len(identifiers[f"{entity}_id"])
         return pd.DataFrame(
             identifiers
-            | {f"amount_{number}": generator.normal(size=rows) for number in range(40)}
+            | {
+                f"{entity}_amount_{number}": generator.normal(size=rows)
+                for number in range(40)
+            }
         )
 
     return Frame(
         {
             "person": table(
+                "person",
                 {
                     "person_id": np.arange(people, dtype=np.int64),
                     "person_benunit_id": membership,
                     "person_household_id": membership.copy(),
-                }
+                },
             ),
-            "benunit": table({"benunit_id": np.arange(groups, dtype=np.int64)}),
-            "household": table({"household_id": np.arange(groups, dtype=np.int64)}),
+            "benunit": table(
+                "benunit", {"benunit_id": np.arange(groups, dtype=np.int64)}
+            ),
+            "household": table(
+                "household", {"household_id": np.arange(groups, dtype=np.int64)}
+            ),
         },
         _SCHEMA,
         {"household": Weights(np.ones(groups), WeightKind.DESIGN)},
@@ -212,11 +221,20 @@ def _measured_frame() -> Frame:
 
 
 def test_created_frame_needs_memory_for_one_copy_of_its_tables() -> None:
-    """The peak above the input, as a share of the input tables' size. The code
-    this replaced needed 2.48 times them on the same frame."""
+    """The peak above the input, as a share of the input tables' size.
+
+    Every amount is a declared output, as a root node declares its columns,
+    and one of them is cast. The code this replaced needed 2.70 times the
+    tables on the same frame and outputs.
+    """
 
     frame = _measured_frame()
-    outputs = (Owned("person", "amount_0", "float32"),)
+    outputs = tuple(
+        Owned(entity, column, "float32" if column == "person_amount_0" else "float64")
+        for entity in frame.entities
+        for column in frame.table(entity).columns
+        if "_amount_" in column
+    )
     table_bytes = sum(
         int(frame.table(entity).memory_usage(index=False).sum())
         for entity in frame.entities
@@ -232,7 +250,7 @@ def test_created_frame_needs_memory_for_one_copy_of_its_tables() -> None:
     finally:
         tracemalloc.stop()
 
-    assert created.table("person")["amount_0"].dtype == np.float32
+    assert created.table("person")["person_amount_0"].dtype == np.float32
     assert (peak - baseline) / table_bytes <= 1.2
 
 

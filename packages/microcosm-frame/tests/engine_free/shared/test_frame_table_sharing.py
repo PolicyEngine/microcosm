@@ -35,7 +35,7 @@ from microcosm.frame import (
     Weights,
 )
 from microcosm.frame import bundle as bundle_module
-from test_support.microcosm_frame.table_layouts import shares_memory
+from test_support.microcosm_frame.table_layouts import column_arrays, shares_memory
 
 pandas_config = importlib.import_module("pandas._config")
 
@@ -171,15 +171,17 @@ def _numeric_columns_sharing_memory(
 
 
 def _columns_in_other_memory(result: Frame, source: Frame) -> list[str]:
-    """Every ``table.column`` of ``source`` whose values ``result`` holds in
-    memory of its own, whatever the column's dtype."""
+    """Every ``table.column`` of ``source`` that ``result`` holds in memory of
+    its own. A pyarrow-backed column, whose immutable buffers even a deep copy
+    shares, holds no NumPy memory to compare and is left out."""
 
     result_tables = _tables_of(result)
     return [
         f"{name}.{column}"
         for name, table in _tables_of(source).items()
         for column in table.columns
-        if column not in shares_memory(result_tables[name][[column]], table[[column]])
+        if column_arrays(table[column])
+        and not shares_memory(result_tables[name][[column]], table[[column]])
     ]
 
 

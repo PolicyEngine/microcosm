@@ -121,11 +121,11 @@ def test_table_with_weights_is_the_table_engine_tables_gives(
     pd.testing.assert_frame_equal(
         household, engine_tables(frame)["household"], check_exact=True
     )
-    # Only the weight column is new; every other column is the frame's memory.
-    assert shares_memory(household, frame.table("household")) == [
-        "household_id",
-        "region",
-    ]
+    # Only the weight column is new; the others are the frame's memory. The text
+    # column is left out: pandas may hold it in pyarrow buffers, which even a
+    # deep copy shares.
+    compared = household.drop(columns="region")
+    assert shares_memory(compared, frame.table("household")) == ["household_id"]
 
 
 def test_table_with_weights_leaves_the_frame_unchanged() -> None:
