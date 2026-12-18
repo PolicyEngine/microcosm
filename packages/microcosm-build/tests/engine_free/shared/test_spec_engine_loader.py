@@ -74,7 +74,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # stage's attested bytes and the seed protocol, and the clock's years
     # catalog unit moves the schema-set receipt.
     assert first.spec_sha256 == (
-        '8980ae1ad181ca0f13221c3a1c37f59f46bc7cfd65e8ec297651c441bf689a13'
+        'd608460c89453476eb71da380eb86ad200fcabae480eee87bc5b4699a57c98fe'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

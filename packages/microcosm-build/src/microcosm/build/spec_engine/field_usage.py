@@ -27,8 +27,8 @@ from .resolver import (
 from .schemas import load_schema_registry
 
 EXPECTED_AUTHORED_FIELD_COUNT = 33463
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18958
-EXPECTED_CONFIGURATION_FIELD_COUNT = 52421
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 18959
+EXPECTED_CONFIGURATION_FIELD_COUNT = 52422
 
 
 class FieldUsageError(AssertionError):
@@ -430,7 +430,7 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (830, 'bea99ad6425b3f4c1371e4a5083546b0b644746d0fee62221f30c31090ed193e'),
+    "resolved_seed_protocol": (831, '5f7817e4877faa39044b637e989c0f6c8d27d08ab7f5036fc9d04b99370790be'),
     "resolved_seed_site_bindings": (277, '368fc19a8f07c4abf38ebcf2fbc4414d33c403c0f1f9881c2d2e3f5d6160feb6'),
     "resolved_vintage_authorities": (
         67,

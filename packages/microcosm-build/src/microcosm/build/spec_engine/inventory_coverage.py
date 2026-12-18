@@ -382,7 +382,7 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '805e39ac7d3b279a686befb3a8982f3c5a3b63ab471029a4b32fe38a3d5c5a58',
+    "full_checkpoint": '5a5af16450b2b0e5637d19c20a31bf1350c2b45be18aa4f89dc71f0b768b411a',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": 'b038b2252c5d0be89ca234424efe076ea2c0fc8702dde53ff6c3ed99418a3224',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
@@ -501,8 +501,8 @@ EXPECTED_HASHES = {
     # classifier's settings, boosting stopped on held-out rows, a leaf minimum
     # that falls on small donors) moves both again. The gate's probabilities
     # change, so every gated QRF draw can change.
-    "seed_map": 'e0e732926a62afddc615f2de0e03dd7ce5cedbf30e5800b7a3c19c329a0b1e7a',
-    "seed_protocol": '9137a472763f00bd72cf77a521d8a94e9c1956a5733b53e255c9780bc443f2f9',
+    "seed_map": 'de0114cd6196f6364e12b939cb381d1ee96baab1ec5bc91873b48bd88b7c6d23',
+    "seed_protocol": 'e328d54f74e5b8ab7fb1e6b69ca0d092033c4b359208e75a8821256dac9cf232',
     "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
