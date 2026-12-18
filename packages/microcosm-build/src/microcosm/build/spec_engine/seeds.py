@@ -771,6 +771,12 @@ _LEGACY_SITES = (
         candidate_universe="unique_source_person_ids_of_children_aged_0_to_14",
     ),
     _stable_site(
+        "immigration_arrival_year_draw",
+        salt="immigration:arrival_year",
+        key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
+        candidate_universe="foreign_born_person_rows_prcitshp_4_or_5",
+    ),
+    _stable_site(
         "ssi_take_up_assignment",
         salt="takes_up_ssi_if_eligible",
         key_grammar=("person_support_source_id",),
@@ -914,11 +920,17 @@ _LEGACY_SITES = (
 )
 
 
-# Historical v1 predates the child-disability stage's two draws.
+# Historical v1 predates the child-disability stage's two draws and the
+# immigration stage's arrival-year draw.
 LEGACY_V1_SITES = tuple(
     site
     for site in _LEGACY_SITES
-    if site.id not in {"child_disability_donor_draw", "child_disability_tie_draw"}
+    if site.id
+    not in {
+        "child_disability_donor_draw",
+        "child_disability_tie_draw",
+        "immigration_arrival_year_draw",
+    }
 )
 
 

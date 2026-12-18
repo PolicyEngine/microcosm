@@ -1,9 +1,11 @@
-"""How many workers each pooled stage of the US build runs, and each
-worker's memory cap (tracker task 2.6 · 2).
+"""How many workers each pooled stage of a build runs, and each worker's
+memory cap (tracker task 2.6 · 2).
 
 A pooled stage runs its units in the shared worker pool
 (:mod:`microcosm.build.worker_pool`) beside the process that started the
-pool, its parent. The planner sizes the pool from:
+pool, its parent. The planner plans any pipeline's stage that its caller
+gives it (:class:`PooledStage`, which names the stage's pipeline and run
+kind), from that stage's entries in the cost model. It sizes the pool from:
 
 - the memory budget and cores of the machine
   (:func:`microcosm.build.host_resources.resource_budget`: ``--memory-budget``,
@@ -66,6 +68,23 @@ They stay out of :data:`POOLED_STAGES`, which Route A plans when each command
 starts (tracker task 2.6 · 4). While the cost model holds no pooled reading
 for them, their plans are those of the formulas they replace.
 
+The local-area release tool's pools of its ``materialize`` stage
+(:data:`LOCAL_AREA_STAGES`, tracker task 3.1 · 2) plan when they start in the
+same way: its matrix chunks, the SSI and Medicaid take-up step's engine runs
+and the SNAP take-up step's (microcosm#1712 part B), which the national
+build's December SSI, Medicaid eligibility and SNAP eligibility runs name.
+They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after
+two units, and with no room for one worker run in the build process. They
+are kept apart from :data:`STAGES_PLANNED_WHEN_THEY_START`, which is keyed
+by name, because the take-up stages' names are the national input runs'.
+
+The national release build's stages are defined here too:
+:data:`POST_EXPORT_SCORING`, certification's post-export scoring;
+:data:`TARGET_COMPILATION` and :data:`INPUT_RUN_STAGES`, the release tool's
+target compilation and population-wide input runs, which plan when they
+start; and :data:`POOLED_STAGES`, the stages its commands plan when they
+start. They stay in this file, which Route A loads by itself.
+
 The module imports only the standard library, and its planning functions take
 the budget and the model as arguments, so Route A's driver and supervisor can
 load this file, :mod:`~microcosm.build.host_resources` and
@@ -96,6 +115,7 @@ __all__ = [
     "AUTO",
     "INPUT_RUN_STAGES",
     "INTERIM",
+    "LOCAL_AREA_STAGES",
     "MARGIN",
     "MEASURED",
     "PLANNER",
@@ -436,6 +456,99 @@ INPUT_RUN_STAGES: Final[Mapping[str, PooledStage]] = {
 STAGES_PLANNED_WHEN_THEY_START: Final[Mapping[str, PooledStage]] = {
     TARGET_COMPILATION.name: TARGET_COMPILATION,
     **INPUT_RUN_STAGES,
+}
+
+
+def _local_area_stage(
+    name: str,
+    description: str,
+    unit_name: str,
+    *,
+    interim_worker_peak_bytes: Mapping[str, int],
+    interim_source: str,
+) -> PooledStage:
+    """A pool of the local-area release tool's ``materialize`` stage
+    (``tools/build_us_acs_local_release.py``), which plans when it starts
+    (tracker task 3.1 · 2). A worker is replaced after two units, as the
+    stage's own plans did before the shared planner; with no room for one
+    worker the pool's units run in the build process, as they did before the
+    pool; they share ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``."""
+    return PooledStage(
+        name=name,
+        pipeline="us_acs_local_release",
+        run_kind="build",
+        description=description,
+        workers_setting="MICROCOSM_LOCAL_MATERIALIZE_WORKERS",
+        max_units_per_worker=POST_EXPORT_SCORING.max_units_per_worker,
+        interim_parent_peak_bytes=None,
+        interim_worker_peak_bytes=interim_worker_peak_bytes,
+        interim_source=interim_source,
+        plans_at_stage_start=True,
+        without_room=SERIAL,
+        unit_name=unit_name,
+        setting_counts="materialize workers",
+    )
+
+
+#: The take-up runs' interim worker figures, until a build measures them:
+#: 6 GiB for batches of up to 2,000 households and 16 GiB above (tracker task
+#: 3.1 · 2). The take-up step's plan before the shared planner planned 16 GiB
+#: for runs of more than 5,000 households, twice post-export scoring's
+#: measured 5,000-household figure (Anthony, 7 December 2026), and 8 GiB from
+#: 2,001 to 5,000; the cost model keeps two batch bands, so the planner keeps
+#: two figures.
+_LOCAL_TAKE_UP_WORKER_PEAK_BYTES: Final = {
+    _SMALL_BATCHES: 6 * _GIB,
+    _LARGE_BATCHES: 16 * _GIB,
+}
+
+_LOCAL_TAKE_UP_INTERIM_SOURCE: Final = (
+    "6 GiB for batches of up to 2,000 households and 16 GiB above (tracker task "
+    "3.1 · 2), until a build measures the stage's own"
+)
+
+#: The local-area release tool's pools, by stage name: ``materialize``'s
+#: matrix chunks, then the SSI and Medicaid take-up step's engine runs and
+#: the SNAP take-up step's (microcosm#1712 part B), which the national
+#: build's runs of the same pass name. Kept apart from
+#: :data:`STAGES_PLANNED_WHEN_THEY_START`, which holds those names for the
+#: national runs, and from :data:`POOLED_STAGES`.
+LOCAL_AREA_STAGES: Final[Mapping[str, PooledStage]] = {
+    stage.name: stage
+    for stage in (
+        _local_area_stage(
+            "materialize_chunks",
+            "the materialize stage's engine pass",
+            "household chunk",
+            interim_worker_peak_bytes=POST_EXPORT_SCORING.interim_worker_peak_bytes,
+            interim_source=(
+                "post-export scoring's interim worker figures, as the chunk plan "
+                "before the shared planner used them, until a build measures "
+                "the stage's own"
+            ),
+        ),
+        _local_area_stage(
+            "december_ssi_amounts",
+            "the local-area December SSI run",
+            "household batch",
+            interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
+            interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,
+        ),
+        _local_area_stage(
+            "medicaid_eligibility",
+            "the local-area Medicaid eligibility run",
+            "household batch",
+            interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
+            interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,
+        ),
+        _local_area_stage(
+            "snap_eligibility",
+            "the local-area SNAP eligibility run",
+            "household batch",
+            interim_worker_peak_bytes=_LOCAL_TAKE_UP_WORKER_PEAK_BYTES,
+            interim_source=_LOCAL_TAKE_UP_INTERIM_SOURCE,
+        ),
+    )
 }
 
 
@@ -907,13 +1020,21 @@ class PooledStagePlan:
             if self.max_units_ahead is None
             else f"; at most {self.max_units_ahead} units at once"
         )
+        units_per_worker = self.max_units_per_worker
+        replaced = (
+            "replaced only when over the cap"
+            if units_per_worker is None
+            else (
+                f"replaced after {units_per_worker} "
+                f"{_plural(self.stage.unit_name, units_per_worker)}"
+            )
+        )
         return (
             f"{title}: {workers} ({self.chosen_by}; {machine}). {room}; "
             f"{_gib(self.worker_peak.bytes)} per worker for "
             f"{_batch_size_text(self.maximum_batch_size)} ({self._figures()}), "
             f"each capped at {_gib(self.memory_cap_bytes or 0)}, run with this "
-            "process's thread settings and replaced only when over the cap"
-            f"{ahead}." + self._hold_text()
+            f"process's thread settings and {replaced}{ahead}." + self._hold_text()
         )
 
 

@@ -106,7 +106,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -423,7 +423,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # changes.
             # microcosm#2133's export input-mass receipt register joins the
             # package's declared resources, which moves it again.
-            "spec_sha256": '7dc30ba2b501bca6d2e74f4e2c29e232eb139ff6955bb2e9fbe7ec14b28b18ef',
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            # microcosm#453's child-disability stage moves it again.
+            "spec_sha256": '10069aa325f8abdac33f7d1ecf367d3f368331eb9e9e89f7042db8bcfed51902',
         },
     }
 

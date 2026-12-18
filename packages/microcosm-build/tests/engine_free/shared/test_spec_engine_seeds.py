@@ -147,6 +147,7 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "immigration_ead_workers_assignment",
             "immigration_ead_students_assignment",
+            "immigration_arrival_year_draw",
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
@@ -267,6 +268,7 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
     assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES | {
         "child_disability_donor_draw",
         "child_disability_tie_draw",
+        "immigration_arrival_year_draw",
     }
     assert set(AUDITED_SOURCE_BY_SITE) == {
         site.id
@@ -512,12 +514,14 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 54
-    added = {"child_disability_donor_draw", "child_disability_tie_draw"}
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 55
+    child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
-    } == added
-    assert {LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in added} == {
+    } == child_draws | {"immigration_arrival_year_draw"}
+    assert {
+        LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in child_draws
+    } == {
         ("literal_salt=child_disability:donor", "person_source_id"),
         ("literal_salt=child_disability:tie", "person_source_id"),
     }
@@ -530,7 +534,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # (microcosm#453).
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "7114d0ce7529a94768aaed7f2f2e7a35dbcefb59a8f97e3f97d689b3a441686e"
+        == '6a3447ea77cd17d7ebf64d9becee7dad223fdd9a035a5fabbfba25621b8a1c8f'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -339,6 +339,7 @@ def _semantic_test_pins(spec, observed_hashes: dict, rendered: dict) -> None:
     from microcosm.build.spec_engine.canonical import sha256_json
     from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
     from microcosm.build.spec_engine.loader import load_bundle
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
     from test_support.microcosm_build.spec_engine_loader import (
         SELECTION_KERNEL_IDS,
         _rich_minimal,
@@ -386,6 +387,9 @@ def _semantic_test_pins(spec, observed_hashes: dict, rendered: dict) -> None:
         receipts["late_schedule"],
     )
     assertion_files = {
+        "engine_free/shared/test_spec_engine_seeds.py": {
+            "LEGACY_V1_PROTOCOL.implementation_sha256": LEGACY_V1_PROTOCOL.implementation_sha256,
+        },
         "engine_free/shared/test_spec_engine_legacy_adapter.py": {
             "legacy_payload['stacked_authority_receipt']['sha256']": receipts[
                 "authority"

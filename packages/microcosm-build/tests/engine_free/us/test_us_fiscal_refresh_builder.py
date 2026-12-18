@@ -3276,6 +3276,7 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
     columns = builder._SIPP_2023_DONOR_SOURCE_COLUMNS
 
     assert len(columns) == len(set(columns))
+    assert {"THTOTINC", "TPTRNINC", "RHPOV"} <= set(columns)
     for donor_columns in (
         builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
@@ -9049,12 +9050,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_feed_mismatches", lambda facts: []
     )
-    monkeypatch.setattr(
-        builder,
-        "compile_us_fiscal_target_registry",
+
+    def fake_compile_registry(facts, **kwargs):
+        captured["source_stage_events"].append("compile_target_registry")
         # Keep the initial registry distinct from the materialized registry
         # the export gate must receive.
-        lambda facts, **kwargs: TargetRegistry((target_spec,), country="us"),
+        return TargetRegistry((target_spec,), country="us")
+
+    monkeypatch.setattr(
+        builder, "compile_us_fiscal_target_registry", fake_compile_registry
+    )
+    mark_build_incomplete = builder._mark_build_incomplete
+
+    def recorded_mark_build_incomplete(*args, **kwargs):
+        captured["source_stage_events"].append("mark_build_incomplete")
+        return mark_build_incomplete(*args, **kwargs)
+
+    monkeypatch.setattr(
+        builder, "_mark_build_incomplete", recorded_mark_build_incomplete
     )
     monkeypatch.setattr(
         builder,
@@ -9083,11 +9096,22 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         return FakeFrame()
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
+
+    def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
+        captured["source_stage_events"].append("snap_fill_base_check")
+        captured["snap_fill_base_check_pooled"] = pooled_base
+
+    monkeypatch.setattr(
+        builder,
+        "_refuse_base_without_snap_fill_inputs",
+        fake_refuse_base_without_snap_fill_inputs,
+    )
     if prepared_pool:
 
         def fake_load_pool(path, *, expected_manifest_sha256):
             assert path == pool_manifest
             assert expected_manifest_sha256 == "a" * 64
+            captured["source_stage_events"].append("load_pool")
             return (
                 FakeFrame(),
                 {
@@ -9788,11 +9812,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_read_sipp_december_person_rows,
     )
 
+    snap_propensity = object()
+
     def fake_snap_fill_asset_propensity(person_rows):
         captured["snap_fill_propensity_measured_from_shared_rows"] = (
             person_rows is captured["sipp_person_rows_reference"]()
         )
-        return None
+        return snap_propensity
 
     monkeypatch.setattr(
         builder, "_snap_fill_asset_propensity", fake_snap_fill_asset_propensity
@@ -10492,6 +10518,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         input_run_workers=None,
         fill_propensity=None,
     ):
+        assert fill_propensity is snap_propensity
         captured["snap_input_run_request"] = input_run_workers
         return frame, {}
 
@@ -10889,6 +10916,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # coverage/parity evaluation errors on the fake frame may append
         # further lines after them.
         message = str(exc)
+        assert captured["snap_fill_base_check_pooled"] is prepared_pool
+        if prepared_pool:
+            # A prepared pool is checked as it loads, before the target
+            # compilation and before the build marks its output incomplete.
+            assert captured["source_stage_events"][:4] == [
+                "load_pool",
+                "snap_fill_base_check",
+                "compile_target_registry",
+                "mark_build_incomplete",
+            ]
         if terminal_mode == "spm_missing_pool":
             assert message == (
                 "Release gates failed: SPM independence role signal failed: "
@@ -11399,6 +11436,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("voluntary_filing", True, {}),
     ]
     assert captured["sipp_person_rows_alive_at_tip_stage"] is False
+    # A base the SNAP fill can't read stops before any source stage: a legacy
+    # base is checked right after it loads.
+    events = captured["source_stage_events"]
+    loaded = events.index("load_frame")
+    assert set(events[:loaded]) == {"compile_target_registry", "mark_build_incomplete"}
+    assert events[loaded : loaded + 3] == [
+        "load_frame",
+        "snap_fill_base_check",
+        "load_weeks_source",
+    ]
     # The SNAP fill propensity is measured from the one shared SIPP read
     # (microcosm#1712 part 2).
     assert captured["snap_fill_propensity_measured_from_shared_rows"] is True
@@ -17306,6 +17353,189 @@ def test_calibration_runtime_records_the_solve_thread_geometry(monkeypatch) -> N
         "omp_num_threads": "7",
     }
     json.dumps(runtime, allow_nan=False)
+
+
+def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
+    """A prepared pool loads at the top of the build, so its SNAP fill inputs
+    are checked right there, before the target compilation and the build's
+    incomplete mark. A legacy base loads later and is checked right after."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    checks = {
+        ast.unparse(call): call.lineno
+        for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")
+    }
+    assert set(checks) == {
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)",
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)",
+    }
+    pooled = checks[
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)"
+    ]
+    legacy = checks[
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)"
+    ]
+    pool_loads = [
+        call.lineno
+        for name in (
+            "load_simulation_ready_us_multispine_pool",
+            "_load_base_pool_if_identified",
+        )
+        for call in _calls_named(main_fn, name)
+    ]
+    [compiled] = _calls_named(main_fn, "compile_us_fiscal_target_registry")
+    [marked] = _calls_named(main_fn, "_mark_build_incomplete")
+    [loaded] = _calls_named(main_fn, "_load_frame")
+    assert len(pool_loads) == 2
+    assert max(pool_loads) < pooled < min(compiled.lineno, marked.lineno)
+    assert loaded.lineno < legacy
+
+
+def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
+    monkeypatch, tmp_path
+) -> None:
+    """A prepared pool can also arrive through ``--base-h5``, identified by its
+    sibling manifest. It gets the pooled check as it loads, with no allowance
+    for the stages a pooled base skips, before the target compilation, the
+    build's incomplete mark and the generic loader."""
+
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+    pool_h5 = tmp_path / "pool.h5"
+    pool_h5.write_bytes(b"pool identity comes from its sibling manifest")
+    out = tmp_path / "out"
+    columns = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # A stage a legacy base runs supplies keogh_distributions; a pool skips it.
+    pool = SimpleNamespace(
+        table={
+            "person": pd.DataFrame(columns=sorted(columns - {"keogh_distributions"}))
+        }.__getitem__
+    )
+    identity = SimpleNamespace(
+        path=pool_h5.resolve(), verified_digest=lambda *, consumer: "a" * 64
+    )
+    loads = []
+
+    def identified(path, *, allow_gate_failed_base_pool):
+        loads.append(Path(path))
+        return pool, {"status": "simulation_ready"}, identity
+
+    monkeypatch.setattr(builder, "_git_dirty", lambda: False)
+    monkeypatch.setattr(
+        builder, "_refuse_certified_release_dir_reuse", lambda path: None
+    )
+    monkeypatch.setattr(builder, "_load_base_pool_if_identified", identified)
+    for name in (
+        "compile_us_fiscal_target_registry",
+        "_mark_build_incomplete",
+        "_load_frame",
+    ):
+        monkeypatch.setattr(
+            builder,
+            name,
+            lambda *args, _name=name, **kwargs: pytest.fail(
+                f"{_name} ran before the SNAP fill check"
+            ),
+        )
+
+    with pytest.raises(ValueError, match=r"\['keogh_distributions'\]"):
+        builder.main(
+            [
+                "--base-h5",
+                str(pool_h5),
+                "--ledger-facts",
+                str(tmp_path / "facts.jsonl"),
+                "--out",
+                str(out),
+                "--release-id",
+                "populace-us-2024-base-h5-pool-fixture",
+                "--no-staging",
+                *_export_mass_record_argv(tmp_path),
+            ]
+        )
+
+    assert loads == [pool_h5]
+    assert not out.exists()
+
+
+def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+
+    def check(columns, *, pooled_base):
+        person = pd.DataFrame(columns=sorted(columns))
+        builder._refuse_base_without_snap_fill_inputs(
+            SimpleNamespace(table={"person": person}.__getitem__),
+            pooled_base=pooled_base,
+        )
+
+    complete = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # Outputs of the relationship, retirement-distribution and eligibility
+    # stages, the only stages before the fill that can add a missing input.
+    later = {
+        "is_household_head",
+        "veterans_benefits",
+        "taxable_401k_distributions",
+        "taxable_403b_distributions",
+        "tax_exempt_ira_distributions",
+        "taxable_ira_distributions",
+        "keogh_distributions",
+        "taxable_sep_distributions",
+    }
+    older = {
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+        "strike_benefits",
+    }
+    check(complete - later - older, pooled_base=False)
+    check(complete - older, pooled_base=True)
+    for column in sorted(later):
+        with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+            check(complete - {column}, pooled_base=True)
+    for column in sorted(complete - later - older):
+        for pooled_base in (False, True):
+            with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+                check(complete - {column}, pooled_base=pooled_base)
+
+
+def test_snap_take_up_reads_fill_inputs_before_eligibility_batches(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    calls: list[str] = []
+    monkeypatch.setattr(
+        builder, "_snap_state_target_table", lambda specs: pd.DataFrame({"x": [1]})
+    )
+
+    def fill_inputs(frame, propensity):
+        calls.append("fill_inputs")
+        raise ValueError("SNAP fill income needs the person inputs ['age'].")
+
+    def eligibility(*args, **kwargs):
+        calls.append("eligibility")
+        raise AssertionError("eligibility batches ran before the fill's inputs")
+
+    monkeypatch.setattr(builder, "us_snap_unit_fill_propensity", fill_inputs)
+    monkeypatch.setattr(builder, "_snap_spm_unit_eligibility", eligibility)
+    with pytest.raises(ValueError, match="age"):
+        builder._with_snap_state_take_up_outputs(
+            object(), (), seed=0, fill_propensity=object()
+        )
+    assert calls == ["fill_inputs"]
 
 
 def test_pool_owned_fiscal_transforms_are_guarded_for_prepared_pool_input() -> None:

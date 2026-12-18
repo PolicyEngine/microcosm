@@ -97,7 +97,7 @@ def test_constant_derived_domain_counts_are_complete(
     assert target_counts == {
         "gap_fill_stacked_spine": 50,
         "primary_puf_qrf": 65,
-        "late_producer_dag": 71,
+        "late_producer_dag": 72,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
     assert len(derive_primary_effective_predictor_tuples(imputation)) == 65
@@ -116,7 +116,7 @@ def test_constant_derived_domain_counts_are_complete(
     }
     assert modeled_output_scopes == {
         "primary_puf_qrf": {"puf_clone": 65},
-        "late_producer_dag": {"whole_pool": 71},
+        "late_producer_dag": {"whole_pool": 72},
     }
     assert all(
         "output_coverage_scope" not in target
@@ -156,7 +156,7 @@ def test_constant_derived_domain_counts_are_complete(
         )
         == 0
     )
-    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 92
+    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 93
     compiled_schedule = project_imputation_legacy_payloads(
         imputation,
         sources_document=sources,
@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
+        == 'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == "c51d3192a8823b113bff7e85df5a699b8d0c862119efdedc2303817880b40671"
+        == 'abdb746c02c595fecb376b785a9c2c96851111c85de292ce6ad66d40b4943d98'
     )
 
     assert len(take_up["programs"]) == 24
@@ -224,7 +224,7 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 142
+    assert len(battery["metric_registry"]) == 143
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
@@ -233,7 +233,7 @@ def test_constant_derived_domain_counts_are_complete(
     assert battery_views["metric_counts"] == {
         "boolean_incidence": 56,
         "categorical_tvd": 4,
-        "monetary_sign_separated": 82,
+        "monetary_sign_separated": 83,
     }
     assert set(calibration["targets"]) == {
         "cd_policy",
@@ -257,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 182
-    assert len(resolved_us_spec.columns) == 182
+    assert len(catalogs["columns"]) == 183
+    assert len(resolved_us_spec.columns) == 183
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 54
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 55
     assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
     assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

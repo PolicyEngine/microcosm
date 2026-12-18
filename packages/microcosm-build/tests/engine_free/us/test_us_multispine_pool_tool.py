@@ -1113,10 +1113,13 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # unchanged.
         # Both checkpoint families now bind the ACS bedroom donor and draw
         # contract. The legacy fixture's H5 and agreement bytes stay the same.
+        # microcosm#776 moves it again: the immigration family's entry clock
+        # re-derives the pool engine contracts and late registry identities;
+        # pool_h5 and agreement are still unchanged.
         # microcosm#453 moves the identity again: it binds the take-up
         # contract, which gains the under-18 research-rate exception. pool_h5
         # and agreement remain unchanged.
-        "manifest": "4ab48e1343e1f89a5a0b1b49ade8e52b7f076cf30e9f7d66923b6945b0b6d37e",
+        "manifest": "ca45590af19d84e5596176b25999876dd5edb234784c6fd8379e785f32f2b819",
     }
 
 
