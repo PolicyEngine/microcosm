@@ -2324,11 +2324,19 @@ def _critical_contract_failures(
         initial_loss=10.0,
         final_loss=5.0,
     )
-    builder_failures = builder._release_critical_target_fit_failures(
-        result,
-        target_registry=registry,
-        incumbent_diagnostics=incumbent,
-    )
+    # The publisher's one check covers the critical targets and the Table 1.4
+    # dollar rows, which the builder checks as two entries.
+    builder_failures = [
+        *builder._release_critical_target_fit_failures(
+            result,
+            target_registry=registry,
+            incumbent_diagnostics=incumbent,
+        ),
+        *builder._release_soi_table_1_4_national_dollar_fit_failures(
+            result,
+            target_registry=registry,
+        ),
+    ]
     publisher_rows = []
     for diagnostic in diagnostics:
         spec = specs_by_name.get(diagnostic.name)

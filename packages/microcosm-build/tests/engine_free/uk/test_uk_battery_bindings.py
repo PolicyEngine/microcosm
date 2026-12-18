@@ -1079,24 +1079,33 @@ class TestUKCompatibility:
     def test_the_uk_spec_runs_as_declared_with_named_gaps(
         self, tmp_path, uk_gates
     ) -> None:
-        run = GateBatteryRun(
-            uk_gates,
-            release_id="uk-test-build",
-            report_path=tmp_path / "terminal_gates.json",
-            release_candidate=True,
-            registry=UK_GATE_REGISTRY,
-        )
-        for stage in uk_gates.phases:
-            run.run_phase(stage, EvidenceContext())
-        report = run.report_payload()
+        def run_stages(stages: tuple[str, ...], report_name: str) -> GateBatteryRun:
+            run = GateBatteryRun(
+                uk_gates,
+                release_id="uk-test-build",
+                report_path=tmp_path / report_name,
+                release_candidate=True,
+                registry=UK_GATE_REGISTRY,
+            )
+            for stage in stages:
+                run.run_phase(stage, EvidenceContext())
+            return run
+
+        stages = tuple(uk_gates.phases)
+        report = run_stages(stages, "every_stage.json").report_payload()
 
         assert set(report["gates"]) == {entry.id for entry in uk_gates.gates}
         assert {gate["status"] for gate in report["gates"].values()} == {
             "evidence_absent"
         }
         assert report["shippable"] is False
+        # A run enforces only the stage it ran last, and the stages after
+        # national.end are the local part's.
+        national = run_stages(
+            stages[: stages.index("national.end") + 1], "to_national_end.json"
+        )
         with pytest.raises(GateBatteryBlockedError):
-            run.enforce("national.end", mode=BlockingMode.BLOCKS_ARTIFACT)
+            national.enforce("national.end", mode=BlockingMode.BLOCKS_ARTIFACT)
 
     def test_missing_evidence_names_its_keys(self, uk_gates) -> None:
         phase = evaluate_uk_end_stages(

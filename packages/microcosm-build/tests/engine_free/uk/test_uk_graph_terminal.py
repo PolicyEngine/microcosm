@@ -1549,7 +1549,7 @@ def test_the_calibrated_node_keys_on_the_schema_9_publication_code_not_the_solve
     # catalog_calibration_diagnostics with the UK label choices,
     # dumped from CalibrationDiagnosticsV9. An edit to any of those modules
     # changes the output's bytes, so it must re-key the calibrated node (through
-    # its terminal_code parameter); otherwise a store run with resume="auto"
+    # its end_code parameter); otherwise a store run with resume="auto"
     # serves the old labels. Like the high-value homes evidence code, it stays
     # out of the two kernels' shared code hash. An edit to the catalogs, the
     # schema or the label choices therefore never re-keys the preflight node
