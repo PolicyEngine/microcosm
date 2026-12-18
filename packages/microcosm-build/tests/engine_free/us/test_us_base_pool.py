@@ -598,12 +598,13 @@ def test__given_calibrated_base_and_design_acs__then_pool_is_importance_weighted
 ):
     base = _base_frame(weight_kind=WeightKind.CALIBRATED)
     acs = _acs_frame(weight_kind=WeightKind.DESIGN)
+    # Read before the join, which takes the ACS frame over.
+    assert acs.weights_for("household").kind is WeightKind.DESIGN
 
     result = with_optional_acs_spine(base, acs)
 
     assert result.weights_for("household").kind is WeightKind.IMPORTANCE
     assert base.weights_for("household").kind is WeightKind.CALIBRATED
-    assert acs.weights_for("household").kind is WeightKind.DESIGN
 
 
 def test__given_nullable_existing_spine__then_every_base_row_is_tagged() -> None:
