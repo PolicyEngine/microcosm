@@ -26,12 +26,16 @@ from microcosm.build.gate_battery import (
     GateOutcome,
     GatePhaseReport,
     GateStatus,
+    ReducedBuild,
+    _gates_binding_payload,
+    _gates_manifest_payload,
     assemble_phase_report,
     blocking_outcomes,
     evaluate_entries,
     evaluate_phase,
     gate_phase_report_from_payload,
     gate_phase_report_payload,
+    reduced_build_record,
     scoped_gate_manifest,
     validate_gate_parameters,
 )
@@ -1850,3 +1854,465 @@ class TestSharedScopesAndBindings:
                 EvidenceContext(),
                 registry={"support": binding},
             )
+
+
+_SIZE_DEPENDENT = {
+    "classification": "size_dependent",
+    "reason": "Fewer households fill fewer of the smallest states' cells.",
+}
+_UNCLEAR = {
+    "classification": "unclear",
+    "reason": "Decided by a full-file count the build does not record.",
+}
+_SAMPLE = ReducedBuild(sample_fraction=0.05)
+
+
+def _failing_with_details(gate_name: str, details: dict) -> FunctionBinding:
+    def gate(**kwargs) -> GateResult:
+        return GateResult(
+            name=gate_name,
+            passed=False,
+            failures=(f"{gate_name} failed",),
+            details=details,
+        )
+
+    return FunctionBinding(name=gate_name, gate=gate)
+
+
+class TestReducedBuilds:
+    """A build on fewer households lets through what depends on their number.
+
+    A run states its reduction (``ReducedBuild``: a sample fraction, a
+    household cap, or both). On such a run, a failure its gate measured on an
+    entry that declares ``size_dependent`` is recorded ``failed`` with the
+    entry's class and reason, and does not stop the build. A failure the
+    battery failed closed, absent evidence and every other entry's failure
+    stop it as before (tracker task 1.1 · 1).
+    """
+
+    @staticmethod
+    def _run(manifest, tmp_path, name, *, registry, **kwargs) -> GateBatteryRun:
+        kwargs.setdefault("release_candidate", False)
+        return GateBatteryRun(
+            manifest,
+            release_id="xx-test-build",
+            report_path=tmp_path / name,
+            registry=registry,
+            **kwargs,
+        )
+
+    def test_a_reduction_states_a_fraction_a_cap_or_both(self):
+        assert ReducedBuild(sample_fraction=0.05).to_payload() == {
+            "sample_fraction": 0.05,
+            "household_cap": None,
+        }
+        assert ReducedBuild(household_cap=1).to_payload() == {
+            "sample_fraction": None,
+            "household_cap": 1,
+        }
+        assert ReducedBuild(sample_fraction=0.5, household_cap=20_000).to_payload() == {
+            "sample_fraction": 0.5,
+            "household_cap": 20_000,
+        }
+        # A sample of every household is still a sample build.
+        whole = ReducedBuild(sample_fraction=1)
+        assert whole.to_payload() == {"sample_fraction": 1.0, "household_cap": None}
+        assert isinstance(whole.sample_fraction, float)
+
+    @pytest.mark.parametrize(
+        ("reduction", "error", "message"),
+        [
+            pytest.param(
+                {}, ValueError, "a sample fraction, a household cap", id="neither"
+            ),
+            pytest.param(
+                {"sample_fraction": 0.0}, ValueError, "above 0", id="fraction_zero"
+            ),
+            pytest.param(
+                {"sample_fraction": -0.05},
+                ValueError,
+                "above 0",
+                id="fraction_negative",
+            ),
+            pytest.param(
+                {"sample_fraction": 1.5}, ValueError, "above 0", id="fraction_above_one"
+            ),
+            pytest.param(
+                {"sample_fraction": float("nan")},
+                ValueError,
+                "finite",
+                id="fraction_nan",
+            ),
+            pytest.param(
+                {"sample_fraction": float("inf")},
+                ValueError,
+                "finite",
+                id="fraction_infinite",
+            ),
+            pytest.param(
+                {"sample_fraction": True},
+                TypeError,
+                "sample_fraction",
+                id="fraction_bool",
+            ),
+            pytest.param(
+                {"sample_fraction": "0.05"},
+                TypeError,
+                "sample_fraction",
+                id="fraction_text",
+            ),
+            pytest.param({"household_cap": 0}, ValueError, "1 or more", id="cap_zero"),
+            pytest.param(
+                {"household_cap": -10}, ValueError, "1 or more", id="cap_negative"
+            ),
+            pytest.param(
+                {"household_cap": True}, TypeError, "household_cap", id="cap_bool"
+            ),
+            pytest.param(
+                {"household_cap": 1_000.0}, TypeError, "household_cap", id="cap_float"
+            ),
+            pytest.param(
+                {"household_cap": "1000"}, TypeError, "household_cap", id="cap_text"
+            ),
+            pytest.param(
+                {"sample_fraction": 0.05, "household_cap": 0},
+                ValueError,
+                "1 or more",
+                id="one_of_both_refused",
+            ),
+        ],
+    )
+    def test_any_other_reduction_is_refused(self, reduction, error, message):
+        with pytest.raises(error, match=message):
+            ReducedBuild(**reduction)
+
+    def test_a_reduced_run_cannot_be_a_release_candidate(self, tmp_path):
+        manifest = _manifest([_entry("t_gate", size_dependent=_SIZE_DEPENDENT)])
+
+        with pytest.raises(
+            ValueError, match="a reduced build cannot be a release candidate"
+        ):
+            self._run(
+                manifest,
+                tmp_path,
+                "candidate.json",
+                registry={},
+                release_candidate=True,
+                reduced_build=_SAMPLE,
+            )
+        with pytest.raises(TypeError, match="reduced_build must be a ReducedBuild"):
+            self._run(
+                manifest,
+                tmp_path,
+                "mapping.json",
+                registry={},
+                reduced_build={"sample_fraction": 0.05},
+            )
+        smoke = self._run(
+            manifest,
+            tmp_path,
+            "smoke.json",
+            registry={},
+            synthetic_smoke=True,
+            reduced_build=_SAMPLE,
+        )
+        assert smoke.reduced_build == _SAMPLE
+        assert (
+            self._run(manifest, tmp_path, "full.json", registry={}).reduced_build
+            is None
+        )
+
+    def test_only_measured_failures_of_size_dependent_entries_are_let_through(self):
+        manifest = _manifest(
+            [
+                _entry("t_small_states", size_dependent=_SIZE_DEPENDENT),
+                # A result whose details carry other keys is let through all
+                # the same: the record reads no key of a result's details.
+                _entry("t_unclear", gate="target_fit", size_dependent=_UNCLEAR),
+                _entry("t_passes", gate="parity", size_dependent=_SIZE_DEPENDENT),
+                _entry("t_crashes", gate="support", size_dependent=_SIZE_DEPENDENT),
+                _entry(
+                    "t_absent",
+                    gate="macro_realism",
+                    size_dependent=_SIZE_DEPENDENT,
+                    evidence_absent_blocks=True,
+                ),
+                _entry("t_plain", gate="nonconstant_columns"),
+            ],
+            ["terminal"],
+        )
+        registry = {
+            "exported_nonzero": _binding("exported_nonzero", passes=False),
+            "target_fit": _failing_with_details(
+                "target_fit",
+                {"size_dependent_failures": [], "smallest_cell_households": 3},
+            ),
+            "parity": _binding("parity"),
+            "support": _binding("support", raises=RuntimeError("no frame column")),
+            "nonconstant_columns": _binding("nonconstant_columns", passes=False),
+        }
+        outcomes = evaluate_entries(
+            manifest,
+            [entry.id for entry in manifest.gates],
+            EvidenceContext(),
+            registry=registry,
+        )
+
+        def ids(blocking) -> list[str]:
+            return [outcome.entry.id for outcome in blocking]
+
+        assert ids(blocking_outcomes(outcomes, release_candidate=False)) == [
+            "t_small_states",
+            "t_unclear",
+            "t_crashes",
+            "t_absent",
+            "t_plain",
+        ]
+        reduced = blocking_outcomes(
+            outcomes, release_candidate=False, reduced_build=_SAMPLE
+        )
+        assert ids(reduced) == ["t_crashes", "t_absent", "t_plain"]
+        report = assemble_phase_report(manifest, "terminal", outcomes)
+        assert (
+            report.blocking_outcomes(release_candidate=False, reduced_build=_SAMPLE)
+            == reduced
+        )
+        assert {
+            outcome.entry.id: reduced_build_record(outcome, reduced_build=_SAMPLE)
+            for outcome in outcomes
+        } == {
+            "t_small_states": _SIZE_DEPENDENT,
+            "t_unclear": _UNCLEAR,
+            "t_passes": None,
+            "t_crashes": None,
+            "t_absent": None,
+            "t_plain": None,
+        }
+        assert all(
+            reduced_build_record(outcome, reduced_build=None) is None
+            for outcome in outcomes
+        )
+
+    def test_a_reduced_run_records_the_failure_and_goes_on(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry(
+                    "pf_small_states", phase="preflight", size_dependent=_SIZE_DEPENDENT
+                ),
+                _entry("t_plain", gate="nonconstant_columns"),
+            ]
+        )
+        registry = {
+            "exported_nonzero": _binding("exported_nonzero", passes=False),
+            "nonconstant_columns": _binding("nonconstant_columns"),
+        }
+        context = EvidenceContext()
+        reduced = self._run(
+            manifest,
+            tmp_path,
+            "reduced.json",
+            registry=registry,
+            reduced_build=ReducedBuild(household_cap=1_000),
+        )
+        reduced.run_phase("preflight", context)
+        assert reduced.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        reduced.run_phase("terminal", context)
+        assert reduced.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT) is False
+        written = json.loads(reduced.report_path.read_text())
+        assert written["blocked_at_phase"] is None
+        assert written["gates"]["pf_small_states"]["status"] == "failed"
+        # The same run without the reduction stops at the failure.
+        full = self._run(manifest, tmp_path, "full.json", registry=registry)
+        full.run_phase("preflight", context)
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            full.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+        assert blocked.value.blocking_gate_ids == ("pf_small_states",)
+
+    def test_another_entrys_failure_still_stops_a_reduced_run(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("t_small_states", size_dependent=_SIZE_DEPENDENT),
+                _entry("t_plain", gate="nonconstant_columns"),
+            ],
+            ["terminal"],
+        )
+        run = self._run(
+            manifest,
+            tmp_path,
+            "reduced.json",
+            registry={
+                "exported_nonzero": _binding("exported_nonzero", passes=False),
+                "nonconstant_columns": _binding("nonconstant_columns", passes=False),
+            },
+            reduced_build=_SAMPLE,
+        )
+        run.run_phase("terminal", EvidenceContext())
+        with pytest.raises(GateBatteryBlockedError) as blocked:
+            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        assert blocked.value.blocking_gate_ids == ("t_plain",)
+        assert json.loads(run.report_path.read_text())["blocked_at_phase"] == "terminal"
+
+    def test_a_stage_stop_cannot_be_named_for_a_let_through_entry(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry(
+                    "a_small_states", phase="assembled", size_dependent=_SIZE_DEPENDENT
+                ),
+                _entry("a_later", gate="nonconstant_columns", phase="assembled"),
+                _entry("t_gate", gate="nonconstant_columns"),
+            ],
+            ["assembled", "terminal"],
+        )
+        registry = {
+            "exported_nonzero": _binding("exported_nonzero", passes=False),
+            "nonconstant_columns": _binding("nonconstant_columns"),
+        }
+        stopping = evaluate_entries(
+            manifest, ["a_small_states"], EvidenceContext(), registry=registry
+        )
+        stopped = assemble_phase_report(
+            manifest,
+            "assembled",
+            stopping,
+            blocked_by="a_small_states",
+            unreached=["a_later"],
+            release_candidate=False,
+        )
+        with pytest.raises(
+            ValueError,
+            match="cannot have blocked phase 'assembled'.*size_dependent on a reduced",
+        ):
+            assemble_phase_report(
+                manifest,
+                "assembled",
+                stopping,
+                blocked_by="a_small_states",
+                unreached=["a_later"],
+                release_candidate=False,
+                reduced_build=_SAMPLE,
+            )
+        reduced = self._run(
+            manifest, tmp_path, "reduced.json", registry=registry, reduced_build=_SAMPLE
+        )
+        assert reduced.blocking_outcomes(stopping) == ()
+        with pytest.raises(ValueError, match="none of its outcomes blocks"):
+            reduced.record_phase(stopped)
+        full = self._run(manifest, tmp_path, "full.json", registry=registry)
+        assert full.blocking_outcomes(stopping) == stopping
+        full.record_phase(stopped)
+        assert full.blocked_at_phase == "assembled"
+
+    def test_only_a_reduced_runs_report_carries_the_reduction(self, tmp_path):
+        manifest = _manifest(
+            [
+                _entry("t_small_states", size_dependent=_SIZE_DEPENDENT),
+                # The record says the entry depends on size whatever else
+                # keeps its failure from blocking.
+                _entry(
+                    "t_diagnostic",
+                    gate="per_family_fit",
+                    criticality="diagnostic",
+                    size_dependent=_UNCLEAR,
+                ),
+                _entry(
+                    "t_waived",
+                    gate="target_fit",
+                    waivable=True,
+                    size_dependent=_SIZE_DEPENDENT,
+                ),
+                _entry("t_passes", gate="support", size_dependent=_SIZE_DEPENDENT),
+                _entry("t_plain", gate="nonconstant_columns", criticality="diagnostic"),
+            ],
+            ["terminal"],
+        )
+        registry = {
+            "exported_nonzero": _binding("exported_nonzero", passes=False),
+            "per_family_fit": _binding("per_family_fit", passes=False),
+            "target_fit": _binding("target_fit", passes=False),
+            "support": _binding("support"),
+            "nonconstant_columns": _binding("nonconstant_columns", passes=False),
+        }
+
+        def report(name: str, **kwargs) -> dict:
+            run = self._run(
+                manifest,
+                tmp_path,
+                name,
+                registry=registry,
+                waivers={"t_waived": ["--allow-target-fit"]},
+                **kwargs,
+            )
+            run.run_phase("terminal", EvidenceContext())
+            return json.loads(run.report_path.read_text())
+
+        reduced = report(
+            "reduced.json", reduced_build=ReducedBuild(household_cap=1_000)
+        )
+        full = report("full.json")
+
+        reduction = {"sample_fraction": None, "household_cap": 1_000}
+        assert reduced["reduced_build"] == reduction
+        assert reduced["attestation"]["reduced_build"] == reduction
+        assert {
+            entry_id: row.get("reduced_build_record")
+            for entry_id, row in reduced["gates"].items()
+        } == {
+            "t_small_states": _SIZE_DEPENDENT,
+            "t_diagnostic": _UNCLEAR,
+            "t_waived": _SIZE_DEPENDENT,
+            "t_passes": None,
+            "t_plain": None,
+        }
+        assert reduced["schema_version"] == 4
+        assert reduced["attestation"]["schema_version"] == 7
+        # A run that is not reduced keeps its report's shape.
+        assert "reduced_build" not in full
+        assert "reduced_build" not in full["attestation"]
+        assert all("reduced_build_record" not in row for row in full["gates"].values())
+        # The outcome digest covers the records.
+        assert (
+            reduced["attestation"]["gate_outcomes_sha256"]
+            != full["attestation"]["gate_outcomes_sha256"]
+        )
+        for row in reduced["gates"].values():
+            row.pop("reduced_build_record", None)
+        assert reduced["gates"] == full["gates"]
+
+    def test_a_declared_size_dependence_moves_every_digest(self, tmp_path):
+        def digests(size_dependent) -> tuple[str, str, str]:
+            keys = {} if size_dependent is None else {"size_dependent": size_dependent}
+            run = self._run(
+                _manifest([_entry("t_gate", **keys)]),
+                tmp_path,
+                "digests.json",
+                registry={},
+            )
+            payload = run.report_payload()
+            return (
+                payload["gates_manifest_sha256"],
+                payload["policy_sha256"],
+                payload["spec_fingerprint"],
+            )
+
+        plain = digests(None)
+        declared = digests(_SIZE_DEPENDENT)
+        reclassified = digests({**_SIZE_DEPENDENT, "classification": "unclear"})
+        reworded = digests({**_SIZE_DEPENDENT, "reason": "Another reviewed reason."})
+        for other in (declared, reclassified, reworded):
+            assert all(left != right for left, right in zip(plain, other, strict=True))
+        assert len({declared, reclassified, reworded}) == 3
+
+    def test_the_manifest_payloads_carry_the_declaration_back(self):
+        plain = _manifest([_entry("t_gate")])
+        declared = _manifest(
+            [
+                _entry("t_gate", size_dependent=_SIZE_DEPENDENT),
+                _entry("t_other", gate="support", size_dependent=_UNCLEAR),
+            ]
+        )
+
+        # An entry that declares none keeps its serialized form.
+        assert "size_dependent" not in _gates_manifest_payload(plain)["gates"][0]
+        assert GatesManifest.from_mapping(_gates_manifest_payload(declared)) == declared
+        # A graph node's manifest parameter carries it too, and parses back.
+        assert GatesManifest.from_mapping(_gates_binding_payload(declared)) == declared
