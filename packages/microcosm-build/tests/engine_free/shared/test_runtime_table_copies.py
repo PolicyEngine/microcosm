@@ -101,6 +101,9 @@ _US_COPYING_A_TABLE = {
     "pension_source.fill_asec_pension_source": (
         "returns its table parameter with the pension columns filled"
     ),
+    "puf_donor_aging.UsPufDonorAging.apply": (
+        "ages the tax-unit table of the PUF donor, which is in no frame"
+    ),
     "puma_ladder.assign_us_puma_ladder": (
         "returns its table parameter with the geography columns added"
     ),
