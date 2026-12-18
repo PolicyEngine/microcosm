@@ -120,13 +120,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # then by its values, structural columns and summed term (María's
         # ruling of 16 December 2026).
         "gates_manifest_sha256": (
-            "1dec6518638f378f10b6dd77fdefca283122de94761684840383b53dfbe31d93"
+            "5cd19e99f787e73ca993573382270dda7539d8c062898d1836528540c3959964"
         ),
         "policy_sha256": (
-            "b35ba63fe5b4b7134e6481bfbd5e3469491846fce007637924f962df2b53794c"
+            "43012b02d9e398ff5e5924042a4a99513ccf04d57efd3836aefa9a3873b03ca6"
         ),
         "spec_fingerprint": (
-            "8bb1b25ccf51104c94461ae505d04b0f24c55dceb5cd60ca4d7214d4973ab78d"
+            "8c27c6fb0d0ead681fd2def19bc05312ed13d48e5a21a22719a683ee1c9c636c"
         ),
     },
     "local": {
@@ -142,13 +142,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # entry (microcosm#1712 part B), and by the take-up gate's ACS SNAP
         # share band leaving it (review of #2135).
         "gates_manifest_sha256": (
-            "425880e486ced4fde798e6d3c769b4f6fdb2893629792dd3c23ac237099e1990"
+            "b2c6f09bc8cc100b0393bd8f2bd6c66375f997c5120a04f8407f67f92e5d2010"
         ),
         "policy_sha256": (
-            "bcbb6369242dabd5500dbfe5412720c94cc2ee2a102137c0803ab042d2bb0351"
+            "8b965f99c8289cb6718eac8c628e6c64a09c3e56c7764d452ba518b1d4c65ebe"
         ),
         "spec_fingerprint": (
-            "8b7381e90a04ff7f79861388e5bb35df7d13869c7b4a0584eb3ebe7d1fd36322"
+            "449ce9176cc7f8046adade3047f81424835f9bbf902da470dd12c1e5e3be6590"
         ),
     },
 }
