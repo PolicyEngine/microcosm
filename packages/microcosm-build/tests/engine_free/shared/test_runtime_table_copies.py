@@ -109,6 +109,9 @@ _US_COPYING_A_TABLE = {
     "puf_donor_aging.UsPufDonorAging.apply": (
         "ages the tax-unit table of the PUF donor, which is in no frame"
     ),
+    "puf_qrf_chain.finalize_primary_puf_qrf_chain": (
+        "adds the weights to the donor table it loads from a checkpoint"
+    ),
     "puma_ladder.assign_us_puma_ladder": (
         "returns its table parameter with the geography columns added"
     ),

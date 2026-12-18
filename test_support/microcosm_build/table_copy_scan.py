@@ -15,12 +15,12 @@ whole table:
 - ``<frame>.table(...)``, ``<frame>.link(...)`` and an attribute named after an
   entity (:data:`ENTITY_TABLE_NAMES`), such as ``<frame>.person``;
 - a parameter named after an entity and annotated ``pd.DataFrame``, and each
-  parameter the caller names in ``table_parameters``;
+  parameter or local name the caller gives in ``table_names``;
 - one entry of a mapping of tables, or the loop variable that holds each one. Such
   a mapping is what ``engine_tables(...)`` returns, an attribute named in
   :data:`TABLE_MAPPING_ATTRIBUTES`, a ``tables`` parameter annotated as a mapping,
   or a dictionary built or filled from whole tables;
-- what a method or function that keeps every row and column returns for a whole
+- what a method or function that keeps the rows and columns returns for a whole
   table (:data:`WHOLE_TABLE_METHODS`, :data:`WHOLE_TABLE_FUNCTIONS`);
 - a conditional expression with a whole table on either side;
 - a name bound to one of these, in the same function or one around it.
@@ -36,7 +36,9 @@ table of the table bundle that the UK income-survey clones are built in. It find
 a copy of a name that the function bound to a whole table and then to selected
 rows. It doesn't find a copy of a table that another function returned, or of a
 ``pd.DataFrame`` parameter with any other name, which can hold a whole table or a
-raw survey file: ``table_parameters`` names those that hold a table.
+raw survey file: ``table_names`` gives those that hold a table. It doesn't follow
+a mapping filled by ``update`` or built from pairs, or one kept on an object under
+another name.
 
 It leaves out a ``.copy()`` of selected rows or columns, the shared copying
 functions (``copy_table``, ``copy_for_pandas_writes``, ``engine_tables``) and
@@ -77,12 +79,14 @@ ENTITY_TABLE_NAMES = frozenset(
 #: Attributes that hold a mapping of an object's whole tables.
 TABLE_MAPPING_ATTRIBUTES = frozenset({"tables", "link_tables"})
 
-#: Pandas methods that return every row and column of the table they are called on.
+#: Pandas methods that return the table they are called on with every row and
+#: column, or without the columns or rows they are told to drop.
 WHOLE_TABLE_METHODS = frozenset(
     {
         "assign",
         "astype",
         "copy",
+        "drop",
         "fillna",
         "rename",
         "rename_axis",
@@ -133,24 +137,24 @@ class CopyingFunctions:
 
 
 def scan_package(
-    package_directory: Path, *, table_parameters: Mapping[str, str] | None = None
+    package_directory: Path, *, table_names: Mapping[str, str] | None = None
 ) -> CopyingFunctions:
     """The copying functions of every module in ``package_directory``.
 
     Args:
         package_directory: The folder that holds the modules.
-        table_parameters: For each function named here, as the result names it,
-            the parameter that holds a whole table under a name the scan's rules
-            don't read.
+        table_names: For each function named here, as the result names it, the
+            parameter or local name that holds a whole table where the scan's
+            rules can't tell.
 
     Raises:
         ValueError: If there is no such folder, or if a function named in
-            ``table_parameters`` isn't there or lacks the parameter.
+            ``table_names`` isn't there or doesn't bind the name.
     """
 
     if not package_directory.is_dir():
         raise ValueError(f"No package directory at {package_directory}.")
-    scan = _Scan(table_parameters or {})
+    scan = _Scan(table_names or {})
     for module_file in sorted(package_directory.rglob("*.py")):
         module_name = ".".join(
             module_file.relative_to(package_directory).with_suffix("").parts
@@ -164,31 +168,31 @@ def scan_module(
     tree: ast.Module,
     module_name: str,
     *,
-    table_parameters: Mapping[str, str] | None = None,
+    table_names: Mapping[str, str] | None = None,
 ) -> CopyingFunctions:
     """The copying functions of one parsed module, named under ``module_name``;
-    ``table_parameters`` is as for :func:`scan_package`."""
+    ``table_names`` is as for :func:`scan_package`."""
 
-    scan = _Scan(table_parameters or {})
+    scan = _Scan(table_names or {})
     scan.visit(tree, (module_name,), _Names())
     return scan.result()
 
 
 class _Scan:
-    """The functions found so far, and the named parameters not yet met."""
+    """The functions found so far, and the caller's table names not yet met."""
 
-    def __init__(self, table_parameters: Mapping[str, str]) -> None:
-        self._table_parameters = table_parameters
-        self._not_met = dict(table_parameters)
+    def __init__(self, table_names: Mapping[str, str]) -> None:
+        self._table_names = table_names
+        self._not_met = dict(table_names)
         self._found = CopyingFunctions()
 
     def result(self) -> CopyingFunctions:
         if self._not_met:
             missing = ", ".join(
-                f"{function}: {parameter}"
-                for function, parameter in sorted(self._not_met.items())
+                f"{function}: {table_name}"
+                for function, table_name in sorted(self._not_met.items())
             )
-            raise ValueError(f"No function has these table parameters: {missing}.")
+            raise ValueError(f"No function binds these table names: {missing}.")
         return self._found
 
     def visit(
@@ -200,13 +204,17 @@ class _Scan:
         name = ".".join(
             scope_names if len(scope_names) > 1 else (*scope_names, "<module>")
         )
-        table_parameter = self._table_parameters.get(name)
         parameters = _parameters(scope)
-        if table_parameter in {parameter.arg for parameter in parameters}:
+        bound_here = _bound_names(parameters, statements)
+        given = frozenset({self._table_names.get(name)}) & bound_here
+        if given:
             self._not_met.pop(name, None)
-        else:
-            table_parameter = None
-        names = _names_in(parameters, statements, outer_names, table_parameter)
+        names = _names_in(
+            statements,
+            outer_names.without(bound_here)
+            .joined_with(_names_of_parameters(parameters))
+            .joined_with(_Names(tables=given)),
+        )
         if any(_is_frame_construction(node) for node in statements):
             self._found.calling_frame.add(name)
         if any(_copies_a_table(node, names) for node in statements):
@@ -256,13 +264,11 @@ def _parameters(scope: ast.AST) -> list[ast.arg]:
     ]
 
 
-def _names_in(
-    parameters: list[ast.arg],
-    statements: list[ast.AST],
-    outer: _Names,
-    table_parameter: str | None,
-) -> _Names:
-    """The names that hold whole tables, or mappings of them, inside one scope."""
+def _bound_names(
+    parameters: list[ast.arg], statements: list[ast.AST]
+) -> frozenset[str]:
+    """The names that belong to a scope: its parameters and what it assigns, but
+    not the names it declares ``nonlocal`` or ``global``."""
 
     from_outside = {
         name
@@ -270,16 +276,20 @@ def _names_in(
         if isinstance(node, ast.Nonlocal | ast.Global)
         for name in node.names
     }
-    bound_here = {parameter.arg for parameter in parameters} | {
+    assigned = {
         node.id
         for node in statements
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
     }
-    names = outer.without(frozenset(bound_here - from_outside)).joined_with(
-        _names_of_parameters(parameters)
+    return frozenset(
+        ({parameter.arg for parameter in parameters} | assigned) - from_outside
     )
-    if table_parameter is not None:
-        names = names.joined_with(_Names(tables=frozenset({table_parameter})))
+
+
+def _names_in(statements: list[ast.AST], names: _Names) -> _Names:
+    """``names``, with those that ``statements`` bind to a whole table or to a
+    mapping of them."""
+
     bindings = [binding for node in statements for binding in _bindings(node)]
     while True:
         # Repeated, because a name can be bound to another that comes later here.
@@ -426,6 +436,7 @@ def _is_table(value: ast.AST, names: _Names) -> bool:
             value.func.attr in WHOLE_TABLE_METHODS
             and _is_table(value.func.value, names)
         )
+        or (value.func.attr in {"get", "pop"} and _is_mapping(value.func.value, names))
     )
 
 
@@ -462,34 +473,41 @@ def _called_name(call: ast.Call) -> str | None:
 
 def _copies_a_table(node: ast.AST, names: _Names) -> bool:
     if isinstance(node, ast.DictComp):
-        return any(
-            _is_deep_copy(part) and _holds_one_entitys_table(part.func.value, generator)
-            for part in ast.walk(node.value)
+        entity_names = frozenset(
+            generator.target.id
             for generator in node.generators
+            if isinstance(generator.iter, ast.Attribute)
+            and generator.iter.attr in {"entities", "links"}
+            and isinstance(generator.target, ast.Name)
+        )
+        return any(
+            _is_deep_copy(part) and _is_of_one_entity(part.func.value, entity_names)
+            for part in ast.walk(node.value)
         )
     return _is_deep_copy(node) and _is_table(node.func.value, names)
 
 
-def _holds_one_entitys_table(value: ast.AST, generator: ast.comprehension) -> bool:
-    """Whether ``value`` is looked up by, or computed from, the name of each entity
-    of a frame that ``generator`` loops over."""
+def _is_of_one_entity(value: ast.AST, entity_names: frozenset[str]) -> bool:
+    """Whether ``value`` is looked up by, or computed from, the name of an entity,
+    with the rows and columns it then has."""
 
-    if not (
-        isinstance(generator.iter, ast.Attribute)
-        and generator.iter.attr in {"entities", "links"}
-        and isinstance(generator.target, ast.Name)
-    ):
-        return False
+    if isinstance(value, ast.IfExp):
+        return _is_of_one_entity(value.body, entity_names) or _is_of_one_entity(
+            value.orelse, entity_names
+        )
     if isinstance(value, ast.Subscript):
-        looked_up_by = [value.slice]
+        given = [value.slice]
     elif isinstance(value, ast.Call):
-        looked_up_by = [*value.args, *(keyword.value for keyword in value.keywords)]
+        if (
+            isinstance(value.func, ast.Attribute)
+            and value.func.attr in WHOLE_TABLE_METHODS
+            and _is_of_one_entity(value.func.value, entity_names)
+        ):
+            return True
+        given = [*value.args, *(keyword.value for keyword in value.keywords)]
     else:
         return False
-    return any(
-        isinstance(key, ast.Name) and key.id == generator.target.id
-        for key in looked_up_by
-    )
+    return any(isinstance(key, ast.Name) and key.id in entity_names for key in given)
 
 
 def _is_deep_copy(node: ast.AST) -> bool:
