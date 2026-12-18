@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import json
 import re
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,7 +44,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     AcsTransferResult,
     declared_acs_transfer_target_families,
 )
-from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.base_pool import spine_column, with_optional_acs_spine
 from microcosm.build.us_runtime.educational_attainment import (
     BACHELORS_DEGREE,
     HIGH_SCHOOL_GRADUATE,
@@ -56,6 +58,11 @@ from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_
 from microcosm.build.us_runtime.spm_composition import check_spm_composition
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_esi_premiums import (
+    build_lane,
+    income_donor,
+    raw_acs,
+)
 
 
 def _must_not_run(*_args: object, **_kwargs: object) -> None:
@@ -1931,3 +1938,43 @@ def test__given_every_acs_transfer_plan__then_none_fills_wages_or_weeks() -> Non
     }
     assert {"hours_worked_last_week", "weekly_hours_worked_before_lsr"} <= targets
     assert targets.isdisjoint({ACS_WAGES, ACS_WEEKS_WORKED})
+
+
+def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
+    monkeypatch,
+) -> None:
+    """The donor the factory qualifies serves the hours fit alone, so the
+    builder lets it go before it joins the surveys (3.1 · 3)."""
+
+    donor_person_tables: list[weakref.ref] = []
+
+    def qualified_hours_donor(base: Frame) -> tuple[Frame, Frame, dict[str, object]]:
+        donor = Frame.adopt(
+            {entity: base.table(entity).copy(deep=False) for entity in base.entities},
+            base.schema,
+            {"household": base.weights_for("household")},
+            base.strata,
+        )
+        donor_person_tables.append(weakref.ref(donor.table("person")))
+        return base, donor, {"source": "fixture"}
+
+    donor_held_at_join: list[bool] = []
+
+    def recorded_join(base: Frame, acs: Frame, **options: Any) -> Frame:
+        gc.collect()
+        donor_held_at_join.append(donor_person_tables[0]() is not None)
+        return with_optional_acs_spine(base, acs, **options)
+
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", recorded_join)
+    result = build_lane(
+        income_donor(120),
+        raw_acs(60, income_sources=True),
+        n_estimators=5,
+        seed=5,
+        esi_premiums=False,
+        hours_donor_factory=qualified_hours_donor,
+    )
+
+    assert donor_held_at_join == [False]
+    assert result.provenance["fit_configuration"]["hours_donor_channel"] == "asec"
+    assert result.provenance["local_hours_source"] == {"source": "fixture"}

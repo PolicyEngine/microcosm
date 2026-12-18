@@ -1,5 +1,7 @@
 # NZ public calibration-target inventory (v0, 2026-07-06)
 
+> **As-of note, added 2026-12-18.** The 2026-07-06 check described under "Verification standard" covers the entries as first written. Sections added or changed from October to December 2026 were not rechecked for this note. Some sources cited in the table have newer editions: row 2 cites MSD's *Annual Report 2025* (rows 7 and 14 repeat its figures) and row 3 its March 2026 *Quarterly Benefit Fact Sheets*, while MSD has since published its *Annual Report 2026* and fact sheets for the June and September 2026 quarters. No figure below has been changed; check a figure against its current source before reusing it.
+
 Public New Zealand data margins for **microcosm-nz** ([epic #343](https://github.com/PolicyEngine/microcosm/issues/343)) — calibrating donor microdata to NZ population/administrative margins, running tax-benefit microsimulation (rules from [rulespec-nz](https://github.com/TheAxiomFoundation/rulespec-nz)), and estimating **dollar** benefit take-up gaps.
 
 **Scope.** Public calibration targets only. For each source: dataset/table, URL (landing + direct download where confirmable), variables, geographic granularity, reference period, cadence, format, licence — and which targets enable **dollar-level** (not just count) calibration.
