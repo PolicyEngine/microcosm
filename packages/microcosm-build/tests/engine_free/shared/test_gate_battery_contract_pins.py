@@ -123,6 +123,7 @@ def _green_uk_details() -> dict[str, dict[str, object]]:
             **dated_exclusions,
         },
         "uk_aggregate_admin": {"anchors_checked": 3},
+        "uk_calibration_aggregate_admin": {"anchors_checked": 3},
         "uk_input_mass_parity": {
             "candidate_name": "candidate",
             "reference_name": "reference",

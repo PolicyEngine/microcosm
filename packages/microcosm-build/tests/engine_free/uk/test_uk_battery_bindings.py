@@ -1349,6 +1349,7 @@ class TestUnevidencedArms:
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
             "uk_aggregate_admin",
+            "uk_calibration_aggregate_admin",
             "uk_local_area_support",
             "uk_local_target_fit",
             "uk_local_per_family_fit",
