@@ -254,6 +254,75 @@ def test_candidate_rules_are_recorded_and_none_is_applied():
     }
 
 
+def test_each_rule_verdict_shows_the_rows_it_rests_on():
+    candidate = [
+        _row("a", 100, 105),
+        _row("b", 200, 190),
+        _row("changed", 50, 50),
+        _row("new", 10, 10),
+        _row("outside", 30, 30, clause=None),
+    ]
+    reference = [
+        _row("a", 100, 110),
+        _row("b", 200, 210),
+        _row("changed", 60, 60),
+        _row("old", 20, 20),
+        _row("outside", 30, 31, clause=None),
+    ]
+
+    payload = _compare(candidate, reference)
+
+    base = payload["comparison"]["candidate_rules"]["compared_share"]
+    # Compared: a, b and outside; left out: changed; held by one build: new, old.
+    assert base["entire_compared_surface"] == {"compared": 3, "rows": 6, "share": 0.5}
+    # The declared set holds all of them but outside.
+    assert base["blocking_subset"] == {"compared": 2, "rows": 5, "share": 0.4}
+    markdown = render_markdown(payload)
+    assert (
+        "- `strictly_lower_total_loss`: would pass on 2 of the 5 rows of the "
+        "declared set that either build has (40.0% compared)."
+    ) in markdown
+    assert (
+        "- `strictly_lower_total_loss`: would pass on 3 of the 6 rows that either "
+        "build has (50.0% compared)."
+    ) in markdown
+    verdicts = [line for line in markdown.splitlines() if line.startswith("- `")]
+    rules = payload["comparison"]["candidate_rules"]
+    assert len(verdicts) == len(rules["blocking_subset"]) + len(
+        rules["entire_compared_surface"]
+    )
+    assert all(" compared). It passes when " in line for line in verdicts)
+
+
+def test_zero_target_rows_stay_out_of_the_shares_and_medians():
+    # A zero target's error is the raw delta: 0.05 here, which a share within
+    # 10% would count if it were a relative error.
+    candidate = [_row("a", 100, 105), _row("zero", 0, 0.05), _row("b", 100, 150)]
+    reference = [_row("a", 100, 130), _row("zero", 0, 0.5), _row("b", 100, 104)]
+
+    payload = _compare(candidate, reference)
+
+    comparison = payload["comparison"]
+    totals = comparison["entire_compared_surface"]
+    assert totals["target_count"] == 3
+    assert totals["zero_target_count"] == 1
+    assert totals["within_tolerance_share"]["candidate"] == pytest.approx(0.5)
+    assert totals["within_tolerance_share"]["reference"] == pytest.approx(0.5)
+    (level,) = comparison["by_level"].values()
+    assert level["zero_target_count"] == 1
+    assert level["candidate_median_absolute_relative_error"] == pytest.approx(0.275)
+    assert level["reference_median_absolute_relative_error"] == pytest.approx(0.17)
+    # The loss keeps the row, scaled by max(|target|, 1).
+    expected = relative_error_loss(
+        np.array([105.0, 0.05, 150.0]),
+        np.array([100.0, 0.0, 100.0]),
+        target_loss_weights=np.ones(3),
+        target_loss_cap=1.0,
+    )
+    assert totals["weighted_loss"]["candidate"] == pytest.approx(expected)
+    assert "zero-target rows left out: 1)" in render_markdown(payload)
+
+
 def test_another_cap_is_reported_with_the_rows_it_cuts():
     candidate = [_row("a", 100, 400), _row("b", 100, 110)]
     reference = [_row("a", 100, 150), _row("b", 100, 250)]

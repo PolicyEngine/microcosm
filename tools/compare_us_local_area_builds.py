@@ -1199,7 +1199,15 @@ def compare_builds(
         if blocking_mode
         else "the candidate's recorded --soi-mode"
     )
-    declaration = declarations.declaration(LOCAL_PRODUCT, mode)
+    try:
+        declaration = declarations.declaration(LOCAL_PRODUCT, mode)
+    except KeyError as error:
+        # A mode main no longer declares (``totals``), or a mistyped
+        # --blocking-mode.
+        raise ComparisonInputError(
+            f"The blocking mode {mode!r} ({mode_from}) is not declared: "
+            f"{error.args[0]} Name a declared mode with --blocking-mode."
+        ) from None
     membership = BlockingMembership(declaration)
     level_of = declarations.level_rule.read
     candidate_rows, candidate_specs, candidate_mismatches = stored_targets(

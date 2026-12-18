@@ -585,6 +585,55 @@ def test_refuses_a_withdrawn_build(builds, capsys):
     assert "withdrawn" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("soi_mode", "extra", "named"),
+    [
+        ("totals", [], "the candidate's recorded --soi-mode"),
+        (
+            "state_county",
+            ["--blocking-mode", "county_state"],
+            "named on the command line",
+        ),
+    ],
+    ids=["a-mode-main-no-longer-declares", "a-mistyped-blocking-mode"],
+)
+def test_refuses_a_blocking_mode_the_spec_does_not_declare(
+    tmp_path, capsys, soi_mode, extra, named
+):
+    reference, _ = _write_build(
+        tmp_path,
+        REFERENCE,
+        _reference_rows(),
+        soi_mode="state",
+        geographies="state,cd",
+        cap=1.0,
+        engine="2.2.1",
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        soi_mode=soi_mode,
+        geographies="state,cd,county",
+        cap=10.0,
+        engine="2.145.3",
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out), *extra]
+    )
+
+    assert code == 2
+    error = capsys.readouterr().err
+    assert "is not declared" in error
+    assert named in error
+    # The refusal names the modes the spec declares.
+    assert "'state_county'" in error
+    assert not out.with_name("scorecard.json").exists()
+
+
 def test_compiled_rows_the_mode_leaves_out_are_outside_the_blocking_subset():
     tool = _tool()
     membership = tool.BlockingMembership(
