@@ -1,8 +1,8 @@
 {
  "schema_version": 1,
  "reference": {
-  "feed": "consumer_facts_us_0015152_districts.jsonl",
-  "feed_sha256": "0211cf41883fa865e0c63e5d45a607fde498cf842c9ccca2c6978ee753017fc0",
+  "feed": "consumer_facts_us_b3e7b41.jsonl",
+  "feed_sha256": "cff73fb0f2caab31e68c05b13b24a802f83dc5342258697c70c6866aee921817",
   "target_period": "2024",
   "registry_compile": "compile_us_fiscal_target_registry(age_targets=True, canonical CD vintage crosswalk) + apply_us_medicaid_enrollment_substitutions; one national + state + congressional-district surface for every artifact (microcosm#449)",
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",

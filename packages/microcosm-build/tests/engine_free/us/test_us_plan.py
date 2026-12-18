@@ -881,8 +881,20 @@ class TestUsSources:
             kinds.index("read_table")
             < kinds.index("derive_puf_policyengine_variables")
             < kinds.index("disaggregate_aggregate_records")
-            < kinds.index("uprate")
+            < kinds.index("derive")
+            < kinds.index("age_donor_columns")
+            < kinds.index("fit_weighted_qrf")
         )
+        # The donor ages by its declared plan, from the build's feed and to
+        # the build year, after the E19200 split and before the fit
+        # (microcosm#1248); the archived uprating stays lineage.
+        assert "uprate" not in kinds
+        aging = operations[kinds.index("age_donor_columns")]
+        assert aging.parameters == {
+            "spec": "puf_donor_aging",
+            "to_year_from_build_config": True,
+            "anchor_facts_from_build_config": True,
+        }
 
         derive_operation = operations[kinds.index("derive_puf_policyengine_variables")]
         assert derive_operation.parameters == {
@@ -964,6 +976,7 @@ class TestUsSources:
         }
         notes = stage.notes
         assert "uprates the raw TY2015 rows before replacing" in notes
+        assert "That uprating reached TY2021 levels only" in notes
         assert "Forbes backbone for aggregate RECID 999999" in notes
         assert "3,900-record open tail" in notes
         assert "does not request unsupported Forbes synthesis" in notes

@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.donor_aging import DonorAgingPlan
 from microcosm.build.gates import EXPLICIT_KIND, FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import (
@@ -25,10 +26,12 @@ from microcosm.build.uk_runtime.bus_fare_pricing import (
     english_region_boardings,
     price_bus_journeys,
 )
-from microcosm.build.uk_runtime.donor_uprating import (
-    apply_donor_uprating,
-    donor_uprating_factors,
-    uprating_operation,
+from microcosm.build.uk_runtime.donor_aging import (
+    age_uk_donor,
+    declared_plan_name,
+    donor_aging_columns_view,
+    plan_column_factors,
+    resolve_uk_donor_aging_plan,
 )
 from microcosm.build.uk_runtime.energy_pricing import (
     CONNECT_RULES,
@@ -369,6 +372,22 @@ UK_LCFS_DONOR_FLOORED_COLUMNS = (
     *CONSUMPTION_VARIABLE_RENAMES.values(),
     "bus_fare_spending",
 )
+#: The household columns the cleaning annualises from weekly amounts: every
+#: amount of money the household donor carries before its aging.
+UK_LCFS_ANNUALISED_COLUMNS = (
+    *CONSUMPTION_VARIABLE_RENAMES.values(),
+    "bus_fare_spending",
+    "hbai_household_net_income",
+    "household_gross_income",
+    "electricity_consumption",
+    "gas_consumption",
+    *UK_LCFS_FUEL_COLUMNS,
+)
+#: The columns the donor's aging plan must declare exactly: the annualised
+#: household amounts and the person incomes summed to the household.
+UK_LCFS_AGED_DONOR_COLUMNS = (*UK_LCFS_ANNUALISED_COLUMNS, *PERSON_LCFS_INCOME_CODES)
+#: ``donor.attrs`` key of the donor aging receipt.
+UK_LCFS_DONOR_AGING_RECEIPT = "donor_aging"
 #: The spend columns a price index carries from the April-to-March diary to
 #: the calendar base year (microcosm#1113). Energy and road fuel are not here:
 #: later steps set their levels for that year.
@@ -973,7 +992,7 @@ class UKLCFSConsumptionResult:
 
     frame: Frame
     support_clip: UKSupportClipReceipt
-    donor_uprating: Mapping[str, Any] | None = None
+    donor_aging: Mapping[str, Any] | None = None
     fuel_flag: Mapping[str, Any] | None = None
     #: Each declared flag step's receipt, by the flag it draws (microcosm#2040).
     flags: Mapping[str, Mapping[str, Any]] | None = None
@@ -1000,8 +1019,8 @@ class UKLCFSConsumptionResult:
             "stage": UK_LCFS_CONSUMPTION_STAGE_NAME,
             "support_clip": self.support_clip.evidence(),
         }
-        if self.donor_uprating is not None:
-            evidence["donor_uprating"] = dict(self.donor_uprating)
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
         if self.fuel_flag is not None:
             evidence["has_fuel_consumption"] = dict(self.fuel_flag)
         for output, receipt in (self.flags or {}).items():
@@ -1121,14 +1140,16 @@ class UKLCFSConsumptionStageTransform:
                 _artifact(self.stage, "lcfs_person_tab"),
             )
         )
-        uprating_factors, uprating_receipt = lcfs_donor_uprating(self.stage)
+        aging = lcfs_donor_aging_plan(self.stage)
+        # Each aged column's factor, for the recomposition's residue receipt.
+        uprating_factors = {} if aging is None else plan_column_factors(aging)
         energy = lcfs_energy_pricing(self.stage)
         shares = lcfs_donor_shares(self.stage)
         flag_steps = lcfs_flag_operations(self.stage)
         donor = clean_lcfs_consumption_table(
             lcfs_person,
             lcfs_household,
-            uprating=uprating_factors,
+            aging=aging,
             energy=energy,
             donor_rake_iterations=_donor_energy_rake_iterations(self.stage),
             shares=shares,
@@ -1291,7 +1312,7 @@ class UKLCFSConsumptionStageTransform:
                     for column in UK_LCFS_FUEL_COLUMNS
                 },
             )
-        uprating = uprating_operation(self.stage)
+        uprating = donor_aging_columns_view(self.stage)
         capture = (
             None
             if uprating is None
@@ -1404,7 +1425,7 @@ class UKLCFSConsumptionStageTransform:
         self.last_result = UKLCFSConsumptionResult(
             frame=result,
             support_clip=clip_result.receipt,
-            donor_uprating=uprating_receipt,
+            donor_aging=donor.attrs.get(UK_LCFS_DONOR_AGING_RECEIPT),
             fuel_flag=fuel_flag_receipt,
             flags={draw.output: draw.receipt for draw in flag_draws} or None,
             donor_energy_split=donor.attrs.get(UK_LCFS_ENERGY_SPLIT_RECEIPT),
@@ -2536,7 +2557,7 @@ def fuel_litres_audit(
     evidence; nothing is gated on it.
     """
 
-    parameters = uprating_operation(stage)
+    parameters = donor_aging_columns_view(stage)
     if parameters is None:
         return None
     to_period = int(parameters["to_period"])
@@ -3484,9 +3505,9 @@ def road_fuel_household_mix(
     the OBR's uniform cars share could not tell the fuels apart.
     """
 
-    uprating = uprating_operation(stage)
+    uprating = donor_aging_columns_view(stage)
     if uprating is None:
-        raise ValueError(f"{UK_LCFS_ROAD_FUEL_MIX_RULE} needs the stage's uprating.")
+        raise ValueError(f"{UK_LCFS_ROAD_FUEL_MIX_RULE} needs the stage's donor aging.")
     terms = _road_fuel_prices_and_litres(uprating, columns=UK_LCFS_ROAD_FUEL_COLUMNS)
     if set(terms) != set(UK_LCFS_ROAD_FUEL_COLUMNS):
         raise ValueError(
@@ -5215,14 +5236,12 @@ def lcfs_bus_fare_pricing(
     }
 
 
-def lcfs_donor_uprating(
-    stage: SourceStageSpec,
-) -> tuple[dict[str, float], dict[str, Any] | None]:
-    """The stage's declared donor uprating factors and receipt (none if undeclared)."""
+def lcfs_donor_aging_plan(stage: SourceStageSpec) -> DonorAgingPlan | None:
+    """The stage's declared donor aging plan, resolved (none if undeclared)."""
 
-    parameters = uprating_operation(stage)
+    parameters = donor_aging_columns_view(stage)
     if parameters is None:
-        return {}, None
+        return None
     declared = {
         str(spec.get("resource"))
         for spec in parameters["columns"].values()
@@ -5230,10 +5249,10 @@ def lcfs_donor_uprating(
     }
     if declared - {UK_LCFS_ROAD_FUEL_RESOURCE}:
         raise ValueError(
-            "lcfs_consumption uprating may only read "
+            "lcfs_consumption donor aging may only read "
             f"{UK_LCFS_ROAD_FUEL_RESOURCE!r}; declared {sorted(declared)}."
         )
-    return donor_uprating_factors(parameters)
+    return resolve_uk_donor_aging_plan(str(declared_plan_name(stage)))
 
 
 def lcfs_ice_share(stage: SourceStageSpec) -> tuple[float, dict[str, Any]]:
@@ -5884,7 +5903,7 @@ def clean_lcfs_consumption_table(
     lcfs_person: pd.DataFrame,
     lcfs_household: pd.DataFrame,
     *,
-    uprating: Mapping[str, float] | None = None,
+    aging: DonorAgingPlan | None = None,
     energy: LCFSEnergyPricing | None = None,
     donor_rake_iterations: int = 1,
     shares: Mapping[str, tuple[str, tuple[str, ...], tuple[str, ...]]] | None = None,
@@ -5892,12 +5911,14 @@ def clean_lcfs_consumption_table(
 ) -> pd.DataFrame:
     """Return the LCFS donor table with annualized consumption variables.
 
-    ``uprating`` maps donor columns to the declared factors that move the
-    2024-25 diary to the base year (``uprate_donor_columns``): the spend
-    columns a quarter back to calendar-2024 prices, the income predictors by
-    one (the diary year is the FRS 2024-25 year; microcosm#1164). It is applied after annualisation and before the
-    donor-side NEED rake, so the income bands and the support-clip ranges see
-    base-year values.
+    ``aging`` is the stage's resolved donor aging plan (``age_donor_columns``
+    in ``uk/donor_aging.json``): the spend columns move a quarter back to
+    calendar-2024 prices, the income predictors by one (the diary year is the
+    FRS 2024-25 year; microcosm#1164). The plan must declare every annualised
+    column (``UK_LCFS_AGED_DONOR_COLUMNS``). It ages after annualisation and
+    before the donor-side NEED rake, so the income bands and the support-clip
+    ranges see base-year values; its receipt is under
+    ``donor.attrs[UK_LCFS_DONOR_AGING_RECEIPT]``.
     ``energy`` (the declared ``price_domestic_energy``) converts the diary's
     energy spend to kWh at the calendar-2024 regional average prices paid, rakes
     the income margin to the NEED means (shape only, no level) and prices back; without it the energy columns
@@ -5963,23 +5984,20 @@ def clean_lcfs_consumption_table(
     household["bus_fare_spending"] = sum(
         _numeric(household[code]) for code in BUS_FARE_LCFS_CODES
     )
-    annualize = [
-        *CONSUMPTION_VARIABLE_RENAMES.values(),
-        "bus_fare_spending",
-        "hbai_household_net_income",
-        "household_gross_income",
-        "electricity_consumption",
-        "gas_consumption",
-        *UK_LCFS_FUEL_COLUMNS,
-    ]
-    for column in annualize:
+    for column in UK_LCFS_ANNUALISED_COLUMNS:
         household[column] = _numeric(household[column]) * WEEKS_IN_YEAR
     for column in PERSON_LCFS_INCOME_CODES:
         totals = person.groupby("case")[column].sum()
         household[column] = household["case"].map(totals).fillna(0.0) * WEEKS_IN_YEAR
     household["household_weight"] = _numeric(household["household_weight"]) * 1_000
-    if uprating:
-        household = apply_donor_uprating(household, uprating)
+    aging_receipt = None
+    if aging is not None:
+        household, aging_receipt = age_uk_donor(
+            household,
+            plan=aging,
+            weights=household["household_weight"].to_numpy(dtype=float),
+            columns=UK_LCFS_AGED_DONOR_COLUMNS,
+        )
     if energy is not None:
         region = household["region"].astype(str).to_numpy()
         in_kwh = energy_spend_to_kwh(household, energy=energy, region=region)
@@ -6012,6 +6030,8 @@ def clean_lcfs_consumption_table(
     if missing:
         raise ValueError(f"LCFS donor has missing values in {missing}.")
     donor.attrs[UK_LCFS_ENERGY_SPLIT_RECEIPT] = energy_split
+    if aging_receipt is not None:
+        donor.attrs[UK_LCFS_DONOR_AGING_RECEIPT] = aging_receipt
     if shares:
         donor.attrs[UK_LCFS_EXCISE_SHARES_RECEIPT] = share_receipt
     return donor

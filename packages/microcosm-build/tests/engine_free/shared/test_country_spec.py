@@ -1135,6 +1135,8 @@ class TestUKCountryPackage:
             # engine levels.
             "frs_record_aging.json",
             "frs_record_aging_engine_pins.json",
+            # The declared aging of every UK imputation donor.
+            "donor_aging.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",
@@ -1355,6 +1357,8 @@ class TestExistingPackagesGeneralize:
             # engine levels.
             "frs_record_aging.json",
             "frs_record_aging_engine_pins.json",
+            # The declared aging of every UK imputation donor.
+            "donor_aging.json",
             "chronicle_feed.json",
             "gates.json",
             "brma_private_rented_households.json",

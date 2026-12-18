@@ -141,6 +141,15 @@ SCHEDULE_E_DONOR_OUTPUTS = (
     SCHEDULE_E_S_CORP_OUTPUT,
     SCHEDULE_E_PASSIVE_OUTPUT,
 )
+#: The passive subset by entity, (g) minus (f) of each entity's columns. They
+#: are not donor outputs: the donor's aging reads them so that each entity's
+#: passive part ages with its entity (microcosm#1248).
+SCHEDULE_E_PASSIVE_PARTNERSHIP_PART = "passive_partnership"
+SCHEDULE_E_PASSIVE_S_CORP_PART = "passive_s_corporation"
+SCHEDULE_E_PASSIVE_PARTS = (
+    SCHEDULE_E_PASSIVE_PARTNERSHIP_PART,
+    SCHEDULE_E_PASSIVE_S_CORP_PART,
+)
 
 
 def schedule_e_line_32_rounding_bound(values: Any) -> np.ndarray:
@@ -177,7 +186,9 @@ def schedule_e_partnership_s_corp_columns(
     Returns:
         ``partnership`` and ``s_corp`` ((g) + (j) - (f) - (h) - (i) of each
         entity's columns), ``line_32`` (E26270 as stored), ``passive`` ((g)
-        minus (f) for both entity types), ``nonpassive`` ((j) minus (h) minus
+        minus (f) for both entity types), ``passive_partnership`` and
+        ``passive_s_corporation`` (its two entity parts), ``nonpassive`` ((j)
+        minus (h) minus
         (i) for both entity types, which is what the processed artifact's
         archived column omits only by (i)), ``archived_nonpassive`` (the
         processed artifact's ``(E25980 - E25960) + (E26190 - E26180)``) and
@@ -212,6 +223,13 @@ def schedule_e_partnership_s_corp_columns(
             "TY2015 PUF Schedule E line 28 column fields are stored as "
             f"nonnegative amounts; got negative values in {negative_legs}."
         )
+    passive_partnership = (
+        values[PUF_PARTNERSHIP_PASSIVE_INCOME]
+        - values[PUF_PARTNERSHIP_PASSIVE_LOSS_ALLOWED]
+    )
+    passive_s_corporation = (
+        values[PUF_S_CORP_PASSIVE_INCOME] - values[PUF_S_CORP_PASSIVE_LOSS_ALLOWED]
+    )
     passive = (
         values[PUF_PARTNERSHIP_PASSIVE_INCOME]
         - values[PUF_PARTNERSHIP_PASSIVE_LOSS_ALLOWED]
@@ -249,6 +267,8 @@ def schedule_e_partnership_s_corp_columns(
         "s_corp": s_corp,
         "line_32": line_32,
         "passive": passive,
+        SCHEDULE_E_PASSIVE_PARTNERSHIP_PART: passive_partnership,
+        SCHEDULE_E_PASSIVE_S_CORP_PART: passive_s_corporation,
         "nonpassive": nonpassive,
         "archived_nonpassive": archived_nonpassive,
         "rounding_bound": rounding_bound,
@@ -346,6 +366,7 @@ def source_year_puf_partnership_s_corp_income(
     processed_tax_unit_weights: Sequence[Any],
     processed_nonpassive_partnership_s_corp_income: Sequence[Any],
     receipt: dict[str, object] | None = None,
+    passive_parts: bool = False,
 ) -> dict[str, np.ndarray]:
     """Return Schedule E line 32 by entity and its passive subset per tax unit.
 
@@ -360,12 +381,18 @@ def source_year_puf_partnership_s_corp_income(
             still has the archived meaning and dollar basis.
         receipt: Optional mutable sink for weighted totals and the synthetic
             allocation ratios.
+        passive_parts: Also return the passive subset by entity
+            (:data:`SCHEDULE_E_PASSIVE_PARTS`), for the donor's aging. On
+            synthetic records each part takes its bucket's ratio to the
+            processed nonpassive amount, as the three outputs do, so the parts
+            sum to the passive subset. The receipt does not record them.
 
     Returns:
         ``partnership_income`` and ``s_corp_income`` (each entity's share of
         Schedule E line 32) and ``passive_partnership_s_corp_income`` (the
         passive subset of their sum), all in TY2015 dollars, the dollar basis
-        of the processed column they replace.
+        of the processed column they replace; with ``passive_parts``, also the
+        two parts.
 
     Raises:
         ValueError: If the layout does not align, the processed column departs
@@ -406,8 +433,11 @@ def source_year_puf_partnership_s_corp_income(
         SCHEDULE_E_S_CORP_OUTPUT: "s_corp",
         SCHEDULE_E_PASSIVE_OUTPUT: "passive",
     }
-    aligned = {output: np.empty(len(weights), dtype=np.float64) for output in leaves}
-    for output, column in leaves.items():
+    parts = {part: part for part in SCHEDULE_E_PASSIVE_PARTS} if passive_parts else {}
+    aligned = {
+        output: np.empty(len(weights), dtype=np.float64) for output in (*leaves, *parts)
+    }
+    for output, column in (*leaves.items(), *parts.items()):
         aligned[output][:regular_count] = regular_columns[column]
 
     aggregate_columns = schedule_e_partnership_s_corp_columns(
@@ -450,6 +480,9 @@ def source_year_puf_partnership_s_corp_income(
             aligned[output][rows] = bucket_nonpassive * ratio
             bucket_receipt[f"{column}_per_return"] = per_return
             bucket_receipt[f"{column}_to_nonpassive_ratio"] = ratio
+        for output, column in parts.items():
+            ratio = float(aggregate_columns[column][index]) / per_return_nonpassive
+            aligned[output][rows] = bucket_nonpassive * ratio
         synthetic_receipt[str(recid)] = bucket_receipt
 
     if not all(np.isfinite(values).all() for values in aligned.values()):
@@ -534,6 +567,9 @@ __all__ = [
     "SCHEDULE_E_DONOR_OUTPUTS",
     "SCHEDULE_E_PARTNERSHIP_OUTPUT",
     "SCHEDULE_E_PASSIVE_OUTPUT",
+    "SCHEDULE_E_PASSIVE_PARTNERSHIP_PART",
+    "SCHEDULE_E_PASSIVE_PARTS",
+    "SCHEDULE_E_PASSIVE_S_CORP_PART",
     "SCHEDULE_E_S_CORP_OUTPUT",
     "schedule_e_line_32_rounding_bound",
     "processed_puf_tax_unit_partnership_s_corp_income",

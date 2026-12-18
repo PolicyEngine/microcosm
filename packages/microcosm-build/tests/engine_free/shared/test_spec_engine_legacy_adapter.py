@@ -143,7 +143,7 @@ def test_compiler_adapter_binds_pool_bedroom_semantics(
     legacy_payload: dict[str, object],
 ) -> None:
     identity = legacy_payload["stacked_checkpoint_static_components"]
-    assert identity["materializer_version"] == 14
+    assert identity["materializer_version"] == 15
     assert_legacy_payload_equal(
         acs_bedroom_contract_identity(), identity["pool_code"]["acs_bedroom_contract"]
     )

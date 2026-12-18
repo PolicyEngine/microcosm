@@ -9,13 +9,11 @@ banding; the tests below move a tape from an earlier year by explicit factors.
 
 from __future__ import annotations
 
-import sys
-from types import SimpleNamespace
-
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
 from microcosm.build.uk_runtime import spi_income
 from microcosm.build.uk_runtime.hmrc_uprating import uk_obr_savings_income_level
 from microcosm.build.uk_runtime.spi_income import (
@@ -25,8 +23,9 @@ from microcosm.build.uk_runtime.spi_income import (
     rebase_spi_donor_savings,
     spi_savings_rebase_published,
 )
+from test_support.microcosm_build.uk_donor_aging import invented_engine_indices
 
-#: The tape's year, as the parameter instants the uprating reads start.
+#: The tape's year, the year the uprating's index levels start from.
 TAPE_YEAR = str(spi_income.SPI_DONOR_INCOME_YEAR)
 
 PUBLISHED = {
@@ -153,22 +152,18 @@ def test_the_committed_rows_give_both_columns_table_3_7s_thirteen_bands() -> Non
     )
 
 
-def test_the_savings_columns_grow_on_the_obr_path_from_2023_24(monkeypatch) -> None:
-    variables = {
-        name: SimpleNamespace(uprating="index")
-        for name in spi_income.SPI_INCOME_UPRATING_VARIABLES.values()
-        if name is not None
-    }
+def _tape_year_step_indices(monkeypatch) -> None:
+    """Every engine index at 100 to the tape's year and 120 after it."""
 
-    def parameters(period):
-        return SimpleNamespace(index=100.0 if period.startswith(TAPE_YEAR) else 120.0)
-
-    system = SimpleNamespace(variables=variables, parameters=parameters)
-    monkeypatch.setitem(
-        sys.modules,
-        "policyengine_uk",
-        SimpleNamespace(CountryTaxBenefitSystem=lambda: system),
+    tape_year = int(TAPE_YEAR)
+    indices = invented_engine_indices(
+        level=lambda year: 100.0 if year <= tape_year else 120.0
     )
+    monkeypatch.setattr(uk_donor_aging, "engine_indices", lambda: indices)
+
+
+def test_the_savings_columns_grow_on_the_obr_path_from_2023_24(monkeypatch) -> None:
+    _tape_year_step_indices(monkeypatch)
     factors, receipt = spi_income._spi_income_uprating_factors.__wrapped__(2024)
 
     level, used = uk_obr_savings_income_level(2023, 2024)
@@ -431,24 +426,7 @@ def test_a_band_too_thin_to_gross_takes_the_all_bands_factor() -> None:
 def test_a_skipped_column_keeps_its_engine_index_from_the_tapes_year(
     monkeypatch,
 ) -> None:
-    variables = {
-        name: SimpleNamespace(uprating="index")
-        for name in spi_income.SPI_INCOME_UPRATING_VARIABLES.values()
-        if name is not None
-    }
-
-    def parameters(period):
-        return SimpleNamespace(index=100.0 if period.startswith(TAPE_YEAR) else 120.0)
-
-    monkeypatch.setitem(
-        sys.modules,
-        "policyengine_uk",
-        SimpleNamespace(
-            CountryTaxBenefitSystem=lambda: SimpleNamespace(
-                variables=variables, parameters=parameters
-            )
-        ),
-    )
+    _tape_year_step_indices(monkeypatch)
     factors, receipt = spi_income._spi_income_uprating_factors.__wrapped__(
         2024, rebased_columns=frozenset({"other_investment_income"})
     )

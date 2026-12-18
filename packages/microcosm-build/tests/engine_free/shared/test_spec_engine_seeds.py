@@ -529,14 +529,22 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
     # Any byte edit to a module the protocol attests moves this digest: last,
-    # the child SSI stage's fixed-cutoff callback in source_runtime and the
-    # under-18 band's exact capacity and reporter floor in ssi_take_up
-    # (microcosm#453); before it, the national gates taking their thresholds
-    # from us/gates.json alone (microcosm#1585 item 11), which changed eight
-    # attested modules' bytes.
+    # microcosm#2040's gate probability in microcosm.fit.qrf, the SNAP state
+    # stage's supplied anchor, draw keys and rates for units outside the
+    # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
+    # whose donor-level pin receipt gives no donor level since 17 Dec.
+    # Taking the national gates' thresholds from us/gates.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
+    # shared classifier's settings in microcosm.fit.categorical, moves it
+    # again.
+    # microcosm#453's fixed-cutoff callback for the child SSI stage in
+    # source_runtime and the under-18 band's exact capacity and reporter
+    # floor in ssi_take_up move it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'b64b2b4e2073dc148331d4fd041707150cfa5fbcf4df772729c6284e358475a3'
+        == '5695d484520ef1898e7a0015047e7ccf4857a31c9f91b78ac0d3dcc8862e5380'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

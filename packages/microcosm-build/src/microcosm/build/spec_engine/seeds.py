@@ -360,6 +360,9 @@ _QRF_KERNEL_MODULES = (
     "microcosm.build.us_runtime.sipp_financial_assets",
     "microcosm.build.us_runtime.sipp_vehicles",
     "microcosm.build.us_runtime.ssi_disability_criteria",
+    # The sign gate boosts with this module's shared classifier settings
+    # (microcosm#2180).
+    "microcosm.fit.categorical",
     "microcosm.fit.qrf",
 )
 
