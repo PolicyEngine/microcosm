@@ -223,10 +223,8 @@ def _evaluate_release_input_coverage(
     # (microcosm#1095); the artifact selector marks the gate evidence_absent
     # when no reference surface arrived.
     # The export of the context's line: on the national line the geographic
-    # clone indices leave too (microcosm#931). The line is read raw and the
-    # export refuses one it does not know: this binding also runs the
-    # preflight's manifest check, and _release_line would bring
-    # weighted_integrity into that phase's reach.
+    # clone indices leave too (microcosm#931). The line is read raw: the
+    # export refuses one it does not know.
     return uk_release_input_coverage_gate(
         _uk_gate_surface(
             uk_release_export_frame(

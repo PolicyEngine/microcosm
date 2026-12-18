@@ -28,12 +28,14 @@ each with a :class:`USCheckBinding`. A check the tools run in several parts
 is one spec; the local-area part's six checks that call another function,
 or the same function with other arguments, are ``us_local_<check>``.
 
-A binding calls the gate function the gate's site calls, looked up where the
-site looks it up and when it runs, so a test that patches a tool's global
-reaches both verdicts. A reference is ``"tool:<name>"`` for a name in the
-build tool's own module (the package never imports ``tools/``: the tool
+A binding calls the gate function the gate's site calls, looked up when it
+runs. A reference is ``"tool:<name>"`` for a name in the build tool's own
+module, where the site looks it up too, so a test that patches the tool's
+global reaches both verdicts (the package never imports ``tools/``: the tool
 passes its live ``globals()`` when it builds its registry, which works however
-the tool was loaded), or ``"<module>:<name>"`` for a package module. Each
+the tool was loaded). It is ``"<module>:<name>"`` for a package module; where
+the site calls its own imported copy of that function, a test patches both
+names. Each
 lookup makes new bindings and resolves every reference once up front, so a
 misspelt name is refused before a gate runs and no shared registry is
 mutated.

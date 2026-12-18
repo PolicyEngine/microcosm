@@ -631,8 +631,11 @@ arguments. `us_runtime/battery_bindings.py` holds one spec per check
 (`US_CHECK_SPECS`), and `USCheckBinding` binds it to the function its site
 calls: a `tool:` reference, looked up in the tool's own globals
 (`check_bindings("us", checks=..., tool=globals())`), or a function on its
-runtime module, so a test that patches the function where the site finds
-it reaches both verdicts. A
+runtime module. A test that patches a `tool:` function in the tool's
+globals reaches both verdicts. A function on its runtime module is looked
+up there, so where a site calls its own imported copy (the pool tool's
+PUMA ladder and block location checks, and the pool runtime's
+hours-worked check) a test patches both names. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it, so an entry whose constant moves fails closed until the two agree.

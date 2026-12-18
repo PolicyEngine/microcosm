@@ -1,14 +1,20 @@
 """Naming each US and UK check changes no entry's outcome.
 
 Each US scope runs through the battery with its tool's gates replaced by
-fixed stand-in verdicts, and the UK file runs on fixed evidence its real
-checks evaluate. Every entry's status, failure lines, details, reason,
-evidence digest, and whether it blocks or is waived must equal the record
-made with the registry before the checks took unique names
+fixed stand-in verdicts, and the UK file runs with its real checks on nearly
+empty evidence and no frame. Every entry's status, failure lines, details,
+reason, evidence digest, and whether it blocks or is waived must equal the
+record made with the registry before the checks took unique names
 (``tests/fixtures/check_outcomes_before_unique_names.json``). Only the check
 name each entry declares is left out of the comparison. An entry added since
 has no record, because no older registry ran it; an entry that is removed or
 deliberately changed takes its record with it.
+
+This compares how each entry resolves, fails closed and blocks, not what its
+check computes: the US stand-ins ignore the arguments they receive, and most
+UK entries record missing or unreadable evidence. The checks' evidence and
+thresholds are tested in ``test_us_battery_bindings``,
+``test_uk_battery_bindings`` and ``test_uk_stage_health``.
 """
 
 from __future__ import annotations
