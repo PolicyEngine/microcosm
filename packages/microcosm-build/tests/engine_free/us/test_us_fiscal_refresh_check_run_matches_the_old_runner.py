@@ -32,6 +32,7 @@ from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_gate_shadow import (
     gate_namespace,
     load_us_gate_tool,
+    stage_places_in_call_order,
     stand_in_gates,
 )
 from test_support.microcosm_build.us_national_gate_battery import (
@@ -307,6 +308,12 @@ def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
+
+
+def test_the_stages_whose_crash_always_stops_the_build_are_the_tools() -> None:
+    places = stage_places_in_call_order(NATIONAL_PART, "_main")
+    always = {place.stage for place in places if place.stops_on_a_crash}
+    assert always - {NATIONAL_END_STAGE} == _NEVER_DEGRADED
 
 
 def test_one_case_has_the_named_change_of_status() -> None:

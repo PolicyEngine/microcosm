@@ -56,6 +56,10 @@ _STOPPED_AT = {
 }
 
 
+#: What each entry's outcome keeps from the old runner.
+_COMPARED = ("status", "failures", "details", "blocking", "waived")
+
+
 @pytest.fixture
 def base():
     return load_us_gate_tool(US_BASE_PART)
@@ -119,12 +123,7 @@ def _separate_processes(base, root: Path, settings: dict) -> tuple[Path, bool]:
 def _decided(document: dict) -> dict[str, dict]:
     (part,) = document["parts"]
     return {
-        outcome["entry"]: {
-            "status": outcome["status"],
-            "failures": outcome["failures"],
-            "blocking": outcome["blocking"],
-            "waived": outcome["waived"],
-        }
+        outcome["entry"]: {key: outcome[key] for key in _COMPARED}
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
@@ -140,7 +139,7 @@ def _expected(case: str) -> dict[str, dict]:
     stop = _STOPPED_AT.get(case, (None, None))[1]
     expected = {}
     for entry_id, entry in recorded["entries"].items():
-        row = {key: entry[key] for key in ("status", "failures", "blocking", "waived")}
+        row = {key: entry[key] for key in _COMPARED}
         if (
             stop is not None
             and row["status"] == "evidence_absent"
@@ -165,9 +164,7 @@ def test_only_the_missing_file_case_has_a_named_change() -> None:
         for name in _RECORDED["cases"]
         if _expected(name)
         != {
-            entry_id: {
-                key: entry[key] for key in ("status", "failures", "blocking", "waived")
-            }
+            entry_id: {key: entry[key] for key in _COMPARED}
             for entry_id, entry in _RECORDED["cases"][name]["entries"].items()
         }
     }

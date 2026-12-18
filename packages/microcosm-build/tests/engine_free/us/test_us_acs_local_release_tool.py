@@ -11221,8 +11221,9 @@ def test_package_of_a_block_v1_staging_run_records_its_location_rule(
     )
     ladder_path, _ = _block_located_hours_frame(tmp_path)
     _mark_staging_block_v1(module, args, ladder_path)
-    # On block_v1 staging finalize also evaluated the block location.
-    save_passing_local_check_results(args.checkpoint_dir, ("finalize",), block_v1=True)
+    # On block_v1 staging finalize also evaluated the block location, and every
+    # step states that location rule.
+    save_passing_local_check_results(args.checkpoint_dir, block_v1=True)
     result = module.do_package(args)
     build_manifest = json.loads(
         (Path(result["release_dir"]) / "build_manifest.json").read_text()

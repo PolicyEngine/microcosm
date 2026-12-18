@@ -147,11 +147,13 @@ def _name_reader(tree: ast.Module) -> Callable[[ast.AST], str | None]:
 
 @dataclass(frozen=True)
 class StagePlace:
-    """One place of a build tool that runs a stage, and whether the stage
-    waits there for a later stage's call to decide it."""
+    """One place of a build tool that runs a stage: whether the stage waits
+    there for a later stage's call to decide it, and whether a check that
+    crashes there always stops the build (``degraded=False``)."""
 
     stage: str
     waits: bool
+    stops_on_a_crash: bool = False
 
 
 def stage_places_in_call_order(part: str, *starts: str) -> list[StagePlace]:
@@ -182,7 +184,13 @@ def stage_places_in_call_order(part: str, *starts: str) -> list[StagePlace]:
                 waits = name in _WAITING_PLACE_HELPERS or any(
                     keyword.arg == "decide_at" for keyword in node.keywords
                 )
-                places.append(StagePlace(stage, waits))
+                stops_on_a_crash = any(
+                    keyword.arg == "degraded"
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is False
+                    for keyword in node.keywords
+                )
+                places.append(StagePlace(stage, waits, stops_on_a_crash))
         elif name in functions and name not in calling:
             visit(functions[name], (*calling, name))
 

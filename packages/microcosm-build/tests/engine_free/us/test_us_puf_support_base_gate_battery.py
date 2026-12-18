@@ -631,7 +631,9 @@ def test_a_completed_step_without_readable_check_results_stops_a_full_build(
         missing = check_run.missing
         assert missing[0].startswith("the source_construction step's check results:")
         assert missing[1] == (
-            "the pre_clone_enrichment step saved no check results: run that step again"
+            "the pre_clone_enrichment step saved no check results: start the "
+            "build again in a new checkpoint directory, because a completed step "
+            "does not run again"
         )
         with pytest.raises(SystemExit, match="no outcome reached the process"):
             base._finish_check_run()

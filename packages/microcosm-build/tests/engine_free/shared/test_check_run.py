@@ -125,6 +125,7 @@ def _open(
     report_criticality: str = "diagnostic",
     save_path=None,
     carry_from=(),
+    missing_file_advice: str | None = None,
 ):
     return open_check_run(
         _manifest(report_criticality=report_criticality),
@@ -134,6 +135,7 @@ def _open(
         results_path=tmp_path / name,
         save_path=save_path,
         carry_from=carry_from,
+        missing_file_advice=missing_file_advice,
         release_candidate=release_candidate,
         reduced_build=reduced_build,
         conditions={"ladder": ladder},
@@ -685,12 +687,28 @@ def test_a_carried_stage_is_decided_again_under_the_later_processs_waivers(
     assert (row["waived"], row["blocking"]) == (False, True)
 
 
+def test_the_note_of_a_missing_step_file_says_what_the_tool_advises(tmp_path) -> None:
+    unreadable = tmp_path / "check_results" / "second.json"
+    unreadable.parent.mkdir()
+    unreadable.write_text("{")
+    with _open(
+        tmp_path,
+        carry_from=[
+            ("first", tmp_path / "check_results" / "first.json"),
+            ("second", unreadable),
+        ],
+        missing_file_advice="run that step again",
+    ) as run:
+        missing, refused = run.missing
+    assert missing == "the first step saved no check results: run that step again"
+    assert refused.startswith("the second step's check results: cannot read ")
+    assert "run that step again" not in refused
+
+
 def test_a_missing_step_file_is_noted_and_its_stages_are_absent(tmp_path) -> None:
     missing = tmp_path / "check_results" / "first.json"
     with _open(tmp_path, carry_from=[("first", missing)]) as run:
-        assert run.missing == (
-            "the first step saved no check results: run that step again",
-        )
+        assert run.missing == ("the first step saved no check results",)
         for stage in _STAGES[2:]:
             run_stage(stage, {})
         with pytest.raises(StageBlockedError) as blocked:
@@ -699,7 +717,7 @@ def test_a_missing_step_file_is_noted_and_its_stages_are_absent(tmp_path) -> Non
     part = _part(tmp_path / "check_results.json")
     row = _outcomes(part)["a_first"]
     assert row["status"] == "evidence_absent"
-    assert "the first step saved no check results: run that step again" in row["reason"]
+    assert "the first step saved no check results" in row["reason"]
     # The stop is at the first stage in file order that blocks; base.beta, also
     # without an outcome, comes after it, so it is not reached (question 5, A).
     assert _stage_statuses(part)["base.beta"] == "unreached"

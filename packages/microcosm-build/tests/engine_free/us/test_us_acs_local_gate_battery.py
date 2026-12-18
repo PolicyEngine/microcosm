@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.build.check_run import current_check_run
-from microcosm.build.gate_battery import EvidenceContext, GateStatus
+from microcosm.build.gate_battery import EvidenceContext, GateStatus, ReducedBuild
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime.battery_bindings import us_gate_specs
 from microcosm.diagnostics.check_results import CheckResultsV1
@@ -510,6 +510,16 @@ def test_a_full_build_is_a_release_candidate_and_a_sample_build_is_not(
     capped = _args(tmp_path, max_households=1_000)
     assert not acs._local_gate_release_candidate(capped, "materialize")
     assert not acs._local_gate_release_candidate(capped, "package")
+    # A recorded cap below 1 is no reduction a run can state, but the build is
+    # no release candidate either: package refuses it by its cap.
+    for cap in (0, -1):
+        unusable = _args(tmp_path, max_households=cap)
+        assert not acs._local_gate_release_candidate(unusable, "package")
+        assert acs._local_gate_reduced_build(unusable, "package") is None
+        sampled = _args(tmp_path, max_households=cap, sample_fraction=0.1)
+        assert acs._local_gate_reduced_build(sampled, "materialize") == ReducedBuild(
+            sample_fraction=0.1
+        )
     # The steps after materialize go by what it drew, as the run identity
     # records it, whatever their own --sample-fraction says.
     args = _args(tmp_path)
