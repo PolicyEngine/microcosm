@@ -4582,7 +4582,7 @@ def test_the_snap_stage_records_its_gate_and_stops_on_a_failure(
 
 
 def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
-    monkeypatch,
+    tmp_path, monkeypatch
 ) -> None:
     """With a joint donor, the stage reads the staging register's reviewed
     income nulls, probed in the frame's own column types, so a null it reads
@@ -4617,13 +4617,14 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "acs_local_snap_take_up_signal_gate",
-        lambda frame, *, receipt: GateResult(
+        lambda frame, *, receipt, **_thresholds: GateResult(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
-    module._with_local_snap_take_up(
-        frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
-    )
+    with armed_local_gate_battery(module, tmp_path):
+        module._with_local_snap_take_up(
+            frame, seed=3, targets=targets, summary_path=Path("s"), hh_chunk=10
+        )
     assert read == [(Path("s"), person.dtypes.to_dict())]
     assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
