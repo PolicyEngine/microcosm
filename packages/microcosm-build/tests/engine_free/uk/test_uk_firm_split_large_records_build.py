@@ -1,12 +1,10 @@
-"""Tier 2 step H1: the flag-on build at test size. NOT RUN before stage 0.
+"""Tier 2 step H1: the flag-on build at test size.
 
 The sealed text (section 8) runs no H1 flag-on build, on the fixture or on
-real rows, before H1's stage 0 is sealed. Every test here is skipped by a
-hard-coded module mark, with no environment toggle: the module fixture that
-builds is only reached by a test, so nothing builds while the mark stands.
-The pre-build reviewer reads these tests. The five builds refuse any HEAD
-but the stage 0 commit, so the mark is lifted in a later commit, after stage 0
-is sealed and the builds have run; only then do these tests run.
+real rows, before H1's stage 0 is sealed. Until then every test here was
+skipped by a hard-coded module mark. The five builds refused any HEAD but the
+stage 0 commit, so the mark was lifted in a later commit, after stage 0 was
+sealed, the builds had run and the full-stage check had exited.
 
 On the repo's thinned fixture build, T10p-3's ``step`` recipe at test size,
 the same seed, H1 off and on. The fixture's input files are real ONS and HMRC
@@ -41,11 +39,6 @@ from microcosm.build.uk_runtime.firm_table import (
     validate_uk_firm_table,
 )
 from test_support.paths import paths_for
-
-#: Hard-coded: no flag-on build before H1's stage 0 is sealed.
-pytestmark = pytest.mark.skip(
-    reason="H1's stage 0 is not sealed: no flag-on build runs (sealed text, section 8)"
-)
 
 PATHS = paths_for("microcosm-build")
 FIXTURES = PATHS.tests / "fixtures" / "uk"
