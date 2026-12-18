@@ -19,7 +19,8 @@ check that:
 
 A step that fits a model, or whose values go through a BLAS product, can round
 its last digit differently on another machine. Its digest is recorded per
-operating system and machine, and its check skips where none is recorded.
+operating system and machine, and its check skips where none is recorded or
+the libraries that compute it have other versions than it was recorded with.
 Every other digest holds on every platform. Two of those steps draw childcare
 hours from SciPy's normal quantile, whose last bit depends on the machine, so
 their results' floats are rounded before they are digested.
@@ -34,6 +35,7 @@ import platform
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from importlib.metadata import version
 from types import SimpleNamespace
 from unittest import mock
 
@@ -73,6 +75,7 @@ from microcosm.build.uk_runtime import (
 )
 from microcosm.build.uk_runtime.national_frame import uk_national_frame, uk_time_period
 from microcosm.frame import Frame
+from test_support.locked_versions import locked_versions
 from test_support.microcosm_build import (
     uk_child_benefit_take_up as child_benefit_fixtures,
 )
@@ -601,6 +604,16 @@ STEPS: dict[str, _Step] = {
 }
 
 
+#: The libraries the digests recorded per machine were computed with.
+_RECORDED_DEPENDENCIES = {
+    "numpy": "2.4.6",
+    "pandas": "3.0.3",
+    "scipy": "1.17.1",
+    "scikit-learn": "1.9.1",
+    "quantile-forest": "1.5.0",
+}
+
+
 @pytest.fixture(params=STEPS)
 def step_name(request) -> str:
     return request.param
@@ -619,7 +632,20 @@ def _recorded_digest(name: str, observed: str) -> str:
             stacklevel=2,
         )
         pytest.skip(f"The digest of {name} is recorded on {sorted(recorded)} only.")
+    installed = {library: version(library) for library in _RECORDED_DEPENDENCIES}
+    if installed != _RECORDED_DEPENDENCIES:
+        pytest.skip(
+            f"The digest of {name} was recorded with {_RECORDED_DEPENDENCIES}, "
+            f"not {installed}."
+        )
     return recorded[here]
+
+
+def test_the_machine_digests_were_recorded_with_the_locked_library_versions() -> None:
+    """A lock change that moves these libraries must record those digests again,
+    which would otherwise only skip."""
+
+    assert _RECORDED_DEPENDENCIES == locked_versions(_RECORDED_DEPENDENCIES)
 
 
 def test_step_result_shares_the_columns_it_leaves_unchanged(step_name: str) -> None:
