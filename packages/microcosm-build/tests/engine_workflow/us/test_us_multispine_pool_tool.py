@@ -429,7 +429,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # it again.
             # Taking the national gates' thresholds from us/gates.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
-            "spec_sha256": '88a76525f9d4b76dd23149009efad7dd466f056c5cf66c41e7eb82618e3b8595',
+            # microcosm#1928's adult-band fence for the L0+refit arm, in
+            # ssi_take_up's docstring, moves it again through the seed protocol.
+            "spec_sha256": 'e6d1e96e7caf6e00cd65d32498f1d12eb18604c8687cf21fd2676e79b533eabe',
         },
     }
 

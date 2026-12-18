@@ -502,8 +502,10 @@ EXPECTED_HASHES = {
     # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
     # changes the source manifest, and the protocol's attested modules change.
-    "seed_map": '468a291d5e868fb4e8be58d2d9eaabaa60069e2ad432659e16646eb08704319e',
-    "seed_protocol": 'bb07e217e533b47d1cd3f9193ea2a858d43c70bc29a05ca172423c33caebdcb1',
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves both again through its attested bytes; no draw changes.
+    "seed_map": 'a4ba9c4a73dc8e308501404d0f20b5ee2bee3c36975b0ade19b98ea05963e67c',
+    "seed_protocol": 'e26345545200bf4af7e34314d417b30596a941e4db8981a92c3fceaf8e710ddc',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

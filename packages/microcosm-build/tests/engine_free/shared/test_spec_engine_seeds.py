@@ -523,9 +523,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Taking the national gates' thresholds from us/gates.json alone
     # (microcosm#1585 item 11) moves it again: eight attested modules'
     # bytes change.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '47722e38ed0dae85e1b6837559adbe3de6f09e26df83e2c3741c234d4127054a'
+        == 'd8279054cb982b3e08edaab02b5d9583ab3320690c067ddb64f6ec23bf90cbf7'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
