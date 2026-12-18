@@ -257,3 +257,30 @@ def test_the_parser_refuses_a_check_naming_an_undeclared_stage() -> None:
     raw["checks"][1]["stage"] = "release.preflight"
     with pytest.raises(ValueError, match="not in the declared stages"):
         GatesManifest.from_mapping(raw)
+
+
+@pytest.mark.parametrize("old_key", ["phases", "gates"])
+def test_the_parser_refuses_an_old_header_key_beside_the_new_ones(old_key) -> None:
+    # Review round 1: a leftover old key would otherwise load and be ignored.
+    raw = _check_file()
+    raw[old_key] = []
+    with pytest.raises(ValueError, match=rf"unknown keys \['{old_key}'\]"):
+        GatesManifest.from_mapping(raw)
+
+
+def test_both_loaders_refuse_a_package_declaring_the_old_check_file(
+    tmp_path,
+) -> None:
+    # Review round 1: a package naming gates.json must fail, not load with no
+    # checks while its checks.json row is missing.
+    root = _package_copy(tmp_path, "be")
+    (root / "checks.json").rename(root / "gates.json")
+    package_path = root / "country_package.json"
+    package = json.loads(package_path.read_text(encoding="utf-8"))
+    for row in package["resources"]:
+        if row["path"] == "checks.json":
+            row["path"] = "gates.json"
+    package_path.write_text(json.dumps(package), encoding="utf-8")
+    for loader in (load_country_spec, load_gates_manifest):
+        with pytest.raises(ValueError, match="gates.json.*renamed checks.json"):
+            loader(root)

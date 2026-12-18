@@ -475,6 +475,7 @@ def test_national_gates_evaluate_the_calibration_part_and_record_the_evidence(
     national, manifest, store, frame, registry = _run(tmp_path, monkeypatch)
     report = json.loads(_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report"))
     assert report["kind"] == "uk_national_gate_report"
+    assert report["schema_version"] == 2
     assert report["posture"] == "calibration_seam"
     assert report["part"] == "calibration"
     assert not {"policy_suffix", "scope", "scope_exclusions"} & set(report)

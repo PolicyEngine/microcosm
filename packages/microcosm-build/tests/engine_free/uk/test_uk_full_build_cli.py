@@ -4263,6 +4263,55 @@ def test_a_preflight_refusal_is_blocked_at_preflight_not_passed(tmp_path, monkey
     assert outcome["id"] == gate and row.gate_verdicts[gate]["verdict"] == "failed"
 
 
+def _check_document(upstream: dict[str, list[str]], own: dict[str, list[str]]) -> dict:
+    """A full check document holding these check ids under these stages."""
+
+    def stage_report(stage: str, check_ids: list[str]) -> dict:
+        return {
+            "phase": stage,
+            "outcomes": [{"id": check_id} for check_id in check_ids],
+        }
+
+    return {
+        "upstream_phase_reports": {
+            f"report_{position}": stage_report(stage, check_ids)
+            for position, (stage, check_ids) in enumerate(upstream.items())
+        },
+        "stage_reports": [
+            stage_report(stage, check_ids) for stage, check_ids in own.items()
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("blocking", "expected_stage"),
+    [
+        (["uk_local_target_fit"], "local.end"),
+        (["uk_local_target_fit", "uk_target_fit"], "calibration.end"),
+        (["uk_target_fit", "uk_spine_check"], "spine.assembled"),
+        (["a_check_no_report_holds"], "calibration.end"),
+    ],
+    ids=["one-stage", "two-stages", "upstream-spine-report", "held-by-no-report"],
+)
+def test_a_block_names_the_earliest_declared_stage_holding_a_blocking_check(
+    blocking, expected_stage
+):
+    # The document lists local.end before national.end, so the order comes from
+    # uk/checks.json and not from the document.
+    document = _check_document(
+        upstream={
+            "national.preflight": ["uk_preflight_check"],
+            "spine.assembled": ["uk_spine_check"],
+        },
+        own={
+            "calibration.end": ["uk_target_fit"],
+            "local.end": ["uk_local_target_fit"],
+            "national.end": ["uk_national_check"],
+        },
+    )
+    assert cli._earliest_blocking_stage(document, blocking) == expected_stage
+
+
 def test_a_raised_error_is_classified_in_the_staging_run(tmp_path, monkeypatch):
     """A build that raises closes ``failed`` with a mapped code and class."""
     pytest.importorskip("tables")
