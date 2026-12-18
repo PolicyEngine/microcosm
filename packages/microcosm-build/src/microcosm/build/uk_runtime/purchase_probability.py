@@ -141,7 +141,6 @@ __all__ = [
     "OUTSIDE_SDLT_REGIONS",
     "MainHomeCharges",
     "MainResidenceDraws",
-    "MainResidencePurchases",
     "MainResidenceRates",
     "PurchaseCheckThresholds",
     "PurchaseColumns",
@@ -151,7 +150,6 @@ __all__ = [
     "load_purchaser_facts",
     "main_residence_operation_parameters",
     "main_residence_purchase_report",
-    "main_residence_purchases",
     "main_residence_rates",
     "price_band_codes",
     "purchaser_facts_from_rows",
@@ -632,15 +630,6 @@ class MainResidenceRates:
     kept_ages: np.ndarray
     kept_regions: np.ndarray
     summary: dict[str, object]
-
-
-@dataclass(frozen=True)
-class MainResidencePurchases:
-    """The two columns, in the households' row order, and the report."""
-
-    probability: np.ndarray
-    first_purchase_share: np.ndarray
-    report: dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -1347,59 +1336,6 @@ def main_residence_purchase_report(
             entry.update(fitted)
         report["first_purchase_share"].update(summary["first_purchase_share"])
     return report
-
-
-def main_residence_purchases(
-    households: pd.DataFrame,
-    reference_ages: np.ndarray,
-    weights: np.ndarray,
-    sources: np.ndarray,
-    facts: PurchaserFacts,
-    *,
-    columns: PurchaseColumns = DEFAULT_COLUMNS,
-    minimum_sources: int = MINIMUM_SOURCE_HOUSEHOLDS,
-    cap: float = PROBABILITY_CAP,
-    additional_dwellings: str = ADDITIONAL_DWELLINGS,
-    claim_window: tuple[float, float] = FIRST_PURCHASE_CLAIM_WINDOW,
-    charges: MainHomeCharges | None = None,
-    thresholds: PurchaseCheckThresholds = CHECK_THRESHOLDS,
-) -> MainResidencePurchases:
-    """The two columns fitted at ``weights`` and their report at the same
-    weights: :func:`main_residence_rates`, then
-    :func:`main_residence_purchase_report` with the fit."""
-
-    rates = main_residence_rates(
-        households,
-        reference_ages,
-        weights,
-        sources,
-        facts,
-        columns=columns,
-        minimum_sources=minimum_sources,
-        cap=cap,
-        additional_dwellings=additional_dwellings,
-        claim_window=claim_window,
-    )
-    report = main_residence_purchase_report(
-        households,
-        reference_ages,
-        weights,
-        sources,
-        facts,
-        rates.probability,
-        rates.first_purchase_share,
-        columns=columns,
-        additional_dwellings=additional_dwellings,
-        claim_window=claim_window,
-        charges=charges,
-        thresholds=thresholds,
-        rates=rates,
-    )
-    return MainResidencePurchases(
-        probability=rates.probability,
-        first_purchase_share=rates.first_purchase_share,
-        report=report,
-    )
 
 
 def main_residence_operation_parameters() -> dict[str, object]:

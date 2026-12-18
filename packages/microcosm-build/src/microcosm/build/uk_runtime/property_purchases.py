@@ -1063,6 +1063,7 @@ def impute_property_purchases(
 
     # The main home's rule imports this module's names.
     from microcosm.build.uk_runtime.purchase_probability import (
+        ADDITIONAL_DWELLINGS,
         DEFAULT_COLUMNS,
         draw_main_residence_purchases,
         load_purchaser_facts,
@@ -1102,6 +1103,10 @@ def impute_property_purchases(
             raise ValueError(
                 f"Main-home purchases need the {entity} column(s) {absent}."
             )
+    # The main home's facts are read, and refused where a price band keeps no
+    # main-home purchase, before any kind is fitted.
+    facts = purchaser_facts if purchaser_facts is not None else load_purchaser_facts()
+    facts.main_home_purchases(ADDITIONAL_DWELLINGS)
     weights = frame.weights_for("household")
     weight_values = np.asarray(weights.values, dtype=float)
     regions = household["region"].astype(str)
@@ -1150,7 +1155,7 @@ def impute_property_purchases(
         source_ids,
         ids,
         strata,
-        purchaser_facts if purchaser_facts is not None else load_purchaser_facts(),
+        facts,
     )
     for column, values in main_residence.columns().items():
         household[column] = values

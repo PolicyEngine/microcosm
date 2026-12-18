@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -110,6 +111,40 @@ def _facts(**changes) -> pp.PurchaserFacts:
         "digests": {"invented.json": "0" * 64},
     }
     return pp.PurchaserFacts(**{**fields, **changes})
+
+
+#: The options of the fit alone, and the ones the fit and the report share.
+_FIT_OPTIONS = ("minimum_sources", "cap")
+_SHARED_OPTIONS = ("columns", "additional_dwellings", "claim_window")
+
+
+def _purchases(households, ages, weights, sources, facts, **options):
+    """The two rates fitted at ``weights`` and their report at the same
+    weights, as the stage makes them for one clone: the fit, then the report
+    with the fit. Every other option is the report's."""
+
+    shared = {name: options.pop(name) for name in _SHARED_OPTIONS if name in options}
+    fit = {name: options.pop(name) for name in _FIT_OPTIONS if name in options}
+    rates = pp.main_residence_rates(
+        households, ages, weights, sources, facts, **shared, **fit
+    )
+    report = pp.main_residence_purchase_report(
+        households,
+        ages,
+        weights,
+        sources,
+        facts,
+        rates.probability,
+        rates.first_purchase_share,
+        rates=rates,
+        **shared,
+        **options,
+    )
+    return SimpleNamespace(
+        probability=rates.probability,
+        first_purchase_share=rates.first_purchase_share,
+        report=report,
+    )
 
 
 _VALUES = st.one_of(
@@ -210,7 +245,7 @@ _MINIMUMS = st.sampled_from([1, 2, 3, pp.MINIMUM_SOURCE_HOUSEHOLDS])
 @given(frame=_frames(), minimum=_MINIMUMS, cap=st.sampled_from([1.0, 0.5]))
 def test_the_columns_are_rates_of_the_eligible_owners_only(frame, minimum, cap) -> None:
     households, ages, weights, sources = frame
-    out = pp.main_residence_purchases(
+    out = _purchases(
         households, ages, weights, sources, _facts(), minimum_sources=minimum, cap=cap
     )
     probability, share = out.probability, out.first_purchase_share
@@ -286,11 +321,9 @@ def test_a_copy_of_a_household_adds_no_support_and_moves_no_rate(
 ) -> None:
     households, ages, weights, sources = frame
     facts = _facts()
-    out = pp.main_residence_purchases(
-        households, ages, weights, sources, facts, minimum_sources=minimum
-    )
+    out = _purchases(households, ages, weights, sources, facts, minimum_sources=minimum)
     rows = np.repeat(np.arange(len(households)), copies)
-    again = pp.main_residence_purchases(
+    again = _purchases(
         households.iloc[rows].reset_index(drop=True),
         ages[rows],
         weights[rows] / copies,
@@ -353,7 +386,7 @@ def test_the_reports_figures_cover_one_set_of_rows_with_no_small_cell(
 ) -> None:
     households, ages, weights, sources = frame
     facts = _facts()
-    out = pp.main_residence_purchases(
+    out = _purchases(
         households,
         ages,
         weights,
@@ -531,10 +564,10 @@ def test_the_checks_judge_nothing(frame, minimum, gap) -> None:
 
     households, ages, weights, sources = frame
     facts = _facts()
-    plain = pp.main_residence_purchases(
+    plain = _purchases(
         households, ages, weights, sources, facts, minimum_sources=minimum
     )
-    judged = pp.main_residence_purchases(
+    judged = _purchases(
         households,
         ages,
         weights,
@@ -567,7 +600,7 @@ def test_keeping_the_additional_dwellings_lowers_no_probability(frame, minimum) 
     households, ages, weights, sources = frame
     facts = _facts()
     excluded, included = (
-        pp.main_residence_purchases(
+        _purchases(
             households,
             ages,
             weights,
@@ -655,7 +688,7 @@ def test_bad_inputs_are_refused(change, message) -> None:
         **{name: value for name, value in change.items() if name != "region"},
     }
     with pytest.raises(ValueError, match=message):
-        pp.main_residence_purchases(
+        _purchases(
             households,
             np.array([40.0, 50.0, 60.0]),
             arguments.pop("weights"),
@@ -1159,8 +1192,6 @@ def test_the_leaf_changes_no_weight_and_no_column_and_writes_its_report(
 
 
 def _context(node, households, people, weights):
-    from types import SimpleNamespace
-
     return SimpleNamespace(
         params=node.params,
         tables={"household": households, "person": people},
