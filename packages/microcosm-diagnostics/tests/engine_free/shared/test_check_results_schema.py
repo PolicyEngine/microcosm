@@ -168,6 +168,31 @@ def _pending_first_process(document: dict) -> None:
     local["finished"] = False
 
 
+#: The file a process saves when its step ran no stage.
+_unfinished_part_without_stages = all_of(
+    set_value((*LOCAL, "stages"), []), set_value((*LOCAL, "finished"), False)
+)
+
+
+def _unreached_last_stage(document: dict) -> None:
+    """The last stage is unreached, though no stage stopped the run."""
+
+    last_stage = document["parts"][0]["stages"][1]
+    last_stage["status"] = "unreached"
+    last_stage["outcomes"] = [
+        _unreached(outcome["entry"], outcome["check"])
+        for outcome in last_stage["outcomes"]
+    ]
+
+
+def _unreached_last_outcome(document: dict) -> None:
+    """One outcome of the decided last stage is unreached, though no stage
+    stopped the run."""
+
+    outcomes = document["parts"][0]["stages"][1]["outcomes"]
+    outcomes[-1] = _unreached(outcomes[-1]["entry"], outcomes[-1]["check"])
+
+
 def _waived_and_let_through(document: dict) -> None:
     """A size-dependent failure the run also waives."""
 
@@ -181,6 +206,9 @@ VALID_VARIANTS = [
     pytest.param(UK_NATIONAL, _stopped_uk_national_part, id="stopped-with-unreached"),
     pytest.param(US_LOCAL, _stopped_by_a_later_call, id="stopped-by-a-later-call"),
     pytest.param(US_LOCAL, _pending_first_process, id="pending-unfinished-part"),
+    pytest.param(
+        US_LOCAL, _unfinished_part_without_stages, id="unfinished-part-without-stages"
+    ),
     pytest.param(US_NATIONAL, _waived_and_let_through, id="waived-and-let-through"),
     pytest.param(
         US_NATIONAL,
@@ -349,12 +377,6 @@ def test_models_and_schema_accept_each_valid_form(
             id="another-kind",
         ),
         pytest.param(US_LOCAL, set_value(("parts",), []), "$.parts", id="no-parts"),
-        pytest.param(
-            US_LOCAL,
-            set_value((*LOCAL, "stages"), []),
-            "$.parts[0].stages",
-            id="no-stages",
-        ),
         pytest.param(
             US_LOCAL,
             set_value((*LOCAL_FIRST_STAGE, "outcomes", 0, "status"), "skipped"),
@@ -710,6 +732,27 @@ GAP_CASES = [
         set_value((*LOCAL_FIRST_STAGE, "status"), "pending"),
         "a finished part has no pending stage",
         id="finished-part-with-pending-stage",
+    ),
+    pytest.param(
+        "finished-part",
+        US_LOCAL,
+        set_value((*LOCAL, "stages"), []),
+        "a finished part has at least one stage",
+        id="finished-part-without-stages",
+    ),
+    pytest.param(
+        "unreached-after-stop",
+        US_LOCAL,
+        _unreached_last_stage,
+        r"\['local.end'\] hold unreached entries, but stopped_at is null",
+        id="unreached-stage-on-a-run-that-did-not-stop",
+    ),
+    pytest.param(
+        "unreached-after-stop",
+        US_LOCAL,
+        _unreached_last_outcome,
+        r"\['local.end'\] hold unreached entries, but stopped_at is null",
+        id="unreached-outcome-on-a-run-that-did-not-stop",
     ),
     pytest.param(
         "stopped-at",

@@ -128,7 +128,8 @@ def test_release_fixture_passes_the_models_and_the_committed_schema(
 def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> None:
     # What the models can't check, because they don't read check_results.json:
     # the report binds the file by its bytes, is a release candidate exactly
-    # when every part is, and lists every reduced part's reduction.
+    # when every part is, lists every reduced part's reduction, and counts every
+    # entry and names each one that blocks.
     report = _fixture(release)
     check_results_text = _fixture_text("check_results", release)
     parts = load_strict_json(check_results_text)["parts"]
@@ -145,6 +146,17 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
         for part in parts
         if part["run"]["reduced_build"] is not None
     }
+    outcomes = [
+        outcome
+        for part in parts
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    ]
+    groups = report["groups"]
+    assert groups["build"]["entries"] + groups["promotion"]["entries"] == len(outcomes)
+    assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [
+        outcome["entry"] for outcome in outcomes if outcome["blocking"]
+    ]
 
 
 def test_fixtures_cover_a_passed_a_reduced_and_a_failed_build() -> None:
