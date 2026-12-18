@@ -2786,8 +2786,8 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
     parameters (the node's artifacts, sources and population), returns or
     yields, so every path through the run reaches the check or refuses
     before it. The run binds ``phase`` once, from its node's parameter,
-    before the check, and never again, so the phase it evaluates is the phase
-    it checked. So the spine gates refuse a stale code as the full gates do.
+    before the check, and never again, and it names each stage it evaluates
+    from ``phase``, so the stages it evaluates are the checked phase's. So the spine gates refuse a stale code as the full gates do.
     A kernel that read a phase-code table outside the check would compute
     through gate_phase_codes, which the kernel rule's test would find
     unhashed, since the rule does not follow the listed check."""
@@ -2879,14 +2879,37 @@ def test_each_gate_kernel_checks_its_phase_code_first() -> None:
             if isinstance(sub, ast.Call)
             and getattr(sub.func, "id", None) == "evaluate_phase"
         ]
-        assert evaluated and all(
-            "phase" in {getattr(arg, "id", None) for arg in sub.args}
-            or any(
-                keyword.arg == "phase" and getattr(keyword.value, "id", None) == "phase"
-                for keyword in sub.keywords
-            )
+        # Each stage it evaluates is named by that phase: every place the run
+        # binds the name it passes reads ``phase`` (``spine_stage``, and each
+        # ``stage`` of the full gates' ``full_gate_step_stages(gates, phase)``).
+        bindings: dict[str, list[bool]] = {}
+        for item in run.body:
+            for sub in ast.walk(item):
+                if isinstance(sub, ast.Assign):
+                    targets, value = sub.targets, sub.value
+                elif isinstance(sub, ast.comprehension | ast.For):
+                    targets, value = [sub.target], sub.iter
+                else:
+                    continue
+                reads_phase = any(
+                    isinstance(name, ast.Name) and name.id == "phase"
+                    for name in ast.walk(value)
+                )
+                for target in targets:
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name):
+                            bindings.setdefault(name.id, []).append(reads_phase)
+        stages = [
+            getattr(stage, "id", None)
             for sub in evaluated
-        ), ref
+            for stage in (
+                *sub.args[1:2],
+                *(word.value for word in sub.keywords if word.arg == "phase"),
+            )
+        ]
+        assert evaluated and len(stages) == len(evaluated), ref
+        for stage in stages:
+            assert stage in bindings and all(bindings[stage]), (ref, stage)
 
 
 def test_the_phase_code_check_refuses_what_its_tables_leave_out() -> None:

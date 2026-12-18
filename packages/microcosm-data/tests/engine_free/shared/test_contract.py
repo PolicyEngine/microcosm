@@ -173,7 +173,7 @@ UK_JUNE_FIXTURE_DIR = _TEST_PATHS.tests / "fixtures" / "uk_june_2023" / UK_RELEA
 # hold the contract module equal to the producer.
 # ---------------------------------------------------------------------------
 UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
-#: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
+#: The schema-5 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
     "18f0aa9bb984f02d3c17fe3623c75be14209816e42497d765e97673d35f284f2"
@@ -1303,7 +1303,7 @@ def _refresh_terminal_manifest_hashes(release_dir: Path) -> None:
     release_path.write_text(json.dumps(release))
 
 
-#: The report-body fields the schema-4 attestation restates.
+#: The report-body fields the schema-5 attestation restates.
 _GATE_BATTERY_ATTESTED_FIELDS = (
     "country",
     "release_id",
@@ -1324,7 +1324,7 @@ _GATE_BATTERY_RUN_POLICY_FIELDS = ("conditions", "waivers")
 
 
 def _refresh_gate_battery_attestation(payload: dict) -> None:
-    """Rebuild the schema-4 attestation from the body, as the producer does:
+    """Rebuild the schema-5 attestation from the body, as the producer does:
     a copy of the attested body fields, of the run policy the body carries,
     and the SHA-256 of the gate outcomes, with no signature fields."""
 
@@ -1349,7 +1349,7 @@ def _gate_battery_payload(
     release_id: str,
     calibration_diagnostics_sha256: str,
 ) -> tuple[dict, dict[str, str]]:
-    """A fully-armed, all-passing schema-4 battery report."""
+    """A fully-armed, all-passing schema-5 battery report."""
 
     stage_names = [
         "frs_spine",
@@ -1605,7 +1605,7 @@ def _gate_battery_payload(
 
 
 def _write_battery_release(tmp_path: Path) -> tuple[Path, dict]:
-    """A green exact-k release and its schema-4 report, read back from the
+    """A green exact-k release and its schema-5 report, read back from the
     directory, so an edit to the body leaves the attestation as written."""
 
     directory = _write_uk_release_dir(tmp_path, UK_EXACT_K_RELEASE_ID, tier="frs")
@@ -5314,17 +5314,18 @@ def test_exact_k_uk_gate_battery_report_needs_no_signature(
         pytest.fail("\n".join(error.failures))
 
 
-@pytest.mark.parametrize("schema_version", [3, 5])
+@pytest.mark.parametrize("schema_version", [3, 4, 6])
 def test_exact_k_uk_gate_battery_rejects_unknown_report_schema(
     tmp_path: Path, schema_version: int
 ) -> None:
-    # Schema 3, the legacy aggregator's report, has no path any more.
+    # Schema 3, the legacy aggregator's report, has no path any more. Schema 4
+    # named its stages by gates.json's phases.
     directory, payload = _write_battery_release(tmp_path)
     payload["schema_version"] = schema_version
     _rewrite_battery_report(directory, payload)
 
     assert (
-        "terminal_gates.json schema_version must be 4 (gate battery), "
+        "terminal_gates.json schema_version must be 5 (gate battery), "
         f"got {schema_version}."
     ) in _battery_failures(directory)
 
@@ -5360,7 +5361,7 @@ def test_exact_k_uk_gate_battery_rejects_a_synthetic_smoke_report(
     tmp_path: Path,
 ) -> None:
     # The executor writes synthetic_smoke into the body and the attestation of
-    # every schema-4 report; a smoke build ran on a fixture and never ships.
+    # every schema-5 report; a smoke build ran on a fixture and never ships.
     directory, payload = _write_battery_release(tmp_path)
     payload["synthetic_smoke"] = True
     _rewrite_battery_report(directory, payload)
@@ -5469,7 +5470,7 @@ def test_exact_k_uk_gate_battery_accepts_the_run_conditions_and_waivers(
     tmp_path: Path,
 ) -> None:
     # A run records its conditions and waivers in the body and again in the
-    # attestation; schemas 4 and 7 are unchanged.
+    # attestation, beside the fields of schemas 5 and 7.
     directory, payload = _write_battery_release(tmp_path)
     payload["conditions"] = {"exact_k": True}
     payload["waivers"] = {"uk_weight_ratio": ["--allow-weight-ratio"]}
@@ -5622,7 +5623,7 @@ def test_exact_k_uk_gate_battery_refuses_any_other_extra_field(
     if record == "report":
         payload["notes"] = "hand-added"
         _rewrite_battery_report(directory, payload)
-        expected = "terminal_gates.json (schema 4) must contain exactly"
+        expected = "terminal_gates.json (schema 5) must contain exactly"
     else:
         payload["attestation"]["notes"] = "hand-added"
         _write_terminal_and_refresh_manifest_hashes(directory, payload)
@@ -5911,13 +5912,13 @@ def test_exact_k_uk_gate_battery_pins_each_entrys_gate_and_phase(
 def test_exact_k_uk_gate_battery_rejects_a_float_schema_version(
     tmp_path: Path,
 ) -> None:
-    # 4.0 == 4 in Python; the dispatch and the checker must not let a
+    # 5.0 == 5 in Python; the dispatch and the checker must not let a
     # non-integer vintage route as one.
     directory, payload = _write_battery_release(tmp_path)
-    payload["schema_version"] = 4.0
+    payload["schema_version"] = 5.0
     _rewrite_battery_report(directory, payload)
 
-    assert "schema_version must be 4 (gate battery), got None." in (
+    assert "schema_version must be 5 (gate battery), got None." in (
         _battery_failures(directory)
     )
 

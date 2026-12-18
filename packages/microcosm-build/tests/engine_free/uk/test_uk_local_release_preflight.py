@@ -145,7 +145,7 @@ def _registered_supports(monkeypatch) -> None:
 
 
 def _gate_report(area_support_details: dict | None = None) -> dict:
-    """A complete schema-4 local report as the battery writes it.
+    """A complete schema-5 local report as the battery writes it.
 
     ``area_support_details`` joins the area-support gate's details before the
     outcome digest is computed, so a planted figure stays under a valid digest.

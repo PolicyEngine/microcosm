@@ -1155,7 +1155,10 @@ class TestBatteryRegressions:
         # the dense line's area-BRMA rewrite (microcosm#1262), retired when the
         # dense line took its areas from the spine, whose transferred gate
         # checks the column (microcosm#931).
-        assert len(passed) == 23
+        # Plus uk_calibration_aggregate_admin, the calibration part's own entry
+        # of the check uk_aggregate_admin runs in the national part (1.1 · 4).
+        assert len(passed) == 24
+        assert {"uk_aggregate_admin", "uk_calibration_aggregate_admin"} <= set(passed)
         assert "uk_local_brma_enum_domain" not in by_id
         assert "uk_soc2020_major_group_enum_domain" in passed
         assert "uk_soc2020_sub_major_group_enum_domain" in passed

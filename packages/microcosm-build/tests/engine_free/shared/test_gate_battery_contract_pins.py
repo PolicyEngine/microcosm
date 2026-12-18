@@ -1,7 +1,7 @@
-"""The schema-4 verifier's mirrors, held to the producer they mirror.
+"""The schema-5 verifier's mirrors, held to the producer they mirror.
 
 microcosm-data deliberately does not import microcosm-build, so every
-expectation its schema-4 checker enforces is a hand-mirrored constant.
+expectation its schema-5 checker enforces is a hand-mirrored constant.
 These tests are the lockstep: they import both shards (tests may) and hold
 each mirror equal to the live producer — the executor's constants, the
 committed UK spec's digests, and the canonical JSON the outcome digest covers.
@@ -315,7 +315,7 @@ class TestMirrorConstants:
     def test_outcome_envelope_mirrors_the_producer_construction_invariants(
         self,
     ) -> None:
-        # The schema-4 checker's per-status envelope (passed -> no failures,
+        # The schema-5 checker's per-status envelope (passed -> no failures,
         # no reason; failed -> named failures, no reason; excused statuses ->
         # no failures, empty details, a non-empty reason) is a hand-mirror of
         # these construction invariants and of to_payload's emission shape.
