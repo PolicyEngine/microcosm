@@ -606,7 +606,7 @@ def test_pool_transfer_plan_extends_legacy_except_receipted_asset_deferrals() ->
     assert len(target_names) == 123
     assert (
         hashlib.sha256(("\n".join(target_names) + "\n").encode()).hexdigest()
-        == "c73b9f92aca2f0a46e9d276befbda0a7742476535239ca0362cb0335af1a89f1"
+        == "949f8bd5e4c6cbf421bf38c26586ad4ef575e70ff9a151ca16b3769dfc48776f"
     )
 
 

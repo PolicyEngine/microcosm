@@ -1116,7 +1116,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#776 moves it again: the immigration family's entry clock
         # re-derives the pool engine contracts and late registry identities;
         # pool_h5 and agreement are still unchanged.
-        "manifest": "ca45590af19d84e5596176b25999876dd5edb234784c6fd8379e785f32f2b819",
+        # microcosm#2173 moves it again: the federal pension share policy joins
+        # the ACS transfer contract and the pool engine contracts; pool_h5 and
+        # agreement are still unchanged.
+        "manifest": "b271398be50b0ed48fb86ab49c22a92d26968a2a39d1b57370c10cccc4f6556a",
     }
 
 
