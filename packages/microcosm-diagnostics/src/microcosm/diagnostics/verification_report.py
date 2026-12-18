@@ -13,6 +13,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
+from microcosm.diagnostics.check_constants import CheckGroupMode
 from microcosm.diagnostics.check_results import (
     ReducedBuildV1,
     Sha256Hex,
@@ -52,11 +53,26 @@ UtcSecond = Annotated[
 ]
 Verdict = Literal["passed", "failed"]
 
+#: The rule the report's model can't check, because it doesn't read
+#: check_results.json.
+_GROUP_MODE_DESCRIPTION: Final = (
+    "How the group's checks ran: the least strict of its parts' modes, as their "
+    "run settings in check_results.json record them. It is skip when any part was "
+    "skipped, otherwise report when any part only recorded its outcomes, and "
+    "otherwise enforce."
+)
+
 
 class ReportGroupV1(DiagnosticsModel):
-    """One group's verdict: how many entries it covers, and the ids of those
-    that block."""
+    """One group's mode and verdict, how many entries it covers, and the ids of
+    those that block.
 
+    A group whose mode is ``skip`` fails, so a reader that looks only at the
+    verdict never takes it as passed. It can still hold the entries and
+    blocking ids of the parts that ran.
+    """
+
+    mode: CheckGroupMode = Field(description=_GROUP_MODE_DESCRIPTION)
     verdict: Verdict
     entries: NonNegativeInt
     blocking: list[NonBlankText]
@@ -71,9 +87,10 @@ class ReportGroupV1(DiagnosticsModel):
                 f"{len(self.blocking)} blocking entries are more than the "
                 f"group's {self.entries} entries"
             )
-        if (self.verdict == "failed") != bool(self.blocking):
+        if (self.verdict == "failed") != (bool(self.blocking) or self.mode == "skip"):
             raise ValueError(
-                "a group fails exactly when at least one of its entries blocks"
+                "a group fails exactly when at least one of its entries blocks or "
+                "its mode is skip"
             )
         return self
 

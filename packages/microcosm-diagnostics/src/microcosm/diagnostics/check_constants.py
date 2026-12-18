@@ -53,6 +53,13 @@ SIZE_DEPENDENCE_CLASSIFICATION_SET: Final[frozenset[str]] = frozenset(
     SIZE_DEPENDENCE_CLASSIFICATIONS
 )
 
+#: How a group's checks ran, from the strictest mode to the least strict: a
+#: blocking failure stops the build (``enforce``); the checks run and are
+#: recorded, and nothing stops (``report``); or no check ran (``skip``).
+CheckGroupMode = Literal["enforce", "report", "skip"]
+CHECK_GROUP_MODES: Final[tuple[CheckGroupMode, ...]] = get_args(CheckGroupMode)
+CHECK_GROUP_MODE_SET: Final[frozenset[str]] = frozenset(CHECK_GROUP_MODES)
+
 #: Detail keys only the runner writes on a failed result, when the check could
 #: not measure or its measurement cannot be attested: the check raised
 #: (``evaluation_error``), returned something other than a result
@@ -75,6 +82,8 @@ __all__ = [
     "CHECK_CRITICALITY_SET",
     "CHECK_FAIL_CLOSED_DETAIL_KEYS",
     "CHECK_FAIL_CLOSED_DETAIL_KEY_SET",
+    "CHECK_GROUP_MODES",
+    "CHECK_GROUP_MODE_SET",
     "CHECK_OUTCOME_STATUSES",
     "CHECK_OUTCOME_STATUS_SET",
     "CHECK_STAGE_STATUSES",
@@ -82,6 +91,7 @@ __all__ = [
     "SIZE_DEPENDENCE_CLASSIFICATIONS",
     "SIZE_DEPENDENCE_CLASSIFICATION_SET",
     "CheckCriticality",
+    "CheckGroupMode",
     "CheckOutcomeStatus",
     "CheckStageStatus",
     "SizeDependenceClassification",

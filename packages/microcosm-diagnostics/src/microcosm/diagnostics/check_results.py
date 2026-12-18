@@ -22,6 +22,7 @@ from pydantic import Field, JsonValue, model_validator
 from microcosm.diagnostics.check_constants import (
     CHECK_FAIL_CLOSED_DETAIL_KEY_SET,
     CheckCriticality,
+    CheckGroupMode,
     CheckOutcomeStatus,
     CheckStageStatus,
     SizeDependenceClassification,
@@ -102,17 +103,19 @@ class ChecksFileV1(DiagnosticsModel):
 class PartRunV1(DiagnosticsModel):
     """The settings a part ran with.
 
-    ``enforcing`` is false on a run that keeps going past blocking outcomes (a
-    dry run or an evidence build), which then records no stop. ``conditions``
-    gives each condition the part's entries apply under its value on the run;
-    ``waivers`` each waived entry's options that waive it. ``policy_sha256`` is
-    the runner's digest of the part's entries' run policy.
+    ``mode`` says how the part's checks ran: ``enforce``, where a blocking
+    outcome stops the build; ``report``, where the run keeps going past blocking
+    outcomes and records no stop (a dry run or an evidence build); or ``skip``,
+    where no check ran. ``conditions`` gives each condition the part's entries
+    apply under its value on the run; ``waivers`` each waived entry's options
+    that waive it. ``policy_sha256`` is the runner's digest of the part's
+    entries' run policy.
     """
 
     release_candidate: bool
     reduced_build: ReducedBuildV1 | None
     synthetic_smoke: bool
-    enforcing: bool
+    mode: CheckGroupMode
     conditions: dict[NonBlankText, bool]
     waivers: dict[NonBlankText, Annotated[list[NonBlankText], Field(min_length=1)]]
     policy_sha256: Sha256Hex
@@ -130,11 +133,11 @@ class EntryOutcomeV1(DiagnosticsModel):
     """One entry's outcome.
 
     ``blocking`` says whether the outcome stops the build under the part's run
-    settings, or, on a ``pending`` stage, would stop it. ``waived`` says a
-    waiver excused a failure the check measured, and ``reduced_build_record``
-    that a reduced build let it through because the entry depends on the number
-    of households. ``failures`` and ``details`` are the check's result, empty
-    when it did not evaluate.
+    settings, or would stop it, on a ``pending`` stage or a part in ``report``
+    mode. ``waived`` says a waiver excused a failure the check measured, and
+    ``reduced_build_record`` that a reduced build let it through because the
+    entry depends on the number of households. ``failures`` and ``details`` are
+    the check's result, empty when it did not evaluate.
     """
 
     entry: NonBlankText
@@ -261,8 +264,9 @@ class PartResultV1(DiagnosticsModel):
 
     ``finished`` is false in the file a process saves for the part's later
     processes, which still have stages to run or to decide. Such a file has no
-    stages when that process ran none. ``stopped_at`` names the stage whose
-    decision stopped the run, or is null when the run did not stop.
+    stages when that process ran none, and neither has a part whose mode is
+    ``skip``. ``stopped_at`` names the stage whose decision stopped the run, or
+    is null when the run did not stop.
     """
 
     part: NonBlankText
@@ -285,12 +289,24 @@ class PartResultV1(DiagnosticsModel):
         return self
 
     @model_validator(mode="after")
+    def skipped_part_ran_nothing(self) -> PartResultV1:
+        if self.run.mode != "skip":
+            return self
+        if not self.finished or self.stages or self.stopped_at is not None:
+            raise ValueError(
+                f"part {self.part!r}: a skipped part ran no check, so it is "
+                "finished, has no stages and did not stop"
+            )
+        return self
+
+    @model_validator(mode="after")
     def finished_part_is_decided(self) -> PartResultV1:
-        if not self.finished:
+        if not self.finished or self.run.mode == "skip":
             return self
         if not self.stages:
             raise ValueError(
-                f"part {self.part!r}: a finished part has at least one stage"
+                f"part {self.part!r}: a finished part has at least one stage, "
+                "unless its mode is skip"
             )
         pending = [stage.stage for stage in self.stages if stage.status == "pending"]
         if pending:
@@ -313,10 +329,10 @@ class PartResultV1(DiagnosticsModel):
                 f"part {self.part!r}: stopped_at {self.stopped_at!r} names neither "
                 "a failed stage nor the stage whose call decided one"
             )
-        if not (self.run.enforcing and self.finished):
+        if not (self.run.mode == "enforce" and self.finished):
             raise ValueError(
-                f"part {self.part!r}: only an enforcing run stops, and a stopped "
-                "part is finished"
+                f"part {self.part!r}: only a run in enforce mode stops, and a "
+                "stopped part is finished"
             )
         return self
 

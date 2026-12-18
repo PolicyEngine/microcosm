@@ -133,6 +133,9 @@ with a tuple in order and a `frozenset` derived from it beside it:
   reads
 - the two size-dependence classes (`SIZE_DEPENDENCE_CLASSIFICATIONS`), which the
   check file parser reads
+- the three modes a group of checks can run in (`CHECK_GROUP_MODES`), from the
+  strictest to the least strict, which the check results and verification report
+  models read
 - the four detail keys the runner writes only when a check could not measure
   (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
   read to tell a measured failure from one the runner failed closed

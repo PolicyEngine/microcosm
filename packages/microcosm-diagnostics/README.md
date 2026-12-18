@@ -92,9 +92,11 @@ results. It holds one or more parts of the country's `checks.json` (for
 example the US `base`, `pool` and `national` parts), each with the check file
 it ran (path from the repository root, SHA-256 of its bytes, and its
 `version`), its run settings (`release_candidate`, `reduced_build`,
-`synthetic_smoke`, `enforcing`, `conditions`, `waivers` and `policy_sha256`),
+`synthetic_smoke`, `mode`, `conditions`, `waivers` and `policy_sha256`),
 whether it is `finished`, the stage it `stopped_at`, and each stage's status
-and entry outcomes. Each outcome records its status, whether it blocks the
+and entry outcomes. The `mode` is `enforce` (a blocking failure stops the
+build), `report` (the checks run and are recorded, and nothing stops) or `skip`
+(no check ran, so the part has no stages). Each outcome records its status, whether it blocks the
 build, whether a waiver or a reduced build (`reduced_build_record`) excused a
 failure the check measured, and the check's failures and details.
 
@@ -103,15 +105,20 @@ overall result of verifying a build for a release. It names the release, the
 build, the commit the build was made at and the commit of the code that
 verified it, and records the `verdict` (`passed` or `failed`), whether every
 part is a release candidate, each reduced part's reduction, the `build` and
-`promotion` groups' verdicts with the entries that block, and the SHA-256 of
-the build's `check_results.json` and of each data file the verdict covers.
+`promotion` groups' modes and verdicts with the entries that block, and the
+SHA-256 of the build's `check_results.json` and of each data file the verdict
+covers. A group's mode is the least strict of its parts' modes: `skip` when any
+part was skipped, otherwise `report` when any only recorded, otherwise
+`enforce`. The report's model doesn't read `check_results.json`, so it can't
+check that. A skipped group's verdict is `failed`, so a reader that looks only
+at the verdict never takes it as passed.
 Their paths are relative to the build folder; neither the model nor the schema
 checks that, so a reader that opens them must.
 
 `microcosm.diagnostics.check_constants` holds the one definition of the five
 outcome statuses, the four stage statuses, the two criticalities, the two
-size-dependence classes and the four detail keys the runner writes when a
-check could not measure. The check runner, the check file parser, the release
+size-dependence classes, the three modes a group of checks can run in, and the
+four detail keys the runner writes when a check could not measure. The check runner, the check file parser, the release
 contract and the UK Orrery gate summary import them from there.
 
 `check_results_v1_json_schema()` and `verification_report_v1_json_schema()`

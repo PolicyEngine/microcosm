@@ -712,11 +712,19 @@ CHECK_RESULTS_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
     JsonSchemaGap(
         key="finished-part",
         rule=(
-            "A finished part has at least one stage, and none of its stages is "
-            "pending. An unfinished part may have no stage, when the process "
-            "that saved it ran none."
+            "A finished part has at least one stage, unless its run.mode is "
+            "skip, and none of its stages is pending. An unfinished part may "
+            "have no stage, when the process that saved it ran none."
         ),
         validators=("PartResultV1.finished_part_is_decided",),
+    ),
+    JsonSchemaGap(
+        key="skipped-part",
+        rule=(
+            "A part whose run.mode is skip is finished, has no stages and has a "
+            "null stopped_at."
+        ),
+        validators=("PartResultV1.skipped_part_ran_nothing",),
     ),
     JsonSchemaGap(
         key="unreached-after-stop",
@@ -730,7 +738,7 @@ CHECK_RESULTS_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
         key="stopped-at",
         rule=(
             "stopped_at, when not null, names a failed stage of its part or the "
-            "decided_at of one, and its part's run.enforcing and finished are "
+            "decided_at of one, its part's run.mode is enforce, and finished is "
             "true."
         ),
         validators=("PartResultV1.stop_names_a_failed_decision",),
@@ -776,7 +784,8 @@ VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS: Final[tuple[JsonSchemaGap, ...]] = (
         key="group-verdict",
         rule=(
             "In each group, the blocking entry ids are unique and no more than "
-            "entries, and verdict is failed exactly when blocking is not empty."
+            "entries, and verdict is failed exactly when blocking is not empty "
+            "or mode is skip."
         ),
         validators=("ReportGroupV1.verdict_matches_blocking",),
     ),
@@ -873,7 +882,9 @@ _VERIFICATION_REPORT_V1: Final = _CheckSchema(
         "The verification_report.json document, schema 1, that verifying a "
         "Microcosm build for a release writes: the build's verdict, the entries "
         "that block in each group, and the SHA-256 of its check_results.json "
-        "and of each data file the verdict covers."
+        "and of each data file the verdict covers. Each group's mode is the "
+        "least strict of its parts' modes in check_results.json, which neither "
+        "the models nor this schema check, because they read only the report."
     ),
 )
 
