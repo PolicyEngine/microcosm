@@ -4,4 +4,4 @@ Build UK frames without copying the tables they are given. `uk_national_frame`, 
 
 `uk_household_mass_conservation_receipt` returns the record that `Frame.with_weights` appends for the same weights, so one place builds it. It now refuses a blank reason.
 
-Every UK step's implementation hash changes, so a stored UK graph run is recomputed once.
+The implementation hash of every UK spine step changes, and each later step's key includes the key of the population it reads, so a stored UK graph run is recomputed once.

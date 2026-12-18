@@ -135,8 +135,9 @@ def test_construction_accessors_and_residue_validation() -> None:
 
 
 def _tables_of_every_kind_of_column() -> dict[str, pd.DataFrame]:
-    """The toy tables with more columns, whose household weight sits between
-    two other float columns, so that they share one pandas block."""
+    """The toy tables with more columns. The household weight is the second of
+    four float columns, which share one pandas block: without it, the other
+    three are not evenly spaced, and ``DataFrame.drop`` would copy them."""
 
     person = person_frame().assign(
         age=np.asarray([40, 38, 9, 71], dtype="int64"),
@@ -156,6 +157,7 @@ def _tables_of_every_kind_of_column() -> dict[str, pd.DataFrame]:
             "main_residence_value": [1.5, 2.5, 3.5],
             "household_weight": [10.0, 20.0, 30.0],
             "savings_balance": [4.5, 5.5, 6.5],
+            "council_tax": [900.0, 1100.0, 1300.0],
             "region": pd.array(
                 ["LONDON", "WALES", "SCOTLAND"], dtype=pd.StringDtype("python", pd.NA)
             ),

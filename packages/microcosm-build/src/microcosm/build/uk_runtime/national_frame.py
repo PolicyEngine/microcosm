@@ -564,7 +564,7 @@ def uk_national_frame(
     carrier_household = copy_for_pandas_writes(household)
     if "household_weight" in carrier_household.columns:
         # ``del`` leaves the other columns where they are; ``DataFrame.drop``
-        # copies the columns that share a pandas block with the dropped one.
+        # can copy the columns that share a pandas block with the dropped one.
         del carrier_household["household_weight"]
     from microcosm.frame.adapters.policyengine_uk import (
         UK_ISA_INCOME_CONTRACT,
@@ -1300,8 +1300,8 @@ def uk_release_export_frame(frame: Frame, *, line: str | None = None) -> Frame:
     ``line`` passes unchanged: a household table with a consumer name and no
     ladder name is not renamed again, since the release cut's gates re-export
     the candidate they load (microcosm#931), and one with both is refused.
-    The new frame carries no record of the columns this one shares, so those
-    are checked first.
+    The columns this frame shares are checked first, because a later check of
+    the new frame can't see those that are dropped or built anew below.
     """
 
     from .geography_ladder import UK_EXPORT_AREA_CODE_COLUMNS, export_area_code_columns
