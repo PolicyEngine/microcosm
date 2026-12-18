@@ -433,7 +433,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#453's child-disability stage moves it again.
             # One check file per country (microcosm#2174) moves it again: the
             # package declares us/checks.json, and attested modules name it.
-            "spec_sha256": '4c924e898e5232accae310a7d7555a605a05b13451de600c62b89284219ac588',
+            "spec_sha256": 'c33e66b311d33538c99951558e1fdd67d65ede41e1a6c491ed7ee98a6ed33413',
         },
     }
 
