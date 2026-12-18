@@ -266,9 +266,10 @@ def test_the_loader_verifies_the_pinned_file_it_is_given(monkeypatch, tmp_path) 
 # The result is built without copying the input frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the fixture's result, measured before the
-#: stage stopped copying every table.
+#: stage stopped copying every table. Re-measured for microcosm#2180, whose
+#: regularised sign gate moves the voluntary filing draw.
 _VOLUNTARY_FILING_RESULT_SHA256 = (
-    "a50f17d86133a77f7fe4b3f7231e5d98360ba9546d579e6f03de56bdf237a04c"
+    "b47303b0d70073727715d45d32165c12907a94d25b0551daa43e8c0549c5e598"
 )
 
 

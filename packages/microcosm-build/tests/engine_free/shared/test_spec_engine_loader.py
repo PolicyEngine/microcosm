@@ -75,10 +75,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # catalog unit moves the schema-set receipt.
     # Taking the national gates' thresholds from us/gates.json alone
     # (microcosm#1585 item 11) moves it again through the seed protocol.
+    # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
+    # now attested, moves it again through the seed protocol.
     # The capital-gains tail reading its input tables without copying them moves
     # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        '0a30129a7174399fba1f3eade295cc44915ca6c007b8b84982fa42dac1012e4d'
+        '4f121aa4bb479f02654e713c8c5f928f7ede4331409186584b607d7c630d7f28'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

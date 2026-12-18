@@ -382,7 +382,7 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248',
     "early_families": "acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed",
-    "full_checkpoint": '89f653ab296d062d65677879a08a58bc43c4df68ede51278c553613ccfb14361',
+    "full_checkpoint": '79fdc4f3fa61f4253aa9abe0a14723a46a6d9b8a4834f322f82ed24adce269c0',
     "gap_fill_schedule": "153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358",
     "graph_nodes": '58fcdf4504418e12c4a13a7cfa6090cfcfaa6a2ee9f551ebb77da4cc07684ae9',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
@@ -502,10 +502,16 @@ EXPECTED_HASHES = {
     # attested modules' bytes change; no draw does.
     # microcosm#1248's PUF donor aging moves all three again: its spec step
     # changes the source manifest, and the protocol's attested modules change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf (the shared
+    # classifier's settings, boosting stopped on held-out rows, a leaf minimum
+    # that falls on small donors), with microcosm.fit.categorical, whose
+    # settings it takes, now attested too, moves the seed map and protocol
+    # again. The gate's probabilities change, so every gated QRF draw can
+    # change.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
-    "seed_map": '5b8b7dbd4afaad10f8faa99747e9c825cef1e117a215dfb5c742fe4d1971d6e4',
-    "seed_protocol": '38bd612de4a89d732c22649b1234c8859142691b86a5ca0585aa3871eac53613',
+    "seed_map": '87a78f9d3fb3645e12e8d7cae17ab262a49aec524c462c3994b4ebaeee016dff',
+    "seed_protocol": '5424fbb68b93906a3c59d7ad467cb029aefdc8067c41f9fca8f95e0a703c758e',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

@@ -429,9 +429,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # it again.
             # Taking the national gates' thresholds from us/gates.json alone
             # (microcosm#1585 item 11) moves it again through the seed protocol.
+            # microcosm#2040's regularised sign gate moves it again.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
-            "spec_sha256": '45e9aef104199062bb8047212710a1038b153fbfe846e9547148f483537fcab2',
+            "spec_sha256": 'ff998659fa6516533192940816388885a9488b475b56b6891166437ce080079c',
         },
     }
 

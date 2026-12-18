@@ -205,6 +205,15 @@ def _load_scorer_module():
     return module
 
 
+def _load_release_dry_run_tool():
+    path = _TEST_PATHS.repository / "tools" / "dry_run_us_release_gates.py"
+    spec = importlib.util.spec_from_file_location("dry_run_us_release_gates", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> None:
     builder = _load_builder_module()
     scorer = _load_scorer_module()
@@ -249,6 +258,48 @@ def test_telemetry_attempt_id_is_available_before_release_inputs_are_loaded() ->
     )
     assert generated.startswith("populace-us-build-20261005T123000Z-")
     assert len(generated.rsplit("-", 1)[-1]) == 8
+
+
+def test_a_dry_run_and_its_release_have_telemetry_run_ids_of_their_own(
+    tmp_path,
+) -> None:
+    """The telemetry collector refuses a run ID that is already registered
+    with another run kind or release ID, so a release that follows its dry run
+    under one ID would never reach it."""
+    builder = _load_builder_module()
+    dry_run_tool = _load_release_dry_run_tool()
+    started = datetime(2026, 12, 16, 17, 49, 45, tzinfo=UTC)
+    release_id = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
+    without_ids = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "release"),
+    ]
+
+    def telemetry_run_ids(release_argv: list[str]) -> tuple[str, str]:
+        """The release's telemetry run ID, and that of its dry run."""
+        dry_run_argv = dry_run_tool.build_release_argv(
+            release_argv,
+            json_out=tmp_path / "release-dry-run.json",
+            overrides={},
+            margins={},
+        )
+        release_run_id, dry_run_id = (
+            builder._telemetry_run_id(builder._parse_args(argv), timestamp=started)
+            for argv in (release_argv, dry_run_argv)
+        )
+        return release_run_id, dry_run_id
+
+    with_release_id = [*without_ids, "--release-id", release_id]
+    assert telemetry_run_ids(with_release_id) == (release_id, f"{release_id}-dry-run")
+    assert telemetry_run_ids(
+        [*with_release_id, "--staging-run-id", "staged-attempt"]
+    ) == ("staged-attempt", "staged-attempt-dry-run")
+    generated_release_run_id, generated_dry_run_id = telemetry_run_ids(without_ids)
+    generated = r"populace-us-build-20261216T174945Z-[0-9a-f]{8}"
+    assert re.fullmatch(generated, generated_release_run_id)
+    assert re.fullmatch(f"{generated}-dry-run", generated_dry_run_id)
 
 
 def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
