@@ -508,8 +508,8 @@ EXPECTED_HASHES = {
     # settings it takes, now attested too, moves the seed map and protocol
     # again. The gate's probabilities change, so every gated QRF draw can
     # change.
-    "seed_map": '87a78f9d3fb3645e12e8d7cae17ab262a49aec524c462c3994b4ebaeee016dff',
-    "seed_protocol": '5424fbb68b93906a3c59d7ad467cb029aefdc8067c41f9fca8f95e0a703c758e',
+    "seed_map": '9df8291252b6bf027e95685791a809b3028f5a96eedd2949e96a7f2f3d6d3623',
+    "seed_protocol": 'bcb4bb72d39dd906f6f86f8f9c7da97a935deac544e4bca35990f62b9785ae38',
     "source_manifest": '4532b6c680ff0eb3e729274e63d06892c6dffc5c1079c7d053c54d8dacc4edd3',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

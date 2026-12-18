@@ -77,8 +77,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # (microcosm#1585 item 11) moves it again through the seed protocol.
     # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
     # now attested, moves it again through the seed protocol.
+    # One check file per country (microcosm#2174) moves it again: the package
+    # declares us/checks.json, and attested modules name it.
     assert first.spec_sha256 == (
-        '4f121aa4bb479f02654e713c8c5f928f7ede4331409186584b607d7c630d7f28'
+        'df111e92e8baa04d293738713987c3bedd297092af4e883c8648563ec03ed3bd'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

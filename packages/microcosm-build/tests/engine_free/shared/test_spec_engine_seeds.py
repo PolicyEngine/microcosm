@@ -526,9 +526,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
     # shared classifier's settings in microcosm.fit.categorical, moves it
     # again.
+    # One check file per country (microcosm#2174) moves it again: attested
+    # modules name us/checks.json.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '5695d484520ef1898e7a0015047e7ccf4857a31c9f91b78ac0d3dcc8862e5380'
+        == 'b17779848ee5e060510a3ab29195cc3bdd807727bfd00aa306d9ac4220525702'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
