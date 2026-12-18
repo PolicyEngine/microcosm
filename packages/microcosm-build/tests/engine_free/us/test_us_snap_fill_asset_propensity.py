@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import snap_fill_asset_propensity as fill_module
 from microcosm.build.us_runtime.population_structure_holdout import (
     SOCIAL_SECURITY_COMPONENTS,
 )
@@ -241,6 +242,8 @@ _NOT_AMOUNTS = [
     complex(500.0, math.nan),
     complex(1.0, 0.0),
     complex(0.0, 0.0),
+    np.complex64(1.0),
+    np.complex64(complex(500.0, math.nan)),
     np.clongdouble(500.0),
     np.longdouble(500.0),
     pd.Timestamp(500),
@@ -256,6 +259,8 @@ _NOT_AMOUNT_IDS = [
     "complex_with_a_nan_part",
     "complex_one",
     "complex_zero",
+    "numpy_complex_one",
+    "numpy_complex_with_a_nan_part",
     "extended_complex",
     "extended_precision",
     "date",
@@ -337,6 +342,23 @@ def test_measurement_refuses_a_column_type_that_holds_no_amounts(
     rows = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
     rows[column] = _not_amounts(kind, rows.index, present=present)
     with pytest.raises(ValueError, match=rf"\['{column}'\] hold dates, durations, or"):
+        _measure(rows)
+
+
+@pytest.mark.parametrize("kind", _NOT_AMOUNT_COLUMNS)
+def test_measurement_checks_column_types_before_copying_the_rows(
+    kind, monkeypatch
+) -> None:
+    """A copy can store columns of float64 and extended precision together where
+    the two are the same width, so the check reads the caller's columns."""
+
+    def copy(rows):
+        raise AssertionError("copied the rows before checking their column types")
+
+    monkeypatch.setattr(fill_module, "copy_for_pandas_writes", copy)
+    rows = _households([_person("a", 1, snap=1), _person("b", 1)], copies=30)
+    rows["TVAL_BANK"] = _not_amounts(kind, rows.index, present=True)
+    with pytest.raises(ValueError, match=r"\['TVAL_BANK'\] hold dates, durations, or"):
         _measure(rows)
 
 
@@ -892,6 +914,19 @@ def test_unit_income_refuses_an_object_that_is_no_amount(column, match, value) -
         us_snap_unit_income_ratio(_frame(person))
 
 
+def test_unit_income_refuses_a_complex_amount_with_a_nan_part_in_a_sparse_column() -> None:
+    """pandas reads it as missing, which would add nothing to the unit's income.
+    A sparse column whose fill isn't NaN keeps it, where a categorical column or
+    one filled with NaN drops it when built."""
+
+    person = _one_person(employment_income_before_lsr=12_000.0)
+    person["rental_income"] = pd.Series(
+        [complex(math.nan, 500.0)], dtype=object
+    ).astype(pd.SparseDtype(object, 0.0))
+    with pytest.raises(ValueError, match=r"not finite numbers.*'rental_income': 1"):
+        us_snap_unit_income_ratio(_frame(person))
+
+
 def _two_person_unit(first: dict, second: dict) -> pd.DataFrame:
     return _with_reported_inputs(
         pd.DataFrame(
@@ -912,14 +947,22 @@ def _two_person_unit(first: dict, second: dict) -> pd.DataFrame:
     )
 
 
-def test_unit_income_refuses_complex_head_flags_equal_to_true_and_false() -> None:
+_OBJECT_COLUMN_TYPES = {
+    "object": object,
+    "categorical": "category",
+    "sparse": pd.SparseDtype(object),
+}
+
+
+@pytest.mark.parametrize("dtype", _OBJECT_COLUMN_TYPES.values(), ids=_OBJECT_COLUMN_TYPES)
+def test_unit_income_refuses_complex_head_flags_equal_to_true_and_false(dtype) -> None:
     """pandas matches 0j and 1+0j to False and True. Read that way, the second
     person would be the head, and the unit's poverty threshold would follow
     their age."""
 
     person = _two_person_unit({"employment_income_before_lsr": 12_000.0}, {})
     person["age"] = [40, 70]
-    person["is_household_head"] = pd.Series([0j, 1 + 0j], dtype=object)
+    person["is_household_head"] = pd.Series([0j, 1 + 0j], dtype=object).astype(dtype)
     with pytest.raises(ValueError, match=r"not finite numbers.*'is_household_head': 2"):
         us_snap_unit_income_ratio(_frame(person))
 

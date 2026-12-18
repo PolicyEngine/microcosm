@@ -763,11 +763,12 @@ def _refuse_column_types(table: pd.DataFrame, columns: Iterable[str]) -> None:
 def _complex_held(values: pd.Series) -> np.ndarray:
     """Where a column that can hold anything holds a complex number.
 
-    pandas reads a complex number with a NaN part as missing, and one with no
-    imaginary part as equal to the real number, so a null check or a match
-    against True and False alone lets it through.
+    That covers a categorical or sparse column of such values. pandas reads a
+    complex number with a NaN part as missing, and one with no imaginary part as
+    equal to the real number, so a null check or a match against True and False
+    alone lets it through.
     """
-    if values.dtype != object:
+    if values.dtype.kind != "O":
         return np.zeros(len(values), dtype=bool)
     return np.fromiter(
         (
