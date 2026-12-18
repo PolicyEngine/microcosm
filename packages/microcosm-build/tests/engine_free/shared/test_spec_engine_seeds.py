@@ -546,7 +546,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # moves it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'a3d8f456fb62a697e3961b64fb41e1111fac1a9618068b1f1414222835119bed'
+        == '4e4acb608992f5442ea9e920398ab8c86b64c22eb0d108d3550bcb9f5c8381f7'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

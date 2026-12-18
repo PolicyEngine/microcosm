@@ -433,7 +433,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#453's child-disability stage moves it again.
             # The capital-gains tail reading its input tables without copying
             # them moves it again through the seed protocol; no draw changes.
-            "spec_sha256": '4c924e898e5232accae310a7d7555a605a05b13451de600c62b89284219ac588',
+            "spec_sha256": '8f58f92545762114e60066d7e23783ce220e1aaf793db5700f52164041c1a755',
         },
     }
 

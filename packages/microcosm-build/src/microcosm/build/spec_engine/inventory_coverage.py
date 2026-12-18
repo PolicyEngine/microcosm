@@ -514,8 +514,8 @@ EXPECTED_HASHES = {
     # tie draws join the protocol, which attests the module that makes them.
     # The capital-gains tail reads its input tables without copying them, which
     # moves both seed digests again: its attested bytes change; no draw does.
-    "seed_map": '675de3ea0f034bb1eede8e4081266b5062b2345e2281f439e6f7b32a88143045',
-    "seed_protocol": '9e6e4dde669cfdef74c7e50e949c561adbb55dbaaed736154d99e9a2f655928c',
+    "seed_map": '11f3293375001964a4bba1a486a35edf46242e78d14f81deba5a6e52a7323767',
+    "seed_protocol": '257105e15d7e836ebdfe9100e0e0a416760cfe5a4571dc35c51252923d17cb55',
     "source_manifest": '4bd10d12b9533a68889170c749bac05f31409424a97ecfaceee5e3c288e0bcb9',
     "take_up": '074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94',
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
