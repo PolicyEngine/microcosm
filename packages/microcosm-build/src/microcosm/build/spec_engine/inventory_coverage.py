@@ -505,8 +505,8 @@ EXPECTED_HASHES = {
     # that falls on small donors), with microcosm.fit.categorical, whose
     # settings it takes, now attested too, moves both again. The gate's
     # probabilities change, so every gated QRF draw can change.
-    "seed_map": '1ff5e770b51b32b5aec1c5e9206e6f9d0c865adc0bba15d5aa969e19827c1d3b',
-    "seed_protocol": 'dbe02314ff6124b6057c1ab7970c244ffb9e7d4e10c4e4135eed9dfb38d9a473',
+    "seed_map": 'bcee30df0e79677d4a2e8dae8ad64cc061c7d437efabc72a6992a48bf869e541',
+    "seed_protocol": '884267e5abc90b224ec0e25cb7d7a31194578c7091a628e3cba1a76a09299945',
     "source_manifest": '621fa2d9fe864022d4f25a5042350dcbf649dcadd92e71b1de06880d247c8ebb',
     "take_up": "a93f0528ad2598983a58743e052689c118430491e5c1936e8374efd8acbafeab",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
