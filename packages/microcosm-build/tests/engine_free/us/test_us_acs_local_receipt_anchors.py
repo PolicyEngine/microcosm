@@ -613,7 +613,9 @@ def _donor() -> Frame:
 
 
 def _pooled(acs: Frame) -> Frame:
-    return with_optional_acs_spine(_donor(), acs, acs_share=0.5)
+    # The pool empties the ACS frame it takes; a new frame sharing the
+    # fixture's tables leaves the fixture whole for later tests.
+    return with_optional_acs_spine(_donor(), acs.replace_tables(), acs_share=0.5)
 
 
 @pytest.fixture(scope="module")

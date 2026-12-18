@@ -112,6 +112,7 @@ from microcosm.build.us_runtime.immigration import (
     us_immigration_composition_gate,
 )
 from microcosm.frame import Frame, fragmentation_warnings_silenced
+from microcosm.frame.table_rows import selected_rows
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -221,6 +222,19 @@ _DONOR_WORKER_COLUMNS: tuple[tuple[str, str], ...] = (
 #: the kernel reads, else the harmonized full-time college flag (``A_HSCOL ==
 #: 2`` and full time, so narrower: the donor count can only be understated).
 _DONOR_STUDENT_COLUMNS: tuple[str, ...] = ("A_HSCOL", "is_full_time_college_student")
+#: Donor columns the delivered counts read: the worker and student columns
+#: above and the stored SSN card label.
+_DONOR_DELIVERED_COLUMNS: tuple[str, ...] = (
+    *(column for pair in _DONOR_WORKER_COLUMNS for column in pair),
+    *_DONOR_STUDENT_COLUMNS,
+    "ssn_card_type",
+)
+#: Person columns the receipt's composition and adjustment-lag sensitivity
+#: read on the ACS rows.
+_RECEIPT_COLUMNS: tuple[str, ...] = (
+    *US_IMMIGRATION_OUTPUT_COLUMNS,
+    YEARS_SINCE_US_ENTRY_COLUMN,
+)
 
 _CITIZENSHIP_DOMAIN = (1, 2, 3, 4, 5)
 _FOREIGN_BORN = _FOREIGN_BORN_CITIZENSHIP_CODES
@@ -532,7 +546,7 @@ def _donor_delivered(
 
     if not donor.any():
         return dict.fromkeys(_CONTROLLED_STATUSES, 0.0), None
-    rows = person.loc[donor]
+    rows = selected_rows(person, donor, _DONOR_DELIVERED_COLUMNS)
     worker, student, columns = _donor_status_masks(rows)
     undocumented = rows["ssn_card_type"].astype(object).eq("NONE").to_numpy()
     donor_weights = weights[donor]
@@ -894,7 +908,9 @@ def with_acs_local_immigration_inputs(
     fill = acs & status_missing
 
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
-    acs_person = person.loc[acs]
+    acs_person = selected_rows(
+        person, acs, (*ACS_IMMIGRATION_SOURCE_COLUMNS, "person_household_id")
+    )
     view, entry_year = _acs_cps_view(acs_person, time_period=time_period)
     national = _packaged_controls()
     total_weight = float(weights.sum())
@@ -947,7 +963,8 @@ def with_acs_local_immigration_inputs(
     donor_fill = ~acs & years_missing
     if donor_fill.any():
         citizenship, donor_entry = _asec_entry_year(
-            person.loc[donor_fill], time_period=time_period
+            selected_rows(person, donor_fill, _ASEC_ENTRY_SOURCE_COLUMNS),
+            time_period=time_period,
         )
         derived_years[donor_fill] = _years_since_entry(
             citizenship, donor_entry, age[donor_fill], time_period=time_period
@@ -969,6 +986,7 @@ def with_acs_local_immigration_inputs(
         result = frame.replace_tables(person=updated)
 
     final = result.table("person")
+    acs_final = selected_rows(final, acs, _RECEIPT_COLUMNS)
     acs_weights = weights[acs]
     noncitizen = view["PRCITSHP"].to_numpy() == 5
     acs_status = {
@@ -1022,10 +1040,10 @@ def with_acs_local_immigration_inputs(
         "entry_clock": {
             **_ENTRY_CLOCK,
             "adjustment_lag_sensitivity": _adjustment_lag_sensitivity(
-                final.loc[acs], acs_weights
+                acs_final, acs_weights
             ),
         },
-        "acs_composition": _composition(final.loc[acs], weights[acs]),
+        "acs_composition": _composition(acs_final, weights[acs]),
         "assigned_sha256": _assignment_sha256(final),
     }
     return result, receipt
@@ -1209,7 +1227,17 @@ def acs_local_immigration_signal_gate(frame: Frame) -> GateResult:
         if not selected.any():
             failures.append(f"{spine}: no person rows.")
             continue
-        rows = person.loc[selected]
+        rows = selected_rows(
+            person,
+            selected,
+            (
+                *US_IMMIGRATION_OUTPUT_COLUMNS,
+                YEARS_SINCE_US_ENTRY_COLUMN,
+                # Only the graded spine's citizenship check reads CIT, and
+                # only when the SSN card label is there.
+                *(("CIT",) if graded and "ssn_card_type" in person else ()),
+            ),
+        )
         failures += _label_failures(spine, rows, columns)
         failures += _entry_clock_failures(spine, rows, columns)
         if all(column in rows for column in US_IMMIGRATION_OUTPUT_COLUMNS):

@@ -188,10 +188,11 @@ def _block_index(ladder: UsLocationLadder, blocks: pd.Series) -> np.ndarray:
 
 def test__block_v1__acs_blocks_lie_in_observed_puma(ladder: UsLocationLadder) -> None:
     acs = _acs(ladder)
+    # The pool empties the ACS frame it takes.
+    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
     pooled = _pool(ladder, _donor_base(ladder), acs)
     household = pooled.table("household")
     acs_rows = household[spine_column("household")].eq(ACS_2024_1YR_SPINE)
-    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
     index = _block_index(ladder, household.loc[acs_rows, "block_geoid"])
     assert ladder.puma is not None
     np.testing.assert_array_equal(ladder.puma[index], observed)
@@ -291,10 +292,11 @@ def test__block_v1__is_deterministic_and_seed_sensitive(
     ladder: UsLocationLadder,
 ) -> None:
     base = _donor_base(ladder)
-    acs = _acs(ladder, n=40)
-    first = _pool(ladder, base, acs, location_seed=3).table("household")
-    again = _pool(ladder, base, acs, location_seed=3).table("household")
-    other = _pool(ladder, base, acs, location_seed=4).table("household")
+    # The pool empties the ACS frame it takes, so each call gets a new one.
+    first, again, other = (
+        _pool(ladder, base, _acs(ladder, n=40), location_seed=seed).table("household")
+        for seed in (3, 3, 4)
+    )
     pd.testing.assert_frame_equal(first, again)
     assert not first["block_geoid"].equals(other["block_geoid"])
 
@@ -1587,6 +1589,9 @@ def _scenario_frames(
 def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     donors, acs_picks, seed = scenario
     base, acs = _scenario_frames(ladder, donors, acs_picks)
+    # The pool empties the ACS frame it takes: read it first, and give each
+    # later call a new one.
+    acs_household = acs.table("household").copy()
     pooled = _pool(ladder, base, acs, location_seed=seed)
     household = pooled.table("household")
     is_acs = household[spine_column("household")].eq(ACS_2024_1YR_SPINE).to_numpy()
@@ -1603,11 +1608,11 @@ def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     assert household.loc[~is_acs, "state_fips"].tolist() == [s for s, _ in donors]
     assert (
         household.loc[is_acs, "state_fips"].tolist()
-        == acs.table("household")["state_fips"].tolist()
+        == acs_household["state_fips"].tolist()
     )
     # ACS rows: the block lies in the observed PUMA.
     assert ladder.puma is not None
-    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
+    observed = acs_household["puma"].astype(np.int64).to_numpy()
     index = _block_index(ladder, household.loc[is_acs, "block_geoid"])
     np.testing.assert_array_equal(ladder.puma[index], observed)
     # Donor rows: every block is kept verbatim, never redrawn.
@@ -1624,13 +1629,14 @@ def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     assert record["source_geography_households"][SOURCE_GEOGRAPHY_STATE] == 0
     assert record["seed"] == seed
     # Determinism.
-    again = _pool(ladder, base, acs, location_seed=seed).table("household")
+    _, new_acs = _scenario_frames(ladder, donors, acs_picks)
+    again = _pool(ladder, base, new_acs, location_seed=seed).table("household")
     pd.testing.assert_frame_equal(household, again)
     # Keyed draws: an ACS household's block does not depend on which blocks
     # the donors carry (the legacy rng.choice path couples them; this one
     # must not).
-    moved_base, _ = _scenario_frames(ladder, donors, acs_picks, block_shift=1)
-    moved = _pool(ladder, moved_base, acs, location_seed=seed)
+    moved_base, moved_acs = _scenario_frames(ladder, donors, acs_picks, block_shift=1)
+    moved = _pool(ladder, moved_base, moved_acs, location_seed=seed)
     assert (
         moved.table("household").loc[is_acs, "block_geoid"].tolist()
         == household.loc[is_acs, "block_geoid"].tolist()
@@ -1700,27 +1706,31 @@ def test__legacy__explicit_default_location_options_reproduce_the_puma_ladder_po
         weights=np.linspace(10.0, 50.0, 5),
         spine="asec_puf",
     )
-    acs = _frame(
-        pd.DataFrame(
-            {
-                "household_id": np.arange(1, 5, dtype=np.int64),
-                "state_fips": [1] * 4,
-                "puma": ["0100101", "0100202", "0100101", "0100202"],
-            }
-        ),
-        weights=np.full(4, 3.0),
-        spine=ACS_2024_1YR_SPINE,
-    )
+
+    def acs() -> Frame:
+        # The pool empties the ACS frame it takes, so each call gets a new one.
+        return _frame(
+            pd.DataFrame(
+                {
+                    "household_id": np.arange(1, 5, dtype=np.int64),
+                    "state_fips": [1] * 4,
+                    "puma": ["0100101", "0100202", "0100101", "0100202"],
+                }
+            ),
+            weights=np.full(4, 3.0),
+            spine=ACS_2024_1YR_SPINE,
+        )
+
     options = {
         "puma_ladder": _legacy_puma_ladder(),
         "geography_seed": 11,
         "expected_congressional_district_vintage": "119th_congress",
         "max_peak_bytes": None,
     }
-    implicit = with_optional_acs_spine(base, acs, **options)
+    implicit = with_optional_acs_spine(base, acs(), **options)
     explicit = with_optional_acs_spine(
         base,
-        acs,
+        acs(),
         location_rule="legacy",
         block_ladder=None,
         location_seed=0,

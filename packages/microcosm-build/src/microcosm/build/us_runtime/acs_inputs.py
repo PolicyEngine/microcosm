@@ -40,6 +40,7 @@ from microcosm.frame import (
     copy_for_pandas_writes,
     fragmentation_warnings_silenced,
 )
+from microcosm.frame.table_rows import selected_rows
 
 __all__ = [
     "ACS_SPM_ROLE_PARTITION",
@@ -801,16 +802,8 @@ def acs_self_employment_identity_gate(
     selected = np.asarray(rows, dtype=bool)
     if selected.shape != (len(person),):
         raise ValueError("rows must be a one-dimensional mask aligned to person.")
-    missing = [
-        column
-        for column in (
-            "SEMP",
-            "ADJINC",
-            *_SELF_EMPLOYMENT_LEAVES,
-            *_LINE_32_GATE_COLUMNS,
-        )
-        if column not in person.columns
-    ]
+    read = ("SEMP", "ADJINC", *_SELF_EMPLOYMENT_LEAVES, *_LINE_32_GATE_COLUMNS)
+    missing = [column for column in read if column not in person.columns]
     if missing:
         return GateResult(
             name=name,
@@ -822,7 +815,10 @@ def acs_self_employment_identity_gate(
             details={"missing_columns": missing},
         )
 
-    subset = person.loc[selected]
+    # The age counts read ``age`` when the table has it.
+    subset = selected_rows(
+        person, selected, (*read, *(("age",) if "age" in person.columns else ()))
+    )
 
     def numeric(column: str) -> np.ndarray:
         return pd.to_numeric(subset[column], errors="coerce").to_numpy(
