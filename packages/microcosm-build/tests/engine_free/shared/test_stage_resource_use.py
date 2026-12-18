@@ -454,6 +454,7 @@ def test_a_reading_listener_receives_the_running_step_s_figures_at_each_report()
             "tree_peak_footprint_bytes": 100,
             "main_process_peak_footprint_bytes": 100,
             "largest_child_peak_footprint_bytes": None,
+            "main_and_largest_child_peak_footprint_bytes": 100,
             "tree_cpu_user_seconds": 2.0,
             "tree_cpu_system_seconds": 0.25,
             # The start reading and one at each call.
