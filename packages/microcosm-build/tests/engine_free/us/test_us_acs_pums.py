@@ -877,7 +877,8 @@ def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
     assert acs.table("household")["TYPEHUGQ"].dtype == np.int64
     assert asec.table("household")["HRHTYPE"].dtype == np.int64
 
-    local = with_optional_acs_spine(asec, acs)
+    # The join takes its ACS frame over, and the stacked pool below reads it.
+    local = with_optional_acs_spine(asec, acs.replace_tables())
     assert local.table("household")["TYPEHUGQ"].dtype == np.float64
     assert local.table("household")["HRHTYPE"].dtype == np.float64
     expected = attach_spm_universe_status(local).status
