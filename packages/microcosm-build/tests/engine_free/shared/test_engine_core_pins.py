@@ -3,10 +3,10 @@
 Nothing imports both engines and CI installs one country extra per job, so
 every extra that installs policyengine-us is declared in conflict with every
 extra that installs policyengine-uk, and uv locks the two sides in separate
-forks. The US side stays on the core the certified US default was built with
-until its next certified build. The UK side resolves the locked policyengine-uk
-and the core that release brings, and a lock change that moves either has to
-move the pin below with it. The resolution checks read the committed
+forks. The US side pins the engine and core its next certified build is built
+with. The UK side pins core 3.34.10, the core the UK builds on main run on;
+without that pin uv would lock both sides to the US side's core. A lock change
+that moves either side has to move the pins below with it. The resolution checks read the committed
 ``uv.lock`` through ``uv export --frozen``, uv's own reading of what an install
 path gets, without the network or the environment.
 """
@@ -23,17 +23,18 @@ from packaging.requirements import Requirement
 
 from test_support.paths import REPOSITORY_ROOT
 
-#: What every US install path resolves until the next certified US build.
+#: What every US install path resolves: the engine the next certified US
+#: build is built with.
 US_ENGINE = {
-    "policyengine-core": "3.32.5",
-    "policyengine-us": "2.2.1",
-    "spm-calculator": "1.0.0",
+    "policyengine-core": "3.43.0",
+    "policyengine-us": "2.180.7",
+    "spm-calculator": "1.1.0",
 }
-#: What every UK install path resolves: the locked policyengine-uk and the
-#: policyengine-core its own floor brings.
+#: What every UK install path resolves: the locked policyengine-uk on the UK
+#: side's own policyengine-core pin.
 UK_ENGINE = {
     "policyengine-core": "3.34.10",
-    "policyengine-uk": "2.177.7",
+    "policyengine-uk": "2.180.0",
 }
 ENGINE_PACKAGES = ("microcosm-build", "microcosm-data", "microcosm-frame")
 
@@ -105,6 +106,12 @@ def test_the_rule_covers_every_engine_extra() -> None:
 def test_every_us_engine_extra_pins_the_us_core(package: str, extra: str) -> None:
     requirements = _optional_dependencies(package)[extra]
     assert f"policyengine-core=={US_ENGINE['policyengine-core']}" in requirements
+
+
+@pytest.mark.parametrize(("package", "extra"), UK_EXTRAS)
+def test_every_uk_engine_extra_pins_the_uk_core(package: str, extra: str) -> None:
+    requirements = _optional_dependencies(package)[extra]
+    assert f"policyengine-core=={UK_ENGINE['policyengine-core']}" in requirements
 
 
 def _us_install_paths() -> list[tuple[str, ...]]:

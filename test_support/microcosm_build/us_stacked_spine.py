@@ -925,7 +925,16 @@ def _fill_late_contract_surface(
                     dtype="boolean",
                 )
             elif column.column in table:
-                table[column.column] = table[column.column].fillna(1)
+                series = table[column.column]
+                non_null = series.dropna()
+                if pd.api.types.is_string_dtype(series) or (
+                    series.dtype == object
+                    and not non_null.empty
+                    and non_null.map(lambda value: isinstance(value, str)).all()
+                ):
+                    table[column.column] = series.fillna("1")
+                else:
+                    table[column.column] = series.fillna(1)
             elif column.column != "person_support_clone_index":
                 table[column.column] = 1.0
     return Frame(
@@ -1491,11 +1500,17 @@ def _run_real_late_executor_fixture(
                         for target in group.targets
                         if f"{group.entity}/{group.family}/{target}" in late_specs
                     ),
-                    *(group.targets if is_immigration_group else ()),
+                    *(
+                        stacked_spine_module._IMMIGRATION_TRANSFER_TARGETS
+                        if is_immigration_group
+                        else ()
+                    ),
                 )
             )
         )
-        model_targets = acs_transfer_module._model_target_names(evidence_targets)
+        model_targets = acs_transfer_module._selected_model_target_names(
+            group.targets, evidence_targets
+        )
         pattern = AcsTransferPattern(
             name="pattern_00_e3b0c442",
             observed_optional_predictors=(),
@@ -1519,7 +1534,9 @@ def _run_real_late_executor_fixture(
                 weight_kind=pattern.weight_kind,
                 patterns=(pattern if target in evidence_targets else plain_pattern,),
                 imputed_recipient_rows=imputed_recipient_rows,
-                reconciliation=immigration_reconciliation,
+                reconciliation=(
+                    immigration_reconciliation if target in evidence_targets else None
+                ),
             )
             for target in group.targets
         )
@@ -1572,11 +1589,11 @@ def _run_real_late_executor_fixture(
                     "final_clone_disagreement_source_persons": 0,
                     "status": "verified",
                 }
-            if key in late_specs or is_immigration_group:
+            if target in evidence_targets:
                 target_receipt["qrf_pattern_evidence"] = (
                     stacked_spine_module._acs_imputed_pattern_evidence(record)
                 )
-            if is_immigration_group:
+            if record.reconciliation is not None:
                 target_receipt["post_transfer_reconciliation"] = dict(
                     record.reconciliation or {}
                 )

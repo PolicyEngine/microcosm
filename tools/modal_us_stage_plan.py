@@ -172,6 +172,35 @@ THREAD_ENV_KEYS = (
     "NUMEXPR_NUM_THREADS",
     "BLIS_NUM_THREADS",
 )
+#: The one thread setting of the US build commands, which fills the variables
+#: above and a few more (tools/us_build_thread_environment.py; this module
+#: imports nothing from the workspace, so its rule is repeated here). A plan's
+#: value is checked when the plan is loaded: the base tool's check step loads
+#: the tool without running its start-up step, so the tool itself would refuse
+#: a bad value only after the runner had staged the inputs.
+THREAD_SETTING_ENV = "MICROCOSM_THREADS"
+
+
+def _thread_setting_problem(value: str) -> str | None:
+    """Why ``value`` is not a usable MICROCOSM_THREADS, or None if it is.
+
+    A blank value means unset, as it does to the tools.
+    """
+
+    if value == "":
+        return None
+    if value.isascii() and value.isdigit():
+        try:
+            if int(value) > 0:
+                return None
+        except ValueError:  # longer than int() will parse
+            pass
+    return (
+        f"env {THREAD_SETTING_ENV!r} must be a positive whole number of threads, "
+        f"got {value!r}"
+    )
+
+
 #: PYTHONUNBUFFERED is allowed so a plan can match a local run's environment
 #: exactly (Route A's base ran with only PYTHONUNBUFFERED=1). It changes when
 #: log lines reach the runner, not what the tool computes.
@@ -283,10 +312,11 @@ TELEMETRY_RUN_ID_ENV = "MICROCOSM_TELEMETRY_RUN_ID"
 TELEMETRY_PARENT_PID_ENV = "MICROCOSM_TELEMETRY_PARENT_PID"
 _TELEMETRY_RUN_ENV_NAMES = frozenset({TELEMETRY_RUN_ID_ENV, TELEMETRY_PARENT_PID_ENV})
 #: The resource class the stage's container requested, as JSON (``class``,
-#: ``cpu``, ``cpu_limit`` and ``memory_mib``), which the build reports in its
-#: runtime identity (``microcosm.build.telemetry_identity``, whose name this
-#: must stay). Only the runner sets it, from the plan's tool; a plan may not,
-#: and the runner removes it from whatever else the container holds.
+#: ``cpu``, ``cpu_limit`` and ``memory_mib``), which the build reads as its
+#: memory and cores and reports in its runtime identity
+#: (``microcosm.build.host_resources``, whose name this must stay). Only the
+#: runner sets it, from the plan's tool; a plan may not, and the runner removes
+#: it from whatever else the container holds.
 MODAL_RESOURCES_ENV = "MICROCOSM_MODAL_RESOURCES"
 #: Where the build's interface finds the emitter command, and where the
 #: launch looks first for the operator's emitter on the operator's machine
@@ -468,9 +498,12 @@ RUNNER_OVERHEAD_SECONDS = 15 * 60
 BASE_RUNNER_OVERHEAD_SECONDS = 30 * 60
 # The state the base leaves to hash and mirror, for the check's write probe:
 # about 44 GB of frame checkpoints and the 2.35 GB H5 locally (route_a.sh
-# section 4), plus the final checkpoint's hard-linked alias
-# (_link_all_stage_checkpoint), which the mirror copies as a second file. An
-# allowance from the local figures, not a measurement.
+# section 4), plus stage_all.frame.h5, a hard link to the last frame
+# checkpoint (_link_all_stage_checkpoint), which the mirror copies as a
+# second file. At 4b57d15a2 that last checkpoint is final_export's own copy
+# of the frame, about 2 GB of the 44 GB; in code where final_export writes no
+# checkpoint, the alias links the previous stage's and the state is about
+# 2 GB smaller. An allowance from the local figures, not a measurement.
 BASE_MIRRORED_STATE_GIB = 50
 # Staging has no frame checkpoints: its 10.7 GB H5 (~10 GiB), summary and
 # logs fit in a 12 GiB mirror allowance. Thirty minutes reserves 60 s for
@@ -765,6 +798,9 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "batch": OptionFlag("--batch", int),
         "hh_chunk": OptionFlag("--hh-chunk", int),
         "allow_partial_geography": OptionFlag("--allow-partial-geography", bool),
+        # Diagnostic only (microcosm#454): finalize and package record a red
+        # ESI premium verdict instead of failing on it.
+        "allow_esi_premium_gaps": OptionFlag("--allow-esi-premium-gaps", bool),
     },
     owned_flags=frozenset(
         {
@@ -848,18 +884,25 @@ RUNNER_SMOKE = ToolSpec(
 # them should be a reviewed registry change rather than a plan edit.
 #
 # State layout, all under the mirrored state directory:
-#   base-checkpoints/  the frame checkpoint after every outer stage (about
-#                      44 GB in the 2026-09-16 run), stage_run_context.json
-#                      and stage_profile.json
+#   base-checkpoints/  a frame checkpoint after each outer stage, about
+#                      44 GB in the 2026-09-16 run (primary_qrf_chain writes
+#                      none; neither does final_export in code where it
+#                      records the previous stage's checkpoint, about 2 GB
+#                      less), stage_run_context.json and stage_profile.json
 #   base-out/          the base H5, its summary JSON and the capital-gains
 #                      tail manifest; the release reads this directory
 #
 # After a stop or a failure the checkpoints are mirrored, deliberately.
-# `--stage all` runs each outer stage in a fresh interpreter and resumes
-# from the completed prefix (_run_staged_all), with its whole run config
+# `--stage all` runs its outer stages in fresh interpreters (one each,
+# except that the 16 from capital_gains_tail_transfer to
+# education_inputs_post_clone share one) and resumes from the completed
+# prefix (_run_staged_all), with its whole run config
 # (input paths and digests, settings, code identity, thread variables)
 # locked in stage_run_context.json; a resume whose config differs is
-# refused. Every path the tool records is the same in every attempt of a
+# refused. At 4b57d15a2 that covers every thread variable; code containing
+# the later QRF thread-count change records the two POPULACE_FIT_* variables
+# without comparing them. Every path the tool records is the same in every
+# attempt of a
 # run (/work/inputs/..., /work/state/...), and so are the image, the plan's
 # environment and the class, so a later attempt of the same run_id should
 # resume where the last one stopped. The placement is non-preemptible, so
@@ -880,8 +923,9 @@ RUNNER_SMOKE = ToolSpec(
 # output, the logs, the run context and profile, and the two checkpoints
 # compare-lineage checks against the local run. After a clean exit nothing
 # else is copied: a completed `--stage all` has nothing to resume, so the
-# other checkpoints (about 42 GB) are hashed into the receipt and left in the
-# container (rest_is_resume_state). That push is about 4 GB, not about 50.
+# other checkpoints (about 42 GB at 4b57d15a2, about 2 GB less in code where
+# final_export writes no checkpoint) are hashed into the receipt and left in
+# the container (rest_is_resume_state). That push is about 4 GB, not about 50.
 PUF_SUPPORT_BASE_CHECKPOINTS = "base-checkpoints"
 PUF_SUPPORT_BASE_OUT = "base-out"
 PUF_SUPPORT_BASE_MIRROR_FIRST = (
@@ -894,13 +938,44 @@ PUF_SUPPORT_BASE_MIRROR_FIRST = (
 )
 PUF_SUPPORT_BASE_ARTIFACT = "base_populace_us_2024_puf_support.h5"
 PUF_SUPPORT_BASE_TARGET_YEAR = 2024
-# The pooled ASEC order is Route A's: the tool hands the --asec-h5 values to
-# the pooling in the order given and records them in that order in the run
-# context it locks, so the order is part of the build.
-PUF_SUPPORT_BASE_ASEC_YEARS = (2024, 2023, 2022)
-# Income years of the ASEC Census person archives (income year YYYY is the
-# survey-year YYYY+1 archive, asecpubYY+1csv.zip).
-PUF_SUPPORT_BASE_EDUCATION_YEARS = (2022, 2023, 2024)
+
+
+@dataclass(frozen=True)
+class AsecPool:
+    """The CPS ASEC income years one base registration pools.
+
+    ``asec_years`` is the ``--asec-h5`` order, Route A's newest first: the
+    tool hands the values to the pooling in the order given and records them
+    in that order in the run context it locks, so the order is part of the
+    build. ``education_years`` are the same income years' ASEC Census person
+    archives (income year YYYY is the survey-year YYYY+1 archive,
+    asecpubYY+1csv.zip), oldest first.
+    """
+
+    asec_years: tuple[int, ...]
+    education_years: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        repeated = len(set(self.asec_years)) != len(self.asec_years)
+        unmatched = self.education_years != tuple(sorted(self.asec_years))
+        if repeated or unmatched:
+            raise ValueError(
+                f"an ASEC pool names each year once and gives every pooled year "
+                f"its archive, oldest first: {self.asec_years}, "
+                f"{self.education_years}"
+            )
+
+
+#: Route A's pool through the November 2026 certified build: income years
+#: 2022-2024 (ASEC 2023-2025).
+PUF_SUPPORT_BASE_POOL_2022_2024 = AsecPool((2024, 2023, 2022), (2022, 2023, 2024))
+#: Main's default pool, income years 2023-2025 (ASEC 2024-2026;
+#: asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS), which Route A builds from
+#: the first certified build after November 2026 (d2603, Max 2026-11-07).
+PUF_SUPPORT_BASE_POOL_2023_2025 = AsecPool((2025, 2024, 2023), (2023, 2024, 2025))
+# The historical and rerun registrations' years, as their readers name them.
+PUF_SUPPORT_BASE_ASEC_YEARS = PUF_SUPPORT_BASE_POOL_2022_2024.asec_years
+PUF_SUPPORT_BASE_EDUCATION_YEARS = PUF_SUPPORT_BASE_POOL_2022_2024.education_years
 PUF_SUPPORT_BASE_SEED = 0
 PUF_SUPPORT_BASE_N_ESTIMATORS = 32
 PUF_SUPPORT_BASE_CD_SEED = 0
@@ -924,64 +999,83 @@ ASEC_2023_ARCHIVE_SEED = HomeSeed(
     path=".cache/microcosm/cps/asec_2023/asecpub23csv.zip",
     sha256="d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11",
 )
-PUF_SUPPORT_BASE_INPUTS = (
-    *(f"asec_{year}_h5" for year in PUF_SUPPORT_BASE_ASEC_YEARS),
-    "puf_2024_h5",
-    "puf_2015_csv",
-    "acs_2022_h5",
-    *(f"asec_education_{year}_zip" for year in PUF_SUPPORT_BASE_EDUCATION_YEARS),
-    "base_ledger_facts",
-    "block_ladder_npz",
-)
 
 
-def _puf_support_base_argv(
-    plan: Plan, input_paths: Mapping[str, str], state_dir: str
-) -> list[str]:
-    state = PurePosixPath(state_dir)
-    argv = [
-        "--stage",
-        plan.stage,
-        "--checkpoint-dir",
-        str(state / PUF_SUPPORT_BASE_CHECKPOINTS),
-    ]
-    for year in PUF_SUPPORT_BASE_ASEC_YEARS:
-        argv += ["--asec-h5", f"{year}={input_paths[f'asec_{year}_h5']}"]
-    for year in PUF_SUPPORT_BASE_ASEC_YEARS:
-        argv += ["--asec-h5-sha256", f"{year}={plan.inputs[f'asec_{year}_h5'].sha256}"]
-    argv += [
-        "--puf-h5",
-        input_paths["puf_2024_h5"],
-        "--puf-source-year-csv",
-        input_paths["puf_2015_csv"],
-        "--acs-h5",
-        input_paths["acs_2022_h5"],
-    ]
-    for year in PUF_SUPPORT_BASE_EDUCATION_YEARS:
-        argv += [
-            "--asec-education-source",
-            f"{year}={input_paths[f'asec_education_{year}_zip']}",
+def puf_support_base_inputs(pool: AsecPool) -> tuple[str, ...]:
+    """The input roles of the base command for ``pool``, in command order."""
+
+    return (
+        *(f"asec_{year}_h5" for year in pool.asec_years),
+        "puf_2024_h5",
+        "puf_2015_csv",
+        "acs_2022_h5",
+        *(f"asec_education_{year}_zip" for year in pool.education_years),
+        "base_ledger_facts",
+        "block_ladder_npz",
+    )
+
+
+PUF_SUPPORT_BASE_INPUTS = puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2022_2024)
+
+
+def puf_support_base_argv_builder(
+    pool: AsecPool,
+) -> Callable[[Plan, Mapping[str, str], str], list[str]]:
+    """Route A's base command for ``pool``; only the pooled years vary."""
+
+    def build(plan: Plan, input_paths: Mapping[str, str], state_dir: str) -> list[str]:
+        state = PurePosixPath(state_dir)
+        argv = [
+            "--stage",
+            plan.stage,
+            "--checkpoint-dir",
+            str(state / PUF_SUPPORT_BASE_CHECKPOINTS),
         ]
-    argv += [
-        "--target-year",
-        str(PUF_SUPPORT_BASE_TARGET_YEAR),
-        "--seed",
-        str(PUF_SUPPORT_BASE_SEED),
-        "--n-estimators",
-        str(PUF_SUPPORT_BASE_N_ESTIMATORS),
-        "--ledger-facts",
-        input_paths["base_ledger_facts"],
-        "--assign-congressional-districts",
-        "--congressional-district-vintage-crosswalk",
-        str(PurePosixPath(IMAGE_REPO_ROOT) / CD_VINTAGE_CROSSWALK.path),
-        "--congressional-district-seed",
-        str(PUF_SUPPORT_BASE_CD_SEED),
-        "--block-ladder-artifact",
-        input_paths["block_ladder_npz"],
-        "--out",
-        str(state / PUF_SUPPORT_BASE_OUT),
-    ]
-    return argv
+        for year in pool.asec_years:
+            argv += ["--asec-h5", f"{year}={input_paths[f'asec_{year}_h5']}"]
+        for year in pool.asec_years:
+            argv += [
+                "--asec-h5-sha256",
+                f"{year}={plan.inputs[f'asec_{year}_h5'].sha256}",
+            ]
+        argv += [
+            "--puf-h5",
+            input_paths["puf_2024_h5"],
+            "--puf-source-year-csv",
+            input_paths["puf_2015_csv"],
+            "--acs-h5",
+            input_paths["acs_2022_h5"],
+        ]
+        for year in pool.education_years:
+            argv += [
+                "--asec-education-source",
+                f"{year}={input_paths[f'asec_education_{year}_zip']}",
+            ]
+        argv += [
+            "--target-year",
+            str(PUF_SUPPORT_BASE_TARGET_YEAR),
+            "--seed",
+            str(PUF_SUPPORT_BASE_SEED),
+            "--n-estimators",
+            str(PUF_SUPPORT_BASE_N_ESTIMATORS),
+            "--ledger-facts",
+            input_paths["base_ledger_facts"],
+            "--assign-congressional-districts",
+            "--congressional-district-vintage-crosswalk",
+            str(PurePosixPath(IMAGE_REPO_ROOT) / CD_VINTAGE_CROSSWALK.path),
+            "--congressional-district-seed",
+            str(PUF_SUPPORT_BASE_CD_SEED),
+            "--block-ladder-artifact",
+            input_paths["block_ladder_npz"],
+            "--out",
+            str(state / PUF_SUPPORT_BASE_OUT),
+        ]
+        return argv
+
+    return build
+
+
+_puf_support_base_argv = puf_support_base_argv_builder(PUF_SUPPORT_BASE_POOL_2022_2024)
 
 
 #: Every flag _puf_support_base_argv emits.
@@ -1075,6 +1169,42 @@ US_PUF_SUPPORT_BASE_RERUN = replace(
     name="us-puf-support-base-rerun",
     tree_files={"cd_vintage_crosswalk": CD_VINTAGE_CROSSWALK_RERUN},
 )
+
+# d2603 (Max, 2026-11-07): Route A's next certified build pools main's default
+# ASEC years, income years 2023-2025, with the rerun's current crosswalk and
+# the same resources. The two registrations above keep the 2022-2024 pool, so
+# the plans of the 10/18 rerun and the November 2026 build still validate.
+# This pool has no income-2022 education archive, so the 2023 ASEC archive
+# that the tool still reads in every mode for LKWEEKS is an input of its own,
+# staged only to seed the tool's cache (the same file and pin as above).
+LKWEEKS_ARCHIVE_SEED = HomeSeed(
+    input="asec_weeks_unemployed_zip",
+    path=ASEC_2023_ARCHIVE_SEED.path,
+    sha256=ASEC_2023_ARCHIVE_SEED.sha256,
+)
+PUF_SUPPORT_BASE_INPUTS_2023_2025 = (
+    *puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2023_2025),
+    LKWEEKS_ARCHIVE_SEED.input,
+)
+US_PUF_SUPPORT_BASE_2023_2025 = replace(
+    US_PUF_SUPPORT_BASE_RERUN,
+    name="us-puf-support-base-income-2023-2025",
+    inputs=PUF_SUPPORT_BASE_INPUTS_2023_2025,
+    stages={
+        "all": replace(
+            US_PUF_SUPPORT_BASE_RERUN.stages["all"],
+            required_inputs=PUF_SUPPORT_BASE_INPUTS_2023_2025,
+        )
+    },
+    argv_builder=puf_support_base_argv_builder(PUF_SUPPORT_BASE_POOL_2023_2025),
+    home_seeds=(LKWEEKS_ARCHIVE_SEED,),
+)
+#: The pool each PUF-support base registration builds from.
+PUF_SUPPORT_BASE_POOLS: dict[str, AsecPool] = {
+    US_PUF_SUPPORT_BASE.name: PUF_SUPPORT_BASE_POOL_2022_2024,
+    US_PUF_SUPPORT_BASE_RERUN.name: PUF_SUPPORT_BASE_POOL_2022_2024,
+    US_PUF_SUPPORT_BASE_2023_2025.name: PUF_SUPPORT_BASE_POOL_2023_2025,
+}
 
 # --- The retained ACS local-release staging builder -----------------------
 # The shim delegates to tools/_legacy/build_us_acs_multispine_base.py. It
@@ -1185,6 +1315,13 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # option can point it at a path the container lacks. Staging the
             # file as a pinned volume input (a HomeSeed) is a follow-up.
             "--sipp-donor",
+            # microcosm#1720 OBBBA inputs: the same for the donor release's
+            # pinned SIPP tip extract, CPS ORG wage donor and SCF 2022
+            # extracts, each read from its canonical cache.
+            "--sipp-tip-donor",
+            "--org-wages-donor",
+            "--scf-summary-extract",
+            "--scf-full-extract",
             # The household-location flags (#696). The runner never passes
             # them, so a staging plan keeps the default `legacy` rule and no
             # option can switch it to block_v1, reseed its draw or clone it.
@@ -1192,6 +1329,15 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             "--location-seed",
             "--location-clones",
             "--block-ladder",
+            # The ESI premium waiver (microcosm#454) is for a diagnostic
+            # build on a donor that predates the meps_esi_premiums stage. The
+            # runner never passes it, so a Modal staging run always
+            # qualifies the donor and enforces both ESI gates.
+            "--allow-esi-premium-gaps",
+            # The dense-donor coverage allowance (microcosm#922). The runner
+            # never passes it, so a Modal staging plan keeps the whole gate:
+            # an allowance is a reviewed local decision for one patched donor.
+            "--allow-default-donor-column",
         }
     ),
     argv_builder=_acs_multispine_staging_argv,
@@ -1207,6 +1353,7 @@ TOOLS: dict[str, ToolSpec] = {
         RUNNER_SMOKE,
         US_PUF_SUPPORT_BASE,
         US_PUF_SUPPORT_BASE_RERUN,
+        US_PUF_SUPPORT_BASE_2023_2025,
         US_ACS_MULTISPINE_STAGING,
     )
 }
@@ -1547,6 +1694,10 @@ def parse_plan(data: object) -> Plan:
             raise PlanError(f"env {key!r} must be a string")
         if key == TELEMETRY_REQUIRED_ENV and raw_env[key] != "0":
             raise PlanError(_telemetry_setting_refusal(raw_env[key]))
+        if key == THREAD_SETTING_ENV:
+            problem = _thread_setting_problem(raw_env[key])
+            if problem is not None:
+                raise PlanError(problem)
         env[key] = raw_env[key]
 
     max_wall = data.get("max_wall_seconds")
@@ -2209,6 +2360,11 @@ def request_telemetry_token(
 ) -> TelemetryToken | None:
     """At launch, on the operator's machine: a telemetry token for the stage.
 
+    It runs the command itself, not through microcosm-emitter-interface's
+    ``telemetry_token``: this module uses only the standard library, and the
+    launch runs under the Modal client's own interpreter, which the runbook
+    asks only to have Modal, not the interface.
+
     Runs the installed emitter's ``telemetry-token`` (``MICROCOSM_EMITTER_COMMAND``,
     then ``PATH``) with this machine's environment, so it exchanges the
     operator's Hugging Face login, for the class timeout plus
@@ -2396,6 +2552,10 @@ def undelivered_events_from_status(
     returncode: int, stdout: str, stderr: str
 ) -> UndeliveredEventsRecord:
     """What a receipt records of the image emitter's ``status`` answer.
+
+    The runner parses ``status`` here, not through microcosm-emitter-interface's
+    ``emitter_status``: it runs on the image's interpreter, which does not have
+    the interface (only the build's environment does).
 
     Exit 0 gives the runs it printed, as printed; exit 8 (no event queue
     file) an empty list. Any other exit code gives a problem naming the code

@@ -1,15 +1,19 @@
-"""Tests for building the 117th->119th CD vintage crosswalk from Census sources."""
+"""Tests for building the CD vintage crosswalks onto the 119th plan from Census sources."""
 
 import pytest
 
 from microcosm.build.us_runtime import (
     load_congressional_district_vintage_crosswalk,
-    load_default_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.congressional_district_vintage import (
     _BOTH_VINTAGE_AT_LARGE_STATE_FIPS,
-    default_congressional_district_vintage_crosswalk_path,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
+    congressional_district_crosswalk_source_plan,
+    congressional_district_plan_of_prefix,
+    congressional_district_plan_prefix,
+    congressional_district_plan_prefix_of_id,
+    packaged_congressional_district_vintage_crosswalk_path,
     validate_packaged_congressional_district_vintage_crosswalk,
 )
 from microcosm.build.us_runtime.congressional_district_vintage_crosswalk import (
@@ -115,6 +119,7 @@ def test_build_crosswalk_redistributes_by_population_and_conserves() -> None:
         old_cd_by_block=old_cd_by_block,
         current_cd_by_block=current_cd_by_block,
         block_population=block_population,
+        source_prefix="5001700US",
     )
 
     by_pair = {
@@ -147,6 +152,7 @@ def test_build_crosswalk_reports_uncovered_population_without_inventing() -> Non
         old_cd_by_block={300010000000001: "00", 300010000000002: "00"},
         current_cd_by_block={300010000000001: "01"},  # block 2 uncovered
         block_population={300010000000001: 500, 300010000000002: 250},
+        source_prefix="5001700US",
     )
     assert [row["pair_population"] for row in rows] == [500]
     assert [row["weight"] for row in rows] == [1.0]
@@ -166,6 +172,7 @@ def test_build_crosswalk_splits_at_large_state_by_population() -> None:
         old_cd_by_block=old_cd_by_block,
         current_cd_by_block=current_cd_by_block,
         block_population=block_population,
+        source_prefix="5001700US",
     )
     by_target = {row["target_geography_id"]: row for row in rows}
     assert by_target["5001900US3001"]["pair_population"] == 542112
@@ -189,6 +196,7 @@ def test_built_crosswalk_feeds_the_vintage_translator_and_conserves(tmp_path) ->
             80010000000002: "08",
         },
         block_population={80010000000001: 600, 80010000000002: 400},
+        source_prefix="5001700US",
     )
     path = tmp_path / "cd_xwalk.csv"
     import csv as _csv
@@ -274,9 +282,45 @@ _NEW_ONLY_TARGET_GEOIDS = (
 )
 
 
-def test_default_crosswalk_is_packaged_and_covers_all_436_current_districts() -> None:
-    assert default_congressional_district_vintage_crosswalk_path().exists()
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+def _packaged_crosswalk(source_plan: str):
+    return load_congressional_district_vintage_crosswalk(
+        packaged_congressional_district_vintage_crosswalk_path(source_plan)
+    )
+
+
+_PACKAGED_PLANS = pytest.mark.parametrize(
+    "source_plan", sorted(PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES)
+)
+
+
+@pytest.mark.parametrize("number", range(100, 200))
+def test_a_plan_and_its_prefix_name_each_other(number: int) -> None:
+    prefix = f"500{number - 100:02d}00US"
+    plan = congressional_district_plan_of_prefix(prefix)
+    assert congressional_district_plan_prefix(plan) == prefix
+    assert congressional_district_plan_prefix_of_id(f"{prefix}0601") == prefix
+
+
+def test_plan_ids_and_prefixes_are_census_spellings() -> None:
+    assert congressional_district_plan_prefix("117th_congress") == "5001700US"
+    assert congressional_district_plan_prefix("118th_congress") == "5001800US"
+    assert congressional_district_plan_prefix("121st_congress") == "5002100US"
+    assert congressional_district_plan_of_prefix("5001900US") == "119th_congress"
+    for plan in ("118st_congress", "118th", "congress_118", "18th_congress"):
+        with pytest.raises(ValueError, match="Unknown congressional-district plan"):
+            congressional_district_plan_prefix(plan)
+    for geography_id in ("0400000US06", "5001900US061", "5001900USCA01", ""):
+        assert congressional_district_plan_prefix_of_id(geography_id) is None
+
+
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_covers_all_436_districts_on_each_side(
+    source_plan: str,
+) -> None:
+    path = packaged_congressional_district_vintage_crosswalk_path(source_plan)
+    assert path.exists()
+    crosswalk = _packaged_crosswalk(source_plan)
+    assert congressional_district_crosswalk_source_plan(crosswalk) == source_plan
     assert crosswalk["target_geography_id"].nunique() == 436
     assert crosswalk["source_geography_id"].nunique() == 436
     # Shares of every source district sum to 1 (the loader normalizes weights).
@@ -285,8 +329,8 @@ def test_default_crosswalk_is_packaged_and_covers_all_436_current_districts() ->
     assert per_source.max() == pytest.approx(1.0)
 
 
-def test_default_crosswalk_moves_apportionment_changed_districts_correctly() -> None:
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+def test_117th_crosswalk_moves_apportionment_changed_districts_correctly() -> None:
+    crosswalk = _packaged_crosswalk("117th_congress")
     sources = set(crosswalk["source_geography_id"])
     targets = set(crosswalk["target_geography_id"])
     # Removed 117th districts are sources, never current targets.
@@ -298,9 +342,9 @@ def test_default_crosswalk_moves_apportionment_changed_districts_correctly() -> 
         assert geoid in targets, geoid
 
 
-def test_default_crosswalk_splits_montana_at_large_near_evenly() -> None:
+def test_117th_crosswalk_splits_montana_at_large_near_evenly() -> None:
     # Equal-population redistricting: at-large MT (117th) splits ~50/50.
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+    crosswalk = _packaged_crosswalk("117th_congress")
     mt = crosswalk[crosswalk["source_geography_id"] == "5001700US3000"]
     shares = dict(zip(mt["target_geography_id"], mt["share"], strict=True))
     assert set(shares) == {"5001900US3001", "5001900US3002"}
@@ -308,7 +352,7 @@ def test_default_crosswalk_splits_montana_at_large_near_evenly() -> None:
     assert shares["5001900US3002"] == pytest.approx(0.5, abs=0.02)
 
 
-def test_default_crosswalk_translates_a_realistic_soi_surface_and_conserves() -> None:
+def test_117th_crosswalk_translates_a_realistic_soi_surface_and_conserves() -> None:
     # One real district (CA-53 -> current CA), one shrinking district split,
     # plus an at-large state fact routed through the state-total proxy. The
     # translated current-CD totals must equal the source totals exactly.
@@ -317,7 +361,7 @@ def test_default_crosswalk_translates_a_realistic_soi_surface_and_conserves() ->
         _soi_cd_fact("adjusted_gross_income", 120.0, "5001700US0653", "ca_53"),
         _soi_state_fact("adjusted_gross_income", 90.0, "0400000US30", "mt_total"),
     ]
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+    crosswalk = _packaged_crosswalk("117th_congress")
 
     translated = translate_congressional_district_facts_to_current_vintage(
         facts, crosswalk
@@ -409,12 +453,15 @@ def _soi_state_fact(measure_id, value, geography_id, source_row_id):
     }
 
 
-def test_packaged_crosswalk_weights_are_normalized_shares_of_population() -> None:
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_weights_are_normalized_shares_of_population(
+    source_plan: str,
+) -> None:
     # The committed artifact's contract (microcosm#288 review): `weight` is the
     # pair's share of its source district's 2020 population — summing to 1 per
     # source in the RAW CSV, not merely after loader normalization — with the
     # population masses preserved alongside as `pair_population`.
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+    crosswalk = _packaged_crosswalk(source_plan)
     assert "pair_population" in crosswalk.columns
     assert (crosswalk["pair_population"] > 0).all()
     assert (crosswalk["weight"] > 0).all()
@@ -427,10 +474,14 @@ def test_packaged_crosswalk_weights_are_normalized_shares_of_population() -> Non
     assert (crosswalk["weight"] - population_share).abs().max() < 1e-12
 
 
-def test_packaged_crosswalk_keeps_both_vintage_at_large_identity_rows() -> None:
-    crosswalk = load_default_congressional_district_vintage_crosswalk()
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_keeps_both_vintage_at_large_identity_rows(
+    source_plan: str,
+) -> None:
+    crosswalk = _packaged_crosswalk(source_plan)
+    prefix = congressional_district_plan_prefix(source_plan)
     for state_fips in sorted(_BOTH_VINTAGE_AT_LARGE_STATE_FIPS):
-        rows = crosswalk[crosswalk["source_geography_id"] == f"5001700US{state_fips}00"]
+        rows = crosswalk[crosswalk["source_geography_id"] == f"{prefix}{state_fips}00"]
         assert len(rows) == 1, state_fips
         assert rows.iloc[0]["target_geography_id"] == f"5001900US{state_fips}00"
         assert rows.iloc[0]["weight"] == 1.0
@@ -499,32 +550,128 @@ NCGA_2020_POPULATION_2019_PLAN = {
 }
 
 
-def _packaged_provenance() -> dict:
+def _packaged_provenance(source_plan: str) -> dict:
     import json
 
-    path = default_congressional_district_vintage_crosswalk_path()
+    path = packaged_congressional_district_vintage_crosswalk_path(source_plan)
     return json.loads(
         path.with_name(path.name + ".provenance.json").read_text(encoding="utf-8")
     )
 
 
-def test_packaged_crosswalk_is_built_from_the_pinned_registry() -> None:
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_is_built_from_the_pinned_registry(
+    source_plan: str,
+) -> None:
+    import hashlib
+
     from microcosm.build.us_runtime.cd_plan_registry import (
         packaged_us_cd_plan_registry_provenance,
     )
 
-    provenance = _packaged_provenance()
+    provenance = _packaged_provenance(source_plan)
     registry = packaged_us_cd_plan_registry_provenance()
+    path = packaged_congressional_district_vintage_crosswalk_path(source_plan)
     assert (
-        provenance["sources"]["cd_plan_registry"]["sha256"]
-        == (registry["output_sha256"])
+        provenance["crosswalk_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     )
-    # The crosswalk carries the registry's 117th deviations (North Carolina).
-    assert (
-        provenance["known_deviations"]
-        == (registry["plan_sources"]["117th_congress"]["known_deviations"])
+    assert provenance["source_geography_vintage"] == source_plan
+    assert provenance["target_geography_vintage"] == "119th_congress"
+    source = provenance["sources"]["cd_plan_registry"]
+    assert source["plans"] == [source_plan, "119th_congress"]
+    # The pinned registry itself, or a registry of the two plans whose
+    # sources and summaries the build checked against the pinned receipt.
+    if source["sha256"] != registry["output_sha256"]:
+        checked = source["checked_against_pinned_receipt"]
+        assert checked["pinned_sha256"] == registry["output_sha256"]
+        assert checked["plans"] == sorted([source_plan, "119th_congress"])
+    # The crosswalk carries the registry's deviations of its source plan:
+    # North Carolina for the 117th, none for the 118th.
+    assert provenance["known_deviations"] == (
+        registry["plan_sources"][source_plan].get("known_deviations", {})
     )
-    assert set(provenance["known_deviations"]) == {"37"}
+    assert set(provenance["known_deviations"]) == (
+        {"37"} if source_plan == "117th_congress" else set()
+    )
+
+
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_splits_exactly_the_states_its_plan_redrew(
+    source_plan: str,
+) -> None:
+    # A state maps one to one (same district, weight 1) exactly when the
+    # registry gives its blocks the same district in both plans; the pinned
+    # receipt lists the states that differ from the 119th plan.
+    from microcosm.build.us_runtime.cd_plan_registry import (
+        packaged_us_cd_plan_registry_provenance,
+    )
+
+    crosswalk = _packaged_crosswalk(source_plan)
+    identity = (crosswalk["weight"] == 1.0) & (
+        crosswalk["source_geography_id"].str[-4:]
+        == crosswalk["target_geography_id"].str[-4:]
+    )
+    state = crosswalk["source_geography_id"].str[-4:-2]
+    redrawn = sorted(set(state[~identity]))
+    receipt = packaged_us_cd_plan_registry_provenance()
+    assert redrawn == receipt["plans"][source_plan]["states_differing_from_primary"]
+
+
+def test_packaged_crosswalks_give_each_current_district_one_population() -> None:
+    # Every packaged crosswalk overlays its plan on the registry's one 119th
+    # plan and one set of 2020 block populations, so each current district
+    # has one population, whatever the source plan.
+    populations = {
+        plan: _packaged_crosswalk(plan)
+        .groupby("target_geography_id")["pair_population"]
+        .sum()
+        .to_dict()
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    first, *others = populations.values()
+    assert len(first) == 436
+    for other in others:
+        assert other == first
+
+
+@pytest.mark.parametrize(
+    "fact_plan", ["117th_congress", "118th_congress", "120th_congress"]
+)
+@_PACKAGED_PLANS
+def test_translation_takes_the_district_facts_of_the_crosswalks_plan_only(
+    source_plan: str, fact_plan: str
+) -> None:
+    # One crosswalk, one source plan: a district fact on another plan is
+    # refused with the plan to pass, and a current-plan fact passes through.
+    crosswalk = _packaged_crosswalk(source_plan)
+    prefix = congressional_district_plan_prefix(fact_plan)
+    facts = [
+        _soi_cd_fact("adjusted_gross_income", 300.0, f"{prefix}0601", "ca_01"),
+        _soi_cd_fact("adjusted_gross_income", 50.0, "5001900US0602", "ca_02"),
+    ]
+    if fact_plan == source_plan:
+        translated = translate_congressional_district_facts_to_current_vintage(
+            facts, crosswalk
+        )
+        assert sum(row["value"] for row in translated) == pytest.approx(350.0)
+        assert all(row["geography"]["id"].startswith("5001900US") for row in translated)
+        return
+    with pytest.raises(ValueError, match=f"on the {fact_plan} plan") as refusal:
+        translate_congressional_district_facts_to_current_vintage(facts, crosswalk)
+    assert f"maps the {source_plan} plan" in str(refusal.value)
+    shipped = fact_plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    assert ("The package ships it" in str(refusal.value)) == shipped
+
+
+def test_a_crosswalk_of_two_source_plans_is_refused(tmp_path) -> None:
+    path = tmp_path / "crosswalk.csv"
+    path.write_text(
+        "source_geography_id,target_geography_id,weight\n"
+        "5001700US3000,5001900US3001,1\n"
+        "5001800US3001,5001900US3001,1\n"
+    )
+    with pytest.raises(ValueError, match="must all be on one plan"):
+        load_congressional_district_vintage_crosswalk(path)
 
 
 def test_packaged_crosswalk_uses_north_carolinas_2019_plan_for_the_117th() -> None:
@@ -533,7 +680,7 @@ def test_packaged_crosswalk_uses_north_carolinas_2019_plan_for_the_117th() -> No
     # figures within 0.5% (the registry's build tolerance). The earlier
     # crosswalk, which read NC's 2016 plan from the 2020 BAF layer, missed
     # them by up to 7.55% (district 1), with 10 of 13 districts beyond 0.5%.
-    frame = load_default_congressional_district_vintage_crosswalk()
+    frame = _packaged_crosswalk("117th_congress")
     source = frame["source_geography_id"].astype(str)
     north_carolina = frame[source.str.startswith("5001700US37")]
     totals = (
@@ -548,7 +695,10 @@ def test_packaged_crosswalk_uses_north_carolinas_2019_plan_for_the_117th() -> No
         assert abs(totals[district] - official) <= 0.005 * official, district
 
 
-def test_packaged_crosswalk_conserves_national_and_state_population() -> None:
+@_PACKAGED_PLANS
+def test_packaged_crosswalk_conserves_national_and_state_population(
+    source_plan: str,
+) -> None:
     # Runs without the registry NPZ: the packaged CSV alone must carry every
     # 2020 resident exactly once, never pair districts across state lines, and
     # agree with its build receipt and the registry's national total.
@@ -556,7 +706,7 @@ def test_packaged_crosswalk_conserves_national_and_state_population() -> None:
         packaged_us_cd_plan_registry_provenance,
     )
 
-    frame = load_default_congressional_district_vintage_crosswalk()
+    frame = _packaged_crosswalk(source_plan)
     source_state = frame["source_geography_id"].astype(str).str[9:11]
     target_state = frame["target_geography_id"].astype(str).str[9:11]
     assert (source_state == target_state).all()
@@ -565,7 +715,9 @@ def test_packaged_crosswalk_conserves_national_and_state_population() -> None:
         state: int(total)
         for state, total in frame.groupby(source_state)["pair_population"].sum().items()
     }
-    conservation = _packaged_provenance()["diagnostics"]["state_conservation"]
+    conservation = _packaged_provenance(source_plan)["diagnostics"][
+        "state_conservation"
+    ]
     assert by_state == {
         state: int(row["state_population"]) for state, row in conservation.items()
     }
@@ -614,8 +766,9 @@ def test_packaged_crosswalk_rebuilds_exactly_from_the_registry() -> None:
             )
         },
         block_population=dict(zip(blocks, registry.population.tolist(), strict=True)),
+        source_prefix="5001700US",
     )
-    packaged = load_default_congressional_district_vintage_crosswalk()
+    packaged = _packaged_crosswalk("117th_congress")
     rebuilt = {
         (row["source_geography_id"], row["target_geography_id"]): row["pair_population"]
         for row in rows

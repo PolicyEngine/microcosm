@@ -202,6 +202,30 @@ class TestMaterialize:
         )
         assert results["household_net_income"].shape == (us_bundle.n("household"),)
 
+    def test_a_caller_owned_engine_gives_materializes_arrays(
+        self, adapter, us_bundle
+    ) -> None:
+        """A caller that must check or release the engine builds it itself.
+
+        ``materialize`` is these two calls, so the byte comparison checks the
+        split's contract, not main's code; the comparison with main's
+        ``materialize`` is microcosm-build's other-health byte-identity test.
+        The engine holds the period alone.
+        """
+
+        variables = ["employment_income", "household_net_income", "aca_ptc"]
+        expected = adapter.materialize(us_bundle, variables, period=2024)
+        simulation = adapter.build_microsimulation(us_bundle, 2024)
+        assert simulation.dataset.years == [2024]
+        actual = adapter.calculate_variables(
+            simulation, us_bundle, variables, period=2024
+        )
+
+        assert list(actual) == variables
+        for name in variables:
+            assert actual[name].dtype == expected[name].dtype, name
+            assert actual[name].tobytes() == expected[name].tobytes(), name
+
 
 class TestWriteDataset:
     def test_round_trips_and_carries_household_weight(
@@ -620,6 +644,114 @@ class TestWriteDataset:
             adapter.write_dataset(us_bundle, tmp_path / "bundle.csv", period=2024)
 
 
+_SOCIAL_SECURITY_COMPONENTS = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+
+
+def _with_person_columns(bundle: Frame, columns: dict[str, list[float]]) -> Frame:
+    person = bundle.person.copy()
+    for name, values in columns.items():
+        person[name] = values
+    return Frame(
+        {
+            name: (person if name == "person" else bundle.table(name))
+            for name in bundle.entities
+        },
+        US_SCHEMA,
+        {"household": bundle.weights_for("household")},
+    )
+
+
+class TestMigratedSocialSecurityInputs:
+    """policyengine-us migrates the four public components to ``_reported``.
+
+    The component names have formulas now, but the engine's constructor moves
+    a stored component to its pure ``<name>_reported`` input, so either name
+    is a storable input and the engine rejects a dataset storing both.
+    """
+
+    def test_the_engine_declares_the_four_components(self, adapter) -> None:
+        from microcosm.frame.adapters.policyengine_us import (
+            PolicyEngineUSVariableMetadataIndex,
+        )
+
+        migrated = adapter._migrated_inputs()
+        assert migrated == set(_SOCIAL_SECURITY_COMPONENTS)
+        # The import-free index reads the same declaration from source.
+        assert PolicyEngineUSVariableMetadataIndex()._migrated_inputs == migrated
+
+    def test_components_and_their_sources_are_storable_inputs(self, adapter) -> None:
+        names = set(adapter.variables())
+        for component in _SOCIAL_SECURITY_COMPONENTS:
+            assert component in names
+            assert f"{component}_reported" in names
+        assert adapter.formula_owned_outputs(_SOCIAL_SECURITY_COMPONENTS) == set()
+        assert adapter.formula_owned_outputs(["social_security"]) == {"social_security"}
+
+    def test_components_have_their_declared_defaults_like_other_inputs(
+        self, adapter
+    ) -> None:
+        # The input surface and the default surface agree: a pool that fills
+        # a missing input cell finds a default for every listed input.
+        defaults = adapter.default_values(
+            [*_SOCIAL_SECURITY_COMPONENTS, "social_security"]
+        )
+        assert defaults == dict.fromkeys(_SOCIAL_SECURITY_COMPONENTS, 0)
+        inputs = adapter.variables()
+        assert set(adapter.default_values(inputs)) <= set(inputs)
+
+    def test_a_component_stored_under_its_public_name_reaches_the_engine(
+        self, adapter, us_bundle, tmp_path
+    ) -> None:
+        stored = [10_000.0, 0.0, 5_000.0]
+        bundle = _with_person_columns(
+            us_bundle,
+            {
+                "social_security_retirement": stored,
+                "social_security_disability": [0.0, 2_000.0, 0.0],
+                "social_security_survivors": [0.0, 0.0, 0.0],
+                "social_security_dependents": [0.0, 0.0, 0.0],
+            },
+        )
+
+        path = tmp_path / "components.h5"
+        adapter.write_dataset(bundle, path, period=2024)
+        assert path.exists()
+
+        values = adapter.materialize(
+            bundle,
+            ["social_security_retirement", "social_security_retirement_reported"],
+            2024,
+        )
+        np.testing.assert_allclose(values["social_security_retirement"], stored)
+        np.testing.assert_allclose(
+            values["social_security_retirement_reported"], stored
+        )
+
+    def test_a_component_stored_under_both_names_blocks_the_write(
+        self, adapter, us_bundle, tmp_path
+    ) -> None:
+        bundle = _with_person_columns(
+            us_bundle,
+            {
+                "social_security_retirement": [10_000.0, 0.0, 5_000.0],
+                "social_security_retirement_reported": [10_000.0, 0.0, 5_000.0],
+            },
+        )
+
+        path = tmp_path / "both_names.h5"
+        with pytest.raises(
+            ValueError,
+            match=r"both the migrated name .* \['social_security_retirement'\]",
+        ):
+            adapter.write_dataset(bundle, path, period=2024)
+        assert not path.exists()
+
+
 class TestEndToEnd:
     def test_weighted_accounting_matches_materialized_engine_totals(
         self, adapter, us_bundle
@@ -683,6 +815,29 @@ class TestTakeUpContract:
         assert dead == [], f"unexpected dead take-up flags: {dead}"
 
 
+def _held_through(simulation, last_year: int) -> dict[tuple[str, str, str], object]:
+    """Every array a simulation and its branches hold for a period up to
+    ``last_year``, by branch, variable and period."""
+
+    from policyengine_core import periods
+
+    held = {}
+    pending = [("", simulation)]
+    while pending:
+        path, current = pending.pop()
+        for population in current.populations.values():
+            for name, holder in population._holders.items():
+                for key, array in holder._memory_storage._arrays.items():
+                    branch, period_text = key.split(":", 1)
+                    if periods.period(period_text).start.year > last_year:
+                        continue
+                    held[(f"{path}{branch}", name, period_text)] = np.asarray(array)
+        pending.extend(
+            (f"{path}{name}/", branch) for name, branch in current.branches.items()
+        )
+    return held
+
+
 class _RecordingMicrosimulation:
     """Stands in for ``policyengine_us.Microsimulation`` and records kwargs."""
 
@@ -742,3 +897,70 @@ class TestSpmSelection:
         first, second = _RecordingMicrosimulation.calls
         assert first["spm"] == second["spm"] == {"geography_kind": "national"}
         assert first["spm"] is not second["spm"]
+
+
+class TestReadYearWindow:
+    """The engine holds the read year alone, not its projection to later years.
+
+    Given a single-year dataset, ``Microsimulation`` adds an uprated copy of
+    each year up to the last CPI-U year and stores all of them. ``materialize``
+    reads only the dataset's own year, so the adapter stops the extension there.
+    """
+
+    @pytest.mark.parametrize("period", [2024, 2026])
+    def test_the_engine_receives_the_read_year_alone(
+        self, adapter, us_bundle, monkeypatch, period
+    ) -> None:
+        import policyengine_us
+        from policyengine_us.data import USMultiYearDataset
+
+        _RecordingMicrosimulation.calls = []
+        monkeypatch.setattr(
+            policyengine_us, "Microsimulation", _RecordingMicrosimulation
+        )
+
+        adapter.materialize(us_bundle, ["household_net_income"], period=period)
+
+        (call,) = _RecordingMicrosimulation.calls
+        dataset = call["dataset"]
+        assert isinstance(dataset, USMultiYearDataset)
+        assert dataset.years == [period]
+
+    def test_values_match_the_engine_default_window(self, adapter, us_bundle) -> None:
+        from policyengine_us import Microsimulation
+
+        variables = [
+            "employment_income",
+            "ssi",
+            "snap",
+            "income_tax",
+            "state_income_tax",
+            "household_net_income",
+        ]
+        tables = adapter._engine_tables(us_bundle)
+        default = Microsimulation(dataset=adapter._build_dataset(tables, 2024))
+        # The comparison is only meaningful while the engine still extends.
+        assert len(default.get_holder("age").get_known_periods()) > 1
+
+        results = adapter.materialize(us_bundle, variables, period=2024)
+
+        for name in variables:
+            np.testing.assert_array_equal(
+                results[name],
+                np.asarray(default.calculate(name, period=2024)),
+                err_msg=name,
+            )
+
+        # Every array both engines hold through 2024, in every branch, is the
+        # same: a formula that read a later year's data, or core filling 2024
+        # from a later year, would show here and not only in the six outputs.
+        cut = Microsimulation(dataset=adapter._read_year_dataset(tables, 2024))
+        for name in variables:
+            cut.calculate(name, period=2024)
+        held_cut = _held_through(cut, 2024)
+        held_default = _held_through(default, 2024)
+        assert held_cut.keys() == held_default.keys()
+        for key in sorted(held_default):
+            np.testing.assert_array_equal(
+                held_cut[key], held_default[key], err_msg=str(key)
+            )

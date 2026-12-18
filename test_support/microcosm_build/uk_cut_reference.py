@@ -20,9 +20,6 @@ from test_support.microcosm_data.hub_errors import missing_on_hub
 UK_REPO_ID = "policyengine/populace-uk-private"
 UK_NATIONAL_RELEASE = "microcosm-uk-2024-25-national"
 UK_DENSE_RELEASE = "microcosm-uk-2024-25-dense"
-UK_REGISTERED_KEY_SHA256 = (
-    "66bf0e29dbdabc2e3d7a79f21f43ac28d17b592faaf91e67c9bcf9b30c09a6ff"
-)
 
 _LINES = {
     UK_NATIONAL_RELEASE: ("national", "microcosm_uk_2024_25"),
@@ -42,7 +39,23 @@ def national_certification(dataset: bytes, **overrides: Any) -> dict[str, Any]:
         "release_id": UK_NATIONAL_RELEASE,
         "shippable": True,
         "candidate": {"sha256": sha256_of(dataset)},
-        "attestation": {"signing_key_sha256": UK_REGISTERED_KEY_SHA256},
+    }
+    certification.update(overrides)
+    return certification
+
+
+def shared_national_certification(
+    dataset_bytes: bytes, **overrides: Any
+) -> dict[str, Any]:
+    """A shared certification record (tracker task 7b · 6) with the fields
+    read when a UK build's comparison build is chosen, certified."""
+
+    certification: dict[str, Any] = {
+        "kind": "microcosm_release_certification",
+        "country": "uk",
+        "release": UK_NATIONAL_RELEASE,
+        "certified": True,
+        "dataset": {"sha256": sha256_of(dataset_bytes)},
     }
     certification.update(overrides)
     return certification

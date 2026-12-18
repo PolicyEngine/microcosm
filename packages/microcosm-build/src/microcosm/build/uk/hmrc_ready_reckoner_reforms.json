@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "publication": "HM Revenue & Customs (HMRC), Direct effects of illustrative tax changes (tax ready reckoner), June 2025 edition",
+  "source_url": "https://www.gov.uk/government/statistics/direct-effects-of-illustrative-tax-changes",
+  "note": "Seven of HMRC's illustrative changes, the UK reform validation's set: each takes effect in April 2026 and is costed for 2026-27, which PolicyEngine UK simulates as the year 2026. HMRC prints magnitudes with the direction in the row label; official_score signs each as a budget effect, positive where the change raises revenue and negative where it costs it. HMRC indexes its baseline as at Spring Statement 2025. HMRC's figures include the behavioural responses it estimates, largest for the additional rate; the simulated effects are static, and no difference between them refuses a build. HMRC's figures are the UK government's exchequer effect and leave out the Income Tax devolved to Scotland and Wales; the personal allowance row's simulated effect includes it, since it changes the UK-wide allowance and reads policyengine-uk's income_tax, which includes Scottish Income Tax. The simulated rate changes move policyengine-uk's rUK scale for non-savings, non-dividend income, and leave its savings rates unchanged, since HMRC's notes do not say whether the rows cover savings income. The VAT row's measure is policyengine-uk's vat, which leaves out VAT on private school fees. The figures were transcribed from the policyengine-scorecard extract of the June 2025 tables (hmrc-personal-tax).",
+  "period": 2026,
+  "window": "FY2026-27",
+  "category": "HMRC ready reckoner",
+  "score_type": "hmrc_ready_reckoner",
+  "reforms": [
+    {
+      "id": "uk_basic_rate_plus_1p",
+      "name": "Basic rate of income tax +1p",
+      "hmrc_label": "Change basic rate by 1p",
+      "description": "Raises the UK basic rate of income tax from 20% to 21%.",
+      "parameter_changes": {"gov.hmrc.income_tax.rates.uk[0].rate": 0.01},
+      "measure": "income_tax",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": 6900000000
+    },
+    {
+      "id": "uk_higher_rate_plus_1p",
+      "name": "Higher rate of income tax +1p",
+      "hmrc_label": "Change higher rate by 1p",
+      "description": "Raises the UK higher rate of income tax from 40% to 41%.",
+      "parameter_changes": {"gov.hmrc.income_tax.rates.uk[1].rate": 0.01},
+      "measure": "income_tax",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": 1600000000
+    },
+    {
+      "id": "uk_additional_rate_plus_1p",
+      "name": "Additional rate of income tax +1p",
+      "hmrc_label": "Increase additional rate by 1p (yield)",
+      "description": "Raises the UK additional rate of income tax from 45% to 46%, on all income above the additional-rate threshold: policyengine-uk's rUK scale has a further band from £10m that current law holds at the additional rate, so both change. HMRC's yield allows for a large behavioural response at the top of the distribution.",
+      "parameter_changes": {
+        "gov.hmrc.income_tax.rates.uk[2].rate": 0.01,
+        "gov.hmrc.income_tax.rates.uk[3].rate": 0.01
+      },
+      "measure": "income_tax",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": 145000000
+    },
+    {
+      "id": "uk_personal_allowance_plus_100",
+      "name": "Personal allowance +£100",
+      "hmrc_label": "Change personal allowance by £100",
+      "description": "Raises the income tax personal allowance by £100 a year.",
+      "parameter_changes": {
+        "gov.hmrc.income_tax.allowances.personal_allowance.amount": 100
+      },
+      "measure": "income_tax",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": -810000000
+    },
+    {
+      "id": "uk_ni_class_1_employee_main_rate_plus_1pp",
+      "name": "Class 1 employee National Insurance main rate +1 percentage point",
+      "hmrc_label": "Change Class 1 employee main rate by 1 percentage point",
+      "description": "Raises the Class 1 employee main rate of National Insurance from 8% to 9%.",
+      "parameter_changes": {
+        "gov.hmrc.national_insurance.class_1.rates.employee.main": 0.01
+      },
+      "measure": "national_insurance",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": 5350000000
+    },
+    {
+      "id": "uk_child_benefit_subsequent_child_plus_1_per_week",
+      "name": "Child Benefit for each subsequent child +£1 a week",
+      "hmrc_label": "Increase subsequent child rate by £1 per week (cost)",
+      "description": "Raises the weekly Child Benefit rate for each child after the first by £1.",
+      "parameter_changes": {"gov.hmrc.child_benefit.amount.additional": 1},
+      "measure": "child_benefit",
+      "effect_direction": "baseline_minus_reform",
+      "official_score": -230000000
+    },
+    {
+      "id": "uk_vat_standard_rate_plus_1pp",
+      "name": "VAT standard rate +1 percentage point",
+      "hmrc_label": "Change standard rate by 1 percentage point",
+      "description": "Raises the standard rate of VAT from 20% to 21%.",
+      "parameter_changes": {"gov.hmrc.vat.standard_rate": 0.01},
+      "measure": "vat",
+      "effect_direction": "reform_minus_baseline",
+      "official_score": 8800000000
+    }
+  ]
+}

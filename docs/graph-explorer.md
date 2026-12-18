@@ -1,9 +1,9 @@
 # Graph explorer
 
-For declaration and schema inspection with Orrery, see the
-[Orrery adapter](orrery-adapter.md). The run
-renderer described below remains unchanged, including its separate cache and
-gate statuses.
+For the compiler schema and execution overlay from which the collector
+builds a graph's Orrery graph files, see [Orrery inputs](orrery-adapter.md).
+The run renderer described below remains unchanged, including its separate
+cache and validation-check statuses.
 
 The graph explorer is one self-contained HTML file generated from a compiled
 graph and its run manifest. It contains its own CSS, JavaScript, DAG, and small
@@ -144,9 +144,12 @@ achieved value, residual, standard error, filter, or other field, the table says
 
 The shared-bin histogram compares both incoming and outgoing weights divided by
 the original design-weight anchor, aligned by entity id. For a just-executed run,
-those arrays come from `manifest.populations`. For a saved run, the CLI reloads
-the structural frames identified by `NodeReceipt.frame_key`. A receipt-provided
-before/after ratio sample would take precedence if the runtime adds one later.
+those arrays come from `manifest.populations`. A run that names the versions it
+retains (`retain_populations`, charter amendment 30) attaches only those, so its
+histogram for any other version says the samples are not recorded. For a saved
+run, the CLI reloads the structural frames identified by `NodeReceipt.frame_key`.
+A receipt-provided before/after ratio sample would take precedence if the
+runtime adds one later.
 
 Mass totals and strata come first from `receipt.mass`, then from the attached
 executor `MassRecord`, and finally from the validated before/after structural

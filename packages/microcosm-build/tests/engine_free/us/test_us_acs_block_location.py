@@ -854,23 +854,32 @@ def _run_block_v1_main(
     monkeypatch.setattr(builder, "_load_base_frame", lambda path: base)
     # The donor checks and local-input stages main gained since September
     # (SPM role, immigration, income, SIPP SSI disability, work experience,
-    # receipt anchors, self-employment identity) pass through: these tests
-    # exercise the location wiring, and test_us_acs_multispine_legacy_builder
-    # covers those stages.
+    # receipt anchors, self-employment identity, ESI employer premium) pass
+    # through: these tests exercise the location wiring, and
+    # test_us_acs_multispine_legacy_builder covers those stages.
     for name in (
         "_require_donor_spm_independence_role",
         "_require_immigration_donor",
         "_require_income_donor",
+        "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_pooled_spm_independence_role",
+        "_qualify_esi_premium_donor",
     ):
         monkeypatch.setattr(builder, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        builder, "acs_local_esi_premium_transfer_target_families", lambda: {}
+    )
+    monkeypatch.setattr(builder, "_local_esi_premium_evidence", lambda result, **k: {})
     monkeypatch.setattr(
         builder, "_load_ssi_disability_donor", lambda *a, **k: (None, {})
     )
     monkeypatch.setattr(builder, "_drop_acs_group_quarters_children", lambda: False)
     monkeypatch.setattr(builder, "_require_local_receipt_anchors", lambda result: {})
+    # microcosm#1023: the stand-in build records no SPM-unit split; this test
+    # checks the block location only.
+    monkeypatch.setattr(builder, "_require_local_spm_units", lambda result: {})
     monkeypatch.setattr(
         builder,
         "_require_acs_self_employment_identity",
@@ -884,8 +893,26 @@ def _run_block_v1_main(
     monkeypatch.setattr(builder, "_require_local_work_disability", lambda result: {})
     monkeypatch.setattr(builder, "_require_local_income_transfer", lambda result: {})
     monkeypatch.setattr(
+        builder, "_require_local_tax_scale_predictors", lambda result, **k: {}
+    )
+    monkeypatch.setattr(
+        builder, "_require_local_snap_asset_predictors", lambda result, **k: {}
+    )
+    monkeypatch.setattr(
         builder, "_with_local_ssi_disability", lambda result, **k: (result, {})
     )
+    # microcosm#1720: the voluntary-filing donor reads the SIPP file the SSI
+    # loader resolved, which the stand-in above does not name; its stage is
+    # not what these tests check.
+    monkeypatch.setattr(
+        builder, "_load_voluntary_filing_donor", lambda *a, **k: (None, {})
+    )
+    monkeypatch.setattr(
+        builder, "_with_local_voluntary_filing", lambda result, **k: (result, {})
+    )
+    # microcosm#1720: no OBBBA input donor is loaded (their loaders would
+    # fetch), so the multispine build gets none of their keywords.
+    monkeypatch.setattr(builder, "_load_obbba_input_donors", lambda args: {})
     monkeypatch.setattr(
         builder,
         "_base_location_rule",
@@ -983,13 +1010,27 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         "max_targets_per_fit": 8,
         "geography_seed": 0,
         "work_disability_inputs": True,
+        # microcosm#1720: lane A's staged-input stages run on every build.
+        "status_inputs": True,
         "income_transfer": True,
+        # microcosm#1023: the ACS rows' adult nonrelatives get SPM units of
+        # their own on the loader frame.
+        "split_adult_nonrelative_spm_units": True,
+        "se_health_premiums": True,
+        "weeks_deferrals": True,
+        "group_quarters_housing": True,
+        "coverage_anchors": True,
         "native_receipt_anchors": True,
+        "wic_take_up": True,
         "drop_group_quarters_children": False,
         "location_rule": "block_v1",
         "location_seed": 5,
         "location_clones": 1,
         "donor_location_rule": "block_v1",
+        "semp_covers_partnership_income": True,
+        "tax_scale_predictors": True,
+        "snap_asset_predictors": True,
+        "esi_premium_donor_factory": builder.prepare_acs_local_esi_premium_donor,
     }
 
     location = summary["household_location"]
@@ -1257,6 +1298,168 @@ def test__release__block_v1_limitations_state_the_rule(tmp_path: Path) -> None:
             "cd_population_marginal_vintage_2020",
         }:
             assert legacy[key] == block[key]
+
+
+def test__release__block_v1_district_limitation_names_its_population_source(
+    tmp_path: Path,
+) -> None:
+    """A block_v1 run's district limitation says where its marginals' levels
+    come from (microcosm#2055). With the materialize receipt's
+    ``state_population`` from the compile's Census estimate (decision 4 of
+    microcosm#1760) it gives the Census wording; without the receipt, or with
+    the ladder's source, the ladder's. Either way it keeps the block rule's
+    own wording."""
+
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime.target_nesting import (
+        PEP_STATE_AGE_ESTIMATES,
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    release = _load_release_tool()
+    estimate = PEP_STATE_AGE_ESTIMATES[0][1]
+    source = f"US Census Bureau {estimate} population estimates (PEP), state"
+    receipt = release.state_population_receipt(
+        SimpleNamespace(
+            population_specs=[
+                SimpleNamespace(
+                    family=POPULATION_FAMILY,
+                    source=source,
+                    metadata={
+                        "target_role": POPULATION_TOTAL_ROLE,
+                        "geography_level": "state",
+                    },
+                )
+            ],
+            compiled_registry=None,
+            age_receipt={"states": 51},
+        )
+    )
+    summary = _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64)
+
+    def district(materialize_rss):
+        return {
+            entry["id"]: entry
+            for entry in release.finalize_reviewed_limitations(
+                summary, {}, {}, materialize_rss=materialize_rss
+            )
+        }["cd_population_marginal_vintage_2020"]
+
+    assert estimate == "Vintage 2025"
+    assert receipt["source"] == source
+    census = district({"state_population": receipt})
+    assert census["reason"].startswith(
+        "Congressional-district population marginals keep each "
+        "119th-boundary district's 2020 Census share of its state's "
+        "population from the PUMA ladder and scale it to the state's "
+        f"Census estimate ({source}; microcosm#1760): "
+    )
+    assert census["reason"].endswith(" Boundaries are 2020-census-drawn.")
+    entries = [census]
+    for materialize_rss in (
+        None,
+        {"state_population": {"source": release.LADDER_POPULATION_SOURCE}},
+    ):
+        ladder = district(materialize_rss)
+        assert ladder["reason"].startswith(
+            "Congressional-district population marginals use "
+            "119th-boundary / 2020-apportionment Census populations from "
+            "the PUMA ladder; the build period is 2024. "
+        )
+        assert "Census estimate" not in ladder["reason"]
+        assert ladder["reason"].endswith(
+            " Boundaries are 2020-census-drawn (honest v1)."
+        )
+        entries.append(ladder)
+    for entry in entries:
+        assert entry["location_rule"] == "block_v1"
+        assert entry["household_district_plan"] == "119th_congress"
+        assert "district of its one 2020 census block" in entry["reason"]
+
+
+def test__release__block_v1_district_limitation_names_the_acs_district_totals(
+    tmp_path: Path,
+) -> None:
+    """Since microcosm#2036 a district's population row is the sum of its ACS
+    age bands nested in its state's Census age groups. The limitation keeps
+    its id and status, and reads its wording from the receipt: the ACS
+    district totals, or the ladder's district shares in a receipt from before
+    the ruling."""
+
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime.target_nesting import (
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    release = _load_release_tool()
+    state = (
+        "US Census Bureau Vintage 2025 population estimates (PEP), state: the "
+        "sum of its age rows"
+    )
+    acs = (
+        "US Census Bureau 2024 ACS 1-year age bands (S0101), district: the sum "
+        "of its age rows, nested in the state's Vintage 2025 age groups"
+    )
+    shares = (
+        "US Census Bureau 2020 PUMA ladder district share of the state's "
+        "Vintage 2025 population estimate"
+    )
+
+    def receipt(district_source: str) -> dict:
+        return release.state_population_receipt(
+            SimpleNamespace(
+                population_specs=[
+                    SimpleNamespace(
+                        family=POPULATION_FAMILY,
+                        source=source,
+                        metadata={
+                            "target_role": POPULATION_TOTAL_ROLE,
+                            "geography_level": level,
+                        },
+                    )
+                    for level, source in (
+                        ("state", state),
+                        ("congressional_district", district_source),
+                    )
+                ],
+                compiled_registry=None,
+                age_receipt=None,
+            )
+        )
+
+    summary = _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64)
+
+    def district(materialize_rss):
+        return {
+            entry["id"]: entry
+            for entry in release.finalize_reviewed_limitations(
+                summary, {}, {}, materialize_rss=materialize_rss
+            )
+        }["cd_population_marginal_vintage_2020"]
+
+    totals = district({"state_population": receipt(acs)})
+    assert totals["reason"].startswith(
+        "Congressional-district population marginals are each "
+        "119th-boundary district's ACS age bands, nested in its state's "
+        f"Census age groups and summed ({acs}; microcosm#2036), so a state's "
+        "districts sum to its Census estimate. They carry the ACS sampling "
+        "error, and a household's district within its PUMA still comes from "
+        "2020 Census geography. Each household's congressional district is "
+    )
+    assert totals["reason"].endswith(" Boundaries are 2020-census-drawn.")
+    assert "PUMA ladder" not in totals["reason"]
+    before = district({"state_population": receipt(shares)})
+    assert (
+        "2020 Census share of its state's population from the PUMA ladder"
+        in before["reason"]
+    )
+    for entry in (totals, before):
+        assert entry["status"] == "reviewed_vintage"
+        assert entry["location_rule"] == "block_v1"
 
 
 def test__release__block_v1_refresh_recipe_parses_as_block_v1(tmp_path: Path) -> None:

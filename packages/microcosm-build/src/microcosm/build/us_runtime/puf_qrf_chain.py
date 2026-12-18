@@ -87,7 +87,7 @@ PRIMARY_QRF_TARGET_ORDER = (
     *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
 )
 PRIMARY_QRF_TARGET_ORDER_SHA256 = (
-    "541cbac2c1321c5b19b6442fe78e9930f528bf3cd2d1b7e02f5aba5fa08c397e"
+    "b6cad5b36923af1702b82beecf8d44ad7befdced39c04830cf048d2a38bc8383"
 )
 
 _ARTIFACT_KIND = "populace_primary_puf_qrf_chain"
@@ -110,6 +110,8 @@ __all__ = [
     "initialize_primary_puf_qrf_chain",
     "load_primary_puf_qrf_predictions",
     "primary_puf_qrf_recipient_predictor_universe_receipt",
+    "primary_qrf_target_order",
+    "primary_qrf_target_profile_stage",
     "run_primary_puf_qrf_chain",
     "run_primary_puf_qrf_target",
 ]
@@ -279,9 +281,19 @@ def run_primary_puf_qrf_chain(
                 "Primary QRF checkpoints have a non-contiguous prefix: "
                 f"target {first_gap} is missing but later target(s) {later} exist."
             )
-    child_environment = None
-    if environment is not None:
-        child_environment = {**os.environ, **dict(environment)}
+    from microcosm.build.us_runtime.take_up_contract import (
+        us_engine_abi_lock_check_environment,
+    )
+
+    # Each worker compares the policyengine-us lock file and engine version
+    # with this process's check instead of deriving the lock again. An
+    # inherited record was issued by this process's parent, which a worker
+    # would ignore.
+    child_environment = {
+        **os.environ,
+        **({} if environment is None else dict(environment)),
+        **us_engine_abi_lock_check_environment(),
+    }
     for target_index, _target in enumerate(target_order):
         target_path = _target_path(root, manifest, target_index)
         if target_path.exists():
@@ -312,6 +324,29 @@ def run_primary_puf_qrf_chain(
         )
 
 
+def primary_qrf_target_profile_stage(target_index: int, target: str) -> str:
+    """The name of target ``target_index``'s ``stage_profile.json`` record.
+
+    ``run_primary_puf_qrf_target`` profiles each target under this name, in
+    the ``stage_profile.json`` of the directory that holds the chain's
+    directory.
+    """
+
+    return f"primary_qrf_{target_index:03d}_{target}"
+
+
+def primary_qrf_target_order(checkpoint_dir: str | Path) -> tuple[str, ...]:
+    """The chain's targets, in the order it runs them, from its manifest.
+
+    Raises ``FileNotFoundError`` when ``checkpoint_dir`` holds no manifest,
+    another ``OSError`` when the manifest cannot be read, and ``ValueError``
+    for a manifest the chain would refuse.
+    """
+
+    root = Path(checkpoint_dir).resolve()
+    return _manifest_strings(_load_manifest(root), "target_order")
+
+
 def run_primary_puf_qrf_target(
     checkpoint_dir: str | Path,
     target_index: int,
@@ -331,7 +366,8 @@ def run_primary_puf_qrf_target(
         return target_path
 
     with profile_stage(
-        f"primary_qrf_{target_index:03d}_{target_order[target_index]}", root.parent
+        primary_qrf_target_profile_stage(target_index, target_order[target_index]),
+        root.parent,
     ):
         donor = _load_bound_frame(
             root,

@@ -210,6 +210,7 @@ def _frame(*, base_own_right_override: bool | None = None):
             "household_id": [1, 2, 3, 5, 6, 7],
             # Each SPI copy repeats its twin's household.
             "household_source_id": [1, 2, 3, 1, 2, 3],
+            "source_household_id": [1, 2, 3, 1, 2, 3],
         }
     )
     return uk_national_frame(
@@ -670,3 +671,43 @@ def test_manifest_drift_refuses() -> None:
     drifted = SourceStageSpec.from_mapping({**stage.__dict__, "operations": operations})
     with pytest.raises(ValueError, match="operations drifted"):
         assert_spi_benefit_coherence_stage_parameters(drifted)
+
+
+def test_the_spi_take_up_residual_counts_within_each_geographic_clone(
+    monkeypatch,
+) -> None:
+    """The stage redraws the SPI units' Universal Credit flag as frs_take_up
+    drew the FRS units': the anchored residual takes its count within each
+    geographic clone, so it hands the draw each SPI unit's clone as strata,
+    and none on a frame without clones (microcosm#1815)."""
+
+    from microcosm.build.uk_runtime import spi_benefit_coherence as coherence
+
+    handed: list[np.ndarray | None] = []
+    draw = coherence.assign_binary_with_anchored_residual
+
+    def recording(*args, **kwargs):
+        handed.append(kwargs["strata"])
+        return draw(*args, **kwargs)
+
+    monkeypatch.setattr(coherence, "assign_binary_with_anchored_residual", recording)
+    frame = _frame()
+    alone = _apply(frame).frame.table("benunit")["would_claim_uc"].tolist()
+    assert handed == [None]
+
+    household = frame.table("household").copy()
+    household["household_clone_index"] = np.asarray([0, 1, 0, 0, 1, 0], dtype="int64")
+    cloned = uk_national_frame(
+        person=frame.table("person"),
+        benunit=frame.table("benunit"),
+        household=household,
+        household_weights=np.asarray(frame.weights_for("household").values),
+        weight_kind=WeightKind.IMPORTANCE,
+        time_period="2024",
+    )
+    _apply(cloned)
+    strata = handed[1]
+    assert strata is not None and strata.dtype.kind == "i"
+    # One label per SPI unit: its own household's clone.
+    assert sorted(strata.tolist()) == [0, 0, 1]
+    assert len(alone) == len(frame.table("benunit"))

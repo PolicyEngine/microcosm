@@ -26,7 +26,6 @@ idempotent for the same build seed.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
 from importlib.resources import files
 
@@ -45,12 +44,17 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.support_provenance import (
     has_assembled_support_metadata,
     has_support_role_metadata,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -88,9 +92,7 @@ WIC_CLAIM_FNS_SOURCE_URL = (
 )
 
 US_WIC_CLAIM_STAGE_NAME = "wic_claim_input"
-US_WIC_CLAIM_OUTPUT_COLUMNS: tuple[str, ...] = (
-    "takes_up_wic_if_eligible",
-)
+US_WIC_CLAIM_OUTPUT_COLUMNS: tuple[str, ...] = ("takes_up_wic_if_eligible",)
 US_WIC_CLAIM_NONCONSTANT_PERSON_COLUMNS = US_WIC_CLAIM_OUTPUT_COLUMNS
 
 # These are persisted PolicyEngine-facing columns already carried or derived
@@ -412,22 +414,7 @@ def _stable_person_keys(person: pd.DataFrame) -> pd.Series:
 
 def _stable_person_draws(person: pd.DataFrame, *, seed: int) -> np.ndarray:
     keys = _stable_person_keys(person)
-    denominator = float(2**64)
-    return np.asarray(
-        [
-            int.from_bytes(
-                hashlib.blake2b(
-                    f"{seed}:{_DRAW_SALT}:{key}".encode(),
-                    digest_size=8,
-                ).digest(),
-                byteorder="big",
-                signed=False,
-            )
-            / denominator
-            for key in keys
-        ],
-        dtype=np.float64,
-    )
+    return stable_identity_uniforms(keys, seed=seed, salt=_DRAW_SALT)
 
 
 def derive_us_wic_claim_from_manifest(
@@ -453,7 +440,7 @@ def derive_us_wic_claim_from_manifest(
         dtype=np.float64,
         count=len(categories),
     )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = draws < thresholds
     return result
 
@@ -479,6 +466,7 @@ def _output_values(person: pd.DataFrame) -> tuple[np.ndarray, int]:
     return np.nan_to_num(numeric, nan=0.0).astype(bool), missing
 
 
+@fragmentation_warnings_silenced()
 def with_us_wic_claim_input(
     frame: Frame,
     *,
@@ -491,7 +479,7 @@ def with_us_wic_claim_input(
         raise ValueError("US WIC claim input requires the US schema.")
 
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_wic_claim_stage_spec(),
@@ -515,16 +503,7 @@ def with_us_wic_claim_input(
         if not missing and np.array_equal(current, expected):
             return frame
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][_OUTPUT] = expected
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.with_columns("person", **{_OUTPUT: expected})
 
 
 def _person_weights(frame: Frame) -> np.ndarray:

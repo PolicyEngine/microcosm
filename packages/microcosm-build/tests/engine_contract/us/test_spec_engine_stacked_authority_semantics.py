@@ -70,28 +70,28 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "7cdedd5bf056f1407910eddcd40ad0660bd7ef2d6defe224612c02b3476cbf15"
+        "785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248"  # HUB-REPIN
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "36cddcc06b6307ce1ccfa8aeaf502a7769d72f70dd4ac969fc5e9a45be2d6178"
+            "391069bf411a95ea9b79d685766c8b3a73bd04943a666ae89aab6bd8508df3f3"
         ),
         "gap_fill_plan": (
-            "f41319a95750a441676bc6599b1de6bb49a87b45d83b9263d627c402cfe8e750"
+            "09028495292225a2b003cb66535b17f19af4a758d9bf264e441d87b73e1dca92"
         ),
         "joint_metric_registry": (
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "bdc3ab40ac748822cea2712a517e6ec60b22674337b10bc0176a81809db07466"
+            "663bbb8856428c0805d9b982b8964f3c3a8bb88e7642b9505dc01e80c055e901"  # HUB-REPIN
         ),
         "metric_registry": (
-            "832245589a8ec5a33fc151e60662a245d411a636ef62debb884d65abcad3024a"
+            "2a7ad160f1df083ae3a0518063ead117acbd46b2365fe1a34dc19e7ee4971a27"
         ),
         "post_puf_transfer_surface": (
-            "ce501bf1978a164d71338cfa46fb3ec354cb1afa4809cf05f280afdf12cbb27e"
+            "47872b6c2fbb56e9b8516c9ddeedf8cd59b7eb9c6b46692b99b6b5d453f4d955"
         ),
         "post_transfer_calibration": (
             "141519684c72ab84a077ae0f5716a0416f1e19da57262948e459633cbe560576"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "46cea046d2fb8223d32772bd6a7807c52791640943949154982dcc52d93fa9eb"
+        == "c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430"  # HUB-REPIN
     )
 
 

@@ -415,7 +415,7 @@
        },
        "required": [
         "activation",
-       "contract"
+        "contract"
        ]
       },
       "humanitarian_immigration": {
@@ -466,6 +466,55 @@
           "selection",
           "target_basis",
           "targets"
+         ]
+        }
+       },
+       "required": [
+        "activation",
+        "contract"
+       ]
+      },
+      "immigration_clock_age_bound": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "activation": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "all_targets": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "all_targets"
+         ]
+        },
+        "contract": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "age": {
+           "type": "string"
+          },
+          "mutable_rows": {
+           "type": "string"
+          },
+          "rule": {
+           "type": "string"
+          },
+          "target": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "age",
+          "mutable_rows",
+          "rule",
+          "target"
          ]
         }
        },
@@ -707,6 +756,7 @@
      "required": [
       "adult_care",
       "humanitarian_immigration",
+      "immigration_clock_age_bound",
       "passive_partnership_s_corp",
       "schedule_d_capital_gain_distributions",
       "self_employment_components"
@@ -3389,11 +3439,15 @@
                  "type": "object",
                  "additionalProperties": false,
                  "properties": {
+                  "long_term_capital_gains_on_collectibles": {
+                   "type": "number"
+                  },
                   "non_sch_d_capital_gains": {
                    "type": "number"
                   }
                  },
                  "required": [
+                  "long_term_capital_gains_on_collectibles",
                   "non_sch_d_capital_gains"
                  ]
                 },
@@ -3460,7 +3514,7 @@
                    "additionalProperties": false,
                    "properties": {
                     "schema_version": {
-                     "const": 1
+                     "const": 2
                     },
                     "semantic_identity": {
                      "type": "object",
@@ -3497,13 +3551,26 @@
                      "required": [
                       "resolver_op"
                      ]
+                    },
+                    "audit_thread_controls": {
+                     "type": "object",
+                     "additionalProperties": false,
+                     "properties": {
+                      "resolver_op": {
+                       "const": "primary_qrf_worker_audit_thread_controls"
+                      }
+                     },
+                     "required": [
+                      "resolver_op"
+                     ]
                     }
                    },
                    "required": [
                     "schema_version",
                     "semantic_identity",
                     "semantic_identity_sha256",
-                    "audit_aliases"
+                    "audit_aliases",
+                    "audit_thread_controls"
                    ]
                   }
                  },

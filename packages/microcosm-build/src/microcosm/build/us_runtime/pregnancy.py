@@ -33,7 +33,6 @@ Preexisting or final domain violations and clone disagreement are refused.
 
 from __future__ import annotations
 
-import hashlib
 from importlib.resources import files
 
 import numpy as np
@@ -51,7 +50,12 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
-from microcosm.frame import Frame
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -146,22 +150,7 @@ def _stable_person_draws(persons: pd.DataFrame, *, seed: int) -> np.ndarray:
         )
     else:
         keys = persons["person_id"].astype(str)
-    denominator = float(2**64)
-    return np.asarray(
-        [
-            int.from_bytes(
-                hashlib.blake2b(
-                    f"{seed}:pregnancy:{key}".encode(),
-                    digest_size=8,
-                ).digest(),
-                byteorder="big",
-                signed=False,
-            )
-            / denominator
-            for key in keys
-        ],
-        dtype=np.float64,
-    )
+    return stable_identity_uniforms(keys, seed=seed, salt="pregnancy")
 
 
 def _pregnancy_eligibility(person: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -329,7 +318,7 @@ def derive_us_pregnancy_from_manifest(
     low, high = _CHILDBEARING_AGE_RANGE
     eligible = ((sex == _FEMALE_SEX_CODE) & (age >= low) & (age <= high)).to_numpy()
     draws = _stable_person_draws(frame, seed=context.config.seed)
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[US_PREGNANCY_OUTPUT_COLUMN] = eligible & (draws < rate)
     return result
 
@@ -344,6 +333,7 @@ def _pregnancy_carries_signal(person: pd.DataFrame) -> bool:
     return person[US_PREGNANCY_OUTPUT_COLUMN].dropna().nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Frame:
     """Run the ``pregnancy`` manifest stage over a US frame.
 
@@ -381,7 +371,7 @@ def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Fr
         if carries_signal:
             return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_pregnancy_stage_spec(),
@@ -398,23 +388,20 @@ def with_us_pregnancy_inputs(frame: Frame, *, seed: int, time_period: int) -> Fr
             f"{US_PREGNANCY_OUTPUT_COLUMN!r}."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][US_PREGNANCY_OUTPUT_COLUMN] = aligned[
-        US_PREGNANCY_OUTPUT_COLUMN
-    ].to_numpy(dtype=bool)
+    result = frame.with_columns(
+        "person",
+        **{
+            US_PREGNANCY_OUTPUT_COLUMN: aligned[US_PREGNANCY_OUTPUT_COLUMN].to_numpy(
+                dtype=bool
+            )
+        },
+    )
     _require_valid_pregnancy_structure(
-        tables["person"],
+        result.table("person"),
         boundary="US pregnancy stage output",
         require_complete=True,
     )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return result
 
 
 def us_pregnancy_summary(frame: Frame) -> dict[str, object]:

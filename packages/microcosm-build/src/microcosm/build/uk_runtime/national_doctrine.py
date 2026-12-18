@@ -10,11 +10,21 @@ run.
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from types import MappingProxyType
 
 import numpy as np
+
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILY_SIZE_POWER,
+    uk_loss_families,
+)
+from microcosm.calibrate.target_loss_rules import (
+    TargetLossRows,
+    TargetWeightRule,
+    target_loss_weights_for_rule,
+)
 
 __all__ = [
     "UK_NATIONAL_LEARNING_RATE",
@@ -26,6 +36,7 @@ __all__ = [
     "UK_NATIONAL_SOLVE_EPOCHS",
     "UK_NATIONAL_TARGET_LOSS_CAP",
     "UK_NATIONAL_TARGET_WEIGHT_RULE",
+    "UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS",
     "uk_doctrine_with_overrides",
     "uk_national_target_loss_weights",
     "UKNationalSolveDoctrine",
@@ -38,7 +49,7 @@ UK_NATIONAL_SEED = 0
 UK_NATIONAL_TARGET_LOSS_CAP = 10.0
 UK_NATIONAL_L0_LAMBDA = 0.0
 UK_NATIONAL_MASS_RULE = "free"
-UK_NATIONAL_TARGET_WEIGHT_RULE = "family_equal"
+UK_NATIONAL_TARGET_WEIGHT_RULE = "loss_family_sized"
 
 _ALLOWED_SCALE_RULES = ("default_target_loss_scales",)
 
@@ -66,7 +77,56 @@ _ALLOWED_SCALE_RULES = ("default_target_loss_scales",)
 # so those two values are now the doctrine and a certified national cut
 # records no overrides. "uniform" stays vocabulary: a receipted per-run
 # override, never silently reachable.
-_ALLOWED_TARGET_WEIGHT_RULES = ("uniform", "family_equal")
+#
+# María's ruling (2026-11-25, microcosm#1710): the doctrine moves to
+# "loss_family_equal", family_equal over loss families. A row's loss family is
+# its register family, unless the UK declaration
+# (microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILIES) lists its
+# contract target under a loss family: it splits DWP's Universal Credit family
+# into three and HMRC's SPI family into its eight income sources, and the
+# Scottish property rows join the SPI property source. Only the loss weights
+# change: the register family keeps its place on every other surface (source
+# months, holds, exclusions, the support floor, gates, diagnostics and the
+# mass reason). "family_equal" stays vocabulary: a receipted per-run override
+# that reproduces the weighting before loss families.
+#
+# "loss_family_sized" is "loss_family_equal" with each loss family's share
+# sized by its row count to the power UK_LOSS_FAMILY_SIZE_POWER, instead of
+# equal, and it is the doctrine. On the national problem of December 2026
+# (the cut at 2c9067a5e), re-solved at the doctrine's 1,500 epochs and set
+# against loss_family_equal before the SPI split, it cut the objective by
+# 13% (both scored with that rule's weights) and the plain mean error by 35%;
+# 12 families fitted better than that rule's reruns and 2 a little worse.
+# "loss_family_equal" stays vocabulary: a receipted per-run override.
+_ALLOWED_TARGET_WEIGHT_RULES = (
+    "uniform",
+    "family_equal",
+    "loss_family_equal",
+    "loss_family_sized",
+)
+#: The national rules that weigh a row in its loss family.
+_LOSS_FAMILY_RULES = frozenset({"loss_family_equal", "loss_family_sized"})
+#: Each national rule name as a shared rule of
+#: :mod:`microcosm.calibrate.target_loss_rules`: the UK's declaration
+#: (microcosm#1729). ``family_equal`` is the shared ``level_equal`` with each
+#: family as one level: one equal share for each family, divided evenly among
+#: its members. ``loss_family_equal`` is the same shared rule with each loss
+#: family (:func:`~microcosm.build.uk_runtime.loss_families.uk_loss_families`)
+#: as one level. ``loss_family_sized`` sizes each loss family's share by its
+#: row count to the power
+#: :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`.
+UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS: Mapping[str, TargetWeightRule] = (
+    MappingProxyType(
+        {
+            "uniform": TargetWeightRule("uniform"),
+            "family_equal": TargetWeightRule("level_equal"),
+            "loss_family_equal": TargetWeightRule("level_equal"),
+            "loss_family_sized": TargetWeightRule(
+                "level_equal", {"size_power": UK_LOSS_FAMILY_SIZE_POWER}
+            ),
+        }
+    )
+)
 _ALLOWED_MASS_RULES = ("free",)
 _OVERRIDABLE_FIELDS = frozenset(
     {"epochs", "learning_rate", "target_weight_rule", "target_loss_cap"}
@@ -197,6 +257,7 @@ def uk_national_target_loss_weights(
     families: Sequence[str],
     *,
     rule: str = UK_NATIONAL_TARGET_WEIGHT_RULE,
+    contract_target_ids: Sequence[str | None] | None = None,
 ) -> np.ndarray | None:
     """The declared target-weight vector for one compiled register.
 
@@ -204,11 +265,17 @@ def uk_national_target_loss_weights(
     identity this doctrine shipped with. ``family_equal`` gives each declared
     family one equal share of the objective, divided evenly among its
     members, so an over-supplied family cannot outvote the rest of the
-    surface by sheer count.
+    surface by sheer count. ``loss_family_equal`` does the same over loss
+    families (:func:`~microcosm.build.uk_runtime.loss_families.uk_loss_families`),
+    and needs each row's
+    ``contract_target_ids`` entry to place the rows of a split family.
+    ``loss_family_sized`` is ``loss_family_equal`` with each loss family's
+    share sized by its row count to the power
+    :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`.
 
     The vector is derived from the compiled register's declared families and
-    nothing else: it is a rule, not a per-target vector, which is the
-    property the local doctrine requires of any weighting.
+    contract targets and nothing else: it is a rule, not a per-target vector,
+    which is the property the local doctrine requires of any weighting.
     """
 
     if rule not in _ALLOWED_TARGET_WEIGHT_RULES:
@@ -220,12 +287,18 @@ def uk_national_target_loss_weights(
         return None
     labels = [str(family) for family in families]
     if not labels:
-        raise ValueError("family_equal weighting requires a non-empty register.")
+        raise ValueError(f"{rule} weighting requires a non-empty register.")
     if any(not label for label in labels):
-        raise ValueError("every target must declare a family for family_equal.")
-    counts = Counter(labels)
-    family_count = len(counts)
-    return np.asarray(
-        [1.0 / (family_count * counts[label]) for label in labels],
-        dtype=np.float64,
+        raise ValueError(f"every target must declare a family for {rule}.")
+    if rule in _LOSS_FAMILY_RULES:
+        if contract_target_ids is None:
+            raise ValueError(
+                f"{rule} needs each row's contract target to place the rows of a "
+                "split family."
+            )
+        labels = uk_loss_families(labels, contract_target_ids)
+    # The arithmetic is the shared rule's; this rule reads no target value.
+    return target_loss_weights_for_rule(
+        TargetLossRows(values=np.zeros(len(labels)), levels=labels),
+        UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS[rule],
     )

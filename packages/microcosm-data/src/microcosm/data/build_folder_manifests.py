@@ -13,10 +13,12 @@ written, in a directory named after its release, and then calls
 ``microcosm-publish-release-build`` commands the writer prints: one that
 publishes the build, and one that makes it its release's current build.
 
-A build that names another build (an SPM enrichment or a recertification its
-parent, an ACS build its donor) names a build in a folder by ``release`` and
-``build``, and a build that keeps only its tag by its ID and ``revision``.
+A build that names another build (an SPM enrichment its parent, an ACS
+build its donor) names a build in a folder by ``release`` and ``build``, and a
+build that keeps only its tag by its ID and ``revision``.
 :func:`referenced_build` says where either one's files are read.
+:func:`git_blob_sha1` gives the ID the Hub reports for a file it keeps out of
+LFS, which upload compares with the file it handed over.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import hashlib
 import json
 import re
 import shlex
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,14 +39,18 @@ from microcosm.data.contract import (
     ReleaseContractError,
     publishes_to_build_folder,
     release_artifact_role,
+    unregistered_uk_local_release,
 )
 
 __all__ = [
     "ReferencedBuild",
     "build_folder_build_manifest",
     "build_folder_release_manifest",
+    "git_blob_sha1",
     "publication_commands",
     "referenced_build",
+    "refresh_checksum_ledger",
+    "require_offered_build",
     "rewrite_release_dir",
 ]
 
@@ -162,6 +169,14 @@ def rewrite_release_dir(release_dir: Path | str, *, build: str) -> Path:
     """
     release_dir = Path(release_dir)
     release = release_dir.name
+    if unregistered_uk_local_release(release):
+        raise _refuse(
+            release,
+            f"{release_dir} is named {release!r}, a UK local-area release that "
+            "the dataset registry (microcosm.data.registry.REGISTRY) does not "
+            "name, so it does not publish into build folders; the pull request "
+            "that authorizes a k's first publication adds its registry entry",
+        )
     if not publishes_to_build_folder(release):
         raise _refuse(
             release,
@@ -180,12 +195,22 @@ def rewrite_release_dir(release_dir: Path | str, *, build: str) -> Path:
                 _serialized(rewrite(manifest, release=release, build=build))
             )
             rewritten.add(name)
+    refresh_checksum_ledger(release_dir, rewritten)
+    return release_dir
+
+
+def refresh_checksum_ledger(release_dir: Path | str, names: set[str]) -> None:
+    """Give the checksum ledger's lines for ``names`` their files' digests.
+
+    A directory without a ledger is left as it is, and so are the ledger's
+    lines for other files.
+    """
+    release_dir = Path(release_dir)
     ledger_path = release_dir / CHECKSUMS_FILE
     if ledger_path.is_file():
         ledger_path.write_text(
-            _refreshed_ledger(release_dir, ledger_path.read_text(), rewritten)
+            _refreshed_ledger(release_dir, ledger_path.read_text(), set(names))
         )
-    return release_dir
 
 
 def publication_commands(
@@ -214,6 +239,12 @@ class ReferencedBuild:
     repo_id: str
     revision: str
     folder: str
+
+
+def git_blob_sha1(content: bytes) -> str:
+    """The ID git, and so the Hub, gives a file of ``content``'s bytes."""
+
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
 
 
 def referenced_build(reference: Mapping[str, Any]) -> ReferencedBuild:
@@ -251,3 +282,62 @@ def referenced_build(reference: Mapping[str, Any]) -> ReferencedBuild:
     return ReferencedBuild(
         repo_id=repo_id, revision=revision, folder=f"releases/{build_id}"
     )
+
+
+def require_offered_build(
+    api: Any,
+    *,
+    repo_id: str,
+    release: str,
+    build: str,
+    label: str,
+    fresh: bool = False,
+) -> None:
+    """Refuse a build-folder build that ``releases.json`` at ``main`` does not offer.
+
+    ``releases.json`` must list the build and not have withdrawn it
+    (:func:`microcosm.data.releases_record.build_refusal`). ``label`` names
+    the build in the refusal, for example "the parent build". An absent
+    ``releases.json`` refuses; any other Hub failure, including one where the
+    Hub could not be asked, propagates. ``api`` needs ``hf_hub_download``.
+
+    With ``fresh``, ``releases.json`` is downloaded into a new, empty cache,
+    and ``api`` must take ``cache_dir`` and ``force_download``. The Hub client
+    otherwise answers from its cached copy when the Hub cannot be asked, so a
+    record cached before a withdrawal would still offer the build (review of
+    #1627).
+    """
+    from microcosm.data.release import _is_absent_entry_error
+    from microcosm.data.releases_record import (
+        RELEASES_RECORD_PATH,
+        build_refusal,
+        parse_releases_record,
+    )
+
+    def read_record(**fresh_options: Any) -> bytes:
+        try:
+            downloaded = api.hf_hub_download(
+                repo_id=repo_id,
+                filename=RELEASES_RECORD_PATH,
+                repo_type="dataset",
+                revision="main",
+                **fresh_options,
+            )
+        except Exception as exc:
+            if not _is_absent_entry_error(exc):
+                raise
+            raise ValueError(
+                f"{repo_id} has no {RELEASES_RECORD_PATH}, so {label} {build!r} of "
+                f"{release!r} is not a published build ({exc})"
+            ) from exc
+        return Path(downloaded).read_bytes()
+
+    if fresh:
+        with tempfile.TemporaryDirectory(prefix="microcosm-releases-record-") as cache:
+            document = read_record(cache_dir=cache, force_download=True)
+    else:
+        document = read_record()
+    record = parse_releases_record(document)
+    problem = build_refusal(record, release=release, build=build)
+    if problem is not None:
+        raise ValueError(f"{label} {build!r} of {release!r} is refused: {problem}")

@@ -8,16 +8,16 @@
     "country": "nz",
     "scope": "nz_calibration",
     "source_repo": "PolicyEngine/chronicle",
-    "source_commit": "89178aafff08d920cfa9ae9f96950bcfdc72685c",
+    "source_commit": "a9c008d87a856549cda25035a9eff6cb489a8dcb",
     "build": "build-bundle --suite nz -> build-consumer-artifact",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 12370,
-    "facts_sha256": "8580143f726e3a95dfc1dcd89613a5a990b89af25f7fb19c488acf4690135fb5",
-    "manifest_sha256": "ea0cc7efa2da6b094ded7debc8abc06757a3b2255d76fb21951ae89f568e24a6"
+    "fact_row_count": 12535,
+    "facts_sha256": "438435f780007cf6f2e56c236d5e4b1c56251a144f92bd53499669d36fec3a71",
+    "manifest_sha256": "1c80f128d197421ef677dd00c4e27db29a7a36df1470e9be702354e12bcfe77e"
   },
   "rates_resource": "msd_benefit_rates_20260401.json",
   "rates_sha256": "1d03bcbe2ff34a27e6efe42e69871a71271c4e16fe9e3327f79acb8dba7d6b26",
@@ -476,6 +476,9 @@
     "msd_benefit_statistics.month2026_06.national_supplementary_assistance": [
       "msd_supplementary_assistance_type"
     ],
+    "msd_benefit_statistics.month2026_06.national_ucb_ob_caregivers": [
+      "msd_supplementary_assistance_type"
+    ],
     "msd_benefit_statistics.month2026_06.non_working_age_benefits": [
       "msd_main_benefit_age_status",
       "msd_main_benefit_type"
@@ -503,6 +506,18 @@
       "msd_main_benefit_age_status",
       "msd_main_benefit_type"
     ],
+    "msd_benefit_statistics.quarter2026_q2.hardship_assistance_amount_by_reason": [
+      "msd_hardship_assistance_reason"
+    ],
+    "msd_benefit_statistics.quarter2026_q2.hardship_assistance_amount_by_type": [
+      "msd_hardship_assistance_type"
+    ],
+    "msd_benefit_statistics.quarter2026_q2.hardship_assistance_grants_by_reason": [
+      "msd_hardship_assistance_reason"
+    ],
+    "msd_benefit_statistics.quarter2026_q2.hardship_assistance_grants_by_type": [
+      "msd_hardship_assistance_type"
+    ],
     "msd_nzs_vp.june2026.additional_support": [
       "msd_nzs_vp.additional_support",
       "msd_nzs_vp.benefit_type"
@@ -523,13 +538,19 @@
       "msd_nzs_vp.benefit_type",
       "msd_nzs_vp.gender"
     ],
+    "msd_nzs_vp.june2026.nzs_territorial_authority": [
+      "msd_nzs_vp.benefit_type"
+    ],
     "msd_nzs_vp.june2026.recipient_total": [
       "msd_nzs_vp.benefit_type",
       "msd_nzs_vp.recipient_total"
+    ],
+    "msd_nzs_vp.june2026.vp_territorial_authority": [
+      "msd_nzs_vp.benefit_type"
     ]
   },
   "method": {
-    "headline": "Microcosm multiplies each published June 2026 age-cell recipient count by 52 and each compatible published April 2026 individual gross weekly rate. Microcosm sums the lower and upper category endpoints across age cells; it assigns no category shares. NZS uses its unstratified stock and all published individual fortnightly rates divided by two, including hospital and legacy categories.",
+    "headline": "Microcosm multiplies each published June 2026 age-cell recipient count by 52 and each compatible published April 2026 individual gross weekly rate. Microcosm sums the lower and upper category endpoints across age cells; it assigns no category shares. The NZS expenditure diagnostic uses the published national all-recipient stock and all published individual fortnightly rates divided by two, including hospital and legacy categories. Receipt assignment and calibration use the named-TA, all-age proxy.",
     "category_weighting": "The pinned feed supplies programme-by-age counts and separate subgroup, gender and ethnicity marginals. None supplies the joint payment categories for single, couple, children, home or sharing status. Microcosm reports an age-weighted headline envelope; it cannot compute the required category-weighted paid total from these inputs.",
     "after_abatement": "Published headline rates precede income abatement. The pinned feed and rates omit recipient earnings, partner earnings and person-level paid amounts. Microcosm cannot compute an after-abatement total without person-level data; it leaves that total null and makes no abatement assumption.",
     "exposure": "Microcosm shows mechanical exposure fractions 1/2, 3/4 and 1 to disclose sensitivity. These fractions describe scenarios, not observed durations or a fitted central estimate. Each fraction scales both headline endpoints exactly.",

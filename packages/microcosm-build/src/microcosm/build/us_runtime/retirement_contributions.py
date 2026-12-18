@@ -43,7 +43,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -53,6 +57,7 @@ __all__ = [
     "US_RETIREMENT_CONTRIBUTION_STAGE_NAME",
     "derive_us_retirement_contributions_from_manifest",
     "impute_us_retirement_contributions_to_puf_support_from_manifest",
+    "postprocess_us_retirement_contribution_predictions",
     "us_retirement_contributions_signal_gate",
     "us_retirement_contributions_stage_spec",
     "us_retirement_contributions_summary",
@@ -222,7 +227,7 @@ def derive_us_retirement_contributions_from_manifest(
         )
     shares = _share_parameters(operation)
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     retirement_contributions = _numeric_source(result, "RETCB_VAL")
     negative_source = int(np.count_nonzero(retirement_contributions < 0))
     if negative_source:
@@ -301,7 +306,7 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
             f"unexpected={unexpected}."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     predictors = tuple(str(value) for value in operation.parameters["predictors"])
     if predictors != _PUF_PREDICTORS:
@@ -400,24 +405,69 @@ def impute_us_retirement_contributions_to_puf_support_from_manifest(
         list(US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS),
         weights=weights.to_numpy(dtype=np.float64),
     )
-    predictions = fitted.predict(test).clip(lower=0.0)
-    no_wages = test["employment_income"].to_numpy(dtype=np.float64) == 0
-    no_self_employment = test["self_employment_income"].to_numpy(dtype=np.float64) == 0
-    predictions.loc[
-        no_wages,
-        [
-            "traditional_401k_contributions_desired",
-            "roth_401k_contributions_desired",
-        ],
-    ] = 0.0
-    predictions.loc[
-        no_self_employment,
-        "self_employed_pension_contributions_desired",
-    ] = 0.0
+    predictions = postprocess_us_retirement_contribution_predictions(
+        fitted.predict(test),
+        employment_income=test["employment_income"].to_numpy(dtype=np.float64),
+        self_employment_income=test["self_employment_income"].to_numpy(
+            dtype=np.float64
+        ),
+    )
 
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
         result.loc[puf_mask, column] = predictions[column].to_numpy(dtype=np.float64)
+    return result
+
+
+#: The archived split's earnings gates: employer-plan deferrals need wages,
+#: and the self-employed pension needs self-employment income.
+_WAGE_GATED_CONTRIBUTIONS: tuple[str, ...] = (
+    "traditional_401k_contributions_desired",
+    "roth_401k_contributions_desired",
+)
+_SELF_EMPLOYMENT_GATED_CONTRIBUTIONS: tuple[str, ...] = (
+    "self_employed_pension_contributions_desired",
+)
+
+
+def postprocess_us_retirement_contribution_predictions(
+    predictions: pd.DataFrame,
+    *,
+    employment_income: np.ndarray,
+    self_employment_income: np.ndarray | None = None,
+) -> pd.DataFrame:
+    """The archived post-processing of QRF contributions.
+
+    Every prediction is clipped at 0; the 401(k) deferrals are 0 where
+    ``employment_income`` is 0, and the self-employed pension where
+    ``self_employment_income`` is 0. Only the columns ``predictions`` carries
+    are touched. One rule for every spine: the PUF support half calls it on
+    all five leaves, and the ACS local lane on the three it draws
+    (microcosm#1720).
+
+    Raises:
+        ValueError: If the self-employed pension is predicted without
+            ``self_employment_income``.
+    """
+
+    result = predictions.clip(lower=0.0)
+    no_wages = np.asarray(employment_income, dtype=np.float64) == 0
+    wage_gated = [column for column in _WAGE_GATED_CONTRIBUTIONS if column in result]
+    if wage_gated:
+        result.loc[no_wages, wage_gated] = 0.0
+    self_employment_gated = [
+        column for column in _SELF_EMPLOYMENT_GATED_CONTRIBUTIONS if column in result
+    ]
+    if self_employment_gated:
+        if self_employment_income is None:
+            raise ValueError(
+                "The self-employed pension's earnings gate needs "
+                "self_employment_income."
+            )
+        no_self_employment = (
+            np.asarray(self_employment_income, dtype=np.float64) == 0
+        )
+        result.loc[no_self_employment, self_employment_gated] = 0.0
     return result
 
 
@@ -528,6 +578,7 @@ def _person_retirement_predictors(frame: Frame) -> pd.DataFrame:
     return predictors
 
 
+@fragmentation_warnings_silenced()
 def with_us_retirement_contribution_inputs(
     frame: Frame,
     *,
@@ -543,7 +594,7 @@ def with_us_retirement_contribution_inputs(
     if _retirement_contribution_surface_carries_signal(frame) and not has_support_roles:
         return frame
 
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_roles:
         predictors = _person_retirement_predictors(frame)
@@ -570,16 +621,12 @@ def with_us_retirement_contribution_inputs(
                 f"person for {column!r}."
             )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS:
-        tables["person"][column] = aligned[column].to_numpy(dtype=np.float64)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "person",
+        **{
+            column: aligned[column].to_numpy(dtype=np.float64)
+            for column in US_RETIREMENT_CONTRIBUTION_OUTPUT_COLUMNS
+        },
     )
 
 

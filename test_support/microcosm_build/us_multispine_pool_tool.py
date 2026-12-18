@@ -61,6 +61,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     take_up_contract_identity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -448,7 +449,7 @@ def _with_object_backed_strings(frame: Frame) -> Frame:
     )
 
 
-class _MeanQRF:
+class _MeanQRF(FitPredictChainDouble):
     def __init__(self, *, n_estimators: int, seed: int) -> None:
         self.n_estimators = n_estimators
         self.seed = seed
@@ -617,6 +618,7 @@ def _output_context(
         asec=_source_frame(),
         acs=_source_frame(measured_offset=99.0),
         acs_rent_donor=pd.DataFrame({"fixture": [1]}),
+        acs_bedroom_donor=pd.DataFrame({"bedrooms": [2, 5]}),
         puf_donor=pd.DataFrame({"RECID": [1]}),
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-unit-frame"},
@@ -1407,6 +1409,9 @@ def _with_reconciled_immigration_fixture(
     person.loc[acs_rows, "CIT"] = 5.0
     person.loc[acs_rows, "POBP"] = [item[0] for item in acs_evidence]
     person.loc[acs_rows, "YOEP"] = [item[1] for item in acs_evidence]
+    person["years_since_us_entry"] = np.where(
+        asec_rows, person["A_AGE"], 2024 - person["YOEP"]
+    )
     person["ssn_card_type"] = pd.Series(
         np.where(asec_rows, "CITIZEN", "OTHER_NON_CITIZEN"),
         index=person.index,
@@ -1570,7 +1575,9 @@ def _immigration_fixture_qrf_evidence(
         recipient_rows=recipient_rows,
         target_regimes=tuple(
             (model_target, "positive_only")
-            for model_target in acs_transfer_module._model_target_names(family_targets)
+            for model_target in acs_transfer_module._selected_model_target_names(
+                family_targets, stacked_spine_module._IMMIGRATION_TRANSFER_TARGETS
+            )
         ),
     )
     record = acs_transfer_module.AcsImputedInput(
@@ -1677,6 +1684,7 @@ def _canonical_late_transfer_receipt(
                         ),
                     }
                     if is_immigration_group
+                    and target in stacked_spine_module._IMMIGRATION_TRANSFER_TARGETS
                     else {}
                 ),
             }
@@ -2085,9 +2093,13 @@ def _install_stacked_entrypoint_stubs(
     verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
     source_manifest = pool_tool.load_acs_source_manifest()
     puf_donor = pd.DataFrame({"fixture": np.arange(7)})
+    positive_stocks = sum(
+        draw.target > 0
+        for draw in immigration_module.us_immigration_controls().humanitarian
+    )
     asec_source, acs_source = _humanitarian_weighted_source_frames(
         asec_count=100,
-        acs_count=1_200,
+        acs_count=100 * positive_stocks,
         sample_fraction=0.01,
         sample_seed=578,
         state_fips="06" if real_geography_assignment else None,
@@ -2097,6 +2109,9 @@ def _install_stacked_entrypoint_stubs(
         asec=asec_source,
         acs=acs_source,
         acs_rent_donor=pd.DataFrame({"fixture": [1.0]}),
+        acs_bedroom_donor=pd.DataFrame(
+            {"bedrooms": np.resize([2, 5], acs_source.n("household"))}
+        ),
         puf_donor=puf_donor,
         asec_raw_stage_checkpoint={"artifact": "fixture-raw-stage"},
         acs_build={"artifact": "fixture-acs-build"},
@@ -2117,6 +2132,11 @@ def _install_stacked_entrypoint_stubs(
         pool_tool,
         "load_acs_2022_rent_donor",
         lambda _path: loaded.acs_rent_donor,
+    )
+    monkeypatch.setattr(
+        pool_tool,
+        "_load_acs_bedroom_donor",
+        lambda _args, *, acs_source_manifest: loaded.acs_bedroom_donor,
     )
     monkeypatch.setattr(
         pool_tool,
@@ -2236,8 +2256,8 @@ def _install_stacked_entrypoint_stubs(
         )
         assert counts == {
             ("person", "strike_benefits"): {
-                "authorized_null_rows": 12,
-                "recipient_rows": 12,
+                "authorized_null_rows": positive_stocks,
+                "recipient_rows": positive_stocks,
                 "donor_rows": 1,
             }
         }

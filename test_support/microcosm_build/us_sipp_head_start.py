@@ -14,6 +14,9 @@ import pytest
 
 import microcosm.build.us_runtime.sipp_head_start as module
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
+from microcosm.build.us_runtime.sipp_december_person_rows import (
+    read_sipp_december_person_rows,
+)
 from microcosm.build.us_runtime.sipp_head_start import (
     HEAD_START_SIPP_DICTIONARY_URL,
     SIPP_2023_HEAD_START_DONOR_REVISION,
@@ -28,8 +31,8 @@ from microcosm.build.us_runtime.sipp_head_start import (
     US_SIPP_HEAD_START_OUTPUT_COLUMNS,
     US_SIPP_HEAD_START_REQUIRED_SOURCE_COLUMNS,
     US_SIPP_HEAD_START_STAGE_NAME,
+    build_sipp_2023_head_start_donor,
     impute_us_sipp_head_start,
-    load_sipp_2023_head_start_donor,
     us_sipp_head_start_signal_gate,
     us_sipp_head_start_summary,
     with_us_sipp_head_start_input,
@@ -49,6 +52,16 @@ def _load_tail_fixtures():
 
 
 _TAIL = _load_tail_fixtures()
+
+
+def _head_start_donor_from_file(path: Path, **read_options) -> pd.DataFrame:
+    return build_sipp_2023_head_start_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_HEAD_START_SOURCE_COLUMNS,
+            **read_options,
+        )
+    )
 
 
 def _source_row(
@@ -131,6 +144,7 @@ def _frame(
             "person_id": ids,
             "person_household_id": ids,
             "person_tax_unit_id": ids + 100,
+            "tax_unit_role_input": "HEAD",
             "person_spm_unit_id": ids + 200,
             "person_family_id": ids + 300,
             "person_marital_unit_id": ids + 400,
@@ -209,24 +223,6 @@ def _clear_fake() -> None:
     _FakeQRF.instances.clear()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _historical_tail_frame() -> Frame:
     """A non-assembled PUF-support frame whose source 10 has a tail copy."""
 
@@ -245,5 +241,6 @@ def _historical_tail_frame() -> Frame:
     # source labels so assertions read in source-person terms.
     person["person_source_id"] = person["person_source_id"].map({1: 10, 2: 20, 3: 30})
     return _replace_person(tailed, person)
+
 
 __all__ = [name for name in globals() if not name.startswith("__")]

@@ -8,8 +8,8 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
     __import__("policyengine_us")
     catalog = build_catalogs()
     columns = catalog["columns"]
-    assert len(columns) == 177
-    assert len({row["key"] for row in columns}) == 177
+    assert len(columns) == 183
+    assert len({row["key"] for row in columns}) == 183
     assert "metadata_waivers" not in catalog
     for row in columns:
         contract = row["contract"]
@@ -21,8 +21,9 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
         "usd": 84,
         "hours": 2,
         "weeks": 1,
+        "years": 1,
         "calendar_year": 2,
-        "boolean": 51,
+        "boolean": 56,
         "count": 28,
         "categorical": 9,
     }
@@ -47,7 +48,7 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
             "catalogs": catalog,
         }
     )
-    assert len(resolved.columns) == 177
+    assert len(resolved.columns) == 183
     by_key = {row["key"]: row["contract"] for row in columns}
     for column in resolved.columns:
         contract = by_key[column.key]

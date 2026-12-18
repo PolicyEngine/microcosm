@@ -811,7 +811,7 @@ def _generic_asec_row(weight):
                 st.sampled_from(_HUMANITARIAN_ORIGIN_CODES),
             ),
             "PEINUSYR": st.one_of(
-                st.integers(0, 29), st.integers(17, 29), st.integers(24, 29)
+                st.integers(1, 29), st.integers(17, 29), st.integers(24, 29)
             ),
             "A_AGE": st.integers(0, 85),
             "A_MARITL": st.sampled_from((1, 2, 4, 7)),
@@ -905,6 +905,11 @@ def _asec_table(rows: list[dict]) -> pd.DataFrame:
     records = []
     for index, row in enumerate(rows):
         record = {**_NEUTRAL_INDICATORS, **row, "person_id": index + 1}
+        # Survey 2026 (income 2025) covers every generated band, including
+        # code 29. The modeled period can differ from the source vintage.
+        record["source_year"] = 2025
+        if record["PRCITSHP"] in (1, 2, 3):
+            record["PEINUSYR"] = 0
         indicator = record.pop("indicator")
         if indicator is not None:
             column, value = indicator
@@ -1235,13 +1240,13 @@ def test_stage_pairs_undocumented_with_no_ssn_and_citizens_with_citizenship(
     """Module docstring: "``UNDOCUMENTED`` enum remains exactly paired with
     ``ssn_card_type=NONE``"; "Citizenship is measured, not imputed.
     ``PRCITSHP`` in {1..4} → citizens"; "``CONDITIONAL_ENTRANT`` is
-    deliberately not emitted"; and "The stage writes two PolicyEngine-US
+    deliberately not emitted"; and "The stage writes three PolicyEngine-US
     person input columns" (the source columns pass through unchanged)."""
 
     output = _run(case)
     assert list(output.columns) == [
         *case.person.columns,
-        *immigration.US_IMMIGRATION_OUTPUT_COLUMNS,
+        *immigration.US_IMMIGRATION_OWNED_PERSON_COLUMNS,
     ]
     pd.testing.assert_frame_equal(output[list(case.person.columns)], case.person)
     ssn = output["ssn_card_type"].to_numpy()
@@ -1537,7 +1542,6 @@ def test_support_clones_share_their_source_persons_labels(case, data) -> None:
     weight."""
 
     source = case.person.assign(
-        source_year=2024,
         source_household_id=case.person["person_id"] + 100,
         source_person_id=case.person["person_id"],
     )
@@ -1556,7 +1560,7 @@ def test_support_clones_share_their_source_persons_labels(case, data) -> None:
         person, case.parameters, seed=case.seed, time_period=case.time_period
     )
     grouped = output.groupby("source_person_id")[
-        list(immigration.US_IMMIGRATION_OUTPUT_COLUMNS)
+        list(immigration.US_IMMIGRATION_OWNED_PERSON_COLUMNS)
     ].nunique()
     assert (grouped == 1).all().all()
 
@@ -1568,7 +1572,8 @@ def test_frame_entry_point_matches_the_manifest_handler_and_is_idempotent(
 ) -> None:
     """``with_us_immigration_inputs`` runs "the ``immigration_status``
     manifest stage over a US frame" and returns "A new frame whose person
-    table carries ``ssn_card_type`` and ``immigration_status_str``";
+    table carries ``ssn_card_type``, ``immigration_status_str`` and
+    ``years_since_us_entry``";
     ``person_weight_scale`` is a "Stage-only multiplier for person design
     weights"; and "Existing output columns are preserved, making the
     transform idempotent". Differential: with non-monotone person ids, the
@@ -1601,7 +1606,7 @@ def test_frame_entry_point_matches_the_manifest_handler_and_is_idempotent(
         time_period=case.time_period,
     )
     labelled = result.table("person")
-    columns = list(immigration.US_IMMIGRATION_OUTPUT_COLUMNS)
+    columns = list(immigration.US_IMMIGRATION_OWNED_PERSON_COLUMNS)
     for column in columns:
         np.testing.assert_array_equal(
             labelled[column].to_numpy(), expected[column].to_numpy(), err_msg=column
@@ -1633,12 +1638,23 @@ _PLAUSIBILITY_FAILURES = (
 )
 
 
-def _structural_failures(gate) -> list[str]:
-    return [
+def _assert_structural_contract(gate, person: pd.DataFrame) -> None:
+    failures = [
         failure
         for failure in gate.failures
         if not any(fragment in failure for fragment in _PLAUSIBILITY_FAILURES)
     ]
+    # In a small sample every non-citizen can genuinely have five years.
+    # Require the default-clock failure exactly in that case.
+    clocks = person.loc[
+        person["ssn_card_type"] != "CITIZEN",
+        immigration.US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+    ]
+    if not clocks.empty and clocks.eq(5.0).all():
+        assert len(failures) == 1
+        assert "every non-citizen carries the engine default" in failures[0]
+    else:
+        assert failures == []
 
 
 def _binary_weights(n: int) -> np.ndarray:
@@ -1714,7 +1730,7 @@ def test_stage_output_satisfies_the_composition_gates_structural_contract(
         time_period=case.time_period,
         controls=case.controls,
     )
-    assert _structural_failures(gate) == []
+    _assert_structural_contract(gate, output)
     assert gate.details["evidence_derived_status_compatibility"]["invalid_rows"] == 0
 
 
@@ -1894,6 +1910,12 @@ def _transfer_cases(draw, *, floor_breaker: bool = False) -> _TransferCase:
     acs = acs.rename(columns={"weight": "person_weight"}).assign(
         PRCITSHP=np.nan, PENATVTY=np.nan, PEINUSYR=np.nan, A_AGE=np.nan
     )
+    # Supply a complete synthetic recipient clock for the whole-file gate.
+    acs[immigration.US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN] = np.where(
+        acs["CIT"].isin((4, 5)),
+        np.minimum(_TIME_PERIOD - acs["YOEP"], acs["age"] + 1),
+        acs["age"],
+    )
     person = pd.concat([asec, acs], ignore_index=True)
     person["person_id"] = np.arange(1, len(person) + 1)
     weights = person.pop("person_weight").to_numpy(dtype=np.float64)
@@ -2012,7 +2034,7 @@ def test_reconciliation_output_satisfies_the_gates_structural_contract(case) -> 
     ):
         event("reconciliation selected recipients")
     immutable = ~case.mutable
-    for column in immigration.US_IMMIGRATION_OUTPUT_COLUMNS:
+    for column in immigration.US_IMMIGRATION_OWNED_PERSON_COLUMNS:
         np.testing.assert_array_equal(
             result.loc[immutable, column].to_numpy(),
             case.person.loc[immutable, column].to_numpy(),
@@ -2022,7 +2044,7 @@ def test_reconciliation_output_satisfies_the_gates_structural_contract(case) -> 
         time_period=_TIME_PERIOD,
         controls=case.controls,
     )
-    assert _structural_failures(gate) == []
+    _assert_structural_contract(gate, result)
     again_result, again_receipt = _reconcile(case)
     pd.testing.assert_frame_equal(again_result, result)
     assert again_receipt == receipt

@@ -42,7 +42,8 @@ monotone in the twin's value within the cell.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,7 +58,11 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     FRS_HMRC_SRP_REGULAR_CODE5_COLUMN,
     FRS_HMRC_UBISJA_COLUMN,
 )
-from microcosm.build.uk_runtime.receipt_counts import rounded_count
+from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    distinct_count,
+    rounded_count,
+)
 from microcosm.build.uk_runtime.spi_support import (
     SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN,
     SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN,
@@ -89,9 +94,10 @@ SPI_TRANSPORT_KEY_COLUMN = "person_source_id"
 #: Taxable savings interest on the twin: the FRS interest outside ISAs
 #: (microcosm#1360), the concept the tape's INCBBS leaf holds.
 TAXABLE_SAVINGS_INTEREST_ANALOGUE = "taxable_savings_interest"
-#: Per-group uniformity is reported only over at least this many rows: a
-#: statistical floor, as a uniformity distance over fewer says nothing, not the
-#: disclosure floor (receipt_counts.UK_DISCLOSURE_FLOOR).
+#: Per-group uniformity is reported only over at least this many of geographic
+#: clone 0's rows: a statistical floor, as a uniformity distance over fewer
+#: says nothing. A group must also rest on the disclosure floor of distinct
+#: source households (receipt_counts.UK_DISCLOSURE_FLOOR) among those rows.
 SPI_TRANSPORT_GROUP_MINIMUM_ROWS = 10
 #: The reference forest is cross-fitted in this many folds keyed on the
 #: predictor cell; a frame with fewer distinct cells uses one fold per cell.
@@ -285,6 +291,9 @@ def cross_fit_transport(
     folds: int,
     allow_in_sample: bool = False,
     outputs: Sequence[str] = SPI_INCOME_QRF_OUTPUT_COLUMNS,
+    twin_identities: np.ndarray | None = None,
+    sources: np.ndarray | None = None,
+    counted: np.ndarray | None = None,
 ) -> SPITransportResult:
     """Locate every recipient on a reference forest that never saw its cell.
 
@@ -295,6 +304,19 @@ def cross_fit_transport(
     forest that locates a copy was fitted without its twin. Each fold's
     recipients are located by :func:`transport_uniforms`; the receipt is
     assembled over every recipient and names the folds.
+
+    ``identities`` keys every recipient's uniforms. ``twin_identities``, one
+    per recipient and ``identities`` by default, names the training row that
+    holds each recipient's twin, and is read only to check that a recipient
+    takes its twin's fold. The two differ where the training rows fold a
+    twin's geographic clones into another clone's row: the twin is then
+    held by that row, while the copy keeps the uniforms keyed on its own
+    twin (microcosm#931).
+
+    ``sources`` (each recipient's true source household, one per recipient
+    when omitted) and ``counted`` (geographic clone 0's recipients, every
+    recipient when omitted) shape the uniformity receipt
+    (:func:`transport_uniforms`).
     """
 
     assert_analogue_map_covers(outputs)
@@ -302,6 +324,13 @@ def cross_fit_transport(
     identities = np.asarray(identities)
     if identities.shape != (n,):
         raise ValueError("SPI transport identities must have one entry per recipient.")
+    twin_identities = (
+        identities if twin_identities is None else np.asarray(twin_identities)
+    )
+    if twin_identities.shape != (n,):
+        raise ValueError(
+            "SPI transport twin identities must have one entry per recipient."
+        )
     if len(observed) != n or not observed.index.equals(encoded_recipients.index):
         raise ValueError("SPI transport observed analogues must align to recipients.")
     if len(training_folds) != len(encoded_training):
@@ -317,14 +346,15 @@ def cross_fit_transport(
     # over the same cells at the same fold count, so a recipient's fold is its
     # twin's fold; the twins the training rows hold are checked, so a cell
     # value that moved between twin and copy cannot put a twin's forest on
-    # its copy.
+    # its copy. A twin is found by its twin identity, so the check reaches
+    # the copies of every geographic clone, folded or not.
     recipient_folds, _ = cell_fold_ids(
         recipient_predictors, folds=folds, seed=seed, used=used
     )
     twin_folds = pd.Series(training_folds, index=training_identities)
     if not twin_folds.index.is_unique:
         raise ValueError("training identities must be unique (one row per twin).")
-    twins = twin_folds.reindex(identities)
+    twins = twin_folds.reindex(twin_identities)
     known = twins.notna().to_numpy()
     if known.any() and not np.array_equal(
         twins.to_numpy()[known].astype(np.int64), recipient_folds[known]
@@ -384,7 +414,12 @@ def cross_fit_transport(
             groups=None,
             seed=seed,
             outputs=outputs,
+            sources=None if sources is None else np.asarray(sources)[score],
+            counted=None if counted is None else np.asarray(counted)[score],
         )
+        # Freed here, or this fold's forests would stay in memory through the
+        # next fold's fit.
+        del reference
         for target in outputs:
             quantiles[target][score] = part.quantiles[target]
             sign_uniforms[target][score] = part.sign_uniforms[target]
@@ -432,10 +467,19 @@ def cross_fit_transport(
             ),
             "identity_rows_from_degenerate_folds": int(degenerate_rows[target]),
             "kolmogorov": _uniformity(
-                sign_uniforms[target], quantiles[target], positive
+                sign_uniforms[target],
+                quantiles[target],
+                positive,
+                sources=sources,
+                counted=counted,
             ),
             "by_group": _uniformity_by_group(
-                sign_uniforms[target], quantiles[target], positive, groups
+                sign_uniforms[target],
+                quantiles[target],
+                positive,
+                groups,
+                sources=sources,
+                counted=counted,
             ),
         }
     receipt = {
@@ -492,6 +536,8 @@ def transport_uniforms(
     groups: np.ndarray | None,
     seed: int,
     outputs: Sequence[str] = SPI_INCOME_QRF_OUTPUT_COLUMNS,
+    sources: np.ndarray | None = None,
+    counted: np.ndarray | None = None,
 ) -> SPITransportResult:
     """Locate every drawn recipient's twin on the reference forest.
 
@@ -501,6 +547,12 @@ def transport_uniforms(
     row-aligned with ``encoded_recipients``. ``identities`` keys the placement
     and identity uniforms; ``groups`` labels each recipient for the per-group
     uniformity receipt (the ``main_source`` bridge level).
+
+    The uniformity receipt measures geographic clone 0's recipients
+    (``counted``, every recipient when omitted), since each clone draws its
+    own copies, and counts its positive rows in distinct source households
+    (``sources``, one per recipient when omitted), a household's copies once
+    (microcosm#931).
     """
 
     assert_analogue_map_covers(outputs)
@@ -571,10 +623,19 @@ def transport_uniforms(
             "reference_regime": regimes.get(target),
             "reference_classes": classes.get(target),
             "kolmogorov": _uniformity(
-                sign_uniforms[target], quantiles[target], positive
+                sign_uniforms[target],
+                quantiles[target],
+                positive,
+                sources=sources,
+                counted=counted,
             ),
             "by_group": _uniformity_by_group(
-                sign_uniforms[target], quantiles[target], positive, groups
+                sign_uniforms[target],
+                quantiles[target],
+                positive,
+                groups,
+                sources=sources,
+                counted=counted,
             ),
         }
     receipt = {
@@ -600,6 +661,273 @@ def transport_uniforms(
     )
 
 
+#: The dominant-draw redraw (microcosm#1765) keys an identity leaf's quantile
+#: uniform on try ``n`` as ``<SPI_TRANSPORT_SALT>:<target>:quantile:redraw<n>``.
+SPI_DOMINANT_REDRAW_SALT_SUFFIX = "redraw"
+#: The stage operation that declares the dominant-draw redraw rule.
+SPI_DOMINANT_REDRAW_OPERATION = "redraw_dominant_spi_identity_draws"
+
+
+def identity_targets(
+    outputs: Sequence[str] = SPI_INCOME_QRF_OUTPUT_COLUMNS,
+) -> tuple[str, ...]:
+    """The stage-1 outputs without an FRS analogue, in stage-1 chain order."""
+
+    assert_analogue_map_covers(outputs)
+    return tuple(
+        target for target in outputs if SPI_STAGE1_ANALOGUE_COLUMNS[target] is None
+    )
+
+
+@dataclass(frozen=True)
+class SPIDominantDrawRule:
+    """The declared rule for dominant identity draws (microcosm#1765).
+
+    In one geographic clone, the copies of one source household dominate a
+    leaf drawn at identity-keyed uniforms when their drawn mass (the absolute
+    draw times the prior weight, over the copies' recipients) is more than
+    ``maximum_copy_share`` of the clone's drawn mass of that leaf. A clone
+    where fewer than ``minimum_carrying_copies`` source households carry the
+    leaf is not judged on it, since one carrier holds all of a leaf. A copy
+    is drawn again at most ``tries`` times.
+    """
+
+    maximum_copy_share: float
+    minimum_carrying_copies: int
+    tries: int
+
+    def __post_init__(self) -> None:
+        share = self.maximum_copy_share
+        if (
+            isinstance(share, bool)
+            or not isinstance(share, int | float)
+            or not math.isfinite(share)
+            or not 0.0 < share < 1.0
+        ):
+            raise ValueError(
+                "The dominant-draw rule's maximum_copy_share must lie in (0, 1)."
+            )
+        for name in ("minimum_carrying_copies", "tries"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"The dominant-draw rule's {name} must be a positive integer."
+                )
+
+
+def redraw_dominant_identity_draws(
+    draws: pd.DataFrame,
+    *,
+    redraw: Callable[
+        [np.ndarray, Mapping[str, np.ndarray], Mapping[str, np.ndarray]],
+        pd.DataFrame,
+    ],
+    quantiles: Mapping[str, np.ndarray],
+    sign_uniforms: Mapping[str, np.ndarray],
+    identities: np.ndarray,
+    weights: np.ndarray,
+    sources: np.ndarray,
+    clones: np.ndarray,
+    eligible: np.ndarray,
+    seed: int,
+    rule: SPIDominantDrawRule,
+    counted: np.ndarray | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Draw again the identity leaves of copies that dominate their clone.
+
+    ``draws`` holds the stage-1 draws, one row per recipient, and every other
+    argument is aligned with its rows: ``quantiles`` and ``sign_uniforms``
+    the uniforms the draws were made at, ``identities`` the keys of the
+    identity uniforms, ``weights`` the prior weights, ``sources`` the true
+    source households, ``clones`` the geographic clones and ``eligible`` the
+    recipients the rule may draw again. The reserved band carriers are not
+    eligible, since the band pool draws their leaves again, and they add
+    nothing to a clone's drawn mass. ``redraw(rows, quantiles,
+    sign_uniforms)`` draws the rows ``rows`` selects at the uniforms given
+    for them, in their order.
+
+    The leaves judged are those drawn at identity-keyed uniforms
+    (:func:`identity_targets`): they carry nothing of the twin, so an
+    extreme draw there is chance alone. A dominant copy's eligible
+    recipients take, on try ``n``, a new quantile uniform for every identity
+    leaf, keyed ``spi_stage1:<target>:quantile:redraw<n>`` on their own
+    identities. Their sign uniforms and the located leaves' uniforms stay,
+    and the forest draws their joint vectors again, so each vector stays
+    whole. The shares are read again after every try, so a copy that a try
+    left dominant, or that a smaller clone total made dominant, is drawn
+    again on the next. After the last try, a copy still dominant keeps the
+    draw at which its largest share, read after that draw, was smallest, and
+    the shares are read once more, since a kept draw moves its clone's
+    total. The rule never refuses. Each clone is judged on its own rows and keys, so
+    clone 0 of a K-clone frame draws as a one-clone frame does
+    (microcosm#931).
+
+    The receipt reads the copies of the ``counted`` recipients alone
+    (geographic clone 0's, every recipient when omitted), so clone 0's
+    receipt of a K-clone frame is a one-clone frame's (microcosm#1815): the
+    tries those copies took, the leaves that made one of them dominant, and
+    the copies drawn again and those that still dominate their clone after
+    the rule, in distinct source households, rounded as every receipt count
+    is. No share, value or id.
+    """
+
+    columns = list(draws.columns)
+    targets = identity_targets(tuple(columns))
+    n = len(draws)
+    arrays = {
+        "identities": np.asarray(identities),
+        "weights": np.asarray(weights, dtype=np.float64),
+        "sources": np.asarray(sources),
+        "clones": np.asarray(clones),
+        "eligible": np.asarray(eligible, dtype=bool),
+        "counted": (
+            np.ones(n, dtype=bool)
+            if counted is None
+            else np.asarray(counted, dtype=bool)
+        ),
+    }
+    for name, values in arrays.items():
+        if values.shape != (n,):
+            raise ValueError(
+                f"The dominant-draw redraw's {name} must have one entry per recipient."
+            )
+    for label, uniforms in (("quantiles", quantiles), ("sign_uniforms", sign_uniforms)):
+        if set(uniforms) != set(columns) or any(
+            np.asarray(uniforms[target]).shape != (n,) for target in columns
+        ):
+            raise ValueError(
+                f"The dominant-draw redraw's {label} must hold one uniform per "
+                "recipient for every stage-1 output."
+            )
+    weights = arrays["weights"]
+    eligible = arrays["eligible"]
+    group, keys = pd.MultiIndex.from_arrays(
+        [arrays["clones"], arrays["sources"]]
+    ).factorize()
+    group_clone, _ = pd.factorize(np.asarray(keys.get_level_values(0)))
+    group_source = np.asarray(keys.get_level_values(1))
+    n_groups = len(keys)
+    # A copy is counted where any of its recipients is (microcosm#1815).
+    group_counted = (
+        np.bincount(
+            group, weights=arrays["counted"].astype(np.float64), minlength=n_groups
+        )
+        > 0.0
+    )
+    n_clones = int(group_clone.max()) + 1 if n_groups else 0
+
+    def largest_shares(values: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Each copy's largest share over the identity leaves, and its leaf."""
+
+        largest = np.zeros(n_groups, dtype=np.float64)
+        leaf = np.full(n_groups, -1, dtype=np.int64)
+        for index, target in enumerate(targets):
+            mass = np.where(
+                eligible,
+                np.abs(values[target].to_numpy(dtype=np.float64)) * weights,
+                0.0,
+            )
+            copy_mass = np.bincount(group, weights=mass, minlength=n_groups)
+            clone_mass = np.bincount(group_clone, weights=copy_mass, minlength=n_clones)
+            carriers = np.bincount(group_clone[copy_mass > 0.0], minlength=n_clones)
+            judged = (carriers[group_clone] >= rule.minimum_carrying_copies) & (
+                clone_mass[group_clone] > 0.0
+            )
+            share = np.divide(
+                copy_mass,
+                clone_mass[group_clone],
+                out=np.zeros(n_groups, dtype=np.float64),
+                where=judged,
+            )
+            higher = share > largest
+            largest = np.where(higher, share, largest)
+            leaf = np.where(higher, index, leaf)
+        return largest, leaf
+
+    values = draws.copy()
+    shares, leaves = largest_shares(values)
+    best_share = np.full(n_groups, np.inf)
+    best = values.to_numpy(dtype=np.float64, copy=True)
+    drawn_again = np.zeros(n_groups, dtype=bool)
+    dominant_leaves: set[str] = set()
+
+    def keep_if_best(candidates: np.ndarray) -> None:
+        better = candidates & (shares < best_share)
+        rows = better[group]
+        best[rows] = values.to_numpy(dtype=np.float64)[rows]
+        best_share[better] = shares[better]
+
+    tries_used = 0
+    for attempt in range(1, rule.tries + 1):
+        dominant = shares > rule.maximum_copy_share
+        if not dominant.any():
+            break
+        keep_if_best(dominant)
+        # The receipt reads the counted copies alone, so it reads as a
+        # one-clone frame's at every clone count (microcosm#1815).
+        counted_dominant = dominant & group_counted
+        dominant_leaves.update(
+            targets[index] for index in np.unique(leaves[counted_dominant])
+        )
+        if counted_dominant.any():
+            tries_used = attempt
+        drawn_again |= dominant
+        rows = dominant[group] & eligible
+        new_quantiles = {
+            target: np.asarray(quantiles[target], dtype=np.float64)[rows]
+            for target in columns
+        }
+        for target in targets:
+            new_quantiles[target] = stable_identity_uniforms(
+                arrays["identities"][rows],
+                seed=seed,
+                salt=(
+                    f"{SPI_TRANSPORT_SALT}:{target}:quantile:"
+                    f"{SPI_DOMINANT_REDRAW_SALT_SUFFIX}{attempt}"
+                ),
+            )
+        new_signs = {
+            target: np.asarray(sign_uniforms[target], dtype=np.float64)[rows]
+            for target in columns
+        }
+        redrawn = redraw(rows, new_quantiles, new_signs)
+        if list(redrawn.columns) != columns or len(redrawn) != int(rows.sum()):
+            raise ValueError(
+                "The dominant-draw redraw must return every stage-1 output for "
+                "each row it draws again."
+            )
+        values.iloc[np.flatnonzero(rows)] = redrawn.to_numpy(dtype=np.float64)
+        shares, leaves = largest_shares(values)
+        keep_if_best(dominant)
+    still_dominant = shares > rule.maximum_copy_share
+    restore = still_dominant[group] & np.isfinite(best_share)[group]
+    if restore.any():
+        values.iloc[np.flatnonzero(restore)] = best[restore]
+        shares, _ = largest_shares(values)
+    receipt = {
+        "operation": SPI_DOMINANT_REDRAW_OPERATION,
+        "maximum_copy_share": rule.maximum_copy_share,
+        "minimum_carrying_copies": rule.minimum_carrying_copies,
+        "tries": rule.tries,
+        "tries_used": tries_used,
+        "salt": (
+            f"{SPI_TRANSPORT_SALT}:<target>:quantile:"
+            f"{SPI_DOMINANT_REDRAW_SALT_SUFFIX}<n>"
+        ),
+        "leaves": list(targets),
+        "dominant_leaves": [target for target in targets if target in dominant_leaves],
+        "source_households_drawn_again": rounded_count(
+            pd.unique(group_source[drawn_again & group_counted]).size
+        ),
+        "source_households_still_dominant": rounded_count(
+            pd.unique(
+                group_source[(shares > rule.maximum_copy_share) & group_counted]
+            ).size
+        ),
+    }
+    return values, receipt
+
+
 def _kolmogorov(values: np.ndarray) -> float | None:
     """The Kolmogorov distance of ``values`` from U[0, 1)."""
 
@@ -613,20 +941,40 @@ def _kolmogorov(values: np.ndarray) -> float | None:
     )
 
 
-def _uniformity(
-    sign: np.ndarray, quantile: np.ndarray, positive: np.ndarray | None
-) -> dict[str, Any]:
-    """Uniformity of the sign uniforms, and of the quantiles over positive rows."""
+def _recipient_records(
+    size: int, sources: np.ndarray | None, counted: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each recipient's true source household and whether the receipt reads it:
+    one source per recipient and every recipient when not given."""
 
-    rows = np.ones(len(sign), dtype=bool) if positive is None else positive
-    positive_rows = int(rows.sum())
+    return (
+        np.arange(size) if sources is None else np.asarray(sources),
+        np.ones(size, dtype=bool) if counted is None else np.asarray(counted, bool),
+    )
+
+
+def _uniformity(
+    sign: np.ndarray,
+    quantile: np.ndarray,
+    positive: np.ndarray | None,
+    *,
+    sources: np.ndarray | None = None,
+    counted: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Uniformity of the sign uniforms, and of the quantiles over positive rows,
+    among the ``counted`` rows (:func:`transport_uniforms`)."""
+
+    sources, counted = _recipient_records(len(sign), sources, counted)
+    sign, quantile, sources = sign[counted], quantile[counted], sources[counted]
+    rows = np.ones(len(sign), dtype=bool) if positive is None else positive[counted]
     return {
         "rows": int(len(sign)),
         "sign": _kolmogorov(sign),
-        # The count is rounded as every receipt count is (receipt_counts): one
-        # or two rows read "<3" (CD171 5.2.1). The distances need ten rows, a
-        # statistical floor, as the by-group receipt's do.
-        "positive_rows": rounded_count(positive_rows),
+        # The positive rows in distinct source households, rounded as every
+        # receipt count is (receipt_counts): one or two read "<3" (CD171
+        # 5.2.1). The distances need rows, a statistical floor, as the
+        # by-group receipt's do.
+        "positive_rows": rounded_count(distinct_count(sources, rows)),
         "quantile": _kolmogorov(quantile[rows]) if rows.any() else None,
     }
 
@@ -636,18 +984,34 @@ def _uniformity_by_group(
     quantile: np.ndarray,
     positive: np.ndarray | None,
     groups: np.ndarray | None,
+    *,
+    sources: np.ndarray | None = None,
+    counted: np.ndarray | None = None,
 ) -> dict[str, Any] | None:
+    """Each group's uniformity among the ``counted`` rows, or None where they
+    fall below the statistical floor of rows or rest on fewer than the
+    disclosure floor's source households."""
+
     if groups is None:
         return None
-    groups = np.asarray(groups)
+    groups = np.asarray(groups).astype(str)
+    sources, counted = _recipient_records(len(groups), sources, counted)
     out: dict[str, Any] = {}
-    for label in sorted({str(value) for value in groups.tolist()}):
-        mask = groups.astype(str) == label
-        if int(mask.sum()) < SPI_TRANSPORT_GROUP_MINIMUM_ROWS:
+    for label in sorted(set(groups[counted].tolist())):
+        mask = groups == label
+        rows = mask & counted
+        if (
+            int(rows.sum()) < SPI_TRANSPORT_GROUP_MINIMUM_ROWS
+            or distinct_count(sources, rows) < UK_DISCLOSURE_FLOOR
+        ):
             out[label] = None
             continue
         out[label] = _uniformity(
-            sign[mask], quantile[mask], None if positive is None else positive[mask]
+            sign[mask],
+            quantile[mask],
+            None if positive is None else positive[mask],
+            sources=sources[mask],
+            counted=counted[mask],
         )
     return out
 
@@ -666,11 +1030,16 @@ __all__ = [
     "SPI_TRANSPORT_SALT",
     "SPI_TRANSPORT_SEED_OFFSET",
     "SPITransportResult",
+    "SPIDominantDrawRule",
+    "SPI_DOMINANT_REDRAW_OPERATION",
+    "SPI_DOMINANT_REDRAW_SALT_SUFFIX",
     "TAXABLE_SAVINGS_INTEREST_ANALOGUE",
     "analogue_source_columns",
     "analogue_targets",
     "assert_analogue_map_covers",
+    "identity_targets",
     "identity_uniforms",
     "observed_analogues",
+    "redraw_dominant_identity_draws",
     "transport_uniforms",
 ]

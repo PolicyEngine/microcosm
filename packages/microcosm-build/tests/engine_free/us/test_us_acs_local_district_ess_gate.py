@@ -28,6 +28,7 @@ import math
 import numpy as np
 import pytest
 
+from microcosm.build.area_support import effective_sample_size_by_group
 from test_support.paths import paths_for
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -57,6 +58,15 @@ _TOOL = _load_tool_module()
 _CD = _TOOL.cd_surface
 _GATE = _TOOL.district_ess_collapse_gate
 _LIMITATION = _TOOL.district_ess_collapse_limitation
+
+
+@pytest.mark.parametrize("bad", (-1.0, float("nan"), float("inf")))
+def test_kish_ess_refuses_a_negative_nan_or_infinite_weight(bad) -> None:
+    """The surfaces' ESS is calibrate's effective_sample_size, which refuses
+    weights its own copy scored (microcosm#1585); an empty cell scores 0."""
+    with pytest.raises(ValueError, match="finite, non-negative"):
+        _CD.kish_ess(np.array([1.0, bad]))
+    assert _CD.kish_ess(np.empty(0)) == 0.0
 
 
 def _origin(design: dict, calibrated: dict) -> dict:
@@ -515,7 +525,7 @@ def test_a_design_weight_solve_collapses_no_district(solve, relative_floor, floo
     assert gate["n_collapsed"] == 0
     # The absolute floor is not relative: it flags the design's own thin
     # districts, and only those.
-    design_ess = _CD.ess_by_group(design, codes)
+    design_ess = effective_sample_size_by_group(design, codes)
     assert set(_districts(gate["below_floor"])) == {
         district for district, ess in design_ess.items() if ess < floor
     }

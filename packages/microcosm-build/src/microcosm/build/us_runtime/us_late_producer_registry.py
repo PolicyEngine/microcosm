@@ -20,7 +20,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
 from types import MappingProxyType
@@ -32,6 +32,9 @@ from microcosm.build.us_runtime.acs_transfer import TargetFamilies
 from microcosm.build.us_runtime.education_inputs import (
     US_EDUCATION_INPUTS_OUTPUT_COLUMNS,
     US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS,
+)
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
 )
 from microcosm.build.us_runtime.late_producer_dag import (
     ProducerContract,
@@ -70,6 +73,9 @@ from microcosm.build.us_runtime.us_late_overlap_ownership import (
 __all__ = [
     "CANONICAL_US_LATE_PRODUCER_REGISTRY",
     "CANONICAL_US_LATE_PRODUCER_SCHEDULE",
+    "LEGACY_US_LATE_PRODUCER_REGISTRY",
+    "LEGACY_US_LATE_PRODUCER_SCHEDULE",
+    "LEGACY_US_LATE_TRANSFER_GROUPS",
     "CANONICAL_US_LATE_SOURCE_OUTPUTS",
     "CANONICAL_US_LATE_TRANSFER_GROUPS",
     "EffectiveInputRequirement",
@@ -730,6 +736,7 @@ _source_input_inventories = {
         *_COMMON_ROLE_AWARE_INPUTS,
         _single("person_spm_unit_link", "person", "person_spm_unit_id"),
         _single("spm_unit_id", "spm_unit", "spm_unit_id"),
+        _single("spm_unit_tenure_type", "spm_unit", "spm_unit_tenure_type"),
         _single(
             "housing_assistance_receipt",
             "spm_unit",
@@ -1134,6 +1141,20 @@ US_LATE_PRIMARY_PUF_INPUT_INVENTORY = _inventory(
         optional=True,
         value_kind="finite_numeric",
     ),
+    _single(
+        "housing_tenure_household",
+        "household",
+        "tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
+    _single(
+        "housing_tenure_spm_unit",
+        "spm_unit",
+        "spm_unit_tenure_type",
+        optional=True,
+        value_kind="column_present",
+    ),
     _single("puf_donor", "tax_unit", "@puf_donor_tax_units"),
     _single("primary_qrf_bank", "tax_unit", "@primary_qrf_checkpoint"),
     _single(
@@ -1346,6 +1367,16 @@ def _transfer_input_inventory(group: TransferProducerGroup) -> SourceInputInvent
                     value_kind="finite_numeric",
                 ),
                 _column(
+                    "person",
+                    "taxable_public_pension_income",
+                    value_kind="finite_numeric",
+                ),
+                _column(
+                    "person",
+                    "tax_exempt_public_pension_income",
+                    value_kind="finite_numeric",
+                ),
+                _column(
                     "person", "taxable_ira_distributions", value_kind="finite_numeric"
                 ),
             ),
@@ -1491,6 +1522,8 @@ if (
     len(CANONICAL_US_LATE_TRANSFER_GROUPS) != 19
     or sum(len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS) != 72
 ):
+    # The entry clock adds one target to the 71 remaining after removal
+    # of the second-home mortgage interest leg (policyengine-us#9605).
     raise RuntimeError(
         "Canonical US late transfer must contain exactly 19 bounded groups "
         "and 72 ordered targets."
@@ -1689,18 +1722,19 @@ def _inventory_contract_inputs(
 
 def _build_registry(
     *,
-    source_inventories: Mapping[str, SourceInputInventory],
-    transfer_inventories: Mapping[str, SourceInputInventory],
+    primary_puf_input_inventory: SourceInputInventory = US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
+    excluded_primary_puf_outputs: frozenset[tuple[str, str]] = frozenset(),
+    excluded_late_outputs: frozenset[tuple[str, str]] = frozenset(),
+    transfer_groups: Sequence[TransferProducerGroup] = CANONICAL_US_LATE_TRANSFER_GROUPS,
+    source_input_inventories: Mapping[
+        str, SourceInputInventory
+    ] = US_LATE_SOURCE_INPUT_INVENTORIES,
+    transfer_input_inventories: Mapping[
+        str, SourceInputInventory
+    ] = US_LATE_TRANSFER_INPUT_INVENTORIES,
 ) -> dict[str, ProducerContract]:
-    """Derive every late producer contract from its effective input inventories.
-
-    The inventories are arguments so attested legacy scoring can derive
-    microcosm #767's two immigration producers from the schema-16 inventories
-    those pools sealed; everything else is derived exactly as for the live
-    registry.
-    """
     late_surface = pool_post_puf_transfer_target_families()
-    late_keys = _target_key_rows(late_surface)
+    late_keys = _target_key_rows(late_surface) - excluded_late_outputs
     puf_keys = _target_key_rows(pool_post_puf_puf_producer_target_families())
     declared_primary_outputs = tuple(
         ProducerOutput(entity, column, _PUF_CLONE_SCOPE)
@@ -1708,6 +1742,7 @@ def _build_registry(
             "primary_puf_qrf"
         ].items()
         for column in columns
+        if (entity, column) not in excluded_primary_puf_outputs
     ) + (ProducerOutput("person", _CLONE_ATTACHMENT_OUTPUT, _WHOLE_POOL_SCOPE),)
     structural_outputs = tuple(
         ProducerOutput(
@@ -1789,7 +1824,7 @@ def _build_registry(
         inputs=(
             *_inventory_contract_inputs(
                 US_LATE_PRIMARY_PUF_STAGE,
-                US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
+                primary_puf_input_inventory,
                 required_scope=_WHOLE_POOL_SCOPE,
             ),
             *(
@@ -1834,7 +1869,7 @@ def _build_registry(
 
     group_by_target = {
         (group.entity, target): group
-        for group in CANONICAL_US_LATE_TRANSFER_GROUPS
+        for group in transfer_groups
         for target in group.targets
     }
     source_dependencies: dict[str, list[ProducerInput]] = defaultdict(list)
@@ -1914,7 +1949,7 @@ def _build_registry(
         direct_dependency_keys = {
             (item.entity, item.column) for item in direct_dependencies
         }
-        for requirement in source_inventories[operator].requirements:
+        for requirement in source_input_inventories[operator].requirements:
             for alternative in requirement.alternatives:
                 for item in alternative:
                     key = (item.entity, item.column)
@@ -1936,13 +1971,17 @@ def _build_registry(
                     *direct_dependencies,
                     *_inventory_contract_inputs(
                         name,
-                        source_inventories[operator],
+                        source_input_inventories[operator],
                         required_scope=_ASEC_SOURCE_SCOPE,
                     ),
                 }
             ),
             outputs=(
-                *CANONICAL_US_LATE_SOURCE_OUTPUTS[operator],
+                *(
+                    output
+                    for output in CANONICAL_US_LATE_SOURCE_OUTPUTS[operator]
+                    if (output.entity, output.column) not in excluded_late_outputs
+                ),
                 ProducerOutput(
                     "person",
                     f"{_SOURCE_RECEIPT_PREFIX}{operator}",
@@ -1982,11 +2021,12 @@ def _build_registry(
     )
 
     covered: set[tuple[str, str]] = set()
-    for group in CANONICAL_US_LATE_TRANSFER_GROUPS:
+    for group in transfer_groups:
+        group_transfer_inventory = transfer_input_inventories[group.name]
         inputs: list[ProducerInput] = list(
             _inventory_contract_inputs(
                 group.name,
-                transfer_inventories[group.name],
+                group_transfer_inventory,
                 required_scope=_WHOLE_POOL_SCOPE,
             )
         )
@@ -2029,7 +2069,7 @@ def _build_registry(
             for item in inputs
             if not item.column.startswith("@effective:")
         }
-        for requirement in transfer_inventories[group.name].requirements:
+        for requirement in group_transfer_inventory.requirements:
             for alternative in requirement.alternatives:
                 for item in alternative:
                     key = (item.entity, item.column)
@@ -2107,14 +2147,118 @@ def _build_registry(
 
 
 CANONICAL_US_LATE_PRODUCER_REGISTRY: Mapping[str, ProducerContract] = MappingProxyType(
-    _build_registry(
-        source_inventories=US_LATE_SOURCE_INPUT_INVENTORIES,
-        transfer_inventories=US_LATE_TRANSFER_INPUT_INVENTORIES,
-    )
+    _build_registry()
 )
 CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule(
     CANONICAL_US_LATE_PRODUCER_REGISTRY,
     external_stages=US_LATE_EXTERNAL_STAGES,
+)
+# Schema 16 sealed only the two immigration labels on both producer surfaces.
+_LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS = frozenset(
+    {("person", US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN)}
+)
+LEGACY_US_LATE_TRANSFER_GROUPS = _bounded_transfer_groups(
+    {
+        entity: {
+            family: tuple(
+                target
+                for target in targets
+                if (entity, target) not in _LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS
+            )
+            for family, targets in families.items()
+        }
+        for entity, families in pool_post_puf_transfer_target_families().items()
+    },
+    max_targets_per_fit=_DEFAULT_MAX_TARGETS_PER_FIT,
+)
+_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS = frozenset(
+    {
+        "housing_tenure_household",
+        "housing_tenure_spm_unit",
+        "person_output_allocation_basis:taxable_public_pension_income",
+    }
+)
+_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS = frozenset(
+    {
+        ("person", "taxable_public_pension_income"),
+    }
+)
+_LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS = frozenset(
+    {
+        ("person", "taxable_public_pension_income"),
+        ("person", "tax_exempt_public_pension_income"),
+    }
+)
+_LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS: Mapping[str, frozenset[str]] = (
+    MappingProxyType(
+        {
+            "impute_us_housing_assistance_to_puf_support": frozenset(
+                {"spm_unit_tenure_type"}
+            ),
+        }
+    )
+)
+
+
+def _strip_legacy_transfer_inventory(
+    inventory: SourceInputInventory,
+) -> SourceInputInventory:
+    stripped_requirements: list[EffectiveInputRequirement] = []
+    for requirement in inventory.requirements:
+        kept_alternatives = tuple(
+            tuple(
+                item
+                for item in alternative
+                if (item.entity, item.column)
+                not in _LEGACY_SCHEMA_16_EXCLUDED_TRANSFER_INPUT_COLUMNS
+            )
+            for alternative in requirement.alternatives
+        )
+        kept_alternatives = tuple(alt for alt in kept_alternatives if alt)
+        if not kept_alternatives:
+            continue
+        stripped_requirements.append(
+            replace(requirement, alternatives=kept_alternatives)
+        )
+    return SourceInputInventory(
+        operator=inventory.operator,
+        requirements=tuple(stripped_requirements),
+    )
+
+
+_LEGACY_SCHEMA_16_TRANSFER_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
+    MappingProxyType(
+        {
+            name: _strip_legacy_transfer_inventory(inventory)
+            for name, inventory in US_LATE_TRANSFER_INPUT_INVENTORIES.items()
+        }
+    )
+)
+_LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES: Mapping[str, SourceInputInventory] = (
+    MappingProxyType(
+        {
+            operator: SourceInputInventory(
+                operator=inventory.operator,
+                requirements=tuple(
+                    requirement
+                    for requirement in inventory.requirements
+                    if requirement.label
+                    not in _LEGACY_SCHEMA_16_EXCLUDED_SOURCE_INPUT_LABELS.get(
+                        operator, frozenset()
+                    )
+                ),
+            )
+            for operator, inventory in US_LATE_SOURCE_INPUT_INVENTORIES.items()
+        }
+    )
+)
+_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY = SourceInputInventory(
+    operator=US_LATE_PRIMARY_PUF_INPUT_INVENTORY.operator,
+    requirements=tuple(
+        requirement
+        for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
+        if requirement.label not in _LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_LABELS
+    ),
 )
 
 
@@ -2171,6 +2315,8 @@ def _schedule_payload(
     schema_version: int,
     execution_receipt_contract: Mapping[str, object],
     schedule: ProducerSchedule,
+    transfer_groups: Sequence[TransferProducerGroup],
+    primary_puf_input_inventory: SourceInputInventory,
     source_inventories: Mapping[str, SourceInputInventory],
     transfer_inventories: Mapping[str, SourceInputInventory],
 ) -> dict[str, object]:
@@ -2192,15 +2338,13 @@ def _schedule_payload(
                 "family": group.family,
                 "targets": list(group.targets),
             }
-            for group in CANONICAL_US_LATE_TRANSFER_GROUPS
+            for group in transfer_groups
         ],
         "source_input_inventories": [
             _inventory_payload(source_inventories[operator])
             for operator in sorted(source_inventories)
         ],
-        "primary_puf_input_inventory": _inventory_payload(
-            US_LATE_PRIMARY_PUF_INPUT_INVENTORY
-        ),
+        "primary_puf_input_inventory": _inventory_payload(primary_puf_input_inventory),
         "acs_earnings_universe_input_inventory": _inventory_payload(
             US_LATE_ACS_EARNINGS_UNIVERSE_INPUT_INVENTORY
         ),
@@ -2218,6 +2362,8 @@ def us_late_producer_schedule_payload() -> dict[str, object]:
         schema_version=US_LATE_PRODUCER_REGISTRY_SCHEMA_VERSION,
         execution_receipt_contract=_live_execution_receipt_contract(),
         schedule=CANONICAL_US_LATE_PRODUCER_SCHEDULE,
+        transfer_groups=CANONICAL_US_LATE_TRANSFER_GROUPS,
+        primary_puf_input_inventory=US_LATE_PRIMARY_PUF_INPUT_INVENTORY,
         source_inventories=US_LATE_SOURCE_INPUT_INVENTORIES,
         transfer_inventories=US_LATE_TRANSFER_INPUT_INVENTORIES,
     )
@@ -2252,10 +2398,8 @@ def us_late_producer_schedule_receipt() -> Mapping[str, object]:
 #: The schedule is a frozen resource checked against this digest. Attested
 #: legacy scoring takes two things from it: the schema-16 execution receipt
 #: contract, and the input inventories of the two producers microcosm #767
-#: changed (the immigration source stage and its transfer group). Every other
-#: legacy contract follows today's registry, as on main, where microcosm #1239
-#: and #1258 changed the primary-PUF and PUF-itemization contracts after
-#: schema 16; restoring those to sealed history is separate work.
+#: changed (the immigration source stage and its transfer group). Apply these
+#: inventories alongside the historical clock, pension and tenure exclusions.
 LEGACY_SCHEMA16_LATE_PRODUCER_SCHEDULE_PAYLOAD_SHA256 = (
     "02e618cc656eb39990ed99dca2b30a52794e01e2b06a3c2df87ca4a7d85ab086"
 )
@@ -2394,27 +2538,31 @@ def _sealed_inventories(
 def legacy_us_late_producer_contracts() -> LegacyLateProducerContracts:
     """Derive the legacy contracts, with #767's two producers at schema 16.
 
-    Today's derivation runs over today's inventories, except the immigration
-    source stage and its transfer group, whose inventories come from the frozen
-    schema-16 schedule. Each of those two contracts must hash to the digest the
+    The immigration source stage and its transfer group take their inventories
+    from the frozen schema-16 schedule, alongside the schema-9 exclusions.
+    Each of those two contracts must hash to the digest the
     schema-16 registry derived, so any drift in their derivation refuses here
     instead of scoring a historical pool's execution rows against it.
     """
 
     frozen = json.loads(_verified_legacy_schedule_json())
     source_inventories = _sealed_inventories(
-        US_LATE_SOURCE_INPUT_INVENTORIES,
+        _LEGACY_SCHEMA_16_SOURCE_INPUT_INVENTORIES,
         frozen["source_input_inventories"],
         LEGACY_SCHEMA16_SEALED_SOURCE_INVENTORIES,
     )
     transfer_inventories = _sealed_inventories(
-        US_LATE_TRANSFER_INPUT_INVENTORIES,
+        _LEGACY_SCHEMA_16_TRANSFER_INPUT_INVENTORIES,
         frozen["transfer_input_inventories"],
         LEGACY_SCHEMA16_SEALED_TRANSFER_INVENTORIES,
     )
     registry = _build_registry(
-        source_inventories=source_inventories,
-        transfer_inventories=transfer_inventories,
+        primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,
+        excluded_primary_puf_outputs=_LEGACY_SCHEMA_16_EXCLUDED_PRIMARY_PUF_OUTPUTS,
+        excluded_late_outputs=_LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS,
+        transfer_groups=LEGACY_US_LATE_TRANSFER_GROUPS,
+        source_input_inventories=source_inventories,
+        transfer_input_inventories=transfer_inventories,
     )
     for name, expected in _LEGACY_SCHEMA16_SEALED_CONTRACT_SHA256.items():
         contract = registry.get(name)
@@ -2436,6 +2584,10 @@ def legacy_us_late_producer_contracts() -> LegacyLateProducerContracts:
     )
 
 
+LEGACY_US_LATE_PRODUCER_REGISTRY = legacy_us_late_producer_contracts().registry
+LEGACY_US_LATE_PRODUCER_SCHEDULE = legacy_us_late_producer_contracts().schedule
+
+
 @cache
 def _legacy_schedule_receipt_json() -> str:
     frozen = json.loads(_verified_legacy_schedule_json())
@@ -2444,6 +2596,8 @@ def _legacy_schedule_receipt_json() -> str:
         schema_version=frozen["schema_version"],
         execution_receipt_contract=frozen["execution_receipt_contract"],
         schedule=legacy.schedule,
+        transfer_groups=LEGACY_US_LATE_TRANSFER_GROUPS,
+        primary_puf_input_inventory=_LEGACY_SCHEMA_16_PRIMARY_PUF_INPUT_INVENTORY,
         source_inventories=legacy.source_inventories,
         transfer_inventories=legacy.transfer_inventories,
     )
@@ -2453,9 +2607,9 @@ def _legacy_schedule_receipt_json() -> str:
             "payload_sha256": _canonical_sha256(payload),
             "producer_count": len(legacy.registry),
             "source_producer_count": len(POOL_POST_CLONE_SOURCE_OPERATOR_ORDER),
-            "transfer_group_count": len(CANONICAL_US_LATE_TRANSFER_GROUPS),
+            "transfer_group_count": len(LEGACY_US_LATE_TRANSFER_GROUPS),
             "transfer_target_count": sum(
-                len(group.targets) for group in CANONICAL_US_LATE_TRANSFER_GROUPS
+                len(group.targets) for group in LEGACY_US_LATE_TRANSFER_GROUPS
             ),
             "status": "derived_and_import_validated",
         },

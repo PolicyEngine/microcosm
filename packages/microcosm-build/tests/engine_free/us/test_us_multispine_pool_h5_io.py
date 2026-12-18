@@ -52,6 +52,9 @@ from microcosm.build.us_runtime.h5_io import (
     us_multispine_pool_release_receipt,
     write_nullable_us_h5,
 )
+from microcosm.build.us_runtime.immigration import (
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
+)
 from microcosm.build.us_runtime.late_producer_dag import ProducerContract
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
@@ -61,7 +64,13 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -213,6 +222,7 @@ def _stacked_pool_frame_with_live_immigration(
             "age": 50,
             "ssn_card_type": "CITIZEN",
             "immigration_status_str": "CITIZEN",
+            US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN: 50,
         }
     ]
     for draw in positive_draws:
@@ -231,6 +241,7 @@ def _stacked_pool_frame_with_live_immigration(
                 "age": 50,
                 "ssn_card_type": ssn_card_type,
                 "immigration_status_str": immigration_status,
+                US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN: 2024 - arrival_year,
             }
         )
     if include_zero_weight_clone:
@@ -1287,6 +1298,10 @@ def _canonical_stacked_late_dag_receipt(
                     family_targets=group.targets,
                 )
             )
+            status_targets = stacked_spine_module._IMMIGRATION_TRANSFER_TARGETS
+            model_targets = acs_transfer_runtime._selected_model_target_names(
+                group.targets, status_targets
+            )
             pattern = acs_transfer_runtime.AcsTransferPattern(
                 name=acs_transfer_runtime._pattern_name(0, ()),
                 observed_optional_predictors=(),
@@ -1296,13 +1311,10 @@ def _canonical_stacked_late_dag_receipt(
                 donor_rows=immigration_producer_rows,
                 recipient_rows=immigration_recipient_rows,
                 target_regimes=tuple(
-                    (model_target, "positive_only")
-                    for model_target in acs_transfer_runtime._model_target_names(
-                        group.targets
-                    )
+                    (model_target, "positive_only") for model_target in model_targets
                 ),
             )
-            for target in group.targets:
+            for target in status_targets:
                 key = f"{group.entity}/{group.family}/{target}"
                 record = acs_transfer_runtime.AcsImputedInput(
                     column=target,
@@ -1610,6 +1622,7 @@ def _strip_immigration_transfer_evidence(transfer: dict[str, object]) -> None:
 
 _IMMIGRATION_SOURCE_PRODUCER = "source:with_us_immigration_inputs"
 _IMMIGRATION_TRANSFER_PRODUCER = "transfer:person/source_operator_immigration"
+_IMMIGRATION_PRODUCERS = (_IMMIGRATION_SOURCE_PRODUCER, _IMMIGRATION_TRANSFER_PRODUCER)
 
 #: One wage-earning CPS ASEC person record: the raw fields the immigration
 #: source producer reads that the persisted fixture stack does not carry.
@@ -1638,16 +1651,6 @@ _ASEC_PERSON_RECORD = {
     "SSI_YN": 2.0,
     "SS_YN": 2.0,
 }
-
-
-def _historically_changed_late_producers() -> tuple[str, ...]:
-    """Name every producer whose schema-16 contract differs from today's."""
-
-    legacy = late_producer_registry_module.legacy_us_late_producer_contracts()
-    live = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_REGISTRY
-    return tuple(
-        name for name in legacy.schedule.order if legacy.registry[name] != live[name]
-    )
 
 
 def _late_dag_input_frame(manifest: Mapping[str, object]) -> Frame:
@@ -1816,11 +1819,11 @@ def _reseal_current_pool_rows(
 def _immigration_row_contracts(
     *, historical: Collection[str]
 ) -> dict[str, ProducerContract]:
-    """Every historically changed producer's contract, legacy only if named."""
+    """Use a historical contract only for the named immigration producers."""
 
     legacy = late_producer_registry_module.legacy_us_late_producer_contracts()
     live = stacked_spine_module.CANONICAL_US_LATE_PRODUCER_REGISTRY
-    changed = _historically_changed_late_producers()
+    changed = _IMMIGRATION_PRODUCERS
     unknown = set(historical) - set(changed)
     if unknown:
         raise ValueError(f"{sorted(unknown)} have no distinct historical contract.")
@@ -1845,6 +1848,149 @@ def _declared_input_columns(row: Mapping[str, object]) -> set[str]:
     }
 
 
+def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
+    """Restore the pension, tenure, source and transfer contracts of schema 9."""
+
+    # Schema 9/16 transferred only the two immigration labels. The fixture
+    # serializes the group separately in the execution and aggregate receipts.
+    clock = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
+    clock_label = f"person/source_operator_immigration/{clock}"
+    transfer = dag["post_puf_transfer"]
+    del transfer["targets"][clock_label]
+    transfer["completion"]["target_count"] = len(transfer["targets"])
+
+    # A schema-9/16 pool predates the public-pension leaves on late transfer
+    # retirement-predictor inputs and carries the historical 3-component
+    # transfer execution contract.
+    legacy_excluded_transfer_cols = {
+        ("person", "taxable_public_pension_income"),
+        ("person", "tax_exempt_public_pension_income"),
+        ("person", clock),
+    }
+    transfer_model_config_col = stacked_spine_module.US_LATE_TRANSFER_MODEL_CONFIG_INPUT
+    rewritten_transfer_rows = 0
+    for row in dag["execution"]:
+        if row["kind"] in {"post_clone_source", "late_transfer"}:
+            row["output_surface"] = [
+                output
+                for output in row["output_surface"]
+                if (output["entity"], output["column"]) != ("person", clock)
+            ]
+        if not str(row.get("producer", "")).startswith("transfer:"):
+            continue
+        if clock_label in row["producer_receipt"]["targets"]:
+            for group in (row["producer_receipt"], transfer["groups"][row["producer"]]):
+                group["ordered_targets"].remove(clock)
+                del group["targets"][clock_label]
+        model_config_shas: dict[tuple[str, str], str] = {}
+        for receipt_key, receipt_val in row["available_input_receipts"].items():
+            if not receipt_key.endswith(f".{transfer_model_config_col}"):
+                continue
+            if not isinstance(receipt_val, dict):
+                continue
+            entity = receipt_key.split(".", 1)[0]
+            model_binding = receipt_val["binding"]
+            if clock in model_binding["ordered_targets"]:
+                model_binding["ordered_targets"].remove(clock)
+            model_binding["transfer_execution_contract"] = (
+                stacked_spine_module._legacy_late_transfer_execution_contract_identity(
+                    targets=model_binding["ordered_targets"]
+                )
+            )
+            receipt_val["binding_sha256"] = stacked_spine_module._canonical_sha256(
+                model_binding
+            )
+            model_config_shas[(entity, transfer_model_config_col)] = (
+                stacked_spine_module._canonical_sha256(receipt_val)
+            )
+        row["declared_inputs"] = [
+            declared_input
+            for declared_input in row["declared_inputs"]
+            if (declared_input["entity"], declared_input["column"])
+            not in legacy_excluded_transfer_cols
+        ]
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            new_alternatives = []
+            for alternative in evidence["alternatives"]:
+                filtered_alt = []
+                for column in alternative:
+                    col_key = (column["entity"], column["column"])
+                    if col_key in legacy_excluded_transfer_cols:
+                        changed = True
+                        continue
+                    if col_key in model_config_shas:
+                        column["content_sha256"] = model_config_shas[col_key]
+                        changed = True
+                    filtered_alt.append(column)
+                if filtered_alt:
+                    new_alternatives.append(filtered_alt)
+            if changed:
+                evidence["alternatives"] = new_alternatives
+                evidence["sha256"] = _json_sha256({"alternatives": new_alternatives})
+        rewritten_transfer_rows += 1
+    assert rewritten_transfer_rows > 0
+
+    # All 15 manifest-backed sources bind the historical source_stages.json.
+    # Immigration also binds its original two-output stage and output family.
+    source_config_column = stacked_spine_module.US_LATE_SOURCE_EXECUTION_CONFIG_INPUT
+    source_config_key = f"person.{source_config_column}"
+    rewritten_source_rows = 0
+    for row in dag["execution"]:
+        if row.get("kind") != "post_clone_source":
+            continue
+        if (
+            row.get("producer")
+            == "source:impute_us_housing_assistance_to_puf_support"
+        ):
+            row["declared_inputs"] = [
+                declared_input
+                for declared_input in row["declared_inputs"]
+                if (declared_input["entity"], declared_input["column"])
+                != ("spm_unit", "@effective:spm_unit_tenure_type")
+            ]
+        source_config_receipt = row["available_input_receipts"].get(source_config_key)
+        if not isinstance(source_config_receipt, dict):
+            continue
+        source_stage_spec = source_config_receipt["binding"].get("source_stage_spec")
+        if not isinstance(source_stage_spec, dict):
+            continue
+        if row["producer"] == "source:with_us_immigration_inputs":
+            source_config_receipt["binding"] = (
+                stacked_spine_module._legacy_late_source_execution_config_binding(
+                    row["producer"]
+                )
+            )
+        else:
+            source_stage_spec["asset_sha256"] = (
+                stacked_spine_module._LEGACY_SCHEMA_9_SOURCE_STAGES_ASSET_SHA256
+            )
+        source_config_receipt["binding_sha256"] = (
+            stacked_spine_module._canonical_sha256(source_config_receipt["binding"])
+        )
+        source_config_receipt_sha256 = stacked_spine_module._canonical_sha256(
+            source_config_receipt
+        )
+        for declared_input in row["declared_inputs"]:
+            evidence = declared_input["evidence"]
+            changed = False
+            for alternative in evidence["alternatives"]:
+                for column in alternative:
+                    if (
+                        column["entity"] == "person"
+                        and column["column"] == source_config_column
+                    ):
+                        column["content_sha256"] = source_config_receipt_sha256
+                        changed = True
+            if changed:
+                evidence["sha256"] = _json_sha256(
+                    {"alternatives": evidence["alternatives"]}
+                )
+        rewritten_source_rows += 1
+    assert rewritten_source_rows == 15
+
+
 def _rewrite_as_legacy_relocated_worker_pool(
     manifest_path: Path,
     *,
@@ -1853,10 +1999,10 @@ def _rewrite_as_legacy_relocated_worker_pool(
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Re-sign the tiny fixture with the frozen schema-9 worker binding.
 
-    With ``historical_contract`` (the default), every producer whose
-    schema-16 contract differs from today's has its execution row sealed by
-    the production row builder against that historical contract, as a real
-    schema-9 pool's row was. ``current_surface_producers`` seals the named
+    With ``historical_contract`` (the default), restore the historical
+    pension, tenure and clock surfaces and seal the immigration execution
+    rows with the production row builder against their schema-16 contracts.
+    ``current_surface_producers`` seals the named
     ones against today's contract instead: the stale surface the loader must
     refuse.
 
@@ -1925,9 +2071,50 @@ def _rewrite_as_legacy_relocated_worker_pool(
     config["qrf"]["worker_execution"] = recorded_worker
     # A schema-4 pool predates the recipient-share bound and records none.
     config["qrf"].pop("recipient_share_bound")
+    # A schema-9/16 pool predates the public-pension split (microcosm#1068).
+    config["qrf"]["person_outputs"] = [
+        column
+        for column in config["qrf"]["person_outputs"]
+        if column != "taxable_public_pension_income"
+    ]
     config_receipt["binding_sha256"] = _json_sha256(config)
     config_receipt_sha256 = _json_sha256(config_receipt)
 
+    checkpoint_receipt = available.get("tax_unit.@primary_qrf_checkpoint")
+    checkpoint_receipt_sha256: str | None = None
+    if isinstance(checkpoint_receipt, dict):
+        checkpoint_binding = checkpoint_receipt["binding"]
+        checkpoint_binding["target_order"] = list(
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER
+        )
+        checkpoint_binding["target_order_sha256"] = (
+            stacked_spine_module._LEGACY_SCHEMA_9_PRIMARY_QRF_TARGET_ORDER_SHA256
+        )
+        checkpoint_receipt["binding_sha256"] = _json_sha256(checkpoint_binding)
+        checkpoint_receipt_sha256 = _json_sha256(checkpoint_receipt)
+
+    # A schema-9/16 pool predates housing-tenure conditioning inputs and
+    # public-pension allocation on the primary-PUF stage and sealed the
+    # historical 118-input readiness surface and 57-output person surface.
+    primary["declared_inputs"] = [
+        declared_input
+        for declared_input in primary["declared_inputs"]
+        if (declared_input["entity"], declared_input["column"])
+        not in {
+            ("household", "@effective:housing_tenure_household"),
+            ("spm_unit", "@effective:housing_tenure_spm_unit"),
+            (
+                "person",
+                "@effective:person_output_allocation_basis:taxable_public_pension_income",
+            ),
+        }
+    ]
+    primary["output_surface"] = [
+        output
+        for output in primary["output_surface"]
+        if (output["entity"], output["column"])
+        != ("person", "taxable_public_pension_income")
+    ]
     for declared_input in primary["declared_inputs"]:
         evidence = declared_input["evidence"]
         changed = False
@@ -1938,6 +2125,13 @@ def _rewrite_as_legacy_relocated_worker_pool(
                     and column["column"] == "@primary_puf_execution_config"
                 ):
                     column["content_sha256"] = config_receipt_sha256
+                    changed = True
+                elif (
+                    checkpoint_receipt_sha256 is not None
+                    and column["entity"] == "tax_unit"
+                    and column["column"] == "@primary_qrf_checkpoint"
+                ):
+                    column["content_sha256"] = checkpoint_receipt_sha256
                     changed = True
         if changed:
             evidence["sha256"] = _json_sha256(
@@ -1952,6 +2146,8 @@ def _rewrite_as_legacy_relocated_worker_pool(
     # the immigration targets the ordinary transfer receipts they had before
     # the paired reconciliation and QRF evidence existed.
     if historical_contract:
+        _restore_schema9_producer_bindings(dag)
+
         schedule = json.loads(
             json.dumps(
                 dict(
@@ -1965,14 +2161,12 @@ def _rewrite_as_legacy_relocated_worker_pool(
             group_receipt = dag["post_puf_transfer"]["groups"].get(row["producer"])
             if group_receipt is not None:
                 row["producer_receipt"] = json.loads(json.dumps(group_receipt))
-        # Seal every row whose schema-16 contract differs from today's with
-        # the production readiness and evidence builders, run against that
-        # historical contract on the fixture's own late-DAG input frame, so
-        # the rows carry the surfaces a schema-9 build sealed.
+        # Seal the two immigration rows on the synthetic input frame with
+        # the production readiness and evidence builders.
         _seal_execution_rows(
             dag,
             _immigration_row_contracts(
-                historical=set(_historically_changed_late_producers())
+                historical=set(_IMMIGRATION_PRODUCERS)
                 - set(current_surface_producers)
             ),
             _late_dag_input_frame(manifest),
@@ -2262,7 +2456,7 @@ def test_ready_legacy_pool_loader_accepts_pre_653_schema_four_envelope(
     "materializer_version",
     (
         pytest.param(2, id="older-version"),
-        pytest.param(5, id="unknown-version"),
+        pytest.param(6, id="unknown-version"),
         pytest.param("3", id="string-version"),
         pytest.param(True, id="boolean-version"),
         pytest.param(3.0, id="float-version"),
@@ -2508,6 +2702,54 @@ def test_ready_stacked_pool_loader_binds_terminal_gate_aliases(
             frame.metadata[stacked_spine_module.STACKED_SPINE_MANIFEST_KEY]
         )
         == (manifest["stack_manifest"])
+    )
+
+
+def _load_pool_for_release(manifest_path: Path):
+    return load_authenticated_us_multispine_pool_for_release(
+        manifest_path,
+        allow_terminal_gate_failure=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "load_pool",
+    (
+        pytest.param(load_simulation_ready_us_multispine_pool, id="ready"),
+        pytest.param(_load_pool_for_release, id="release"),
+        pytest.param(load_authenticated_us_multispine_pool_for_scoring, id="scoring"),
+    ),
+)
+def test_stacked_pool_loads_under_other_qrf_thread_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    load_pool: Callable[[Path], tuple[Frame, dict[str, object], object]],
+) -> None:
+    pytest.importorskip("tables")
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "2")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "3")
+    manifest_path = _write_ready_pool(tmp_path, stacked=True)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    primary_producer = next(
+        row
+        for row in manifest["stage_receipts"]["impute"]["stacked_late_producer_dag"][
+            "execution"
+        ]
+        if row["producer"] == stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
+    )
+    recorded_controls = primary_producer["available_input_receipts"][
+        "tax_unit.@primary_puf_execution_config"
+    ]["binding"]["qrf"]["worker_execution"]["audit_thread_controls"]
+    assert recorded_controls["POPULACE_FIT_N_JOBS"]["resolved"] == 2
+    assert recorded_controls["POPULACE_FIT_PREDICT_WORKERS"]["resolved"] == 3
+
+    monkeypatch.setenv("POPULACE_FIT_N_JOBS", "5")
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "9")
+    frame, _loaded_manifest, _authenticated_h5 = load_pool(manifest_path)
+
+    assert frame.n("household") == 1 + sum(
+        draw.target > 0
+        for draw in immigration_runtime.us_immigration_controls().humanitarian
     )
 
 
@@ -2926,7 +3168,9 @@ def test_scoring_loader_accepts_legacy_worker_alias_relocation_only(
         == len(legacy.registry[_IMMIGRATION_TRANSFER_PRODUCER].inputs)
     )
     assert len(live[_IMMIGRATION_SOURCE_PRODUCER].inputs) == 56
-    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 100
+    # Seven immigration requirements, the entry clock and the primary
+    # public pension dependency augment the historical transfer contract.
+    assert len(live[_IMMIGRATION_TRANSFER_PRODUCER].inputs) == 93 + 7 + 1 + 1
     assert {"WSAL_VAL", "SEMP_VAL"} <= _declared_input_columns(source_row)
     assert "A_LFSR" not in _declared_input_columns(source_row)
     manifest_sha256 = _sha256(manifest_path)
@@ -3034,7 +3278,7 @@ def test_current_loader_refuses_rows_sealed_with_historical_surfaces(
     manifest_path = _write_gate_failed_pool(tmp_path / "historical")
     _reseal_current_pool_rows(
         manifest_path,
-        _immigration_row_contracts(historical=_historically_changed_late_producers()),
+        _immigration_row_contracts(historical=_IMMIGRATION_PRODUCERS),
     )
     source_row = _late_row(manifest_path, _IMMIGRATION_SOURCE_PRODUCER)
     assert len(source_row["declared_inputs"]) == 57
@@ -4530,3 +4774,24 @@ def test_legacy_stacked_manifest_refuses_h5_location_rule_attrs(
 
     with pytest.raises(ValueError, match="legacy-rule manifest"):
         load_simulation_ready_us_multispine_pool(manifest_path)
+
+
+def test_nullable_h5_writer_refuses_a_frame_whose_shared_column_changed(
+    tmp_path: Path,
+) -> None:
+    # The writer converts object strings to new arrays before writing them, so
+    # only a check of the frame itself can see this column.
+    source = _pool_frame_with_object_strings_on_every_entity()
+    shared = source.replace_tables()
+    np.asarray(source.table("person")["PERIDNUM"].array)[0] = "changed"
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        write_nullable_us_h5(
+            shared,
+            tmp_path / "pool.h5",
+            period=2024,
+            artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        )
+
+    assert raised.value.changed_columns == (("person", "PERIDNUM"),)
+    assert list(tmp_path.iterdir()) == []

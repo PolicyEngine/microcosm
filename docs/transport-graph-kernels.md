@@ -42,8 +42,10 @@ fingerprint into its implementation hash.
   country's `target_references.json` the node needs. Its rows are parsed by
   the country-spec loader's own validator, so a row parses to the reference
   `load_country_spec` would build. Any other key (`description`,
-  `target_profile`, `allowed_value_operations`) is refused, so the composer
-  strips them.
+  `reference_set`, `target_profile`, `allowed_value_operations`) is refused,
+  so the composer strips them from a whole-document selection (a `json`
+  selection with no path). A selection with a path keeps every field it
+  selects, and the resource's `sha256` selection is unchanged.
 - `gates` is a `gates.json` document. The kernel hands a gate its parameters
   only from this document; a binding that carries values of its own binds
   them into the kernel's hash (see "Gates").
@@ -222,8 +224,8 @@ posture (`release_candidate`, or `synthetic_smoke`, never both): it holds when
 no entry blocks, the phase was reached and no upstream phase blocked. A
 kernel exception, including a parameter outside a binding's vocabulary,
 becomes the outcome `fail` through the executor, and the report's consumers
-become `unreached`. Report signing stays in the outer command that
-materializes a release.
+become `unreached`. The report's attestation, with its release id, stays in
+the outer command that materializes a release.
 
 The report carries the gate manifest document it was evaluated against, and
 `decode_gate_report` replays it. Every row must be one the battery could

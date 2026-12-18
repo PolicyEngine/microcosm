@@ -308,6 +308,7 @@ _X31_MIX64 = (
 _DIRECT_KERNEL_MODULES = (
     "microcosm.build.frame_sampling",
     "microcosm.build.source_runtime",
+    "microcosm.build.stochastic_assignment",
     "microcosm.build.us_runtime.acs_transfer",
     "microcosm.build.us_runtime.adult_care",
     "microcosm.build.us_runtime.child_support",
@@ -428,7 +429,34 @@ def _stable_site(
     )
 
 
-LEGACY_V1_SITES = (
+_IMMIGRATION_STATUS_KEYS = (
+    "acs_2024_1yr:SERIALNO:SPORDER_if_explicit_acs_local_keys",
+    "source_year:source_household_id:source_person_id_if_complete",
+    "else_source_year:source_person_id_if_complete",
+    "else_person_id",
+)
+
+
+def _immigration_ead_sites(
+    key_grammar: tuple[str, ...],
+) -> tuple[DrawSiteProtocol, ...]:
+    return (
+        _stable_site(
+            "immigration_ead_workers_assignment",
+            salt="immigration:ead_workers",
+            key_grammar=key_grammar,
+            candidate_universe="all_person_rows_then_worker_candidate_mask",
+        ),
+        _stable_site(
+            "immigration_ead_students_assignment",
+            salt="immigration:ead_students",
+            key_grammar=key_grammar,
+            candidate_universe="all_person_rows_then_student_candidate_mask",
+        ),
+    )
+
+
+_LEGACY_SITES = (
     _site(
         "survey_sample_asec",
         "sampling_asec",
@@ -749,7 +777,7 @@ LEGACY_V1_SITES = (
         _stable_site(
             f"immigration_humanitarian_{label.replace(':', '_')}_assignment",
             salt=f"immigration:{label}",
-            key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
+            key_grammar=_IMMIGRATION_STATUS_KEYS,
             candidate_universe=(
                 "all_person_rows_then_category_origin_window_pool_mask"
             ),
@@ -770,17 +798,12 @@ LEGACY_V1_SITES = (
             "tps:other_designated",
         )
     ),
+    *_immigration_ead_sites(_IMMIGRATION_STATUS_KEYS),
     _stable_site(
-        "immigration_ead_workers_assignment",
-        salt="immigration:ead_workers",
+        "immigration_arrival_year_draw",
+        salt="immigration:arrival_year",
         key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
-        candidate_universe="all_person_rows_then_worker_candidate_mask",
-    ),
-    _stable_site(
-        "immigration_ead_students_assignment",
-        salt="immigration:ead_students",
-        key_grammar=("source_year:source_person_id_if_present", "else_person_id"),
-        candidate_universe="all_person_rows_then_student_candidate_mask",
+        candidate_universe="foreign_born_person_rows_prcitshp_4_or_5",
     ),
     _stable_site(
         "ssi_take_up_assignment",
@@ -808,7 +831,7 @@ LEGACY_V1_SITES = (
     ),
     _stable_site(
         "tanf_take_up_assignment",
-        salt="takes_up_tanf",
+        salt="takes_up_tanf_if_eligible",
         key_grammar=(
             "complete_source_identity_overrides_support_source_id",
             "support_source_id_overrides_entity_id",
@@ -926,6 +949,22 @@ LEGACY_V1_SITES = (
 )
 
 
+# Historical v1 predates the arrival-year and humanitarian draws and used
+# the source year and person alone for its two EAD sites.
+_V1_EAD_SITES = {
+    site.id: site
+    for site in _immigration_ead_sites(
+        ("source_year:source_person_id_if_present", "else_person_id")
+    )
+}
+LEGACY_V1_SITES = tuple(
+    _V1_EAD_SITES.get(site.id, site)
+    for site in _LEGACY_SITES
+    if site.id != "immigration_arrival_year_draw"
+    and not site.id.startswith("immigration_humanitarian_")
+)
+
+
 def _validated_legacy_v1() -> SeedProtocol:
     protocol = SeedProtocol(
         id="legacy-v1",
@@ -938,10 +977,54 @@ def _validated_legacy_v1() -> SeedProtocol:
 
 LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 
+# legacy-v1.1 retires the unused ``source_joint_count_calibration`` site after
+# decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
+# from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` while
+# keeping ``legacy-v1`` and its kernel inventory 100% immutable so historical
+# and non-US bundles carrying ``seed_protocol: legacy-v1`` preserve their exact
+# digest and lock identity.
+_DIRECT_KERNEL_MODULES_V1_1 = tuple(
+    sorted((*_DIRECT_KERNEL_MODULES, "microcosm.build.us_runtime.aca_take_up"))
+)
+LEGACY_V1_1_KERNELS = (
+    KernelAttestation(
+        id="legacy_v1_direct_draws",
+        source_modules=_DIRECT_KERNEL_MODULES_V1_1,
+        source_sha256=source_inventory_sha256(_DIRECT_KERNEL_MODULES_V1_1),
+    ),
+    KernelAttestation(
+        id="regime_gated_qrf",
+        source_modules=_QRF_KERNEL_MODULES,
+        source_sha256=source_inventory_sha256(_QRF_KERNEL_MODULES),
+    ),
+)
+LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
+    site for site in _LEGACY_SITES if site.id != "source_joint_count_calibration"
+)
+
+
+def _validated_legacy_v1_1() -> SeedProtocol:
+    return SeedProtocol(
+        id="legacy-v1.1",
+        implementation_id="microcosm.seed-protocol.legacy-v1.1",
+        kernels=LEGACY_V1_1_KERNELS,
+        sites=LEGACY_V1_1_SITES,
+    )
+
+
+LEGACY_V1_1_PROTOCOL = _validated_legacy_v1_1()
+F0_SEED_PROTOCOLS: Mapping[str, SeedProtocol] = {
+    LEGACY_V1_PROTOCOL.id: LEGACY_V1_PROTOCOL,
+    LEGACY_V1_1_PROTOCOL.id: LEGACY_V1_1_PROTOCOL,
+}
+
 
 __all__ = [
     "DrawSiteProtocol",
+    "F0_SEED_PROTOCOLS",
     "KernelAttestation",
+    "LEGACY_V1_1_PROTOCOL",
+    "LEGACY_V1_1_SITES",
     "LEGACY_V1_KERNELS",
     "LEGACY_V1_PROTOCOL",
     "LEGACY_V1_SITES",

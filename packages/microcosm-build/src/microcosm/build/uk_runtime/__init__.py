@@ -371,6 +371,11 @@ from microcosm.build.uk_runtime.local_targets import (
     metric_names_from_target_profile,
     metric_tables_by_area_group,
 )
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
+    uk_loss_families,
+)
 from microcosm.build.uk_runtime.national_calibration import (
     CalibrationFrameAdapter,
     drop_injected_measure_inputs,
@@ -401,10 +406,6 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
     write_uk_national_frame,
-)
-from microcosm.build.uk_runtime.national_sampling import (
-    sample_uk_spine_frame,
-    uk_spine_source_family_units,
 )
 from microcosm.build.uk_runtime.oa_ladder_sources import (
     LADDER_OA_COLUMNS,
@@ -623,7 +624,6 @@ __all__ = [
     "rowwise_calibration_mass_reason",
     "runtime_provenance",
     "rotated_uk_local_holdout",
-    "sample_uk_spine_frame",
     "uk_cgt_annual_exempt_amount",
     "UK_CGT_REQUIRED_COLUMNS",
     "UK_CGT_TARGET_COVERAGE_REQUIREMENTS",
@@ -774,6 +774,8 @@ __all__ = [
     "UKStagingProvenance",
     "UK_NATIONAL_L0_LAMBDA",
     "UK_NATIONAL_LEARNING_RATE",
+    "UK_LOSS_FAMILIES",
+    "UK_LOSS_FAMILY_SIZE_POWER",
     "UK_NATIONAL_MASS_RULE",
     "UK_NATIONAL_MAX_WEIGHT_RATIO",
     "UK_NATIONAL_SCHEMA",
@@ -783,6 +785,7 @@ __all__ = [
     "UK_NATIONAL_TARGET_LOSS_CAP",
     "UK_NATIONAL_TARGET_WEIGHT_RULE",
     "uk_doctrine_with_overrides",
+    "uk_loss_families",
     "uk_national_target_loss_weights",
     "UKNationalStage",
     "UKRowwiseDatasetResult",
@@ -937,7 +940,6 @@ __all__ = [
     "uk_calibration_diagnostics_payload",
     "uk_fit_by_family",
     "uk_support_limited_misses",
-    "uk_spine_source_family_units",
     "uk_frame_content_identity",
     "uk_dsa_policy",
     "uk_dwp_disability_category_rates",

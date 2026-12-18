@@ -40,7 +40,6 @@ deliberately left unseeded until a rate is sourced.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +48,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
 )
@@ -57,7 +57,11 @@ from microcosm.build.us_runtime.take_up_contract import (
     load_take_up_contract,
     seeded_take_up_programs,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -121,7 +125,9 @@ def _stable_unit_draws(
     When the frame carries source-identity columns (a unit's origin ASEC year,
     household, and smallest person id) the draw keys on them, so support-channel
     clones of one source unit — which share that identity — always draw
-    together. Frames without source columns key on the entity id itself.
+    together. Frames without source columns key on the entity id itself. The
+    draw is :func:`~microcosm.build.stochastic_assignment.stable_identity_uniforms`
+    salted with the program variable.
     """
     entity = id_column.removesuffix("_id")
     source_id_column = support_source_id_column(entity)
@@ -141,22 +147,7 @@ def _stable_unit_draws(
             + units["source_person_id"].astype(str)
         )
         keys = keys.where(~complete_identity, source_keys)
-    denominator = float(2**64)
-    return np.asarray(
-        [
-            int.from_bytes(
-                hashlib.blake2b(
-                    f"{seed}:{variable}:{key}".encode(),
-                    digest_size=8,
-                ).digest(),
-                byteorder="big",
-                signed=False,
-            )
-            / denominator
-            for key in keys
-        ],
-        dtype=np.float64,
-    )
+    return stable_identity_uniforms(keys, seed=seed, salt=variable)
 
 
 def _units_with_source_identity(frame: Frame, entity: str) -> pd.DataFrame:
@@ -304,6 +295,7 @@ def _column_carries_signal(table: pd.DataFrame, variable: str) -> bool:
     return values.nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_take_up_inputs(
     frame: Frame,
     *,
@@ -341,7 +333,9 @@ def with_us_take_up_inputs(
         raise ValueError("US take-up inputs require the US schema.")
     seeded = programs if programs is not None else seeded_take_up_programs()
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     assembled = all(
         support_source_id_column(entity) in frame.table(entity)
         for entity in frame.entities
@@ -384,14 +378,7 @@ def with_us_take_up_inputs(
 
     if not changed:
         return frame
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def us_take_up_summary(
@@ -571,6 +558,7 @@ def us_take_up_participation_diagnostics(
             row["ships_at_engine_default"] = program.populace_treatment not in {
                 "out_of_scope",
                 "near_universal",
+                "model_simulated",
             }
             followup = program.raw.get("followup")
             if followup is not None:

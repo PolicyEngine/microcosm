@@ -12,6 +12,14 @@ reader's concept schema. Every other ``*_sha256`` parameter here
 (``donor_pin_sha256``, ``unit_rule_sha256``, ``mass_reference_sha256``,
 ``currency_sha256`` and ``bands_sha256``) is checked for format only: it
 moves the node key and authenticates nothing.
+
+An optional ``donor_profile`` carries a donor-decoding profile document
+(``microcosm.frame.transport.parse_donor_profile``). The reader refuses a
+document whose own ``donor_sha256`` differs from this kernel's
+``donor_sha256`` parameter and stages the profile's concepts; the receipt's
+``donor_profile`` key records what it staged.
+Without the parameter, CREATE reads the donor and writes its frame and
+receipt as before.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ import microcosm.frame.concepts as concepts_module
 import microcosm.frame.materialize as materialize_module
 import microcosm.frame.scaling as scaling_module
 import microcosm.frame.schema as schema_module
+import microcosm.frame.shared_columns as shared_columns_module
 import microcosm.frame.transport as transport_module
 import microcosm.frame.unit_construction as units_module
 import microcosm.frame.weights as weights_module
@@ -41,6 +50,7 @@ from microcosm.frame.concepts import (
 from microcosm.frame.transport import (
     currency_bridge,
     derive_transport_seed,
+    parse_donor_profile,
     quantile_map,
     read_populace_us_donor,
 )
@@ -61,6 +71,7 @@ from microcosm.graph import (
     StructuralDelta,
     source_hash,
 )
+from microcosm.graph.canonical import canonical_json
 from microcosm.graph.population import dtype_for_token
 
 from . import graph_inputs, target_kernels, unit_declarations
@@ -114,6 +125,23 @@ def _column_result(
     return KernelResult(columns=columns)
 
 
+_WEIGHT_INITIALIZATIONS = frozenset({"donor", "uniform_source_household"})
+
+
+def validate_weight_initialization(ref: str, value: object) -> str:
+    """Validate CREATE's optional ``weight_initialization`` parameter."""
+    if not isinstance(value, str) or not value:
+        raise TypeError(
+            f"{ref} parameter 'weight_initialization' must be a non-empty string."
+        )
+    if value not in _WEIGHT_INITIALIZATIONS:
+        raise ValueError(
+            f"{ref} parameter 'weight_initialization' must be 'donor' or "
+            f"'uniform_source_household', got {value!r}."
+        )
+    return value
+
+
 class TransportCreateKernel(KernelBase):
     """``transport.create@1``: verified support records at destination mass."""
 
@@ -141,6 +169,14 @@ class TransportCreateKernel(KernelBase):
             "seed_stream",
         }
     )
+    _optional = frozenset(
+        {
+            "facts_sha256",
+            "chronicle_feed_pin",
+            "donor_profile",
+            "weight_initialization",
+        }
+    )
 
     def implementation_hash(self) -> str:
         return source_hash(
@@ -157,6 +193,7 @@ class TransportCreateKernel(KernelBase):
             scaling_module,
             bundle_module,
             schema_module,
+            shared_columns_module,
             weights_module,
             *target_kernels._COMPILE_MODULES,
             dependencies=self.capabilities.dependencies,
@@ -164,10 +201,20 @@ class TransportCreateKernel(KernelBase):
 
     def run(self, context: KernelContext) -> KernelResult:
         require_params(
-            context,
-            self.ref,
-            required=self._required,
-            optional=frozenset({"facts_sha256", "chronicle_feed_pin"}),
+            context, self.ref, required=self._required, optional=self._optional
+        )
+        # Parsed once, before any source is read; the reader stages it.
+        profile = (
+            parse_donor_profile(string_param(context, self.ref, "donor_profile"))
+            if "donor_profile" in context.params
+            else None
+        )
+        weight_init = (
+            validate_weight_initialization(
+                self.ref, context.params["weight_initialization"]
+            )
+            if "weight_initialization" in context.params
+            else "donor"
         )
         donor_source = string_param(context, self.ref, "donor_source")
         facts_source = string_param(context, self.ref, "facts_source")
@@ -218,6 +265,7 @@ class TransportCreateKernel(KernelBase):
             context.sources[donor_source],
             sha256=sha256_param(context, self.ref, "donor_sha256"),
             size=context.params["donor_size"],
+            profile=profile,
         )
         tables, dropped = split_for_transport(donor.tables)
         # pandas 3's inferred text dtype spells itself "str"; graph columns
@@ -247,13 +295,31 @@ class TransportCreateKernel(KernelBase):
         )
         household["donor_support_stratum"] = pd.array(donor.support_strata, dtype=text)
         household_ids = household["household_id"]
-        donor_weights = pd.Series(donor.weights, index=household_ids)
+        if weight_init == "uniform_source_household":
+            if "source_household_id" not in household:
+                raise ValueError(
+                    "Uniform source-household weight initialization requires a "
+                    "source_household_id column."
+                )
+            source_ids = household["source_household_id"]
+            if source_ids.isna().any():
+                raise ValueError(
+                    "Uniform source-household weight initialization requires non-null "
+                    "source_household_id values."
+                )
+            counts = source_ids.map(source_ids.value_counts()).to_numpy(
+                dtype=np.float64
+            )
+            base_weights = np.reciprocal(counts)
+        else:
+            base_weights = donor.weights
+        donor_weights = pd.Series(base_weights, index=household_ids)
         person_weights = person["person_household_id"].map(donor_weights)
         donor_mass = fsum(person_weights.to_numpy(dtype=np.float64))
         if not np.isfinite(donor_mass) or donor_mass <= 0:
             raise ValueError("Donor person mass must be finite and positive.")
         scale = mass / donor_mass
-        weights = Weights(donor.weights * scale, WeightKind.DESIGN)
+        weights = Weights(base_weights * scale, WeightKind.DESIGN)
         strata = pd.Series(
             person["person_household_id"]
             .map(pd.Series(donor.support_strata, index=household_ids))
@@ -303,6 +369,11 @@ class TransportCreateKernel(KernelBase):
                 "donor_mass": donor_mass,
                 "destination_mass": mass,
                 "design_scale": scale,
+                **(
+                    {"weight_initialization": weight_init}
+                    if "weight_initialization" in context.params
+                    else {}
+                ),
                 "n_persons": len(person),
                 "n_households": len(household),
                 "n_units": sum(
@@ -313,6 +384,11 @@ class TransportCreateKernel(KernelBase):
                 else diagnostics,
                 "mass_reference": registry.specs[0].name,
                 "facts": dict(surface.facts),
+                **(
+                    {}
+                    if donor.donor_profile is None
+                    else {"donor_profile": donor.donor_profile}
+                ),
             },
         )
 
@@ -375,6 +451,9 @@ class TransportCurrencyKernel(KernelBase):
             transport_module,
             concepts_module,
             scaling_module,
+            # canonical_document_param checks the currency document's
+            # spelling through the encoder (microcosm#931).
+            canonical_json,
             dependencies=self.capabilities.dependencies,
         )
 

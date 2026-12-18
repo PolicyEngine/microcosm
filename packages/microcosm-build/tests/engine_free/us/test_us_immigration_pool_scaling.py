@@ -10,8 +10,9 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.us_runtime import immigration as immigration_module
 from microcosm.build.us_runtime import multispine_pool as multispine_pool_module
 from microcosm.build.us_runtime.immigration import (
-    US_IMMIGRATION_OUTPUT_COLUMNS,
+    US_IMMIGRATION_OWNED_PERSON_COLUMNS,
     US_IMMIGRATION_STAGE_NAME,
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     with_us_immigration_inputs,
 )
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
@@ -81,7 +82,7 @@ def _stage_spec() -> SourceStageSpec:
                     "humanitarian_status_stocks": _humanitarian_controls(ukraine=4.0),
                 },
             ],
-            "outputs": list(US_IMMIGRATION_OUTPUT_COLUMNS),
+            "outputs": list(US_IMMIGRATION_OWNED_PERSON_COLUMNS),
         }
     )
 
@@ -101,7 +102,7 @@ def _immigration_frame() -> Frame:
     )
     baseline: dict[str, object] = {
         "PRCITSHP": 1,
-        "PEINUSYR": 0,
+        "PEINUSYR": 24,  # 2014-15 arrival for the non-citizen workers and students
         "PENATVTY": 57,
         "A_AGE": 40,
         "A_MARITL": 7,
@@ -300,6 +301,7 @@ def test_postclone_chain_derives_and_receipts_inverse_cps_person_mass_share() ->
         person = available.table("person").copy()
         person["ssn_card_type"] = "CITIZEN"
         person["immigration_status_str"] = "CITIZEN"
+        person[US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN] = person["age"]
         return _replace_person(available, person)
 
     completed = multispine_pool_module._run_source_operator_chain(

@@ -180,7 +180,7 @@
      "type": "object", "additionalProperties": false,
      "required": ["populace_treatment", "rate_review"],
      "properties": {
-      "populace_treatment": {"const": "rate_unsourced"},
+      "populace_treatment": {"enum": ["rate_unsourced", "model_simulated"]},
       "rate_review": {"$ref": "#/$defs/rate"}
      }
     }

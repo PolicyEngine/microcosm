@@ -61,23 +61,26 @@ year the immigration stage itself uses,
 :func:`~microcosm.build.us_runtime.immigration._asec_arrival_year`), clipped
 at zero. For the US-born (``CIT`` / ``PRCITSHP`` 1-3) it is their age: years in
 the US since birth. The engine reads it as the five-year-bar clock, which
-8 U.S.C. 1613(a) starts at entry *with qualified status*.
+8 U.S.C. 1613(a) starts at entry *with qualified status*. Since
+microcosm#776 the immigration stage stores the donor clock itself, with the
+arrival year drawn within the person's ``PEINUSYR`` band; this stage keeps
+any stored clock, so the bin-year fallback applies only to donor rows
+labelled before #776.
 
 **Known limitation: the clock runs from arrival.** Neither the ACS nor the
 ASEC donor records the date qualified status was granted. The proxy therefore
 runs long, and can clear the five-year bar early, for anyone who adjusted
 status after arriving: a person who arrived in 2014 and obtained qualified
 status in 2023 gets 10 modeled years in 2024 but has one qualifying year
-(policyengine-us#9658). That matters for the policyengine-us 2.2.1 tests
-that read the clock. The Medicaid immigration-status test (CHIP follows it,
-because CHIP excludes Medicaid-eligible children) and Washington TANF read
-it against a five-year bar, so the long clock can clear the bar early.
-Washington RCA reads it the other way, as a window that closes
-(``years_since_us_entry < window_years``), so the long clock can wrongly
-exclude a recently qualified person from RCA. Under the statute the SNAP
-five-year bar also runs from entry with
-qualified status, but the pinned engine's federal SNAP status test reads
-the status, not this clock, so any SNAP effect is indirect. The receipt's
+(policyengine-us#9658). That matters for the policyengine-us 2.145.3 tests
+that read the clock. SNAP's qualified-alien waiting period, the federal
+Medicaid and CHIP immigration-status tests (CHIP also excludes
+Medicaid-eligible children), Medicare Part B for permanent residents,
+Washington TANF, Missouri and New Hampshire SSP, Nevada LIHEAP and Utah HEAT
+read it against a bar, five years for SNAP and Medicaid, so the long clock
+can clear the bar early. Washington RCA reads it the other way, as a window
+that closes (``years_since_us_entry < window_years``), so the long clock can
+wrongly exclude a recently qualified person from RCA. The receipt's
 ``adjustment_lag_sensitivity`` block reports the size of the affected group
 under each lag in :data:`ADJUSTMENT_LAG_YEARS` (one to ten, 15 and 20 years):
 the ACS weight assigned a status the bar applies to
@@ -108,12 +111,17 @@ from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.immigration import (
     _ARRIVAL_YEAR_MIDPOINTS,
     _CPS_LABOR_FORCE_STATUS_CODES,
+    _ENGINE_DEFAULT_YEARS_SINCE_US_ENTRY,
+    _FIVE_YEAR_BAR,
+    _FOREIGN_BORN_CITIZENSHIP_CODES,
     _NON_CITIZEN_SHARE_BAND,
     _PEW_INCLUDED_HUMANITARIAN_STATUS_VALUES,
     _SSN_CODE_TO_NAME,
     IMMIGRATION_STATUS_VALUES,
     SSN_CARD_TYPE_VALUES,
     US_IMMIGRATION_OUTPUT_COLUMNS,
+    US_IMMIGRATION_OWNED_PERSON_COLUMNS,
+    US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     HumanitarianDraw,
     ImmigrationControls,
     _asec_arrival_year,
@@ -125,7 +133,7 @@ from microcosm.build.us_runtime.immigration import (
     us_immigration_composition_gate,
     us_immigration_controls,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, fragmentation_warnings_silenced
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -151,7 +159,8 @@ ACS_LOCAL_IMMIGRATION_ISSUE = "microcosm#1020"
 #: The engine's five-year-bar clock. This stage fills it with an
 #: arrival-based status-duration proxy (years since measured arrival), which
 #: can clear the bar early for people who gained qualified status later.
-YEARS_SINCE_US_ENTRY_COLUMN = "years_since_us_entry"
+#: The immigration stage owns the column (microcosm#776).
+YEARS_SINCE_US_ENTRY_COLUMN = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
 #: How the ACS targets are set: each national control minus the donor rows'
 #: pooled delivered count, floored at zero. The microcosm#1052 review set the
 #: rule for the worker and student controls; v2 (microcosm#767) measures their
@@ -175,24 +184,23 @@ FIVE_YEAR_BAR_STATUSES: tuple[str, ...] = (
     "CONDITIONAL_ENTRANT",
     "PAROLED_ONE_YEAR",
 )
-#: ``gov.hhs.medicaid.eligibility.five_year_bar_years`` (8 U.S.C. 1613(a)).
-FIVE_YEAR_BAR_YEARS = 5.0
+#: ``gov.hhs.medicaid.eligibility.five_year_bar_years`` (8 U.S.C. 1613(a)),
+#: the bar the immigration stage's entry-clock summary also reports.
+FIVE_YEAR_BAR_YEARS = _FIVE_YEAR_BAR
 #: Arrival-to-qualified-status lags the sensitivity block reports: one to ten
 #: years, then 15 and 20. Lags past five years exist (arrival in 2014 and
 #: status in 2023 is a nine-year lag), so five windows were not enough
 #: (microcosm#1052 review, round 4).
 ADJUSTMENT_LAG_YEARS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20)
 #: The person inputs this stage owns on ACS rows (and, for the entry clock, on
-#: donor rows too).
-ACS_LOCAL_IMMIGRATION_COLUMNS: tuple[str, ...] = (
-    *US_IMMIGRATION_OUTPUT_COLUMNS,
-    YEARS_SINCE_US_ENTRY_COLUMN,
-)
+#: donor rows too): the immigration stage's own two labels and clock.
+ACS_LOCAL_IMMIGRATION_COLUMNS: tuple[str, ...] = US_IMMIGRATION_OWNED_PERSON_COLUMNS
 ACS_LOCAL_IMMIGRATION_GATE_NAME = "acs_local_immigration_signal"
 #: policyengine-us's ``years_since_us_entry`` default, an engine modelling
 #: convention rather than a statute value. A spine carrying it on every row
-#: has no entry-clock signal.
-ENGINE_DEFAULT_YEARS_SINCE_US_ENTRY = 5.0
+#: has no entry-clock signal. The immigration stage's gate refuses the same
+#: default-filled signature.
+ENGINE_DEFAULT_YEARS_SINCE_US_ENTRY = _ENGINE_DEFAULT_YEARS_SINCE_US_ENTRY
 
 _ACS_MIL = ACS_SOURCE_COLUMN_RENAMES["MIL"]
 _AGE = "age"
@@ -257,7 +265,7 @@ _DONOR_WORKER_COLUMNS: tuple[tuple[str, str], ...] = (
 _DONOR_STUDENT_COLUMNS: tuple[str, ...] = ("A_HSCOL", "is_full_time_college_student")
 
 _CITIZENSHIP_DOMAIN = (1, 2, 3, 4, 5)
-_FOREIGN_BORN = (4, 5)
+_FOREIGN_BORN = _FOREIGN_BORN_CITIZENSHIP_CODES
 _MEASURED_CITIZEN = (1, 2, 3, 4)
 _YES = (1,)
 #: SCHG 15/16: college undergraduate, graduate or professional school.
@@ -358,25 +366,26 @@ _ENTRY_CLOCK = {
         "status, so for a person who adjusted status after arriving the "
         "proxy runs long and can clear the bar early (arrival in 2014, "
         "status in 2023: 10 modeled years in 2024, one qualifying year; "
-        "policyengine-us#9658). That affects the policyengine-us 2.2.1 "
-        "tests that read the clock: Medicaid (CHIP follows it) and "
-        "Washington TANF read it against a five-year bar, so the long "
-        "clock can clear the bar early; Washington RCA reads it as a "
-        "window that closes (years_since_us_entry < window_years), so "
-        "the long clock can wrongly exclude a recently qualified person "
-        "from RCA. Under the statute the SNAP five-year "
-        "bar also runs from entry with qualified status, but the pinned "
-        "engine's federal SNAP status test reads the status, not this "
-        "clock, so any SNAP effect is indirect. adjustment_lag_sensitivity "
+        "policyengine-us#9658). That affects the policyengine-us 2.145.3 "
+        "tests that read the clock. SNAP's qualified-alien waiting period, "
+        "the federal Medicaid and CHIP immigration-status tests, Medicare "
+        "Part B for permanent residents, Washington TANF, Missouri and New "
+        "Hampshire SSP, Nevada LIHEAP and Utah HEAT read it against a bar, "
+        "five years for SNAP and Medicaid, so the long clock can clear the "
+        "bar early; Washington RCA reads it as a window that closes "
+        "(years_since_us_entry < window_years), so the long clock can "
+        "wrongly exclude a recently qualified person from RCA. "
+        "adjustment_lag_sensitivity "
         "reports the size of the affected group under each lag; the "
         "real-data check is microcosm#1093."
     ),
     "engine_readers": (
-        "policyengine-us 2.2.1 reads the clock in the Medicaid "
-        "immigration-status test (CHIP follows it, because CHIP excludes "
-        "Medicaid-eligible children) and in Washington TANF, as a "
-        "five-year bar, and in Washington RCA, as a closing window; its "
-        "federal SNAP status test reads the status alone"
+        "policyengine-us 2.145.3 reads the clock in SNAP's qualified-alien "
+        "waiting period, the federal Medicaid and CHIP immigration-status "
+        "tests (CHIP also excludes Medicaid-eligible children), Medicare "
+        "Part B for permanent residents, Missouri and New Hampshire SSP, "
+        "Nevada LIHEAP and Utah HEAT, each as a bar, in Washington TANF, as "
+        "a five-year bar, and in Washington RCA, as a closing window"
     ),
 }
 
@@ -1021,6 +1030,7 @@ def require_acs_local_immigration_donor(base: Frame, *, time_period: int) -> Non
     _donor_status_masks(person)
 
 
+@fragmentation_warnings_silenced()
 def with_acs_local_immigration_inputs(
     frame: Frame, *, seed: int, time_period: int
 ) -> tuple[Frame, dict[str, object]]:
@@ -1185,17 +1195,7 @@ def with_acs_local_immigration_inputs(
         updated[YEARS_SINCE_US_ENTRY_COLUMN] = pd.Series(
             stored_years, index=person.index, dtype=np.float64
         )
-        result = Frame(
-            {
-                entity: updated if entity == "person" else frame.table(entity)
-                for entity in frame.entities
-            },
-            frame.schema,
-            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-            frame.strata,
-            mass_log=frame.mass_log,
-            metadata=frame.metadata,
-        )
+        result = frame.replace_tables(person=updated)
 
     final = result.table("person")
     acs_weights = weights[acs]
@@ -1426,7 +1426,10 @@ def acs_local_immigration_signal_gate(
     :func:`~microcosm.build.us_runtime.immigration.us_immigration_composition_gate`
     at ``time_period`` against ``controls`` (default: the packaged controls):
     label agreement, the source-aware cohort contracts, the non-citizen band,
-    the undocumented anchor band and every humanitarian stock band.
+    the Pew anchor band and every humanitarian stock band. The stored
+    clock must also be complete, non-negative and distinct from the engine
+    default for at least one non-citizen (microcosm#776). A missing clock
+    cell is named for its spine and once more for the file.
     """
 
     person = frame.table("person")

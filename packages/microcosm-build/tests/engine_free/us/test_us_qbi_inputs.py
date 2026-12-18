@@ -297,14 +297,17 @@ def test_live_output_validation_rejects_fresh_receipt_for_alternate_fixed_point(
 ):
     frame = _stacked_qbi_universe_frame()
     reconciled, receipt = _authorized_qbi_output(frame)
-    person = reconciled.table("person")
+    # Frame tables are read-only: change a copy and store it with
+    # replace_tables, since the reconciled frame shares its columns' memory.
+    person = reconciled.table("person").copy()
     person.loc[0, "non_qualified_dividend_income"] = 100.0
     person.loc[0, "qualified_bdc_income"] = 50.0
-    fresh = us_qbi_reconciliation_change_receipt(reconciled, reconciled)
+    alternate = reconciled.replace_tables(person=person)
+    fresh = us_qbi_reconciliation_change_receipt(alternate, alternate)
 
     with pytest.raises(ValueError, match="independently carried transition authority"):
         validate_us_qbi_reconciliation_live_output(
-            reconciled,
+            alternate,
             fresh,
             boundary="alternate QBI fixed-point receipt test",
             expected_transition_authority_sha256=receipt["sha256"],
@@ -453,12 +456,16 @@ def test_asec_channel_policy_is_explicit_and_reconciliation_is_idempotent() -> N
 
     assert not asec["business_is_sstb"].any()
     assert not asec["sstb_self_employment_income_would_be_qualified"].any()
+    # The ASEC channel keeps PolicyEngine-US's qualification defaults:
+    # policyengine-us 2.145.3 defaults estate income to non-qualified.
     for column in US_QBI_BOOLEAN_OUTPUT_COLUMNS:
         if column not in {
             "business_is_sstb",
             "sstb_self_employment_income_would_be_qualified",
         }:
-            assert asec[column].all()
+            expected = US_QBI_ASEC_QUALIFICATION_DEFAULTS[column]
+            assert (asec[column] == expected).all(), column
+    assert not asec["estate_income_would_be_qualified"].any()
     pd.testing.assert_frame_equal(first.table("person"), second.table("person"))
 
 

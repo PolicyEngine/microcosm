@@ -52,7 +52,8 @@ import re
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -69,6 +70,7 @@ from microcosm.build.frame_checkpoint import (
     write_frame_checkpoint,
 )
 from microcosm.build.frame_sampling import EXACT_COUNT_RULE
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import (
     FitWeightRecord,
     GateReport,
@@ -85,10 +87,17 @@ from microcosm.build.spec_engine import (
 from microcosm.build.spec_engine.battery_semantics import (
     project_battery_legacy_contract,
 )
+from microcosm.build.us_runtime.acs_bedrooms import (
+    acs_bedroom_contract_identity,
+    prepare_acs_bedroom_donor,
+)
 from microcosm.build.us_runtime.acs_income_universe import (
     acs_pums_earnings_universe_contract_identity,
 )
-from microcosm.build.us_runtime.acs_inputs import map_acs_native_inputs
+from microcosm.build.us_runtime.acs_inputs import (
+    AcsNativeInputResult,
+    map_acs_native_inputs,
+)
 from microcosm.build.us_runtime.acs_pums import (
     AcsPumsSource,
     build_acs_pums_unit_frame,
@@ -107,6 +116,7 @@ from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankSt
 from microcosm.build.us_runtime.asec_checkpoint import (
     load_asec_raw_stage_checkpoint,
 )
+from microcosm.build.us_runtime.battery_bindings import us_gate_registry
 from microcosm.build.us_runtime.block_location import (
     US_BLOCK_LOCATION_RULE_ID,
     US_LOCATION_RULE_BLOCK_V1,
@@ -136,6 +146,16 @@ from microcosm.build.us_runtime.cps_source_geography import (
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
+)
+from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
+from microcosm.build.us_runtime.gate_shadow import (
+    GATE_BATTERY_SHADOW_DIRECTORY,
+    GateBatteryShadow,
+    active_gate_shadow,
+    shadow_file_paths,
+    shadow_gate,
+    shadow_not_run,
+    tool_gate_shadows_enabled,
 )
 from microcosm.build.us_runtime.h5_io import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
@@ -173,6 +193,7 @@ from microcosm.build.us_runtime.multispine_pool import (
     MultispinePoolCheckpoint,
     MultispinePoolResult,
     PoolStageOutput,
+    assert_no_model_simulated_take_up_columns,
     complete_multispine_source_inputs,
     derive_multispine_pool_inputs,
     materialize_multispine_agreement_outputs,
@@ -216,6 +237,7 @@ from microcosm.build.us_runtime.qbi_inputs import (
     us_qbi_reconciliation_contract_identity,
     validate_us_qbi_reconciliation_live_output,
 )
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.stacked_battery_contract import (
     build_live_stacked_battery_contract,
 )
@@ -316,7 +338,9 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # 7: Stacked primary-PUF output universes are explicit. Earlier envelopes can
 #    contain nulls outside the PUF clone for an output declared over the whole
 #    pool and therefore cannot resume safely even when their bank is reusable.
-# 8: ACS native citizenship/origin/arrival inputs, pooled immigration control
+# 8: The pre-clone housing callback fills CPS bedrooms from the full mapped
+#    ACS-2024 donor. Earlier materializations lack this input and are stale.
+# 9: ACS native citizenship/origin/arrival inputs, pooled immigration control
 #    scaling, and hard post-transfer humanitarian reconciliation change the
 #    assembled and transferred outputs. Earlier checkpoints cannot resume.
 #
@@ -333,7 +357,7 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # normalizes that logical view in memory. Moving between those encodings does
 # not change a producer's scalar output and therefore does not advance this
 # ledger; changing string values or the canonical logical dtype policy does.
-POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 8
+POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 9
 
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100
@@ -364,10 +388,10 @@ _STACKED_PIPELINE = "us-stacked-pool"
 _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
     "populace_us_stacked_pool_checkpoint_identity"
 )
-# Version 13 binds native ACS humanitarian eligibility, pooled immigration
-# control scaling, reconciliation, the final composition gate, and the
-# portable authenticated primary-QRF worker identity. Earlier stacked
-# checkpoints predate the source-aware status surface.
+# Version 14 binds the full ACS-2024 bedroom donor and pre-clone CPS draw,
+# alongside native ACS humanitarian eligibility, pooled immigration control
+# scaling, reconciliation and the final composition gate.
+# Version 13 binds the portable authenticated primary-QRF worker identity.
 # Version 12 binds the post-assembly household geography assignment authority,
 # target vintage, algorithm, operator order, and seed.  Earlier checkpoints
 # predate the congressional-district support required by release preflight.
@@ -375,7 +399,7 @@ _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND = (
 # Earlier checkpoints must rebuild rather than resume with a nullable
 # s_corp_income leaf. Version 10 bound the complete late-resource semantics and
 # corrected outer order (the primary PUF callback is nested inside the DAG).
-_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 13
+_STACKED_CHECKPOINT_MATERIALIZER_VERSION = 14
 _STACKED_RELEASE_ID_PATTERN = re.compile(
     r"^populace-us-2024-stacked-f(?:001|004|010|025|100)-s[0-9]+-"
     r"asec[0-9]+-acs[0-9]+-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$"
@@ -515,6 +539,7 @@ class _LoadedInputs:
     asec: Frame
     acs: Frame
     acs_rent_donor: pd.DataFrame
+    acs_bedroom_donor: pd.DataFrame
     puf_donor: pd.DataFrame
     asec_raw_stage_checkpoint: Mapping[str, object]
     acs_build: Mapping[str, object]
@@ -1574,6 +1599,36 @@ def _validate_checkpoint_path_layout(
         )
 
 
+def _load_mapped_acs(
+    args: argparse.Namespace,
+    *,
+    acs_source_manifest: AcsSourceManifest,
+) -> tuple[AcsNativeInputResult, dict[str, object]]:
+    """Load the full verified ACS source, shared by fresh and resumed donors."""
+    acs_source = AcsPumsSource(
+        household_zip=args.acs_household_zip,
+        person_zip=args.acs_person_zip,
+        vintage=acs_source_manifest.vintage,
+    )
+    acs_frame, acs_build = build_acs_pums_unit_frame(acs_source)
+    mapped_acs = map_acs_native_inputs(acs_frame)
+    return mapped_acs, acs_build
+
+
+def _load_acs_bedroom_donor(
+    args: argparse.Namespace,
+    *,
+    acs_source_manifest: AcsSourceManifest,
+) -> pd.DataFrame:
+    """Rebuild the full donor on assembled resume, never from sampled rows."""
+    mapped_acs, _acs_build = _load_mapped_acs(
+        args, acs_source_manifest=acs_source_manifest
+    )
+    return prepare_acs_bedroom_donor(
+        mapped_acs.frame, vintage=acs_source_manifest.vintage
+    )
+
+
 def _load_inputs(
     args: argparse.Namespace,
     *,
@@ -1582,19 +1637,19 @@ def _load_inputs(
     asec, asec_raw_stage_checkpoint = load_asec_raw_stage_checkpoint(
         args.asec_raw_stage_h5
     )
-    acs_source = AcsPumsSource(
-        household_zip=args.acs_household_zip,
-        person_zip=args.acs_person_zip,
-        vintage=acs_source_manifest.vintage,
+    mapped_acs, acs_build = _load_mapped_acs(
+        args, acs_source_manifest=acs_source_manifest
     )
-    acs_frame, acs_build = build_acs_pums_unit_frame(acs_source)
-    mapped_acs = map_acs_native_inputs(acs_frame)
+    acs_bedroom_donor = prepare_acs_bedroom_donor(
+        mapped_acs.frame, vintage=acs_source_manifest.vintage
+    )
     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
     puf_donor, donor_build = _load_puf_donor(args)
     return _LoadedInputs(
         asec=asec,
         acs=mapped_acs.frame,
         acs_rent_donor=acs_rent_donor,
+        acs_bedroom_donor=acs_bedroom_donor,
         puf_donor=puf_donor,
         asec_raw_stage_checkpoint=asec_raw_stage_checkpoint,
         acs_build=acs_build,
@@ -1717,6 +1772,7 @@ def _pool_checkpoint_base_identity(
             for role, pin in sorted(verified_inputs.items())
         },
         "pool_code": {
+            "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(POOL_OPERATOR_ORDER),
             "household_mass_shares": dict(POOL_HOUSEHOLD_MASS_SHARES),
             "pre_clone_source_operator_order": list(
@@ -1968,6 +2024,7 @@ def _stacked_checkpoint_base_identity(
         "geography_assignment": geography,
         "stacked_authority": stacked_spine_authority_receipt(),
         "pool_code": {
+            "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(_stacked_operator_order_for_contract(geography)),
             "pre_clone_source_operator_order": list(
                 POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER
@@ -2493,10 +2550,19 @@ def _assign_stacked_household_geography(
         household,
         boundary="stacked post-assembly geography assignment",
     )
-    gate = us_puma_ladder_gate(
-        household,
-        assigned.weights_for("household").values,
-        assign_tract=False,
+    gate = shadow_gate(
+        "us_pool_puma_ladder",
+        lambda: us_puma_ladder_gate(
+            household,
+            assigned.weights_for("household").values,
+            assign_tract=False,
+        ),
+        lambda: EvidenceContext(
+            artifacts={
+                "household": household,
+                "household_weights": assigned.weights_for("household").values,
+            }
+        ),
     )
     if not gate.passed:
         raise ValueError(
@@ -2616,8 +2682,20 @@ def _block_location_gate_report(
 ) -> GateReport:
     return GateReport(
         (
-            us_block_location_gate(household, ladder),
-            us_puma_ladder_gate(household, weights, assign_tract=False),
+            shadow_gate(
+                "us_pool_block_location",
+                lambda: us_block_location_gate(household, ladder),
+                lambda: EvidenceContext(
+                    artifacts={"household": household, "location_ladder": ladder}
+                ),
+            ),
+            shadow_gate(
+                "us_pool_puma_ladder",
+                lambda: us_puma_ladder_gate(household, weights, assign_tract=False),
+                lambda: EvidenceContext(
+                    artifacts={"household": household, "household_weights": weights}
+                ),
+            ),
         )
     )
 
@@ -4134,21 +4212,25 @@ def _frame_schema_payload(frame: Frame) -> dict[str, object]:
 #: Checkpoint stages written after the pre-clone source operators ran, whose
 #: person table must therefore carry every eligibility output.
 _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES = frozenset({"transferred", "simulated"})
+_RELATIONSHIP_OPERATOR_CHECKPOINT_STAGES = frozenset(
+    {"assembled", "transferred", "simulated"}
+)
 
 
 def _checkpoint_missing_person_outputs(
     manifest: Mapping[str, object], *, stage: str
 ) -> list[str]:
-    """Parent-id columns a pre-#884 post-operator checkpoint lacks.
+    """Outputs a pre-#884 or pre-#38 checkpoint lacks.
 
     A checkpoint written before microcosm#884 carries the other eligibility
     outputs but not the parent ids; resuming from it would build without
-    them where a fresh run would build with them. Only that shape is stale:
-    a checkpoint with no eligibility outputs at all is left to the existing
-    identity and schema checks.
+    them where a fresh run would build with them. Similarly, microcosm#38
+    added ``is_unmarried_partner_of_household_head`` to ``relationship_inputs``
+    at assembly time, so any assembled/transferred/simulated checkpoint that
+    already carries ``is_household_head`` without the partner flag is stale.
     """
 
-    if stage not in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
+    if stage not in _RELATIONSHIP_OPERATOR_CHECKPOINT_STAGES:
         return []
     schema = manifest.get("frame_schema")
     entities = schema.get("entities") if isinstance(schema, Mapping) else None
@@ -4158,18 +4240,22 @@ def _checkpoint_missing_person_outputs(
     present = {
         str(column.get("name")) for column in person if isinstance(column, Mapping)
     }
-    legacy = [
-        column
-        for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
-        if column not in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
-    ]
-    if not all(column in present for column in legacy):
-        return []
-    return [
-        column
-        for column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
-        if column not in present
-    ]
+    missing: list[str] = []
+    if "is_household_head" in present and US_UNMARRIED_PARTNER_FLAG not in present:
+        missing.append(US_UNMARRIED_PARTNER_FLAG)
+    if stage in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
+        legacy = [
+            column
+            for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
+            if column not in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
+        ]
+        if all(column in present for column in legacy):
+            missing.extend(
+                column
+                for column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS
+                if column not in present
+            )
+    return missing
 
 
 def _validate_checkpoint_frame(
@@ -4433,6 +4519,7 @@ def build_multispine_pool(
     *,
     puf_donor: pd.DataFrame | None,
     acs_rent_donor: pd.DataFrame | None = None,
+    acs_bedroom_donor: pd.DataFrame | None = None,
     primary_qrf_checkpoint_dir: Path,
     acs_transfer_checkpoint_dir: Path | None = None,
     checkpoint_identity: Mapping[str, object] | None = None,
@@ -4520,6 +4607,11 @@ def build_multispine_pool(
                 return prepare_multispine_source_inputs_for_clone(
                     frame,
                     acs_rent_donor=acs_rent_donor,
+                    **(
+                        {"acs_bedroom_donor": acs_bedroom_donor}
+                        if acs_bedroom_donor is not None
+                        else {}
+                    ),
                 )
 
         else:
@@ -4791,6 +4883,7 @@ def build_stacked_pool(
     release_id: str,
     puf_donor: pd.DataFrame | None,
     acs_rent_donor: pd.DataFrame | None,
+    acs_bedroom_donor: pd.DataFrame | None = None,
     primary_qrf_checkpoint_dir: Path,
     acs_transfer_checkpoint_dir: Path,
     checkpoint_identity: Mapping[str, object],
@@ -4903,6 +4996,13 @@ def build_stacked_pool(
         )
         resume_stage = resume.stage
         if resume_stage in {"transferred", "simulated"}:
+            for entry_id in ("us_pool_hours_worked", "us_pool_weights_audit"):
+                shadow_not_run(
+                    entry_id,
+                    f"resumed from the {resume_stage} checkpoint, which carries "
+                    "this gate's passing receipt",
+                )
+        if resume_stage in {"transferred", "simulated"}:
             _validate_stacked_post_puf_stage_receipt(
                 current,
                 receipts,
@@ -4947,6 +5047,11 @@ def build_stacked_pool(
         prepared = prepare_multispine_source_inputs_for_clone(
             current,
             acs_rent_donor=acs_rent_donor,
+            **(
+                {"acs_bedroom_donor": acs_bedroom_donor}
+                if acs_bedroom_donor is not None
+                else {}
+            ),
         )
         validate_stacked_spine_frame(
             prepared.frame,
@@ -5097,7 +5202,13 @@ def build_stacked_pool(
                 "Stacked late-producer DAG emitted no post-PUF transfer receipt."
             )
         fit_records.extend(late_stage.transfer_result.fit_records)
-        weights_audit = weights_audit_gate(fit_records)
+        weights_audit = shadow_gate(
+            "us_pool_weights_audit",
+            lambda: weights_audit_gate(fit_records),
+            lambda: EvidenceContext(
+                artifacts={"fit_weight_records": list(fit_records)}
+            ),
+        )
         if not weights_audit.passed:
             raise ValueError(
                 "Stacked imputation weights audit failed:\n  "
@@ -5248,15 +5359,34 @@ def build_stacked_pool(
             simulation_frame,
             boundary="stacked pool simulated evaluation resume",
         )
+        assert_no_model_simulated_take_up_columns(
+            current,
+            boundary="stacked pool simulated persistent resume",
+        )
+        assert_no_model_simulated_take_up_columns(
+            simulation_frame,
+            boundary="stacked pool simulated evaluation resume",
+        )
         assert_stacked_tail_cells_preserved(simulation_frame, tail_manifest)
 
-    completeness = stacked_completeness_gate(
-        simulation_frame,
-        tail_manifest=tail_manifest,
+    terminal_evidence = EvidenceContext(
+        frame=simulation_frame, artifacts={"tail_manifest": tail_manifest}
     )
-    battery = by_origin_battery(
-        simulation_frame,
-        tail_manifest=tail_manifest,
+    completeness = shadow_gate(
+        "us_pool_stacked_completeness",
+        lambda: stacked_completeness_gate(
+            simulation_frame,
+            tail_manifest=tail_manifest,
+        ),
+        terminal_evidence,
+    )
+    battery = shadow_gate(
+        "us_pool_by_origin_battery",
+        lambda: by_origin_battery(
+            simulation_frame,
+            tail_manifest=tail_manifest,
+        ),
+        terminal_evidence,
     )
     immigration = us_immigration_composition_gate(current, time_period=POOL_TIME_PERIOD)
     # Manifest conversion is itself the final canonical-authority check and
@@ -5729,6 +5859,10 @@ def _write_outputs(
         "publication_run_id": publication_run_id,
         "agreement_gate": _agreement_payload(result),
     }
+    assert_no_model_simulated_take_up_columns(
+        result.frame,
+        boundary="multispine pool publication",
+    )
     try:
         write_nullable_us_h5(
             result.frame,
@@ -5878,6 +6012,10 @@ def _write_stacked_outputs(
         "agreement_gate": gates,
         "worker_execution_authentication": worker_execution_authentication,
     }
+    assert_no_model_simulated_take_up_columns(
+        result.frame,
+        boundary="stacked pool publication",
+    )
     try:
         write_nullable_us_h5(
             result.frame,
@@ -6280,6 +6418,7 @@ def _main_legacy(args: argparse.Namespace) -> int:
     asec: Frame | None = None
     acs: Frame | None = None
     acs_rent_donor: pd.DataFrame | None = None
+    acs_bedroom_donor: pd.DataFrame | None = None
     puf_donor: pd.DataFrame | None = None
     source_native_inputs: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None
     if resume is None:
@@ -6288,10 +6427,14 @@ def _main_legacy(args: argparse.Namespace) -> int:
         asec = loaded.asec
         acs = loaded.acs
         acs_rent_donor = loaded.acs_rent_donor
+        acs_bedroom_donor = loaded.acs_bedroom_donor
         puf_donor = loaded.puf_donor
         source_native_inputs = {"acs": loaded.acs_native_inputs}
     elif resume.stage == "assembled":
         acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
+        acs_bedroom_donor = _load_acs_bedroom_donor(
+            args, acs_source_manifest=acs_source_manifest
+        )
         puf_donor, _puf_build = _load_puf_donor(args)
         _validate_resumed_puf_donor(
             puf_donor,
@@ -6303,6 +6446,7 @@ def _main_legacy(args: argparse.Namespace) -> int:
         acs,
         puf_donor=puf_donor,
         acs_rent_donor=acs_rent_donor,
+        acs_bedroom_donor=acs_bedroom_donor,
         primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
         acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
         checkpoint_identity=checkpoint_store.base_identity,
@@ -6674,6 +6818,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
         stack_receipt: Mapping[str, object] | None = None
         puf_donor: pd.DataFrame | None = None
         acs_rent_donor: pd.DataFrame | None = None
+        acs_bedroom_donor: pd.DataFrame | None = None
         geography_assignment_receipt: Mapping[str, object] | None = None
         if checkpoint_identity is not None:
             checkpoint_store = _PoolStageCheckpointStore(
@@ -6704,8 +6849,17 @@ def _main_stacked(args: argparse.Namespace) -> int:
                     timestamp=started_ts,
                 )
                 _append_phase(state, "checkpoint_loaded")
+                for entry_id in ("us_pool_puma_ladder", "us_pool_block_location"):
+                    shadow_not_run(
+                        entry_id,
+                        f"resumed from the {resume.stage} checkpoint, which "
+                        "carries the geography assignment's receipt",
+                    )
                 if resume.stage == "assembled":
                     acs_rent_donor = load_acs_2022_rent_donor(args.acs_rent_h5)
+                    acs_bedroom_donor = _load_acs_bedroom_donor(
+                        args, acs_source_manifest=acs_source_manifest
+                    )
                     puf_donor, _puf_donor_build = _load_puf_donor(args)
                     _validate_resumed_puf_donor(
                         puf_donor,
@@ -6732,6 +6886,10 @@ def _main_stacked(args: argparse.Namespace) -> int:
                 sample_seed=args.sample_seed,
             )
             if geography_contract is None:
+                shadow_not_run(
+                    "us_pool_block_location",
+                    "the legacy location rule draws no block",
+                )
                 puma_ladder = load_us_puma_ladder(args.puma_ladder)
                 (
                     stack_frame,
@@ -6770,6 +6928,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
             stack_receipt = stack.receipt
             puf_donor = loaded.puf_donor
             acs_rent_donor = loaded.acs_rent_donor
+            acs_bedroom_donor = loaded.acs_bedroom_donor
             checkpoint_identity = _stacked_checkpoint_base_identity(
                 verified_inputs,
                 stack_receipt=stack_receipt,
@@ -6814,6 +6973,7 @@ def _main_stacked(args: argparse.Namespace) -> int:
             release_id=state.build_id,
             puf_donor=puf_donor,
             acs_rent_donor=acs_rent_donor,
+            acs_bedroom_donor=acs_bedroom_donor,
             primary_qrf_checkpoint_dir=outputs.primary_qrf_checkpoint_dir,
             acs_transfer_checkpoint_dir=outputs.acs_transfer_checkpoint_dir,
             checkpoint_identity=checkpoint_store.base_identity,
@@ -6938,7 +7098,55 @@ def main(argv: list[str] | None = None) -> int:
                 "--legacy-two-spine."
             )
         return _main_legacy(args)
-    return _main_stacked(args)
+    with _armed_pool_gate_shadow(args):
+        return _main_stacked(args)
+
+
+#: This tool's scope of us/gates.json, evaluated in shadow beside the stacked
+#: path's gates (microcosm#1585 item 11, PR 2 of 4). The legacy two-spine path
+#: runs without it.
+US_POOL_GATE_SCOPE = "us_pool"
+
+
+def _pool_gate_shadow_directory(args: argparse.Namespace) -> Path:
+    """``<out dir>/<pool stem>.gate_battery_shadow``, beside the pool's files."""
+
+    out = Path(args.out).resolve()
+    return out.parent / f"{out.stem}.{GATE_BATTERY_SHADOW_DIRECTORY}"
+
+
+def _pool_gate_shadow(args: argparse.Namespace) -> GateBatteryShadow:
+    report_path, comparison_path = shadow_file_paths(
+        _pool_gate_shadow_directory(args), US_POOL_GATE_SCOPE
+    )
+    return GateBatteryShadow(
+        us_scoped_gate_manifest(US_POOL_GATE_SCOPE),
+        scope=US_POOL_GATE_SCOPE,
+        release_id=f"us-multispine-pool:{Path(args.out).name}",
+        report_path=report_path,
+        comparison_path=comparison_path,
+        registry=us_gate_registry(US_POOL_GATE_SCOPE, tool=globals()),
+    )
+
+
+@contextmanager
+def _armed_pool_gate_shadow(
+    args: argparse.Namespace,
+) -> Iterator[GateBatteryShadow | None]:
+    """Arm the stacked path's shadow; finish it when the build returns.
+
+    It finishes after every file today's build writes, its Logbook row
+    included, and records a verdict difference without failing the run or
+    changing them. With the switch off (the test suite) the build runs
+    without one.
+    """
+
+    if not tool_gate_shadows_enabled():
+        yield None
+        return
+    shadow = _pool_gate_shadow(args)
+    with shadow, active_gate_shadow(shadow):
+        yield shadow
 
 
 if __name__ == "__main__":

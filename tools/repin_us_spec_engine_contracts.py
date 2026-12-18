@@ -25,6 +25,7 @@ import json
 import re
 import sys
 import tokenize
+from importlib.util import module_from_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -338,6 +339,7 @@ def _semantic_test_pins(spec, observed_hashes: dict, rendered: dict) -> None:
     from microcosm.build.spec_engine.canonical import sha256_json
     from microcosm.build.spec_engine.legacy_adapter import compile_to_legacy_payload
     from microcosm.build.spec_engine.loader import load_bundle
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
     from test_support.microcosm_build.spec_engine_loader import (
         SELECTION_KERNEL_IDS,
         _rich_minimal,
@@ -385,6 +387,9 @@ def _semantic_test_pins(spec, observed_hashes: dict, rendered: dict) -> None:
         receipts["late_schedule"],
     )
     assertion_files = {
+        "engine_free/shared/test_spec_engine_seeds.py": {
+            "LEGACY_V1_PROTOCOL.implementation_sha256": LEGACY_V1_PROTOCOL.implementation_sha256,
+        },
         "engine_free/shared/test_spec_engine_legacy_adapter.py": {
             "legacy_payload['stacked_authority_receipt']['sha256']": receipts[
                 "authority"
@@ -459,6 +464,51 @@ def _legacy_pins(*, check: bool) -> None:
     _save(path, source, check=check)
 
 
+def _inventory_pins(spec, inventory_coverage) -> tuple[str, dict, dict]:
+    """Return the new source, observed hashes and coverage under those pins."""
+    report = inventory_coverage.build_inventory_coverage(spec)
+    observed_hashes = {}
+    # Match each named pin through its exact expected receipt field. Pins may
+    # appear in multiple receipts; all independently observed values must agree.
+    for key, old in inventory_coverage.EXPECTED_HASHES.items():
+        observed = set()
+        for item in report["items"].values():
+            expected = item["expected"]
+            if not isinstance(expected, dict):
+                continue
+            for field, value in expected.items():
+                if value == old:
+                    actual_field = (
+                        "families_sha256"
+                        if field == "sha256" and "families_sha256" in item["observed"]
+                        else field
+                    )
+                    actual = item["observed"].get(actual_field)
+                    if isinstance(actual, str):
+                        observed.add(actual)
+        if len(observed) != 1:
+            raise ValueError(f"{key}: no unambiguous observed digest: {observed}")
+        observed_hashes[key] = observed.pop()
+    source = _replace_dictionary(
+        INVENTORY.read_text(), "EXPECTED_HASHES", observed_hashes
+    )
+    source = _replace_dictionary(source, "EXPECTED_INVENTORY_COUNTS", report["counts"])
+    old_tail = inventory_coverage.EXPECTED_INVENTORY_COUNTS["tail_control_fields"]
+    new_tail = report["counts"]["tail_control_fields"]
+    source = _replace_literals(source, {old_tail: new_tail})
+
+    if observed_hashes != inventory_coverage.EXPECTED_HASHES or old_tail != new_tail:
+        # The first report checked the old hashes and literal tail count.
+        # Run the same clauses on the candidate bytes without writing them
+        # or changing the imported module, including under --check.
+        candidate = module_from_spec(inventory_coverage.__spec__)
+        exec(
+            compile(source, str(INVENTORY), "exec", dont_inherit=True), vars(candidate)
+        )
+        report = candidate.build_inventory_coverage(spec)
+    return source, observed_hashes, report
+
+
 def _compiler_pins(*, check: bool) -> None:
     # Imports follow the legacy-only bootstrap so stale generation-0 pins cannot
     # prevent the bootstrap itself from reading and hashing its local resource.
@@ -510,37 +560,9 @@ def _compiler_pins(*, check: bool) -> None:
     )
     rendered[coverage_tool] = source
 
-    report = inventory_coverage.build_inventory_coverage(spec)
-    observed_hashes = {}
-    # Match each named pin through its exact expected receipt field. Pins may
-    # appear in multiple receipts; all independently observed values must agree.
-    for key, old in inventory_coverage.EXPECTED_HASHES.items():
-        observed = set()
-        for item in report["items"].values():
-            expected = item["expected"]
-            if not isinstance(expected, dict):
-                continue
-            for field, value in expected.items():
-                if value == old:
-                    actual_field = (
-                        "families_sha256"
-                        if field == "sha256" and "families_sha256" in item["observed"]
-                        else field
-                    )
-                    actual = item["observed"].get(actual_field)
-                    if isinstance(actual, str):
-                        observed.add(actual)
-        if len(observed) != 1:
-            raise ValueError(f"{key}: no unambiguous observed digest: {observed}")
-        observed_hashes[key] = observed.pop()
-    source = _replace_dictionary(
-        INVENTORY.read_text(), "EXPECTED_HASHES", observed_hashes
+    rendered[INVENTORY], observed_hashes, report = _inventory_pins(
+        spec, inventory_coverage
     )
-    source = _replace_dictionary(source, "EXPECTED_INVENTORY_COUNTS", report["counts"])
-    old_tail = inventory_coverage.EXPECTED_INVENTORY_COUNTS["tail_control_fields"]
-    new_tail = report["counts"]["tail_control_fields"]
-    source = _replace_literals(source, {old_tail: new_tail})
-    rendered[INVENTORY] = source
 
     # Tests deliberately pin literal counts, so derive their corresponding
     # expectations from the same validated ledger rather than weakening them.

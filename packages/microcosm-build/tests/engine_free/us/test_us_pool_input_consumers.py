@@ -22,9 +22,9 @@ from microcosm.frame.schema import VariableMetadata
 class NonEngineConsumerClass(StrEnum):
     """Reviewed substantive consumers outside PolicyEngine-US."""
 
-    POPULACE_REGISTER = "populace_register"
-    POPULACE_GATE = "populace_gate"
-    POPULACE_DERIVATION = "populace_derivation"
+    MICROCOSM_REGISTER = "microcosm_register"
+    MICROCOSM_GATE = "microcosm_gate"
+    MICROCOSM_DERIVATION = "microcosm_derivation"
     CLIENT_SURFACE = "client_surface"
 
 
@@ -36,7 +36,7 @@ class _ReviewedNonEngineConsumer(TypedDict):
 
 NON_ENGINE_CONSUMER_ALLOWLIST: dict[str, _ReviewedNonEngineConsumer] = {
     "previous_year_income_available": {
-        "consumer_class": NonEngineConsumerClass.POPULACE_GATE,
+        "consumer_class": NonEngineConsumerClass.MICROCOSM_GATE,
         "consumer": (
             "microcosm.build.us_runtime.prior_year_income."
             "us_prior_year_income_signal_gate"
@@ -47,7 +47,7 @@ NON_ENGINE_CONSUMER_ALLOWLIST: dict[str, _ReviewedNonEngineConsumer] = {
         ),
     },
     "qualified_bdc_income": {
-        "consumer_class": NonEngineConsumerClass.POPULACE_GATE,
+        "consumer_class": NonEngineConsumerClass.MICROCOSM_GATE,
         "consumer": ("microcosm.build.us_runtime.qbi_inputs.us_qbi_inputs_signal_gate"),
         "justification": (
             "Consumed by QBI reconciliation and the qualified-BDC exposure invariant."
@@ -214,7 +214,7 @@ def _mutable_allowlist() -> dict[str, dict[str, object]]:
 
 def _review_fixture() -> dict[str, object]:
     return {
-        "consumer_class": NonEngineConsumerClass.POPULACE_GATE,
+        "consumer_class": NonEngineConsumerClass.MICROCOSM_GATE,
         "consumer": "tests.reviewed_consumer",
         "justification": "Mutation-authentication fixture.",
     }
@@ -497,9 +497,14 @@ def test_guard_rejects_redundant_allowlist_entry() -> None:
             "entity_call",
         ),
         (
-            "first_home_mortgage_interest",
+            "home_mortgage_interest",
             "home_mortgage_interest_tax_unit",
-            "add",
+            "adds",
+        ),
+        (
+            "second_residence_mortgage_interest",
+            "home_mortgage_interest_tax_unit",
+            "adds",
         ),
         (
             "first_home_mortgage_origination_year",
@@ -512,11 +517,6 @@ def test_guard_rejects_redundant_allowlist_entry() -> None:
             "entity_call",
         ),
         (
-            "second_home_mortgage_interest",
-            "home_mortgage_interest_tax_unit",
-            "add",
-        ),
-        (
             "second_home_mortgage_origination_year",
             "deductible_mortgage_interest_tax_unit",
             "entity_call",
@@ -524,10 +524,10 @@ def test_guard_rejects_redundant_allowlist_entry() -> None:
     ),
     ids=(
         "first_home_mortgage_balance",
-        "first_home_mortgage_interest",
+        "home_mortgage_interest",
+        "second_residence_mortgage_interest",
         "first_home_mortgage_origination_year",
         "second_home_mortgage_balance",
-        "second_home_mortgage_interest",
         "second_home_mortgage_origination_year",
     ),
 )
@@ -554,12 +554,12 @@ def test_colocated_mortgage_consumer_is_discoverable(
             "il_pi_has_developmental_delay.py",
         ),
         (
-            "taxable_pension_income",
-            "ok_pension_subtraction",
-            "ok_pension_subtraction.py",
+            "is_tax_unit_head_or_spouse",
+            "mn_renters_credit_household_income",
+            "mn_renters_credit_household_income.py",
         ),
     ),
-    ids=("is_disabled", "taxable_pension_income"),
+    ids=("is_disabled", "is_tax_unit_head_or_spouse"),
 )
 def test_group_member_consumer_is_discoverable(
     variable: str,
@@ -595,21 +595,30 @@ def test_strike_benefits_market_income_consumer_is_discoverable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("variable", "consumer", "filename"),
+    ("variable", "consumer", "filename", "kind"),
     (
         (
             "has_champva_health_coverage_at_interview",
             "qualifying_non_marketplace_health_coverage_type_count_at_interview",
             "qualifying_non_marketplace_health_coverage_type_count_at_interview.py",
+            "parameter_adds",
+        ),
+        (
+            "taxable_pension_income",
+            "ok_pension_subtraction",
+            "ok_pension_subtraction.py",
+            "parameter_add",
         ),
         (
             "domestic_production_ald",
             "above_the_line_deductions",
             "above_the_line_deductions.py",
+            "parameter_helper_call",
         ),
     ),
     ids=(
         "has_champva_health_coverage_at_interview",
+        "taxable_pension_income",
         "domestic_production_ald",
     ),
 )
@@ -617,12 +626,13 @@ def test_parameter_consumer_is_discoverable(
     variable: str,
     consumer: str,
     filename: str,
+    kind: str,
 ) -> None:
     assert any(
         receipt.consumer == consumer
         and receipt.path.endswith(f"/{filename}")
         and receipt.line > 0
-        and receipt.kind == "parameter_adds"
+        and receipt.kind == kind
         for receipt in _ENGINE_INDEX.consumer_receipts(variable)
     )
 

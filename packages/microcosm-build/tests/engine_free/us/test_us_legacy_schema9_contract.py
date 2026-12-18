@@ -1,19 +1,9 @@
 """Attested schema-9 pools keep #767's immigration contracts at schema 16.
 
-Authenticated legacy scoring compares a historical pool's sealed late-producer
-schedule, authority and execution rows against reconstructions. Main derives
-those reconstructions from today's registry and relabels them at schema 16.
-Microcosm #767 changed the inputs of two producers: the immigration source
-stage and its transfer group. A schema-9 pool's execution rows carry those two
-producers' schema-16 input surfaces (57 and 93 inputs), which today's
-contracts (56 and 100) refuse. So the legacy path takes those two inventories,
-and the schema-16 execution receipt contract, from the frozen schema-16
-schedule, and checks each rebuilt contract against the digest the schema-16
-registry derived. It otherwise follows today's registry exactly as main does.
-
-Main's own drift since schema 16 is out of scope here: microcosm #1239 and
-#1258 changed the primary-PUF and PUF-itemization contracts, so the legacy
-schedule no longer hashes to the sealed one.
+Authenticated scoring reconstructs the historical pension, tenure and entry
+clock surfaces. The immigration source and transfer inventories and execution
+receipt contract come from the frozen schedule. Both immigration contracts
+must match the digests derived by the schema-16 registry.
 """
 
 from __future__ import annotations
@@ -121,7 +111,7 @@ def test_legacy_receipt_payload_hash_is_a_real_content_hash() -> None:
     )
 
 
-def test_legacy_receipt_differs_from_live_only_in_767s_surface() -> None:
+def test_legacy_receipt_restores_schema16_inventories_and_groups() -> None:
     legacy = dict(registry.legacy_us_late_producer_schedule_receipt())
     live = json.loads(json.dumps(dict(registry.us_late_producer_schedule_receipt())))
     assert set(legacy) == set(live)
@@ -133,6 +123,9 @@ def test_legacy_receipt_differs_from_live_only_in_767s_surface() -> None:
         "payload_sha256",
         "source_input_inventories",
         "transfer_input_inventories",
+        "primary_puf_input_inventory",
+        "transfer_groups",
+        "transfer_target_count",
         "edges",
         "waves",
     }
@@ -143,18 +136,31 @@ def test_legacy_receipt_differs_from_live_only_in_767s_surface() -> None:
         "payload_sha256",
         "source_input_inventories",
         "transfer_input_inventories",
+        "primary_puf_input_inventory",
+        "transfer_groups",
+        "transfer_target_count",
     } <= changed
     assert legacy["order"] == live["order"]
-    for key, operator in (
-        ("source_input_inventories", "with_us_immigration_inputs"),
-        ("transfer_input_inventories", IMMIGRATION_TRANSFER),
+    assert legacy["transfer_target_count"] + 1 == live["transfer_target_count"]
+    for key, expected in (
+        (
+            "source_input_inventories",
+            {
+                "with_us_immigration_inputs",
+                "impute_us_housing_assistance_to_puf_support",
+            },
+        ),
+        (
+            "transfer_input_inventories",
+            {group.name for group in registry.CANONICAL_US_LATE_TRANSFER_GROUPS},
+        ),
     ):
         differing = {
             row["operator"]
             for row in live[key]
             if row != _row(legacy[key], row["operator"])
         }
-        assert differing == {operator}
+        assert differing == expected
 
 
 def test_legacy_immigration_inventories_are_the_frozen_rows() -> None:
@@ -180,18 +186,28 @@ def test_legacy_immigration_inventories_are_the_frozen_rows() -> None:
     assert "raw_person:A_LFSR" in _labels(live)
 
 
-def test_legacy_contracts_differ_from_live_exactly_at_767s_two_producers() -> None:
+def test_legacy_contracts_restore_schema16_immigration_pension_and_tenure() -> None:
     legacy = registry.legacy_us_late_producer_contracts().registry
     live = registry.CANONICAL_US_LATE_PRODUCER_REGISTRY
     assert set(legacy) == set(live)
     changed = {name for name in live if legacy[name] != live[name]}
-    assert changed == {IMMIGRATION_SOURCE, IMMIGRATION_TRANSFER}
+    assert changed == {
+        registry.US_LATE_PRIMARY_PUF_STAGE,
+        "source:impute_us_housing_assistance_to_puf_support",
+        IMMIGRATION_SOURCE,
+        *(group.name for group in registry.CANONICAL_US_LATE_TRANSFER_GROUPS),
+    }
     assert len(legacy[IMMIGRATION_SOURCE].inputs) == 57
     assert len(live[IMMIGRATION_SOURCE].inputs) == 56
     assert len(legacy[IMMIGRATION_TRANSFER].inputs) == 93
-    assert len(live[IMMIGRATION_TRANSFER].inputs) == 100
+    # Seven evidence requirements, plus clock and public pension inputs.
+    assert len(live[IMMIGRATION_TRANSFER].inputs) == 93 + 7 + 1 + 1
     for name in (IMMIGRATION_SOURCE, IMMIGRATION_TRANSFER):
-        assert legacy[name].outputs == live[name].outputs
+        assert legacy[name].outputs == tuple(
+            output
+            for output in live[name].outputs
+            if output.column != "years_since_us_entry"
+        )
         assert legacy[name].kind == live[name].kind
 
 

@@ -47,7 +47,11 @@ from microcosm.build.us_runtime.support_provenance import (
     support_gate_source_channel_series,
     support_role_series,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -82,6 +86,7 @@ __all__ = [
     "fill_asec_2022_weeks_unemployed_source",
     "impute_us_weeks_unemployed_to_puf_support_from_manifest",
     "load_asec_2023_weeks_unemployed_source",
+    "postprocess_us_weeks_unemployed_predictions",
     "us_weeks_unemployed_signal_gate",
     "us_weeks_unemployed_stage_spec",
     "us_weeks_unemployed_summary",
@@ -677,6 +682,7 @@ def load_asec_2023_weeks_unemployed_source(
     return result
 
 
+@fragmentation_warnings_silenced()
 def fill_asec_2022_weeks_unemployed_source(
     person: pd.DataFrame,
     source: pd.DataFrame,
@@ -698,7 +704,7 @@ def fill_asec_2022_weeks_unemployed_source(
         raise ValueError(
             f"ASEC weeks-unemployed sidecar missing column(s): {missing_source}."
         )
-    result = person.copy(deep=True)
+    result = copy_for_pandas_writes(person)
     year = pd.to_numeric(result["source_year"], errors="coerce").to_numpy(
         dtype=np.float64
     )
@@ -828,7 +834,7 @@ def derive_us_weeks_unemployed_from_manifest(
         raise SourceRuntimeError(
             f"US weeks-unemployed derivation requires source column {_SOURCE!r}."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = _direct_weeks(frame[_SOURCE], label="ASEC LKWEEKS")
     return result
 
@@ -855,7 +861,7 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
             "reviewed QRF contract."
         )
     if not has_support_role_metadata(frame, entity="person"):
-        return frame.copy(deep=True)
+        return copy_for_pandas_writes(frame)
 
     roles = support_role_series(frame, entity="person")
     asec_mask = roles.eq(_ASEC_CHANNEL)
@@ -966,11 +972,15 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
         raise SourceRuntimeError(
             "US weeks-unemployed QRF produced nonfinite predictions."
         )
-    lower, upper = operation.parameters["clip"]
-    predicted = np.rint(np.clip(predicted, float(lower), float(upper)))
-    if _OPTIONAL_UC_PREDICTOR in predictors:
-        uc = test[_OPTIONAL_UC_PREDICTOR].to_numpy(dtype=np.float64)
-        predicted = np.where(uc > 0.0, predicted, 0.0)
+    predicted = postprocess_us_weeks_unemployed_predictions(
+        predicted,
+        unemployment_compensation=(
+            test[_OPTIONAL_UC_PREDICTOR].to_numpy(dtype=np.float64)
+            if _OPTIONAL_UC_PREDICTOR in predictors
+            else None
+        ),
+        clip=tuple(operation.parameters["clip"]),
+    )
     if not (
         np.isfinite(predicted).all()
         and (predicted == np.floor(predicted)).all()
@@ -981,9 +991,37 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
             "US weeks-unemployed postprocessed predictions left the integer "
             "0--52 domain."
         )
-    result = frame.copy(deep=True)
+    result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = pd.to_numeric(result[_OUTPUT], errors="coerce").astype("float64")
     result.loc[puf_mask, _OUTPUT] = predicted
+    return result
+
+
+def postprocess_us_weeks_unemployed_predictions(
+    predicted: np.ndarray,
+    *,
+    unemployment_compensation: np.ndarray | None,
+    clip: tuple[float, float] | None = None,
+) -> np.ndarray:
+    """The archived post-processing of QRF weeks: clip, round, zero rule.
+
+    Predictions are clipped to ``clip`` (by default the reviewed contract's
+    0--52) and rounded to the nearest integer;
+    with ``unemployment_compensation`` given, weeks are 0 wherever it is not
+    positive (the archived zero rule). One rule for every spine: the PUF
+    support half calls it, and the ACS local lane on its ACS rows
+    (microcosm#1720).
+    """
+
+    lower, upper = (
+        clip if clip is not None else WEEKS_UNEMPLOYED_PUF_IMPUTATION_PARAMETERS["clip"]
+    )
+    result = np.rint(
+        np.clip(np.asarray(predicted, dtype=np.float64), float(lower), float(upper))
+    )
+    if unemployment_compensation is not None:
+        uc = np.asarray(unemployment_compensation, dtype=np.float64)
+        result = np.where(uc > 0.0, result, 0.0)
     return result
 
 
@@ -1121,18 +1159,10 @@ def _person_weeks_unemployed_predictors(frame: Frame) -> pd.DataFrame:
 
 
 def _replace_person_table(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"] = person
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(person=person)
 
 
+@fragmentation_warnings_silenced()
 def with_us_weeks_unemployed(
     frame: Frame,
     *,
@@ -1145,7 +1175,7 @@ def with_us_weeks_unemployed(
     if frame.schema != US_SCHEMA:
         raise ValueError("US weeks unemployed requires the US schema.")
     person = frame.table("person")
-    stage_person = person.copy(deep=True)
+    stage_person = copy_for_pandas_writes(person)
     has_2022 = False
     if "source_year" in stage_person:
         source_year = pd.to_numeric(stage_person["source_year"], errors="coerce")
@@ -1303,9 +1333,7 @@ def us_weeks_unemployed_summary(frame: Frame) -> dict[str, object]:
         "weighted_weeks": float(np.dot(weights, np.nan_to_num(values))),
         "source_missing": source_missing,
         "source_rows": int(np.count_nonzero(source_rows)),
-        "source_reconciliation_rows": int(
-            np.count_nonzero(source_reconciliation_rows)
-        ),
+        "source_reconciliation_rows": int(np.count_nonzero(source_reconciliation_rows)),
         "source_invalid": source_invalid,
         "source_mismatch_count": source_mismatch,
         "uc_constraint_rows": int(np.count_nonzero(uc_constraint_rows)),

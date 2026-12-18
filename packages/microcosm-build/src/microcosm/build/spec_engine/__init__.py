@@ -86,6 +86,8 @@ from .resolver import (
 )
 from .schemas import SchemaRegistry, load_schema_registry
 from .seeds import (
+    F0_SEED_PROTOCOLS,
+    LEGACY_V1_1_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     DrawSiteProtocol,
     KernelAttestation,
@@ -112,10 +114,12 @@ __all__ = [
     "ENGINE_ABI_LOCK_FILENAME",
     "F0_KERNEL_IDS",
     "F0_KERNEL_REGISTRY",
+    "F0_SEED_PROTOCOLS",
     "GrammarReceipt",
     "GENERATED_LOCK_FILENAMES",
     "KernelRegistry",
     "KernelAttestation",
+    "LEGACY_V1_1_PROTOCOL",
     "LEGACY_V1_PROTOCOL",
     "LegacyFieldDiff",
     "LegacyPayloadMismatchError",

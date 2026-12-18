@@ -572,6 +572,9 @@ def test_legacy_selection_path_changed_mutant_frozen_surface_params_and_keys(
         # Keep an actual active scalar row from the packaged country verbatim;
         # supply only its synthetic matching fact, never a production feed.
         spec = compose.load_transport_spec(country)
+        # The legacy path predates reference_selection.json, so drop Belgium's.
+        del spec["resources"]["reference_selection"]
+        del spec["resource_hashes"]["reference_selection"]
         document = deepcopy(compose.transport_resource(spec, "target_references"))
         document = {
             key: value
@@ -840,6 +843,7 @@ def test_calibration_inputs_refuse_non_mapping_entity_domains(with_tables):
 def test_v2_assignment_node_validates_its_own_receipt_contract(change):
     spec, assignment = _v2_spec()
     contract = deepcopy(spec["resources"]["receipt_contract"]["receipts"])
+    contract["seed_column"] = "alternate_seed"
     if change == "drop_assignment_knob":
         del contract["assignment_knob"]
     elif change == "unknown_field":
@@ -854,7 +858,11 @@ def test_v2_assignment_node_validates_its_own_receipt_contract(change):
         # string parameter need not be; the kernel refuses it at run time.
         assignment["params"]["receipt_contract"] = '["receives_benefit"]'
     if change in ("valid_contract", "literal_not_an_object"):
-        compose._node(spec, assignment, CONFIG, {}, profile_selection={})
+        node = compose._node(spec, assignment, CONFIG, {}, profile_selection={})
+        expected = (
+            ["receives_benefit"] if change == "literal_not_an_object" else contract
+        )
+        assert json.loads(node.params["receipt_contract"]) == expected
         return
     with pytest.raises(
         ValueError,
@@ -957,4 +965,17 @@ def test_v2_activation_refuses_cyclic_exclusion_groups():
         ["receives_second", "receives_benefit"],
     ]
     with pytest.raises(ValueError, match="cyclic order"):
+        compose.validate_transport_activation(spec)
+
+
+def test_v2_preflight_accepts_only_the_declared_mass_rule():
+    spec, _ = _v2_spec()
+    receipts = spec["resources"]["receipt_contract"]["receipts"]
+    receipts["target_exceeds_eligible_mass"] = "assign_all_eligible"
+    compose.validate_transport_activation(spec)
+    receipts["target_exceeds_eligible_mass"] = "refuse"
+    with pytest.raises(
+        ValueError,
+        match="target_exceeds_eligible_mass must be declared as assign_all_eligible",
+    ):
         compose.validate_transport_activation(spec)

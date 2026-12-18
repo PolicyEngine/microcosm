@@ -15,7 +15,7 @@ Example (read-only against the artifacts)::
     uv run python tools/preflight_us_release_gates.py \
         --base-h5 out/base-m/base_populace_us_2024_puf_support.h5 \
         --selection-source-manifest inputs/buildm_keogh_swap_selection_source.json \
-        --export-input-mass-reference-h5 forensics/populace_us_2024.h5
+        --export-input-mass-reference-record runs/<run>/reference/input_mass_reference.json
 
 A release built on a fresh base with no selection source (a new lineage,
 ``docs/us-release-build-rule.md`` section 3) has no frozen selection to carry
@@ -362,12 +362,15 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         ),
     )
     parser.add_argument(
-        "--export-input-mass-reference-h5",
+        "--export-input-mass-reference-record",
         type=Path,
         default=None,
         help=(
-            "Reference H5 for the export-mass parity band (read-only). Omit to "
-            "skip the parity-risk check."
+            "The input-mass reference record of the national line's current "
+            "build (tools/resolve_us_reference.py writes it; route A resolves "
+            "it at --resolve). The parity-risk check runs the release's export "
+            "check on the pool against it, at the values us/gates.json pins "
+            "(microcosm#2088). Omit to skip the parity-risk check."
         ),
     )
     parser.add_argument(
@@ -402,25 +405,6 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         "--target-period",
         default=2024,
         help="Build period the fiscal targets are compiled for (default 2024).",
-    )
-    parser.add_argument(
-        "--relative-tolerance",
-        type=float,
-        default=0.5,
-        help=(
-            "Export-mass parity band half-width (matches the release tool's "
-            "--input-mass-relative-tolerance; default 0.5)."
-        ),
-    )
-    parser.add_argument(
-        "--minimum-reference-total",
-        type=float,
-        default=1e9,
-        help=(
-            "Reference-mass floor below which parity is not checked (matches "
-            "the release tool's --input-mass-minimum-reference-total; default "
-            "1e9)."
-        ),
     )
     parser.add_argument(
         "--max-reported-spm-units",
@@ -482,15 +466,13 @@ def main(argv: list[str] | None = None) -> int:
         base_h5=args.base_h5,
         selection_source_manifest=args.selection_source_manifest,
         new_lineage=args.new_lineage,
-        export_input_mass_reference_h5=args.export_input_mass_reference_h5,
+        export_input_mass_reference_record=args.export_input_mass_reference_record,
         ledger_facts=args.ledger_facts,
         ledger_facts_sha256=args.ledger_facts_sha256,
         congressional_district_vintage_crosswalk=(
             args.congressional_district_vintage_crosswalk
         ),
         target_period=target_period,
-        relative_tolerance=args.relative_tolerance,
-        minimum_reference_total=args.minimum_reference_total,
         allow_gate_failed_base_pool=args.allow_gate_failed_base_pool,
         **(
             {}

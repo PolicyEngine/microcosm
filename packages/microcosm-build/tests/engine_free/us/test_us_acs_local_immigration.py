@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -45,6 +46,15 @@ from microcosm.build.us_runtime.immigration import (
     us_immigration_controls,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.fragmented_tables import (
+    fragmentation_warning_messages,
+    with_fragmented_table,
+)
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_receipts,
+)
 
 YEARS = YEARS_SINCE_US_ENTRY_COLUMN
 TAG = spine_column("person")
@@ -1193,13 +1203,12 @@ def test_entry_clock_is_an_arrival_proxy_with_a_lag_sensitivity() -> None:
     for text in (
         "neither the ACS nor the ASEC donor records the date qualified status",
         "the clock runs from arrival",
-        "the policyengine-us 2.2.1 tests that read the clock",
-        "Medicaid (CHIP follows it) and Washington TANF read it against a "
-        "five-year bar",
+        "the policyengine-us 2.145.3 tests that read the clock",
+        "SNAP's qualified-alien waiting period, the federal Medicaid and CHIP "
+        "immigration-status tests",
+        "read it against a bar, five years for SNAP and Medicaid",
         "Washington RCA reads it as a window that closes",
         "wrongly exclude a recently qualified person from RCA",
-        "federal SNAP status test reads the status, not this clock",
-        "any SNAP effect is indirect",
         "microcosm#1093",
     ):
         assert text in clock["caveat"]
@@ -1551,8 +1560,10 @@ def test_gate_fails_on_missing_cells_and_columns() -> None:
     missing = acs_local_immigration_signal_gate(
         _with_person(_filled(), person), time_period=PERIOD
     )
+    # The whole-file composition gate grades the stored clock too (#776).
     assert missing.failures == (
         f"{ASEC_PUF_DONOR_SPINE}: {YEARS} has 1 missing row(s).",
+        f"file: {YEARS}: 1 person(s) have no finite value.",
     )
 
 
@@ -1829,3 +1840,42 @@ def test_a_larger_stock_selects_a_superset_of_acs_rows(low, high, seed) -> None:
         before = small.table("person")["immigration_status_str"].eq(draw.status)
         after = large.table("person")["immigration_status_str"].eq(draw.status)
         assert not (acs & before.to_numpy() & ~after.to_numpy()).any()
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's result, measured before the
+#: stage stopped copying every table.
+_IMMIGRATION_RESULT_SHA256 = (
+    "d7fdcfb5b204226abd6b84ad40d72f11fd35278061f9ed050200a1e20d152a27"  # HUB-REPIN
+)
+
+
+def _immigration_input_and_result() -> tuple[Frame, Frame]:
+    frame = with_receipts(_frame())
+    return frame, _filled(frame)
+
+
+def test_immigration_result_shares_the_inputs_unchanged_columns() -> None:
+    frame, result = _immigration_input_and_result()
+
+    assert frame_columns_in_other_memory(result, frame) == {}
+    assert result.mass_log == frame.mass_log
+    assert result.metadata == frame.metadata
+
+
+def test_immigration_result_contents_are_unchanged() -> None:
+    _, result = _immigration_input_and_result()
+
+    assert frame_contents_sha256(result) == _IMMIGRATION_RESULT_SHA256
+
+
+def test_immigration_on_a_fragmented_table_prints_no_warning() -> None:
+    frame = with_fragmented_table(_frame(), "person")
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        _filled(frame)
+
+    assert fragmentation_warning_messages(recorded) == []

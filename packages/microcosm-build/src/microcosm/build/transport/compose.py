@@ -11,8 +11,15 @@ explicit selection:
 - ``{"resource": name, "path": [...], "encoding": e}`` reads the value at
   ``path`` (a list of object keys) inside the named spec resource. ``e`` is
   ``"value"`` (the JSON value, lists as tuples), ``"json"`` (an object as
-  canonical JSON text) or ``"sha256"`` (the SHA-256 of the whole resource's
-  bytes, so the node's key moves with that one resource only).
+  canonical JSON text) or ``"sha256"`` (the SHA-256 of the whole resource, as
+  below, so the node's key moves with that one resource only). A ``"json"``
+  selection of a whole target-reference document (one that carries
+  ``target_references``) keeps only ``REFERENCE_DOCUMENT_KEYS``, the keys the
+  reference kernels read (docs/transport-graph-kernels.md); the resource file
+  keeps its other keys, and its ``"sha256"`` selection is unchanged: the
+  digest ``resource_hashes`` records for the resource (its canonical JSON's
+  digest when none is recorded), or the effective view's digest for the
+  reference and interval resources that ``reference_profiles`` resolves.
 - ``{"prepared": "engine_refs"}`` is the canonical JSON of the prepared
   binding-id -> engine reference map that preparation built.
 - ``{"prepared": "unit_entities"}`` is the canonical JSON of every declared
@@ -66,10 +73,13 @@ refuses a second money producer in any population lineage.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
@@ -91,7 +101,10 @@ from microcosm.build.money_normalization import (
     money_concept_columns,
     validate_money_normalization,
 )
-from microcosm.build.reference_profiles import resolve_reference_profiles
+from microcosm.build.reference_profiles import (
+    REFERENCE_DOCUMENT_KEYS,
+    resolve_reference_profiles,
+)
 from microcosm.calibrate.ordered_kernels import OUTPUT_TYPES
 from microcosm.frame.concepts import ProvenanceClass, concept_for_column
 from microcosm.frame.kernels import missing_relation_inputs
@@ -835,10 +848,55 @@ def _check_measurement_proofs(
                 raise ValueError(prefix + f"{refusal}.")
 
 
+# Views resolved during the current top-level transport operation, keyed by
+# the spec object's identity and the canonical selection. Each entry keeps its
+# spec so that identity cannot be reused while the entry exists. ``None``
+# outside an operation, where every read resolves afresh.
+_OPERATION_PROFILE_VIEWS: ContextVar[dict[tuple[int, bytes], tuple] | None] = (
+    ContextVar("operation_profile_views", default=None)
+)
+
+
+@contextmanager
+def shared_reference_profile_views() -> Iterator[None]:
+    """Resolve each (spec, selection) pair once until the outermost block ends.
+
+    Resolving reference profiles copies, adjusts and re-validates every
+    reference row, and one operation reads the same view many times (157
+    times in one activation check of a packaged country spec). Nothing in an
+    operation edits its spec, so a view resolved once stays correct until the
+    operation returns. A nested block reuses the outer block's views. A spec
+    edited between two operations, or an edited copy, resolves again.
+    """
+    if _OPERATION_PROFILE_VIEWS.get() is not None:
+        yield
+        return
+    token = _OPERATION_PROFILE_VIEWS.set({})
+    try:
+        yield
+    finally:
+        _OPERATION_PROFILE_VIEWS.reset(token)
+
+
+def with_shared_reference_profile_views(operation: Callable) -> Callable:
+    """Run ``operation`` inside :func:`shared_reference_profile_views`."""
+
+    @functools.wraps(operation)
+    def run_with_shared_views(*args, **kwargs):
+        with shared_reference_profile_views():
+            return operation(*args, **kwargs)
+
+    return run_with_shared_views
+
+
 def reference_profile_view(
     spec: Mapping[str, object], selection: Mapping | None = None
 ):
-    """Resolve the declared reference resource before activation or composition."""
+    """Resolve the declared reference resource before activation or composition.
+
+    Inside :func:`shared_reference_profile_views` each (spec, selection) pair
+    resolves once and later calls return the same view.
+    """
     if not _has_resource(spec, "reference_profiles"):
         return None
     declarations = _raw_transport_resource(spec, "reference_profiles")
@@ -851,6 +909,18 @@ def reference_profile_view(
         if selection is None
         else {name: value for name, value in selection.items() if name in dimensions}
     )
+    operation_views = _OPERATION_PROFILE_VIEWS.get()
+    view_key = None
+    if operation_views is not None:
+        try:
+            view_key = (id(spec), canonical_json(selected))
+        except (TypeError, ValueError):
+            # The resolver refuses a selection that is not JSON; let it.
+            view_key = None
+        if view_key is not None and view_key in operation_views:
+            stored_spec, stored_view = operation_views[view_key]
+            if stored_spec is spec:
+                return stored_view
     intervals = declarations.get("interval_resource")
     factor_context_resource = declarations.get("factor_context_resource")
     view = resolve_reference_profiles(
@@ -874,6 +944,8 @@ def reference_profile_view(
                 raise ValueError(
                     "Selected factor context is incompatible with the declared feed."
                 )
+    if view_key is not None:
+        operation_views[view_key] = (spec, view)
     return view
 
 
@@ -1561,6 +1633,7 @@ def _check_single_money_normalization(
                 )
 
 
+@with_shared_reference_profile_views
 def validate_transport_activation(spec: Mapping[str, object]) -> None:
     """Refuse enumerated activation gaps before registry/CREATE/source reads.
 
@@ -4138,7 +4211,9 @@ def _resource_param(
 
     Selected roots cannot be null; skeleton JSON roots must be objects.
     Entitlement JSON may also select lists. Value roots must not be objects.
-    Optional JSON fields remain unchanged.
+    Optional JSON fields remain unchanged, except that a whole-resource JSON
+    selection of a reference document keeps only ``REFERENCE_DOCUMENT_KEYS``;
+    a selection with a path keeps every field.
     """
 
     if set(value) - {"resource", "path", "encoding"} or "resource" not in value:
@@ -4174,6 +4249,25 @@ def _resource_param(
             raise ValueError(
                 f"Resource {name!r} path {list(path)!r} json selection must be an object."
             )
+        if (
+            not path
+            and isinstance(document, Mapping)
+            and "target_references" in document
+        ):
+            # The reference kernels refuse keys they do not read
+            # (target_kernels.parse_reference_document); the file keeps them.
+            # Every node that selects a whole reference document, whatever
+            # its kernel, receives this trimmed form. A node whose kernel
+            # needs another key of a raw reference file selects that key with
+            # a path; the view reference_profiles resolves has already dropped
+            # those keys. Activation's gap, exemption and holdout checks read
+            # only target_references, which the trim keeps; its profile
+            # resolution reads the raw file, as composition's does.
+            document = {
+                key: item
+                for key, item in document.items()
+                if key in REFERENCE_DOCUMENT_KEYS
+            }
         return canonical_json(document).decode("utf-8")
     if isinstance(document, Mapping):
         raise ValueError(
@@ -4582,6 +4676,7 @@ def skeleton_create_declaration(spec: Mapping[str, object]) -> CreateDeclaration
     )
 
 
+@with_shared_reference_profile_views
 def compose_transport_graph(
     spec: Mapping[str, object], config: TransportGraphConfig
 ) -> Graph:

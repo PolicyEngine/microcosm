@@ -10,6 +10,7 @@ import pytest
 
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     SeedProtocol,
     source_inventory_sha256,
@@ -21,10 +22,14 @@ from microcosm.build.us_runtime.acs_transfer import (
     _pattern_name,
     _pattern_seed,
 )
+from microcosm.build.us_runtime.medicaid_take_up import US_MEDICAID_TAKE_UP_VARIABLE
 from microcosm.build.us_runtime.multispine_pool import POOL_RANDOM_SEED
 from microcosm.build.us_runtime.puf_source_agi import (
     PUF_AGGREGATE_DISAGGREGATION_SEED,
 )
+from microcosm.build.us_runtime.snap_take_up import US_SNAP_TAKE_UP_OUTPUT_COLUMN
+from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_OUTPUT_COLUMNS
+from microcosm.build.us_runtime.take_up_contract import seeded_take_up_programs
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -45,19 +50,6 @@ EXPECTED_LEGACY_V1_SITES = {
     "housing_inputs_training_cap",
     "immigration_ead_students_assignment",
     "immigration_ead_workers_assignment",
-    "immigration_humanitarian_asylee_assignment",
-    "immigration_humanitarian_deportation_withheld_assignment",
-    "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
-    "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
-    "immigration_humanitarian_paroled_one_year_ukraine_assignment",
-    "immigration_humanitarian_paroled_one_year_venezuela_assignment",
-    "immigration_humanitarian_refugee_assignment",
-    "immigration_humanitarian_tps_el_salvador_assignment",
-    "immigration_humanitarian_tps_honduras_assignment",
-    "immigration_humanitarian_tps_nepal_assignment",
-    "immigration_humanitarian_tps_nicaragua_assignment",
-    "immigration_humanitarian_tps_other_designated_assignment",
-    "immigration_humanitarian_tps_venezuela_assignment",
     "legacy_congressional_district_assignment",
     "legacy_geography_ladder",
     "legacy_puma_ladder",
@@ -96,6 +88,23 @@ EXPECTED_LEGACY_V1_SITES = {
     "weeks_unemployed_training_cap",
     "wic_claim_assignment",
     "workers_compensation_training_cap",
+}
+
+EXPECTED_LEGACY_V1_1_ADDITIONS = {
+    "immigration_arrival_year_draw",
+    "immigration_humanitarian_asylee_assignment",
+    "immigration_humanitarian_deportation_withheld_assignment",
+    "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
+    "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
+    "immigration_humanitarian_paroled_one_year_ukraine_assignment",
+    "immigration_humanitarian_paroled_one_year_venezuela_assignment",
+    "immigration_humanitarian_refugee_assignment",
+    "immigration_humanitarian_tps_el_salvador_assignment",
+    "immigration_humanitarian_tps_honduras_assignment",
+    "immigration_humanitarian_tps_nepal_assignment",
+    "immigration_humanitarian_tps_nicaragua_assignment",
+    "immigration_humanitarian_tps_other_designated_assignment",
+    "immigration_humanitarian_tps_venezuela_assignment",
 }
 
 # Independent audit oracle: each ledger id must retain a current source home.
@@ -168,6 +177,7 @@ AUDITED_SOURCE_BY_SITE = {
             "immigration_humanitarian_tps_nicaragua_assignment",
             "immigration_humanitarian_tps_nepal_assignment",
             "immigration_humanitarian_tps_other_designated_assignment",
+            "immigration_arrival_year_draw",
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
@@ -281,10 +291,15 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
-    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES
-    assert set(AUDITED_SOURCE_BY_SITE) == {site.id for site in LEGACY_V1_PROTOCOL.sites}
+    assert set(AUDITED_SOURCE_BY_SITE) == (
+        EXPECTED_LEGACY_V1_SITES | EXPECTED_LEGACY_V1_1_ADDITIONS
+    )
+    assert set(AUDITED_SOURCE_BY_SITE) == {
+        site.id
+        for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL)
+        for site in protocol.sites
+    }
     root = _TEST_PATHS.repository
-    kernel_by_id = {kernel.id: kernel for kernel in LEGACY_V1_PROTOCOL.kernels}
     stochastic_anchors = (
         "default_rng",
         "SeedSequence",
@@ -294,6 +309,7 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         "manual_seed",
         "PCG64",
         "_stable_unit_draws",
+        "stable_identity_uniforms",
     )
     for site_id, relative in AUDITED_SOURCE_BY_SITE.items():
         source = (root / relative).read_text(encoding="utf-8")
@@ -301,8 +317,47 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         module = (
             relative.split("/src/", maxsplit=1)[1].removesuffix(".py").replace("/", ".")
         )
-        site = LEGACY_V1_PROTOCOL.site(site_id)
-        assert module in kernel_by_id[site.kernel].source_modules, site_id
+        protocol = (
+            LEGACY_V1_PROTOCOL
+            if site_id in EXPECTED_LEGACY_V1_SITES
+            else LEGACY_V1_1_PROTOCOL
+        )
+        kernel_by_id = {kernel.id: kernel for kernel in protocol.kernels}
+        site = protocol.site(site_id)
+        source_modules = kernel_by_id[site.kernel].source_modules
+        assert module in source_modules, site_id
+        if "stable_identity_uniforms" in source:
+            # The shared helper computes the site's draw, so the kernel
+            # attests its source too (microcosm#1585).
+            assert "microcosm.build.stochastic_assignment" in source_modules, site_id
+
+
+def test_immigration_status_keys_and_arrival_clock_are_independent() -> None:
+    status_sites = {
+        site.id
+        for site in LEGACY_V1_1_PROTOCOL.sites
+        if site.id.startswith(("immigration_humanitarian_", "immigration_ead_"))
+    }
+    assert len(status_sites) == 13 + 2
+    for site_id in status_sites:
+        assert LEGACY_V1_1_PROTOCOL.site(site_id).seed_material[2:] == (
+            "acs_2024_1yr:SERIALNO:SPORDER_if_explicit_acs_local_keys",
+            "source_year:source_household_id:source_person_id_if_complete",
+            "else_source_year:source_person_id_if_complete",
+            "else_person_id",
+        )
+    pair_key = ("source_year:source_person_id_if_present", "else_person_id")
+    clock = LEGACY_V1_1_PROTOCOL.site("immigration_arrival_year_draw")
+    assert clock.seed_material == (
+        "build_model_seed",
+        "literal_salt=immigration:arrival_year",
+        *pair_key,
+    )
+    for site_id in (
+        "immigration_ead_workers_assignment",
+        "immigration_ead_students_assignment",
+    ):
+        assert LEGACY_V1_PROTOCOL.site(site_id).seed_material[2:] == pair_key
 
 
 def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
@@ -349,6 +404,26 @@ def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
             "big",
         )
         assert actual == expected
+
+
+def test_take_up_ledger_salts_are_the_variables_the_draws_use() -> None:
+    """Each take-up site's salt is the variable its draw is salted with; the
+    TANF site recorded ``takes_up_tanf`` (microcosm#1585). The generic
+    seeder's sites come from the take-up contract, one per seeded program."""
+    sites = {
+        program.variable.removeprefix("takes_up_").removesuffix("_if_eligible")
+        + "_take_up_assignment": program.variable
+        for program in seeded_take_up_programs()
+    }
+    sites |= {
+        "medicaid_take_up_assignment": US_MEDICAID_TAKE_UP_VARIABLE,
+        "snap_state_take_up_assignment": US_SNAP_TAKE_UP_OUTPUT_COLUMN,
+        "ssi_take_up_assignment": US_SSI_TAKE_UP_OUTPUT_COLUMNS[0],
+    }
+    assert {"tanf_take_up_assignment", "eitc_take_up_assignment"} <= set(sites)
+    for site_id, variable in sites.items():
+        material = LEGACY_V1_PROTOCOL.site(site_id).seed_material
+        assert f"literal_salt={variable}" in material, (site_id, variable)
 
 
 def test_adult_tail_and_live_puf_orders_are_literal() -> None:
@@ -486,12 +561,39 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
+    from microcosm.build.spec_engine.seeds import F0_SEED_PROTOCOLS
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 66
+    assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_PROTOCOL.sites
+    } == EXPECTED_LEGACY_V1_1_ADDITIONS
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    # Any byte edit to a module the protocol attests moves this digest: last,
+    # microcosm#2040's gate probability in microcosm.fit.qrf and the SNAP
+    # state stage's supplied anchor, draw keys and rates for units outside
+    # the domain (microcosm#1712 part B).
+    assert (
+        LEGACY_V1_PROTOCOL.implementation_sha256
+        == '6a3447ea77cd17d7ebf64d9becee7dad223fdd9a035a5fabbfba25621b8a1c8f'  # HUB-REPIN
+    )
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )
