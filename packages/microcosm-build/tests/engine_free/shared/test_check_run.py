@@ -9,6 +9,7 @@ sets per entry through the evidence it passes.
 
 from __future__ import annotations
 
+import copy
 import json
 
 import pytest
@@ -757,6 +758,72 @@ def test_an_unreadable_step_file_is_noted(tmp_path) -> None:
     ) as run:
         (note,) = run.missing
     assert note.startswith("the first step's check results: cannot read")
+
+
+def _name_an_unknown_stage(part) -> None:
+    part["stages"][0]["stage"] = "base.other"
+
+
+def _hold_a_stage_twice(part) -> None:
+    again = {**copy.deepcopy(part["stages"][0]), "position": len(part["stages"])}
+    part["stages"].append(again)
+
+
+def _leave_an_entry_out(part) -> None:
+    part["stages"][0]["outcomes"].pop()
+
+
+def _swap_two_entries(part) -> None:
+    part["stages"][0]["outcomes"].reverse()
+
+
+def _name_another_part(part) -> None:
+    part["part"] = "national"
+
+
+def _say_it_finished(part) -> None:
+    part["finished"] = True
+
+
+def _name_another_check_file(part) -> None:
+    checks_file = part["checks_file"]
+    checks_file["path"] = checks_file["path"].replace("/us/", "/uk/")
+
+
+def _rename_a_check_in_the_second_stage(part) -> None:
+    part["stages"][1]["outcomes"][0]["check"] = "another_check"
+
+
+@pytest.mark.parametrize(
+    "alter",
+    [
+        _name_an_unknown_stage,
+        _hold_a_stage_twice,
+        _leave_an_entry_out,
+        _swap_two_entries,
+        _name_another_part,
+        _say_it_finished,
+        _name_another_check_file,
+        _rename_a_check_in_the_second_stage,
+    ],
+)
+def test_an_altered_step_file_adds_nothing_to_the_run(tmp_path, alter) -> None:
+    _first_step(tmp_path)
+    source = tmp_path / "check_results" / "first.json"
+    document = json.loads(source.read_text())
+    alter(document["parts"][0])
+    source.write_text(json.dumps(document))
+    with _open(tmp_path, carry_from=[("first", source)]) as run:
+        (note,) = run.missing
+        assert note.startswith("the first step's check results: ")
+        for entry in _manifest().gates:
+            assert run.outcome(entry.id) is None
+        # The stages the file held can run here, as if it had held none.
+        for stage in _STAGES:
+            run_stage(stage, {})
+        run.finish()
+    statuses = _stage_statuses(_part(tmp_path / "check_results.json"))
+    assert set(statuses.values()) == {"passed"}
 
 
 def test_a_step_file_whose_outcome_does_not_rebuild_exactly_is_noted(
