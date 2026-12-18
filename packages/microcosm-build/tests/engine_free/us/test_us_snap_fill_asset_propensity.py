@@ -375,7 +375,9 @@ def test_measurement_reads_a_missing_categorical_amount_as_missing() -> None:
         [_person("a", 1, snap=1), _person("b", 1), _person("c", 1, ratio=1.1)],
         copies=30,
     )
-    rows = pd.concat([sample, pd.DataFrame([_person("x", 1, state=16)])], ignore_index=True)
+    rows = pd.concat(
+        [sample, pd.DataFrame([_person("x", 1, state=16)])], ignore_index=True
+    )
     missing = rows.assign(TVAL_BANK=pd.Series([None] * len(rows), dtype=object))
     values = [None] * len(rows)
     values[-1] = 1j
@@ -971,7 +973,9 @@ def test_unit_income_reads_a_missing_categorical_amount_as_missing() -> None:
     assert np.array_equal(us_snap_unit_income_ratio(_frame(person)), want)
 
 
-def test_unit_income_refuses_a_complex_amount_with_a_nan_part_in_a_sparse_column() -> None:
+def test_unit_income_refuses_a_complex_amount_with_a_nan_part_in_a_sparse_column() -> (
+    None
+):
     """pandas reads it as missing, which would add nothing to the unit's income.
     A sparse column whose fill isn't NaN keeps it, where a categorical column or
     one filled with NaN drops it when built."""
@@ -1011,7 +1015,9 @@ _OBJECT_COLUMN_TYPES = {
 }
 
 
-@pytest.mark.parametrize("dtype", _OBJECT_COLUMN_TYPES.values(), ids=_OBJECT_COLUMN_TYPES)
+@pytest.mark.parametrize(
+    "dtype", _OBJECT_COLUMN_TYPES.values(), ids=_OBJECT_COLUMN_TYPES
+)
 def test_unit_income_refuses_complex_head_flags_equal_to_true_and_false(dtype) -> None:
     """pandas matches 0j and 1+0j to False and True. Read that way, the second
     person would be the head, and the unit's poverty threshold would follow
@@ -1790,7 +1796,8 @@ def test_the_joint_table_refuses_an_asset_column_type_that_holds_no_amounts(
 def test_the_joint_table_refuses_an_asset_column_with_a_complex_fill(dtype) -> None:
     person = _household_with_assets(bank_account_assets=_complex_fill(dtype))
     with pytest.raises(
-        ValueError, match=r"asset inputs .*not finite numbers: {'bank_account_assets': 1}"
+        ValueError,
+        match=r"asset inputs .*not finite numbers: {'bank_account_assets': 1}",
     ):
         us_snap_unit_fill_propensity(_frame(person), _joint_sample())
 
@@ -1852,7 +1859,14 @@ def test_the_joint_table_reads_a_missing_asset_as_zero(missing) -> None:
         pd.Series([1e308]),
         pd.Series([complex(500.0, math.nan)], dtype=object),
     ],
-    ids=["text", "infinity", "missing_date", "duration", "huge", "complex_with_a_nan_part"],
+    ids=[
+        "text",
+        "infinity",
+        "missing_date",
+        "duration",
+        "huge",
+        "complex_with_a_nan_part",
+    ],
 )
 def test_an_asset_only_record_still_converts_assets_as_main_does(column, value) -> None:
     """The joint table's refusals don't reach an older release's replay: it

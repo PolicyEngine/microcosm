@@ -70,23 +70,45 @@ def test_hash_uniform_follows_its_formula_and_refuses_empty_inputs() -> None:
 #: working copy), so the mirror is checked against that implementation, not
 #: only against a re-typed formula.
 PORT_BRANCH_FIXTURES = (
-    ("irs_soi.congressional_district_2022.all_returns.wv_total.net_capital_gains_returns",
-     "microcosm.us.target_split.v1.sealed", 0.568527776442365),
-    ("irs_soi.congressional_district_2022.all_returns.wv_total.net_capital_gains_returns",
-     "microcosm.us.target_split.v1.holdout", 0.2332024720189108),
-    ("census_pep.national_resident_population_age.20_to_24.population",
-     "microcosm.us.target_split.v1.sealed", 0.6698038027150819),
-    ("census_pep.national_resident_population_age.20_to_24.population",
-     "microcosm.us.target_split.v1.holdout", 0.888848284264564),
+    (
+        "irs_soi.congressional_district_2022.all_returns.wv_total.net_capital_gains_returns",
+        "microcosm.us.target_split.v1.sealed",
+        0.568527776442365,
+    ),
+    (
+        "irs_soi.congressional_district_2022.all_returns.wv_total.net_capital_gains_returns",
+        "microcosm.us.target_split.v1.holdout",
+        0.2332024720189108,
+    ),
+    (
+        "census_pep.national_resident_population_age.20_to_24.population",
+        "microcosm.us.target_split.v1.sealed",
+        0.6698038027150819,
+    ),
+    (
+        "census_pep.national_resident_population_age.20_to_24.population",
+        "microcosm.us.target_split.v1.holdout",
+        0.888848284264564,
+    ),
     ("k0", "microcosm.us.target_split.v1.sealed", 0.13405297471660024),
     ("k0", "microcosm.us.target_split.v1.holdout", 0.994075647032073),
-    ("usda_snap.state.06.households", "microcosm.us.target_split.v1.sealed", 0.20260546634959004),
-    ("usda_snap.state.06.households", "microcosm.us.target_split.v1.holdout", 0.9762431428888598),
+    (
+        "usda_snap.state.06.households",
+        "microcosm.us.target_split.v1.sealed",
+        0.20260546634959004,
+    ),
+    (
+        "usda_snap.state.06.households",
+        "microcosm.us.target_split.v1.holdout",
+        0.9762431428888598,
+    ),
 )
 
 
 @pytest.mark.parametrize(("key", "salt", "draw"), PORT_BRANCH_FIXTURES)
-def test_hash_uniform_matches_the_port_branch_fixtures(key: str, salt: str, draw: float) -> None:
+def test_hash_uniform_matches_the_port_branch_fixtures(
+    key: str, salt: str, draw: float
+) -> None:
     assert hash_uniform(key, salt=salt) == draw
 
 
@@ -120,14 +142,17 @@ def test_replicate_blocks_are_disjoint_and_nest_by_budget(size, budgets, seed) -
             blocks.append(set(block.tolist()))
             replicate += 1
         for i, first in enumerate(blocks):
-            for second in blocks[i + 1:]:
+            for second in blocks[i + 1 :]:
                 assert not first & second
         if (replicate + 1) * n > size and n:
             with pytest.raises(ValueError, match="holds"):
                 replicate_block(order, n, replicate)
     fitting = sorted(n for n in budgets if n <= size)
     for small, large in zip(fitting, fitting[1:], strict=False):
-        assert replicate_block(order, small, 0).tolist() == replicate_block(order, large, 0)[:small].tolist()
+        assert (
+            replicate_block(order, small, 0).tolist()
+            == replicate_block(order, large, 0)[:small].tolist()
+        )
 
 
 def test_replicate_block_refuses_negative_sizes() -> None:
@@ -143,10 +168,14 @@ def test_replicate_block_refuses_negative_sizes() -> None:
     share=st.floats(min_value=0.0, max_value=1.0),
 )
 def test_arm_counts_sum_to_the_budget_or_refuse(budget, years, share) -> None:
-    arm = SupportMixArm(budget=budget, cps_income_years=tuple(years), acs_fill_share=share)
+    arm = SupportMixArm(
+        budget=budget, cps_income_years=tuple(years), acs_fill_share=share
+    )
     cps = sum(YEARS[year] for year in years)
     try:
-        counts = plan_arm_counts(arm, cps_households_by_year=YEARS, acs_households=1_531_614)
+        counts = plan_arm_counts(
+            arm, cps_households_by_year=YEARS, acs_households=1_531_614
+        )
     except ValueError:
         fill = budget - cps
         acs = round(fill * share) if fill >= 0 else 0
@@ -165,7 +194,9 @@ def test_natural_arm_has_no_fill() -> None:
 
 
 @given(
-    keys=st.lists(st.text(min_size=1, max_size=12), min_size=1, max_size=60, unique=True),
+    keys=st.lists(
+        st.text(min_size=1, max_size=12), min_size=1, max_size=60, unique=True
+    ),
     data=st.data(),
 )
 def test_acs_selection_is_nested_and_order_free(keys, data) -> None:
@@ -182,7 +213,9 @@ def test_acs_selection_is_nested_and_order_free(keys, data) -> None:
 
 
 @given(
-    keys=st.lists(st.text(min_size=1, max_size=8), min_size=1, max_size=50, unique=True),
+    keys=st.lists(
+        st.text(min_size=1, max_size=8), min_size=1, max_size=50, unique=True
+    ),
     n_clones=st.integers(min_value=0, max_value=500),
 )
 def test_clone_copies_sum_and_balance(keys, n_clones) -> None:
@@ -196,8 +229,11 @@ positive = st.floats(min_value=0.01, max_value=1e4, allow_nan=False)
 
 @settings(max_examples=150)
 @given(
-    cps=st.lists(st.tuples(positive, st.sampled_from([2022, 2023, 2024]), st.integers(0, 5)),
-                 min_size=1, max_size=40),
+    cps=st.lists(
+        st.tuples(positive, st.sampled_from([2022, 2023, 2024]), st.integers(0, 5)),
+        min_size=1,
+        max_size=40,
+    ),
     acs=st.lists(positive, min_size=0, max_size=40),
     clones=st.integers(min_value=0, max_value=100),
     mass=st.floats(min_value=1.0, max_value=1e9),
@@ -209,8 +245,12 @@ def test_initial_weights_conserve_and_split_mass(cps, acs, clones, mass) -> None
     acs_w = np.array(acs, dtype=np.float64)
     counts = ArmCounts(cps=len(cps), acs=len(acs), clones=clones)
     cps_out, acs_out = arm_initial_weights(
-        cps_design_weights=weights, cps_income_year=years, cps_copies=copies,
-        acs_design_weights=acs_w, counts=counts, total_mass=mass,
+        cps_design_weights=weights,
+        cps_income_year=years,
+        cps_copies=copies,
+        acs_design_weights=acs_w,
+        counts=counts,
+        total_mass=mass,
     )
     expanded = cps_out * (1 + copies)
     assert (cps_out > 0).all() and (acs_out > 0).all()
@@ -224,35 +264,55 @@ def test_initial_weights_conserve_and_split_mass(cps, acs, clones, mass) -> None
     # within-year design-weight shape; ACS rows keep theirs.
     for y in np.unique(years):
         in_year = years == y
-        assert np.allclose(expanded[in_year], weights[in_year] * (per_year[0] / weights[in_year].sum()),
-                           rtol=1e-9)
+        assert np.allclose(
+            expanded[in_year],
+            weights[in_year] * (per_year[0] / weights[in_year].sum()),
+            rtol=1e-9,
+        )
     if len(acs):
         assert np.allclose(acs_out, acs_w * (acs_out.sum() / acs_w.sum()), rtol=1e-9)
     # Linear in the mass, so the driver's population mass repair (a common
     # rescale) makes the repaired weights independent of it.
     cps_k, acs_k = arm_initial_weights(
-        cps_design_weights=weights, cps_income_year=years, cps_copies=copies,
-        acs_design_weights=acs_w, counts=counts, total_mass=2.5 * mass,
+        cps_design_weights=weights,
+        cps_income_year=years,
+        cps_copies=copies,
+        acs_design_weights=acs_w,
+        counts=counts,
+        total_mass=2.5 * mass,
     )
-    assert np.allclose(cps_k, 2.5 * cps_out, rtol=1e-12) and np.allclose(acs_k, 2.5 * acs_out, rtol=1e-12)
+    assert np.allclose(cps_k, 2.5 * cps_out, rtol=1e-12) and np.allclose(
+        acs_k, 2.5 * acs_out, rtol=1e-12
+    )
 
 
 def test_initial_weights_refuse_bad_inputs() -> None:
     counts = ArmCounts(cps=1, acs=1, clones=0)
-    ok = dict(cps_design_weights=np.array([1.0]), cps_income_year=np.array([2024]),
-              cps_copies=np.array([0]), acs_design_weights=np.array([1.0]),
-              counts=counts, total_mass=10.0)
+    ok = dict(
+        cps_design_weights=np.array([1.0]),
+        cps_income_year=np.array([2024]),
+        cps_copies=np.array([0]),
+        acs_design_weights=np.array([1.0]),
+        counts=counts,
+        total_mass=10.0,
+    )
     arm_initial_weights(**ok)
-    for key, value in (("cps_design_weights", np.array([0.0])),
-                       ("acs_design_weights", np.array([np.nan])),
-                       ("total_mass", -1.0), ("cps_copies", np.array([-1]))):
+    for key, value in (
+        ("cps_design_weights", np.array([0.0])),
+        ("acs_design_weights", np.array([np.nan])),
+        ("total_mass", -1.0),
+        ("cps_copies", np.array([-1])),
+    ):
         with pytest.raises(ValueError):
             arm_initial_weights(**{**ok, key: value})
 
 
 @given(
-    rows=st.lists(st.tuples(st.floats(min_value=0.0, max_value=1e6), st.integers(0, 15)),
-                  min_size=1, max_size=80)
+    rows=st.lists(
+        st.tuples(st.floats(min_value=0.0, max_value=1e6), st.integers(0, 15)),
+        min_size=1,
+        max_size=80,
+    )
 )
 def test_distinct_unit_ess_bounds(rows) -> None:
     w = np.array([r[0] for r in rows])
@@ -266,18 +326,25 @@ def test_distinct_unit_ess_bounds(rows) -> None:
 
 
 def test_group_key_normalization() -> None:
-    assert target_split_group_key("irs_soi.state.ty2023.agi.06") == "irs_soi.state.agi.06"
+    assert (
+        target_split_group_key("irs_soi.state.ty2023.agi.06") == "irs_soi.state.agi.06"
+    )
     assert target_split_group_key("a.month2024_7.b") == "a.b"
     # District GEOIDs are 4-digit tokens and survive.
     assert target_split_group_key("irs_soi.cd.0601.v2024") == "irs_soi.cd.0601"
-    assert target_split_group_key(
-        "x.current_cd.0601.0123456789abcdef"
-    ) == "x.current_cd.0601"
+    assert (
+        target_split_group_key("x.current_cd.0601.0123456789abcdef")
+        == "x.current_cd.0601"
+    )
     # A district child takes its state parent's key.
     assert target_split_group_key("child.0601", "parent.06.ty2022") == "parent.06"
 
 
-@given(st.lists(st.sampled_from(["ty2021", "cy2024", "v2024", "fy2023", "oep2025"]), max_size=3))
+@given(
+    st.lists(
+        st.sampled_from(["ty2021", "cy2024", "v2024", "fy2023", "oep2025"]), max_size=3
+    )
+)
 def test_vintage_tokens_never_change_a_role(vintages) -> None:
     base = "irs_soi.state.agi.band3.06"
     name = ".".join([*base.split(".")[:2], *vintages, *base.split(".")[2:]])
@@ -307,7 +374,9 @@ def test_arm_validation() -> None:
         SupportMixArm(budget=10, cps_income_years=(2024, 2024))
     with pytest.raises(ValueError):
         SupportMixArm(budget=10, cps_income_years=(2024,), acs_fill_share=1.5)
-    arm = SupportMixArm(budget=600_000, cps_income_years=(2024, 2022), acs_fill_share=0.5, seed=2)
+    arm = SupportMixArm(
+        budget=600_000, cps_income_years=(2024, 2022), acs_fill_share=0.5, seed=2
+    )
     assert arm.cps_income_years == (2022, 2024)
     assert arm.label == "b600k.cps2022-2024.acs050.s2"
 
@@ -319,20 +388,53 @@ def test_assemble_matches_naive_dense_construction(data) -> None:
 
     n_rows = data.draw(st.integers(1, 30))
     n_concepts = data.draw(st.integers(1, 6))
-    dense = np.array(data.draw(st.lists(
-        st.lists(st.sampled_from([0.0, 0.0, 1.5, -2.0, 7.0]), min_size=n_concepts, max_size=n_concepts),
-        min_size=n_rows, max_size=n_rows)))
-    state = np.array(data.draw(st.lists(st.integers(0, 3), min_size=n_rows, max_size=n_rows)))
-    cd = np.array(data.draw(st.lists(st.integers(0, 5), min_size=n_rows, max_size=n_rows)))
-    targets = data.draw(st.lists(st.tuples(
-        st.integers(0, n_concepts - 1), st.sampled_from(["national", "state", "cd"]), st.integers(0, 5)),
-        min_size=1, max_size=25))
+    dense = np.array(
+        data.draw(
+            st.lists(
+                st.lists(
+                    st.sampled_from([0.0, 0.0, 1.5, -2.0, 7.0]),
+                    min_size=n_concepts,
+                    max_size=n_concepts,
+                ),
+                min_size=n_rows,
+                max_size=n_rows,
+            )
+        )
+    )
+    state = np.array(
+        data.draw(st.lists(st.integers(0, 3), min_size=n_rows, max_size=n_rows))
+    )
+    cd = np.array(
+        data.draw(st.lists(st.integers(0, 5), min_size=n_rows, max_size=n_rows))
+    )
+    targets = data.draw(
+        st.lists(
+            st.tuples(
+                st.integers(0, n_concepts - 1),
+                st.sampled_from(["national", "state", "cd"]),
+                st.integers(0, 5),
+            ),
+            min_size=1,
+            max_size=25,
+        )
+    )
     concept = np.array([t[0] for t in targets])
     level = [t[1] for t in targets]
-    geo = np.array([0 if t[1] == "national" else (t[2] % 4 if t[1] == "state" else t[2]) for t in targets])
-    got = assemble_target_matrix(sp.csr_matrix(dense), {"state": state, "cd": cd}, concept, level, geo).toarray()
+    geo = np.array(
+        [
+            0 if t[1] == "national" else (t[2] % 4 if t[1] == "state" else t[2])
+            for t in targets
+        ]
+    )
+    got = assemble_target_matrix(
+        sp.csr_matrix(dense), {"state": state, "cd": cd}, concept, level, geo
+    ).toarray()
     expected = np.zeros((len(targets), n_rows))
     for t, (c, lv, g) in enumerate(zip(concept, level, geo, strict=True)):
-        member = np.ones(n_rows, bool) if lv == "national" else ((state if lv == "state" else cd) == g)
+        member = (
+            np.ones(n_rows, bool)
+            if lv == "national"
+            else ((state if lv == "state" else cd) == g)
+        )
         expected[t] = dense[:, c] * member
     np.testing.assert_array_equal(got, expected)

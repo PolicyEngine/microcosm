@@ -210,10 +210,10 @@ def test_adapter_preserves_generation_zero_identity_components(
     imputation = legacy_payload["imputation"]
     assert isinstance(imputation, dict)
     assert legacy_payload["stacked_authority_receipt"]["sha256"] == (
-        '785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248'
+        "785fcb453d095c72b59fbc00427f79359bacaf1b0bf678665b42646d12151248"
     )
     assert imputation["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        'c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430'
+        "c99fcae40f1afa474d06cff7ce8fc239d9a57fc39642df8103c56b7cc5507430"
     )
     assert imputation["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"

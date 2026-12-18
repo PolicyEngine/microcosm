@@ -12,7 +12,8 @@ function no longer copies.
   one may not start to do the other.
 - The UK waiting list holds functions that still copy, under the conversion
   that removes each copy. A conversion deletes its functions from the list.
-- The UK kept list holds functions that stay as they are, each with the reason.
+- The UK kept list holds functions whose ``Frame`` call stays, each with the
+  reason. One that also copies a table is on the waiting list for that copy.
 """
 
 from __future__ import annotations
@@ -241,7 +242,7 @@ _UK_WAITING: dict[str, frozenset[str]] = {
     ),
 }
 
-#: UK functions that stay as they are, and why.
+#: UK functions whose ``Frame`` call stays, and why.
 _UK_KEPT = {
     "cgt_calibration.materialize_uk_cgt_calibration_frame": (
         "builds a small new frame of the columns the capital gains targets read"
@@ -287,17 +288,21 @@ def test_us_runtime_copies_a_whole_table_only_where_listed() -> None:
 
 
 def test_uk_runtime_copies_whole_tables_only_where_listed() -> None:
-    found = scan_package(_RUNTIME_PARENT / "uk_runtime").all
-    listed = set(_UK_KEPT).union(*_UK_WAITING.values())
+    found = scan_package(_RUNTIME_PARENT / "uk_runtime")
+    copying = (found.calling_frame - set(_UK_KEPT)) | found.copying_a_table
+    waiting = set().union(*_UK_WAITING.values())
 
-    assert found == listed, _difference(found, listed)
+    assert copying == waiting, _difference(copying, waiting)
 
 
-def test_each_uk_function_is_listed_once() -> None:
-    entries = [
-        *_UK_KEPT,
-        *(function for functions in _UK_WAITING.values() for function in functions),
-    ]
+def test_each_kept_uk_function_still_calls_the_frame_constructor() -> None:
+    found = scan_package(_RUNTIME_PARENT / "uk_runtime").calling_frame
+
+    assert set(_UK_KEPT) <= found, _difference(found, found | set(_UK_KEPT))
+
+
+def test_each_uk_function_waits_for_one_conversion() -> None:
+    entries = [function for functions in _UK_WAITING.values() for function in functions]
 
     assert sorted(entries) == sorted(set(entries))
 
@@ -373,6 +378,66 @@ _TABLE_COPIES = {
         def step(frame):
             return map(lambda entity: frame.table(entity).copy(), frame.entities)
     """,
+    "renumbered_rows": """
+        def step(frame):
+            return frame.table("person").reset_index(drop=True).copy()
+    """,
+    "name_bound_to_renumbered_rows": """
+        def step(frame):
+            person = frame.table("person").reset_index(drop=True)
+            return person.copy()
+    """,
+    "name_bound_to_another_name": """
+        def step(frame):
+            person = frame.person
+            table = person
+            return table.copy()
+    """,
+    "shared_table_copied_again": """
+        def step(frame):
+            person = copy_for_pandas_writes(frame.person)
+            return person.copy()
+    """,
+    "either_table": """
+        def step(frame, person, entity):
+            return (person if entity == "person" else frame.table(entity)).copy()
+    """,
+    "engine_table": """
+        def step(frame):
+            return engine_tables(frame)["person"].copy()
+    """,
+    "name_bound_to_engine_tables": """
+        def step(frame):
+            tables = materialize.engine_tables(frame)
+            return tables["person"].copy()
+    """,
+    "tables_parameter": """
+        def step(tables: Mapping[str, pd.DataFrame], entity):
+            table = tables[entity]
+            return table.copy()
+    """,
+    "dictionary_of_tables": """
+        def step(frame, household):
+            tables = {"person": frame.person}
+            return dict({**tables, "household": household})["person"].copy()
+    """,
+    "loop_over_the_items_of_a_tables_attribute": """
+        def step(adapter):
+            return {name: table.copy() for name, table in adapter.tables.items()}
+    """,
+    "loop_over_the_values_of_a_tables_attribute": """
+        def step(adapter):
+            for table in adapter.link_tables.values():
+                yield table.copy()
+    """,
+    "every_entity_of_an_unknown_mapping": """
+        def step(frame, ready):
+            return {entity: ready[entity].copy() for entity in frame.entities}
+    """,
+    "every_entity_through_a_function": """
+        def step(frame):
+            return {entity: _ready(frame, entity).copy() for entity in frame.entities}
+    """,
 }
 
 
@@ -439,6 +504,25 @@ _SHARING_SOURCES = {
             def inner(table):
                 return table.copy()
             return inner
+    """,
+    "inner_name_hiding_an_outer_name": """
+        def step(frame):
+            table = frame.person
+            def inner(rows):
+                table = rows.head()
+                return table.copy()
+            return inner
+    """,
+    "one_column_of_every_table": """
+        def step(frame):
+            return {
+                entity: frame.table(entity)["weight"].copy()
+                for entity in frame.entities
+            }
+    """,
+    "loop_over_another_mapping": """
+        def step(arrays):
+            return {name: array.copy() for name, array in arrays.items()}
     """,
 }
 
