@@ -9,7 +9,7 @@ Shares at prior weights. Each is a full spine built from main, then the same bui
 
 Most other imputed columns move by less than 1% in their weighted mean. Rare columns with long tails move more, because the draws that land in the tail change.
 
-Held out on the sign gates of a main build (152 gates in nine stages), the new gate has a lower log-loss on 130 gates, and its group shares are closer to the donors'. Two near-deterministic housing-shell gates lose some sharpness, but their group shares are no further from the donors'.
+Held out on the sign gates of a main build (152 gates in nine stages), the new gate has a lower log-loss on 129 gates, and its group shares are closer to the donors'. Two near-deterministic housing-shell gates lose some sharpness, but their group shares are no further from the donors'.
 
 The gate also replaces scikit-learn's own early-stopping split, which refused a sign class of one row in a donor of more than 10,000 rows.
 
